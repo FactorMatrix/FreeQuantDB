@@ -36,16 +36,18 @@ fqdb subscribe cn/stock/base --frequency 1d --download
 
 ## 数据列表
 
-| 数据 | 数据集 | 频率 | 已上线范围 | 状态 | 预计上线时间 |
+| 数据 | 数据集 | 频率 | 已上线范围 | 包含字段 | 预计上线时间 |
 | --- | --- | --- | --- | --- | --- |
-| A 股基础行情 | `cn/stock/base` | 日线 `1d` | 2005-01-04 至 2025-12-31 | 已上线，其他年份待发布 | |
-| A 股基础行情 | `cn/stock/base` | 分钟 `1m` |  | 待上线 | |
-| ETF 基础行情 | `cn/etf/base` | 日线 `1d` | 2005-02-23 至 2025-12-31 | 已上线，其他年份待发布 | |
-| ETF 基础行情 | `cn/etf/base` | 分钟 `1m` |  | 待上线 | |
-| LOF 基础行情 | `cn/lof/base` | 日线 `1d` | 2005-01-04 至 2025-12-31 | 已上线，其他年份待发布 | |
-| 指数基础行情 | `cn/index/base` | 日线 `1d` | 2005-01-04 至 2025-12-31 | 已上线，其他年份待发布 | |
-| 国内期货基础行情 | `cn/future/base` | 日线 `1d` | 2005-01-04 至 2025-12-31 | 已上线，其他年份待发布 | |
-| 国内期货基础行情 | `cn/future/base` | 分钟 `1m` |  | 待上线 | |
+| A 股基础行情 | `cn/stock/base` | 日线 `1d` | 2005-01-04 至 2025-12-31 | `instrument`, `trading_date`, OHLC, `volume`, `amount`, `prev_close` | |
+| A 股基础行情 | `cn/stock/base` | 分钟 `1m` | 暂未上线 | — | |
+| ETF 基础行情 | `cn/etf/base` | 日线 `1d` | 2005-02-23 至 2025-12-31 | `instrument`, `trading_date`, OHLC, `volume`, `amount`, `prev_close` | |
+| ETF 基础行情 | `cn/etf/base` | 分钟 `1m` | 暂未上线 | — | |
+| LOF 基础行情 | `cn/lof/base` | 日线 `1d` | 2005-01-04 至 2025-12-31 | `instrument`, `trading_date`, OHLC, `volume`, `amount`, `prev_close` | |
+| 指数基础行情 | `cn/index/base` | 日线 `1d` | 2005-01-04 至 2025-12-31 | `instrument`, `trading_date`, OHLC, `volume`, `amount`, `prev_close` | |
+| 国内期货基础行情 | `cn/future/base` | 日线 `1d` | 2005-01-04 至 2025-12-31 | `instrument`, `trading_date`, OHLC, `volume`, `amount`, `prev_close`, `settlement`, `prev_settlement`, `open_interest`, `limit_up`, `limit_down` | |
+| 国内期货基础行情 | `cn/future/base` | 分钟 `1m` | 暂未上线 | — | |
+
+OHLC 代表 `open`、`high`、`low`、`close`（开盘、最高、最低、收盘）。字段说明见[数据格式与目录](docs/MARKET_DATA.md)，部分指数行情字段可能为空。
 
 A 股、ETF、LOF、指数和国内期货日线各发布了 2005–2025 年的 21 个年包。各数据集的行数和磁力链接见[数据下载目录](catalog/README.md)。
 
