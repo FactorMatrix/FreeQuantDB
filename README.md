@@ -15,11 +15,16 @@ fqdb gateway
 
 打开网页后，点击「更新磁力链接」，进入「数据集」，选择需要的数据包下载。例如选择 A 股日线的 2005 年数据包。下载完成后，可在数据集详情的「行情查询」中预览行情。
 
-也可以用 Python 读取下载的数据：
+也可以用 Python 下载并读取数据，例如下载 2005 年 A 股日线，再读取其中一天：
 
 ```python
 import fqdb
 
+# 1. 更新磁力目录并下载 2005 年数据
+fqdb.catalog.refresh()
+fqdb.download("cn/stock/base", frequency="1d", year=2005)
+
+# 2. 读取已下载的数据
 df = fqdb.load("cn/stock/base", frequency="1d", start="2005-01-04", end="2005-01-04")
 print(df.head())
 ```
