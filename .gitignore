@@ -18,5 +18,10 @@ logs/
 /data/
 /imports/
 /bundles/
-/tools/
+/tools
+/.private/
+/secrets/
+license.txt
+licenses.json
+*.gpg
 *.log
