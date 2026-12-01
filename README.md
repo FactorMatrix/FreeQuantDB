@@ -1,6 +1,6 @@
 # FreeQuantDB
 
-## 项目介绍
+## 一、项目介绍
 
 FreeQuantDB 是由因子社维护的量化数据共享项目，致力于降低量化研究中的数据获取和维护成本。
 
@@ -10,7 +10,7 @@ FreeQuantDB 将整理后的数据保存为统一的 Parquet 格式，通过磁�
 
 数据涉及 Tushare、AKShare、东方财富、同花顺、Wind、币安、富途牛牛等渠道，仅供学术研究与交流，严禁商用。
 
-## 我们是谁
+## 二、我们是谁
 
 因子社是由量化从业者共同建设的社区。核心成员均拥有国内外百亿级及以上私募的从业经验，涉及世kun、明h、九k、世纪qy等机构，覆盖量化研究和开发等方向。
 
@@ -18,7 +18,9 @@ FreeQuantDB 将整理后的数据保存为统一的 Parquet 格式，通过磁�
 
 欢迎量化研究员、开发者和感兴趣的朋友加入讨论，一起交流数据、研究和职业发展。
 
-## 快速上手
+## 三、快速上手
+
+### （一）网页管理
 
 需要 Python 3.11+。在终端中安装并启动管理网页：
 
@@ -28,6 +30,8 @@ fqdb gateway
 ```
 
 打开网页后，点击「更新磁力链接」，进入「数据集」，选择需要的数据包下载。例如选择 A 股日线的 2005 年数据包。下载完成后，可在数据集详情的「行情查询」中预览行情。
+
+### （二）Python 使用
 
 也可以用 Python 下载并读取数据，例如下载 2005 年 A 股日线，再读取其中一天：
 
@@ -43,7 +47,7 @@ df = fqdb.load("cn/stock/base", frequency="1d", start="2005-01-04", end="2005-01
 print(df.head())
 ```
 
-## 自动更新
+## 四、自动更新
 
 订阅默认每 3 小时检查一次磁力目录。仅同步目录时，数据集可留空。
 
@@ -55,11 +59,11 @@ print(df.head())
 fqdb subscribe cn/stock/base --frequency 1d --download
 ```
 
-## 数据列表
+## 五、数据列表
 
 按市场、产品和数据类型分类：`base` 为基础数据，`finance` 为财务数据。以下范围以已发布的磁力目录为准。
 
-### 中国市场 `cn`
+### （一）中国市场 `cn`
 
 <table>
 <thead>
@@ -79,7 +83,7 @@ fqdb subscribe cn/stock/base --frequency 1d --download
 </tbody>
 </table>
 
-### 币安 `binance`
+### （二）币安 `binance`
 
 | 产品 | 数据类型 | 数据集 | 频率 | 开始时间&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | 结束时间&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | 包含字段 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -88,7 +92,7 @@ fqdb subscribe cn/stock/base --frequency 1d --download
 | `option` | — | — | — | — | — | — |
 | `contract` | — | — | — | — | — | — |
 
-### 美国市场 `us`
+### （三）美国市场 `us`
 
 | 产品 | 数据类型 | 数据集 | 频率 | 开始时间&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | 结束时间&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | 包含字段 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -97,7 +101,7 @@ fqdb subscribe cn/stock/base --frequency 1d --download
 | `future` | — | — | — | — | — | — |
 | `option` | — | — | — | — | — | — |
 
-## 文档与许可
+## 六、文档与许可
 
 [管理网页](docs/DASHBOARD.md) · [数据格式与目录](docs/MARKET_DATA.md) · [Python 与开发环境](docs/PYTHON_SUPPORT.md) · [架构](docs/ARCHITECTURE.md)
 
