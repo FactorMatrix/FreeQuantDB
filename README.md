@@ -4,10 +4,10 @@ FreeQuantDB 提供量化行情下载、订阅更新和本地查询。数据以 P
 
 ## 快速上手
 
-需要 Python 3.11+ 和 Git。下面以下载 2005 年 A 股日线为例。
+需要 Python 3.11+。下面以下载 2005 年 A 股日线为例。
 
 ```bash
-python -m pip install git+https://github.com/FactorMatrix/FreeQuantDB.git
+pip install fqdb
 fqdb catalog refresh
 fqdb download cn/stock/base --frequency 1d --year 2005
 ```
