@@ -4,15 +4,16 @@ FreeQuantDB 提供量化行情下载、订阅更新和本地查询。数据以 P
 
 ## 快速上手
 
-需要 Python 3.11+。下面以下载 2005 年 A 股日线为例。
+需要 Python 3.11+。在终端中安装并启动管理网页：
 
 ```bash
 pip install fqdb
-fqdb catalog refresh
-fqdb download cn/stock/base --frequency 1d --year 2005
+fqdb gateway
 ```
 
-下载完成后，用 Python 读取 2005 年第一个交易日的日线。
+打开网页后，点击「更新磁力链接」，进入「数据集」，选择需要的数据包下载。例如选择 A 股日线的 2005 年数据包。下载完成后，可在数据集详情的「行情查询」中预览行情。
+
+也可以用 Python 读取下载的数据：
 
 ```python
 import fqdb
@@ -20,8 +21,6 @@ import fqdb
 df = fqdb.load("cn/stock/base", frequency="1d", start="2005-01-04", end="2005-01-04")
 print(df.head())
 ```
-
-也可以运行 `fqdb gateway` 打开网页，点击「更新磁力链接」，在「数据集」中选择数据包下载，并在数据集详情的「行情查询」中预览行情。
 
 ## 自动更新
 
