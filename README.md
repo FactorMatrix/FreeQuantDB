@@ -42,15 +42,15 @@ fqdb subscribe cn/stock/base --frequency 1d --download
 
 | 产品 | 数据类型 | 数据集 | 频率 | 开始时间 | 结束时间 | 包含字段 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 股票 | `base` | `cn/stock/base` | 1d | 2005-01-04 | 2025-12-31 | 开高低收、成交量/额、前收 |
-| 股票 | `base` | `cn/stock/base` | 1min | — | — | — |
-| 股票 | `finance` | — | — | — | — | — |
-| ETF | `base` | `cn/etf/base` | 1d | 2005-02-23 | 2025-12-31 | 开高低收、成交量/额、前收 |
-| ETF | `base` | `cn/etf/base` | 1min | — | — | — |
-| LOF | `base` | `cn/lof/base` | 1d | 2005-01-04 | 2025-12-31 | 开高低收、成交量/额、前收 |
-| 指数 | `base` | `cn/index/base` | 1d | 2005-01-04 | 2025-12-31 | 开高低收、成交量/额、前收 |
-| 期货 | `base` | `cn/future/base` | 1d | 2005-01-04 | 2025-12-31 | 开高低收、成交量/额、前收、结算价、前结算价、持仓量、涨停价、跌停价 |
-| 期货 | `base` | `cn/future/base` | 1min | — | — | — |
+| `stock` | `base` | `cn/stock/base` | 1d | 2005-01-04 | 2025-12-31 | 开高低收、成交量/额、前收 |
+| `stock` | `base` | `cn/stock/base` | 1min | — | — | — |
+| `stock` | `finance` | — | — | — | — | — |
+| `etf` | `base` | `cn/etf/base` | 1d | 2005-02-23 | 2025-12-31 | 开高低收、成交量/额、前收 |
+| `etf` | `base` | `cn/etf/base` | 1min | — | — | — |
+| `lof` | `base` | `cn/lof/base` | 1d | 2005-01-04 | 2025-12-31 | 开高低收、成交量/额、前收 |
+| `index` | `base` | `cn/index/base` | 1d | 2005-01-04 | 2025-12-31 | 开高低收、成交量/额、前收 |
+| `future` | `base` | `cn/future/base` | 1d | 2005-01-04 | 2025-12-31 | 开高低收、成交量/额、前收、结算价、前结算价、持仓量、涨停价、跌停价 |
+| `future` | `base` | `cn/future/base` | 1min | — | — | — |
 
 ### 币安 `binance`
 
