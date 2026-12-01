@@ -42,7 +42,7 @@ fqdb subscribe cn/stock/base --frequency 1d --download
 
 <table>
 <thead>
-<tr><th>产品</th><th>数据类型</th><th>数据集</th><th>频率</th><th>开始时间</th><th>结束时间</th><th>包含字段</th></tr>
+<tr><th>产品</th><th>数据类型</th><th>数据集</th><th>频率</th><th>开始时间&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</th><th>结束时间&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</th><th>包含字段</th></tr>
 </thead>
 <tbody>
 <tr><td rowspan="4"><code>stock</code></td><td rowspan="2"><code>base</code></td><td><code>cn/stock/base</code></td><td>1d</td><td>2005-01-04</td><td>2025-12-31</td><td>开高低收、成交量/额、前收</td></tr>
@@ -60,7 +60,7 @@ fqdb subscribe cn/stock/base --frequency 1d --download
 
 ### 币安 `binance`
 
-| 产品 | 数据类型 | 数据集 | 频率 | 开始时间 | 结束时间 | 包含字段 |
+| 产品 | 数据类型 | 数据集 | 频率 | 开始时间&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | 结束时间&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | 包含字段 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `spot` | — | — | — | — | — | — |
 | `future` | — | — | — | — | — | — |
@@ -69,7 +69,7 @@ fqdb subscribe cn/stock/base --frequency 1d --download
 
 ### 美国市场 `us`
 
-| 产品 | 数据类型 | 数据集 | 频率 | 开始时间 | 结束时间 | 包含字段 |
+| 产品 | 数据类型 | 数据集 | 频率 | 开始时间&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | 结束时间&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | 包含字段 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `stock` | — | — | — | — | — | — |
 | `index` | — | — | — | — | — | — |
