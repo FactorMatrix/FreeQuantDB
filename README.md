@@ -60,10 +60,6 @@ fqdb subscribe cn/stock/base --frequency 1d --download
 
 暂无公开数据，产品和数据类型待补充。
 
-表中的 `1d`、`1min` 分别表示日线、分钟线；实际调用的频率代码为 `1d`、`1m`。字段详情见[数据格式与目录](docs/MARKET_DATA.md)，部分指数行情字段可能为空。
-
-中国市场股票、ETF、LOF、指数和期货日线各发布了 2005–2025 年的 21 个年包。各数据集的行数和磁力链接见[数据下载目录](catalog/README.md)。
-
 ## 文档与许可
 
 [管理网页](docs/DASHBOARD.md) · [数据格式与目录](docs/MARKET_DATA.md) · [Python 与开发环境](docs/PYTHON_SUPPORT.md) · [架构](docs/ARCHITECTURE.md)
