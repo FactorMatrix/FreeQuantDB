@@ -45,15 +45,15 @@ fqdb subscribe cn/stock/base --frequency 1d --download
 <tr><th>产品</th><th>数据类型</th><th>数据集</th><th>频率</th><th>开始时间</th><th>结束时间</th><th>包含字段</th></tr>
 </thead>
 <tbody>
-<tr><td rowspan="3"><code>stock</code></td><td><code>base</code></td><td><code>cn/stock/base</code></td><td>1d</td><td>2005-01-04</td><td>2025-12-31</td><td>开高低收、成交量/额、前收</td></tr>
-<tr><td><code>base</code></td><td><code>cn/stock/base</code></td><td>1min</td><td>—</td><td>—</td><td>—</td></tr>
+<tr><td rowspan="3"><code>stock</code></td><td rowspan="2"><code>base</code></td><td><code>cn/stock/base</code></td><td>1d</td><td>2005-01-04</td><td>2025-12-31</td><td>开高低收、成交量/额、前收</td></tr>
+<tr><td><code>cn/stock/base</code></td><td>1min</td><td>—</td><td>—</td><td>—</td></tr>
 <tr><td><code>finance</code></td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
-<tr><td rowspan="2"><code>etf</code></td><td><code>base</code></td><td><code>cn/etf/base</code></td><td>1d</td><td>2005-02-23</td><td>2025-12-31</td><td>开高低收、成交量/额、前收</td></tr>
-<tr><td><code>base</code></td><td><code>cn/etf/base</code></td><td>1min</td><td>—</td><td>—</td><td>—</td></tr>
+<tr><td rowspan="2"><code>etf</code></td><td rowspan="2"><code>base</code></td><td><code>cn/etf/base</code></td><td>1d</td><td>2005-02-23</td><td>2025-12-31</td><td>开高低收、成交量/额、前收</td></tr>
+<tr><td><code>cn/etf/base</code></td><td>1min</td><td>—</td><td>—</td><td>—</td></tr>
 <tr><td><code>lof</code></td><td><code>base</code></td><td><code>cn/lof/base</code></td><td>1d</td><td>2005-01-04</td><td>2025-12-31</td><td>开高低收、成交量/额、前收</td></tr>
 <tr><td><code>index</code></td><td><code>base</code></td><td><code>cn/index/base</code></td><td>1d</td><td>2005-01-04</td><td>2025-12-31</td><td>开高低收、成交量/额、前收</td></tr>
-<tr><td rowspan="2"><code>future</code></td><td><code>base</code></td><td><code>cn/future/base</code></td><td>1d</td><td>2005-01-04</td><td>2025-12-31</td><td>开高低收、成交量/额、前收、结算价、前结算价、持仓量、涨停价、跌停价</td></tr>
-<tr><td><code>base</code></td><td><code>cn/future/base</code></td><td>1min</td><td>—</td><td>—</td><td>—</td></tr>
+<tr><td rowspan="2"><code>future</code></td><td rowspan="2"><code>base</code></td><td><code>cn/future/base</code></td><td>1d</td><td>2005-01-04</td><td>2025-12-31</td><td>开高低收、成交量/额、前收、结算价、前结算价、持仓量、涨停价、跌停价</td></tr>
+<tr><td><code>cn/future/base</code></td><td>1min</td><td>—</td><td>—</td><td>—</td></tr>
 </tbody>
 </table>
 
