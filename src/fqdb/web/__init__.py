@@ -9,7 +9,7 @@ from fqdb import api
 from fqdb.startup import autostart_enabled, select_client
 
 
-def run(*, data_dir=None, open_browser=True, port=0):
+def run(*, data_dir=None, open_browser=True, port=0, url_only=False):
     """Open the workbench and activate the independent BT service."""
     automatic = autostart_enabled()
     client = (
@@ -20,6 +20,9 @@ def run(*, data_dir=None, open_browser=True, port=0):
     endpoint, session = client.open_gateway(port=port, persistent=automatic)
     session_id = session["session_id"]
     url = endpoint["url"] + "/?session=" + session_id
+    if url_only:
+        print(url, flush=True)
+        return url
     headers = {"Authorization": "Bearer " + endpoint["token"]}
     print(f"FQDB gateway: {url}", flush=True)
     try:

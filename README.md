@@ -47,6 +47,25 @@ df = fqdb.load("cn/stock/base", frequency="1d", start="2005-01-04", end="2005-01
 print(df.head())
 ```
 
+### （三）Docker 部署
+
+在安装了 Docker Compose 的机器上，运行以下命令构建镜像并启动服务。
+
+```bash
+git clone https://github.com/FactorMatrix/FreeQuantDB.git
+cd FreeQuantDB
+docker compose up -d --build --wait
+docker compose exec fqdb fqdb gateway --url-only
+```
+
+在 30 秒内打开最后一条命令输出的管理链接。链接可使用一次，需要新链接时再次执行该命令。管理页默认使用本机端口 `8787`。部署在远程服务器时，可在自己的电脑上运行 `ssh -L 8787:127.0.0.1:8787 用户@服务器`，再用本机浏览器打开链接。
+
+磁力下载和做种使用 `46881` 的 TCP 和 UDP 端口。要接收公网入站连接，请在防火墙放行该端口。服务器位于路由器后面时，将这两种协议的同号端口转发到服务器。端口已被占用时，可在仓库的 `.env` 中设置 `FQDB_WEB_PORT` 和 `FQDB_BT_PORT` 后重新运行 Compose。
+
+行情、磁力目录和做种状态默认保存在 `data` 卷，数据根目录标识保存在 `config` 卷。首次部署想使用指定硬盘时，先创建一个容器用户（UID 10001）可写的目录，再在 `.env` 中将 `FQDB_DATA_VOLUME` 设为该目录的绝对路径。
+
+关闭管理页后容器继续做种。`docker compose down` 会停止服务并保留数据和配置，下次启动时接着使用。
+
 ## 四、自动更新
 
 订阅默认每 3 小时检查一次磁力目录。仅同步目录时，数据集可留空。

@@ -12,8 +12,9 @@ from ..util import FQDBError
 class Lifetime:
     ttl = 30.0
 
-    def __init__(self, owner):
+    def __init__(self, owner, *, resident=False):
         self.owner = owner
+        self.resident = resident
         self.sessions = {}
         self.lock = threading.RLock()
 
@@ -23,7 +24,9 @@ class Lifetime:
         enabled = bool(self.sessions)
         if self.owner.gateway_enabled != enabled:
             self.owner.set_gateway(enabled)
-        return enabled
+        # A container can accept new browser sessions while sharing is paused.
+        # Only live sessions activate the owner's interactive work.
+        return self.resident or enabled
 
     def has_gateway(self):
         with self.lock:
@@ -56,6 +59,16 @@ class Lifetime:
             session["browser_seen"] |= browser
             return {"session_id": session_id, "active": True, "browser_seen": session["browser_seen"]}
 
+    def claim_browser_entry(self, session_id):
+        """Exchange an unused Gateway link for browser access only once."""
+        with self.lock:
+            self._expire()
+            session = self.sessions.get(session_id)
+            if session is None or session["browser_seen"] or session.get("claimed"):
+                return False
+            session["claimed"] = True
+            return True
+
     def attach(self, session_id):
         with self.lock:
             self._expire()
@@ -80,10 +93,10 @@ class Lifetime:
         with self.lock:
             if session_id in self.sessions:
                 self.sessions[session_id]["deadline"] = time.monotonic() + grace
-            self._expire()
-            return {"status": "closed", "gateway": bool(self.sessions)}
+            return {"status": "closed", "gateway": self._expire()}
 
     def close_all(self):
         with self.lock:
+            self.resident = False
             self.sessions.clear()
             self._expire()

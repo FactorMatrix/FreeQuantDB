@@ -2,7 +2,36 @@ from fastapi.testclient import TestClient
 
 from fqdb.config import Config
 from fqdb.service.core import Owner
+from fqdb.service.lifetime import Lifetime
 from fqdb.web.app import create_app
+
+
+def test_container_gateway_exchanges_each_link_for_one_browser_cookie(data_root):
+    owner = Owner(Config(data_root))
+    owner.lifetime = Lifetime(owner, resident=True)
+    owner.start()
+    try:
+        app = create_app(owner, "test-token", require_gateway_session=True)
+        with TestClient(app, base_url="http://localhost") as browser, TestClient(
+            app, base_url="http://localhost"
+        ) as other:
+            for path in ("/", "/?session=invalid", "/api/status"):
+                rejected = other.get(path)
+                assert rejected.status_code == 401 and "set-cookie" not in rejected.headers
+            assert other.post("/api/action/gateway_open", json={}).status_code == 401
+            session = browser.post(
+                "/api/action/gateway_open", json={}, headers={"Authorization": "Bearer test-token"}
+            ).json()["session_id"]
+            link = f"/?session={session}"
+            assert other.get(link, headers={"sec-fetch-site": "cross-site"}).status_code == 403
+            assert browser.get(link).status_code == 200
+            assert other.get(link).status_code == 401
+            assert browser.get("/api/health").status_code == 200
+            browser.post("/api/action/gateway_close", json={"session_id": session}).raise_for_status()
+            assert browser.get("/").status_code == 200
+            assert other.get("/").status_code == 401
+    finally:
+        owner.close()
 
 
 def test_local_web_security_real_publish_query_and_settings(data_root):

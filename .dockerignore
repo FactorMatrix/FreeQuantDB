@@ -1,0 +1,13 @@
+**
+!pyproject.toml
+!MANIFEST.in
+!README.md
+!LICENSE
+!src/_fqdb_cli.py
+!src/fqdb/**/*.py
+!src/fqdb/web/static/**/*.js
+!src/fqdb/web/static/*.html
+!src/fqdb/web/static/*.css
+!src/fqdb/web/static/*.svg
+!src/fqdb/web/static/*.woff2
+!src/fqdb/web/static/console-han-OFL.txt

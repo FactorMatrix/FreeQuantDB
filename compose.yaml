@@ -1,0 +1,35 @@
+services:
+  fqdb:
+    image: ${FQDB_IMAGE:-freequantdb:local}
+    build: .
+    pull_policy: build
+    restart: unless-stopped
+    stop_grace_period: 45s
+    environment:
+      FQDB_WEB_PORT: "${FQDB_WEB_PORT:-8787}"
+      FQDB_BT_PORT: "${FQDB_BT_PORT:-46881}"
+    ports:
+      - "127.0.0.1:${FQDB_WEB_PORT:-8787}:${FQDB_WEB_PORT:-8787}/tcp"
+      - "${FQDB_BT_PORT:-46881}:${FQDB_BT_PORT:-46881}/tcp"
+      - "${FQDB_BT_PORT:-46881}:${FQDB_BT_PORT:-46881}/udp"
+    volumes:
+      - "${FQDB_DATA_VOLUME:-data}:/data"
+      - config:/home/fqdb/.config/fqdb
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import http.client, os
+          c = http.client.HTTPConnection("127.0.0.1", int(os.environ["FQDB_WEB_PORT"]), timeout=3)
+          c.request("GET", "/static/icons.svg")
+          raise SystemExit(c.getresponse().status != 200)
+      interval: 30s
+      start_period: 15s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  data:
+  config:

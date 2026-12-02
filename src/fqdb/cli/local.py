@@ -19,7 +19,7 @@ def _init(client, _):
 def _gateway(_, args):
     from ..web import run
 
-    run(open_browser=not args["no_browser"], port=args["port"])
+    run(open_browser=not args["no_browser"], port=args["port"], url_only=args["url_only"])
 
 
 def _service(client, args):
@@ -80,6 +80,7 @@ def register(cli):
     cli.add("init", "Save a default data root; other commands initialize automatically", _init)
     gateway = cli.add("gateway", "Open the management web UI; Ctrl+C closes this gateway session", _gateway)
     gateway.add_argument("--no-browser", action="store_true", help="Print the URL without opening a browser")
+    gateway.add_argument("--url-only", action="store_true", help="Print a short-lived browser link and exit")
     gateway.add_argument("--port", type=int, default=0)
     service = cli.add("service", "Inspect or stop the active worker", _service)
     service.add_argument("operation", choices=["stop", "status"])

@@ -7,7 +7,7 @@ import secrets
 import threading
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from ..config import DataRootUnavailable
@@ -19,7 +19,7 @@ from .dashboard import Dashboard, UnknownView
 STATIC = Path(__file__).parent / "static"
 
 
-def create_app(owner, token):
+def create_app(owner, token, *, require_gateway_session=False):
     app = FastAPI(title="FreeQuantDB", docs_url=None, redoc_url=None, openapi_url=None)
     if not hasattr(owner, "lifetime"):
         owner.lifetime = Lifetime(owner)
@@ -29,6 +29,12 @@ def create_app(owner, token):
         owner.lifecycle_lock = threading.RLock()
         owner.lifecycle_stopping = False
     dashboard = Dashboard(owner)
+
+    def authenticated(request):
+        supplied = request.headers.get("authorization", "").removeprefix("Bearer ") or request.cookies.get(
+            "fqdb", ""
+        )
+        return secrets.compare_digest(supplied.encode(), token.encode())
 
     @app.middleware("http")
     async def local_access(request: Request, call_next):
@@ -40,12 +46,8 @@ def create_app(owner, token):
             return JSONResponse({"error": "Cross-origin control is disabled"}, 403)
         if request.headers.get("sec-fetch-site") == "cross-site":
             return JSONResponse({"error": "Cross-site access is disabled"}, 403)
-        if request.url.path.startswith("/api/"):
-            supplied = request.headers.get("authorization", "").removeprefix(
-                "Bearer "
-            ) or request.cookies.get("fqdb", "")
-            if not secrets.compare_digest(supplied, token):
-                return JSONResponse({"error": "Service token required"}, 401)
+        if request.url.path.startswith("/api/") and not authenticated(request):
+            return JSONResponse({"error": "Service token required"}, 401)
         try:
             owner.config.check_available()
         except DataRootUnavailable as exc:
@@ -69,10 +71,14 @@ def create_app(owner, token):
             "default-src 'self'; style-src 'self'; script-src 'self'; frame-ancestors 'none'"
         )
         response.headers["Cache-Control"] = "no-store"
+        response.headers["Referrer-Policy"] = "no-referrer"
         return response
 
     @app.get("/")
-    def index():
+    def index(request: Request):
+        if require_gateway_session and not authenticated(request):
+            if not owner.lifetime.claim_browser_entry(request.query_params.get("session")):
+                return PlainTextResponse("请运行 docker compose exec fqdb fqdb gateway --url-only 获取管理链接。", 401)
         response = FileResponse(STATIC / "index.html")
         response.set_cookie("fqdb", token, httponly=True, samesite="strict")
         return response

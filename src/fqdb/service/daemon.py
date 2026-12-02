@@ -1,4 +1,4 @@
-"""Detached worker for Gateway leases, subscriptions, transfers and sharing."""
+"""Data-root worker for local Gateway leases and persistent container deployments."""
 
 from __future__ import annotations
 
@@ -48,13 +48,41 @@ def process_alive(pid):
     return True
 
 
-def serve(root=None, port=0):
+def _container_port(name, default):
+    try:
+        value = int(os.environ.get(name, default))
+    except ValueError:
+        value = 0
+    if not 1 <= value <= 65535:
+        raise SystemExit(f"{name} must be an integer from 1 to 65535")
+    return value
+
+
+def _check_bt_port(port):
+    # libtorrent may fall back to another port if only one transport can bind.
+    for protocol in (socket.SOCK_STREAM, socket.SOCK_DGRAM):
+        with socket.socket(socket.AF_INET, protocol) as probe:
+            if protocol == socket.SOCK_STREAM:
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                probe.bind(("0.0.0.0", port))
+            except OSError as exc:
+                raise SystemExit(f"Could not bind BT {protocol.name} port {port}: {exc}") from exc
+
+
+def serve(root=None, port=0, *, container=False):
+    bt_port = None
+    if container:
+        port = _container_port("FQDB_WEB_PORT", 8787)
+        bt_port = _container_port("FQDB_BT_PORT", 46881)
+        if port == bt_port:
+            raise SystemExit("FQDB_WEB_PORT and FQDB_BT_PORT must be different")
     config = Config(root).ensure()
     with config.pin():
-        _serve(config, port)
+        _serve(config, port, bt_port=bt_port)
 
 
-def _serve(config, port):
+def _serve(config, port, *, bt_port=None):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 
     def storage_unavailable(error):
@@ -73,14 +101,28 @@ def _serve(config, port):
     stop_monitor = threading.Event()
     endpoint_path = runtime_path(config.root, "state") / "service.json"
     try:
+        container = bt_port is not None
+        host = "0.0.0.0" if container else "127.0.0.1"
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind((host, port))
+        sock.listen(128)
+        if container:
+            settings = config.read()
+            if settings["auto_seed"]:
+                _check_bt_port(bt_port)
+            listen = f"{host}:{bt_port}"
+            if settings["listen"] != listen:
+                config.update(listen=listen)
+            config.remember()
         owner = Owner(config)
         owner.storage_unavailable = storage_unavailable
-        owner.lifetime = Lifetime(owner)
+        owner.lifetime = Lifetime(owner, resident=container)
         owner.lifecycle_requests = 0
         owner.lifecycle_lock = threading.RLock()
         owner.lifecycle_stopping = False
         token = secrets.token_urlsafe(32)
-        app = create_app(owner, token)
+        app = create_app(owner, token, require_gateway_session=True) if container else create_app(owner, token)
 
         class WorkerServer(uvicorn.Server):
             def handle_exit(self, sig, frame):
@@ -91,16 +133,9 @@ def _serve(config, port):
                 # endpoint metadata and the data-root lock are released first.
                 owner.shutdown()
 
-        server = WorkerServer(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+        server = WorkerServer(uvicorn.Config(app, host=host, port=port, log_level="warning"))
         owner.lifecycle_exiting = lambda: server.should_exit
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.bind(("127.0.0.1", port))
-        sock.listen(128)
         url = f"http://127.0.0.1:{sock.getsockname()[1]}"
-        config.check_available()
-        atomic_json(endpoint_path, {"url": url, "token": token, "pid": os.getpid()})
-        endpoint_path.chmod(0o600)
 
         def shutdown():
             owner.lifecycle_stopping = True
@@ -109,6 +144,15 @@ def _serve(config, port):
 
         owner.shutdown = shutdown
         owner.start()
+        if container:
+            owner.activate_background(explicit=True)
+            if owner.seeding.enabled:
+                session = owner.engine.session
+                if not session.is_listening() or session.listen_port() != bt_port:
+                    raise SystemExit(f"Could not bind BT listen port {bt_port}")
+        config.check_available()
+        atomic_json(endpoint_path, {"url": url, "token": token, "pid": os.getpid()})
+        endpoint_path.chmod(0o600)
 
         def supervise():
             idle_since = time.monotonic()
@@ -173,6 +217,10 @@ def _serve(config, port):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-dir")
-    parser.add_argument("--port", type=int, default=0)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--port", type=int, default=0)
+    mode.add_argument(
+        "--container", action="store_true", help="Run a persistent container gateway and BT worker"
+    )
     args = parser.parse_args()
-    serve(args.data_dir, args.port)
+    serve(args.data_dir, args.port, container=args.container)
