@@ -1,5 +1,6 @@
 """Synthetic loopback swarms, including a client with no FQDB metadata cache."""
 
+from contextlib import ExitStack
 import os
 from pathlib import Path
 import time
@@ -29,7 +30,7 @@ def wait_for(predicate, timeout=20):
 
 
 def download_magnet(root, magnet, port, filename):
-    """Connect an ordinary native client with only the advertised magnet."""
+    """Download the advertised magnet using an explicit loopback peer."""
     session = lt.session(
         {
             "listen_interfaces": "127.0.0.1:0",
@@ -131,6 +132,111 @@ def test_gateway_download_seeds_original_magnet_after_exit_and_restart(data_root
             if client.endpoint():
                 client.call("shutdown")
             wait_for(lambda: client.endpoint() is None)
+
+
+def test_download_and_reseed_by_dht_without_peer_addresses(data_root, monkeypatch):
+    publisher_root = data_root / "SYNTHETIC-publisher"
+    store, _, _ = setup_store(publisher_root)
+    entry = store.entries()[0]
+    original = (publisher_root / entry.file).read_bytes()
+    source = mirror(publisher_root)
+
+    # Keep DHT on loopback while disabling the other discovery paths.
+    native_session = lt.session
+    local_dht = {
+        "enable_lsd": False,
+        "dht_restrict_routing_ips": False,
+        "dht_restrict_search_ips": False,
+        "dht_block_ratelimit": 1000,
+    }
+    router = native_session(
+        local_dht
+        | {
+            "listen_interfaces": "127.0.0.1:0",
+            "enable_dht": True,
+            "enable_upnp": False,
+            "enable_natpmp": False,
+            "dht_bootstrap_nodes": "",
+            "alert_mask": int(lt.alert.category_t.dht_notification),
+        }
+    )
+    bootstrap = ("127.0.0.1", router.listen_port())
+    restarted_listen = "127.0.0.4:0"
+
+    def isolated_session(settings):
+        if not settings.get("enable_dht"):
+            return native_session(settings)
+        settings = settings | local_dht | {"dht_bootstrap_nodes": ""}
+        if settings["listen_interfaces"] == restarted_listen:
+            # Require the new downloader to find and dial the restarted relay.
+            settings.update(enable_outgoing_tcp=False, enable_outgoing_utp=False, enable_dht=False)
+        session = native_session(settings)
+        session.add_dht_node(bootstrap)
+        return session
+
+    monkeypatch.setattr(lt, "session", isolated_session)
+
+    def start_node(stack, root, listen):
+        config = loopback_config(root)
+        config.update(listen=listen, discovery=True, max_retries=0)
+        owner = Owner(config)
+        stack.callback(owner.close)
+        owner.start()
+        owner.activate_background(explicit=True)
+        return owner
+
+    def seeding(owner):
+        return any(row["id"] == entry.info_hash and row["seeding"] for row in owner.transfer_status())
+
+    def enqueue(owner):
+        owner.catalogs.add(str(source))
+        package = owner.catalogs.plan(
+            {
+                "dataset": entry.dataset,
+                "frequency": entry.frequency,
+                "start_date": entry.trading_date,
+                "end_date": entry.trading_date,
+            },
+            download=True,
+        )
+        assert package["task_ids"] == [entry.info_hash]
+
+    def verify_download(owner):
+        def finished():
+            task = owner.store.task(entry.info_hash)
+            return task if task["status"] in ("complete", "failed") else None
+
+        task = wait_for(finished, timeout=35)
+        assert task["status"] == "complete", task
+        assert task["body"]["entry"]["magnet"] == entry.magnet
+        assert task["metrics"]["metadata_validated"] and task["metrics"]["bt_pieces_verified"]
+        assert (owner.config.root / entry.file).read_bytes() == original
+        wait_for(lambda: seeding(owner))
+
+    relay_root = data_root / "SYNTHETIC-relay"
+    with ExitStack() as swarm:
+        publisher = start_node(swarm, publisher_root, "127.0.0.2:0")
+        relay = start_node(swarm, relay_root, "127.0.0.3:0")
+        wait_for(lambda: seeding(publisher))
+        enqueue(relay)
+        verify_download(relay)
+
+    # Let a fresh downloader look up the magnet before the relay comes back.
+    router.pop_alerts()
+    with ExitStack() as swarm:
+        next_receiver = start_node(swarm, data_root / "SYNTHETIC-next", "127.0.0.5:0")
+        enqueue(next_receiver)
+        wait_for(
+            lambda: any(
+                isinstance(alert, lt.dht_announce_alert) and str(alert.info_hash) == entry.info_hash
+                for alert in router.pop_alerts()
+            )
+        )
+        relay = start_node(swarm, relay_root, restarted_listen)
+        wait_for(lambda: seeding(relay))
+        # The relay's local files can be ready before it joins the DHT.
+        relay.engine.session.apply_settings({"enable_dht": True})
+        verify_download(next_receiver)
 
 
 def test_gateway_seeds_verified_files_without_resuming_an_interrupted_task(data_root):

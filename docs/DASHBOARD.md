@@ -52,7 +52,11 @@ fqdb -d /path/to/fqdb-data provider stop
 
 网页使用 MB/s，500 KB/s 显示为 0.5 MB/s。`provider start --upload-limit` 使用 B/s。将纯做种上限设为 `0` 时，纯做种也不限速。
 
-新安装默认启用 DHT、PEX 等节点发现，并在本机 IPv4 网络接口上监听 BT。已有监听地址和发现设置继续生效，管理网页默认只监听 `127.0.0.1`。公网可达性取决于 NAT、端口和对端在线情况。局域网也可通过 `fqdb peers add NODE_IP NODE_PORT` 添加已知节点。
+新安装默认启用 DHT、PEX 等节点发现，并在本机 IPv4 网络接口上监听 BT。FQDB 使用多个公共 DHT 引导入口加入网络，通过数据包的 info-hash 寻找在线节点。发布的磁力链接只需标识数据包，接收者无需填写做种者的地址。
+
+下载完成后，后台会用原来的 info-hash 继续做种。只要有可连接的节点提供完整数据，后续用户就能用同一个磁力链接下载，即使最初的发布者已经下线。公网连接取决于双方网络的 NAT 和防火墙。
+
+已有监听地址和发现设置继续生效，管理网页默认只监听 `127.0.0.1`。局域网也可通过 `fqdb peers add NODE_IP NODE_PORT` 添加已知节点。
 
 ```bash
 fqdb -d /path/to/fqdb-data provider priority set 192.0.2.10 --level high

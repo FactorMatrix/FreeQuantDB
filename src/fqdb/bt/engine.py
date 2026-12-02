@@ -21,6 +21,8 @@ from ..util import FQDBError, atomic_bytes
 
 log = logging.getLogger(__name__)
 PEX_ENCRYPTION = 1
+DHT_BOOTSTRAP_NODES = "dht.libtorrent.org:25401,dht.transmissionbt.com:6881"
+DHT_LOOKUP_RETRY_SECONDS = 15
 
 
 class Engine:
@@ -33,6 +35,7 @@ class Engine:
             {
                 "listen_interfaces": settings["listen"],
                 "enable_dht": settings["discovery"],
+                "dht_bootstrap_nodes": DHT_BOOTSTRAP_NODES,
                 "enable_lsd": settings["discovery"],
                 "enable_upnp": False,
                 "enable_natpmp": False,
@@ -49,6 +52,7 @@ class Engine:
                     lt.alert.category_t.error_notification
                     | lt.alert.category_t.storage_notification
                     | lt.alert.category_t.status_notification
+                    | lt.alert.category_t.dht_notification
                 ),
             }
         )
@@ -60,6 +64,8 @@ class Engine:
         self.errors = {}
         self.metadata_pending = set()
         self.metadata_audit = {}
+        self.dht_seed_announces = set()
+        self.dht_retry_at = {}
 
     def prepare(self, params):
         params.flags &= ~(
@@ -186,6 +192,8 @@ class Engine:
         self.uploads.discard(identity)
         self.resume_seeds.discard(identity)
         self.metadata_pending.discard(identity)
+        self.dht_seed_announces.discard(identity)
+        self.dht_retry_at.pop(identity, None)
         self._release_staging(identity)
 
     def promote(self, identity, source, final):
@@ -204,6 +212,9 @@ class Engine:
         self.moves[identity] = (source, stat.st_dev, stat.st_ino)
         self.uploads.add(identity)
         self.resume_seeds.add(identity)
+        if self.discovery:
+            self.dht_seed_announces.add(identity)
+        self.dht_retry_at.pop(identity, None)
 
     def _release_staging(self, identity):
         move = self.moves.pop(identity, None)
@@ -220,17 +231,35 @@ class Engine:
             log.warning("Could not remove completed staging file for %s", identity, exc_info=True)
 
     def connect(self, peers):
-        if not peers:
+        if not self.discovery and not peers:
             return
-        for identity, h in list(self.handles.items()):
-            if identity not in self.uploads and h.is_valid() and not h.status().is_seeding:
-                for host, port in peers:
-                    # A configured endpoint supplies no uTP capability hint.
-                    h.connect_peer((host, int(port)), 0, PEX_ENCRYPTION)
+        # One announcement per service discovery tick as restored seeds come online.
+        if self.discovery and self.dht_seed_announces:
+            self.handles[self.dht_seed_announces.pop()].force_dht_announce()
+        now = time.monotonic()
+        for identity, handle in self.handles.items():
+            if identity in self.uploads or not handle.is_valid():
+                continue
+            status = handle.status()
+            if status.is_seeding and identity not in self.metadata_pending:
+                continue
+            if self.discovery and not status.num_peers:
+                # Look up fresh endpoints before the transfer times out when
+                # the initial announce missed a newly online seeder.
+                retry_at = self.dht_retry_at.setdefault(identity, now + DHT_LOOKUP_RETRY_SECONDS)
+                if now >= retry_at:
+                    handle.force_dht_announce()
+                    self.dht_retry_at[identity] = now + DHT_LOOKUP_RETRY_SECONDS
+            for host, port in peers:
+                # A configured endpoint supplies no uTP capability hint.
+                handle.connect_peer((host, int(port)), 0, PEX_ENCRYPTION)
 
     def poll(self):
         for alert in self.session.pop_alerts():
-            if isinstance(alert, lt.save_resume_data_alert):
+            if isinstance(alert, lt.dht_bootstrap_alert):
+                # Seeds restored before the DHT started can miss the first announcement.
+                self.dht_seed_announces.update(self.uploads)
+            elif isinstance(alert, lt.save_resume_data_alert):
                 identity = str(alert.params.info_hashes.v1)
                 atomic_bytes(
                     runtime_path(self.root, "state") / f"{identity}.fastresume",
