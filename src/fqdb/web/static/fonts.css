@@ -1,0 +1,14 @@
+/*
+ * Offline CJK fallback for the console, subset from Noto Sans SC (SIL OFL 1.1).
+ * Source: https://github.com/google/fonts/tree/38f49ace70adb7c6cfa5953562eba3fd59a01cb7/ofl/notosanssc
+ * This subset covers Chinese characters and punctuation used by the public
+ * FreeQuantDB package, catalog and documentation. License: console-han-OFL.txt.
+ */
+@font-face {
+  font-family: "FQDB Console Han";
+  src: url("./console-han.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range: U+3000-303F, U+3400-9FFF, U+FF00-FFEF;
+}

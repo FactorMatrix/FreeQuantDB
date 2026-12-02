@@ -83,7 +83,7 @@ const taskTable = (tasks) =>
         title: "原因",
         render: (r) =>
           r.reason
-            ? `<span class="truncate" title="${esc(r.reason)}">${esc(reasonText(r.reason)[0])}</span>`
+            ? `<span class="truncate" title="${esc(reasonText(r.reason)[1])}">${esc(reasonText(r.reason)[0])}</span>`
             : "—",
       },
       { title: "操作", render: taskActions },
@@ -129,24 +129,26 @@ export async function downloads(ctx) {
   const focusSubscriptions = ctx.state.focusTransferSubscriptions;
   ctx.state.focusTransferSubscriptions = false;
   const settingsOpen = focusSubscriptions || ctx.state.transferSettingsOpen;
-  const filters = `<select id="task-status" aria-label="任务状态筛选">${options(
+  const filters = `<label>任务状态<select id="task-status" aria-label="任务状态筛选">${options(
     taskFilters.map((k) => [k, taskLabel(k)]),
     ctx.state.taskStatus,
     "全部状态",
-  )}</select><select id="task-group" aria-label="任务汇总方式">${options(
+  )}</select></label><label>分组方式<select id="task-group" aria-label="任务汇总方式">${options(
     [
       ["month", "按月汇总"],
       ["year", "按年汇总"],
       ["day", "文件任务列表"],
     ],
     ctx.state.taskGroup || "month",
-  )}</select>`;
+  )}</select></label>`;
   $("#view").innerHTML = `
     <div class="ops-download-scope">${scopeControls(ctx, "download")}</div>
     <section class="panel ops-download-preview" id="download-plan" aria-label="下载预览" hidden></section>
     <div class="ops-workspace">
       <section class="panel ops-task-panel" aria-labelledby="task-queue-title">
-        <div class="panel-header"><h2 id="task-queue-title" tabindex="-1">任务队列</h2><button type="button" id="new-download" class="button button-primary">新建下载</button></div>
+        <div class="panel-header"><h2 id="task-queue-title" tabindex="-1">任务队列</h2>
+          <button type="button" id="new-download" class="button button-primary"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#download"/></svg>新建下载</button>
+        </div>
         <div class="metric-grid ops-task-metrics" id="task-metrics" aria-label="筛选范围内的任务统计"></div>
         <div class="filter-bar ops-task-filters">${filters}</div>
         <div id="task-board"></div>
@@ -162,7 +164,7 @@ export async function downloads(ctx) {
     ]
       .map(
         ([k, t]) =>
-          `<button type="button" class="${mode === k ? "active" : ""}" data-mode="${k}">${t}</button>`,
+          `<button type="button" class="${mode === k ? "active" : ""}" data-mode="${k}" aria-pressed="${mode === k}">${t}</button>`,
       )
       .join("")}</div>
     <form id="download-form"><div class="form-row" id="download-period" data-mode="${mode}">
@@ -179,7 +181,7 @@ export async function downloads(ctx) {
             ? `<label>年份<input name="year" type="number" min="1" max="9999" value="${esc(year)}" required></label>`
             : `<label>开始日期<input name="start_date" type="date" value="${esc(range.start_date || "")}" required></label><label>结束日期<input name="end_date" type="date" value="${esc(end)}" required></label>`
     }
-    <button class="button button-primary" id="plan" type="submit">预览计划</button></div></form>
+    <button class="button button-primary" id="plan" type="submit">预览下载计划</button></div></form>
         </div>
       </details>
     </div>
@@ -297,7 +299,7 @@ export async function downloads(ctx) {
           { title: "大小", render: (r) => bytes(r.package.size_bytes) },
         ], data.items, "本地目录中没有匹配的数据包。", "plan-table")}
         ${pager(data, "plan")}
-        <div class="plan-footer"><button class="button button-primary" id="sync" ${data.to_download ? "" : "disabled"}>执行下载 · ${num(data.to_download)} 个数据包</button></div>`;
+        <div class="plan-footer"><button class="button button-primary" id="sync" ${data.to_download ? "" : "disabled"}><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#magnet"/></svg>开始磁力下载 · ${num(data.to_download)} 个数据包</button></div>`;
     if (offset === 0) previewPanel.scrollIntoView({ block: "nearest" });
     $("#sync").onclick = (event) =>
       ctx.run(async () => {
@@ -417,7 +419,9 @@ export async function downloads(ctx) {
                 )}</span></summary><div class="group-days" data-group-days="${i}"></div></details>`,
           )
           .join("") + pager(pageData, "task-groups")
-      : empty("暂无下载任务");
+      : ctx.state.taskStatus
+        ? empty("当前筛选下暂无任务", "可在任务状态中选择其他状态。")
+        : empty("暂无下载任务", "选择数据集和日期范围，预览后可开始磁力下载。");
     bindPager("task-groups", pageData, (offset) => {
       ctx.state.taskGroupOffset = offset;
       ctx.run(() => ctx.updateTasks());

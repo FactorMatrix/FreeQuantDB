@@ -4,6 +4,8 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>FreeQuantDB · 数据工作台</title>
+    <link rel="icon" type="image/svg+xml" href="/static/brand.svg" />
+    <link rel="stylesheet" href="/static/fonts.css" />
     <link rel="stylesheet" href="/static/style.css" />
     <link rel="stylesheet" href="/static/overview.css" />
     <link rel="stylesheet" href="/static/catalog.css" />
@@ -15,25 +17,25 @@
     <div class="app-shell">
       <aside class="sidebar">
         <a class="brand-lockup" href="#/overview">
-          <span class="brand-mark" aria-hidden="true">FQ</span><strong>FreeQuantDB</strong>
+          <img class="brand-mark" src="/static/brand.svg" width="28" height="28" alt=""><strong>FreeQuantDB</strong>
         </a>
         <nav aria-label="主导航">
           <div class="nav-group">
             <span class="nav-caption">数据</span>
-            <a href="#/overview" data-page="overview">概览</a>
-            <a href="#/datasets" data-page="datasets">数据集</a>
-            <a href="#/validation" data-page="validation">质量</a>
+            <a href="#/overview" data-page="overview"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#grid"></use></svg>概览</a>
+            <a href="#/datasets" data-page="datasets"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#database"></use></svg>数据集</a>
+            <a href="#/validation" data-page="validation"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#shield"></use></svg>质量</a>
           </div>
           <div class="nav-group">
             <span class="nav-caption">管理</span>
-            <a href="#/downloads" data-page="downloads">传输<span id="nav-task-count" class="nav-count" hidden></span></a>
-            <a href="#/settings" data-page="settings">设置</a>
+            <a href="#/downloads" data-page="downloads"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#transfer"></use></svg>传输<span id="nav-task-count" class="nav-count" hidden></span></a>
+            <a href="#/settings" data-page="settings"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#settings"></use></svg>设置</a>
           </div>
         </nav>
         <div class="sidebar-bottom">
           <div id="connection" class="connection-state" role="status">连接服务中</div>
           <button id="exit-gateway" class="button button-ghost" type="button">
-            退出管理界面
+            <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#exit"></use></svg>退出管理界面
           </button>
         </div>
       </aside>
@@ -42,8 +44,8 @@
           <h1 id="title" tabindex="-1">概览</h1>
           <div class="heading-tools">
             <div id="heading-actions" class="action-row"></div>
-            <button id="refresh" class="button" type="button">刷新本地</button>
-            <button id="refresh-magnets" class="button button-primary" type="button" hidden>更新磁力链接</button>
+            <button id="refresh" class="button" type="button"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#refresh"></use></svg>刷新本地</button>
+            <button id="refresh-magnets" class="button button-primary" type="button" hidden><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#magnet"></use></svg>更新磁力链接</button>
           </div>
         </header>
         <nav

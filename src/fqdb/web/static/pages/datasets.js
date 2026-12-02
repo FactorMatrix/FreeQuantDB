@@ -1,4 +1,4 @@
-import { bindDatasetLinks } from "../components/datasets.js";
+import { bindDatasetLinks, datasetTier } from "../components/datasets.js";
 import { $, $$, bindPager, bytes, datasetLabel, datasetName, esc, human, num, options, pager, pill } from "../ui.js";
 
 const statuses = [
@@ -13,9 +13,10 @@ const statuses = [
 ];
 const columns = [
   ["dataset", "数据集"],
+  ["tier", "数据层"],
   ["frequency", "频率"],
   ["", "状态"],
-  ["local", "本地 / 目录"],
+  ["local", "本地 / 目录包"],
   ["latest_local", "本地实测至"],
   ["bytes", "本地体积"],
 ];
@@ -25,17 +26,19 @@ const choices = (rows, key) => [...new Set(rows.map((r) => r[key]))].sort();
 function datasetRows(rows) {
   return rows.map((row) => `
     <tr>
-      <td><button type="button" class="text-link catalog-dataset-name" data-open-dataset="${esc(row.dataset)}" data-frequency="${esc(row.frequency)}">${esc(datasetLabel(row))}</button><span class="cell-sub">${esc(row.dataset)}</span></td>
+      <td><button type="button" class="text-link catalog-dataset-name" data-open-dataset="${esc(row.dataset)}" data-frequency="${esc(row.frequency)}">${esc(datasetLabel(row))}</button><span class="cell-sub catalog-code">${esc(row.dataset)}</span></td>
+      <td class="catalog-tier">${datasetTier(row)}</td>
       <td class="catalog-frequency">${esc(human(row.frequency))}</td>
       <td>${pill(row.status, row.status === "no_peers" ? "等待节点" : undefined)}</td>
       <td><div class="catalog-row-coverage">${row.published > 0 ? `<progress max="${row.published}" value="${row.local}" aria-label="本地数据包占目录数据包"></progress>` : ""}<span>${num(row.local)} / ${num(row.published)}</span></div></td>
-      <td class="catalog-date">${esc(row.latest_local || (row.local ? "待核对" : "—"))}</td>
+      <td class="catalog-date">${esc(row.latest_local || (row.local ? "待核对" : "—"))}${row.latest_published ? `<span class="cell-sub">目录至 ${esc(row.latest_published)}</span>` : ""}</td>
       <td class="numeric">${bytes(row.bytes)}</td>
     </tr>`).join("");
 }
 
 function sortValue(row, key) {
   if (key === "dataset") return datasetLabel(row);
+  if (key === "tier") return datasetTier(row);
   if (key === "frequency") return human(row.frequency);
   return row[key];
 }
@@ -56,12 +59,14 @@ export async function datasets(ctx) {
     market: "",
     asset: "",
     frequency: "",
+    tier: "",
     status: "",
-    sort: "dataset",
+    sort: "tier",
     direction: 1,
     offset: 0,
   });
   const assets = () => choices(rows.filter((r) => !filters.market || r.market === filters.market), "asset");
+  const tiers = [...new Set(rows.map(datasetTier))].sort();
   const availableStatuses = statuses.filter(([key]) => !key || rows.some((r) => r.status === key));
   if (!availableStatuses.some(([key]) => key === filters.status)) filters.status = "";
   const view = $("#view");
@@ -71,10 +76,11 @@ export async function datasets(ctx) {
         <label class="catalog-search">
           <input id="dataset-search" type="search" placeholder="搜索名称、市场、资产或频率" value="${esc(filters.search)}" aria-label="搜索数据集" autocomplete="off">
         </label>
-        <div class="catalog-selects">
-          <select id="market-filter" aria-label="市场筛选">${options(choices(rows, "market"), filters.market, "全部市场")}</select>
-          <select id="asset-filter" aria-label="资产筛选">${options(assets(), filters.asset, "全部资产")}</select>
-          <select id="frequency-filter" aria-label="频率筛选">${options(choices(rows, "frequency"), filters.frequency, "全部频率")}</select>
+        <div class="catalog-selects" role="group" aria-label="数据范围">
+          <label>市场<select id="market-filter" aria-label="市场筛选">${options(choices(rows, "market"), filters.market, "全部市场")}</select></label>
+          <label>资产<select id="asset-filter" aria-label="资产筛选">${options(assets(), filters.asset, "全部资产")}</select></label>
+          <label>数据层<select id="tier-filter" aria-label="数据层筛选">${options(tiers, filters.tier, "全部层级")}</select></label>
+          <label>频率<select id="frequency-filter" aria-label="频率筛选">${options(choices(rows, "frequency"), filters.frequency, "全部频率")}</select></label>
         </div>
         <span class="panel-meta" id="dataset-count"></span>
       </div>
@@ -98,8 +104,9 @@ export async function datasets(ctx) {
     const matching = rows.filter((r) => {
       if (filters.market && r.market !== filters.market) return false;
       if (filters.asset && r.asset !== filters.asset) return false;
+      if (filters.tier && datasetTier(r) !== filters.tier) return false;
       if (filters.frequency && r.frequency !== filters.frequency) return false;
-      const description = `${datasetLabel(r)} ${r.dataset} ${datasetName(r.dataset)} ${r.frequency} ${human(r.frequency)}`.toLowerCase();
+      const description = `${datasetLabel(r)} ${r.dataset} ${datasetName(r.dataset)} ${datasetTier(r)} ${r.frequency} ${human(r.frequency)}`.toLowerCase();
       return search.every((term) => description.includes(term));
     });
     const filtered = matching.filter((r) => !filters.status || r.status === filters.status);
@@ -141,6 +148,7 @@ export async function datasets(ctx) {
     filter("market", filters.market);
   };
   $("#asset-filter", view).onchange = (event) => filter("asset", event.target.value);
+  $("#tier-filter", view).onchange = (event) => filter("tier", event.target.value);
   $("#frequency-filter", view).onchange = (event) => filter("frequency", event.target.value);
   $$("[data-dataset-status]", view).forEach((button) => {
     button.onclick = () => filter("status", button.dataset.datasetStatus);
@@ -148,7 +156,7 @@ export async function datasets(ctx) {
   $$("[data-dataset-sort]", view).forEach((button) => {
     button.onclick = () => {
       const sort = button.dataset.datasetSort;
-      filters.direction = sort === filters.sort ? -filters.direction : (["dataset", "frequency"].includes(sort) ? 1 : -1);
+      filters.direction = sort === filters.sort ? -filters.direction : (["dataset", "frequency", "tier"].includes(sort) ? 1 : -1);
       filter("sort", sort);
     };
   });

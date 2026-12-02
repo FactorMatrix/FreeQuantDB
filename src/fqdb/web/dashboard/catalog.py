@@ -120,7 +120,13 @@ class CatalogViews:
             raise FQDBError("include_runtime must be true or false")
         datasets, packages, groups, issues = self._snapshot()
         tasks = [self.owner.transfers.task_state(task) for task in self.owner.store.tasks(newest_first=True)]
-        rows = [_scope_stats(d, groups[d["scope"]]) for d in datasets]
+        rows = []
+        for dataset in datasets:
+            scoped = groups[dataset["scope"]]
+            years = defaultdict(Counter)
+            for package in scoped:
+                years[package["period"][:4]][package["status"]] += 1
+            rows.append(_scope_stats(dataset, scoped) | {"years": dict(years)})
         counts = Counter(p["status"] for p in packages)
         issues = [issue for issue in issues if issue["code"] in ("dataset_descriptor", "package_descriptor")]
         result = {

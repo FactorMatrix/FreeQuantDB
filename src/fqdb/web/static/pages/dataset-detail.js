@@ -30,11 +30,11 @@ function treeMarkup(ctx) {
       const open = selected.dataset === node.path || selected.dataset.startsWith(node.path + "/");
       return `<details data-tree-level="${node.level}" ${open ? "open" : ""}>
         <summary>${esc(human(node.part))}</summary>
-        ${render(node.children)}
+        <div class="catalog-branches">${render(node.children)}
         ${node.frequencies.map((row) => {
           const match = selected.dataset === row.dataset && selected.frequency === row.frequency;
-          return `<button type="button" data-tree-frequency="${esc(row.frequency)}" data-dataset="${esc(row.dataset)}" aria-current="${match}" class="${match ? "selected" : ""}">${esc(human(row.frequency))}</button>`;
-        }).join("")}
+          return `<button type="button" data-tree-frequency="${esc(row.frequency)}" data-dataset="${esc(row.dataset)}" aria-current="${match ? "page" : "false"}" class="${match ? "selected" : ""}">${esc(human(row.frequency))}</button>`;
+        }).join("")}</div>
       </details>`;
     }).join("");
   }
@@ -75,7 +75,7 @@ async function distribution(ctx, target, summary) {
       <section class="panel catalog-packages">
         <div class="panel-header catalog-package-heading">
           <div><h2>数据包</h2><span class="panel-meta catalog-date">${esc(dateRange(summary))}</span></div>
-          <button type="button" class="button" id="catalog-range-download">预览下载</button>
+          <button type="button" class="button button-primary" id="catalog-range-download"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#download"/></svg>预览下载</button>
         </div>
         ${packageStatusBar(ctx, summary)}
         <div class="catalog-toolbar catalog-period-toolbar">
@@ -139,8 +139,9 @@ export async function detail(ctx) {
   $("#title").textContent = datasetLabel(summary);
   $("#view").innerHTML = `
     <div class="dataset-identity">
-      <span>${esc(datasetName(summary.dataset))} <span aria-hidden="true">·</span> ${esc(human(summary.frequency))}</span>
-      <span class="code-id">${esc(summary.scope)}</span>${pill(summary.status, statusText(ctx, summary.status))}
+      ${datasetName(summary.dataset) !== datasetLabel(summary) ? `<span>${esc(datasetName(summary.dataset))}</span>` : ""}
+      <span class="catalog-frequency">${esc(human(summary.frequency))}</span>
+      <code class="catalog-code">${esc(summary.scope)}</code>${pill(summary.status, statusText(ctx, summary.status))}
     </div>
     <section class="metric-grid metrics-four catalog-detail-metrics" aria-label="数据集关键指标">
       ${metric(`${num(summary.local)} / ${num(summary.published)}`, "本地 / 目录数据包")}

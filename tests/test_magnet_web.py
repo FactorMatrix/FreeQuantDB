@@ -93,6 +93,7 @@ def test_catalog_views_offline_and_manual_file_evidence(data_root, monkeypatch):
             "daily",
         )
         assert scope["local"] == 1 and scope["published_rows"] == 1
+        assert scope["years"] == {"2026": {"local": 1}}
         assert scope["published_instruments"] == 1
         assert summary["totals"]["bytes"] == actual.stat().st_size
         listing = client.get(

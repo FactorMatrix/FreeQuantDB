@@ -8,7 +8,10 @@
   min-width: 0;
 }
 .ops-download-scope {
-  margin-bottom: 14px;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  background: var(--card);
+  border: 1px solid var(--line);
 }
 .ops-download-scope .local-scope {
   margin-bottom: 0;
@@ -32,10 +35,17 @@
 }
 .ops-task-metrics .metric-card,
 #provider-metrics .metric-card {
-  padding: 10px 16px;
+  padding: 14px 16px;
 }
 .ops-task-filters.filter-bar {
   border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+.ops-task-filters label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
 }
 .ops-task-filters select,
 #audit-status {
@@ -43,7 +53,10 @@
   max-width: 100%;
 }
 .ops-task-panel .empty-state {
-  padding: 28px 16px;
+  padding: 32px 16px;
+}
+.ops-planner {
+  container-type: inline-size;
 }
 .ops-planner .segmented {
   display: flex;
@@ -54,11 +67,28 @@
   white-space: nowrap;
   padding-inline: 8px;
 }
+.ops-planner #download-period {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 .ops-planner #download-period label {
-  min-width: 112px;
+  min-width: 0;
+}
+.ops-planner #download-period[data-mode="day"] label,
+.ops-planner #download-period[data-mode="year"] label {
+  grid-column: 1 / -1;
 }
 .ops-planner #plan {
+  grid-column: 1 / -1;
   margin-top: 0;
+}
+@container (max-width: 340px) {
+  .ops-planner #download-period[data-mode="range"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.ops-download-preview {
+  border-color: var(--blue);
 }
 .ops-download-preview > .metric-grid {
   margin: 0;
@@ -109,6 +139,15 @@
 }
 .ops-provision > .panel {
   margin-bottom: 0;
+}
+.ops-transfer-settings > .panel-body {
+  background: var(--bg);
+}
+.ops-transfer-settings > summary .panel-meta {
+  margin-left: auto;
+}
+.ops-transfer-settings.panel > summary.panel-header::after {
+  margin-left: 0;
 }
 .ops-transfer-settings #provider-issues,
 .ops-transfer-settings #subscription-settings {
@@ -164,6 +203,13 @@
   }
 }
 @media (max-width: 600px) {
+  .ops-task-filters label {
+    display: grid;
+    flex: 1 1 110px;
+  }
+  .ops-task-filters label select {
+    width: 100%;
+  }
   .ops-task-metrics.metric-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

@@ -10,40 +10,61 @@
  *
  * Shell, palette and compact table patterns adapted by FreeQuantDB from
  * CNEquity frontend/src/styles.css at 05370ab722acaaf1cf4cebc8b4489aaa81d5083b.
+ * Light and dark colors and control sizing adapted from revision 325cd3e7.
  */
 :root {
   color-scheme: light;
-  --bg: #f3f6f7;
-  --card: #fff;
-  --subtle: #edf2f4;
-  --hover: #e8eff1;
-  --line: #d9e3e7;
-  --border: #c9d6dc;
-  --muted: #526774;
-  --fg: #182d37;
-  --blue: #096e69;
-  --blue-hover: #085952;
-  --blue-bg: #e4f4f1;
-  --nav-bg: #142833;
-  --nav-hover: #203944;
-  --nav-active: #25454a;
-  --nav-fg: #f2f8f9;
-  --nav-muted: #acc0ca;
-  --nav-accent: #82dbcb;
-  --good: #26815b;
-  --good-bg: #ecf7f0;
-  --bad: #ce3e44;
-  --bad-bg: #fff0f0;
-  --warn: #ad730c;
-  --warn-bg: #fff8e7;
-  --cell-local: #35a678;
-  --cell-missing: #f2bd62;
-  --cell-source_unpublished: #f3dfb7;
-  --cell-downloading: #61a9e6;
-  --cell-anomaly: #e16f73;
-  --cell-pending: #d9dee6;
-  --cell-closed: #f0f1f4;
-  --cell-revision: #b4a0dc;
+  --bg: #f9f9fb;
+  --card: #fcfcfd;
+  --subtle: #f0f0f3;
+  --hover: #e8e8ec;
+  --line: #d9d9e0;
+  --border: #cdced6;
+  --muted: #60646c;
+  --fg: #1c2024;
+  --blue: #0d74ce;
+  --blue-solid: #0874cc;
+  --blue-hover: #0562b1;
+  --blue-bg: #e6f4fe;
+  --blue-border: #8ec8f6;
+  --good: #218358;
+  --good-bg: #e6f6eb;
+  --bad: #ce2c31;
+  --bad-bg: #feebec;
+  --warn: #985900;
+  --warn-bg: #fff3d6;
+  --cell-local: #30a46c;
+  --cell-missing: #edb45a;
+  --cell-source_unpublished: #eee1c7;
+  --cell-downloading: #3899ed;
+  --cell-anomaly: #e5484d;
+  --cell-pending: #cdced6;
+  --cell-closed: var(--subtle);
+  --cell-revision: #9a85d6;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #111113;
+    --card: #18191b;
+    --subtle: #212225;
+    --hover: #272a2d;
+    --line: #363a3f;
+    --border: #43484e;
+    --muted: #b0b4ba;
+    --fg: #edeef0;
+    --blue: #70b8ff;
+    --blue-bg: #0d2847;
+    --blue-border: #286398;
+    --good: #3dd68c;
+    --good-bg: #132d21;
+    --bad: #ff9592;
+    --bad-bg: #3b1219;
+    --warn: #ffca70;
+    --warn-bg: #372919;
+    --cell-source_unpublished: #615542;
+    --cell-pending: #51555c;
+  }
 }
 * {
   box-sizing: border-box;
@@ -60,6 +81,7 @@ body {
     "Noto Sans CJK SC",
     "PingFang SC",
     "Microsoft YaHei",
+    "FQDB Console Han",
     sans-serif;
 }
 h1,
@@ -69,8 +91,9 @@ p {
   margin: 0;
 }
 h1 {
-  font-size: 25px;
-  font-weight: 680;
+  font-size: 20px;
+  line-height: 1.35;
+  font-weight: 600;
   letter-spacing: -0.6px;
 }
 h2 {
@@ -122,6 +145,7 @@ code {
     12px ui-monospace,
     SFMono-Regular,
     Consolas,
+    "FQDB Console Han",
     monospace;
   overflow-wrap: anywhere;
 }
@@ -155,7 +179,7 @@ textarea {
   resize: vertical;
 }
 input::placeholder {
-  color: #969da7;
+  color: var(--muted);
 }
 input:focus,
 select:focus,
@@ -188,38 +212,43 @@ textarea:focus {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  padding: 24px 14px 18px;
-  background: var(--nav-bg);
-  color: var(--nav-fg);
+  padding: 24px 12px 18px;
+  border-inline-end: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--fg);
+}
+.ui-icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .brand-lockup {
   display: flex;
   align-items: center;
   gap: 10px;
   min-height: 38px;
-  margin: 0 8px 27px;
+  margin: 0 8px 24px;
   width: fit-content;
 }
 .brand-mark {
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 7px;
-  background: var(--nav-accent);
-  color: var(--nav-bg);
-  font:
-    750 14px ui-monospace,
-    monospace;
+  display: block;
+  flex: none;
+  width: 28px;
+  height: 28px;
 }
 .brand-lockup strong {
-  font-size: 16px;
-  letter-spacing: -0.45px;
+  font-size: 15px;
+  letter-spacing: -0.3px;
 }
 .nav-caption {
   font-size: 11px;
   letter-spacing: 0.07em;
-  color: var(--nav-muted);
+  color: var(--muted);
   padding: 1px 12px 5px;
 }
 .sidebar nav {
@@ -235,33 +264,26 @@ textarea:focus {
   display: flex;
   align-items: center;
   gap: 9px;
-  padding: 8px 12px;
-  min-height: 38px;
+  padding: 7px 12px;
+  min-height: 36px;
   border-radius: 5px;
-  color: var(--nav-muted);
+  color: var(--muted);
   font-size: 14px;
   white-space: nowrap;
 }
 .sidebar nav a:hover {
-  background: var(--nav-hover);
-  color: var(--nav-fg);
+  background: var(--hover);
+  color: var(--fg);
 }
 .sidebar nav a.active {
-  background: var(--nav-active);
-  color: var(--nav-accent);
+  background: var(--blue-bg);
+  color: var(--blue);
   font-weight: 600;
-}
-.sidebar nav a.active::before {
-  content: "";
-  position: absolute;
-  inset: 9px auto 9px 0;
-  width: 2px;
-  background: var(--nav-accent);
 }
 .nav-count {
   margin-left: auto;
-  color: var(--nav-accent);
-  background: var(--nav-hover);
+  color: var(--blue);
+  background: var(--hover);
   font-size: 10px;
   padding: 0 5px;
   border-radius: 3px;
@@ -271,8 +293,9 @@ textarea:focus {
   display: grid;
   gap: 10px;
   font-size: 12px;
-  color: var(--nav-muted);
-  padding: 20px 8px 0;
+  color: var(--muted);
+  padding: 16px 8px 0;
+  border-top: 1px solid var(--line);
 }
 .connection-state {
   display: flex;
@@ -287,15 +310,15 @@ textarea:focus {
   background: currentColor;
   flex: none;
 }
-.connection-state.online {
-  color: var(--nav-accent);
+.connection-state.online::before {
+  background: var(--good);
 }
 .sidebar-bottom .button {
-  color: var(--nav-fg);
-  border-color: #4a6570;
+  color: var(--fg);
+  border-color: var(--border);
 }
 .sidebar-bottom .button:hover {
-  background: var(--nav-hover);
+  background: var(--hover);
 }
 .page-main {
   width: 100%;
@@ -349,8 +372,9 @@ textarea:focus {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 34px;
-  padding: 6px 13px;
+  min-height: 32px;
+  gap: 7px;
+  padding: 5px 12px;
   border: 1px solid var(--border);
   border-radius: 5px;
   background: var(--card);
@@ -362,8 +386,8 @@ textarea:focus {
   background: var(--hover);
 }
 .button-primary {
-  background: var(--blue);
-  border-color: var(--blue);
+  background: var(--blue-solid);
+  border-color: var(--blue-solid);
   color: #fff;
 }
 .button-primary:hover {
@@ -375,7 +399,7 @@ textarea:focus {
 }
 .button-danger {
   color: var(--bad);
-  border-color: #edb9bb;
+  border-color: var(--border);
   background: var(--card);
 }
 .button-small {
@@ -418,6 +442,7 @@ textarea:focus {
 .code-id {
   font:
     11px ui-monospace,
+    "FQDB Console Han",
     monospace;
   color: var(--muted);
 }
@@ -476,7 +501,7 @@ textarea:focus {
 .panel {
   background: var(--card);
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: 4px;
   margin-bottom: 16px;
   overflow: hidden;
 }
@@ -632,9 +657,9 @@ textarea:focus {
   white-space: nowrap;
 }
 .tag.synthetic {
-  color: #8d6d25;
-  background: #fff9e9;
-  border-color: #eee2bc;
+  color: var(--warn);
+  background: var(--warn-bg);
+  border-color: var(--line);
 }
 .table-scroll {
   overflow-x: auto;
@@ -645,7 +670,8 @@ table {
   border-collapse: collapse;
   text-align: left;
   white-space: nowrap;
-  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
 }
 th {
   padding: 8px 12px;
@@ -653,7 +679,7 @@ th {
   font-weight: 600;
   color: var(--muted);
   border-bottom: 1px solid var(--line);
-  background: #f6f9fa;
+  background: var(--bg);
 }
 td {
   padding: 8px 12px;
@@ -664,7 +690,7 @@ tr:last-child td {
   border-bottom: 0;
 }
 tbody tr:hover {
-  background: #f6faf9;
+  background: var(--subtle);
 }
 .numeric {
   text-align: right;
@@ -776,7 +802,7 @@ tbody tr:hover {
 }
 .callout {
   padding: 8px 12px;
-  border: 1px solid #d5e6f7;
+  border: 1px solid var(--blue-border);
   border-radius: 4px;
   background: var(--blue-bg);
   font-size: 12px;
@@ -785,14 +811,14 @@ tbody tr:hover {
 }
 .error-callout {
   background: var(--bad-bg);
-  border-color: #efcdce;
+  border-color: var(--bad);
   color: var(--bad);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .callout.warn {
   background: var(--warn-bg);
-  border-color: #ecdeb8;
+  border-color: var(--warn);
 }
 .catalog-result-line {
   display: flex;
@@ -988,7 +1014,7 @@ tbody tr:hover {
 }
 .period-nav button.active {
   color: var(--blue);
-  border-color: #9cc8ed;
+  border-color: var(--blue-border);
   background: var(--blue-bg);
 }
 .period-cards {
@@ -1054,32 +1080,32 @@ tbody tr:hover {
 }
 .calendar-day.cell-local {
   box-shadow: inset 0 3px 0 var(--cell-local);
-  background: #f3faf6;
+  background: var(--good-bg);
 }
 .calendar-day.cell-missing,
 .calendar-day.cell-no_peers {
   box-shadow: inset 0 3px 0 var(--cell-missing);
-  background: #fffbf2;
+  background: var(--warn-bg);
 }
 .calendar-day.cell-source_unpublished {
   box-shadow: inset 0 3px 0 var(--cell-source_unpublished);
 }
 .calendar-day.cell-anomaly {
   box-shadow: inset 0 3px 0 var(--cell-anomaly);
-  background: #fff5f5;
+  background: var(--bad-bg);
 }
 .calendar-day.cell-downloading {
   box-shadow: inset 0 3px 0 var(--cell-downloading);
-  background: #f2f8fe;
+  background: var(--blue-bg);
 }
 .calendar-day.cell-closed {
   box-shadow: none;
-  color: #9ba0aa;
-  background: #fafbfc;
+  color: var(--muted);
+  background: var(--bg);
 }
 .calendar-day.cell-revision {
   box-shadow: inset 0 3px 0 var(--cell-revision);
-  background: #faf7ff;
+  background: var(--subtle);
 }
 .calendar-day:hover {
   border-color: var(--blue);
@@ -1207,7 +1233,7 @@ progress::-webkit-progress-value {
   padding: 13px 16px;
   cursor: pointer;
   font-size: 12px;
-  background: #fafbfc;
+  background: var(--bg);
 }
 .task-group > summary:before {
   content: "›";
@@ -1244,6 +1270,7 @@ pre {
   font:
     11px/1.6 ui-monospace,
     Consolas,
+    "FQDB Console Han",
     monospace;
 }
 .advanced pre {
@@ -1541,6 +1568,8 @@ pre {
     height: auto;
     padding: 10px 12px 8px;
     overflow: visible;
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--line);
   }
   .brand-lockup {
     min-height: 30px;
@@ -1549,7 +1578,6 @@ pre {
   .brand-mark {
     width: 29px;
     height: 29px;
-    font-size: 12px;
   }
   .sidebar nav {
     grid-column: 1 / -1;
@@ -1564,12 +1592,8 @@ pre {
   }
   .sidebar nav a {
     min-height: 34px;
-    padding: 5px 10px;
-  }
-  .sidebar nav a.active::before {
-    inset: auto 10px 0;
-    width: auto;
-    height: 2px;
+    gap: 6px;
+    padding: 5px 7px;
   }
   .sidebar .nav-caption {
     display: none;
@@ -1577,6 +1601,7 @@ pre {
   .sidebar-bottom {
     grid-column: 2;
     grid-row: 1;
+    border: 0;
     display: flex;
     align-items: center;
     padding: 0;
@@ -1601,7 +1626,7 @@ pre {
     gap: 8px;
   }
   .page-heading h1 {
-    font-size: 21px;
+    font-size: 20px;
   }
   .heading-tools {
     gap: 6px;

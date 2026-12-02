@@ -30,9 +30,18 @@ const formatValue = (field, value) => {
   if (value == null) return "待核对";
   return (values[field]?.[1] || String)(value);
 };
-const noDownload = (r) =>
-  r.magnet_status !== "available" || r.version_status === "current" || r.status === "downloading" ||
-  ["waiting_peers", "waiting_metadata_peers"].includes(r.task?.status);
+function downloadButton(row, inDrawer = false) {
+  let label = row.status === "revision" ? "下载新版本" : "下载";
+  let disabled = true;
+  if (row.version_status === "current") label = row.local_status === "invalid" ? "需核对" : "已在本地";
+  else if (row.magnet_status !== "available") label = magnetLabels[row.magnet_status] || magnetLabels.invalid;
+  else if (["waiting_peers", "waiting_metadata_peers"].includes(row.task?.status)) label = "等待节点";
+  else if (row.status === "downloading") label = "进行中";
+  else disabled = false;
+  const select = inDrawer ? 'id="package-download"' : `data-package-download="${esc(row.path)}"`;
+  const style = inDrawer ? "button-primary" : "button-small catalog-download";
+  return `<button type="button" class="button ${style}" ${select} ${disabled ? "disabled" : ""}>${label}</button>`;
+}
 const fileLabel = (r) => packagePeriod({ ...r, trading_date: r.period_kind === "day" ? r.start_date : null });
 const packageDateRange = ({ start_date: start, end_date: end }) => {
   if (!start || !end) return "待核对";
@@ -54,16 +63,12 @@ export const packageColumns = [
   { title: "标的", render: (r) => formatValue("instruments", r.instruments), n: true },
   { title: "大小", render: (r) => formatValue("size_bytes", r.size_bytes), n: true },
   {
-    title: "磁力",
-    render: (r) => esc(magnetLabels[r.magnet_status] || magnetLabels.invalid),
-  },
-  {
-    title: "状态",
-    render: (r) => pill(r.status, r.status === "no_peers" ? "暂未发现可用节点" : undefined),
+    title: "本地状态",
+    render: (r) => `${pill(r.status, r.status === "no_peers" ? "等待节点" : undefined)}<span class="cell-sub">${esc(magnetLabels[r.magnet_status] || magnetLabels.invalid)}</span>`,
   },
   {
     title: "操作",
-    render: (r) => `<button class="button button-small" data-package-download="${esc(r.path)}" ${noDownload(r) ? "disabled" : ""}>${r.status === "revision" ? "下载新版本" : "下载"}</button>`,
+    render: (r) => downloadButton(r),
   },
 ];
 
@@ -111,6 +116,8 @@ export async function openPackage(ctx, path) {
     const messages = Array.isArray(data.issues) ? data.issues : [];
     target.innerHTML = `
       <div class="section-heading"><div><h2>${esc(fileLabel(data))} · ${packageKind(data)}</h2><p>${esc(data.scope)}</p></div>${pill(data.status, data.status === "no_peers" ? "暂未发现可用节点" : undefined)}</div>
+      <div class="action-row package-actions">${downloadButton(data, true)}<button class="button" id="package-check" ${data.local_status === "missing" ? "disabled" : ""}>核对覆盖</button>${data.query_supported ? `<button class="button" id="package-query">查询本地行情</button>` : ""}</div>
+      ${data.magnet_status === "available" ? `<details class="advanced package-magnet"><summary><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#magnet"/></svg> 磁力链接</summary><label>磁力链接<input readonly value="${esc(data.magnet)}"></label></details>` : ""}
       <dl class="facts">${[
         ["磁力状态", magnetLabels[data.magnet_status]],
         ["本地文件", localLabels[data.local_status]],
@@ -127,8 +134,6 @@ export async function openPackage(ctx, path) {
       ${messages.map((r) => `<div class="callout warn">${esc(values[r.code]?.[0] || r.message || r.code)}${values[r.code] ? ` · 预期 ${esc(formatValue(r.code, r.expected))} · 实测 ${esc(formatValue(r.code, r.observed))}` : ""}</div>`).join("")}
       ${missingDates(data.missing_dates || observed.missing_dates)}
       ${data.task?.reason ? `<p class="panel-note">${esc(data.task.reason === "no_available_peers" ? "暂未发现可用节点" : data.task.reason)}</p>` : ""}
-      <div class="action-row"><button class="button button-primary" id="package-download" ${noDownload(data) ? "disabled" : ""}>${data.status === "revision" ? "下载新版本" : "下载"}</button><button class="button" id="package-check" ${data.local_status === "missing" ? "disabled" : ""}>核对覆盖</button>${data.query_supported ? `<button class="button" id="package-query">查询本地行情</button>` : ""}</div>
-      ${data.magnet_status === "available" ? `<details class="advanced"><summary>磁力链接</summary><label>磁力链接<input readonly value="${esc(data.magnet)}"></label></details>` : ""}
     `;
     const download = $("#package-download");
     download.onclick = async () => {

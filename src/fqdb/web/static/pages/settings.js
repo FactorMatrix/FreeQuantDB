@@ -39,7 +39,17 @@ export async function settings(ctx) {
       .join(
         "",
       )}<div class="full action-row"><button class="button button-primary">保存设置</button></div></form></div></section>
-    <section class="panel" data-settings-section="nodes"><div class="panel-header"><h2>BT 节点</h2></div><div id="peer-nodes"></div><div class="panel-body"><form id="peer-node-form" class="form-grid"><label>节点 IP<input name="ip" required placeholder="IPv4 / IPv6"></label><label>端口<input name="port" type="number" min="1" max="65535" required></label><label>备注<input name="note" maxlength="240"></label><label>状态<select name="enabled"><option value="true">启用</option><option value="false">停用</option></select></label><div class="full action-row"><button class="button" id="peer-node-save">添加节点</button><button class="button" type="button" id="peer-node-reset" hidden>取消编辑</button></div></form></div></section>
+    <section class="panel" data-settings-section="nodes">
+      <div class="panel-header"><h2>手动节点</h2><span class="panel-meta">自动发现${cfg.discovery ? "已开启" : "已关闭"}</span></div>
+      <div id="peer-nodes"></div>
+      <div class="panel-body"><form id="peer-node-form" class="form-grid">
+        <label>节点 IP<input name="ip" required placeholder="IPv4 / IPv6"></label>
+        <label>端口<input name="port" type="number" min="1" max="65535" required></label>
+        <label>备注<input name="note" maxlength="240"></label>
+        <label>状态<select name="enabled"><option value="true">启用</option><option value="false">停用</option></select></label>
+        <div class="full action-row"><button class="button" id="peer-node-save">添加节点</button><button class="button" type="button" id="peer-node-reset" hidden>取消编辑</button></div>
+      </form></div>
+    </section>
     <section class="panel" data-settings-section="sources">
       <div class="panel-header"><h2>磁力目录源</h2></div>
       <div class="panel-body">

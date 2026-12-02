@@ -1,3 +1,7 @@
+.catalog-tier {
+  white-space: nowrap;
+}
+
 .catalog-list {
   min-width: 0;
 }
@@ -18,8 +22,8 @@
 
 .catalog-search {
   position: relative;
-  flex: 1 1 240px;
-  max-width: 400px;
+  flex: 1 1 200px;
+  max-width: 360px;
 }
 
 .catalog-search::before {
@@ -54,7 +58,16 @@
 .catalog-selects {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 8px 12px;
+}
+
+.catalog-selects label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
 }
 
 .catalog-selects select,
@@ -87,7 +100,7 @@
   padding: 4px 9px;
   background: transparent;
   border: 1px solid transparent;
-  border-radius: 5px;
+  border-radius: 4px;
   color: var(--muted);
   font-size: 12px;
   white-space: nowrap;
@@ -100,7 +113,7 @@
 
 .catalog-chip[aria-pressed="true"] {
   background: var(--blue-bg);
-  border-color: var(--line);
+  border-color: currentColor;
   color: var(--blue);
   font-weight: 650;
 }
@@ -119,8 +132,8 @@
 }
 
 #dataset-table td {
-  padding-top: 9px;
-  padding-bottom: 9px;
+  padding-top: 11px;
+  padding-bottom: 11px;
 }
 
 #dataset-table th[aria-sort="ascending"] .sort-button,
@@ -133,16 +146,26 @@
 }
 
 .catalog-dataset-name {
-  color: var(--fg);
-  font-size: 13px;
-  font-weight: 650;
+  color: var(--blue);
+  font-size: 14px;
+  font-weight: 600;
   text-align: left;
-  text-decoration: underline dotted var(--border);
-  text-underline-offset: 3px;
+  text-decoration: none;
 }
 
 .catalog-dataset-name:hover {
-  color: var(--blue);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.catalog-code {
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Consolas, "FQDB Console Han", monospace;
+  font-size: 11px;
+}
+
+.catalog-frequency {
+  font-weight: 550;
 }
 
 .catalog-date,
@@ -160,8 +183,8 @@
 .catalog-row-coverage progress {
   appearance: none;
   display: block;
-  width: 44px;
-  height: 4px;
+  width: 52px;
+  height: 5px;
   border: 0;
   border-radius: 4px;
   background: var(--subtle);
@@ -186,6 +209,32 @@
 .dataset-identity {
   color: var(--muted);
   font-size: 12px;
+}
+
+.catalog-branches {
+  border-left: 1px solid var(--line);
+  margin: 0 0 3px 8px;
+  padding-left: 8px;
+}
+
+.catalog-tree .catalog-branches details {
+  padding-left: 0;
+}
+
+.catalog-tree details > summary::marker {
+  color: var(--muted);
+}
+
+.catalog-tree summary:hover {
+  color: var(--blue);
+}
+
+.catalog-tree .selected {
+  font-weight: 650;
+}
+
+.dataset-identity .catalog-frequency {
+  color: var(--fg);
 }
 
 .catalog-detail-metrics .metric-card strong {
@@ -252,7 +301,25 @@
 .catalog-marker.anomaly { background: var(--bad); }
 
 #distribution-table {
-  min-width: 700px;
+  min-width: 640px;
+}
+
+#distribution-table td:first-child .text-link {
+  font-weight: 600;
+}
+
+.catalog-download:enabled {
+  color: var(--blue);
+  border-color: var(--border);
+}
+
+.package-actions {
+  margin: 12px 0 16px;
+}
+
+.package-magnet input {
+  font-family: ui-monospace, SFMono-Regular, Consolas, "FQDB Console Han", monospace;
+  font-size: 12px;
 }
 
 @media (max-width: 620px) {
@@ -264,6 +331,25 @@
   }
 
   .catalog-search {
+    flex-basis: 100%;
+    max-width: none;
+  }
+
+  .catalog-selects {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: 100%;
+    gap: 8px;
+  }
+
+  .catalog-selects label {
+    display: grid;
+    gap: 3px;
+  }
+
+  .catalog-selects select {
+    min-width: 0;
+    width: 100%;
     max-width: none;
   }
 
