@@ -6,6 +6,7 @@ from urllib.parse import unquote_plus, urlparse
 
 import libtorrent as lt
 
+from .. import __version__
 from ..util import FQDBError, atomic_bytes, safe_path
 
 
@@ -19,7 +20,7 @@ def create_metadata(path, piece_size=256 * 1024):
     files = lt.file_storage()
     files.add_file(path.name, path.stat().st_size)
     torrent = lt.create_torrent(files, piece_size, flags=lt.create_torrent.v1_only)
-    torrent.set_creator("FreeQuantDB/0.1.0")
+    torrent.set_creator(f"FreeQuantDB/{__version__}")
     lt.set_piece_hashes(torrent, str(path.parent))
     payload = lt.bencode(torrent.generate())
     return info_hash(lt.torrent_info(payload)), payload

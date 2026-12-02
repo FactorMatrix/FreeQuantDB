@@ -32,6 +32,7 @@ def installed_package():
     import fqdb
 
     distribution = importlib.metadata.distribution("fqdb")
+    require(fqdb.__version__ == distribution.version, "Imported version differs from the installed wheel")
     direct_url = json.loads(distribution.read_text("direct_url.json") or "{}")
     require(
         not direct_url.get("dir_info", {}).get("editable"),

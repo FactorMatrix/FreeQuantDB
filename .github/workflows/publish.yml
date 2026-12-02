@@ -1,13 +1,43 @@
 name: Publish to PyPI
 
 on:
+  push:
+    tags: ['v*']
   release:
     types: [published]
 
 permissions: {}
 
 jobs:
+  release-tag:
+    if: github.event_name == 'push' && github.event.created && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      publish: ${{ steps.release.outputs.publish }}
+    steps:
+      - name: Create the GitHub release for a new version tag
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if owner=$(gh release view "$TAG" --json author,isDraft --jq 'if .isDraft then "draft" else .author.login end'); then
+            # A manually published release starts its own release-event workflow.
+            [[ "$owner" == "github-actions[bot]" ]] || exit 0
+          else
+            gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes
+          fi
+          # A release created with GITHUB_TOKEN does not start a release-event workflow.
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: release-tag
+    if: >-
+      !cancelled() && (github.event_name == 'release' || needs.release-tag.outputs.publish == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -51,6 +81,7 @@ jobs:
 
   publish:
     needs: build
+    if: "!cancelled() && needs.build.result == 'success'"
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
