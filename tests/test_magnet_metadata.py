@@ -69,6 +69,44 @@ def _connect(sender, receiver, condition, timeout=15):
     _until(online, sender, receiver, timeout=timeout)
 
 
+@pytest.mark.parametrize("transport", ["tcp", "utp"])
+def test_cold_download_keeps_the_only_incoming_seed_connection(data_root, transport):
+    config, entry, source, metadata = _native_fixture(data_root / "source", "2005.parquet")
+    client = loopback_config(data_root / "receiver")
+    sender = Engine(config.root, config.read())
+    receiver = Engine(client.root, client.read())
+    try:
+        tcp = transport == "tcp"
+        sender.session.apply_settings({
+            "enable_incoming_tcp": False, "enable_incoming_utp": False,
+            "enable_outgoing_tcp": tcp, "enable_outgoing_utp": not tcp,
+        })
+        receiver.session.apply_settings({
+            "enable_incoming_tcp": tcp, "enable_incoming_utp": not tcp,
+            "enable_outgoing_tcp": False, "enable_outgoing_utp": False,
+        })
+        ident = entry.info_hash
+        seed = sender.add(ident, metadata, source.parent, recheck=True, upload_only=True)
+        dest = client.root / "incoming"
+        handle = receiver.add_magnet(ident, entry.magnet, dest)
+        _until(lambda: seed.status().is_seeding, sender, receiver)
+
+        # Only the seeder can dial, and a second dial through NAT is unavailable.
+        # The Python binding accepts BEP 11 bit flags (0x01 encryption, 0x04 uTP).
+        seed.connect_peer(("127.0.0.1", receiver.session.listen_port()), 0, 0x01 if tcp else 0x05)
+        _until(lambda: handle.status().has_metadata, sender, receiver)
+        sender.session.apply_settings({"enable_outgoing_tcp": False, "enable_outgoing_utp": False})
+        assert handle.status().total_payload_download == 0
+        assert receiver.accept_metadata(ident, entry)
+        assert receiver.handles[ident] == handle
+        _until(lambda: handle.status().is_seeding, sender, receiver)
+        assert sha256(dest / source.name) == sha256(source)
+        assert receiver.session.get_settings()["close_redundant_connections"]
+    finally:
+        receiver.close()
+        sender.close()
+
+
 def test_tracker_finds_old_magnet_and_seed_without_other_discovery(data_root, monkeypatch):
     config, entry, source, metadata = _native_fixture(data_root / "SYNTHETIC-seeder", "2005.parquet")
     client = loopback_config(data_root / "SYNTHETIC-receiver")

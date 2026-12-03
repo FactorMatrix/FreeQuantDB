@@ -39,6 +39,7 @@ def download_magnet(root, magnet, port, filename, ip="127.0.0.1"):
             "enable_upnp": False,
             "enable_natpmp": False,
             "allow_multiple_connections_per_ip": True,
+            "alert_mask": int(lt.alert.category_t.storage_notification),
         }
     )
     params = lt.parse_magnet_uri(magnet)
@@ -52,6 +53,13 @@ def download_magnet(root, magnet, port, filename, ip="127.0.0.1"):
         handle.connect_peer((ip, port))
         wait_for(lambda: handle.status().is_seeding)
         assert handle.status().total_payload_download > 0
+        # Native seeding can precede the disk thread writing the final file.
+        session.pop_alerts()
+        handle.flush_cache()
+        wait_for(lambda: any(
+            isinstance(alert, lt.cache_flushed_alert) and alert.handle == handle
+            for alert in session.pop_alerts()
+        ))
         return (root / filename).read_bytes()
     finally:
         session.remove_torrent(handle)

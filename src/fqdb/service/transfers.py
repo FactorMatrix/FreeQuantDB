@@ -89,6 +89,9 @@ class Transfers:
     def begin(self, task):
         identity, body = task["id"], task["body"]
         root = self.config.root
+        if identity in self.owner.engine.metadata_pending:
+            self._start_attempt(task, "fetching_metadata")
+            return
         job_id = self.preparation_jobs.get(identity)
         if job_id is None:
             job = self.owner.jobs.submit("transfer_prepare", body)
@@ -111,10 +114,13 @@ class Transfers:
             self.owner.engine.add_magnet(identity, entry.magnet, save)
         else:
             self.owner.engine.add(identity, cached, save, magnet=entry.magnet)
-        self.started[identity] = time.monotonic()
+        self._start_attempt(task, "checking" if cached.is_file() else "fetching_metadata")
+
+    def _start_attempt(self, task, status):
+        self.started[task["id"]] = time.monotonic()
         self.store.set_task(
-            identity,
-            status="checking" if cached.is_file() else "fetching_metadata",
+            task["id"],
+            status=status,
             reason=None,
             attempts=task["attempts"] + 1,
         )
@@ -149,10 +155,13 @@ class Transfers:
 
     def fail(self, task, reason, retry):
         cfg = self.config.read()
-        self.owner.engine.remove(task["id"])
         self.preparation_jobs.pop(task["id"], None)
         current = self.store.task(task["id"])
         can_retry = retry and current["attempts"] <= cfg["max_retries"]
+        # Let a delayed tracker response, BEP 9 exchange or WebRTC handshake
+        # finish during backoff. The metadata-only handle cannot request pieces.
+        if not can_retry or task["id"] not in self.owner.engine.metadata_pending:
+            self.owner.engine.remove(task["id"])
         if not can_retry:
             self._authorized.discard(task["id"])
             self.started.pop(task["id"], None)
@@ -185,6 +194,7 @@ class Transfers:
             else {}
         )
         active = sum(t["status"] in ACTIVE_STATES for t in tasks.values())
+        waiting_metadata = []
         for identity, task in tasks.items():
             if task["status"] == "retry_wait" and time.time() >= task["next_retry"]:
                 self.store.set_task(identity, status="queued")
@@ -196,6 +206,13 @@ class Transfers:
                         active += 1
                 except Exception as exc:
                     self.fail(task, str(exc), retry=False)
+            elif identity in self.owner.engine.metadata_pending and task["status"] in ("queued", "retry_wait"):
+                waiting_metadata.append(identity)
+
+        # A pending retry can occupy a spare slot but must yield to ready work.
+        spare = max(0, cfg["max_active"] - active)
+        for identity in waiting_metadata[spare:]:
+            self.owner.engine.remove(identity)
 
     def _metrics(self, identity, s):
         return {

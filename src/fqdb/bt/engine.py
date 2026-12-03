@@ -26,6 +26,8 @@ log = logging.getLogger(__name__)
 PEX_ENCRYPTION = 1
 DHT_BOOTSTRAP_NODES = "dht.libtorrent.org:25401,dht.transmissionbt.com:6881"
 DHT_LOOKUP_RETRY_SECONDS = 15
+DHT_IDLE_SEED_LOOKUP_SECONDS = 45
+DHT_SEED_LOOKUP_SPACING = 1
 DHT_DOWNLOAD_LOOKUP_SPACING = 2
 
 
@@ -82,10 +84,11 @@ class Engine:
         self.errors = {}
         self.metadata_pending = set()
         self.metadata_audit = {}
-        self.rtc_metadata = set()
-        self.has_webtorrent = "webtorrent_stun_server" in lt.default_settings()
+        self.guarded_magnets = set()
         self.restore_redundant_connections = False
-        self.dht_seed_announces = set()
+        self.dht_seed_last_lookup = {}
+        self.dht_seed_demand = set()
+        self.dht_next_seed_lookup = 0
         self.dht_retry_at = {}
         self.dht_next_download_lookup = 0
 
@@ -154,6 +157,8 @@ class Engine:
         self.handles[identity] = handle
         if upload_only:
             self.uploads.add(identity)
+            if self.discovery and not info.priv():
+                self.dht_seed_last_lookup[identity] = time.monotonic()
             if not recheck:
                 self.resume_seeds.add(identity)
         if recheck:
@@ -172,14 +177,13 @@ class Engine:
         # blocking piece requests. default_dont_download adds a second gate when
         # metadata is installed. Auto-management is disabled so it cannot lift it.
         params.flags |= lt.torrent_flags.upload_mode | lt.torrent_flags.default_dont_download
-        if self.has_webtorrent and any(url.startswith(("ws://", "wss://")) for url in params.trackers):
-            # With no selected files, libtorrent can close a newly negotiated RTC
-            # connection as redundant before we have a chance to validate BEP 9.
-            if not self.rtc_metadata:
-                self.restore_redundant_connections = self.session.get_settings()["close_redundant_connections"]
-                if self.restore_redundant_connections:
-                    self.session.apply_settings({"close_redundant_connections": False})
-            self.rtc_metadata.add(identity)
+        # The incoming peer may be the only usable path through NAT. While no
+        # files are selected, libtorrent can classify that connection as redundant.
+        if not self.guarded_magnets:
+            self.restore_redundant_connections = self.session.get_settings()["close_redundant_connections"]
+            if self.restore_redundant_connections:
+                self.session.apply_settings({"close_redundant_connections": False})
+        self.guarded_magnets.add(identity)
         try:
             handle = self.session.add_torrent(params)
         except Exception:
@@ -222,8 +226,8 @@ class Engine:
             # Another local operation may have cached the same info section
             # with different optional outer metadata.
             validate_daily(target.read_bytes(), entry, self.root)
-        if identity in self.rtc_metadata and not info.priv():
-            # Keep the negotiated data channel. File priorities are asynchronous;
+        if identity in self.guarded_magnets and not info.priv():
+            # Keep the established connection. File priorities are asynchronous;
             # keep the redundancy guard until the payload becomes wanted.
             handle.prioritize_files([4] * info.num_files())
             handle.unset_flags(lt.torrent_flags.default_dont_download | lt.torrent_flags.upload_mode)
@@ -239,9 +243,9 @@ class Engine:
         )
 
     def _release_metadata_peer(self, identity):
-        if identity in self.rtc_metadata:
-            self.rtc_metadata.remove(identity)
-            if not self.rtc_metadata and self.restore_redundant_connections:
+        if identity in self.guarded_magnets:
+            self.guarded_magnets.remove(identity)
+            if not self.guarded_magnets and self.restore_redundant_connections:
                 self.session.apply_settings({"close_redundant_connections": True})
                 self.restore_redundant_connections = False
 
@@ -255,7 +259,8 @@ class Engine:
         self.resume_seeds.discard(identity)
         self.metadata_pending.discard(identity)
         self._release_metadata_peer(identity)
-        self.dht_seed_announces.discard(identity)
+        self.dht_seed_last_lookup.pop(identity, None)
+        self.dht_seed_demand.discard(identity)
         self.dht_retry_at.pop(identity, None)
         self._release_staging(identity)
 
@@ -275,8 +280,8 @@ class Engine:
         self.moves[identity] = (source, stat.st_dev, stat.st_ino)
         self.uploads.add(identity)
         self.resume_seeds.add(identity)
-        if self.discovery:
-            self.dht_seed_announces.add(identity)
+        if self.discovery and not handle.torrent_file().priv():
+            self.dht_seed_last_lookup[identity] = time.monotonic() - DHT_IDLE_SEED_LOOKUP_SECONDS
         self.dht_retry_at.pop(identity, None)
 
     def _release_staging(self, identity):
@@ -293,13 +298,36 @@ class Engine:
         except OSError:
             log.warning("Could not remove completed staging file for %s", identity, exc_info=True)
 
+    def _refresh_seed_lookup(self, now):
+        # A seed behind NAT may need to discover and dial a newly online
+        # downloader. libtorrent's normal per-torrent DHT interval is 15 minutes.
+        if not self.dht_seed_last_lookup or now < self.dht_next_seed_lookup:
+            return
+
+        def next_lookup(identity):
+            interval = DHT_LOOKUP_RETRY_SECONDS if identity in self.dht_seed_demand else DHT_IDLE_SEED_LOOKUP_SECONDS
+            return self.dht_seed_last_lookup[identity] + interval
+
+        identity = min(self.dht_seed_last_lookup, key=next_lookup)
+        if now < next_lookup(identity):
+            return
+        # Budget across the entire session and select the oldest deadline so a
+        # busy catalog or repeated get_peers requests cannot crowd out older seeds.
+        self.dht_next_seed_lookup = now + DHT_SEED_LOOKUP_SPACING
+        self.dht_seed_last_lookup[identity] = now
+        demanded = identity in self.dht_seed_demand
+        self.dht_seed_demand.discard(identity)
+        handle = self.handles[identity]
+        status = handle.status()
+        if status.is_seeding and (demanded or not status.num_peers):
+            handle.force_dht_announce()
+
     def connect(self, peers):
         if not self.discovery and not peers:
             return
-        # One announcement per service discovery tick as restored seeds come online.
-        if self.discovery and self.dht_seed_announces:
-            self.handles[self.dht_seed_announces.pop()].force_dht_announce()
         now = time.monotonic()
+        if self.discovery:
+            self._refresh_seed_lookup(now)
         due = []
         for identity, handle in self.handles.items():
             if identity in self.uploads or not handle.is_valid():
@@ -328,7 +356,12 @@ class Engine:
         for alert in self.session.pop_alerts():
             if isinstance(alert, lt.dht_bootstrap_alert):
                 # Seeds restored before the DHT started can miss the first announcement.
-                self.dht_seed_announces.update(self.uploads)
+                due = time.monotonic() - DHT_IDLE_SEED_LOOKUP_SECONDS
+                self.dht_seed_last_lookup = dict.fromkeys(self.dht_seed_last_lookup, due)
+            elif isinstance(alert, (lt.dht_get_peers_alert, lt.dht_announce_alert)):
+                identity = str(alert.info_hash)
+                if identity in self.dht_seed_last_lookup:
+                    self.dht_seed_demand.add(identity)
             elif isinstance(alert, lt.save_resume_data_alert):
                 identity = str(alert.params.info_hashes.v1)
                 atomic_bytes(
@@ -345,7 +378,7 @@ class Engine:
                 if alert.handle == self.handles.get(identity):
                     self.errors[identity] = alert.message()
                     log.error("%s", alert.message())
-        for identity in self.rtc_metadata - self.metadata_pending:
+        for identity in self.guarded_magnets - self.metadata_pending:
             status = self.handles[identity].status()
             if status.total_wanted and (status.state == lt.torrent_status.downloading or status.is_seeding):
                 self._release_metadata_peer(identity)
@@ -367,7 +400,7 @@ class Engine:
             self.poll()
             time.sleep(0.05)
         self.session.pause()
-        for identity in tuple(self.rtc_metadata):
+        for identity in tuple(self.guarded_magnets):
             self._release_metadata_peer(identity)
         self.handles.clear()
         self.session = None
