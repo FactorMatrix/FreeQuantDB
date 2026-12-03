@@ -136,6 +136,8 @@ class Seeding:
         self._invalidate()
 
     def storage_changed(self, identity):
+        # The next reconcile must wait for a scan that includes the installed file.
+        self._candidates = None
         self.native_issues.pop(identity, None)
         self._invalidate()
 
