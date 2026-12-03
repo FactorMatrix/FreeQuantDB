@@ -99,6 +99,7 @@ def test_tracker_finds_old_magnet_and_seed_without_other_discovery(data_root, mo
     with HTTPServer(("127.0.0.1", 0), Tracker) as tracker:
         tracker_url = f"http://127.0.0.1:{tracker.server_port}/announce"
         monkeypatch.setattr("fqdb.bt.torrents.PUBLIC_TRACKERS", (tracker_url,))
+        monkeypatch.setattr("fqdb.bt.torrents.WEBTORRENT_TRACKERS", ())
         monkeypatch.setattr("fqdb.bt.engine.DHT_BOOTSTRAP_NODES", "")
         worker = Thread(target=tracker.serve_forever, daemon=True)
         worker.start()

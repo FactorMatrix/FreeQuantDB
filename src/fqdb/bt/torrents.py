@@ -14,6 +14,17 @@ PUBLIC_TRACKERS = (
     "udp://tracker.opentrackr.org:1337/announce",
     "https://tracker.zhuqiy.com:443/announce",
 )
+# Older libtorrent versions lack WebTorrent settings. A 2.1 build with RTC
+# disabled may reject WSS, while the regular trackers retain independent tiers.
+WEBTORRENT_TRACKERS = (
+    (
+        "wss://tracker.webtorrent.dev",
+        "wss://tracker.openwebtorrent.com",
+        "wss://tracker.novage.com.ua",
+    )
+    if "webtorrent_stun_server" in lt.default_settings()
+    else ()
+)
 
 
 def info_hash(info):
@@ -106,12 +117,25 @@ def metadata_torrent(info, trackers=()):
 
 
 def use_public_trackers_if_missing(params):
-    """Use independent tracker tiers for public FQDB swarms without announce URLs."""
+    """Add public discovery to bare links and WebRTC signaling to FQDB defaults."""
     info = params.ti
-    if params.trackers or (info is not None and (info.priv() or any(info.trackers()))):
+    if info is not None and info.priv():
         return
-    params.trackers = list(PUBLIC_TRACKERS)
-    params.tracker_tiers = list(range(len(PUBLIC_TRACKERS)))
+    trackers = {tracker.url: tracker.tier for tracker in info.trackers()} if info is not None else {}
+    tiers = params.tracker_tiers
+    for index, url in enumerate(params.trackers):
+        trackers[url] = tiers[index] if index < len(tiers) else 0
+    # Keep an explicitly configured tracker set, including any private tracker.
+    defaults = PUBLIC_TRACKERS + WEBTORRENT_TRACKERS
+    if trackers:
+        if not set(PUBLIC_TRACKERS).issubset(trackers) or any(url not in defaults for url in trackers):
+            return
+    missing = [url for url in (WEBTORRENT_TRACKERS if trackers else defaults) if url not in trackers]
+    if missing:
+        first_tier = max(trackers.values(), default=-1) + 1
+        trackers.update({url: first_tier + index for index, url in enumerate(missing)})
+        params.trackers = list(trackers)
+        params.tracker_tiers = list(trackers.values())
 
 
 def make_magnet(entry, trackers=None):

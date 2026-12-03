@@ -81,6 +81,9 @@ class Engine:
         self.errors = {}
         self.metadata_pending = set()
         self.metadata_audit = {}
+        self.rtc_metadata = set()
+        self.has_webtorrent = "webtorrent_stun_server" in lt.default_settings()
+        self.restore_redundant_connections = False
         self.dht_seed_announces = set()
         self.dht_retry_at = {}
 
@@ -167,7 +170,19 @@ class Engine:
         # blocking piece requests. default_dont_download adds a second gate when
         # metadata is installed. Auto-management is disabled so it cannot lift it.
         params.flags |= lt.torrent_flags.upload_mode | lt.torrent_flags.default_dont_download
-        handle = self.session.add_torrent(params)
+        if self.has_webtorrent and any(url.startswith(("ws://", "wss://")) for url in params.trackers):
+            # With no selected files, libtorrent can close a newly negotiated RTC
+            # connection as redundant before we have a chance to validate BEP 9.
+            if not self.rtc_metadata:
+                self.restore_redundant_connections = self.session.get_settings()["close_redundant_connections"]
+                if self.restore_redundant_connections:
+                    self.session.apply_settings({"close_redundant_connections": False})
+            self.rtc_metadata.add(identity)
+        try:
+            handle = self.session.add_torrent(params)
+        except Exception:
+            self._release_metadata_peer(identity)
+            raise
         self.handles[identity] = handle
         self.metadata_pending.add(identity)
         self.metadata_audit[identity] = {"metadata_validated": False, "payload_before_validation": 0}
@@ -178,6 +193,14 @@ class Engine:
         status = handle.status()
         if not status.has_metadata:
             return False
+        try:
+            self._enable_validated_payload(identity, entry, handle, status)
+        except Exception:
+            self._release_metadata_peer(identity)
+            raise
+        return True
+
+    def _enable_validated_payload(self, identity, entry, handle, status):
         downloaded = max(status.total_payload_download, status.all_time_download)
         self.metadata_audit[identity]["payload_before_validation"] = downloaded
         if downloaded:
@@ -197,16 +220,28 @@ class Engine:
             # Another local operation may have cached the same info section
             # with different optional outer metadata.
             validate_daily(target.read_bytes(), entry, self.root)
-        # Open the payload from the verified torrent. The metadata-only handle
-        # can have closed peers and file priorities assigned before validation.
-        self.remove(identity)
-        self.add(identity, target, status.save_path, magnet=entry.magnet)
+        if identity in self.rtc_metadata and not info.priv():
+            # Keep the negotiated data channel. File priorities are asynchronous;
+            # keep the redundancy guard until the payload becomes wanted.
+            handle.prioritize_files([4] * info.num_files())
+            handle.unset_flags(lt.torrent_flags.default_dont_download | lt.torrent_flags.upload_mode)
+            self.metadata_pending.discard(identity)
+        else:
+            # Reopening also removes public lookup fallbacks from private torrents.
+            self.remove(identity)
+            self.add(identity, target, status.save_path, magnet=entry.magnet)
         self.metadata_audit[identity].update(
             metadata_validated=True,
             metadata_bytes=len(info.info_section()),
             native_size=info.files().file_size(0),
         )
-        return True
+
+    def _release_metadata_peer(self, identity):
+        if identity in self.rtc_metadata:
+            self.rtc_metadata.remove(identity)
+            if not self.rtc_metadata and self.restore_redundant_connections:
+                self.session.apply_settings({"close_redundant_connections": True})
+                self.restore_redundant_connections = False
 
     def remove(self, identity):
         h = self.handles.pop(identity, None)
@@ -217,6 +252,7 @@ class Engine:
         self.uploads.discard(identity)
         self.resume_seeds.discard(identity)
         self.metadata_pending.discard(identity)
+        self._release_metadata_peer(identity)
         self.dht_seed_announces.discard(identity)
         self.dht_retry_at.pop(identity, None)
         self._release_staging(identity)
@@ -300,6 +336,10 @@ class Engine:
                 if alert.handle == self.handles.get(identity):
                     self.errors[identity] = alert.message()
                     log.error("%s", alert.message())
+        for identity in self.rtc_metadata - self.metadata_pending:
+            status = self.handles[identity].status()
+            if status.total_wanted and (status.state == lt.torrent_status.downloading or status.is_seeding):
+                self._release_metadata_peer(identity)
         if time.monotonic() - self.saved_at > 5:
             self.save_resume(lt.torrent_handle.only_if_modified)
             self.saved_at = time.monotonic()
@@ -318,5 +358,7 @@ class Engine:
             self.poll()
             time.sleep(0.05)
         self.session.pause()
+        for identity in tuple(self.rtc_metadata):
+            self._release_metadata_peer(identity)
         self.handles.clear()
         self.session = None

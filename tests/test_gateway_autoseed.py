@@ -139,6 +139,7 @@ def test_gateway_download_seeds_original_magnet_after_exit_and_restart(data_root
 
 def test_download_and_reseed_by_dht_without_peer_addresses(data_root, monkeypatch):
     monkeypatch.setattr("fqdb.bt.torrents.PUBLIC_TRACKERS", ())
+    monkeypatch.setattr("fqdb.bt.torrents.WEBTORRENT_TRACKERS", ())
     publisher_root = data_root / "SYNTHETIC-publisher"
     store, _, _ = setup_store(publisher_root)
     entry = store.entries()[0]

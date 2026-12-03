@@ -67,6 +67,7 @@ def test_idle_worker_rebinds_wildcard_when_discovery_changes(data_root, monkeypa
 def test_saved_wildcard_seeds_magnet_on_ipv4_and_ipv6(data_root, monkeypatch):
     # Exercise actual native sockets while keeping synthetic discovery traffic off the Internet.
     monkeypatch.setattr("fqdb.bt.torrents.PUBLIC_TRACKERS", ())
+    monkeypatch.setattr("fqdb.bt.torrents.WEBTORRENT_TRACKERS", ())
     monkeypatch.setattr(
         "fqdb.bt.engine.discovery_settings", lambda _, listen: discovery_settings(False, listen)
     )

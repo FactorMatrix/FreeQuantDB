@@ -64,6 +64,7 @@ def _ipv4_endpoint(connection):
 def test_native_peer_introduces_both_endpoints_over_bep55(data_root, monkeypatch):
     monkeypatch.setattr("fqdb.bt.engine.DHT_BOOTSTRAP_NODES", "")
     monkeypatch.setattr("fqdb.bt.torrents.PUBLIC_TRACKERS", ())
+    monkeypatch.setattr("fqdb.bt.torrents.WEBTORRENT_TRACKERS", ())
     config = loopback_config(data_root)
     engine = Engine(data_root, config.read() | {"discovery": True})
     try:
