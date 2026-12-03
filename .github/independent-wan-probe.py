@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import sys
 import time
+import traceback
 from types import SimpleNamespace
 
 import libtorrent as lt
@@ -84,7 +85,7 @@ def main():
                 elif isinstance(alert, lt.tracker_error_alert):
                     errors[scheme(alert)] += 1
                 elif isinstance(alert, lt.peer_connect_alert):
-                    socket_events[str(alert.socket_type)] += 1
+                    socket_events[str(getattr(alert, "socket_type", "not_exposed"))] += 1
             if status.has_metadata and not stats["metadata_verified"]:
                 validate_info(handle.torrent_file(), entry, config.root)
                 assert engine.accept_metadata(identity, entry)
@@ -109,7 +110,8 @@ def main():
                 next_report = now + 60
             time.sleep(0.5)
     except Exception as exc:
-        stats["error"] = type(exc).__name__
+        line = traceback.extract_tb(exc.__traceback__)[-1].lineno
+        stats["error"] = f"{type(exc).__name__} at line {line}"
     finally:
         stats.update(elapsed_seconds=round(time.monotonic() - started), dht_candidates=len(dht),
                      observed_handshakes=len(handshakes), payload_peers=len(payload_peers),
