@@ -26,6 +26,7 @@ log = logging.getLogger(__name__)
 PEX_ENCRYPTION = 1
 DHT_BOOTSTRAP_NODES = "dht.libtorrent.org:25401,dht.transmissionbt.com:6881"
 DHT_LOOKUP_RETRY_SECONDS = 15
+DHT_DOWNLOAD_LOOKUP_SPACING = 2
 
 
 def discovery_settings(enabled, listen):
@@ -86,6 +87,7 @@ class Engine:
         self.restore_redundant_connections = False
         self.dht_seed_announces = set()
         self.dht_retry_at = {}
+        self.dht_next_download_lookup = 0
 
     def prepare(self, params):
         params.flags &= ~(
@@ -298,22 +300,29 @@ class Engine:
         if self.discovery and self.dht_seed_announces:
             self.handles[self.dht_seed_announces.pop()].force_dht_announce()
         now = time.monotonic()
+        due = []
         for identity, handle in self.handles.items():
             if identity in self.uploads or not handle.is_valid():
                 continue
             status = handle.status()
             if status.is_seeding and identity not in self.metadata_pending:
                 continue
-            if self.discovery and not status.num_peers:
-                # Look up fresh endpoints before the transfer times out when
-                # the initial announce missed a newly online seeder.
+            # A connected peer may also have only a magnet and no BEP 9 metadata.
+            missing_metadata = identity in self.metadata_pending and not status.has_metadata
+            if self.discovery and (not status.num_peers or missing_metadata):
                 retry_at = self.dht_retry_at.setdefault(identity, now + DHT_LOOKUP_RETRY_SECONDS)
                 if now >= retry_at:
-                    handle.force_dht_announce()
-                    self.dht_retry_at[identity] = now + DHT_LOOKUP_RETRY_SECONDS
+                    due.append((retry_at, identity))
             for host, port in peers:
                 # A configured endpoint supplies no uTP capability hint.
                 handle.connect_peer((host, int(port)), 0, PEX_ENCRYPTION)
+
+        # Stagger DHT traversals across downloads, serving the oldest deadline first.
+        if due and now >= self.dht_next_download_lookup:
+            _, identity = min(due)
+            self.handles[identity].force_dht_announce()
+            self.dht_retry_at[identity] = now + DHT_LOOKUP_RETRY_SECONDS
+            self.dht_next_download_lookup = now + DHT_DOWNLOAD_LOOKUP_SPACING
 
     def poll(self):
         for alert in self.session.pop_alerts():
