@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from ipaddress import IPv4Address, IPv6Address
-import re
 from stat import S_ISREG
 import time
 
 import libtorrent as lt
 
+from ..bt.listen import normalize_listen
 from ..bt.torrents import torrent_cache_path, validate_daily
 from ..publish.paths import resolve_file
 from ..util import FQDBError, safe_path
@@ -17,22 +16,6 @@ from .provision import selected
 SEED_RECONCILE_SECONDS = 2
 AUTO_SEED_RESCAN_SECONDS = 60
 SEED_RESTORE_BATCH = 8
-
-
-def normalize_listen(value):
-    message = "BT listen address must be IPv4:PORT or [IPv6]:PORT, with a port from 0 to 65535"
-    if not isinstance(value, str):
-        raise FQDBError(message)
-    match = re.fullmatch(r"(?:([0-9.]+)|\[([0-9a-fA-F:.]+)\]):([0-9]{1,5})", value)
-    if match is None or int(match[3]) > 65535:
-        raise FQDBError(message)
-    port = int(match[3])
-    try:
-        if match[1] is not None:
-            return f"{IPv4Address(match[1])}:{port}"
-        return f"[{IPv6Address(match[2])}]:{port}"
-    except ValueError as exc:
-        raise FQDBError(message) from exc
 
 
 class Seeding:

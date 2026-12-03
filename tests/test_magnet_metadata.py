@@ -1,9 +1,14 @@
 """Verify native metadata gating and restart with isolated synthetic peers."""
 
 from dataclasses import replace
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import random
+import socket
+import struct
+from threading import Thread
 import time
 from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
 
 import libtorrent as lt
 import pytest
@@ -62,6 +67,88 @@ def _connect(sender, receiver, condition, timeout=15):
         return condition()
 
     _until(online, sender, receiver, timeout=timeout)
+
+
+def test_tracker_finds_old_magnet_and_seed_without_other_discovery(data_root, monkeypatch):
+    config, entry, source, metadata = _native_fixture(data_root / "SYNTHETIC-seeder", "2005.parquet")
+    client = loopback_config(data_root / "SYNTHETIC-receiver")
+    peers = set()
+
+    class Tracker(BaseHTTPRequestHandler):
+        def do_GET(self):
+            request = urlsplit(self.path)
+            query = parse_qs(request.query, encoding="latin-1")
+            if request.path != "/announce" or query["info_hash"][0].encode("latin-1").hex() != entry.info_hash:
+                self.send_error(400)
+                return
+            peer = self.client_address[0], int(query["port"][0])
+            if query.get("event") == ["stopped"]:
+                peers.discard(peer)
+            else:
+                peers.add(peer)
+            compact = b"".join(socket.inet_aton(ip) + struct.pack("!H", port) for ip, port in peers - {peer})
+            response = lt.bencode({b"interval": 10, b"peers": compact})
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(response)))
+            self.end_headers()
+            self.wfile.write(response)
+
+        def log_message(self, *_):
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), Tracker) as tracker:
+        tracker_url = f"http://127.0.0.1:{tracker.server_port}/announce"
+        monkeypatch.setattr("fqdb.bt.torrents.PUBLIC_TRACKERS", (tracker_url,))
+        monkeypatch.setattr("fqdb.bt.engine.DHT_BOOTSTRAP_NODES", "")
+        worker = Thread(target=tracker.serve_forever, daemon=True)
+        worker.start()
+        sender = Engine(config.root, config.read() | {"discovery": True, "listen": "127.0.0.2:0"})
+        receiver = Engine(client.root, client.read() | {"discovery": True, "listen": "127.0.0.3:0"})
+        try:
+            for engine in (sender, receiver):
+                engine.session.apply_settings({"enable_dht": False, "enable_lsd": False})
+            seed = sender.add(entry.info_hash, metadata, source.parent, recheck=True, upload_only=True)
+            _until(lambda: seed.status().is_seeding and peers, sender)
+            staged = client.root / ".state/staging"
+            handle = receiver.add_magnet(entry.info_hash, entry.magnet, staged)
+            _until(lambda: handle.status().has_metadata, sender, receiver)
+            assert receiver.accept_metadata(entry.info_hash, entry)
+            assert receiver.metadata_audit[entry.info_hash]["payload_before_validation"] == 0
+            _until(lambda: receiver.handles[entry.info_hash].status().is_seeding, sender, receiver)
+            assert sha256(staged / source.name) == sha256(source)
+            assert {endpoint[0] for endpoint in peers} == {"127.0.0.2", "127.0.0.3"}
+        finally:
+            receiver.close()
+            sender.close()
+            tracker.shutdown()
+            worker.join()
+
+
+def test_private_metadata_and_explicit_trackers_do_not_acquire_default_trackers(data_root):
+    config, _, _, metadata = _native_fixture(data_root / "SYNTHETIC-tracker-policy", "2005.parquet")
+    metainfo = lt.bdecode(metadata.read_bytes())
+    metainfo[b"info"][b"private"] = 1
+    params = lt.add_torrent_params()
+    params.ti = lt.torrent_info(metainfo)
+    Engine.prepare(SimpleNamespace(discovery=True), params)
+    assert not params.trackers
+
+    del metainfo[b"info"][b"private"]
+    explicit = "http://127.0.0.1:9091/announce"
+    metainfo[b"announce"] = explicit.encode()
+    params.ti = lt.torrent_info(metainfo)
+    Engine.prepare(SimpleNamespace(discovery=True), params)
+    assert not params.trackers and [t.url for t in params.ti.trackers()] == [explicit]
+
+    engine = Engine(config.root, config.read())
+    try:
+        params.trackers = [explicit]
+        params.url_seeds = [explicit]
+        params.save_path = str(config.root)
+        handle = engine.session.add_torrent(engine.prepare(params))
+        assert not handle.trackers() and not handle.url_seeds()
+    finally:
+        engine.close()
 
 
 def test_wrong_native_filename_never_unlocks_payload(data_root):

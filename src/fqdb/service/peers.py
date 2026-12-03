@@ -1,5 +1,7 @@
 """BT endpoint settings and rules for allocating native upload bandwidth."""
 
+from ..bt.engine import discovery_settings
+from ..bt.listen import native_listen_interfaces, normalize_listen
 from ..bt.priority import PriorityManager, canonical_ip
 from ..util import FQDBError
 
@@ -142,8 +144,6 @@ class PeerSettings:
 
     def settings(self, args):
         if "listen" in args:
-            from .seeding import normalize_listen
-
             args["listen"] = normalize_listen(args["listen"])
         if "discovery" in args and type(args["discovery"]) is not bool:
             raise FQDBError("Discovery must be boolean")
@@ -159,11 +159,11 @@ class PeerSettings:
                 "download_rate_limit": result["download_limit"],
                 "connections_limit": result["connections_limit"],
             }
-            if "listen" in args and result["listen"] != current["listen"]:
-                native["listen_interfaces"] = result["listen"]
-            if "discovery" in args and result["discovery"] != current["discovery"]:
+            if network_changed:
                 engine.discovery = result["discovery"]
-                native.update(enable_dht=engine.discovery, enable_lsd=engine.discovery)
+                listen = native_listen_interfaces(result["listen"], engine.discovery)
+                native["listen_interfaces"] = listen
+                native.update(discovery_settings(engine.discovery, listen))
             engine.session.apply_settings(native)
         self.apply_priority()
         return result

@@ -29,11 +29,11 @@ def wait_for(predicate, timeout=20):
     raise AssertionError("Synthetic BT transition did not finish")
 
 
-def download_magnet(root, magnet, port, filename):
+def download_magnet(root, magnet, port, filename, ip="127.0.0.1"):
     """Download the advertised magnet using an explicit loopback peer."""
     session = lt.session(
         {
-            "listen_interfaces": "127.0.0.1:0",
+            "listen_interfaces": f"[{ip}]:0" if ":" in ip else f"{ip}:0",
             "enable_dht": False,
             "enable_lsd": False,
             "enable_upnp": False,
@@ -42,11 +42,14 @@ def download_magnet(root, magnet, port, filename):
         }
     )
     params = lt.parse_magnet_uri(magnet)
+    params.trackers = []
+    params.tracker_tiers = []
+    params.flags |= lt.torrent_flags.override_trackers
     params.save_path = str(root)
     params.flags &= ~(lt.torrent_flags.paused | lt.torrent_flags.auto_managed)
     handle = session.add_torrent(params)
     try:
-        handle.connect_peer(("127.0.0.1", port))
+        handle.connect_peer((ip, port))
         wait_for(lambda: handle.status().is_seeding)
         assert handle.status().total_payload_download > 0
         return (root / filename).read_bytes()
@@ -135,6 +138,7 @@ def test_gateway_download_seeds_original_magnet_after_exit_and_restart(data_root
 
 
 def test_download_and_reseed_by_dht_without_peer_addresses(data_root, monkeypatch):
+    monkeypatch.setattr("fqdb.bt.torrents.PUBLIC_TRACKERS", ())
     publisher_root = data_root / "SYNTHETIC-publisher"
     store, _, _ = setup_store(publisher_root)
     entry = store.entries()[0]

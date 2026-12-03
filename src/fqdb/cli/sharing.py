@@ -30,7 +30,7 @@ def _provide(_, args):
     if listen is not None:
         if operation not in ("start", "run"):
             raise ValueError("--listen is only supported with provider start or run")
-        from ..service.seeding import normalize_listen
+        from ..bt.listen import normalize_listen
 
         listen = normalize_listen(listen)
     if operation == "status":
@@ -88,7 +88,8 @@ def register(cli):
     provision.add_argument(
         "--listen",
         metavar="IP:PORT",
-        help="BT listener for start or run. Use [IPv6]:PORT for IPv6. Changing it requires an idle worker.",
+        help="BT listener for start or run. With discovery on, 0.0.0.0:PORT opens IPv4 and IPv6. "
+        "Use a specific IPv4:PORT or [IPv6]:PORT to bind one address. Changing it requires an idle worker.",
     )
     provision.add_argument(
         "priority_operation", nargs="?", choices=["set", "list", "remove", "enable", "disable"]

@@ -89,7 +89,9 @@ def register(cli):
     settings.add_argument(
         "--discovery", choices=("on", "off"), help="Enable or disable DHT and peer discovery"
     )
-    settings.add_argument("--listen", help="BitTorrent listen address, such as 0.0.0.0:46881")
+    settings.add_argument(
+        "--listen", help="BitTorrent listen address. With discovery on, 0.0.0.0:PORT opens IPv4 and IPv6."
+    )
     cli.add("logs", "Show recent worker logs", partial(_read_view, path="/api/logs"))
     cli.add("datasets", "List registered datasets", partial(_read_view, path="/api/status", key="datasets"))
     cli.add(

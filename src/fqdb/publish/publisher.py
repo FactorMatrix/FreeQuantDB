@@ -287,7 +287,8 @@ def import_native_publication(store, entry, source, metadata):
         raise FQDBError("Migration needs a rich publication and its original single Parquet file")
     info = validate_daily(metadata, entry, store.root)
     trackers = [tracker.url for tracker in info.trackers()]
-    entry = replace(entry, magnet=make_magnet(entry, trackers), torrent="")
+    magnet = make_magnet(entry, trackers if trackers or info.priv() else None)
+    entry = replace(entry, magnet=magnet, torrent="")
     publisher = Publisher(store)
     staging = runtime_path(store.root, "staging")
     staging.mkdir(parents=True, exist_ok=True)

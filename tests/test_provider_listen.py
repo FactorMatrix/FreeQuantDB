@@ -1,16 +1,21 @@
-"""Explicit CLI bind addresses for the existing native BT provider."""
+"""Native BT provider listener configuration and real dual-stack transfers."""
 
 import json
+from pathlib import Path
 import socket
 import subprocess
 import sys
 
 import pytest
 
+from fqdb.bt.engine import discovery_settings
+from fqdb.bt.listen import native_listen_interfaces, normalize_listen
+from fqdb.config import Config
 from fqdb.service.client import Client
-from fqdb.service.seeding import normalize_listen
+from fqdb.service.core import Owner
 from fqdb.util import FQDBError
 from test_contracts import setup_store
+from test_gateway_autoseed import download_magnet, wait_for
 
 
 @pytest.mark.parametrize(
@@ -25,6 +30,67 @@ def test_bind_address_accepts_ipv4_and_bracketed_ipv6(address, expected):
 def test_bind_address_rejects_unsupported_endpoints(address):
     with pytest.raises(FQDBError, match="BT listen address"):
         normalize_listen(address)
+
+
+@pytest.mark.parametrize(
+    ("address", "discovery", "expected"),
+    [
+        ("0.0.0.0:0", True, "0.0.0.0:0,[::]:0"),
+        ("0.0.0.0:46881", True, "0.0.0.0:46881,[::]:46881"),
+        ("0.0.0.0:46881", False, "0.0.0.0:46881"),
+        ("192.0.2.11:1234", True, "192.0.2.11:1234"),
+        ("127.0.0.1:0", True, "127.0.0.1:0"),
+        ("[::]:46881", True, "[::]:46881"),
+        ("[::1]:0", True, "[::1]:0"),
+    ],
+)
+def test_native_listeners_preserve_bind_scope(address, discovery, expected):
+    assert native_listen_interfaces(address, discovery) == expected
+
+
+def test_idle_worker_rebinds_wildcard_when_discovery_changes(data_root, monkeypatch):
+    monkeypatch.setattr(
+        "fqdb.service.peers.discovery_settings", lambda _, listen: discovery_settings(False, listen)
+    )
+    config = Config(data_root)
+    config.update(listen="0.0.0.0:0", discovery=False)
+    owner = Owner(config)
+    try:
+        session = owner.engine.session
+        for enabled, expected in ((True, "0.0.0.0:0,[::]:0"), (False, "0.0.0.0:0")):
+            owner.dispatch("settings", {"discovery": enabled})
+            assert session.get_settings()["listen_interfaces"] == expected
+    finally:
+        owner.close()
+
+
+def test_saved_wildcard_seeds_magnet_on_ipv4_and_ipv6(data_root, monkeypatch):
+    # Exercise actual native sockets while keeping synthetic discovery traffic off the Internet.
+    monkeypatch.setattr("fqdb.bt.torrents.PUBLIC_TRACKERS", ())
+    monkeypatch.setattr(
+        "fqdb.bt.engine.discovery_settings", lambda _, listen: discovery_settings(False, listen)
+    )
+    try:
+        with socket.socket(socket.AF_INET6) as candidate:
+            candidate.bind(("::1", 0))
+            port = candidate.getsockname()[1]
+    except OSError as exc:
+        pytest.skip(f"IPv6 loopback unavailable: {exc}")
+    store, _, _ = setup_store(data_root)
+    entry = store.entries()[0]
+    config = Config(data_root)
+    config.update(listen=f"0.0.0.0:{port}", discovery=True)
+    owner = Owner(config)
+    try:
+        status = owner.dispatch("provider_start", {})
+        assert status["provider"] and status["listen_port"] == port
+        wait_for(lambda: owner.engine.handles[entry.info_hash].status().is_seeding)
+        expected = (data_root / entry.file).read_bytes()
+        for receiver, ip in (("ipv4", "127.0.0.1"), ("ipv6", "::1")):
+            received = download_magnet(data_root / receiver, entry.magnet, port, Path(entry.file).name, ip)
+            assert received == expected
+    finally:
+        owner.close()
 
 
 def test_explicit_cli_listener_binds_and_cannot_change_during_native_session(data_root):

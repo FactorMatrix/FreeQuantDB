@@ -52,7 +52,7 @@ fqdb -d /path/to/fqdb-data provider stop
 
 网页使用 MB/s，500 KB/s 显示为 0.5 MB/s。`provider start --upload-limit` 使用 B/s。将纯做种上限设为 `0` 时，纯做种也不限速。
 
-新安装默认启用 DHT、PEX 等节点发现，并在本机 IPv4 网络接口上监听 BT。FQDB 使用多个公共 DHT 引导入口加入网络，通过数据包的 info-hash 寻找在线节点。发布的磁力链接只需标识数据包，接收者无需填写做种者的地址。
+自动发现默认开启。后台用 DHT 和 Tracker 查找同一 info-hash 的节点，也能通过已连接节点交换地址（PEX）。没有附带 Tracker 的公开磁力链接会自动尝试默认 Tracker。通配监听地址会同时启用 IPv4 和 IPv6，指定单个地址时按该地址监听。公网分享会自动尝试 UPnP、NAT-PMP 端口映射，有共同节点时也能尝试 BT 原生 UDP 打洞。
 
 下载完成后，后台会用原来的 info-hash 继续做种。只要有可连接的节点提供完整数据，后续用户就能用同一个磁力链接下载，即使最初的发布者已经下线。公网连接取决于双方网络的 NAT 和防火墙。
 

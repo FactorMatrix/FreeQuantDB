@@ -10,6 +10,12 @@ from .. import __version__
 from ..util import FQDBError, atomic_bytes, safe_path
 
 
+PUBLIC_TRACKERS = (
+    "udp://tracker.opentrackr.org:1337/announce",
+    "https://tracker.zhuqiy.com:443/announce",
+)
+
+
 def info_hash(info):
     return str(info.info_hashes().v1)
 
@@ -99,11 +105,20 @@ def metadata_torrent(info, trackers=()):
     return lt.bencode(lt.write_torrent_file(params))
 
 
-def make_magnet(entry, trackers=()):
+def use_public_trackers_if_missing(params):
+    """Use independent tracker tiers for public FQDB swarms without announce URLs."""
+    info = params.ti
+    if params.trackers or (info is not None and (info.priv() or any(info.trackers()))):
+        return
+    params.trackers = list(PUBLIC_TRACKERS)
+    params.tracker_tiers = list(range(len(PUBLIC_TRACKERS)))
+
+
+def make_magnet(entry, trackers=None):
     params = lt.add_torrent_params()
     params.info_hashes = lt.info_hash_t(lt.sha1_hash(bytes.fromhex(entry.info_hash)))
     params.name = Path(entry.file).name
-    params.trackers = list(dict.fromkeys(trackers))
+    params.trackers = list(dict.fromkeys(PUBLIC_TRACKERS if trackers is None else trackers))
     return lt.make_magnet_uri(params)
 
 

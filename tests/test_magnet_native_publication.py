@@ -1,4 +1,5 @@
 import base64
+from dataclasses import replace
 import json
 from pathlib import Path
 import time
@@ -10,13 +11,13 @@ import pytest
 
 from fqdb.bt.engine import Engine
 from fqdb.bt.torrents import (
+    PUBLIC_TRACKERS,
     create_metadata,
     magnet_hash,
     make_magnet,
     metadata_torrent,
     parse_magnet,
     torrent_cache_path,
-    validate_daily,
 )
 from fqdb.catalog.magnet import MagnetCatalog, dataset_path, package_path
 from fqdb.catalog.models import Entry
@@ -73,13 +74,20 @@ def test_native_publication_keeps_catalog_json_and_private_swarm_history(data_ro
     )
 
 
-def test_explicit_native_import_preserves_original_hash_and_tracker(data_root):
+@pytest.mark.parametrize(("private", "explicit"), [(False, True), (False, False), (True, False)])
+def test_explicit_native_import_preserves_original_hash_and_tracker_policy(data_root, private, explicit):
     original, schema, days = _producer(data_root / "synthetic-origin")
     entry = Entry(**Publisher(original).publish(schema.id, "1d", market_frame(days=days))["entries"][0])
     source = immutable_file(original.root, entry)
-    native = validate_daily(torrent_cache_path(original.root, entry).read_bytes(), entry, original.root)
+    payload = lt.bdecode(torrent_cache_path(original.root, entry).read_bytes())
     tracker = "https://tracker.example/announce"
-    legacy = metadata_torrent(native, [{"url": tracker, "tier": 0}])
+    if explicit:
+        payload[b"announce"] = tracker.encode()
+    if private:
+        payload[b"info"][b"private"] = 1
+    legacy = lt.bencode(payload)
+    identity = str(lt.torrent_info(legacy).info_hashes().v1)
+    entry = replace(entry, info_hash=identity, magnet=f"magnet:?xt=urn:btih:{identity}")
 
     receiver, _, _ = _producer(data_root / "synthetic-converted")
     converted = Entry(**import_native_publication(receiver, entry, source, legacy))
@@ -88,7 +96,10 @@ def test_explicit_native_import_preserves_original_hash_and_tracker(data_root):
     assert source.read_bytes() == visible.read_bytes()
     assert not source.samefile(visible)
     assert magnet_hash(converted.magnet) == entry.info_hash
-    assert "tracker.example" in converted.magnet
+    expected = [tracker] if explicit else list(PUBLIC_TRACKERS)
+    if private:
+        expected = []
+    assert parse_magnet(converted.magnet).trackers == expected
     assert torrent_cache_path(receiver.root, converted).read_bytes() == legacy
     assert not list(receiver.root.rglob("*.torrent"))
 
@@ -113,6 +124,9 @@ def test_native_magnets_keep_unambiguous_v1_identity_and_tracker_options():
     identity = "ab" * 20
     tracker = "http://127.0.0.1:9001/announce"
     entry = SimpleNamespace(info_hash=identity, file="data/2004.parquet")
+    automatic = lt.parse_magnet_uri(make_magnet(entry))
+    assert str(automatic.info_hashes.v1) == identity
+    assert automatic.trackers == list(PUBLIC_TRACKERS) and automatic.tracker_tiers == [0, 1]
     generated = lt.parse_magnet_uri(make_magnet(entry, [tracker, tracker]))
     assert str(generated.info_hashes.v1) == identity
     assert generated.name == "2004.parquet" and generated.trackers == [tracker]

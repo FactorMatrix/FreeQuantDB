@@ -30,6 +30,10 @@ services:
       timeout: 5s
       retries: 3
 
+networks:
+  default:
+    enable_ipv6: ${FQDB_DOCKER_IPV6:-true}
+
 volumes:
   data:
   config:

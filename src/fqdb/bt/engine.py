@@ -2,18 +2,21 @@ from __future__ import annotations
 
 from ..layout import runtime_path
 
+from ipaddress import ip_address
 import logging
 from pathlib import Path
 import time
 
 import libtorrent as lt
 
+from .listen import native_listen_interfaces
 from .torrents import (
     MAX_METADATA,
     inspect,
     metadata_torrent,
     parse_magnet,
     torrent_cache_path,
+    use_public_trackers_if_missing,
     validate_daily,
     validate_info,
 )
@@ -25,26 +28,40 @@ DHT_BOOTSTRAP_NODES = "dht.libtorrent.org:25401,dht.transmissionbt.com:6881"
 DHT_LOOKUP_RETRY_SECONDS = 15
 
 
+def discovery_settings(enabled, listen):
+    """Map the native listening ports only when this session accepts discoverable peers."""
+    hosts = (endpoint.rsplit(":", 1)[0].strip("[]") for endpoint in listen.split(",") if endpoint)
+    map_ports = enabled and any(not ip_address(host).is_loopback for host in hosts)
+    return {
+        "enable_dht": enabled,
+        "enable_lsd": enabled,
+        "enable_upnp": map_ports,
+        "enable_natpmp": map_ports,
+    }
+
+
 class Engine:
     """One embedded native libtorrent session, owned exclusively by the data-root service."""
 
     def __init__(self, root, settings):
         self.root = root
         self.discovery = settings["discovery"]
+        listen = native_listen_interfaces(settings["listen"], self.discovery)
         self.session = lt.session(
             {
-                "listen_interfaces": settings["listen"],
-                "enable_dht": settings["discovery"],
+                "listen_interfaces": listen,
+                **discovery_settings(self.discovery, listen),
                 "dht_bootstrap_nodes": DHT_BOOTSTRAP_NODES,
-                "enable_lsd": settings["discovery"],
-                "enable_upnp": False,
-                "enable_natpmp": False,
+                # libtorrent's built-in BEP 55 extension uses uTP for the direct connection.
+                "enable_incoming_utp": True,
+                "enable_outgoing_utp": True,
                 "allow_multiple_connections_per_ip": True,
                 "ignore_limits_on_local_network": False,
                 # A peer can disconnect after serving metadata. Keep native
                 # reconnects within the explicit peer loop's timeout window.
                 "min_reconnect_time": 1,
                 "connections_limit": settings["connections_limit"],
+                "announce_to_all_tiers": True,
                 "upload_rate_limit": settings["upload_limit"],
                 "download_rate_limit": settings["download_limit"],
                 "max_metadata_size": MAX_METADATA,
@@ -85,6 +102,7 @@ class Engine:
         )
         if self.discovery:
             params.flags &= ~discovery_flags
+            use_public_trackers_if_missing(params)
         else:
             params.trackers = []
             params.tracker_tiers = []
@@ -108,16 +126,17 @@ class Engine:
                 log.exception("Ignoring invalid resume metadata: %s", identity)
         params.ti = info
         params.save_path = str(save_path)
-        if magnet:
-            advertised = parse_magnet(magnet)
-            if str(advertised.info_hashes.v1) != identity:
-                raise FQDBError("Magnet does not match the verified metadata")
-            if advertised.trackers:
-                trackers = {tracker.url: tracker.tier for tracker in info.trackers()}
-                for url in advertised.trackers:
-                    trackers.setdefault(url, 0)
-                params.trackers = list(trackers)
-                params.tracker_tiers = list(trackers.values())
+        advertised = parse_magnet(magnet) if magnet else None
+        if advertised is not None and str(advertised.info_hashes.v1) != identity:
+            raise FQDBError("Magnet does not match the verified metadata")
+        # Keep private swarms on their declared trackers even when restoring a resume.
+        if info.priv() or (advertised is not None and advertised.trackers):
+            trackers = {tracker.url: tracker.tier for tracker in info.trackers()}
+            if advertised is not None:
+                for url, tier in zip(advertised.trackers, advertised.tracker_tiers, strict=True):
+                    trackers.setdefault(url, tier)
+            params.trackers = list(trackers)
+            params.tracker_tiers = list(trackers.values())
         # The trusted metadata names the only file we are allowed to install.
         if hasattr(params, "renamed_files"):
             params.renamed_files = {}
@@ -166,8 +185,14 @@ class Engine:
         info = validate_info(handle.torrent_file(), entry, self.root)
         # Cache only validated metadata. Raw info bytes keep the original swarm.
         target = torrent_cache_path(self.root, entry)
+        trackers = handle.trackers()
+        if info.priv():
+            # BEP 9 first reveals the private bit here. Retire discovery
+            # fallbacks and retain just the trusted magnet's own trackers.
+            declared = set(parse_magnet(entry.magnet).trackers)
+            trackers = [tracker for tracker in trackers if tracker["url"] in declared]
         try:
-            atomic_bytes(target, metadata_torrent(info, handle.trackers()), immutable=True)
+            atomic_bytes(target, metadata_torrent(info, trackers), immutable=True)
         except FileExistsError:
             # Another local operation may have cached the same info section
             # with different optional outer metadata.
