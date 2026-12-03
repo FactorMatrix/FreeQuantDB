@@ -11,7 +11,6 @@ import pytest
 
 from fqdb.bt.engine import Engine
 from fqdb.bt.torrents import (
-    PUBLIC_TRACKERS,
     create_metadata,
     magnet_hash,
     make_magnet,
@@ -96,9 +95,7 @@ def test_explicit_native_import_preserves_original_hash_and_tracker_policy(data_
     assert source.read_bytes() == visible.read_bytes()
     assert not source.samefile(visible)
     assert magnet_hash(converted.magnet) == entry.info_hash
-    expected = [tracker] if explicit else list(PUBLIC_TRACKERS)
-    if private:
-        expected = []
+    expected = [tracker] if explicit and not private else []
     assert parse_magnet(converted.magnet).trackers == expected
     assert torrent_cache_path(receiver.root, converted).read_bytes() == legacy
     assert not list(receiver.root.rglob("*.torrent"))
@@ -124,9 +121,9 @@ def test_native_magnets_keep_unambiguous_v1_identity_and_tracker_options():
     identity = "ab" * 20
     tracker = "http://127.0.0.1:9001/announce"
     entry = SimpleNamespace(info_hash=identity, file="data/2004.parquet")
-    automatic = lt.parse_magnet_uri(make_magnet(entry))
-    assert str(automatic.info_hashes.v1) == identity
-    assert automatic.trackers == list(PUBLIC_TRACKERS) and automatic.tracker_tiers == [0, 1]
+    bare = lt.parse_magnet_uri(make_magnet(entry))
+    assert str(bare.info_hashes.v1) == identity and bare.name == "2004.parquet"
+    assert not bare.trackers
     generated = lt.parse_magnet_uri(make_magnet(entry, [tracker, tracker]))
     assert str(generated.info_hashes.v1) == identity
     assert generated.name == "2004.parquet" and generated.trackers == [tracker]
