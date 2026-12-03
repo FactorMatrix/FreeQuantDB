@@ -28,6 +28,21 @@ def test_router_mappings_follow_discovery_and_bind(enabled, listen, mapped):
     assert settings["enable_dht"] is settings["enable_lsd"] is enabled
 
 
+def test_native_dht_config_retains_bootstraps_and_includes_ipv6_bootstrap(data_root):
+    config = loopback_config(data_root)
+    engine = Engine(data_root, config.read())
+    try:
+        settings = engine.session.get_settings()
+        assert not settings["enable_dht"]
+        assert {
+            "dht.libtorrent.org:25401",
+            "dht.transmissionbt.com:6881",
+            "dht.ftorrent.com:51420",
+        } <= set(settings["dht_bootstrap_nodes"].split(","))
+    finally:
+        engine.close()
+
+
 def _send_extension(conn, extension, payload):
     message = bytes((20, extension)) + payload
     conn.sendall(struct.pack("!I", len(message)) + message)

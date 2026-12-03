@@ -24,7 +24,7 @@ from ..util import FQDBError, atomic_bytes
 
 log = logging.getLogger(__name__)
 PEX_ENCRYPTION = 1
-DHT_BOOTSTRAP_NODES = "dht.libtorrent.org:25401,dht.transmissionbt.com:6881"
+DHT_BOOTSTRAP_NODES = "dht.libtorrent.org:25401,dht.transmissionbt.com:6881,dht.ftorrent.com:51420"
 DHT_LOOKUP_RETRY_SECONDS = 15
 DHT_IDLE_SEED_LOOKUP_SECONDS = 45
 DHT_SEED_LOOKUP_SPACING = 1
