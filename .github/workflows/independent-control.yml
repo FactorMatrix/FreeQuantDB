@@ -1,0 +1,30 @@
+name: Independent paired DHT metadata control
+on:
+  push:
+    branches: [test/independent-control-mx74ae1m]
+permissions:
+  contents: read
+jobs:
+  paired:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      FQDB_AUTOSTART: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.11"
+      - name: Install identical candidate
+        run: python -m pip install --quiet "libtorrent==2.1.3" .
+      - name: Compare DHT discovery without payload
+        id: probe
+        continue-on-error: true
+        run: python -u .github/independent-control.py
+      - name: "Control | Ubuntu metadata ${{ steps.probe.outputs.control_metadata }} in ${{ steps.probe.outputs.control_seconds }} s | FQDB metadata ${{ steps.probe.outputs.target_metadata }} | payload disabled"
+        if: always()
+        env:
+          CONTROL: ${{ steps.probe.outputs.control_metadata }}
+        run: test "$CONTROL" = 1
