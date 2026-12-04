@@ -105,7 +105,7 @@ def _evidence(path, dataset, package, fingerprint, deep):
     return {"fingerprint": fingerprint, "observed": observed, "coverage_error": coverage_error}
 
 
-def inspect_package(root, cache_dir, dataset, package, *, deep=False):
+def inspect_package(root, cache_dir, dataset, package, *, deep=False, readonly=False):
     relative = package["file"]
     expected = {field: package[field] for field in PACKAGE_STATS} | {"fields": dataset["fields"]}
     result = {"expected": expected, "observed": {}, "issues": [], "coverage_status": "pending"}
@@ -121,10 +121,11 @@ def inspect_package(root, cache_dir, dataset, package, *, deep=False):
         evidence = None if deep else _cached(cache, fingerprint)
         if evidence is None:
             evidence = _evidence(path, dataset, package, fingerprint, deep)
-            try:
-                atomic_json(cache, evidence)
-            except OSError:
-                pass  # Verification remains usable with a read-only evidence cache.
+            if not readonly:
+                try:
+                    atomic_json(cache, evidence)
+                except OSError:
+                    pass  # Verification remains usable with a read-only evidence cache.
     except (pa.ArrowException, OSError, ValueError) as exc:
         return result | {
             "local_status": "invalid",

@@ -18,6 +18,7 @@ class Dashboard:
         self._views = {
             "summary": partial(self.datasets.summary, self.operations.runtime),
             "browse": self.datasets.browse,
+            "coverage": self.datasets.coverage,
             "dataset": self.datasets.dataset,
             "package": self.datasets.package,
             "audit": self.datasets.audit,

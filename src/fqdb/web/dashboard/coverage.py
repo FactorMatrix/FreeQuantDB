@@ -1,0 +1,190 @@
+"""Coverage derived from listed packages and identity-bound local evidence."""
+
+from calendar import monthrange
+from collections import Counter, defaultdict
+from datetime import date
+import re
+
+from ...util import FQDBError
+
+
+def _number(value, minimum, maximum, field):
+    if value is None:
+        return None
+    text = str(value)
+    if not re.fullmatch(r"[0-9]{1,4}", text) or not minimum <= int(text) <= maximum:
+        raise FQDBError(f"无效的{field}。")
+    return int(text)
+
+
+def _event_dataset(index):
+    value = " ".join((index["scope"], index["name"], index["time_column"])).lower()
+    words = " ".join(re.findall(r"[a-z0-9]+", value))
+    return bool(
+        re.search(
+            r"\b(events?|finance|financials?|fundamentals?|earnings|announcements?|filings?|dividends?"
+            r"|balance ?sheets?|cash ?flows?|income statements?|report date|ann date)\b",
+            words,
+        )
+    ) or any(
+        word in value
+        for word in ("财务", "财报", "公告", "事件", "分红", "资产负债表", "利润表", "现金流量表")
+    )
+
+
+def _state(counts):
+    if len(counts) == 1:
+        return next(iter(counts))
+    return "mixed" if counts else "not_listed"
+
+
+def _local_days(store, packages):
+    current = {
+        p["info_hash"]
+        for p in packages
+        if p["local_status"] == "available"
+        and p.get("version_status") == "current"
+        and p.get("local_hash") == p.get("info_hash")
+        and p.get("info_hash")
+    }
+    entries = store.entries_by_hash(current) if current else {}
+    dates = set()
+    for p in packages:
+        if p["local_status"] != "available":
+            continue
+        if p["period_kind"] == "day":
+            dates.add(p["end_date"])
+        evidence = p.get("observed") or {}
+        dates.update(evidence[key] for key in ("start_date", "end_date") if evidence.get(key))
+        entry = entries.get(p.get("info_hash"))
+        if (
+            entry
+            and entry.period == p["period"]
+            and entry.dataset == p["dataset"]
+            and entry.frequency == p["frequency"]
+        ):
+            dates.update(d for d in entry.trading_days if p["start_date"] <= d <= p["end_date"])
+    return dates
+
+
+def dataset_coverage(store, index, packages, first_year=None, last_year=None, year=None, month=None):
+    first = _number(first_year, 1, 9999, "起始年份")
+    last = _number(last_year, 1, 9999, "结束年份")
+    focus = _number(year, 1, 9999, "选中年份")
+    focus_month = _number(month, 1, 12, "选中月份")
+    if first and last and not first <= last < first + 100:
+        raise FQDBError("年份范围应为连续的 1 至 100 年。")
+    result = {
+        "data_dir": str(store.root),
+        "scope": index["scope"],
+        "event_dataset": _event_dataset(index),
+        "first_year": None,
+        "last_year": None,
+        "window_start": None,
+        "window_end": None,
+        "year": None,
+        "month": None,
+        "latest_local": None,
+        "latest_published": None,
+        "years": [],
+        "months": [],
+        "days": [],
+        "events": [],
+        "event_total": 0,
+    }
+    if not packages:
+        return result
+    earliest = min(p["start_date"] for p in packages)
+    latest = max(p["end_date"] for p in packages)
+    first = first or max(1, (last or int(latest[:4])) - 9)
+    last = last or max(first, int(latest[:4]))
+    if last - first >= 100:
+        raise FQDBError("年份范围应为连续的 1 至 100 年。")
+    counts = defaultdict(Counter)
+    kinds = defaultdict(Counter)
+    for p in packages:
+        for length in (4, 6, 8):
+            if len(p["period"]) >= length:
+                period = p["period"][:length]
+                counts[period][p["status"]] += 1
+                if length < 8:
+                    kinds[period][p["period_kind"]] += 1
+    focus = focus or max((y for y in range(first, last + 1) if f"{y:04}" in counts), default=last)
+    if not first <= focus <= last:
+        raise FQDBError("选中年份应在显示范围内。")
+    year = f"{focus:04}"
+    annual = [p for p in packages if p["period"].startswith(year)]
+    focus_month = focus_month or max((int(p["end_date"][5:7]) for p in annual), default=1)
+    prefix = f"{year}{focus_month:02}"
+    observed = _local_days(
+        store, [p for p in annual if p["start_date"][:7] <= f"{year}-{focus_month:02}" <= p["end_date"][:7]]
+    )
+    registered = store.dataset(index["dataset"], required=False)
+    sessions = set(registered.calendars.get(index["frequency"], ())) if registered else set()
+    calendar_start, calendar_end = min(sessions, default=""), max(sessions, default="")
+    coarse = [p for p in annual if p["period_kind"] != "day"]
+    day_paths = {p["period"]: p["path"] for p in annual if p["period_kind"] == "day"}
+
+    def bucket(period, start, end):
+        tally = counts.get(period, {})
+        state = _state(tally)
+        if len(period) == 8 and start in observed:
+            state = "observed"
+        elif len(period) == 8 and tally:
+            state = "listed"
+        elif not tally:
+            if len(period) == 8 and calendar_start <= start <= calendar_end and start not in sessions:
+                state = "non_session"
+            elif len(period) > 4 and any(
+                len(p["period"]) < len(period) and p["start_date"] <= end and p["end_date"] >= start
+                for p in coarse
+            ):
+                state = "bundled"
+            elif len(period) == 8 and start in sessions:
+                state = "calendar_gap"
+            elif end < earliest or start > latest:
+                state = "outside_range"
+        row = {"period": period, "counts": dict(tally), "state": state}
+        if period in kinds:
+            row["kinds"] = dict(kinds[period])
+        return row
+
+    years = [bucket(f"{n:04}", f"{n:04}-01-01", f"{n:04}-12-31") for n in range(first, last + 1)]
+    months = [
+        bucket(f"{year}{m:02}", f"{year}-{m:02}-01", f"{year}-{m:02}-{monthrange(focus, m)[1]:02}")
+        for m in range(1, 13)
+    ]
+    days = []
+    for n in range(1, monthrange(focus, focus_month)[1] + 1):
+        day = date(focus, focus_month, n).isoformat()
+        period = prefix + f"{n:02}"
+        row = bucket(period, day, day)
+        if period in day_paths:
+            row["path"] = day_paths[period]
+        days.append(row)
+    events = sorted(annual, key=lambda p: (p["end_date"], p["period"]), reverse=True)
+    return result | {
+        "first_year": earliest[:4],
+        "last_year": latest[:4],
+        "window_start": f"{first:04}",
+        "window_end": f"{last:04}",
+        "year": year,
+        "month": f"{focus_month:02}",
+        "latest_local": max(
+            (
+                (p.get("observed") or {}).get("end_date") or p["end_date"]
+                for p in packages
+                if p["local_status"] == "available"
+            ),
+            default=None,
+        ),
+        "latest_published": latest,
+        "years": years,
+        "months": months,
+        "days": days,
+        "events": [
+            {key: p[key] for key in ("period", "period_kind", "path", "start_date", "end_date", "status")}
+            for p in events[:200]
+        ],
+        "event_total": len(events),
+    }

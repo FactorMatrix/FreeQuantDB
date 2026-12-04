@@ -92,8 +92,8 @@ class Catalogs:
             return False
         return (stat.st_size, stat.st_mtime_ns) == evidence[1:]
 
-    def inspect(self, *, deep=False, catalog_path=None, scope=None):
-        scanned = self.catalog.scan(deep=deep, path=catalog_path, scope=scope)
+    def inspect(self, *, deep=False, catalog_path=None, scope=None, readonly=False):
+        scanned = self.catalog.scan(deep=deep, path=catalog_path, scope=scope, readonly=readonly)
         if not scanned["packages"]:
             return scanned
         selected = scanned["datasets"][0] if scope is not None or catalog_path is not None else None

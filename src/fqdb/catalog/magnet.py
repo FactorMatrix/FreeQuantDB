@@ -131,7 +131,7 @@ class MagnetCatalog:
         directory = self.directory / scope if scope else self.directory
         return sorted(path.relative_to(self.directory).as_posix() for path in directory.rglob(pattern))
 
-    def _scan(self, *, deep=False, path=None, scope=None, changed=()):
+    def _scan(self, *, deep=False, path=None, scope=None, changed=(), readonly=False):
         issues = []
         datasets = {}
         if path is not None:
@@ -165,6 +165,7 @@ class MagnetCatalog:
                     datasets[scope],
                     package,
                     deep=deep or relative in changed,
+                    readonly=readonly,
                 )
             )
             if package["magnet_error"]:
@@ -173,8 +174,25 @@ class MagnetCatalog:
             packages.append(package)
         return {"datasets": list(datasets.values()), "packages": packages, "issues": issues, "errors": issues}
 
-    def scan(self, *, deep=False, path=None, scope=None):
+    def _read_stamp(self):
+        if self.journal.exists():
+            raise FQDBError("磁力目录正在更新，请稍后刷新。")
+        try:
+            stat = self.state.stat()
+        except FileNotFoundError:
+            return None
+        return stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns
+
+    def scan(self, *, deep=False, path=None, scope=None, readonly=False):
         """Discover files first, then compare descriptors to local Parquet evidence."""
+        if readonly:
+            # Every managed catalog commit creates/removes a journal in this directory.
+            # A display-only read must neither repair that journal nor create a lock/cache.
+            before = self._read_stamp()
+            result = self._scan(deep=deep, path=path, scope=scope, readonly=True)
+            if before != self._read_stamp():
+                raise FQDBError("磁力目录正在更新，请稍后刷新。")
+            return result
         with self._locked():
             return self._scan(deep=deep, path=path, scope=scope)
 

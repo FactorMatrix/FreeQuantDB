@@ -8,6 +8,7 @@ import argparse
 from datetime import date
 import os
 from pathlib import Path
+import re
 from socketserver import BaseRequestHandler, TCPServer
 from threading import Thread
 
@@ -187,8 +188,12 @@ def main():
             expect(overview.get_by_role("columnheader", name="数据层")).to_have_count(0)
             expect(overview).not_to_contain_text("L5 结构行业")
             page.screenshot(path=str(root / "01-offline-overview.png"), full_page=True)
-            page.locator('[data-coverage-group="cn/etf"][data-coverage-year="2026"]').click()
+            page.locator("#coverage-scope").select_option("cn/etf/base/1d")
+            page.locator('[data-coverage-year="2026"]').click()
+            page.locator('[data-coverage-month="202611"]').click()
+            page.locator("#coverage-open-dataset").click()
             expect(page.locator("#catalog-year")).to_have_value("2026")
+            expect(page.get_by_role("button", name="11 月", exact=True)).to_have_attribute("aria-pressed", "true")
             expect(page.locator("#distribution-table")).to_contain_text("2026")
 
             page.locator('.sidebar [data-page="datasets"]').click()
@@ -260,10 +265,10 @@ def main():
             expect(attention.get_by_text("覆盖待核对", exact=False)).to_have_count(0)
             page.get_by_role("button", name="更新磁力链接").click()
             expect(page.locator("#catalog-refresh-result")).to_contain_text("目录已同步，无变更")
-            page.locator('[data-overview-group="cn/stock"]').click()
-            expect(page.locator("#overview-datasets tbody tr")).to_have_count(1)
-            page.locator("#clear-overview-group").click()
-            expect(page.locator("#overview-datasets tbody tr")).to_have_count(3)
+            page.locator("#coverage-scope").select_option("cn/stock/base/1d")
+            expect(page.locator("#coverage-total")).to_contain_text(re.compile(r"0\s*/\s*1"))
+            page.locator("#coverage-scope").select_option("cn/etf/base/1d")
+            expect(page.locator("#coverage-total")).to_contain_text(re.compile(r"2\s*/\s*2"))
             attention.get_by_role("button", name="本地缺失 1", exact=True).click()
             expect(page.locator('.sidebar [data-page="datasets"]')).to_have_attribute("aria-current", "page")
             expect(page.locator('[data-dataset-status="missing"]')).to_have_attribute("aria-pressed", "true")

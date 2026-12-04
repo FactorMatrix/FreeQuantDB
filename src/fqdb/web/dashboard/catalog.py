@@ -5,6 +5,7 @@ from collections import Counter, defaultdict
 from ...catalog.magnet_manifest import dataset_path, json_object, parse_dataset
 from ...schema.assets import DEFAULT_DATASET
 from ...util import FQDBError, day, safe_path
+from .coverage import dataset_coverage
 from .rows import page, task_row
 
 _WAITING_PEERS = {"waiting_peers", "waiting_metadata_peers"}
@@ -93,8 +94,8 @@ class CatalogViews:
     def __init__(self, owner):
         self.owner = owner
 
-    def _snapshot(self, *, catalog_path=None, scope=None):
-        catalog = self.owner.catalogs.inspect(catalog_path=catalog_path, scope=scope)
+    def _snapshot(self, *, catalog_path=None, scope=None, readonly=False):
+        catalog = self.owner.catalogs.inspect(catalog_path=catalog_path, scope=scope, readonly=readonly)
         groups = defaultdict(list)
         packages = []
         for package in catalog["packages"]:
@@ -183,6 +184,11 @@ class CatalogViews:
             "summary": _scope_stats(index, packages),
             "symbols": sorted(symbols)[:100],
         }
+
+    def coverage(self, dataset, frequency, first_year=None, last_year=None, year=None, month=None):
+        datasets, rows, _, _ = self._snapshot(scope=f"{dataset}/{frequency}", readonly=True)
+        index = self._scope(datasets, dataset, frequency)
+        return dataset_coverage(self.owner.store, index, rows, first_year, last_year, year, month)
 
     def browse(
         self,
