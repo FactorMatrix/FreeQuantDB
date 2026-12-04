@@ -8,6 +8,8 @@ import argparse
 from datetime import date
 import os
 from pathlib import Path
+from socketserver import BaseRequestHandler, TCPServer
+from threading import Thread
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -92,6 +94,44 @@ def prepare(root):
     return Client(client_root), mirror, local_path, remote_path
 
 
+def check_empty_refresh(browser, root):
+    # Consume the TLS ClientHello and close before sending a ServerHello.
+    class DropTLS(BaseRequestHandler):
+        def handle(self):
+            self.request.recv(16384)
+
+    with TCPServer(("127.0.0.1", 0), DropTLS) as mirror:
+        server = Thread(target=mirror.serve_forever, daemon=True)
+        server.start()
+        config = loopback_config(root / "SYNTHETIC-empty")
+        config.update(sources=[f"https://127.0.0.1:{mirror.server_address[1]}/test-private-path"])
+        client = Client(config.root)
+        page = browser.new_page()
+        try:
+            session = client.call("gateway_open")
+            page.goto(client.endpoint()["url"] + "/?session=" + session["session_id"])
+            page.get_by_role("button", name="更新磁力链接").click()
+            output = page.locator("#catalog-refresh-result")
+            expect(output.locator(".catalog-result-line")).to_contain_text("TLS 连接中断（EOF）。本地目录为空")
+            expect(output.locator("details p")).to_have_text("读取或校验目录索引 index.json 时出错。")
+            assert "test-private-path" not in output.text_content()
+            page.screenshot(path=str(root / "09-empty-refresh.png"), full_page=True)
+            page.route(
+                "**/api/action/job_status",
+                lambda route: route.fulfill(status=503, json={"error": "synthetic private request detail"}),
+                times=1,
+            )
+            page.get_by_role("button", name="更新磁力链接").click()
+            expect(output).to_contain_text("暂时无法确认同步结果")
+            assert "synthetic private request detail" not in output.text_content()
+        finally:
+            page.close()
+            if client.endpoint():
+                client.call("shutdown")
+            mirror.shutdown()
+            server.join()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-dir", required=True)
@@ -106,6 +146,7 @@ def main():
         entry = client.endpoint()["url"] + "/?session=" + session["session_id"]
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
+            check_empty_refresh(browser, root)
             page = browser.new_page(viewport={"width": 1440, "height": 1000})
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.goto(entry)
@@ -160,10 +201,18 @@ def main():
             page.screenshot(path=str(root / "02-local-package.png"), full_page=True)
             page.locator("#close-package").click()
 
+            page.route(
+                "**/api/console/summary?include_runtime=false",
+                lambda route: route.fulfill(status=503, json={"error": "synthetic summary unavailable"}),
+                times=1,
+            )
             page.get_by_role("button", name="更新磁力链接").click()
-            expect(page.locator("#catalog-refresh-result")).to_contain_text("目录已同步")
+            expect(page.locator("#catalog-refresh-result")).to_contain_text("目录已同步，页面刷新失败")
+            page.get_by_role("button", name="刷新本地").click()
             page.locator('.sidebar [data-page="overview"]').click()
             expect(page.locator("#overview-datasets")).to_contain_text("合成镜像行情")
+            page.get_by_role("button", name="更新磁力链接").click()
+            expect(page.locator("#catalog-refresh-result")).to_contain_text("目录已同步，无变更")
             page.locator('[data-overview-group="cn/stock"]').click()
             expect(page.locator("#overview-datasets tbody tr")).to_have_count(1)
             page.locator("#clear-overview-group").click()
@@ -184,7 +233,7 @@ def main():
 
             (mirror / "index.json").rename(mirror / "broken-index.json")
             page.get_by_role("button", name="更新磁力链接").click()
-            expect(page.locator("#catalog-refresh-result")).to_contain_text("同步失败，继续使用本地目录")
+            expect(page.locator("#catalog-refresh-result")).to_contain_text("找不到目录源文件。继续使用本地目录")
             expect(page.locator("#catalog-refresh-result details p")).to_be_hidden()
             page.get_by_text("错误详情", exact=True).click()
             expect(page.locator("#catalog-refresh-result details p")).to_be_visible()
