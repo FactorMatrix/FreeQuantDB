@@ -63,11 +63,16 @@ def check_easytier_settings(page, evidence):
         entries = bootstrap.input_value().splitlines()
         assert entries[: len(manual)] == manual
         backups = entries[len(manual) :]
-        assert len(backups) >= 2 and all(uri.startswith("tcp://") for uri in backups)
+        assert {uri.split("://", 1)[0] for uri in backups} == {"tcp", "wss"}
         assert len(set(entries)) == len(entries)
-        bootstrap.fill("\n".join([*manual, backups[-1]]))
+        wss_backup = next(
+            uri for uri in backups if uri.startswith("wss://") and ":" not in uri.removeprefix("wss://")
+        )
+        explicit_port = wss_backup + ":443"
+        bootstrap.fill("\n".join([*manual, explicit_port]))
         add_backups.click()
-        expected = "\n".join([*manual, backups[-1], *backups[:-1]])
+        remaining = [uri for uri in backups if uri != wss_backup]
+        expected = "\n".join([*manual, explicit_port, *remaining])
         expect(bootstrap).to_have_value(expected)
         add_backups.click()
         expect(bootstrap).to_have_value(expected)

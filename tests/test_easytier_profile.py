@@ -29,11 +29,12 @@ def test_private_profile_and_port_only_peer(empty_data_root):
     auth.chmod(0o600)
     path = directory / "profile.toml"
     path.write_text(
-        'virtual_ip = "10.88.1.1/24"\nbootstrap = ["tcp://bootstrap.example:443"]\n'
+        'virtual_ip = "10.88.1.1/24"\nbootstrap = ["tcp://bootstrap.example:443", "wss://relay.example"]\n'
         'credentials = "auth.toml"\ninstance_dir = "instance"\npeer_file = "peer.json"\n'
     )
     profile, ip = _profile(path)
     core = tomllib.loads(_core_config(profile, "fqdbtun0"))
+    assert [entry["uri"] for entry in core["peer"]] == ["tcp://bootstrap.example:443", "wss://relay.example"]
     assert core["network_identity"]["network_secret"] == secret
     assert core["listeners"] == [] and core["flags"]["private_mode"]
     assert not core["flags"]["enable_exit_node"]
@@ -88,7 +89,11 @@ def test_gateway_edits_the_cli_profile_without_activating_or_reading_references(
             assert target == owner.config.root / ".state" / "easytier.toml" and not target.exists()
             profile = {
                 "virtual_ip": "10.97.0.3/24",
-                "bootstrap": ["tcp://bootstrap.example:443", "udp://bootstrap.example:38741"],
+                "bootstrap": [
+                    "tcp://bootstrap.example:443",
+                    "udp://bootstrap.example:38741",
+                    "wss://relay.example:8443",
+                ],
                 "credentials": '入网/"local".toml',
                 "instance_dir": "../isolated",
                 "peer_file": "remote-node.json",
@@ -130,6 +135,9 @@ def test_gateway_edits_the_cli_profile_without_activating_or_reading_references(
                 profile | {"virtual_ip": secret},
                 profile | {"bootstrap": ["tcp://user:" + secret + "@bootstrap.example:443"]},
                 profile | {"bootstrap": ["udp://bootstrap.example:65536"]},
+                profile | {"bootstrap": ["tcp://bootstrap.example"]},
+                profile | {"bootstrap": ["wss://relay.example:0"]},
+                profile | {"bootstrap": ["wss://relay.example?token=" + secret]},
                 profile | {"peer_file": profile["credentials"]},
                 profile | {"network_secret": secret},
                 profile | {"instance_dir": None},

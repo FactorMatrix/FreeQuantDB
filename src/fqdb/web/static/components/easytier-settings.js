@@ -5,6 +5,9 @@ const publicEntrypoints = [
   "tcp://easytier.weiai.org.cn:11010",
   "tcp://et-cn-02.kivotos.online:11010",
   "tcp://et.sumnight.top:11010",
+  "tcp://183.230.36.171:11010",
+  "wss://eo.w0m.top",
+  "wss://et.chinokou.cn",
 ];
 
 export function bindEasyTierSettings(ctx, panel) {
@@ -60,7 +63,9 @@ export function bindEasyTierSettings(ctx, panel) {
     };
     $("#easytier-add-backups", panel).onclick = () => {
       const input = form.elements.bootstrap;
-      const existing = new Set(input.value.split(/\r?\n/).map((line) => line.trim().toLowerCase()));
+      const existing = new Set(input.value.split(/\r?\n/).map((line) =>
+        line.trim().toLowerCase().replace(/^(wss:\/\/[a-z0-9.-]+):0*443$/, "$1")
+      ));
       const missing = publicEntrypoints.filter((uri) => !existing.has(uri));
       if (!missing.length) return ctx.toast("备用入口已全部添加。");
       input.value = [input.value.trimEnd(), ...missing].filter(Boolean).join("\n");

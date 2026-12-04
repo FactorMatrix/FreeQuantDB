@@ -49,10 +49,13 @@ def _validate(profile, directory):
         raise FQDBError("至少需要一个组网入口。")
     for endpoint in endpoints:
         match = isinstance(endpoint, str) and re.fullmatch(
-            r"(?:tcp|udp)://[A-Za-z0-9.-]+:([0-9]{1,5})", endpoint
+            r"(tcp|udp|wss)://[A-Za-z0-9.-]+(?::([0-9]{1,5}))?", endpoint
         )
-        if not match or not 0 < int(match[1]) <= 65535:
-            raise FQDBError("组网入口需要使用 tcp://主机:端口 或 udp://主机:端口，端口范围为 1–65535。")
+        if match:
+            scheme, port = match.groups()
+            if (port is None and scheme == "wss") or (port is not None and 1 <= int(port) <= 65535):
+                continue
+        raise FQDBError("组网入口支持 TCP、UDP 和 WSS。端口范围为 1–65535，WSS 可省略端口。")
     if "package" in profile:
         try:
             _package_identity(profile["package"])

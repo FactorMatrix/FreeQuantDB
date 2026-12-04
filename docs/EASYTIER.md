@@ -19,7 +19,7 @@ fqdb easytier init instance
 
 使用工作台时，可在「管理 → 设置 → EasyTier」填写下列配置。界面将配置保存在当前数据根目录的 `.state/easytier.toml`，凭据栏只填 `auth.toml` 的文件路径。建议填写绝对路径，尤其是在已有测试目录中准备好了凭据和节点文件时。保存后用页面显示的命令启动独立实例。正在运行的实例会在下次启动时读取修改。
 
-两端都可以点「添加公共备用入口」，在已有入口后追加不同运营者提供的地址。可以逐行删改，重复点击会跳过已有地址。做种端和下载端保存相同的一组备用入口后，EasyTier 可以同时尝试多个入口。社区节点的中继策略和可用性见[公共节点目录](https://ruixuan.online/uptime/easytierv2/)。
+两端都可以点「添加公共备用入口」，在已有入口后追加不同运营者提供的地址。可以逐行删改，重复点击会跳过已有地址。做种端和下载端保存相同的一组备用入口后，EasyTier 可以同时尝试多个入口。对于限制出站端口的网络，列表也提供通过 TCP 443 连接的 WSS 入口。BT 做种端仍使用启动时分配的虚拟网 TCP 端口。社区节点的中继策略和可用性见[公共节点目录](https://ruixuan.online/uptime/easytierv2/)。
 
 ## 浩南一侧的配置示例
 
@@ -31,6 +31,9 @@ bootstrap = [
   "tcp://easytier.weiai.org.cn:11010",
   "tcp://et-cn-02.kivotos.online:11010",
   "tcp://et.sumnight.top:11010",
+  "tcp://183.230.36.171:11010",
+  "wss://eo.w0m.top",
+  "wss://et.chinokou.cn",
 ]
 credentials = "auth.toml"
 instance_dir = "instance"
@@ -55,6 +58,9 @@ bootstrap = [
   "tcp://easytier.weiai.org.cn:11010",
   "tcp://et-cn-02.kivotos.online:11010",
   "tcp://et.sumnight.top:11010",
+  "tcp://183.230.36.171:11010",
+  "wss://eo.w0m.top",
+  "wss://et.chinokou.cn",
 ]
 credentials = "auth.toml"
 instance_dir = "instance"
