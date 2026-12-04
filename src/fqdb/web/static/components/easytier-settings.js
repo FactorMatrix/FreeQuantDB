@@ -1,5 +1,12 @@
 import { $ } from "../ui.js";
 
+const publicEntrypoints = [
+  "tcp://225284.xyz:11010",
+  "tcp://easytier.weiai.org.cn:11010",
+  "tcp://et-cn-02.kivotos.online:11010",
+  "tcp://et.sumnight.top:11010",
+];
+
 export function bindEasyTierSettings(ctx, panel) {
   let loading = false;
   let form;
@@ -13,6 +20,7 @@ export function bindEasyTierSettings(ctx, panel) {
       field.disabled = !result.supported;
     }
     $("#easytier-save", panel).disabled = !result.supported;
+    $("#easytier-add-backups", panel).disabled = !result.supported;
     $("#easytier-path", panel).textContent = result.path;
     $("#easytier-command", panel).value = result.command || "";
     $("#easytier-launch", panel).hidden = !result.supported || !result.command || !!draft;
@@ -29,7 +37,10 @@ export function bindEasyTierSettings(ctx, panel) {
       <form id="easytier-form" class="form-grid" autocomplete="off">
         <label>虚拟 IPv4 地址与前缀<input name="virtual_ip" placeholder="10.77.0.2/24" required></label>
         <label>独立实例目录<input name="instance_dir" placeholder="/path/to/instance" required></label>
-        <label class="full">组网入口（每行一个）<textarea name="bootstrap" rows="2" placeholder="tcp://bootstrap.example:11010" spellcheck="false" required></textarea></label>
+        <div class="full">
+          <label>组网入口（每行一个）<textarea name="bootstrap" rows="4" placeholder="tcp://bootstrap.example:11010" spellcheck="false" required></textarea></label>
+          <button class="text-link" id="easytier-add-backups" type="button">添加公共备用入口</button>
+        </div>
         <label>入网凭据文件路径（权限 0600）<input name="credentials" placeholder="/path/to/auth.toml" required></label>
         <label>对端节点文件（可选）<input name="peer_file" placeholder="/path/to/seed-node.json"><small>下载时填做种端启动后提供的节点文件路径。</small></label>
         <label>本地磁力目录快照（可选）<input name="catalog" placeholder="/path/to/catalog"></label>
@@ -46,6 +57,14 @@ export function bindEasyTierSettings(ctx, panel) {
       ctx.state.easytierDraft = Object.fromEntries(new FormData(form));
       $("#easytier-state", panel).textContent = "有未保存的更改";
       $("#easytier-launch", panel).hidden = true;
+    };
+    $("#easytier-add-backups", panel).onclick = () => {
+      const input = form.elements.bootstrap;
+      const existing = new Set(input.value.split(/\r?\n/).map((line) => line.trim().toLowerCase()));
+      const missing = publicEntrypoints.filter((uri) => !existing.has(uri));
+      if (!missing.length) return ctx.toast("备用入口已全部添加。");
+      input.value = [input.value.trimEnd(), ...missing].filter(Boolean).join("\n");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
     };
     form.onsubmit = (event) => {
       event.preventDefault();

@@ -56,6 +56,22 @@ def check_easytier_settings(page, evidence):
         expect(command).to_be_hidden()
         for name, value in values.items():
             form.locator(f'[name="{name}"]').fill(value)
+        bootstrap = form.locator('[name="bootstrap"]')
+        add_backups = page.locator("#easytier-add-backups")
+        manual = values["bootstrap"].splitlines()
+        add_backups.click()
+        entries = bootstrap.input_value().splitlines()
+        assert entries[: len(manual)] == manual
+        backups = entries[len(manual) :]
+        assert len(backups) >= 2 and all(uri.startswith("tcp://") for uri in backups)
+        assert len(set(entries)) == len(entries)
+        bootstrap.fill("\n".join([*manual, backups[-1]]))
+        add_backups.click()
+        expected = "\n".join([*manual, backups[-1], *backups[:-1]])
+        expect(bootstrap).to_have_value(expected)
+        add_backups.click()
+        expect(bootstrap).to_have_value(expected)
+        values["bootstrap"] = expected
         page.locator("#refresh").click()
         expect(form.locator('[name="instance_dir"]')).to_have_value(values["instance_dir"])
         page.locator('[data-settings-tab="nodes"]').click()
@@ -161,7 +177,8 @@ def main():
                     expect(page.locator("#provider-state")).to_have_count(0)
             if sys.platform == "linux":
                 check_easytier_settings(page, evidence)
-                checks.append("EasyTier settings persist a CLI-readable profile and reject an invalid edit.")
+                checks.append("EasyTier appends missing backup entrypoints in order and persists the list for the CLI.")
+                checks.append("EasyTier settings reject an invalid edit and retain the last saved profile.")
             page.locator('.sidebar [data-page="overview"]').click()
             page.screenshot(path=str(evidence / "gateway-open.png"), full_page=True)
             checks.append(

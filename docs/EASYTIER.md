@@ -19,18 +19,25 @@ fqdb easytier init instance
 
 使用工作台时，可在「管理 → 设置 → EasyTier」填写下列配置。界面将配置保存在当前数据根目录的 `.state/easytier.toml`，凭据栏只填 `auth.toml` 的文件路径。建议填写绝对路径，尤其是在已有测试目录中准备好了凭据和节点文件时。保存后用页面显示的命令启动独立实例。正在运行的实例会在下次启动时读取修改。
 
+两端都可以点「添加公共备用入口」，在已有入口后追加不同运营者提供的地址。可以逐行删改，重复点击会跳过已有地址。做种端和下载端保存相同的一组备用入口后，EasyTier 可以同时尝试多个入口。社区节点的中继策略和可用性见[公共节点目录](https://ruixuan.online/uptime/easytierv2/)。
+
 ## 浩南一侧的配置示例
 
 ```toml
 # seed.toml
 virtual_ip = "10.77.0.1/24"
-bootstrap = ["tcp://bootstrap.example:11010"]
+bootstrap = [
+  "tcp://225284.xyz:11010",
+  "tcp://easytier.weiai.org.cn:11010",
+  "tcp://et-cn-02.kivotos.online:11010",
+  "tcp://et.sumnight.top:11010",
+]
 credentials = "auth.toml"
 instance_dir = "instance"
 catalog = "synthetic-catalog"
 ```
 
-把示例中的入口换成实际可用的本地配置值。每个实例目录第一次使用时必须为空。将已有合成包的目录描述符放在 `synthetic-catalog`；将对应的已发布 Parquet 按目录相对路径放入 `instance/data-root/data/`。若原种子的元数据无法由文件重建，做种端也需要对应的原始 BT 元数据缓存。也可以直接用本模式下载过数据的实例接力。
+有自用入口时，可将它添加到 `bootstrap` 列表。每个实例目录第一次使用时必须为空。将已有合成包的目录描述符放在 `synthetic-catalog`，将对应的已发布 Parquet 按目录相对路径放入 `instance/data-root/data/`。若原种子的元数据无法由文件重建，做种端也需要对应的原始 BT 元数据缓存。也可以直接用本模式下载过数据的实例接力。
 
 ```sh
 sudo /absolute/path/to/venv/bin/fqdb easytier run --config "$PWD/seed.toml" --worker-user "$(id -un)"
@@ -43,7 +50,12 @@ sudo /absolute/path/to/venv/bin/fqdb easytier run --config "$PWD/seed.toml" --wo
 ```toml
 # download.toml
 virtual_ip = "10.77.0.2/24"
-bootstrap = ["tcp://bootstrap.example:11010"]
+bootstrap = [
+  "tcp://225284.xyz:11010",
+  "tcp://easytier.weiai.org.cn:11010",
+  "tcp://et-cn-02.kivotos.online:11010",
+  "tcp://et.sumnight.top:11010",
+]
 credentials = "auth.toml"
 instance_dir = "instance"
 peer_file = "seed-node.json"
