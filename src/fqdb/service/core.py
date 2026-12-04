@@ -29,8 +29,9 @@ log = logging.getLogger(__name__)
 class Owner:
     """Coordinate the runtime components and the locks shared by SDK and HTTP."""
 
-    def __init__(self, config: Config):
+    def __init__(self, config: Config, *, overlay_ip=None):
         self.config = config.ensure()
+        self.overlay_ip = overlay_ip
         self.store = Store(config.root, check_available=self.config.check_available)
         install_defaults(self.store)
         self.lock = threading.RLock()
@@ -74,7 +75,7 @@ class Owner:
             if self._engine is None:
                 if not self.running:
                     raise FQDBError("The data worker has stopped")
-                self._engine = Engine(self.config.root, self.config.read())
+                self._engine = Engine(self.config.root, self.config.read(), overlay_ip=self.overlay_ip)
                 self.peers.apply_priority()
             return self._engine
 

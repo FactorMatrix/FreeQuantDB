@@ -47,6 +47,21 @@ class CommandLine:
         command = args.pop("command")
         args.pop("data_dir")
         try:
+            if command == "easytier":
+                if root.data_dir is not None:
+                    raise ValueError("Use the EasyTier instance directory in its local profile")
+                if args["operation"] == "init":
+                    from ..easytier_worker import initialize
+
+                    print(initialize(args["directory"]))
+                else:
+                    from ..easytier import run
+
+                    try:
+                        run(args["config"], args["worker_user"])
+                    except KeyboardInterrupt:
+                        return
+                return
             automatic = autostart_enabled()
             explicit_service = command == "gateway" or (
                 command == "provider" and args["operation"] in {"start", "run"}
@@ -75,4 +90,10 @@ def main(argv=None):
     command_line = CommandLine()
     for group in (local, transfers, sharing, catalogs):
         group.register(command_line)
+    overlay = command_line.add("easytier", "Use an isolated Linux EasyTier BT instance", None)
+    commands = overlay.add_subparsers(dest="operation", required=True)
+    commands.add_parser("init", help="Initialize an empty instance directory").add_argument("directory")
+    start = commands.add_parser("run", help="Run until interrupted, using a local profile")
+    start.add_argument("--config", required=True)
+    start.add_argument("--worker-user", help="Unprivileged local account (default: invoking sudo user)")
     command_line.run(sys.argv[1:] if argv is None else argv)

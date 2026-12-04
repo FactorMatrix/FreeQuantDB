@@ -13,7 +13,8 @@ from fqdb.bt.listen import native_listen_interfaces, normalize_listen
 from fqdb.config import Config
 from fqdb.service.client import Client
 from fqdb.service.core import Owner
-from fqdb.util import FQDBError
+from fqdb.util import FQDBError, sha256
+from magnet_helpers import mirror
 from test_contracts import setup_store
 from test_gateway_autoseed import download_magnet, wait_for
 
@@ -128,3 +129,64 @@ def test_explicit_cli_listener_binds_and_cannot_change_during_native_session(dat
     finally:
         if client.endpoint():
             client.call("shutdown")
+
+
+def test_overlay_listener_is_tcp_only_and_assigns_a_fresh_port(data_root):
+    config = Config(data_root)
+    config.update(discovery=True, listen="0.0.0.0:0")
+    first = Owner(config, overlay_ip="127.0.0.1")
+    try:
+        ip, old_port = first.engine.overlay_endpoint
+        assert ip == "127.0.0.1" and old_port > 0
+        settings = first.engine.session.get_settings()
+        assert settings["listen_interfaces"] == ip + ":0" and settings["outgoing_interfaces"] == ip
+        for protocol in ("dht", "lsd", "upnp", "natpmp", "incoming_utp", "outgoing_utp"):
+            assert settings["enable_" + protocol] is False
+        with pytest.raises(FQDBError, match="overlay worker"):
+            first.peers.settings({"discovery": True})
+    finally:
+        first.close()
+
+    with socket.socket() as previous:
+        previous.bind((ip, old_port))
+        previous.listen()
+        replacement = Owner(config, overlay_ip=ip)
+        try:
+            bound, new_port = replacement.engine.overlay_endpoint
+            assert bound == ip and 0 < new_port != old_port
+            with socket.create_connection((bound, new_port), timeout=2):
+                pass
+        finally:
+            replacement.close()
+
+
+def test_overlay_transfer_preserves_the_magnet_and_piece_checks(data_root):
+    store, _, _ = setup_store(data_root / "publisher")
+    entry = store.entries()[0]
+    source = Owner(Config(store.root), overlay_ip="127.0.0.1")
+    receiver = Owner(Config(data_root / "receiver"), overlay_ip="127.0.0.1")
+    try:
+        source.start()
+        source.dispatch("provider_start", {})
+        receiver.peers.add(*source.engine.overlay_endpoint)
+        receiver.catalogs.add(str(mirror(store.root)))
+        receiver.start()
+        result = receiver.catalogs.plan(
+            {
+                "dataset": entry.dataset,
+                "frequency": entry.frequency,
+                "start_date": entry.trading_date,
+                "end_date": entry.trading_date,
+            },
+            download=True,
+        )
+        assert result["task_ids"] == [entry.info_hash]
+        wait_for(lambda: receiver.store.task(entry.info_hash)["status"] in ("complete", "failed"))
+        task = receiver.store.task(entry.info_hash)
+        assert task["status"] == "complete", task["reason"]
+        assert task["metrics"]["metadata_validated"] and task["metrics"]["bt_pieces_verified"]
+        assert task["metrics"]["downloaded"] > 0 and task["metrics"]["payload_before_validation"] == 0
+        assert sha256(receiver.config.root / entry.file) == sha256(store.root / entry.file)
+    finally:
+        receiver.close()
+        source.close()

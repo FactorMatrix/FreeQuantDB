@@ -35,6 +35,8 @@ fqdb gateway
 
 节点发现默认开启。DHT、公共 Tracker 和 PEX 帮助客户端找到同一数据包的节点，文件由节点通过原生 BT 传输。支持 WebTorrent 的 libtorrent 还会尝试由公共 WebSocket Tracker 协调的 WebRTC 连接。默认同时监听 IPv4 和 IPv6，并尝试 UPnP、NAT-PMP 端口映射。有共同节点时，libtorrent 也可以尝试 BT 原生 UDP 打洞。用于发现节点的默认 Tracker 由客户端使用，生成磁力链接时只写入显式指定的 Tracker。
 
+Linux 用户可显式启用独立的 EasyTier 实例，通过本地配置的节点下载同一条磁力并接力做种。[组网配置和启动命令](docs/EASYTIER.md)
+
 没有可入站的公网 IPv4 时，也可以通过可路由的 IPv6 做种。已有家庭 Wi‑Fi 和手机热点之间凭原磁力双向完整下载的实测。能否直连取决于两端的网络和防火墙。
 
 ### （二）Python 使用

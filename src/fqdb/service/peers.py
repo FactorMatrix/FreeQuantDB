@@ -143,6 +143,8 @@ class PeerSettings:
         return self._save_rules(rules)
 
     def settings(self, args):
+        if self.owner.overlay_ip is not None and ("listen" in args or "discovery" in args):
+            raise FQDBError("The isolated overlay worker owns its BT listener and discovery settings")
         if "listen" in args:
             args["listen"] = normalize_listen(args["listen"])
         if "discovery" in args and type(args["discovery"]) is not bool:

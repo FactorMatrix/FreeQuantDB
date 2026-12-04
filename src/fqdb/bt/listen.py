@@ -1,6 +1,6 @@
 """Translate the user-facing BT bind address to libtorrent interfaces."""
 
-from ipaddress import IPv4Address, IPv6Address
+from ipaddress import IPv4Address, IPv6Address, ip_address
 import re
 
 from ..util import FQDBError
@@ -28,3 +28,16 @@ def native_listen_interfaces(address, discovery):
     if discovery and host == "0.0.0.0":
         return f"{address},[::]:{port}"
     return address
+
+
+def overlay_listen(address):
+    """One concrete virtual address; libtorrent must let the kernel choose the port."""
+    try:
+        if not isinstance(address, str) or "%" in address:
+            raise ValueError
+        ip = ip_address(address)
+        if ip.is_unspecified or ip.is_multicast or getattr(ip, "ipv4_mapped", None) is not None:
+            raise ValueError
+    except ValueError as exc:
+        raise FQDBError("An overlay listener requires a concrete unicast IP address") from exc
+    return f"{ip}:0" if ip.version == 4 else f"[{ip}]:0"

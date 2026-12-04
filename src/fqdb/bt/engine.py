@@ -9,7 +9,7 @@ import time
 
 import libtorrent as lt
 
-from .listen import native_listen_interfaces
+from .listen import native_listen_interfaces, overlay_listen
 from .torrents import (
     MAX_METADATA,
     inspect,
@@ -43,13 +43,43 @@ def discovery_settings(enabled, listen):
     }
 
 
+def _bound_tcp_endpoint(session, host):
+    """listen_port() alone also reports a native UDP socket when TCP binding failed."""
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        session.wait_for_alert(250)
+        for alert in session.pop_alerts():
+            if not isinstance(alert, (lt.listen_succeeded_alert, lt.listen_failed_alert)):
+                continue
+            if alert.socket_type != lt.socket_type_t.tcp:
+                continue
+            address, port = alert.endpoint
+            if isinstance(alert, lt.listen_failed_alert) or ip_address(address) != ip_address(host):
+                raise FQDBError(f"Could not bind the overlay TCP listener to {host}: {alert.message()}")
+            if 0 < port <= 65535:
+                return address, port
+    raise FQDBError(f"No confirmed overlay TCP listener on {host}")
+
+
 class Engine:
     """One embedded native libtorrent session, owned exclusively by the data-root service."""
 
-    def __init__(self, root, settings):
+    def __init__(self, root, settings, *, overlay_ip=None):
         self.root = root
-        self.discovery = settings["discovery"]
-        listen = native_listen_interfaces(settings["listen"], self.discovery)
+        self.discovery = settings["discovery"] if overlay_ip is None else False
+        listen = (
+            native_listen_interfaces(settings["listen"], self.discovery)
+            if overlay_ip is None
+            else overlay_listen(overlay_ip)
+        )
+        overlay_settings = {} if overlay_ip is None else {
+            "outgoing_interfaces": overlay_ip,
+            "dht_bootstrap_nodes": "",
+            "enable_incoming_utp": False,
+            "enable_outgoing_utp": False,
+            "listen_system_port_fallback": False,
+            "max_retry_port_bind": 0,
+        }
         self.session = lt.session(
             {
                 "listen_interfaces": listen,
@@ -74,8 +104,18 @@ class Engine:
                     | lt.alert.category_t.status_notification
                     | lt.alert.category_t.dht_notification
                 ),
+                **overlay_settings,
             }
         )
+        # No torrents have been added yet. Consume the startup alerts before any
+        # polling thread can take the TCP bind confirmation.
+        self._overlay_endpoint = None
+        if overlay_ip is not None:
+            try:
+                self._overlay_endpoint = _bound_tcp_endpoint(self.session, overlay_ip)
+            except BaseException:
+                self.session = None
+                raise
         self.handles = {}
         self.uploads = set()
         self.moves = {}
@@ -91,6 +131,18 @@ class Engine:
         self.dht_next_seed_lookup = 0
         self.dht_retry_at = {}
         self.dht_next_download_lookup = 0
+
+    @property
+    def overlay_endpoint(self):
+        if self._overlay_endpoint is None:
+            return None
+        if (
+            self.session is None
+            or not self.session.is_listening()
+            or self.session.listen_port() != self._overlay_endpoint[1]
+        ):
+            raise FQDBError("The confirmed overlay TCP listener has changed")
+        return self._overlay_endpoint
 
     def prepare(self, params):
         params.flags &= ~(
