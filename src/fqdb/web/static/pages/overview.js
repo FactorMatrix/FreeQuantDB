@@ -86,7 +86,6 @@ export async function overview(ctx) {
     ["anomaly", totals.anomaly + issue_count, "目录或文件异常", "validation"],
     ["revision", totals.revision, "有新版本", "validation"],
     ["missing", totals.missing, "本地缺失", "validation"],
-    ["pending", totals.coverage_pending, "覆盖待核对", "validation"],
     ["no_peers", totals.no_peers, "等待节点", "downloads"],
     ["failed", task_counts.failed, "下载失败", "downloads"],
   ].filter(([, count]) => count > 0);

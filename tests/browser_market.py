@@ -17,6 +17,7 @@ from playwright.sync_api import expect, sync_playwright
 
 os.environ["FQDB_AUTOSTART"] = "0"
 
+from fqdb.catalog.magnet import OFFICIAL_SOURCE
 from fqdb.catalog.magnet_manifest import SCHEMA_VERSION, dataset_path, package_path
 from fqdb.demo import market_frame, market_schema
 from fqdb.publish.publisher import Publisher
@@ -132,6 +133,31 @@ def check_empty_refresh(browser, root):
             server.join()
 
 
+def check_catalog_source(page, client, mirror):
+    page.locator('.sidebar [data-page="settings"]').click()
+    tab = page.get_by_role("button", name="目录源", exact=True)
+    tab.click()
+    address = page.locator('#source-form [name="source"]')
+    expect(address).to_have_value(str(mirror))
+    page.get_by_role("button", name="填入 GitHub 默认地址").click()
+    expect(address).to_have_value(OFFICIAL_SOURCE)
+    assert client.config.read()["sources"] == [str(mirror)]
+
+    page.locator("[data-remove-source]").click()
+    expect(page.get_by_text("当前目录源为 GitHub 官方目录。", exact=True)).to_be_visible()
+    expect(address).to_have_value(OFFICIAL_SOURCE)
+    assert client.config.read()["sources"] == []
+
+    address.fill(str(mirror))
+    with page.expect_response("**/api/action/source") as saved:
+        page.get_by_role("button", name="验证并设为目录源").click()
+    assert saved.value.ok and client.config.read()["sources"] == [str(mirror)]
+    expect(page.get_by_text("当前目录源", exact=True)).to_be_visible()
+    page.reload()
+    tab.click()
+    expect(address).to_have_value(str(mirror))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-dir", required=True)
@@ -149,9 +175,17 @@ def main():
             check_empty_refresh(browser, root)
             page = browser.new_page(viewport={"width": 1440, "height": 1000})
             page.on("pageerror", lambda error: errors.append(str(error)))
-            page.goto(entry)
+            with page.expect_response("**/api/console/summary?include_runtime=false") as initial:
+                page.goto(entry)
+            totals = initial.value.json()["totals"]
+            assert totals["local_files"] >= totals["coverage_pending"] > 0 and totals["missing"] == 0
             expect(page.locator("#overview-datasets")).to_contain_text("合成本地数据")
+            attention = page.get_by_role("region", name="需要处理")
+            expect(attention.get_by_text("覆盖待核对", exact=False)).to_have_count(0)
             expect(page.locator("#overview-datasets")).not_to_contain_text("合成镜像行情")
+            overview = page.locator("#overview-datasets")
+            expect(overview.get_by_role("columnheader", name="数据层")).to_have_count(0)
+            expect(overview).not_to_contain_text("L5 结构行业")
             page.screenshot(path=str(root / "01-offline-overview.png"), full_page=True)
             page.locator('[data-coverage-group="cn/etf"][data-coverage-year="2026"]').click()
             expect(page.locator("#catalog-year")).to_have_value("2026")
@@ -159,20 +193,28 @@ def main():
 
             page.locator('.sidebar [data-page="datasets"]').click()
             expect(page.locator("#dataset-count")).to_have_text("2 个数据范围")
+            table = page.locator("#dataset-table")
+            expect(table.get_by_role("columnheader", name="数据层")).to_have_count(0)
+            expect(page.get_by_role("combobox", name="数据层筛选")).to_have_count(0)
+            expect(table).not_to_contain_text("L5 结构行业")
+            expect(table.locator('th[aria-sort="ascending"]')).to_have_text("数据集↑")
+            assert table.locator("[data-open-dataset]").evaluate_all(
+                """buttons => {
+                    const names = buttons.map(button => button.textContent);
+                    return names.every((name, i) => i === 0 || names[i - 1].localeCompare(name, 'zh-CN') <= 0);
+                }"""
+            )
             page.locator("#dataset-search").fill("index constituents")
             expect(page.locator("#dataset-table tbody")).to_contain_text("合成本地数据")
             expect(page.locator("#dataset-count")).to_have_text("1 个数据范围")
+            page.locator("#dataset-search").fill("L5 结构行业")
+            expect(page.locator("#dataset-count")).to_have_text("0 个数据范围")
             page.locator("#dataset-search").fill("")
-            page.locator("#tier-filter").select_option("L5 结构行业")
-            expect(page.locator("#dataset-count")).to_have_text("1 个数据范围")
-            expect(page.locator("#dataset-table tbody")).to_contain_text("合成本地数据")
-            page.locator("#tier-filter").select_option("L1 行情")
-            expect(page.locator("#dataset-table tbody")).to_contain_text("cn/etf/base")
-            page.locator("#tier-filter").select_option("")
             page.locator("#market-filter").select_option("xx")
             page.locator("#asset-filter").select_option("index")
             page.locator("#frequency-filter").select_option("daily")
             expect(page.locator("#dataset-count")).to_have_text("1 个数据范围")
+            expect(table.locator("tbody")).to_contain_text("合成本地数据")
             page.locator("#market-filter").select_option("")
             page.locator("#asset-filter").select_option("")
             page.locator("#frequency-filter").select_option("")
@@ -211,6 +253,8 @@ def main():
             page.get_by_role("button", name="刷新本地").click()
             page.locator('.sidebar [data-page="overview"]').click()
             expect(page.locator("#overview-datasets")).to_contain_text("合成镜像行情")
+            expect(attention.get_by_role("button", name="本地缺失 1", exact=True)).to_be_visible()
+            expect(attention.get_by_text("覆盖待核对", exact=False)).to_have_count(0)
             page.get_by_role("button", name="更新磁力链接").click()
             expect(page.locator("#catalog-refresh-result")).to_contain_text("目录已同步，无变更")
             page.locator('[data-overview-group="cn/stock"]').click()
@@ -246,6 +290,8 @@ def main():
             page.get_by_role("tab", name="行情查询").click()
             expect(page.locator("#query-table")).to_contain_text("510300.SH")
             page.screenshot(path=str(root / "05-local-query.png"), full_page=True)
+            (mirror / "broken-index.json").rename(mirror / "index.json")
+            check_catalog_source(page, client, mirror)
             page.locator("#exit-gateway").click()
             expect(page.locator("#connection")).to_contain_text("管理界面已退出")
             browser.close()

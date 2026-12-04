@@ -9,6 +9,8 @@ import {
 } from "../ui.js";
 import { bindEasyTierSettings } from "../components/easytier-settings.js";
 
+const officialCatalogSource = "https://raw.githubusercontent.com/FactorMatrix/FreeQuantDB/main/catalog/index.json";
+
 export async function settings(ctx) {
   const r = await ctx.api("settings");
   if (!ctx.live()) return;
@@ -65,7 +67,9 @@ export async function settings(ctx) {
           { title: "操作", render: (r) => `<button class="text-link" data-remove-source="${esc(r.source)}">移除</button>` },
         ], cfg.sources.map((source, index) => ({ source, first: index === 0 }))) : '<p class="panel-note">当前目录源为 GitHub 官方目录。</p>'}
         <form id="source-form" class="form-row">
-          <label>本地目录或 HTTP(S) 地址<input name="source" required placeholder="镜像 catalog 根目录或 index.json"></label>
+          <label>本地目录或 HTTP(S) 地址<input name="source" required spellcheck="false"
+            value="${esc(cfg.sources[0] ?? officialCatalogSource)}"></label>
+          <button type="button" class="button" id="catalog-source-default">填入 GitHub 默认地址</button>
           <button class="button">验证并设为目录源</button>
         </form>
         <details class="advanced">
@@ -203,13 +207,18 @@ export async function settings(ctx) {
     });
   };
   $("#peer-node-reset").onclick = resetNode;
-  $("#source-form").onsubmit = (event) => {
+  const sourceForm = $("#source-form");
+  $("#catalog-source-default").onclick = () => {
+    sourceForm.elements.source.value = officialCatalogSource;
+    sourceForm.elements.source.focus();
+  };
+  sourceForm.onsubmit = (event) => {
     event.preventDefault();
     ctx.run(async () => {
-      await ctx.act("source", Object.fromEntries(new FormData(event.target)));
+      await ctx.act("source", { source: sourceForm.elements.source.value.trim() });
       await ctx.reloadSummary();
       await ctx.render();
-      ctx.toast("镜像目录已启用");
+      ctx.toast("目录源已启用");
     });
   };
   $$("[data-remove-source]").forEach((button) => {
