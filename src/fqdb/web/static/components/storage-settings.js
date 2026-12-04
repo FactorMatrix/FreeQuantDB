@@ -18,13 +18,11 @@ export function bindStorageSettings(ctx, panel) {
       <div class="action-row full">
         <button class="button" type="button" id="storage-choose">选择文件夹</button>
         <button class="button button-primary" type="submit" id="storage-save">保存数据目录</button>
+        <button class="button" type="button" id="storage-open">打开行情文件夹</button>
+        <button class="button" type="button" id="layout-preview">刷新目录信息</button>
       </div>
+      <div class="full" id="layout-result"></div>
     </form>
-    <div class="action-row">
-      <button class="button" type="button" id="storage-open">打开行情文件夹</button>
-      <button class="button" type="button" id="layout-preview">刷新目录信息</button>
-    </div>
-    <div id="layout-result"></div>
     <dialog class="drawer" id="storage-browser" aria-labelledby="storage-browser-title">
       <div class="drawer-top"><h2 id="storage-browser-title"></h2><button class="button" type="button" id="storage-close">关闭</button></div>
       <div class="panel-body">
@@ -58,7 +56,6 @@ export function bindStorageSettings(ctx, panel) {
 
   function updateControls() {
     const waiting = !info || Boolean(ctx.state.storagePending);
-    form.inert = waiting;
     const disabled = waiting || !info.storage_can_switch;
     for (const control of [input, choose, open, $("#storage-save", panel)]) control.disabled = disabled;
   }
