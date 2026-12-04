@@ -1134,6 +1134,10 @@ tbody tr:hover {
 .form-grid .full {
   grid-column: 1/-1;
 }
+#easytier-command {
+  field-sizing: content;
+  overflow-wrap: anywhere;
+}
 .form-row {
   display: flex;
   align-items: end;

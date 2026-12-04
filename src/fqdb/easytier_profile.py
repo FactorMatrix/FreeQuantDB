@@ -1,0 +1,129 @@
+"""The local EasyTier profile shared by the CLI launcher and the gateway editor."""
+
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import stat
+import sys
+import tomllib
+
+from .catalog.magnet_manifest import _package_identity
+from .layout import runtime_path
+from .util import FQDBError, atomic_bytes
+
+
+_FIELDS = ("virtual_ip", "bootstrap", "credentials", "instance_dir", "peer_file", "catalog", "package")
+_PATHS = ("credentials", "instance_dir", "peer_file", "catalog")
+
+
+def _validate(profile, directory):
+    required = {"virtual_ip", "bootstrap", "credentials", "instance_dir"}
+    if not isinstance(profile, dict) or not required <= profile.keys() or profile.keys() - set(_FIELDS):
+        raise FQDBError("组网配置的字段有误。请填写虚拟地址、组网入口、凭据文件和实例目录。")
+    for key, value in profile.items():
+        if key != "bootstrap" and not (isinstance(value, str) and value.strip() and value.isprintable()):
+            raise FQDBError(f"组网配置字段 {key} 需要填写单行文本。")
+    try:
+        ip = ipaddress.IPv4Interface(profile["virtual_ip"])
+    except ValueError:
+        raise FQDBError("虚拟地址必须是带子网前缀的 IPv4 地址。") from None
+    if ip.network.prefixlen == 32 or ip.ip in (ip.network.network_address, ip.network.broadcast_address):
+        raise FQDBError("虚拟地址必须是带子网前缀的主机 IPv4 地址。")
+    if any(
+        ip.network.overlaps(ipaddress.IPv4Network(cidr))
+        for cidr in (
+            "0.0.0.0/8",
+            "10.0.2.0/24",
+            "127.0.0.0/8",
+            "169.254.0.0/16",
+            "224.0.0.0/4",
+            "240.0.0.0/4",
+        )
+    ):
+        raise FQDBError("虚拟子网 (overlay subnet) 与保留地址或隔离 NAT 网段重叠。")
+    endpoints = profile["bootstrap"]
+    if not isinstance(endpoints, list) or not endpoints:
+        raise FQDBError("至少需要一个组网入口。")
+    for endpoint in endpoints:
+        match = isinstance(endpoint, str) and re.fullmatch(
+            r"(?:tcp|udp)://[A-Za-z0-9.-]+:([0-9]{1,5})", endpoint
+        )
+        if not match or not 0 < int(match[1]) <= 65535:
+            raise FQDBError("组网入口需要使用 tcp://主机:端口 或 udp://主机:端口，端口范围为 1–65535。")
+    if "package" in profile:
+        try:
+            _package_identity(profile["package"])
+        except (TypeError, ValueError):
+            raise FQDBError("下载包需要填写目录中 .parquet.json 描述符的相对路径。") from None
+    result = dict(profile)
+    for key in _PATHS:
+        if key in result:
+            result[key] = (directory / result[key]).resolve()
+    if result.get("peer_file") == result["credentials"]:
+        raise FQDBError("节点文件和入网凭据文件需要分别保存。")
+    return result, ip
+
+
+def load_profile(path):
+    """Read an explicitly selected CLI profile and resolve references beside it."""
+    path = Path(path).resolve()
+    with path.open("rb") as f:
+        profile = tomllib.load(f)
+    return _validate(profile, path.parent)
+
+
+def _response(path, profile=None):
+    supported = sys.platform == "linux"
+    command = None
+    if supported and profile is not None:
+        command = shlex.join(
+            ["sudo", sys.executable, "-I", "-m", "fqdb", "easytier", "run", "--config", str(path)]
+        )
+    return {"path": str(path), "profile": profile, "command": command, "supported": supported}
+
+
+def _managed_path(config):
+    path = runtime_path(config.root, "config").with_name("easytier.toml")
+    if path.parent.is_symlink():
+        raise FQDBError("组网配置目录必须位于当前数据根目录。")
+    return path
+
+
+def gateway_profile(config):
+    """Return only public profile fields; never open referenced files or start an instance."""
+    with config.pin():
+        path = _managed_path(config)
+        if sys.platform != "linux":
+            return _response(path)
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as f:
+                if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                    raise FQDBError("组网配置需要使用常规文件。")
+                profile = tomllib.load(f)
+            _validate(profile, path.parent)
+        except FileNotFoundError:
+            return _response(path)
+        except (OSError, ValueError, RuntimeError):
+            return _response(path) | {"error": "当前组网配置无法读取或格式有误，可重新填写并保存。"}
+        return _response(path, profile)
+
+
+def save_gateway_profile(config, args):
+    if sys.platform != "linux":
+        raise FQDBError("EasyTier 隔离实例需要 Linux。")
+    if args.keys() != {"profile"}:
+        raise FQDBError("请提交一份组网配置。")
+    profile = args["profile"]
+    with config.pin():
+        path = _managed_path(config)
+        _validate(profile, path.parent)
+        # This fixed schema has only strings and a list of strings. JSON quotes are TOML basic strings.
+        lines = [
+            f"{key} = {json.dumps(profile[key], ensure_ascii=False)}\n" for key in _FIELDS if key in profile
+        ]
+        atomic_bytes(path, "".join(lines).encode("utf-8"))
+        return _response(path, profile)

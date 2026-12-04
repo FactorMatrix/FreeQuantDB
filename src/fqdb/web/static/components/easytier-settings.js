@@ -1,0 +1,97 @@
+import { $ } from "../ui.js";
+
+export function bindEasyTierSettings(ctx, panel) {
+  let loading = false;
+  let form;
+
+  function showProfile(result) {
+    const draft = ctx.state.easytierDraft;
+    const values = draft ?? result.profile ?? {};
+    for (const field of form.querySelectorAll("[name]")) {
+      const value = values[field.name];
+      field.value = Array.isArray(value) ? value.join("\n") : value ?? "";
+      field.disabled = !result.supported;
+    }
+    $("#easytier-save", panel).disabled = !result.supported;
+    $("#easytier-path", panel).textContent = result.path;
+    $("#easytier-command", panel).value = result.command || "";
+    $("#easytier-launch", panel).hidden = !result.supported || !result.command || !!draft;
+    $("#easytier-state", panel).textContent = draft ? "有未保存的更改" : result.profile ? "配置已保存" : "尚未配置";
+    const notice = $("#easytier-notice", panel);
+    notice.textContent = result.error || (result.supported ? "" : "EasyTier 独立实例需要 Linux 网关主机。");
+    notice.hidden = !notice.textContent;
+  }
+
+  function mount() {
+    $(".panel-body", panel).innerHTML = `
+      <p id="easytier-notice" class="panel-note" hidden></p>
+      <p class="panel-note">已有的 fqdb 组网配置可放在 <code id="easytier-path"></code>。相对文件路径以该文件所在目录为起点。</p>
+      <form id="easytier-form" class="form-grid" autocomplete="off">
+        <label>虚拟 IPv4 地址与前缀<input name="virtual_ip" placeholder="10.77.0.2/24" required></label>
+        <label>独立实例目录<input name="instance_dir" placeholder="/path/to/instance" required></label>
+        <label class="full">组网入口（每行一个）<textarea name="bootstrap" rows="2" placeholder="tcp://bootstrap.example:11010" spellcheck="false" required></textarea></label>
+        <label>入网凭据文件路径（权限 0600）<input name="credentials" placeholder="/path/to/auth.toml" required></label>
+        <label>对端节点文件（可选）<input name="peer_file" placeholder="/path/to/seed-node.json"><small>下载时填做种端启动后提供的节点文件路径。</small></label>
+        <label>本地磁力目录快照（可选）<input name="catalog" placeholder="/path/to/catalog"></label>
+        <label>下载包的目录内相对路径（可选）<input name="package" placeholder="cn/stock/base/1d/2097/2097.parquet.json"></label>
+        <div class="full action-row"><button id="easytier-save" class="button button-primary">保存配置</button></div>
+      </form>
+      <div id="easytier-launch" hidden>
+        <p class="panel-note">在网关主机的终端运行命令启动实例。已运行的实例在下次启动时读取新配置。</p>
+        <label>启动命令<textarea id="easytier-command" rows="2" readonly spellcheck="false"></textarea></label>
+        <button class="button" id="easytier-copy" type="button">复制启动命令</button>
+      </div>`;
+    form = $("#easytier-form", panel);
+    form.oninput = () => {
+      ctx.state.easytierDraft = Object.fromEntries(new FormData(form));
+      $("#easytier-state", panel).textContent = "有未保存的更改";
+      $("#easytier-launch", panel).hidden = true;
+    };
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      const profile = {};
+      for (const [name, value] of new FormData(form)) {
+        if (name === "bootstrap") profile[name] = value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+        else if (value.trim()) profile[name] = value.trim();
+      }
+      const draft = ctx.state.easytierDraft;
+      ctx.run(async () => {
+        form.inert = true;
+        try {
+          const result = await ctx.act("easytier_profile_save", { profile });
+          if (ctx.state.easytierDraft === draft) delete ctx.state.easytierDraft;
+          if (!ctx.live()) return;
+          showProfile(result);
+          ctx.toast("EasyTier 配置已保存。");
+        } finally {
+          form.inert = false;
+        }
+      });
+    };
+    $("#easytier-copy", panel).onclick = async () => {
+      const command = $("#easytier-command", panel);
+      command.focus();
+      command.select();
+      try {
+        if (navigator.clipboard) await navigator.clipboard.writeText(command.value);
+        else if (!document.execCommand("copy")) throw Error();
+        ctx.toast("启动命令已复制。");
+      } catch {
+        ctx.toast("命令已选中，可用系统快捷键复制。");
+      }
+    };
+  }
+
+  return async function load() {
+    if (loading || (form && ctx.state.easytierDraft)) return;
+    loading = true;
+    try {
+      const result = await ctx.act("easytier_profile_get", {});
+      if (!ctx.live()) return;
+      if (!form) mount();
+      showProfile(result);
+    } finally {
+      loading = false;
+    }
+  };
+}

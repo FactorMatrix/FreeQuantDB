@@ -7,6 +7,7 @@ import {
   table,
   jsonDetails,
 } from "../ui.js";
+import { bindEasyTierSettings } from "../components/easytier-settings.js";
 
 export async function settings(ctx) {
   const r = await ctx.api("settings");
@@ -16,6 +17,7 @@ export async function settings(ctx) {
     <nav class="detail-tabs tabs" id="settings-tabs" aria-label="设置分类">${[
       ["transfer", "任务"],
       ["nodes", "节点"],
+      ["easytier", "EasyTier"],
       ["subscriptions", "订阅"],
       ["sources", "目录源"],
       ["storage", "存储"],
@@ -50,6 +52,10 @@ export async function settings(ctx) {
         <div class="full action-row"><button class="button" id="peer-node-save">添加节点</button><button class="button" type="button" id="peer-node-reset" hidden>取消编辑</button></div>
       </form></div>
     </section>
+    <section class="panel" data-settings-section="easytier" hidden>
+      <div class="panel-header"><h2>EasyTier 组网下载</h2><span class="panel-meta" id="easytier-state"></span></div>
+      <div class="panel-body"><p class="panel-note">正在读取本地配置…</p></div>
+    </section>
     <section class="panel" data-settings-section="sources">
       <div class="panel-header"><h2>磁力目录源</h2></div>
       <div class="panel-body">
@@ -74,6 +80,7 @@ export async function settings(ctx) {
     </section>
     <section class="panel" data-settings-section="storage"><div class="panel-header"><h2>数据位置</h2></div><div class="panel-body"><dl class="facts"><div class="fact"><dt>数据根目录</dt><dd><code>${esc(r.data_dir)}</code></dd></div></dl><p class="panel-note">更换目录：停止服务后运行 <code>fqdb init --data-dir</code>。</p><button type="button" class="button" id="layout-preview">刷新目录信息</button><div id="layout-result"></div></div></section>
     <section class="panel" data-settings-section="advanced"><div class="panel-header"><h2>扩展与日志</h2><button id="logs" class="button">读取日志</button></div><div class="panel-body"><details class="advanced"><summary>注册数据集</summary><form id="register-form"><label>数据描述 JSON<textarea name="descriptor" rows="6" required placeholder="字段、主键、时区、来源、授权和规则"></textarea></label><div class="action-row"><button class="button">校验并注册</button></div></form></details><pre id="log-output" hidden></pre>${jsonDetails(cfg, "服务配置详情")}</div></section>`;
+  const loadEasyTier = bindEasyTierSettings(ctx, $('[data-settings-section="easytier"]'));
   async function selectSettings(tab, snapshot) {
     ctx.state.settingsTab = tab;
     $$("[data-settings-tab]").forEach((b) => {
@@ -85,6 +92,7 @@ export async function settings(ctx) {
     });
     if (tab === "storage") await layoutInfo();
     if (tab === "nodes") await nodes(snapshot?.settings.peer_nodes);
+    if (tab === "easytier") await loadEasyTier();
   }
   $$("[data-settings-tab]").forEach((b) => {
     b.onclick = () => {

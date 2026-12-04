@@ -17,6 +17,8 @@ fqdb easytier init instance
 
 在两端分别创建权限为 `0600` 的 `auth.toml`。里面只放 EasyTier 测试网的 `network_name` 和 `network_secret` 两个字符串。用本地安全渠道分发此文件。所有相对路径都从配置文件所在目录解析。
 
+使用工作台时，可在「管理 → 设置 → EasyTier」填写下列配置。界面将配置保存在当前数据根目录的 `.state/easytier.toml`，凭据栏只填 `auth.toml` 的文件路径。建议填写绝对路径，尤其是在已有测试目录中准备好了凭据和节点文件时。保存后用页面显示的命令启动独立实例。正在运行的实例会在下次启动时读取修改。
+
 ## 浩南一侧的配置示例
 
 ```toml

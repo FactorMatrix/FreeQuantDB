@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 import re
 import os
+import secrets
+import shlex
 import signal
 import subprocess
 import sys
@@ -27,6 +29,86 @@ def until(predicate, timeout=20):
             return result
         time.sleep(0.1)
     raise AssertionError("Synthetic gateway lifecycle transition timed out")
+
+
+def check_easytier_settings(page, evidence):
+    from fqdb.easytier import _profile
+
+    tab = page.locator('[data-settings-tab="easytier"]')
+    tab.click()
+    form = page.locator("#easytier-form")
+    address = form.locator('[name="virtual_ip"]')
+    command = page.locator("#easytier-command")
+    secret = secrets.token_urlsafe()
+    credentials = evidence / "synthetic-auth.toml"
+    credentials.write_text(f'network_name = "synthetic"\nnetwork_secret = "{secret}"\n')
+    credentials.chmod(0o600)
+    values = {
+        "virtual_ip": "10.71.42.3/24",
+        "bootstrap": "tcp://bootstrap.example:11010\nudp://bootstrap.example:11010",
+        "credentials": str(credentials),
+        "instance_dir": str(evidence / "user's isolated instance"),
+        "peer_file": str(evidence / "seed-node.json"),
+        "catalog": str(evidence / "catalog"),
+        "package": "cn/stock/base/1d/2097/2097.parquet.json",
+    }
+    try:
+        expect(command).to_be_hidden()
+        for name, value in values.items():
+            form.locator(f'[name="{name}"]').fill(value)
+        page.locator("#refresh").click()
+        expect(form.locator('[name="instance_dir"]')).to_have_value(values["instance_dir"])
+        page.locator('[data-settings-tab="nodes"]').click()
+        expect(page.locator("#peer-node-form")).to_be_visible()
+        tab.click()
+        expect(address).to_have_value(values["virtual_ip"])
+        with page.expect_response("**/api/action/easytier_profile_save") as saved:
+            page.locator("#easytier-save").click()
+        response = saved.value
+        assert response.ok, response.status
+        body = response.json()
+        path = Path(body["path"])
+        contents = path.read_text()
+        profile, ip = _profile(path)
+        assert str(ip) == values["virtual_ip"] and profile["bootstrap"] == values["bootstrap"].splitlines()
+        assert profile["credentials"] == credentials and profile["package"] == values["package"]
+        assert not Path(values["instance_dir"]).exists()
+        assert secret not in contents + response.text() + response.request.post_data
+        expect(command).to_have_value(body["command"])
+        argv = shlex.split(body["command"])
+        assert argv[argv.index("--config") + 1] == str(path)
+        assert argv[0] == "sudo"
+        help_output = subprocess.check_output([*argv[1:], "--help"], text=True)
+        assert "fqdb easytier run" in help_output and "--config" in help_output
+        page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+        page.locator("#easytier-copy").click()
+        assert page.evaluate("navigator.clipboard.readText()") == body["command"]
+        page.reload()
+        tab.click()
+        for name, value in values.items():
+            expect(form.locator(f'[name="{name}"]')).to_have_value(value)
+        expect(command).to_have_value(body["command"])
+        assert secret not in page.content()
+        page.screenshot(path=str(evidence / "easytier-settings.png"), full_page=True)
+        page.set_viewport_size({"width": 390, "height": 844})
+        expect(page.locator("#easytier-save")).to_be_visible()
+        assert form.evaluate(
+            "(el) => Math.ceil(el.getBoundingClientRect().right) <= document.documentElement.clientWidth"
+        )
+        assert command.evaluate("(el) => el.scrollHeight <= el.clientHeight + 1")
+        page.screenshot(path=str(evidence / "easytier-settings-mobile.png"), full_page=True)
+        page.set_viewport_size({"width": 1440, "height": 1000})
+        address.fill("10.0.2.5/24")
+        with page.expect_response("**/api/action/easytier_profile_save") as invalid:
+            page.locator("#easytier-save").click()
+        assert invalid.value.status == 400 and path.read_text() == contents
+        expect(page.locator("#error")).to_be_visible()
+        path.write_text(contents.replace(values["virtual_ip"], "10.71.42.4/24"))
+        page.reload()
+        tab.click()
+        expect(address).to_have_value("10.71.42.4/24")
+    finally:
+        credentials.unlink(missing_ok=True)
 
 
 def main():
@@ -77,6 +159,9 @@ def main():
                 if name == "downloads":
                     expect(page.locator("#transfer-settings")).to_be_visible()
                     expect(page.locator("#provider-state")).to_have_count(0)
+            if sys.platform == "linux":
+                check_easytier_settings(page, evidence)
+                checks.append("EasyTier settings persist a CLI-readable profile and reject an invalid edit.")
             page.locator('.sidebar [data-page="overview"]').click()
             page.screenshot(path=str(evidence / "gateway-open.png"), full_page=True)
             checks.append(

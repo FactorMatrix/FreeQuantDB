@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from ..easytier_profile import gateway_profile, save_gateway_profile
 from ..util import FQDBError
 
 if TYPE_CHECKING:
@@ -55,6 +56,8 @@ ACTIONS = {
         locked=True,
         worker=lambda args: args.get("operation") in {"resume", "retry"},
     ),
+    "easytier_profile_get": Action(lambda owner, args: gateway_profile(owner.config), locked=True),
+    "easytier_profile_save": Action(lambda owner, args: save_gateway_profile(owner.config, args), locked=True),
     "settings": Action(lambda owner, args: owner.peers.settings(args), locked=True),
     "subscribe": Action(lambda owner, args: owner.subscriptions.subscribe(args), locked=True),
     "unsubscribe": Action(lambda owner, args: owner.subscriptions.unsubscribe(args["id"]), locked=True),

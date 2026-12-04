@@ -5,7 +5,6 @@ import ipaddress
 import json
 import os
 from pathlib import Path
-import re
 import select
 import shutil
 import signal
@@ -15,52 +14,9 @@ import sys
 import tempfile
 import time
 import tomllib
-from urllib.parse import urlsplit
 
+from .easytier_profile import load_profile as _profile
 from .util import FQDBError, atomic_json
-
-
-def _path(parent, value):
-    return (parent / value).resolve()
-
-
-def _profile(path):
-    path = Path(path).resolve()
-    data = tomllib.loads(path.read_text())
-    required = {"virtual_ip", "bootstrap", "credentials", "instance_dir"}
-    if not required <= data.keys() or data.keys() - required - {"peer_file", "catalog", "package"}:
-        raise FQDBError("Invalid EasyTier profile fields")
-    ip = ipaddress.IPv4Interface(data["virtual_ip"])
-    if ip.network.prefixlen == 32 or ip.ip in (ip.network.network_address, ip.network.broadcast_address):
-        raise FQDBError("Supply a virtual host IPv4 address with its overlay subnet prefix")
-    if any(
-        ip.network.overlaps(ipaddress.IPv4Network(cidr))
-        for cidr in (
-            "0.0.0.0/8",
-            "10.0.2.0/24",
-            "127.0.0.0/8",
-            "169.254.0.0/16",
-            "224.0.0.0/4",
-            "240.0.0.0/4",
-        )
-    ):
-        raise FQDBError("The overlay subnet must be separate from local and isolated NAT addresses")
-    entries = data["bootstrap"]
-    if not isinstance(entries, list) or not entries:
-        raise FQDBError("At least one local bootstrap entry is required")
-    for endpoint in entries:
-        if not isinstance(endpoint, str) or not re.fullmatch(
-            r"(?:tcp|udp)://[A-Za-z0-9.-]+:[0-9]{1,5}", endpoint
-        ):
-            raise FQDBError("Use tcp://host:port or udp://host:port without credentials for bootstrap")
-        if not urlsplit(endpoint).port:
-            raise FQDBError("Invalid bootstrap port")
-    for key in ("credentials", "instance_dir", "peer_file", "catalog"):
-        if key in data:
-            data[key] = _path(path.parent, data[key])
-    if data.get("peer_file") == data["credentials"]:
-        raise FQDBError("The peer file and credentials must be separate files")
-    return data, ip
 
 
 def _node(path, subnet):
