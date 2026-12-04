@@ -16,12 +16,16 @@ from fastapi.responses import (
     StreamingResponse,
 )
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 
-from ..config import DataRootUnavailable
+from ..config import DataRootUnavailable, default_data_root
 from ..layout import runtime_path
 from ..service.lifetime import Lifetime
 from ..storage.query import get_price
+from ..util import FQDBError
 from .dashboard import Dashboard, UnknownView
+from .desktop import capabilities, choose_directory, open_directory
+from .storage import list_directory, switch_directory
 
 STATIC = Path(__file__).parent / "static"
 
@@ -37,9 +41,13 @@ def create_app(owner, token, *, require_gateway_session=False):
         owner.lifecycle_stopping = False
     dashboard = Dashboard(owner)
 
+    def gateway_cookie(request):
+        # Cookies do not otherwise distinguish loopback ports of two owners.
+        return f"fqdb_{request.url.port or 80}"
+
     def authenticated(request):
         supplied = request.headers.get("authorization", "").removeprefix("Bearer ") or request.cookies.get(
-            "fqdb", ""
+            gateway_cookie(request), ""
         )
         return secrets.compare_digest(supplied.encode(), token.encode())
 
@@ -96,7 +104,7 @@ def create_app(owner, token, *, require_gateway_session=False):
         ):
             return RedirectResponse("/", status_code=303)
         response = FileResponse(STATIC / "index.html")
-        response.set_cookie("fqdb", token, httponly=True, samesite="strict")
+        response.set_cookie(gateway_cookie(request), token, httponly=True, samesite="strict")
         return response
 
     @app.get("/api/health")
@@ -129,7 +137,16 @@ def create_app(owner, token, *, require_gateway_session=False):
     @app.get("/api/console/{view}")
     def console_view(view: str, request: Request):
         try:
-            return dashboard.view(view, dict(request.query_params))
+            result = dashboard.view(view, dict(request.query_params))
+            if view == "layout":
+                desktop = {} if require_gateway_session else capabilities()
+                result.update(
+                    default_data_dir=str(default_data_root()),
+                    storage_can_switch=not require_gateway_session,
+                    desktop_choose=desktop.get("choose", False),
+                    desktop_open=desktop.get("open", False),
+                )
+            return result
         except UnknownView as exc:
             return JSONResponse({"error": str(exc)}, 404)
         except (ValueError, TypeError, OSError) as exc:
@@ -154,6 +171,26 @@ def create_app(owner, token, *, require_gateway_session=False):
         with path.open("rb") as f:
             f.seek(max(0, path.stat().st_size - 32000))
             return {"text": f.read().decode(errors="replace")}
+
+    @app.post("/api/action/storage_{operation}")
+    async def storage_action(operation: str, args: dict):
+        if require_gateway_session or not owner.lifetime.has_gateway():
+            return JSONResponse({"error": "文件夹操作需要本机工作台。"}, 403)
+        root = owner.config.root
+        try:
+            if operation in ("choose", "open") and not args:
+                if operation == "choose":
+                    path = await choose_directory(root)
+                    return {"path": str(path) if path else None}
+                await open_directory(root)
+                return {"opened": True}
+            if operation == "list" and args.keys() == {"path"}:
+                return await run_in_threadpool(list_directory, root, args["path"])
+            if operation == "switch" and args.keys() == {"path"}:
+                return await run_in_threadpool(switch_directory, owner, args["path"])
+            raise FQDBError("文件夹操作或参数无效。")
+        except (OSError, ValueError, RuntimeError) as exc:
+            return JSONResponse({"error": str(exc)}, 400)
 
     @app.post("/api/action/{action}")
     def action(action: str, args: dict):

@@ -11,6 +11,7 @@ import signal
 import subprocess
 import sys
 import time
+from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -180,6 +181,99 @@ def check_background_reopen(pw, client, start_foreground):
     until(lambda: client.endpoint() is None and not (client.config.root / ".state/state/service.json").exists())
 
 
+def check_storage_settings(browser, root):
+    source, target = (root / name for name in ("SYNTHETIC-storage-source", "SYNTHETIC-storage-target"))
+    clients = [Client(loopback_config(path).root) for path in (source, target)]
+    selection = root / "storage-selection.json"
+    env = os.environ | {"FQDB_AUTOSTART": "0", "FQDB_USER_CONFIG": str(selection)}
+    sample = source / "data" / "example.txt"
+    sample.write_text("synthetic folder listing")
+    (sample.parent / "empty-folder").mkdir()
+    page = browser.new_page()
+    capabilities = {"desktop_choose": False, "desktop_open": False}
+
+    def layout_capabilities(route):
+        response = route.fetch()
+        route.fulfill(response=response, json=response.json() | capabilities)
+
+    try:
+        output = subprocess.check_output(
+            [sys.executable, "-m", "fqdb", "gateway", "--data-dir", str(source), "--background", "--no-browser"],
+            env=env, text=True, timeout=30,
+        )
+        entry = re.search(r"http://\S+", output).group()
+        page.route("**/api/console/layout", layout_capabilities)
+        with page.expect_response("**/api/console/layout") as layout:
+            page.goto(entry.replace("127.0.0.1", "localhost") + "#/settings?tab=storage")
+        field = page.get_by_role("textbox", name="数据目录（绝对路径）")
+        expect(field).to_have_value(str(source))
+        expect(page.locator("#storage-default")).to_have_text(layout.value.json()["default_data_dir"])
+        expect(page.locator("#layout-result")).to_contain_text(str(source / "data"))
+        field.fill("relative-folder")
+        page.get_by_role("button", name="保存数据目录").click()
+        expect(page.locator("#error")).to_contain_text("绝对路径")
+        page.get_by_role("button", name="刷新本地").click()
+        expect(field).to_have_value("relative-folder")
+
+        page.get_by_role("button", name="打开行情文件夹").click()
+        dialog = page.get_by_role("dialog", name="行情文件夹")
+        expect(dialog).to_contain_text(sample.name)
+        expect(dialog.get_by_role("button", name="使用这个文件夹")).to_have_count(0)
+        dialog.get_by_role("button", name="empty-folder").click()
+        expect(dialog).to_contain_text("没有可显示的文件或文件夹")
+        dialog.get_by_role("button", name="关闭").click()
+
+        capabilities.update(desktop_choose=True, desktop_open=True)
+        page.get_by_role("button", name="刷新目录信息").click()
+        expect(page.locator("#storage-hint")).to_contain_text("选择或输入")
+        chooser_results = iter([None, str(target)])
+        page.route("**/api/action/storage_choose", lambda route: route.fulfill(json={"path": next(chooser_results)}))
+        page.route("**/api/action/storage_open", lambda route: route.fulfill(json={"opened": True}))
+        with page.expect_response("**/api/action/storage_choose"):
+            page.get_by_role("button", name="选择文件夹").click()
+        expect(field).to_have_value("relative-folder")
+        page.get_by_role("button", name="选择文件夹").click()
+        expect(field).to_have_value(str(target))
+        with page.expect_response("**/api/action/storage_open"):
+            page.get_by_role("button", name="打开行情文件夹").click()
+        expect(page.get_by_role("dialog")).to_have_count(0)
+        page.route("**/api/action/storage_open", lambda route: route.fulfill(status=400, json={"error": "桌面不可用"}))
+        page.get_by_role("button", name="打开行情文件夹").click()
+        dialog = page.get_by_role("dialog", name="行情文件夹")
+        expect(dialog).to_contain_text(sample.name)
+        dialog.get_by_role("button", name="关闭").click()
+
+        capabilities["storage_can_switch"] = False
+        page.get_by_role("button", name="刷新目录信息").click()
+        for label in ("打开行情文件夹", "选择文件夹", "保存数据目录"):
+            expect(page.get_by_role("button", name=label)).to_be_disabled()
+        capabilities.update(storage_can_switch=True, desktop_choose=False, desktop_open=False)
+        page.get_by_role("button", name="刷新目录信息").click()
+        page.get_by_role("button", name="选择文件夹").click()
+        dialog = page.get_by_role("dialog", name="选择数据文件夹")
+        expect(dialog.locator("#storage-folder")).to_have_text(str(source))
+        dialog.get_by_role("button", name="上一级").click()
+        dialog.get_by_role("button", name=target.name, exact=True).click()
+        dialog.get_by_role("button", name="使用这个文件夹").click()
+        expect(field).to_have_value(str(target))
+        assert json.loads(selection.read_text())["data_dir"] == str(source)
+        assert clients[1].endpoint() is None
+        page.get_by_role("button", name="保存数据目录").click()
+        expect(page.locator("#storage-current")).to_have_text(str(target), timeout=30000)
+        assert urlsplit(page.url).hostname == "localhost"
+        assert urlsplit(page.url).fragment == "/settings?tab=storage"
+        assert json.loads(selection.read_text())["data_dir"] == str(target)
+        with page.expect_response("**/api/action/storage_switch") as same:
+            page.get_by_role("button", name="保存数据目录").click()
+        assert same.value.ok and same.value.json()["url"] is None
+        expect(page.locator("#storage-current")).to_have_text(str(target))
+    finally:
+        page.close()
+        for client in clients:
+            if client.endpoint():
+                client.call("shutdown")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-dir", required=True, type=Path)
@@ -301,6 +395,8 @@ def main():
                     if terminate
                     else "Explicit service shutdown closes active browser streams without retaining a process."
                 )
+            check_storage_settings(browser, root)
+            checks.append("The storage editor browses headless folders and switches isolated roots only after saving.")
             browser.close()
             check_background_reopen(pw, client, start_gateway)
             checks.append("The background Gateway reopens at the same URL after the terminal and browser exit.")

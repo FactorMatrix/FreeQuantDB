@@ -78,11 +78,15 @@ def saved_root() -> Path | None:
     return _saved_path(_user_config())
 
 
+def default_data_root() -> Path:
+    return Path.home() / ".fqdb"
+
+
 def _requested_path(root, user):
     if root is None:
         if _current_root is not None:
             return _current_root
-        root = os.environ.get("FQDB_DATA_DIR") or _saved_path(user) or Path.home() / ".fqdb"
+        root = os.environ.get("FQDB_DATA_DIR") or _saved_path(user) or default_data_root()
     if str(root) == "":
         raise FQDBError("An explicit data directory cannot be empty")
     return Path(os.path.abspath(Path(root).expanduser()))

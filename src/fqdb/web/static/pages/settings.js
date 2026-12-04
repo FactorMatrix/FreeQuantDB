@@ -7,6 +7,7 @@ import {
   table,
 } from "../ui.js";
 import { bindEasyTierSettings } from "../components/easytier-settings.js";
+import { bindStorageSettings } from "../components/storage-settings.js";
 
 const officialCatalogSource = "https://raw.githubusercontent.com/FactorMatrix/FreeQuantDB/main/catalog/index.json";
 
@@ -79,8 +80,9 @@ export async function settings(ctx) {
         </details>
       </div>
     </section>
-    <section class="panel" data-settings-section="storage"><div class="panel-header"><h2>数据位置</h2></div><div class="panel-body"><dl class="facts"><div class="fact"><dt>数据根目录</dt><dd><code>${esc(r.data_dir)}</code></dd></div></dl><p class="panel-note">更换目录：停止服务后运行 <code>fqdb init --data-dir</code>。</p><button type="button" class="button" id="layout-preview">刷新目录信息</button><div id="layout-result"></div></div></section>`;
+    <section class="panel" data-settings-section="storage"><div class="panel-header"><h2>数据位置</h2></div><div class="panel-body"></div></section>`;
   const loadEasyTier = bindEasyTierSettings(ctx, $('[data-settings-section="easytier"]'));
+  const loadStorage = bindStorageSettings(ctx, $('[data-settings-section="storage"]'));
   async function selectSettings(tab, snapshot) {
     ctx.state.settingsTab = tab;
     $$("[data-settings-tab]").forEach((b) => {
@@ -90,34 +92,13 @@ export async function settings(ctx) {
     $$("[data-settings-section]").forEach((panel) => {
       panel.hidden = panel.dataset.settingsSection !== tab;
     });
-    if (tab === "storage") await layoutInfo();
+    if (tab === "storage") await loadStorage();
     if (tab === "nodes") await nodes(snapshot?.settings.peer_nodes);
     if (tab === "easytier") await loadEasyTier();
   }
   $$("[data-settings-tab]").forEach((b) => {
     b.onclick = () => ctx.run(() => selectSettings(b.dataset.settingsTab));
   });
-  async function layoutInfo() {
-    const info = await ctx.api("layout");
-    if (!ctx.live()) return;
-    const labels = {
-      data: "行情数据",
-      catalog: "磁力目录",
-      state: "运行状态",
-      staging: "临时文件",
-      imports: "导入工作区",
-      logs: "日志",
-    };
-    $("#layout-result").innerHTML = table(
-      [
-        { title: "用途", render: (r) => esc(labels[r.name] || r.name) },
-        { title: "目录", render: (r) => `<code>${esc(r.path)}</code>` },
-        { title: "状态", render: (r) => (r.exists ? "已创建" : "尚未创建") },
-      ],
-      Object.entries(info.paths).map(([name, value]) => ({ name, ...value })),
-    );
-  }
-  $("#layout-preview").onclick = () => ctx.run(layoutInfo);
   const nodeForm = $("#peer-node-form");
   let nodeRows = [];
   function resetNode() {
@@ -241,7 +222,8 @@ export async function settings(ctx) {
       ctx.toast("任务参数已保存。");
     });
   };
-  await selectSettings(ctx.state.settingsTab || "transfer", r);
+  const storageLink = ctx.routeChanged && ctx.routeParams.get("tab") === "storage";
+  await selectSettings(storageLink ? "storage" : ctx.state.settingsTab || "transfer", r);
   ctx.poll = async () => {
     if (ctx.state.settingsTab === "nodes") await nodes();
   };
