@@ -7,10 +7,7 @@ const pathLabels = {
 
 export function bindStorageSettings(ctx, panel) {
   $(".panel-body", panel).innerHTML = `
-    <dl class="facts">
-      <div class="fact"><dt>当前数据根目录</dt><dd><code id="storage-current"></code></dd></div>
-      <div class="fact"><dt>默认数据目录</dt><dd><code id="storage-default"></code></dd></div>
-    </dl>
+    <dl class="fact"><dt>当前数据根目录</dt><dd><code id="storage-current"></code></dd></dl>
     <form id="storage-form" class="form-grid">
       <label class="full">数据目录（绝对路径）<input name="path" required spellcheck="false" autocomplete="off"
         aria-describedby="storage-hint"></label>
@@ -161,7 +158,6 @@ export function bindStorageSettings(ctx, panel) {
     if (!ctx.live()) return;
     info = result;
     $("#storage-current", panel).textContent = info.data_dir;
-    $("#storage-default", panel).textContent = info.default_data_dir;
     const draft = ctx.state.storageDraft;
     input.value = draft?.root === info.data_dir ? draft.path : info.data_dir;
     updateControls();

@@ -196,6 +196,21 @@ class MagnetCatalog:
         with self._locked():
             return self._scan(deep=deep, path=path, scope=scope)
 
+    def package_descriptor(self, path):
+        """Read one visible package without inspecting Parquet or updating catalog state."""
+        if not isinstance(path, str) or not path.endswith(".parquet.json"):
+            raise FQDBError("Expected a Parquet package descriptor path")
+        index = dataset_path("/".join(path.split("/")[:4]))
+        before = self._read_stamp()
+        try:
+            _descriptor(index, self._path(index).read_bytes())
+            package = _descriptor(path, self._path(path).read_bytes(), strict_magnet=False)
+        except FileNotFoundError as exc:
+            raise FQDBError(f"No visible catalog package: {path}") from exc
+        if self._read_stamp() != before:
+            raise FQDBError("磁力目录正在更新，请稍后刷新。")
+        return package
+
     def _read_remote(self, source):
         with httpx.Client() as client:
             return self._fetch_snapshot(source, client)

@@ -242,11 +242,11 @@ def check_storage_settings(browser, root):
     sample.write_text("synthetic folder listing")
     (sample.parent / "empty-folder").mkdir()
     page = browser.new_page()
-    capabilities = {"desktop_choose": False, "desktop_open": False}
+    layout_overrides = {"desktop_choose": False, "desktop_open": False}
 
-    def layout_capabilities(route):
+    def override_layout(route):
         response = route.fetch()
-        route.fulfill(response=response, json=response.json() | capabilities)
+        route.fulfill(response=response, json=response.json() | layout_overrides)
 
     try:
         output = subprocess.check_output(
@@ -254,12 +254,17 @@ def check_storage_settings(browser, root):
             env=env, text=True, timeout=30,
         )
         entry = re.search(r"http://\S+", output).group()
-        page.route("**/api/console/layout", layout_capabilities)
+        page.route("**/api/console/layout", override_layout)
         with page.expect_response("**/api/console/layout") as layout:
             page.goto(entry.replace("127.0.0.1", "localhost") + "#/settings?tab=storage")
         field = page.get_by_role("textbox", name="数据目录（绝对路径）")
         expect(field).to_have_value(str(source))
-        expect(page.locator("#storage-default")).to_have_text(layout.value.json()["default_data_dir"])
+        current = page.locator("#storage-current")
+        expect(current).to_have_text(str(source))
+        expect(page.get_by_text(str(source), exact=True)).to_have_count(1)
+        expect(page.locator("#storage-default")).to_have_count(0)
+        expect(page.get_by_text("默认数据目录", exact=True)).to_have_count(0)
+        expect(page.get_by_text(layout.value.json()["default_data_dir"], exact=True)).to_have_count(0)
         expect(page.locator("#layout-result")).to_contain_text(str(source / "data"))
         field.fill("relative-folder")
         page.get_by_role("button", name="保存数据目录").click()
@@ -275,7 +280,7 @@ def check_storage_settings(browser, root):
         expect(dialog).to_contain_text("没有可显示的文件或文件夹")
         dialog.get_by_role("button", name="关闭").click()
 
-        capabilities.update(desktop_choose=True, desktop_open=True)
+        layout_overrides.update(desktop_choose=True, desktop_open=True)
         page.get_by_role("button", name="刷新目录信息").click()
         expect(page.locator("#storage-hint")).to_contain_text("选择或输入")
         chooser_results = iter([None, str(target)])
@@ -295,11 +300,11 @@ def check_storage_settings(browser, root):
         expect(dialog).to_contain_text(sample.name)
         dialog.get_by_role("button", name="关闭").click()
 
-        capabilities["storage_can_switch"] = False
+        layout_overrides["storage_can_switch"] = False
         page.get_by_role("button", name="刷新目录信息").click()
         for label in ("打开行情文件夹", "选择文件夹", "保存数据目录"):
             expect(page.get_by_role("button", name=label)).to_be_disabled()
-        capabilities.update(storage_can_switch=True, desktop_choose=False, desktop_open=False)
+        layout_overrides.update(storage_can_switch=True, desktop_choose=False, desktop_open=False)
         page.get_by_role("button", name="刷新目录信息").click()
         page.get_by_role("button", name="选择文件夹").click()
         dialog = page.get_by_role("dialog", name="选择数据文件夹")
@@ -311,14 +316,20 @@ def check_storage_settings(browser, root):
         assert json.loads(selection.read_text())["data_dir"] == str(source)
         assert clients[1].endpoint() is None
         page.get_by_role("button", name="保存数据目录").click()
-        expect(page.locator("#storage-current")).to_have_text(str(target), timeout=30000)
+        expect(current).to_have_text(str(target), timeout=30000)
         assert urlsplit(page.url).hostname == "localhost"
         assert urlsplit(page.url).fragment == "/settings?tab=storage"
         assert json.loads(selection.read_text())["data_dir"] == str(target)
         with page.expect_response("**/api/action/storage_switch") as same:
             page.get_by_role("button", name="保存数据目录").click()
         assert same.value.ok and same.value.json()["url"] is None
-        expect(page.locator("#storage-current")).to_have_text(str(target))
+        expect(current).to_have_text(str(target))
+        layout_overrides["default_data_dir"] = str(target)
+        with page.expect_response("**/api/console/layout"):
+            page.get_by_role("button", name="刷新目录信息").click()
+        expect(current).to_have_text(str(target))
+        expect(page.get_by_text(str(target), exact=True)).to_have_count(1)
+        expect(page.get_by_text("默认数据目录", exact=True)).to_have_count(0)
     finally:
         page.close()
         for client in clients:

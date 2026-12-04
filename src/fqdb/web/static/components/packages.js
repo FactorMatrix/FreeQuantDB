@@ -21,19 +21,14 @@ const localLabels = {
   invalid: "文件异常",
   new_version: "本地有旧版本",
 };
-const reviewLabels = {
-  verified: "已核对", available: "已核对", valid: "已核对",
-  pending: "待核对", invalid: "有差异", mismatch: "有差异",
-};
-
 const formatValue = (field, value) => {
-  if (value == null) return "待核对";
+  if (value == null) return "—";
   return (values[field]?.[1] || String)(value);
 };
 function downloadButton(row, inDrawer = false) {
   let label = row.status === "revision" ? "下载新版本" : "下载";
   let disabled = true;
-  if (row.version_status === "current") label = row.local_status === "invalid" ? "需核对" : "已在本地";
+  if (row.version_status === "current") label = row.local_status === "invalid" ? "文件异常" : "已在本地";
   else if (row.magnet_status !== "available") label = magnetLabels[row.magnet_status] || magnetLabels.invalid;
   else if (["waiting_peers", "waiting_metadata_peers"].includes(row.task?.status)) label = "等待节点";
   else if (row.status === "downloading") label = "进行中";
@@ -44,11 +39,27 @@ function downloadButton(row, inDrawer = false) {
 }
 const fileLabel = (r) => packagePeriod({ ...r, trading_date: r.period_kind === "day" ? r.start_date : null });
 const packageDateRange = ({ start_date: start, end_date: end }) => {
-  if (!start || !end) return "待核对";
+  if (!start || !end) return "—";
   return start === end ? start : `${start} — ${end}`;
 };
 const missingDates = (dates) => Array.isArray(dates) && dates.length
   ? `<p class="panel-note">缺失日期 · ${dates.map(esc).join("、")}</p>` : "";
+
+function showHashResult(target, result) {
+  const method = result.method === "sha256" ? "SHA-256" : "BT 分片哈希";
+  const messages = {
+    verified: `${method}一致。`,
+    mismatch: `${method}不一致。`,
+    missing: "本地文件不存在。",
+    unavailable: "缺少可用于比对的文件哈希或种子元数据。",
+  };
+  target.classList.toggle("warn", result.status !== "verified");
+  target.innerHTML = `${esc(messages[result.status])}${result.expected && result.actual ? `
+    <dl class="facts">
+      <div class="fact"><dt>参考 SHA-256</dt><dd><code>${esc(result.expected)}</code></dd></div>
+      <div class="fact"><dt>本地 SHA-256</dt><dd><code>${esc(result.actual)}</code></dd></div>
+    </dl>` : ""}`;
+}
 
 export const packageColumns = [
   {
@@ -116,20 +127,20 @@ export async function openPackage(ctx, path) {
     const messages = Array.isArray(data.issues) ? data.issues : [];
     target.innerHTML = `
       <div class="section-heading"><div><h2>${esc(fileLabel(data))} · ${packageKind(data)}</h2><p>${esc(data.scope)}</p></div>${pill(data.status, data.status === "no_peers" ? "暂未发现可用节点" : undefined)}</div>
-      <div class="action-row package-actions">${downloadButton(data, true)}<button class="button" id="package-check" ${data.local_status === "missing" ? "disabled" : ""}>核对覆盖</button>${data.query_supported ? `<button class="button" id="package-query">查询本地行情</button>` : ""}</div>
+      <div class="action-row package-actions">${downloadButton(data, true)}<button class="button" id="package-check" type="button" ${data.local_status === "missing" ? "disabled" : ""}>校验本地哈希</button>${data.query_supported ? `<button class="button" id="package-query">查询本地行情</button>` : ""}</div>
+      <div id="package-hash-result" class="callout" role="status" hidden></div>
       ${data.magnet_status === "available" ? `<details class="advanced package-magnet"><summary><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#magnet"/></svg> 磁力链接</summary><label>磁力链接<input readonly value="${esc(data.magnet)}"></label></details>` : ""}
       <dl class="facts">${[
         ["磁力状态", magnetLabels[data.magnet_status]],
         ["本地文件", localLabels[data.local_status]],
-        ["版本", data.version_status === "new_version" ? "有新版本" : data.version_status === "current" ? "当前版本" : "待核对"],
-        ["覆盖核对", reviewLabels[data.coverage_status] || "待核对"],
+        ["版本", data.version_status === "new_version" ? "有新版本" : data.version_status === "current" ? "当前版本" : "—"],
         ["目录路径", "catalog/" + data.path],
         ["数据路径", data.file || data.data_file],
-      ].map(([title, value]) => `<div class="fact"><dt>${title}</dt><dd>${esc(value || "待核对")}</dd></div>`).join("")}</dl>
+      ].map(([title, value]) => `<div class="fact"><dt>${title}</dt><dd>${esc(value || "—")}</dd></div>`).join("")}</dl>
       ${table([
-        { title: "核对项", render: (r) => esc(values[r.field][0]) },
-        { title: "目录预期", render: (r) => esc(formatValue(r.field, r.expected)) },
-        { title: "本地实测", render: (r) => esc(formatValue(r.field, r.actual)) },
+        { title: "项目", render: (r) => esc(values[r.field][0]) },
+        { title: "目录记录", render: (r) => esc(formatValue(r.field, r.expected)) },
+        { title: "本地记录", render: (r) => esc(formatValue(r.field, r.actual)) },
       ], checks)}
       ${messages.map((r) => `<div class="callout warn">${esc(values[r.code]?.[0] || r.message || r.code)}${values[r.code] ? ` · 预期 ${esc(formatValue(r.code, r.expected))} · 实测 ${esc(formatValue(r.code, r.observed))}` : ""}</div>`).join("")}
       ${missingDates(data.missing_dates || observed.missing_dates)}
@@ -142,12 +153,19 @@ export async function openPackage(ctx, path) {
     };
     $("#package-check").onclick = (event) => ctx.run(async () => {
       const button = event.currentTarget;
+      const output = $("#package-hash-result", target);
       button.disabled = true;
+      output.hidden = false;
+      output.classList.remove("warn");
+      output.textContent = "正在校验本地文件…";
       try {
-        await ctx.act("catalog_check", { catalog_path: path });
-        await ctx.reloadSummary();
-        await ctx.render();
-        if (dialog.open && activePath === path) await openPackage(ctx, path);
+        const result = await ctx.act("catalog_verify_hash", { catalog_path: path });
+        if (dialog.open && button.isConnected) showHashResult(output, result);
+      } catch (error) {
+        if (dialog.open && button.isConnected) {
+          output.classList.add("warn");
+          output.textContent = error.message;
+        }
       } finally {
         if (button.isConnected) button.disabled = false;
       }

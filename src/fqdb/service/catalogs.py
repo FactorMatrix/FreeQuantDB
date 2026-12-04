@@ -5,11 +5,13 @@ from calendar import monthrange
 from collections import defaultdict
 from dataclasses import replace
 from datetime import date
+from stat import S_ISREG
 
+from ..bt.torrents import MAX_METADATA, torrent_cache_path, validate_daily, verify_pieces
 from ..catalog.magnet import OFFICIAL_SOURCE, MagnetCatalog
 from ..catalog.models import Entry
 from ..storage.market import local_sparse_dates
-from ..util import FQDBError, day, now, safe_path
+from ..util import FQDBError, day, now, safe_path, sha256
 from ..validation.coverage import dates
 from ..validation.files import inspect_file_stat
 from .transfers import WORK_STATES
@@ -130,6 +132,48 @@ class Catalogs:
 
     def check_package(self, catalog_path):
         return self._package(catalog_path, deep=True)
+
+    def verify_hash(self, catalog_path):
+        package = self.catalog.package_descriptor(catalog_path)
+        root = self.store.root
+        path = safe_path(root, package["file"])
+
+        def stamp(local_file):
+            stat = local_file.stat()
+            if not S_ISREG(stat.st_mode):
+                raise FQDBError("The selected package is not a regular file")
+            return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+        try:
+            before = stamp(path)
+        except FileNotFoundError:
+            return {"status": "missing", "method": None}
+        identity = package["info_hash"]
+        if not identity:
+            return {"status": "unavailable", "method": None}
+        entry = self.store.entries_by_hash([identity]).get(identity)
+        if entry and entry.sha256:
+            actual = sha256(path)
+            valid = actual == entry.sha256
+            result = {"method": "sha256", "expected": entry.sha256, "actual": actual}
+        else:
+            entry = self._entry(package)
+            metadata = torrent_cache_path(root, entry)
+            try:
+                if not metadata.is_file():
+                    return {"status": "unavailable", "method": None}
+                with metadata.open("rb") as stream:
+                    info = validate_daily(stream.read(MAX_METADATA + 1), entry, root)
+            except (FileNotFoundError, RuntimeError, FQDBError):
+                return {"status": "unavailable", "method": None}
+            valid = verify_pieces(info, path)
+            result = {"method": "bt_pieces"}
+        if (
+            stamp(safe_path(root, package["file"])) != before
+            or self.catalog.package_descriptor(catalog_path) != package
+        ):
+            raise FQDBError("文件或磁力目录在校验期间发生了变化，请重新校验。")
+        return result | {"status": "verified" if valid else "mismatch"}
 
     def _entry(self, package):
         value = Entry.from_magnet(

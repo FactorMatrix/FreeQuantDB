@@ -5,7 +5,7 @@ const statusOrder = ["local", "missing", "downloading", "no_peers", "revision", 
 const dayLabels = {
   observed: "本地有数据",
   listed: "已收录",
-  bundled: "归档包范围 · 逐日未核实",
+  bundled: "归档包范围 · 未列出当日记录",
   non_session: "非交易日",
   calendar_gap: "预期日未收录",
   not_listed: "未收录",

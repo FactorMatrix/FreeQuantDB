@@ -145,7 +145,7 @@ export async function detail(ctx) {
     </div>
     <section class="metric-grid metrics-four catalog-detail-metrics" aria-label="数据集关键指标">
       ${metric(`${num(summary.local)} / ${num(summary.published)}`, "本地 / 目录数据包")}
-      ${metric(summary.latest_local || (summary.local ? "待核对" : "暂无数据"), "本地实测至")}
+      ${metric(summary.latest_local || "—", "本地最晚记录")}
       ${metric(summary.latest_published || "—", "目录覆盖至")}
       ${metric(bytes(summary.bytes), "本地体积")}
     </section>

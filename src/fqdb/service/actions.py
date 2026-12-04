@@ -38,6 +38,7 @@ ACTIONS = {
     "catalog_scan": Action(lambda owner, args: owner.catalogs.scan(**args)),
     "catalog_refresh": Action(lambda owner, args: owner.catalogs.refresh(args)),
     "catalog_check": Action(lambda owner, args: owner.catalogs.check_package(**args)),
+    "catalog_verify_hash": Action(lambda owner, args: owner.catalogs.verify_hash(**args)),
     "catalog_import": Action(lambda owner, args: owner.catalogs.import_local(**args)),
     "catalog_migrate": Action(lambda owner, args: owner.catalogs.migrate(**args)),
     "catalog_export": Action(lambda owner, args: owner.catalogs.export(**args)),

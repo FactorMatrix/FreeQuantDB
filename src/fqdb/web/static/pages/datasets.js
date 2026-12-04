@@ -16,7 +16,7 @@ const columns = [
   ["frequency", "频率"],
   ["", "状态"],
   ["local", "本地 / 目录包"],
-  ["latest_local", "本地实测至"],
+  ["latest_local", "本地最晚记录"],
   ["bytes", "本地体积"],
 ];
 const pageSize = 30;
@@ -30,7 +30,7 @@ function datasetRows(rows) {
       <td class="catalog-frequency">${esc(human(row.frequency))}</td>
       <td>${pill(row.status, row.status === "no_peers" ? "等待节点" : undefined)}</td>
       <td><div class="catalog-row-coverage">${row.published > 0 ? `<progress max="${row.published}" value="${row.local}" aria-label="本地数据包占目录数据包"></progress>` : ""}<span>${num(row.local)} / ${num(row.published)}</span></div></td>
-      <td class="catalog-date">${esc(row.latest_local || (row.local ? "待核对" : "—"))}${row.latest_published ? `<span class="cell-sub">目录至 ${esc(row.latest_published)}</span>` : ""}</td>
+      <td class="catalog-date">${esc(row.latest_local || "—")}${row.latest_published ? `<span class="cell-sub">目录至 ${esc(row.latest_published)}</span>` : ""}</td>
       <td class="numeric">${bytes(row.bytes)}</td>
     </tr>`).join("");
 }
