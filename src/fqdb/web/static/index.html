@@ -35,7 +35,7 @@
         <div class="sidebar-bottom">
           <div id="connection" class="connection-state" role="status">连接服务中</div>
           <button id="exit-gateway" class="button button-ghost" type="button">
-            <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#exit"></use></svg>退出管理界面
+            <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#exit"></use></svg>彻底关闭
           </button>
         </div>
       </aside>
@@ -80,6 +80,20 @@
         </button>
       </div>
       <div id="package-body"></div>
+    </dialog>
+    <dialog id="shutdown-dialog" class="shutdown-dialog" aria-labelledby="shutdown-title" aria-describedby="shutdown-warning">
+      <form id="shutdown-form">
+        <h2 id="shutdown-title">彻底关闭 FreeQuantDB</h2>
+        <p id="shutdown-warning">关闭后，当前数据目录的后台下载、做种和定时任务都会停止。已下载的文件会保留。</p>
+        <p id="shutdown-container-note" hidden>请在 Docker 宿主机的项目目录运行 <code>docker compose stop fqdb</code>。</p>
+        <p>下次启动时在终端运行</p>
+        <pre><code id="shutdown-restart-preview"></code></pre>
+        <p id="shutdown-error" class="callout error-callout" role="alert" hidden></p>
+        <div class="action-row">
+          <button id="cancel-shutdown" class="button" type="button" autofocus>取消</button>
+          <button id="confirm-shutdown" class="button button-danger" type="submit">彻底关闭</button>
+        </div>
+      </form>
     </dialog>
     <div id="toast" role="status" hidden></div>
   </body>

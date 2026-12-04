@@ -321,7 +321,8 @@ def main():
             (mirror / "broken-index.json").rename(mirror / "index.json")
             check_catalog_source(page, client, mirror)
             page.locator("#exit-gateway").click()
-            expect(page.locator("#connection")).to_contain_text("管理界面已退出")
+            page.locator("#confirm-shutdown").click()
+            expect(page.locator("#connection")).to_contain_text("后台服务已关闭")
             browser.close()
         assert errors == [], errors
         print(

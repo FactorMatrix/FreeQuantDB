@@ -29,7 +29,7 @@ pip install fqdb
 fqdb gateway
 ```
 
-希望关闭浏览器或终端后继续从原网址打开工作台，可运行 `fqdb gateway --background`。使用命令输出的本机地址。运行 `fqdb gateway --stop` 关闭后台网页入口。
+希望关闭浏览器或终端后继续从原网址打开工作台，可运行 `fqdb gateway --background`。使用命令输出的本机地址。需要停止下载、做种和定时任务时，点击工作台的「彻底关闭」并确认，或运行 `fqdb service stop`。
 
 打开网页后，点击「更新磁力链接」，进入「数据集」，选择需要的数据包下载。例如选择 A 股日线的 2005 年数据包。下载完成后，可在数据集详情的「行情查询」中预览行情。
 
@@ -74,7 +74,7 @@ Compose 会发布磁力下载和做种使用的 TCP、UDP 端口，默认均为 
 
 行情、磁力目录和做种状态默认保存在 `data` 卷，数据根目录标识保存在 `config` 卷。首次部署想使用指定硬盘时，先创建一个容器用户（UID 10001）可写的目录，再在 `.env` 中将 `FQDB_DATA_VOLUME` 设为该目录的绝对路径。
 
-关闭管理页后容器继续做种。`docker compose down` 会停止服务并保留数据和配置，下次启动时接着使用。
+关闭管理页后容器继续做种。需要停止时，在 Docker 宿主机运行 `docker compose stop fqdb`，下次运行 `docker compose up -d --wait fqdb` 启动。
 
 ## 四、自动更新
 

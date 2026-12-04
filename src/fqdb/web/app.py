@@ -109,7 +109,11 @@ def create_app(owner, token, *, require_gateway_session=False):
 
     @app.get("/api/health")
     def health():
-        return {"data_dir": str(owner.config.root), "status": "running"}
+        return {
+            "data_dir": str(owner.config.root),
+            "status": "running",
+            "container": require_gateway_session,
+        }
 
     @app.get("/api/status")
     def status():

@@ -8,6 +8,7 @@ import os
 import secrets
 import shlex
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -19,6 +20,7 @@ from playwright.sync_api import expect, sync_playwright
 os.environ["FQDB_AUTOSTART"] = "0"
 
 from fqdb.service.client import Client
+from fqdb.service.daemon import process_alive
 from gateway_helpers import loopback_config
 
 
@@ -133,7 +135,7 @@ def check_easytier_settings(page, evidence):
         credentials.unlink(missing_ok=True)
 
 
-def check_background_reopen(pw, client, start_foreground):
+def check_background_reopen(pw, client, start_foreground, evidence):
     gateway = [sys.executable, "-m", "fqdb", "gateway", "--data-dir", str(client.config.root)]
     output = subprocess.check_output([*gateway, "--background", "--no-browser"], text=True, timeout=30)
     endpoint = client.endpoint()
@@ -154,9 +156,8 @@ def check_background_reopen(pw, client, start_foreground):
             temporary = browser.new_page()
             temporary.goto(temporary_link)
             expect(temporary.locator("#connection")).to_contain_text("本地服务在线")
-            temporary.locator("#exit-gateway").click()
-            expect(temporary.locator("#view")).to_contain_text("管理界面已退出")
-            assert foreground.wait(timeout=10) == 0
+            temporary.close()
+            assert foreground.wait(timeout=15) == 0
         finally:
             if foreground.poll() is None:
                 foreground.terminate()
@@ -175,10 +176,61 @@ def check_background_reopen(pw, client, start_foreground):
             expect(page.locator("#exit-gateway")).to_be_visible()
             assert "session=" not in page.url
             page.close()
+        context = browser.new_context()
+        first, second = context.new_page(), context.new_page()
+        for tab in (first, second):
+            tab.goto(link)
+            expect(tab.locator("#connection")).to_contain_text("本地服务在线")
+        port = urlsplit(link).port
+        restore = f"fqdb gateway --background --port {port}"
+        first.get_by_role("button", name="彻底关闭", exact=True).click()
+        dialog = first.locator("#shutdown-dialog")
+        expect(dialog).to_be_visible()
+        expect(dialog.locator("#shutdown-restart-preview")).to_have_text(restore)
+        expect(dialog.locator("#confirm-shutdown")).to_be_enabled()
+        dialog.get_by_role("button", name="取消").click()
+        expect(dialog).to_be_hidden()
+        assert client.endpoint()["pid"] == endpoint["pid"]
+        second.reload()
+        expect(second.locator("#connection")).to_contain_text("本地服务在线")
+        first.route("**/api/health", lambda route: route.fulfill(json={"container": True}), times=1)
+        first.locator("#exit-gateway").click()
+        expect(dialog.locator("#shutdown-container-note")).to_contain_text("docker compose stop fqdb")
+        container_commands = dialog.locator("#shutdown-restart-preview")
+        expect(container_commands).to_contain_text("docker compose up -d --wait fqdb")
+        expect(container_commands).to_contain_text("docker compose exec fqdb fqdb gateway --url-only")
+        expect(dialog.locator("#confirm-shutdown")).to_be_hidden()
+        dialog.get_by_role("button", name="取消").click()
+        first.locator("#exit-gateway").click()
+        expect(dialog.locator("#confirm-shutdown")).to_be_enabled()
+        dialog.screenshot(path=str(evidence / "shutdown-confirmation.png"))
+        with first.expect_response("**/api/action/shutdown") as shutdown:
+            dialog.locator("#confirm-shutdown").click()
+        assert shutdown.value.ok
+        for tab in (first, second):
+            expect(tab.locator("#title")).to_have_text("后台服务已关闭", timeout=20000)
+            expect(tab.locator("#restart-command")).to_have_text(restore)
+        command = shlex.split(first.locator("#restart-command").inner_text())
+        first.screenshot(path=str(evidence / "background-stopped.png"), full_page=True)
+        until(lambda: client.endpoint() is None)
+        if os.name == "posix":
+            until(lambda: not process_alive(endpoint["pid"]))
+        with socket.socket() as probe:
+            probe.settimeout(2)
+            assert probe.connect_ex(("127.0.0.1", port)) != 0
+        output = subprocess.check_output([sys.executable, "-m", *command, "--no-browser"], text=True, timeout=30)
+        assert re.search(r"http://\S+", output).group() == link
+        restored_pid = client.endpoint()["pid"]
+        assert restored_pid != endpoint["pid"]
+        # Changing just the fragment in the stopped document does not reload the server.
+        first.reload()
+        first.goto(saved_link)
+        expect(first.locator("#connection")).to_contain_text("本地服务在线")
     finally:
         browser.close()
     subprocess.run([*gateway, "--stop"], check=True, capture_output=True, timeout=30)
     until(lambda: client.endpoint() is None and not (client.config.root / ".state/state/service.json").exists())
+    return {"port": port, "stopped_pid": endpoint["pid"], "restored_pid": restored_pid}
 
 
 def check_storage_settings(browser, root):
@@ -281,6 +333,7 @@ def main():
     if root.exists() and any(root.iterdir()):
         raise SystemExit("Use a new empty SYNTHETIC test directory")
     root.mkdir(parents=True, exist_ok=True)
+    os.environ["FQDB_USER_CONFIG"] = str(root / "gateway-user.json")
     evidence = root / "browser-evidence"
     evidence.mkdir()
     client = Client(root / "SYNTHETIC-data")
@@ -356,7 +409,9 @@ def main():
             assert client.endpoint() is not None
             checks.append("Browser refresh preserves its gateway within the unload grace period.")
             page.locator("#exit-gateway").click()
-            expect(page.locator("#view")).to_contain_text("管理界面已退出")
+            expect(page.locator("#shutdown-dialog")).to_be_visible()
+            page.locator("#confirm-shutdown").click()
+            expect(page.locator("#title")).to_have_text("后台服务已关闭", timeout=20000)
             page.screenshot(path=str(evidence / "gateway-closed.png"), full_page=True)
             assert process.wait(timeout=15) == 0
             until(
@@ -365,7 +420,7 @@ def main():
                     and not (client.config.root / ".state/state/service.json").exists()
                 )
             )
-            checks.append("Exit button releases the foreground gateway and its otherwise idle worker.")
+            checks.append("Confirmed shutdown stops the foreground gateway and worker.")
 
             process, url = start_gateway()
             page.goto(url)
@@ -405,11 +460,15 @@ def main():
             check_storage_settings(browser, root)
             checks.append("The storage editor browses headless folders and switches isolated roots only after saving.")
             browser.close()
-            check_background_reopen(pw, client, start_gateway)
+            shutdown_check = check_background_reopen(pw, client, start_gateway, evidence)
             checks.append("The background Gateway reopens at the same URL after the terminal and browser exit.")
+            checks.append(
+                "Cancellation keeps the worker running. Confirmed shutdown stops its process and port "
+                "for both tabs, and the displayed command restores the URL."
+            )
         assert errors == [], errors
         (evidence / "results.json").write_text(
-            json.dumps({"synthetic_only": True, "checks": checks, "errors": errors}, indent=2)
+            json.dumps({"synthetic_only": True, "checks": checks, "errors": errors, "shutdown": shutdown_check}, indent=2)
         )
         print(json.dumps({"checks": len(checks), "errors": errors, "evidence": str(evidence)}, indent=2))
     finally:

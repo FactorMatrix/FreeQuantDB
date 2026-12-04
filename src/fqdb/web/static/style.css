@@ -1284,6 +1284,38 @@ pre {
 .drawer::backdrop {
   background: #17223838;
 }
+.shutdown-dialog {
+  width: min(480px, calc(100% - 32px));
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--fg);
+}
+.shutdown-dialog::backdrop {
+  background: #17223855;
+}
+.shutdown-dialog .action-row {
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+.shutdown-dialog pre, .shutdown-result pre {
+  padding: 9px 12px;
+  overflow-x: auto;
+  background: var(--subtle);
+  border-radius: 4px;
+}
+.button-danger {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+.button-danger:hover {
+  background: var(--bad);
+  color: var(--card);
+}
+.shutdown-result {
+  padding: 16px;
+}
 .drawer-top {
   position: sticky;
   top: 0;

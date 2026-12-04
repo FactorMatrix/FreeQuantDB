@@ -28,6 +28,14 @@ let current = null,
 let gatewaySession = new URLSearchParams(location.search).get("session"),
   gatewayClosed = false,
   gatewayConnection = null;
+const shutdownDialog = $("#shutdown-dialog");
+const confirmShutdown = $("#confirm-shutdown");
+const cancelShutdown = $("#cancel-shutdown");
+const shutdownError = $("#shutdown-error");
+const localRestart = `fqdb gateway --background --port ${location.port || "80"}`;
+const shutdownChannel = typeof BroadcastChannel === "function"
+  ? new BroadcastChannel("fqdb-shutdown") : null;
+let sendingShutdown = false;
 
 $(".skip-link").onclick = (event) => {
   event.preventDefault();
@@ -43,25 +51,35 @@ function setConnection(message, online = false) {
   connection.classList.toggle("online", online);
 }
 
-function gatewayEnded() {
+function gatewayEnded(shutdownState) {
   gatewayClosed = true;
   gatewayConnection?.close();
   controller?.abort();
   state.seq++;
   current = null;
-  setConnection("管理界面已退出");
+  const message = shutdownState || "管理界面已退出";
+  setConnection(message);
   $("#exit-gateway").disabled = true;
   const view = $("#view");
   view.removeAttribute("aria-busy");
   view.inert = false;
-  view.innerHTML = empty(
-    "管理界面已退出",
-    "再次进入请运行 fqdb gateway。",
-  );
+  if (shutdownState) {
+    if (shutdownDialog.open) shutdownDialog.close();
+    $(".heading-tools").hidden = true;
+    $("#section-nav").hidden = true;
+    $("#context").hidden = true;
+    $("#error").hidden = true;
+    $("#catalog-refresh-result").hidden = true;
+    $("#title").textContent = message;
+    view.innerHTML = `<section class="panel shutdown-result"><p>下次在终端启动工作台</p><pre><code id="restart-command"></code></pre><p class="panel-note">启动后刷新此页。</p></section>`;
+    $("#restart-command", view).textContent = localRestart;
+  } else {
+    view.innerHTML = empty(message, "再次进入请运行 fqdb gateway。");
+  }
 }
 
 function updateGateway(session) {
-  if (gatewayClosed) return;
+  if (gatewayClosed || sendingShutdown) return;
   if (session.active) setConnection("本地服务在线", true);
   else gatewayEnded();
 }
@@ -75,11 +93,68 @@ async function heartbeatGateway() {
   updateGateway(session);
 }
 
-$("#exit-gateway").onclick = () =>
-  run(async () => {
-    await request("/api/action/gateway_close", { session_id: gatewaySession });
-    gatewayEnded();
-  });
+if (shutdownChannel) shutdownChannel.onmessage = ({ data }) => {
+  if (data === "stopping" || data === "stopped") {
+    gatewayEnded(data === "stopped" ? "后台服务已关闭" : "正在关闭后台服务…");
+  }
+};
+
+$("#exit-gateway").onclick = async () => {
+  shutdownError.hidden = true;
+  confirmShutdown.disabled = true;
+  confirmShutdown.hidden = false;
+  $("#shutdown-container-note").hidden = true;
+  $("#shutdown-restart-preview").textContent = localRestart;
+  shutdownDialog.showModal();
+  try {
+    const status = await request("/api/health");
+    if (!shutdownDialog.open) return;
+    if (status.container) {
+      $("#shutdown-container-note").hidden = false;
+      $("#shutdown-restart-preview").textContent =
+        "docker compose up -d --wait fqdb\ndocker compose exec fqdb fqdb gateway --url-only";
+      confirmShutdown.hidden = true;
+    } else confirmShutdown.disabled = false;
+  } catch (error) {
+    if (!shutdownDialog.open) return;
+    shutdownError.textContent = error.message;
+    shutdownError.hidden = false;
+  }
+};
+cancelShutdown.onclick = () => shutdownDialog.close();
+shutdownDialog.oncancel = (event) => {
+  if (sendingShutdown) event.preventDefault();
+};
+$("#shutdown-form").onsubmit = async (event) => {
+  event.preventDefault();
+  if (sendingShutdown || confirmShutdown.disabled) return;
+  sendingShutdown = confirmShutdown.disabled = cancelShutdown.disabled = true;
+  shutdownError.hidden = true;
+  try {
+    const result = await request("/api/action/shutdown", {});
+    if (result.status !== "stopping") throw Error("未能确认后台服务正在关闭。");
+  } catch (error) {
+    shutdownError.textContent = error.message;
+    shutdownError.hidden = false;
+    return;
+  } finally {
+    sendingShutdown = confirmShutdown.disabled = cancelShutdown.disabled = false;
+  }
+  gatewayEnded("正在关闭后台服务…");
+  shutdownChannel?.postMessage("stopping");
+  for (let attempt = 0; attempt < 20; attempt++) {
+    try {
+      await fetch("/api/health", { cache: "no-store", signal: AbortSignal.timeout(1000) });
+    } catch (error) {
+      if (error instanceof TypeError) {
+        gatewayEnded("后台服务已关闭");
+        shutdownChannel?.postMessage("stopped");
+        break;
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  }
+};
 
 window.addEventListener("pagehide", () => {
   if (

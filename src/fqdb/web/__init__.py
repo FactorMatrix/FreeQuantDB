@@ -46,7 +46,7 @@ def run(*, data_dir=None, open_browser=True, port=0, url_only=False, background=
                 if not response.json()["active"]:
                     break
                 time.sleep(1)
-    except (KeyboardInterrupt, httpx.ConnectError):
+    except (KeyboardInterrupt, httpx.TransportError):
         pass
     finally:
         # Never resurrect a worker during gateway cleanup.
