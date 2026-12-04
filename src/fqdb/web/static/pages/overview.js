@@ -42,27 +42,34 @@ export async function overview(ctx) {
         <div id="coverage-year-pages" class="coverage-year-pages"></div>
       </div>
       <section id="coverage-details" class="coverage-details" aria-labelledby="coverage-selected-name" hidden>
-      <div class="panel-header">
-        <div><h3 id="coverage-selected-name" tabindex="-1"></h3><span class="panel-meta" id="coverage-selected-year"></span></div>
-        <button id="coverage-close-details" class="text-link" type="button">收起详情</button>
-      </div>
-      <div class="coverage-controls">
-        <p class="panel-meta" id="coverage-detail-total"></p>
-        <p class="panel-note coverage-latest" id="coverage-latest"></p>
-        <details class="coverage-options">
-          <summary>显示范围</summary>
-          <form id="coverage-options-form" class="form-row">
-            <label>起始年<input id="coverage-first-year" type="number" min="1" max="9999" step="1"></label>
-            <label>结束年<input id="coverage-last-year" type="number" min="1" max="9999" step="1"></label>
-            <label>显示方式<select id="coverage-mode"></select></label>
-            <button class="button" type="submit">保存显示范围</button>
-            <button class="text-link" id="coverage-reset" type="button">恢复默认</button>
-          </form>
-        </details>
-      </div>
+        <div class="panel-header">
+          <div><h3 id="coverage-selected-name" tabindex="-1"></h3><span class="panel-meta" id="coverage-selected-year"></span></div>
+          <button id="coverage-close-details" class="text-link" type="button">收起详情</button>
+        </div>
+        <div class="coverage-controls">
+          <p class="panel-meta" id="coverage-detail-total"></p>
+          <p class="panel-note coverage-latest" id="coverage-latest"></p>
+        </div>
         <p class="panel-note coverage-status" id="coverage-status" role="status"></p>
         <div id="coverage-view"></div>
       </section>
+      <dialog id="coverage-settings-dialog" class="coverage-settings-dialog" aria-labelledby="coverage-settings-title" aria-describedby="coverage-settings-scope">
+        <h2 id="coverage-settings-title">显示范围</h2>
+        <p id="coverage-settings-scope" class="panel-meta"></p>
+        <form id="coverage-options-form">
+          <div class="coverage-settings-fields">
+            <label>起始年<input id="coverage-first-year" type="number" min="1" max="9999" step="1" autofocus></label>
+            <label>结束年<input id="coverage-last-year" type="number" min="1" max="9999" step="1"></label>
+            <label>显示方式<select id="coverage-mode"></select></label>
+          </div>
+          <p id="coverage-settings-status" class="panel-meta" role="status"></p>
+          <div class="action-row">
+            <button class="text-link" id="coverage-reset" type="button">恢复默认</button>
+            <button class="button" id="coverage-close-settings" type="button">取消</button>
+            <button class="button button-primary" type="submit">保存显示范围</button>
+          </div>
+        </form>
+      </dialog>
     </section>
     <section class="overview-activity" aria-labelledby="overview-downloads-heading">
         <h2 id="overview-downloads-heading">最近下载</h2>
