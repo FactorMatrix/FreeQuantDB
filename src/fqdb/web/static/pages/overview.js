@@ -33,8 +33,22 @@ export async function overview(ctx) {
         <h2 id="overview-coverage-heading">数据包覆盖</h2>
         <span class="panel-meta" id="coverage-total"></span>
       </div>
-      ${datasets.length ? `<div class="coverage-controls">
-        <label>数据集<select id="coverage-scope" aria-label="覆盖范围的数据集"></select></label>
+      <div id="coverage-matrix-wrap" class="coverage-matrix-wrap" role="region" aria-label="各数据集的年度覆盖" tabindex="0"></div>
+      <div class="coverage-footer coverage-matrix-footer">
+        <span class="coverage-key"><i class="coverage-mark is-local"></i>就绪</span>
+        <span class="coverage-key"><i class="coverage-mark is-missing"></i>本地缺失</span>
+        <span class="coverage-key"><i class="coverage-mark is-downloading"></i>下载中</span>
+        <span class="coverage-key"><i class="coverage-mark is-anomaly"></i>需处理</span>
+        <div id="coverage-year-pages" class="coverage-year-pages"></div>
+      </div>
+      <section id="coverage-details" class="coverage-details" aria-labelledby="coverage-selected-name" hidden>
+      <div class="panel-header">
+        <div><h3 id="coverage-selected-name" tabindex="-1"></h3><span class="panel-meta" id="coverage-selected-year"></span></div>
+        <button id="coverage-close-details" class="text-link" type="button">收起详情</button>
+      </div>
+      <div class="coverage-controls">
+        <p class="panel-meta" id="coverage-detail-total"></p>
+        <p class="panel-note coverage-latest" id="coverage-latest"></p>
         <details class="coverage-options">
           <summary>显示范围</summary>
           <form id="coverage-options-form" class="form-row">
@@ -45,10 +59,10 @@ export async function overview(ctx) {
             <button class="text-link" id="coverage-reset" type="button">恢复默认</button>
           </form>
         </details>
-        <p class="panel-note coverage-latest" id="coverage-latest"></p>
-      </div>` : ""}
-      <p class="panel-note coverage-status" id="coverage-status" role="status"></p>
-      <div id="coverage-view"></div>
+      </div>
+        <p class="panel-note coverage-status" id="coverage-status" role="status"></p>
+        <div id="coverage-view"></div>
+      </section>
     </section>
     <section class="overview-activity" aria-labelledby="overview-downloads-heading">
         <h2 id="overview-downloads-heading">最近下载</h2>

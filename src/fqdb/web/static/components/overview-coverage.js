@@ -15,8 +15,10 @@ const modes = [["auto", "自动"], ["calendar", "年月日"], ["event", "事件"
 const nativeKinds = { year: "年包", month: "月包", day: "日包" };
 const count = (counts) => Object.values(counts).reduce((total, value) => total + value, 0);
 const periodDate = (period) => [period.slice(0, 4), period.slice(4, 6), period.slice(6)].filter(Boolean).join("-");
+const yearPageSize = 12;
 
 function displayPreference(root, scope, value) {
+  if (!root) return value || {};
   const key = "fqdb:coverage:" + root + ":" + scope;
   try {
     if (value) localStorage.setItem(key, JSON.stringify(value));
@@ -31,12 +33,53 @@ function displayPreference(root, scope, value) {
   }
 }
 
+function yearWindow(row, saved) {
+  const latest = Number(row.latest_published?.slice(0, 4));
+  if (!latest) return [];
+  const first = Number(saved.first_year) || Math.max(1, (Number(saved.last_year) || latest) - 9);
+  const last = Number(saved.last_year) || Math.max(first, latest);
+  if (!Number.isInteger(first) || !Number.isInteger(last) || first < 1 || last > 9999 || last < first || last - first >= 100) {
+    return yearWindow(row, {});
+  }
+  return Array.from({ length: last - first + 1 }, (_, index) => String(first + index).padStart(4, "0"));
+}
+
+function countDescription(counts) {
+  return statusOrder.filter((status) => counts[status]).map(
+    (status) => `${label(status)} ${num(counts[status])}`,
+  ).join("，");
+}
+
+function coverageKinds(kinds = {}) {
+  return ["year", "month", "day"].filter((kind) => kinds[kind]).map(
+    (kind) => `${num(kinds[kind])} ${nativeKinds[kind]}`,
+  ).join(" · ");
+}
+
 function packageMarks(counts) {
   const total = count(counts);
   if (total > 18) return `<progress class="coverage-progress" value="${counts.local || 0}" max="${total}" aria-hidden="true"></progress>`;
   return `<span class="coverage-marks" aria-hidden="true">${statusOrder.map((status) =>
     `<i class="coverage-mark is-${status}"></i>`.repeat(counts[status] || 0)
   ).join("")}</span>`;
+}
+
+function yearCell(row, year, inWindow, active) {
+  const counts = row.years?.[year] ?? {};
+  const total = count(counts);
+  const ready = counts.local || 0;
+  const name = datasetLabel(row);
+  if (!inWindow) {
+    const note = total ? "显示范围外" : "未收录";
+    return `<td><span class="coverage-year-empty" title="${esc(note)}" aria-label="${esc(year + " · " + note)}">—</span></td>`;
+  }
+  const state = total ? ready === total ? "is-ready" : counts.missing === total ? "is-missing" : "is-mixed" : "is-empty";
+  const summary = `${name} · ${year} 年 · ${countDescription(counts) || "未收录"}`;
+  return `<td><button type="button" class="coverage-year-cell ${state}" data-coverage-year="${esc(year)}"
+    aria-pressed="${active}" aria-controls="coverage-details" aria-label="${esc(summary)}" title="${esc(summary)}">
+    <span class="coverage-year-ratio">${total ? `${num(ready)}/${num(total)}` : "—"}</span>
+    ${total ? packageMarks(counts) : ""}
+  </button></td>`;
 }
 
 function periodButton(row, level, focus) {
@@ -90,38 +133,93 @@ function eventTable(result) {
 
 export async function bindOverviewCoverage(ctx, root) {
   const rows = ctx.summary.datasets;
+  const matrix = $("#coverage-matrix-wrap", root);
+  const pages = $("#coverage-year-pages", root);
   const view = $("#coverage-view", root);
+  const details = $("#coverage-details", root);
   if (!rows.length) {
-    view.innerHTML = empty("暂无数据集", "更新磁力链接后可查看数据包覆盖。");
+    matrix.innerHTML = empty("暂无数据集", "更新磁力链接后可查看数据包覆盖。");
+    $(".coverage-matrix-footer", root).hidden = true;
     return;
   }
-  const selector = $("#coverage-scope", root);
-  const newest = rows.reduce((best, row) => (row.end_date || "") > (best.end_date || "") ? row : best, rows[0]);
-  selector.innerHTML = options(
-    rows.map((row) => [row.scope, `${datasetLabel(row)} · ${human(row.frequency)}`]),
-    rows.some((row) => row.scope === ctx.state.coverageScope) ? ctx.state.coverageScope : newest.scope,
-  );
+
+  const byScope = new Map(rows.map((row) => [row.scope, row]));
+  let dataRoot;
+  try {
+    dataRoot = (await ctx.request("/api/health")).data_dir;
+  } catch {
+    // A transient failure does not prevent displaying the current catalog summary.
+  }
+  if (!ctx.live()) return;
+  const preferences = new Map(rows.map((row) => [row.scope, displayPreference(dataRoot, row.scope)]));
+  const { published } = ctx.summary.totals;
+  const ready = rows.reduce((sum, row) => sum + (row.counts.local || 0), 0);
+  $("#coverage-total", root).textContent =
+    `${num(rows.length)} 个数据范围 · ${num(ready)} / ${num(published)} 个包就绪`;
+
   const first = $("#coverage-first-year", root);
   const last = $("#coverage-last-year", root);
   const mode = $("#coverage-mode", root);
   mode.innerHTML = options(modes, "auto");
+  const form = $("#coverage-options-form", root);
   const status = $("#coverage-status", root);
-  let current, result, sequence = 0;
-  let focusDay = "", focusMonth = "";
-  const folders = ctx.state.coverageWindows ||= {};
-  const windowParams = ({ first_year, last_year } = {}) => ({ first_year, last_year });
+  const heading = $("#coverage-selected-name", root);
+  let current, result, sequence = 0, yearPage = 0;
+  let focusMonth = "";
 
-  function draw() {
+  function drawMatrix(showYear) {
+    const windows = new Map(rows.map((row) => [row.scope, new Set(yearWindow(row, preferences.get(row.scope)))]));
+    const allYears = [...new Set([...windows.values()].flatMap((years) => [...years]))].sort().reverse();
+    const pageCount = Math.ceil(allYears.length / yearPageSize);
+    const targetYear = allYears.indexOf(showYear);
+    if (targetYear >= 0) yearPage = Math.floor(targetYear / yearPageSize);
+    yearPage = Math.min(yearPage, Math.max(0, pageCount - 1));
+    const yearSlice = allYears.slice(yearPage * yearPageSize, (yearPage + 1) * yearPageSize);
+    matrix.innerHTML = `<table class="coverage-matrix" id="coverage-matrix" aria-label="各数据范围的年度数据包">
+      <thead><tr><th class="coverage-row-name" scope="col">数据集</th>
+      <th scope="col" class="coverage-window-label"><span>就绪 / 收录</span><small>显示范围内</small></th>
+      ${yearSlice.map((year) => `<th scope="col">${year}</th>`).join("")}</tr></thead>
+      <tbody>${rows.map((row) => {
+        const years = windows.get(row.scope);
+        const selected = !details.hidden && row.scope === current?.scope;
+        let done = 0, total = 0;
+        for (const year of years) {
+          const counts = row.years?.[year] ?? {};
+          done += counts.local || 0;
+          total += count(counts);
+        }
+        return `<tr data-coverage-row="${esc(row.scope)}" class="${selected ? "coverage-selected-row" : ""}">
+          <th scope="row" class="coverage-row-name"><button class="coverage-row-button" type="button"
+            data-coverage-select="${esc(row.scope)}" aria-expanded="${selected}" aria-controls="coverage-details">
+            <strong>${esc(datasetLabel(row))}</strong>
+            <span class="coverage-row-meta">${esc(human(row.frequency))}${row.latest_published ? ` · <span class="coverage-row-date">目录至 ${esc(row.latest_published)}</span>` : ""}</span>
+          </button></th>
+          <td class="coverage-row-total" title="该数据集的显示范围">${total ? `${num(done)}/${num(total)}` : "—"}</td>
+          ${yearSlice.map((year) => yearCell(row, year, years.has(year), selected && result?.year === year)).join("")}
+        </tr>`;
+      }).join("")}</tbody></table>`;
+    pages.innerHTML = pageCount > 1 ? `
+      <button type="button" class="text-link" data-year-step="-1" ${yearPage ? "" : "disabled"}>较新年份</button>
+      <span class="panel-meta">${yearSlice.at(-1)}–${yearSlice[0]}</span>
+      <button type="button" class="text-link" data-year-step="1" ${yearPage + 1 < pageCount ? "" : "disabled"}>较旧年份</button>` : "";
+  }
+
+  function drawDetail() {
     const isEvent = mode.value === "event" || (mode.value !== "calendar" && result.event_dataset);
     const total = result.years.reduce((sum, row) => sum + count(row.counts), 0);
     const ready = result.years.reduce((sum, row) => sum + (row.counts.local || 0), 0);
-    $("#coverage-total", root).textContent = total
+    $("#coverage-detail-total", root).textContent = total
       ? `显示范围内 ${num(ready)} / ${num(total)} 个包就绪`
       : "显示范围内暂无收录";
     $("#coverage-latest", root).textContent = [
       result.latest_local && `本地包记录最晚日期 ${result.latest_local}`,
       result.latest_published && `目录收录至 ${result.latest_published}`,
     ].filter(Boolean).join(" · ");
+    heading.textContent = `${datasetLabel(current)} · ${human(current.frequency)}`;
+    const yearly = result.years.find((row) => row.period === result.year);
+    $("#coverage-selected-year", root).textContent = yearly
+      ? [`${yearly.period} 年`, coverageKinds(yearly.kinds)].filter(Boolean).join(" · ")
+      : "";
     if (!result.years.length) {
       view.innerHTML = empty("暂无已收录数据包");
       return;
@@ -132,30 +230,20 @@ export async function bindOverviewCoverage(ctx, root) {
     const daySummary = [periodDate(month), observed && `本地有记录 ${num(observed)} 天`,
       unpublished && `预期日未收录 ${num(unpublished)} 天`].filter(Boolean).join(" · ");
     view.innerHTML = `
-      ${panel("year", "年", result.years, result.year, "年内实际分包 · 就绪 / 收录")}
       ${isEvent ? eventTable(result) : `
         ${panel("month", "月", result.months, month, `${result.year} 年 · 月包和日包`)}
-        ${panel("day", "日", result.days, focusDay, daySummary)}
+        ${panel("day", "日", result.days, "", daySummary)}
         <p id="coverage-day-detail" class="panel-note" aria-live="polite"></p>
       `}
       <div class="coverage-footer">
-        <span class="coverage-key"><i class="coverage-mark is-local"></i>就绪</span>
-        <span class="coverage-key"><i class="coverage-mark is-missing"></i>本地缺失</span>
-        <span class="coverage-key"><i class="coverage-mark is-downloading"></i>下载中</span>
-        <span class="coverage-key"><i class="coverage-mark is-anomaly"></i>需处理</span>
         <button class="text-link" id="coverage-open-dataset" type="button">查看数据集详情 →</button>
       </div>`;
-    $$("[data-coverage-year]", view).forEach((button) => {
-      button.onclick = () => ctx.run(() => load({ year: button.dataset.coverageYear }));
-    });
     $$("[data-coverage-month]", view).forEach((button) => {
-      button.onclick = () => ctx.run(() => load({ year: result.year, month: button.dataset.coverageMonth.slice(-2) }));
+      button.onclick = () => ctx.run(() => load(current, { year: result.year, month: button.dataset.coverageMonth.slice(-2) }));
     });
     $$("[data-coverage-day]", view).forEach((button) => {
       button.onclick = () => {
-        const period = button.dataset.coverageDay;
-        const day = result.days.find((item) => item.period === period);
-        focusDay = period;
+        const day = result.days.find((item) => item.period === button.dataset.coverageDay);
         for (const item of $$("[data-coverage-day]", view)) item.setAttribute("aria-pressed", String(item === button));
         $("#coverage-day-detail", view).textContent = button.getAttribute("aria-label");
         if (day.path) ctx.run(() => openPackage(ctx, day.path));
@@ -175,54 +263,74 @@ export async function bindOverviewCoverage(ctx, root) {
     };
   }
 
-  async function load(focus = {}, changes) {
-    const row = rows.find((item) => item.scope === selector.value);
-    if (!row) return;
+  async function load(row, focus = {}, changes, open = false) {
     const request = ++sequence;
     const params = { dataset: row.dataset, frequency: row.frequency };
+    details.hidden = false;
+    form.inert = view.inert = true;
     status.textContent = "正在读取覆盖…";
-    view.inert = true;
+    if (open) heading.textContent = `${datasetLabel(row)} · ${human(row.frequency)}`;
     try {
-      let saved = changes || folders[row.scope];
-      let data = await ctx.api("coverage", { ...params, ...windowParams(saved), ...focus });
+      const saved = changes || preferences.get(row.scope);
+      const years = yearWindow(row, saved);
+      const first_year = changes ? changes.first_year : years[0];
+      const last_year = changes ? changes.last_year : years.at(-1);
+      const data = await ctx.api("coverage", { ...params, first_year, last_year, ...focus });
       if (!ctx.live() || sequence !== request) return;
-      if (!saved) {
-        saved = displayPreference(data.data_dir, row.scope);
-        if (saved.first_year || saved.last_year) data = await ctx.api("coverage", { ...params, ...windowParams(saved), ...focus });
+      if (changes) {
+        displayPreference(data.data_dir, row.scope, changes);
+        preferences.set(row.scope, saved);
       }
-      if (!ctx.live() || sequence !== request) return;
-      if (changes) displayPreference(data.data_dir, row.scope, changes);
-      focusDay = "";
       focusMonth = focus.month ? data.month : "";
       result = data;
       current = row;
-      folders[row.scope] = saved;
-      ctx.state.coverageScope = row.scope;
       first.value = saved.first_year || "";
       last.value = saved.last_year || "";
       first.placeholder = data.window_start || "";
       last.placeholder = data.window_end || "";
       mode.value = saved.mode || "auto";
       status.textContent = changes ? "显示范围已保存。" : "";
-      draw();
+      drawDetail();
+      drawMatrix(changes ? result.year : undefined);
       if (focus.month) $(`[data-coverage-month="${data.year}${data.month}"]`, view)?.focus();
-      else if (focus.year) $(`[data-coverage-year="${data.year}"]`, view)?.focus();
+      else if (open) heading.focus();
     } catch (error) {
-      if (ctx.live() && sequence === request) {
-        status.textContent = error.message;
-        if (current && selector.value !== current.scope) selector.value = current.scope;
-      }
+      if (!ctx.live() || sequence !== request) return;
+      if (current) heading.textContent = `${datasetLabel(current)} · ${human(current.frequency)}`;
+      status.textContent = error.message;
     } finally {
-      if (ctx.live() && sequence === request) view.inert = false;
+      if (ctx.live() && sequence === request) form.inert = view.inert = false;
     }
   }
 
-  selector.onchange = () => ctx.run(() => load());
-  $("#coverage-options-form", root).onsubmit = (event) => {
-    event.preventDefault();
-    ctx.run(() => load({}, { first_year: first.value, last_year: last.value, mode: mode.value }));
+  matrix.onclick = (event) => {
+    const button = event.target.closest("[data-coverage-select], [data-coverage-year]");
+    if (!button) return;
+    const row = byScope.get(button.closest("[data-coverage-row]").dataset.coverageRow);
+    const year = button.dataset.coverageYear;
+    ctx.run(() => load(row, year ? { year } : {}, null, true));
   };
-  $("#coverage-reset", root).onclick = () =>
-    ctx.run(() => load({}, { first_year: "", last_year: "", mode: "auto" }));
-  await load();
+  pages.onclick = (event) => {
+    const button = event.target.closest("[data-year-step]");
+    if (!button) return;
+    yearPage += Number(button.dataset.yearStep);
+    matrix.scrollLeft = 0;
+    drawMatrix();
+    $("button:not([disabled])", pages)?.focus();
+  };
+  $("#coverage-close-details", root).onclick = () => {
+    sequence++;
+    details.hidden = true;
+    form.inert = view.inert = false;
+    drawMatrix();
+    $$("[data-coverage-select]", matrix).find((button) => button.dataset.coverageSelect === current?.scope)?.focus();
+  };
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    if (current) ctx.run(() => load(current, {}, { first_year: first.value, last_year: last.value, mode: mode.value }));
+  };
+  $("#coverage-reset", root).onclick = () => {
+    if (current) ctx.run(() => load(current, {}, { first_year: "", last_year: "", mode: "auto" }));
+  };
+  drawMatrix();
 }
