@@ -9,14 +9,14 @@ const subscriptionOptions = [
 
 export const subscriptionSettings = `
   <section class="panel" id="subscription-settings" aria-labelledby="subscription-settings-title">
-    <div class="panel-header"><h2 id="subscription-settings-title">自动更新与订阅</h2></div>
-    <div id="subscriptions"></div>
+    <div class="panel-header"><h2 id="subscription-settings-title">新增定时任务</h2></div>
     <div class="panel-body">
+      <p class="panel-note">默认更新磁力目录。选定数据集并勾选自动下载后，后台会下载新数据包。</p>
       <form id="subscribe-form">
         <div class="form-row">
           <label>数据集<select name="dataset" id="subscription-dataset"></select></label>
           <label>频率<select name="frequency" id="subscription-frequency"></select></label>
-          <label>触发方式<select name="schedule"><option value="interval">按间隔检查</option><option value="daily">每日定时检查</option></select></label>
+          <label>检查方式<select name="schedule"><option value="interval">按间隔检查</option><option value="daily">每天固定时间</option></select></label>
           <label id="subscribe-interval">间隔（小时）<input name="interval" type="number" min="${10 / SECONDS_PER_HOUR}" step="any"></label>
           <label id="subscribe-at" hidden>每天时间<input name="at" type="time" step="1"></label>
           <label id="subscribe-timezone" hidden>时区<input name="timezone" placeholder="如 Asia/Shanghai"></label>
@@ -28,11 +28,15 @@ export const subscriptionSettings = `
         </div>
         <div class="action-row">
           <label class="check"><input name="download" type="checkbox">自动下载新数据包</label>
-          <button class="button button-primary" id="subscribe-submit">保存订阅</button>
+          <button class="button button-primary" id="subscribe-submit">保存定时任务</button>
           <button class="button" type="button" id="subscribe-reset" hidden>取消编辑</button>
         </div>
       </form>
     </div>
+  </section>
+  <section class="panel" aria-labelledby="saved-schedules-title">
+    <div class="panel-header"><h2 id="saved-schedules-title">已保存的定时任务</h2></div>
+    <div id="subscriptions"></div>
   </section>`;
 
 function checkResult({ last_result, last_error }) {
@@ -137,7 +141,8 @@ export function bindSubscriptions(ctx, view, refresh) {
     fields.timezone.value = body.timezone || timezone;
     scheduleFields();
     reset.hidden = !row;
-    $("#subscribe-submit", form).textContent = row ? "保存修改" : "保存订阅";
+    $("#subscription-settings-title", view).textContent = row ? "编辑定时任务" : "新增定时任务";
+    $("#subscribe-submit", form).textContent = row ? "保存修改" : "保存定时任务";
   }
 
   function config(body, options) {
@@ -167,7 +172,7 @@ export function bindSubscriptions(ctx, view, refresh) {
       await ctx.act("subscribe", args);
       fillForm();
       await refresh();
-      ctx.toast("订阅已保存。");
+      ctx.toast("定时任务已保存。");
     });
   };
   fields.dataset.onchange = () => setFrequency();
@@ -210,11 +215,11 @@ export function bindSubscriptions(ctx, view, refresh) {
         },
         {
           title: "操作",
-          render: ({ id, body }) => `<div class="row-actions"><button type="button" class="text-link" data-subscription="${esc(id)}" data-operation="edit">编辑</button><button type="button" class="text-link" data-subscription="${esc(id)}" data-operation="toggle">${body.enabled === false ? "启用" : "停用"}</button><button type="button" class="text-link" data-subscription="${esc(id)}" data-operation="remove">取消订阅</button></div>`,
+          render: ({ id, body }) => `<div class="row-actions"><button type="button" class="text-link" data-subscription="${esc(id)}" data-operation="edit">编辑</button><button type="button" class="text-link" data-subscription="${esc(id)}" data-operation="toggle">${body.enabled === false ? "启用" : "停用"}</button><button type="button" class="text-link" data-subscription="${esc(id)}" data-operation="remove">删除</button></div>`,
         },
       ],
       rows,
-      "暂无订阅",
+      "暂无定时任务",
     );
     if (content !== lastContent) {
       list.innerHTML = content;

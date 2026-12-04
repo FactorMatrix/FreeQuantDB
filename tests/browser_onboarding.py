@@ -12,11 +12,12 @@ from playwright.sync_api import expect, sync_playwright
 os.environ["FQDB_AUTOSTART"] = "0"
 
 from fqdb.bt.torrents import info_hash, torrent_cache_path
+from fqdb.catalog.magnet_manifest import SCHEMA_VERSION
 from fqdb.catalog.models import Entry
 from fqdb.demo import market_frame, market_schema
 from fqdb.publish.paths import immutable_file
 from fqdb.service.client import Client
-from fqdb.util import safe_path
+from fqdb.util import atomic_json, safe_path
 from gateway_helpers import loopback_config
 
 
@@ -92,6 +93,42 @@ def configure_limits(page, client):
     return rules
 
 
+def check_daily_schedule(page, client, evidence):
+    page.locator("#section-nav").get_by_role("link", name="定时任务").click()
+    form = page.locator("#subscribe-form")
+    tasks = page.locator("#subscriptions tbody tr")
+    expect(form).to_be_visible()
+    assert page.url.endswith("#/schedules")
+    form.locator('[name="dataset"]').select_option("cn/stock/base")
+    form.locator('[name="schedule"]').select_option("daily")
+    at = form.locator('[name="at"]')
+    at.fill("19:15:37")
+    form.locator('[name="timezone"]').fill("Asia/Shanghai")
+    expect(form.locator('[name="download"]')).not_to_be_checked()
+    form.get_by_role("button", name="保存定时任务").click()
+    expect(tasks).to_contain_text("每天 19:15:37")
+    expect(tasks).to_contain_text("Asia/Shanghai")
+    page.reload()
+    expect(tasks).to_contain_text("每天 19:15:37")
+    tasks.get_by_role("button", name="停用").click()
+    expect(tasks.get_by_role("button", name="启用")).to_be_visible()
+    tasks.get_by_role("button", name="编辑").click()
+    expect(at).to_have_value("19:15:37")
+    expect(form.locator('[name="timezone"]')).to_have_value("Asia/Shanghai")
+    at.fill("08:45:22")
+    form.get_by_role("button", name="保存修改").click()
+    expect(tasks).to_contain_text("每天 08:45:22")
+    page.reload()
+    expect(tasks).to_have_count(1)
+    expect(tasks.get_by_role("button", name="启用")).to_be_visible()
+    expect(tasks).to_contain_text("每天 08:45:22")
+    [row] = client.get("/api/status")["subscriptions"]
+    assert row["id"] == "cn/stock/base/1d"
+    assert row["body"]["at"] == "08:45:22" and row["body"]["timezone"] == "Asia/Shanghai"
+    assert row["body"]["enabled"] is False and row["body"]["download"] is False
+    page.screenshot(path=str(evidence / "daily-schedule.png"), full_page=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-dir", required=True, type=Path)
@@ -101,9 +138,11 @@ def main():
     root.mkdir(parents=True, exist_ok=True)
     evidence = root / "browser-evidence"
     evidence.mkdir()
+    mirror = root / "SYNTHETIC-catalog"
+    atomic_json(mirror / "index.json", {"schema_version": SCHEMA_VERSION, "datasets": [], "packages": []})
     clients = {name: Client(root / ("SYNTHETIC-" + name)) for name in ("empty", "ready", "missing")}
     for client in clients.values():
-        loopback_config(client.config.root).update(upload_limit=2_500_000)
+        loopback_config(client.config.root).update(upload_limit=2_500_000, sources=[str(mirror)])
     expected_entry = build(clients["ready"])
     build(clients["missing"], missing_file=True)
     checks, errors, failed_api = [], [], []
@@ -135,9 +174,11 @@ def main():
                 assert runtime_reads == []
                 if name == "ready":
                     page.screenshot(path=str(evidence / "transfer.png"), full_page=True)
-                page.locator("#transfer-settings > summary").click()
+                sharing = page.locator("#transfer-settings > summary")
+                expect(sharing).to_contain_text("共享与限速")
+                sharing.click()
                 expect(page.locator("#provider-state")).to_have_text("后台共享已开启")
-                expect(page.locator("#transfer-settings #subscribe-form")).to_be_visible()
+                expect(page.locator("#subscribe-form")).to_have_count(0)
                 toggle = page.locator("#provider-toggle")
                 expect(toggle).to_have_text("暂停共享")
                 expect(page.locator("#provider-metrics")).to_contain_text("0 MB/s")
@@ -167,11 +208,13 @@ def main():
                     toggle.click()
                     expect(page.locator("#provider-state")).to_have_text("后台共享已开启")
                     expect(page.locator("#provider-message")).to_have_text("等待节点")
+                    check_daily_schedule(page, client, evidence)
                     checks.extend([
                         "Gateway restores the original synthetic torrent without waiting for a user click.",
                         "Both transfer limits save in bytes per second, including unlimited.",
                         "IPv4 and IPv6 rules share a high-priority native class and can be deleted.",
                         "Page pauses and resumes seeding and persists the pause preference.",
+                        "The schedule tab saves, reloads, disables and edits one daily task using a local catalog.",
                     ])
                 else:
                     expect(page.locator("#provider-message")).to_have_text(

@@ -184,7 +184,7 @@ export async function downloads(ctx) {
       </details>
     </div>
     <details class="panel ops-transfer-settings" id="transfer-settings" ${settingsOpen ? "open" : ""}>
-      <summary class="panel-header"><h2>共享与订阅</h2><span class="panel-meta">传输限速</span></summary>
+      <summary class="panel-header"><h2>共享与限速</h2></summary>
       <div class="panel-body" id="transfer-settings-content"></div>
     </details>`;
   const settings = $("#transfer-settings");

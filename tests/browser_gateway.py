@@ -329,6 +329,13 @@ def main():
                 if name == "downloads":
                     expect(page.locator("#transfer-settings")).to_be_visible()
                     expect(page.locator("#provider-state")).to_have_count(0)
+                    schedules = page.locator("#section-nav").get_by_role("link", name="定时任务")
+                    schedules.click()
+                    expect(page.locator("#subscribe-form")).to_be_visible()
+                    expect(page.get_by_role("button", name="保存定时任务")).to_be_enabled()
+                    expect(page.locator("#transfer-settings")).to_have_count(0)
+                    expect(schedules).to_have_attribute("aria-current", "page")
+                    expect(page.locator('.sidebar [data-page="downloads"]')).to_have_attribute("aria-current", "page")
                     page.locator('#section-nav [data-page="jobs"]').click()
                     expect(page.locator("#jobs-list")).to_be_visible()
                     expect(page.locator('.sidebar [data-page="downloads"]')).to_have_attribute("aria-current", "page")

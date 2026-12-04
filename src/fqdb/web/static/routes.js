@@ -14,7 +14,13 @@ export const routes = {
     headingAction: "← 返回数据集",
   },
   query: { title: "查询", render: page("query"), scope: "identity" },
-  downloads: { title: "传输", render: page("downloads"), tab: "任务", catalogAction: true },
+  downloads: { title: "传输", render: page("downloads"), tab: "下载任务", catalogAction: true },
+  schedules: {
+    title: "定时任务",
+    render: page("schedules"),
+    parent: "downloads",
+    tab: "定时任务",
+  },
   jobs: {
     title: "后台作业",
     render: page("jobs"),
