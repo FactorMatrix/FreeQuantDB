@@ -13,7 +13,9 @@
 
 在 Linux 上，打开「管理 → 设置 → EasyTier」，填写本机虚拟 IPv4/CIDR、组网入口、凭据文件路径和独立实例目录。下载端还可以指定做种端提供的节点文件。保存后，复制页面上的启动命令，在能够访问这些文件且已安装 EasyTier 的 Linux 环境中执行。[组网配置与运行说明](EASYTIER.md)
 
-`fqdb gateway`、正常业务命令和普通 `import fqdb` 都会启动或连接当前数据目录的 BT 后台。只有 Gateway 打开网页。下载时通过 BT 分享已下载的分块，完成后沿用同一个 info-hash 做种。关闭网页、终端或脚本后，后台继续处理下载、共享和启用的订阅。运行 `fqdb service stop` 停止整个后台。重启电脑后，在使用 CLI 或重新导入包时启动。
+`fqdb gateway`、正常业务命令和普通 `import fqdb` 都会启动或连接当前数据目录的 BT 后台。只有 Gateway 打开网页。下载时通过 BT 分享已下载的分块，完成后沿用同一个 info-hash 做种。关闭网页、终端或脚本后，后台继续处理下载、共享和启用的订阅。运行 `fqdb service stop` 停止整个后台。
+
+运行 `fqdb gateway --background --no-browser --port 18787` 可保持网页入口开启。关闭浏览器或终端后，仍可打开命令输出的本机网址。已有后台时，命令沿用该后台的实际管理端口。需要关闭后台网页入口时运行 `fqdb gateway --stop`。电脑重启后，可用相同命令重新启动工作台。
 
 帮助、状态和停止命令可以在后台关闭时使用。网页或 `fqdb.provider.stop()` 保存的共享暂停设置会保留。需要显式恢复时，可在网页开启共享或调用 `fqdb.provider.start()`。
 

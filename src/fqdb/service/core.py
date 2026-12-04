@@ -112,7 +112,8 @@ class Owner:
             with self.lock:
                 if self.background_explicit:
                     return {"status": "kept", "reason": "explicit_root"}
-                if self.gateway_enabled:
+                lifetime = getattr(self, "lifetime", None)
+                if self.gateway_enabled or (lifetime is not None and lifetime.background):
                     return {"status": "kept", "reason": "active_gateway"}
                 if not self.background_active or (self.seeding.enabled and not self.seeding.automatic):
                     return {"status": "kept", "reason": "active_work"}

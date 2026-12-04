@@ -15,6 +15,7 @@ class Lifetime:
     def __init__(self, owner, *, resident=False):
         self.owner = owner
         self.resident = resident
+        self.background = False
         self.sessions = {}
         self.lock = threading.RLock()
 
@@ -26,11 +27,25 @@ class Lifetime:
             self.owner.set_gateway(enabled)
         # A container can accept new browser sessions while sharing is paused.
         # Only live sessions activate the owner's interactive work.
-        return self.resident or enabled
+        return self.resident or self.background or enabled
 
     def has_gateway(self):
         with self.lock:
             return self._expire()
+
+    def has_session(self, session_id):
+        with self.lock:
+            self._expire()
+            return session_id in self.sessions
+
+    def set_background(self, enabled, *, persistent=False):
+        if type(persistent) is not bool:
+            raise FQDBError("Persistent Gateway activation must be boolean")
+        with self.lock, self.owner.lock:
+            if enabled and not self.background:
+                self.owner.activate_gateway(persistent=persistent)
+            self.background = enabled
+            return {"background": enabled, "gateway": self._expire()}
 
     def open(self, *, persistent=False):
         if type(persistent) is not bool:
@@ -44,7 +59,12 @@ class Lifetime:
                 "connections": set(),
             }
             self._expire()
-            return {"session_id": session_id, "active": True, "browser_seen": False}
+            return {
+                "session_id": session_id,
+                "active": True,
+                "browser_seen": False,
+                "background": self.background,
+            }
 
     def heartbeat(self, session_id, browser=False):
         with self.lock:
@@ -98,5 +118,6 @@ class Lifetime:
     def close_all(self):
         with self.lock:
             self.resident = False
+            self.background = False
             self.sessions.clear()
             self._expire()

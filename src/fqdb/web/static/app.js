@@ -435,10 +435,13 @@ setInterval(async () => {
 }, 5000);
 run(async () => {
   if (!gatewaySession) {
-    gatewaySession = (await request("/api/action/gateway_open", {})).session_id;
-    const address = new URL(location.href);
-    address.searchParams.set("session", gatewaySession);
-    history.replaceState(null, "", address);
+    const session = await request("/api/action/gateway_open", {});
+    gatewaySession = session.session_id;
+    if (!session.background) {
+      const address = new URL(location.href);
+      address.searchParams.set("session", gatewaySession);
+      history.replaceState(null, "", address);
+    }
   }
   gatewayConnection = new EventSource("/api/gateway/" + gatewaySession);
   gatewayConnection.onmessage = (event) => updateGateway(JSON.parse(event.data));

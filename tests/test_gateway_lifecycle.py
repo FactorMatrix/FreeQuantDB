@@ -211,6 +211,34 @@ def test_explicit_provider_keeps_worker_alive_until_stopped(data_root):
             shutdown(client)
 
 
+def test_background_gateway_reuses_seeding_worker_and_stop_preserves_sharing(data_root):
+    setup_store(data_root)
+    client = Client(data_root)
+    gateway = [sys.executable, "-m", "fqdb", "gateway", "--data-dir", str(data_root)]
+    try:
+        assert client.call("provider_start")["provider"]
+        endpoint = client.endpoint()
+        start = [*gateway, "--background", "--no-browser", "--port", str(httpx.URL(endpoint["url"]).port)]
+        with httpx.Client(trust_env=False, timeout=5) as http:
+            for _ in range(2):
+                output = subprocess.check_output(start, text=True, timeout=30)
+                assert endpoint["url"] in output and "?session=" not in output
+                assert client.endpoint()["pid"] == endpoint["pid"]
+                assert http.get(endpoint["url"] + "/").status_code == 200
+            with gateway_session(client):
+                assert http.get(endpoint["url"] + "/").status_code == 200
+            assert http.get(endpoint["url"] + "/").status_code == 200
+            with gateway_session(client):
+                subprocess.run([*gateway, "--stop"], check=True, capture_output=True, timeout=30)
+                assert http.get(endpoint["url"] + "/").status_code == 200
+            assert http.get(endpoint["url"] + "/").status_code in (403, 404)
+        assert client.endpoint()["pid"] == endpoint["pid"]
+        assert client.get("/api/status")["provider"]
+    finally:
+        if client.endpoint():
+            shutdown(client)
+
+
 def test_gateway_restores_local_seeds_and_persists_pause(data_root):
     store, _, _ = setup_store(data_root)
     expected = {entry.info_hash for entry, _ in store.active()}

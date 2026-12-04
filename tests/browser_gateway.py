@@ -132,6 +132,54 @@ def check_easytier_settings(page, evidence):
         credentials.unlink(missing_ok=True)
 
 
+def check_background_reopen(pw, client, start_foreground):
+    gateway = [sys.executable, "-m", "fqdb", "gateway", "--data-dir", str(client.config.root)]
+    output = subprocess.check_output([*gateway, "--background", "--no-browser"], text=True, timeout=30)
+    endpoint = client.endpoint()
+    link = re.search(r"http://\S+", output).group()
+    assert link.rstrip("/") == endpoint["url"]
+
+    browser = pw.chromium.launch()
+    try:
+        page = browser.new_page()
+        page.goto(link)
+        expect(page.locator("#connection")).to_contain_text("本地服务在线")
+        page.locator('.sidebar [data-page="settings"]').click()
+        expect(page.locator("#settings-tabs")).to_be_visible()
+        saved_link = page.url
+        assert "session=" not in saved_link
+        foreground, temporary_link = start_foreground()
+        try:
+            temporary = browser.new_page()
+            temporary.goto(temporary_link)
+            expect(temporary.locator("#connection")).to_contain_text("本地服务在线")
+            temporary.locator("#exit-gateway").click()
+            expect(temporary.locator("#view")).to_contain_text("管理界面已退出")
+            assert foreground.wait(timeout=10) == 0
+        finally:
+            if foreground.poll() is None:
+                foreground.terminate()
+                foreground.wait(timeout=10)
+    finally:
+        browser.close()
+
+    time.sleep(6)  # The foreground tab's unload grace is three seconds.
+    assert client.endpoint()["pid"] == endpoint["pid"]
+    browser = pw.chromium.launch()
+    try:
+        for address in (saved_link, link, link.rstrip("/") + "/?session=expired-synthetic-link#/settings"):
+            page = browser.new_page()
+            page.goto(address)
+            expect(page.locator("#connection")).to_contain_text("本地服务在线")
+            expect(page.locator("#exit-gateway")).to_be_visible()
+            assert "session=" not in page.url
+            page.close()
+    finally:
+        browser.close()
+    subprocess.run([*gateway, "--stop"], check=True, capture_output=True, timeout=30)
+    until(lambda: client.endpoint() is None and not (client.config.root / ".state/state/service.json").exists())
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-dir", required=True, type=Path)
@@ -242,6 +290,8 @@ def main():
                     else "Explicit service shutdown closes active browser streams without retaining a process."
                 )
             browser.close()
+            check_background_reopen(pw, client, start_gateway)
+            checks.append("The background Gateway reopens at the same URL after the terminal and browser exit.")
         assert errors == [], errors
         (evidence / "results.json").write_text(
             json.dumps({"synthetic_only": True, "checks": checks, "errors": errors}, indent=2)

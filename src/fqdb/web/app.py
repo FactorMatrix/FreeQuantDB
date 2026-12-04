@@ -7,7 +7,14 @@ import secrets
 import threading
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
+from fastapi.responses import (
+    FileResponse,
+    JSONResponse,
+    PlainTextResponse,
+    RedirectResponse,
+    Response,
+    StreamingResponse,
+)
 from fastapi.staticfiles import StaticFiles
 
 from ..config import DataRootUnavailable
@@ -76,9 +83,18 @@ def create_app(owner, token, *, require_gateway_session=False):
 
     @app.get("/")
     def index(request: Request):
+        session_id = request.query_params.get("session")
         if require_gateway_session and not authenticated(request):
-            if not owner.lifetime.claim_browser_entry(request.query_params.get("session")):
-                return PlainTextResponse("请运行 docker compose exec fqdb fqdb gateway --url-only 获取管理链接。", 401)
+            if not owner.lifetime.claim_browser_entry(session_id):
+                return PlainTextResponse(
+                    "请运行 docker compose exec fqdb fqdb gateway --url-only 获取管理链接。", 401
+                )
+        if (
+            owner.lifetime.background
+            and session_id is not None
+            and not owner.lifetime.has_session(session_id)
+        ):
+            return RedirectResponse("/", status_code=303)
         response = FileResponse(STATIC / "index.html")
         response.set_cookie("fqdb", token, httponly=True, samesite="strict")
         return response
@@ -147,6 +163,12 @@ def create_app(owner, token, *, require_gateway_session=False):
         try:
             if action == "gateway_open":
                 return owner.lifetime.open(persistent=args.get("persistent", False))
+            if action == "gateway_background_start":
+                if require_gateway_session:
+                    raise ValueError("A container gateway uses its own startup and access settings")
+                return owner.lifetime.set_background(True, persistent=args.get("persistent", False))
+            if action == "gateway_background_stop":
+                return owner.lifetime.set_background(False)
             if action == "background_release":
                 return owner.release_implicit()
             if action == "gateway_heartbeat":

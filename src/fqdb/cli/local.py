@@ -16,10 +16,17 @@ def _init(client, _):
     }
 
 
-def _gateway(_, args):
+def _gateway(client, args):
     from ..web import run
 
-    run(open_browser=not args["no_browser"], port=args["port"], url_only=args["url_only"])
+    if args["stop"]:
+        return client.call("gateway_background_stop")
+    run(
+        open_browser=not args["no_browser"],
+        port=args["port"],
+        url_only=args["url_only"],
+        background=args["background"],
+    )
 
 
 def _service(client, args):
@@ -78,9 +85,12 @@ def _publish(client, args):
 
 def register(cli):
     cli.add("init", "Save a default data root; other commands initialize automatically", _init)
-    gateway = cli.add("gateway", "Open the management web UI; Ctrl+C closes this gateway session", _gateway)
+    gateway = cli.add("gateway", "Open the management web UI on this computer", _gateway)
     gateway.add_argument("--no-browser", action="store_true", help="Print the URL without opening a browser")
-    gateway.add_argument("--url-only", action="store_true", help="Print a short-lived browser link and exit")
+    mode = gateway.add_mutually_exclusive_group()
+    mode.add_argument("--url-only", action="store_true", help="Print a short-lived browser link and exit")
+    mode.add_argument("--background", action="store_true", help="Keep the URL open after the command exits")
+    mode.add_argument("--stop", action="store_true", help="Turn off background access to the workbench")
     gateway.add_argument("--port", type=int, default=0)
     service = cli.add("service", "Inspect or stop the active worker", _service)
     service.add_argument("operation", choices=["stop", "status"])

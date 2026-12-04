@@ -63,12 +63,13 @@ class CommandLine:
                         return
                 return
             automatic = autostart_enabled()
-            explicit_service = command == "gateway" or (
+            stops_gateway = command == "gateway" and args["stop"]
+            explicit_service = (command == "gateway" and not stops_gateway) or (
                 command == "provider" and args["operation"] in {"start", "run"}
             )
             client, _ = select_client(
                 root.data_dir,
-                persist=root.data_dir is not None or command == "init",
+                persist=(root.data_dir is not None and not stops_gateway) or command == "init",
                 activate=automatic and _activates_background(command, args),
                 opens_service=automatic and explicit_service,
             )

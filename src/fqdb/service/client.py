@@ -204,6 +204,14 @@ class Client:
 
         return self._retry_unaccepted(open_session)
 
+    def start_gateway(self, port=0, *, persistent=False):
+        def enable_background():
+            endpoint = self.ensure(port=port)
+            self._post(endpoint, "gateway_background_start", {"persistent": persistent}, timeout=120)
+            return endpoint["url"]
+
+        return self._retry_unaccepted(enable_background)
+
     @staticmethod
     def _retry_unaccepted(operation):
         for attempt in range(2):

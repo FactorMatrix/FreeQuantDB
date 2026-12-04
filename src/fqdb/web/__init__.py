@@ -1,4 +1,4 @@
-"""Foreground gateway to the local data workbench."""
+"""Open the local data workbench."""
 
 import time
 import webbrowser
@@ -9,7 +9,7 @@ from fqdb import api
 from fqdb.startup import autostart_enabled, select_client
 
 
-def run(*, data_dir=None, open_browser=True, port=0, url_only=False):
+def run(*, data_dir=None, open_browser=True, port=0, url_only=False, background=False):
     """Open the workbench and activate the independent BT service."""
     automatic = autostart_enabled()
     client = (
@@ -17,6 +17,12 @@ def run(*, data_dir=None, open_browser=True, port=0, url_only=False):
         if data_dir is None
         else select_client(data_dir, persist=True, opens_service=automatic)[0]
     )
+    if background:
+        url = client.start_gateway(port=port, persistent=automatic) + "/"
+        print(f"FQDB gateway: {url}", flush=True)
+        if open_browser:
+            webbrowser.open(url)
+        return url
     endpoint, session = client.open_gateway(port=port, persistent=automatic)
     session_id = session["session_id"]
     url = endpoint["url"] + "/?session=" + session_id
