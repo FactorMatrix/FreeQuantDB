@@ -83,9 +83,10 @@ export async function overview(ctx) {
   const { groups, years } = coverageGroups(datasets);
   const ready = [...groups.values()].reduce((sum, group) => sum + group.ready, 0);
   const alerts = [
-    ["anomaly", totals.anomaly + issue_count, "目录或文件异常", "validation"],
-    ["revision", totals.revision, "有新版本", "validation"],
-    ["missing", totals.missing, "本地缺失", "validation"],
+    ["anomaly", issue_count, "目录异常", ""],
+    ["anomaly", totals.anomaly, "文件异常", "datasets"],
+    ["revision", totals.revision, "有新版本", "datasets"],
+    ["missing", totals.missing, "本地缺失", "datasets"],
     ["no_peers", totals.no_peers, "等待节点", "downloads"],
     ["failed", task_counts.failed, "下载失败", "downloads"],
   ].filter(([, count]) => count > 0);
@@ -120,7 +121,7 @@ export async function overview(ctx) {
         <h2 id="overview-attention-heading">需要处理</h2>
         <div class="chips">
           ${alerts.map(([state, count, title, page]) => `
-            <button class="overview-alert" data-go="${page}" type="button">${pill(state, `${title} ${num(count)}`)}<span aria-hidden="true">→</span></button>
+            <button class="overview-alert" data-go="${page}" data-status="${state}" type="button">${pill(state, `${title} ${num(count)}`)}<span aria-hidden="true">→</span></button>
           `).join("")}
         </div>
       </section>
@@ -135,7 +136,7 @@ export async function overview(ctx) {
       </div>
       <div id="overview-table"></div>
     </section>
-    ${issues.length ? `<section class="panel"><div class="panel-header"><h2>目录异常</h2></div>${table([
+    ${issues.length ? `<section class="panel" id="overview-issues"><div class="panel-header"><h2 tabindex="-1">目录异常</h2></div>${table([
       { title: "路径", render: (r) => esc(r.path || "catalog") },
       { title: "原因", render: (r) => esc(r.message || r.error || r.code || "目录无效") },
     ], issues)}</section>` : ""}
@@ -191,6 +192,10 @@ export async function overview(ctx) {
     };
   }
   clearGroup.onclick = () => showDatasets();
-  $$("[data-go]", view).forEach((button) => (button.onclick = () => ctx.navigate(button.dataset.go)));
+  $$("[data-go]", view).forEach((button) => (button.onclick = () => {
+    const { go, status } = button.dataset;
+    if (go) ctx.navigate(go, go === "datasets" && status ? { status } : {});
+    else $("#overview-issues h2", view)?.focus();
+  }));
   showDatasets();
 }

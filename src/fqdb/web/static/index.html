@@ -20,14 +20,14 @@
           <img class="brand-mark" src="/static/brand.svg" width="28" height="28" alt=""><strong>FreeQuantDB</strong>
         </a>
         <nav aria-label="主导航">
-          <div class="nav-group">
-            <span class="nav-caption">数据</span>
-            <a href="#/overview" data-page="overview"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#grid"></use></svg>概览</a>
+          <div class="nav-group" role="group" aria-labelledby="data-nav-title">
+            <h2 class="nav-caption" id="data-nav-title">数据</h2>
+            <a href="#/overview" data-page="overview"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#grid"></use></svg>看板</a>
             <a href="#/datasets" data-page="datasets"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#database"></use></svg>数据集</a>
-            <a href="#/validation" data-page="validation"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#shield"></use></svg>质量</a>
+            <a href="#/query" data-page="query"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#search"></use></svg>查询</a>
           </div>
-          <div class="nav-group">
-            <span class="nav-caption">管理</span>
+          <div class="nav-group" role="group" aria-labelledby="manage-nav-title">
+            <h2 class="nav-caption" id="manage-nav-title">管理</h2>
             <a href="#/downloads" data-page="downloads"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#transfer"></use></svg>传输<span id="nav-task-count" class="nav-count" hidden></span></a>
             <a href="#/settings" data-page="settings"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#settings"></use></svg>设置</a>
           </div>
@@ -41,7 +41,7 @@
       </aside>
       <main class="page-main">
         <header class="page-heading">
-          <h1 id="title" tabindex="-1">概览</h1>
+          <h1 id="title" tabindex="-1">看板</h1>
           <div class="heading-tools">
             <div id="heading-actions" class="action-row"></div>
             <button id="refresh" class="button" type="button"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#refresh"></use></svg>刷新本地</button>
@@ -68,14 +68,6 @@
           <label
             >频率<select id="frequency" aria-label="选择频率"></select
           ></label>
-          <label class="scope-date"
-            >开始日期<input id="start" type="date" /></label
-          ><span class="range-separator">—</span>
-          <label class="scope-date"
-            >结束日期<input id="end" type="date" /></label
-          ><button id="apply-scope" class="button" type="button">
-            应用范围
-          </button>
         </section>
         <div id="view" aria-live="polite"></div>
       </main>

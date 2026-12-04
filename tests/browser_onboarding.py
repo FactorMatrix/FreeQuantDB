@@ -137,6 +137,7 @@ def main():
                     page.screenshot(path=str(evidence / "transfer.png"), full_page=True)
                 page.locator("#transfer-settings > summary").click()
                 expect(page.locator("#provider-state")).to_have_text("后台共享已开启")
+                expect(page.locator("#transfer-settings #subscribe-form")).to_be_visible()
                 toggle = page.locator("#provider-toggle")
                 expect(toggle).to_have_text("暂停共享")
                 expect(page.locator("#provider-metrics")).to_contain_text("0 MB/s")

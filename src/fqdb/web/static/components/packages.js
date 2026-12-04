@@ -156,8 +156,7 @@ export async function openPackage(ctx, path) {
       dialog.close();
       const start = observed.start_date || data.start_date;
       const end = observed.end_date || data.end_date;
-      ctx.state.queryRange = { key: data.dataset + "@" + data.frequency, start, end };
-      ctx.navigate("detail", { dataset: data.dataset, frequency: data.frequency, tab: "data" });
+      ctx.navigate("query", { dataset: data.dataset, frequency: data.frequency, start, end });
     };
   } catch (error) {
     if (dialog.open && activePath === path)

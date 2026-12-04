@@ -9,7 +9,7 @@ const subscriptionOptions = [
 
 export const subscriptionSettings = `
   <section class="panel" id="subscription-settings" aria-labelledby="subscription-settings-title">
-    <div class="panel-header"><h2 id="subscription-settings-title" tabindex="-1">自动更新与订阅</h2></div>
+    <div class="panel-header"><h2 id="subscription-settings-title">自动更新与订阅</h2></div>
     <div id="subscriptions"></div>
     <div class="panel-body">
       <form id="subscribe-form">

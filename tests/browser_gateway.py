@@ -221,13 +221,25 @@ def main():
             process, url = start_gateway()
             page.goto(url)
             expect(page.locator("#connection")).to_contain_text("本地服务在线")
-            for name in ("overview", "datasets", "downloads", "validation", "settings"):
+            groups = page.get_by_role("navigation", name="主导航").locator(".nav-group")
+            expect(groups.locator(".nav-caption")).to_have_text(["数据", "管理"])
+            expect(groups.nth(0).get_by_role("link")).to_have_text(["看板", "数据集", "查询"])
+            expect(groups.nth(1).get_by_role("link")).to_have_text(["传输", "设置"], use_inner_text=True)
+            page.goto(url + "#/validation")
+            expect(page.locator("#title")).to_have_text("看板")
+            expect(page.locator('.sidebar [data-page="overview"]')).to_have_attribute("aria-current", "page")
+            for name in ("overview", "datasets", "query", "downloads", "settings"):
                 page.locator(f'.sidebar [data-page="{name}"]').click()
                 expect(page.locator("#view")).not_to_contain_text("当前页面尚未加载完成")
                 expect(page.locator("#view")).not_to_contain_text("正在读取本地状态…")
                 if name == "downloads":
                     expect(page.locator("#transfer-settings")).to_be_visible()
                     expect(page.locator("#provider-state")).to_have_count(0)
+                    page.locator('#section-nav [data-page="jobs"]').click()
+                    expect(page.locator("#jobs-list")).to_be_visible()
+                    expect(page.locator('.sidebar [data-page="downloads"]')).to_have_attribute("aria-current", "page")
+            expect(page.locator("[data-settings-tab]")).to_have_text(["任务参数", "节点", "EasyTier", "目录源", "存储"])
+            expect(page.locator("#subscribe-form, #register-form, #logs")).to_have_count(0)
             if sys.platform == "linux":
                 check_easytier_settings(page, evidence)
                 checks.append("EasyTier appends missing backup entrypoints in order and persists the list for the CLI.")
@@ -235,7 +247,7 @@ def main():
             page.locator('.sidebar [data-page="overview"]').click()
             page.screenshot(path=str(evidence / "gateway-open.png"), full_page=True)
             checks.append(
-                "Five real management pages open without foreground sharing reminders."
+                "Five navigation links open the workbench, with jobs in transfers and the legacy quality URL on the board."
             )
             page.reload()
             expect(page.locator("#connection")).to_contain_text("本地服务在线")

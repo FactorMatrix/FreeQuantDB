@@ -5,7 +5,6 @@ import {
   num,
   pill,
   table,
-  jsonDetails,
 } from "../ui.js";
 import { bindEasyTierSettings } from "../components/easytier-settings.js";
 
@@ -17,13 +16,11 @@ export async function settings(ctx) {
   const cfg = r.settings;
   $("#view").innerHTML = `
     <nav class="detail-tabs tabs" id="settings-tabs" aria-label="设置分类">${[
-      ["transfer", "任务"],
+      ["transfer", "任务参数"],
       ["nodes", "节点"],
       ["easytier", "EasyTier"],
-      ["subscriptions", "订阅"],
       ["sources", "目录源"],
       ["storage", "存储"],
-      ["advanced", "扩展与日志"],
     ]
       .map(
         ([k, t]) =>
@@ -82,8 +79,7 @@ export async function settings(ctx) {
         </details>
       </div>
     </section>
-    <section class="panel" data-settings-section="storage"><div class="panel-header"><h2>数据位置</h2></div><div class="panel-body"><dl class="facts"><div class="fact"><dt>数据根目录</dt><dd><code>${esc(r.data_dir)}</code></dd></div></dl><p class="panel-note">更换目录：停止服务后运行 <code>fqdb init --data-dir</code>。</p><button type="button" class="button" id="layout-preview">刷新目录信息</button><div id="layout-result"></div></div></section>
-    <section class="panel" data-settings-section="advanced"><div class="panel-header"><h2>扩展与日志</h2><button id="logs" class="button">读取日志</button></div><div class="panel-body"><details class="advanced"><summary>注册数据集</summary><form id="register-form"><label>数据描述 JSON<textarea name="descriptor" rows="6" required placeholder="字段、主键、时区、来源、授权和规则"></textarea></label><div class="action-row"><button class="button">校验并注册</button></div></form></details><pre id="log-output" hidden></pre>${jsonDetails(cfg, "服务配置详情")}</div></section>`;
+    <section class="panel" data-settings-section="storage"><div class="panel-header"><h2>数据位置</h2></div><div class="panel-body"><dl class="facts"><div class="fact"><dt>数据根目录</dt><dd><code>${esc(r.data_dir)}</code></dd></div></dl><p class="panel-note">更换目录：停止服务后运行 <code>fqdb init --data-dir</code>。</p><button type="button" class="button" id="layout-preview">刷新目录信息</button><div id="layout-result"></div></div></section>`;
   const loadEasyTier = bindEasyTierSettings(ctx, $('[data-settings-section="easytier"]'));
   async function selectSettings(tab, snapshot) {
     ctx.state.settingsTab = tab;
@@ -99,12 +95,7 @@ export async function settings(ctx) {
     if (tab === "easytier") await loadEasyTier();
   }
   $$("[data-settings-tab]").forEach((b) => {
-    b.onclick = () => {
-      if (b.dataset.settingsTab === "subscriptions") {
-        ctx.state.focusTransferSubscriptions = true;
-        ctx.navigate("downloads");
-      } else ctx.run(() => selectSettings(b.dataset.settingsTab));
-    };
+    b.onclick = () => ctx.run(() => selectSettings(b.dataset.settingsTab));
   });
   async function layoutInfo() {
     const info = await ctx.api("layout");
@@ -250,23 +241,6 @@ export async function settings(ctx) {
       ctx.toast("任务参数已保存。");
     });
   };
-  $("#register-form").onsubmit = (e) => {
-    e.preventDefault();
-    ctx.run(async () => {
-      await ctx.act(
-        "register",
-        JSON.parse(new FormData(e.target).get("descriptor")),
-      );
-      await ctx.reloadSummary();
-      ctx.toast("数据描述已注册。");
-    });
-  };
-  $("#logs").onclick = () =>
-    ctx.run(async () => {
-      const data = await ctx.request("/api/logs");
-      $("#log-output").hidden = false;
-      $("#log-output").textContent = data.text;
-    });
   await selectSettings(ctx.state.settingsTab || "transfer", r);
   ctx.poll = async () => {
     if (ctx.state.settingsTab === "nodes") await nodes();

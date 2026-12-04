@@ -1,8 +1,7 @@
 import {
-  $, $$, bindPager, bytes, datasetLabel, datasetName, empty, esc, human, metric, num, options, pager, pill, table,
+  $, $$, bindPager, bytes, datasetLabel, datasetName, esc, human, metric, num, options, pager, pill, table,
 } from "../ui.js";
 import { bindPackages, packageColumns } from "../components/packages.js";
-import { query } from "./query.js";
 
 const statusKeys = ["local", "missing", "revision", "downloading", "no_peers", "anomaly", "pending"];
 const statusText = (ctx, status) => status === "no_peers" ? "等待节点" : ctx.label(status);
@@ -142,6 +141,7 @@ export async function detail(ctx) {
       ${datasetName(summary.dataset) !== datasetLabel(summary) ? `<span>${esc(datasetName(summary.dataset))}</span>` : ""}
       <span class="catalog-frequency">${esc(human(summary.frequency))}</span>
       <code class="catalog-code">${esc(summary.scope)}</code>${pill(summary.status, statusText(ctx, summary.status))}
+      <button type="button" class="button button-small" id="detail-query">行情查询</button>
     </div>
     <section class="metric-grid metrics-four catalog-detail-metrics" aria-label="数据集关键指标">
       ${metric(`${num(summary.local)} / ${num(summary.published)}`, "本地 / 目录数据包")}
@@ -151,19 +151,16 @@ export async function detail(ctx) {
     </section>
     <section class="panel dataset-workbench">
       <div class="tabs" role="tablist" aria-label="数据集工作区">${[
-        ["coverage", "数据目录"], ["data", "行情查询"], ["fields", "字段"],
+        ["coverage", "数据目录"], ["fields", "字段"],
       ].map(([id, title]) => `<button class="tab ${tab === id ? "active" : ""}" data-detail-tab="${id}" role="tab" aria-selected="${tab === id}">${title}</button>`).join("")}</div>
       <div id="detail-body" class="tab-body"></div>
     </section>`;
+  $("#detail-query").onclick = () => ctx.navigate("query", ctx.selection());
   $$("[data-detail-tab]").forEach((button) =>
     (button.onclick = () => ctx.navigate("detail", { tab: button.dataset.detailTab })),
   );
   const target = $("#detail-body");
-  if (tab === "data") {
-    if (!schema.query_supported) target.innerHTML = empty("此数据集尚未接入行情查询");
-    else if (!summary.local) target.innerHTML = empty("暂无本地行情", "在数据目录下载对应数据包。");
-    else await query(ctx, target, data);
-  } else if (tab === "fields") {
+  if (tab === "fields") {
     target.innerHTML = `
       <dl class="facts">
         <div class="fact"><dt>目录行情行数</dt><dd>${num(summary.published_rows)}</dd></div>

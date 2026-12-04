@@ -4,36 +4,22 @@ const page = (module, name = module) => async (ctx) => {
 };
 
 export const routes = {
-  overview: { title: "概览", render: page("overview"), catalogAction: true },
-  datasets: { title: "数据集", render: page("datasets"), tab: "目录", catalogAction: true },
+  overview: { title: "看板", render: page("overview"), catalogAction: true },
+  datasets: { title: "数据集", render: page("datasets"), catalogAction: true },
   detail: {
     title: "数据集详情",
     render: page("dataset-detail", "detail"),
     parent: "datasets",
-    hideSectionTabs: true,
-    scope: "identity",
     catalogAction: true,
     headingAction: "← 返回数据集",
   },
+  query: { title: "查询", render: page("query"), scope: "identity" },
   downloads: { title: "传输", render: page("downloads"), tab: "任务", catalogAction: true },
   jobs: {
     title: "后台作业",
     render: page("jobs"),
     parent: "downloads",
     tab: "后台作业",
-  },
-  validation: { title: "质量", render: page("audit"), scope: "range" },
-  publish: {
-    title: "本地发布",
-    render: page("publish"),
-    parent: "datasets",
-    tab: "本地发布",
-  },
-  upstream: {
-    title: "上游接入",
-    render: page("upstream"),
-    parent: "datasets",
-    tab: "数据导入",
   },
   settings: { title: "设置", render: page("settings") },
 };

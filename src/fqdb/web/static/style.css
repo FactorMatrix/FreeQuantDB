@@ -246,10 +246,11 @@ textarea:focus {
   letter-spacing: -0.3px;
 }
 .nav-caption {
-  font-size: 11px;
-  letter-spacing: 0.07em;
-  color: var(--muted);
-  padding: 1px 12px 5px;
+  margin: 0;
+  padding: 0 12px 7px;
+  font-size: 19px;
+  font-weight: 700;
+  color: var(--fg);
 }
 .sidebar nav {
   display: grid;
@@ -258,6 +259,10 @@ textarea:focus {
 .nav-group {
   display: grid;
   gap: 3px;
+}
+.nav-group + .nav-group {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
 }
 .sidebar nav a {
   position: relative;
@@ -450,53 +455,22 @@ textarea:focus {
   display: flex;
   align-items: end;
   gap: 12px;
-  padding: 13px 16px;
-  margin-bottom: 20px;
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: 5px;
   flex-wrap: wrap;
-}
-.context-bar label:first-child {
-  min-width: 220px;
-  flex: 1;
-}
-.context-bar label:not(:first-child) {
-  width: 145px;
-}
-.context-bar label:nth-child(2) {
-  width: 100px;
-}
-.range-separator {
-  align-self: center;
-  padding-top: 17px;
-  color: var(--muted);
-}
-.scope-identity {
-  border: 0;
-  border-radius: 0;
-  background: none;
-  padding: 0;
   margin-bottom: 16px;
 }
-.scope-identity label {
+.context-bar label {
   white-space: nowrap;
   display: flex;
   align-items: center;
   gap: 8px;
 }
-.scope-identity label:first-child {
+.context-bar label:first-child {
   min-width: 0;
   flex: none;
   width: min(380px, 100%);
 }
-.scope-identity label:nth-child(2) {
+.context-bar label:nth-child(2) {
   width: 140px;
-}
-.scope-identity .scope-date,
-.scope-identity .range-separator,
-.scope-identity #apply-scope {
-  display: none;
 }
 .panel {
   background: var(--card);
@@ -1492,12 +1466,6 @@ pre {
   .split {
     grid-template-columns: 1fr;
   }
-  .context-bar label:first-child {
-    min-width: 190px;
-  }
-  .context-bar label:not(:first-child) {
-    width: 130px;
-  }
   .catalog-layout {
     grid-template-columns: 180px minmax(0, 1fr);
   }
@@ -1544,10 +1512,6 @@ pre {
   .metric-card strong {
     font-size: 19px;
   }
-  .context-bar label:first-child {
-    min-width: 100%;
-    flex: 1;
-  }
   .calendar-title span {
     float: none;
     display: block;
@@ -1586,20 +1550,31 @@ pre {
   .sidebar nav {
     grid-column: 1 / -1;
     grid-row: 2;
-    display: flex;
-    gap: 4px;
-    overflow-x: auto;
-    scrollbar-width: thin;
+    grid-template-columns: 3fr 2fr;
+    gap: 8px;
   }
   .nav-group {
-    display: contents;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    min-width: 0;
+  }
+  .nav-group + .nav-group {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-top: 0;
+    border-inline-start: 1px solid var(--line);
+    padding: 0 0 0 8px;
+  }
+  .nav-caption {
+    grid-column: 1 / -1;
+    padding: 0 5px 2px;
+    font-size: 16px;
   }
   .sidebar nav a {
     min-height: 34px;
-    gap: 6px;
-    padding: 5px 7px;
+    justify-content: center;
+    gap: 4px;
+    padding: 5px 2px;
   }
-  .sidebar .nav-caption {
+  .sidebar nav .ui-icon {
     display: none;
   }
   .sidebar-bottom {
@@ -1675,18 +1650,6 @@ pre {
   }
   .context-bar {
     gap: 9px;
-    padding: 11px;
-  }
-  .context-bar label:not(:first-child) {
-    flex: 1;
-    width: 42%;
-    min-width: 100px;
-  }
-  .range-separator {
-    display: none;
-  }
-  .context-bar .button {
-    align-self: end;
   }
   .panel-header {
     padding: 12px;

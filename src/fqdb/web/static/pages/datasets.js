@@ -21,6 +21,7 @@ const columns = [
 ];
 const pageSize = 30;
 const choices = (rows, key) => [...new Set(rows.map((r) => r[key]))].sort();
+const matchesStatus = (row, key) => row.status === key || row.counts[key] > 0;
 
 function datasetRows(rows) {
   return rows.map((row) => `
@@ -62,7 +63,11 @@ export async function datasets(ctx) {
     offset: 0,
   });
   const assets = () => choices(rows.filter((r) => !filters.market || r.market === filters.market), "asset");
-  const availableStatuses = statuses.filter(([key]) => !key || rows.some((r) => r.status === key));
+  const availableStatuses = statuses.filter(([key]) => !key || rows.some((r) => matchesStatus(r, key)));
+  const linkedStatus = ctx.routeParams.get("status");
+  if (ctx.routeChanged && linkedStatus) {
+    Object.assign(filters, { search: "", market: "", asset: "", frequency: "", status: linkedStatus, offset: 0 });
+  }
   if (!availableStatuses.some(([key]) => key === filters.status)) filters.status = "";
   const view = $("#view");
   view.innerHTML = `
@@ -78,7 +83,7 @@ export async function datasets(ctx) {
         </div>
         <span class="panel-meta" id="dataset-count"></span>
       </div>
-      <div class="catalog-status-bar" id="dataset-status" role="group" aria-label="状态筛选" ${availableStatuses.length < 3 ? "hidden" : ""}>
+      <div class="catalog-status-bar" id="dataset-status" role="group" aria-label="状态筛选">
         ${availableStatuses.map(([key, title]) => `<button class="catalog-chip" type="button" data-dataset-status="${key}">${title}<span></span></button>`).join("")}
       </div>
       <div class="table-scroll" id="dataset-list">
@@ -102,7 +107,7 @@ export async function datasets(ctx) {
       const description = `${datasetLabel(r)} ${r.dataset} ${datasetName(r.dataset)} ${r.frequency} ${human(r.frequency)}`.toLowerCase();
       return search.every((term) => description.includes(term));
     });
-    const filtered = matching.filter((r) => !filters.status || r.status === filters.status);
+    const filtered = matching.filter((r) => !filters.status || matchesStatus(r, filters.status));
     filtered.sort((a, b) => compare(a, b, filters));
     filters.offset = Math.min(filters.offset, Math.max(0, Math.ceil(filtered.length / pageSize) - 1) * pageSize);
     const result = { total: filtered.length, offset: filters.offset, limit: pageSize };
@@ -111,10 +116,11 @@ export async function datasets(ctx) {
     $("#dataset-table tbody", view).innerHTML = subset.length ? datasetRows(subset)
       : `<tr><td colspan="${columns.length}" class="empty-cell">${rows.length ? "没有匹配的数据集" : "目录为空。更新磁力链接后可浏览数据集。"}</td></tr>`;
     $("#dataset-pages", view).innerHTML = filtered.length > pageSize ? pager(result, "datasets") : "";
+    $("#dataset-status", view).hidden = availableStatuses.length < 3 && !filters.status;
     $$("[data-dataset-status]", view).forEach((button) => {
       const key = button.dataset.datasetStatus;
       button.setAttribute("aria-pressed", String(filters.status === key));
-      $("span", button).textContent = num(key ? matching.filter((r) => r.status === key).length : matching.length);
+      $("span", button).textContent = num(key ? matching.filter((r) => matchesStatus(r, key)).length : matching.length);
     });
     $$("[data-dataset-sort]", view).forEach((button) => {
       const active = filters.sort === button.dataset.datasetSort;

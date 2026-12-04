@@ -144,7 +144,7 @@ function showError(error) {
     message.includes("Record gaps=")
   )
     message =
-      "所选范围有缺失、待更新或未经确认的数据。请在目录或质量页查看后，显式同步 / 修复。\n" +
+      "所选范围有缺失、待更新或未经确认的数据。可在数据集详情查看相关数据包。\n" +
       message;
   if (message.includes("No local records"))
     message =
@@ -169,8 +169,8 @@ function selection() {
 function scope() {
   return {
     ...selection(),
-    start_date: $("#start").value || null,
-    end_date: $("#end").value || null,
+    start_date: state.start || null,
+    end_date: state.end || null,
   };
 }
 function defaultRange(row) {
@@ -196,13 +196,12 @@ function setSelection(dataset, frequency) {
   state.selection = { dataset: row.dataset, frequency: row.frequency };
   if (changed) {
     defaultRange(row);
-      state.plan = null;
+    state.plan = null;
     state.queryIds = null;
     state.queryFields = null;
     state.year = null;
     state.month = null;
     state.catalogOffset = 0;
-    state.auditOffset = 0;
     state.taskOffset = 0;
     state.openGroups = [];
   }
@@ -211,7 +210,6 @@ function setSelection(dataset, frequency) {
 function setRange(start, end) {
   state.start = start || "";
   state.end = end || "";
-  fillContext();
 }
 function fillContext() {
   if (!state.summary) return;
@@ -226,8 +224,6 @@ function fillContext() {
     freqs.map((f) => [f, human(f)]),
     state.selection.frequency,
   );
-  $("#start").value = state.start || "";
-  $("#end").value = state.end || "";
 }
 function acceptSummary(data) {
   state.summary = data;
@@ -276,14 +272,20 @@ async function render() {
     location.hash.replace(/^#/, "") || "/overview",
     "http://local",
   );
-  const requested = parsed.pathname.slice(1) || "overview";
+  let requested = parsed.pathname.slice(1) || "overview";
+  if (requested === "validation" || (requested === "detail" && parsed.searchParams.get("tab") === "data")) {
+    requested = requested === "validation" ? "overview" : "query";
+    if (requested === "overview") parsed.search = "";
+    else parsed.searchParams.delete("tab");
+    history.replaceState(null, "", `#/${requested}${parsed.search}`);
+  }
   state.page = Object.hasOwn(routes, requested) ? requested : "overview";
   const route = routes[state.page];
   const changedRoute = state.lastHash !== location.hash;
   if (changedRoute) window.scrollTo(0, 0);
   state.lastHash = location.hash;
   if (changedRoute && state.page === "detail")
-    state.detailTab = parsed.searchParams.get("tab") || "coverage";
+    state.detailTab = parsed.searchParams.get("tab") === "fields" ? "fields" : "coverage";
   if (changedRoute && parsed.searchParams.get("dataset"))
     setSelection(
       parsed.searchParams.get("dataset"),
@@ -302,7 +304,7 @@ async function render() {
     );
   });
   const section = $("#section-nav");
-  const tabs = route.hideSectionTabs ? [] : sectionTabs(active);
+  const tabs = sectionTabs(active);
   section.hidden = tabs.length === 0;
   section.innerHTML = tabs
     .map(
@@ -317,8 +319,7 @@ async function render() {
     state.page === "detail",
   );
   document.title = `${route.title} · FreeQuantDB`;
-  $("#context").hidden = !route.scope || (state.page === "detail" && state.detailTab === "coverage");
-  $("#context").classList.toggle("scope-identity", route.scope === "identity");
+  $("#context").hidden = !route.scope || !state.selection.dataset;
   $("#heading-actions").innerHTML = route.headingAction
     ? `<button class="button" data-heading="datasets">${route.headingAction}</button>`
     : "";
@@ -332,6 +333,8 @@ async function render() {
   view.inert = true;
   const ctx = {
     state,
+    routeParams: parsed.searchParams,
+    routeChanged: changedRoute,
     get summary() {
       return state.summary;
     },
@@ -360,7 +363,7 @@ async function render() {
   current = ctx;
   bindCatalogRefresh(ctx);
   try {
-    if (!state.selection.dataset && route.scope)
+    if (!state.selection.dataset && state.page === "detail")
       view.innerHTML = empty(
         "本地目录没有数据集",
         "更新磁力链接，或将数据集索引和包说明放入本地 catalog。",
@@ -388,18 +391,11 @@ $("#refresh").onclick = () =>
   });
 $("#dataset").onchange = (e) => {
   setSelection(e.target.value);
-  navigate(state.page, state.page === "detail" ? { tab: state.detailTab } : {});
+  navigate(state.page);
 };
 $("#frequency").onchange = (e) => {
   setSelection(state.selection.dataset, e.target.value);
-  navigate(state.page, state.page === "detail" ? { tab: state.detailTab } : {});
-};
-$("#apply-scope").onclick = () => {
-  state.start = $("#start").value;
-  state.end = $("#end").value;
-  state.catalogOffset = 0;
-  state.auditOffset = 0;
-  run(render);
+  navigate(state.page);
 };
 $("#close-package").onclick = () => $("#package-detail").close();
 $("#package-detail").onclick = (e) => {

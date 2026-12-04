@@ -126,9 +126,7 @@ export async function downloads(ctx) {
       ? String(preset.month).padStart(2, "0")
       : end.slice(5, 7);
   const plannerOpen = !!preset || (ctx.state.downloadPlannerOpen ?? true);
-  const focusSubscriptions = ctx.state.focusTransferSubscriptions;
-  ctx.state.focusTransferSubscriptions = false;
-  const settingsOpen = focusSubscriptions || ctx.state.transferSettingsOpen;
+  const settingsOpen = ctx.state.transferSettingsOpen;
   const filters = `<label>任务状态<select id="task-status" aria-label="任务状态筛选">${options(
     taskFilters.map((k) => [k, taskLabel(k)]),
     ctx.state.taskStatus,
@@ -186,7 +184,7 @@ export async function downloads(ctx) {
       </details>
     </div>
     <details class="panel ops-transfer-settings" id="transfer-settings" ${settingsOpen ? "open" : ""}>
-      <summary class="panel-header"><h2>传输设置</h2><span class="panel-meta">共享、限速与自动更新</span></summary>
+      <summary class="panel-header"><h2>共享与订阅</h2><span class="panel-meta">传输限速</span></summary>
       <div class="panel-body" id="transfer-settings-content"></div>
     </details>`;
   const settings = $("#transfer-settings");
@@ -460,11 +458,6 @@ export async function downloads(ctx) {
     });
   };
   await ctx.updateTasks();
-  if (settingsOpen) ctx.run(async () => {
-    await updateSettings();
-    if (focusSubscriptions) requestAnimationFrame(() => {
-      if (ctx.live() && settings.open) $("#subscription-settings-title", settings)?.focus();
-    });
-  });
+  if (settingsOpen) ctx.run(updateSettings);
   ctx.poll = () => Promise.all([ctx.updateTasks(), updateSettings()]);
 }

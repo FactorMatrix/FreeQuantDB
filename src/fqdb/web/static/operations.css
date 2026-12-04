@@ -186,13 +186,6 @@
 .ops-ip-rules #provider-rules {
   border-top: 1px solid var(--line);
 }
-.ops-audit #check-table td:nth-child(5) {
-  min-width: 150px;
-  max-width: 420px;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
 @media (max-width: 1080px) {
   .ops-workspace {
     grid-template-columns: minmax(0, 1fr);
