@@ -15,7 +15,7 @@ PACKAGE_FIELDS = set(PACKAGE_STATS)
 ROLLUP_FORMAT = "fqdb-parquet-v1"
 ROLLUP_PYARROW = "26.0.1"
 ROLLUP_PIECE_SIZE = 262144
-PERIOD_STATES = {"empty", "unpublished", "not_provided"}
+PERIOD_STATES = {"empty", "non_session", "unpublished", "not_provided"}
 _SEGMENT = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 _PERIOD_KIND = {4: "year", 6: "month", 8: "day"}
 
@@ -174,9 +174,26 @@ def validate_rollup(parent_period, rollup):
         previous_end = end
 
 
+def _validate_daily_rows(payload, first, last):
+    counts = payload["daily_rows"]
+    max_days = (date.fromisoformat(last) - date.fromisoformat(first)).days + 1
+    if not isinstance(counts, dict) or not 1 <= len(counts) <= max_days:
+        raise FQDBError("Package daily_rows must map the covered dates to row counts")
+    if any(not _date(d) or not first <= d <= last or type(n) is not int or n < 0 for d, n in counts.items()):
+        raise FQDBError("Invalid package daily_rows date or count")
+    span = (date.fromisoformat(max(counts)) - date.fromisoformat(min(counts))).days + 1
+    positive = [d for d, n in counts.items() if n]
+    if (
+        len(counts) != span or len(positive) != payload["trading_days"]
+        or min(positive) != payload["start_date"] or max(positive) != payload["end_date"]
+        or sum(counts.values()) != payload["rows"]
+    ):
+        raise FQDBError("Package daily_rows must be continuous and match its coverage and statistics")
+
+
 def parse_package(path, payload, *, require_magnet=False, strict_magnet=True):
     identity, first, last = _package_identity(path)
-    if not isinstance(payload, dict) or payload.keys() - {"magnet", "sha256", "rollup"} != PACKAGE_FIELDS:
+    if not isinstance(payload, dict) or payload.keys() - {"magnet", "sha256", "rollup", "daily_rows"} != PACKAGE_FIELDS:
         raise FQDBError("Invalid package descriptor fields")
     if "sha256" in payload and not _digest(payload["sha256"], 64):
         raise FQDBError("Invalid package SHA-256")
@@ -196,6 +213,8 @@ def parse_package(path, payload, *, require_magnet=False, strict_magnet=True):
         and payload["trading_days"] <= min(date_count, payload["rows"])
     ):
         raise FQDBError("Package instrument or trading-day count exceeds its coverage")
+    if "daily_rows" in payload:
+        _validate_daily_rows(payload, first, last)
     magnet = payload.get("magnet")
     status, identity_hash, error = "missing", None, None
     if "magnet" in payload or require_magnet:

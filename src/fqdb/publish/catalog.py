@@ -1,8 +1,10 @@
 """Write local package descriptions and export a magnet-only catalog mirror."""
 
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 import calendar
+
+import pyarrow.parquet as pq
 
 from ..bt.torrents import make_magnet, torrent_cache_path, validate_daily
 from ..catalog.magnet import SCHEMA_VERSION, MagnetCatalog, dataset_path, package_path, parse_dataset, parse_package
@@ -10,7 +12,7 @@ from ..catalog.magnet_manifest import json_object, validate_rollup
 from ..catalog.models import period_bounds
 from ..layout import runtime_path
 from ..util import FQDBError, atomic_json, day, safe_path, sha256
-from .coverage import check_period_dates, check_published_dates
+from .coverage import check_period_dates, check_published_dates, declared_coverage
 from .paths import resolve_file
 
 
@@ -52,18 +54,65 @@ def _rollup_receipt(store, entry):
     return receipt
 
 
-def write_publication(store, entry, *, rollup=None, sealed=False):
+def daily_rows(counts, first=None, last=None):
+    """Fill every calendar date in this package's declared counting window."""
+    start = date.fromisoformat(first or min(counts))
+    end = date.fromisoformat(last or max(counts))
+    if (end - start).days > 365:
+        raise FQDBError("Package daily_rows cannot exceed one calendar year")
+    result = {}
+    for offset in range((end - start).days + 1):
+        label = (start + timedelta(days=offset)).isoformat()
+        result[label] = counts.get(label, 0)
+    return result
+
+
+def _published_counts(store, entry, counts, sealed, previously_sealed):
+    if entry.period_kind == "day":
+        return {entry.start: entry.rows}
+    path = _publication_receipt(store, entry, "daily_rows")
+    previous = json_object(path.read_bytes()) if path.is_file() else {}
+    if counts is None:
+        counts = previous.get("daily_rows")
+        if counts is None:
+            footer = pq.read_metadata(resolve_file(store.root, entry, immutable=True))
+            counts = {
+                d: sum(footer.row_group(i).num_rows for i in groups) for d, groups in entry.day_groups.items()
+            }
+    first, last = entry.start, entry.end
+    if sealed or entry.complete or previously_sealed or previous.get("sealed"):
+        schema = store.dataset(entry.dataset)
+        index = declared_coverage(store.root, schema, entry.frequency)
+        low, high = period_bounds(entry.period_kind, entry.period)
+        try:
+            check_period_dates(schema, entry.frequency, entry.days, low, high, index)
+        except FQDBError:
+            if sealed:
+                raise
+        else:
+            bounds = index.get("provided_range", {})
+            first, last = max(low, bounds.get("start_date", low)), min(high, bounds.get("end_date", high))
+            sealed = True
+    result = daily_rows(counts, first, last)
+    record = {"daily_rows": result, "sealed": sealed}
+    if previous != record:
+        atomic_json(path, record)
+    return result
+
+
+def write_publication(store, entry, *, rollup=None, sealed=False, day_counts=None):
     """Describe an already verified local publication without exposing native metadata."""
     receipt = _rollup_receipt(store, entry)
     if rollup is not None:
         validate_rollup(entry.period, rollup)
         receipt = {"rollup": rollup, "sealed": bool(sealed or receipt.get("sealed"))}
         atomic_json(_publication_receipt(store, entry, "rollup"), receipt)
+    counts = _published_counts(store, entry, day_counts, sealed, receipt.get("sealed", False))
     return MagnetCatalog(store.root).write_publication(
         f"{entry.dataset}/{entry.frequency}",
         _dataset_document(store, entry),
         entry.period,
-        _package_document(entry) | ({"rollup": receipt["rollup"]} if receipt else {}),
+        _package_document(entry) | {"daily_rows": counts} | ({"rollup": receipt["rollup"]} if receipt else {}),
     )
 
 
@@ -175,6 +224,14 @@ def export_public_catalog(
             if evidence["verification"] != "full":
                 continue
             expected = _package_document(entry)
+            if "daily_rows" in raw:
+                if entry.period_kind == "day":
+                    expected["daily_rows"] = {entry.start: entry.rows}
+                else:
+                    counts_path = _publication_receipt(store, entry, "daily_rows")
+                    if not counts_path.is_file():
+                        continue
+                    expected["daily_rows"] = json_object(counts_path.read_bytes())["daily_rows"]
             recipe = _rollup_receipt(store, entry)
             if recipe:
                 if any(active_identities.get((entry.dataset, entry.frequency, item["period"]), item["info_hash"])
@@ -198,6 +255,11 @@ def export_public_catalog(
             check_published_dates(dates, index)
         except FQDBError:
             continue
+        bounds = index.get("provided_range")
+        if bounds and "daily_rows" in expected:
+            expected = expected | {"daily_rows": {
+                d: n for d, n in expected["daily_rows"].items() if bounds["start_date"] <= d <= bounds["end_date"]
+            }}
         path = resolve_file(store.root, entry, immutable=True)
         stat = path.stat()
         if stat.st_size != evidence["size"] or stat.st_mtime_ns != evidence["mtime_ns"]:

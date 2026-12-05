@@ -1,12 +1,13 @@
 """Create an authored catalog package from standardized local Parquet."""
 
 from dataclasses import replace
-from datetime import datetime
+from collections import Counter
 from pathlib import Path
 import shutil
 from tempfile import TemporaryDirectory
 
 import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from ..bt.torrents import create_metadata, make_magnet, torrent_cache_path, validate_daily, verify_pieces
@@ -15,13 +16,13 @@ from ..catalog.magnet_manifest import json_object
 from ..catalog.models import Entry
 from ..layout import runtime_path
 from ..util import FQDBError, atomic_bytes, atomic_json, safe_path, sha256
-from .catalog import _publication_receipt
+from .catalog import _publication_receipt, daily_rows
 from .coverage import check_published_dates
 
 
 def _package_statistics(path, index):
     instrument_name, time_name = index["instrument_column"], index["time_column"]
-    instruments, dates = set(), set()
+    instruments, counts = set(), Counter()
     with pq.ParquetFile(path) as parquet:
         schema = parquet.schema_arrow
         if schema.names != index["fields"]:
@@ -39,18 +40,16 @@ def _package_statistics(path, index):
             if symbols.null_count or moments.null_count:
                 raise FQDBError("Instrument and time fields must not contain nulls")
             instruments.update(symbols.unique().to_pylist())
-            dates.update(
-                (value.date() if isinstance(value, datetime) else value).isoformat()
-                for value in moments.unique().to_pylist()
-            )
-    if not dates or "" in instruments:
+            for item in pc.value_counts(pc.cast(moments, pa.date32())).to_pylist():
+                counts[item["values"].isoformat()] += item["counts"]
+    if not counts or "" in instruments:
         raise FQDBError("Use a period state for empty data, and nonempty identifiers for published rows")
-    check_published_dates(dates, index)
+    check_published_dates(counts, index)
     statistics = {
-        "start_date": min(dates), "end_date": max(dates), "rows": rows,
-        "instruments": len(instruments), "trading_days": len(dates),
+        "start_date": min(counts), "end_date": max(counts), "rows": rows,
+        "instruments": len(instruments), "trading_days": len(counts), "daily_rows": daily_rows(counts),
     }
-    return statistics, sorted(dates)
+    return statistics, sorted(counts)
 
 
 def describe_public_package(store, catalog_path, input_path):

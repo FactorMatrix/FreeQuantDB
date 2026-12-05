@@ -221,6 +221,7 @@ class Publisher:
             path = Path(temporary) / Path(relative).name
             content = ParquetSpool(schema).write(path, frames, progress)
             days = tuple(sorted(content.groups))
+            day_counts = {d: sum(counts.values()) for d, counts in content.counts.items()}
             if expected_digests is not None and expected_digests != content.digests:
                 raise FQDBError("Rollup source digest differs from the trusted trading-day index")
             digest = sha256(path)
@@ -245,7 +246,7 @@ class Publisher:
                 previous = self.store.revisions(key)
                 latest = previous[-1] if previous else None
                 if latest and latest.sha256 == digest and latest.daily_sources == content.digests:
-                    return self._adopt_existing(latest, path, rollup=rollup, sealed=complete)
+                    return self._adopt_existing(latest, path, rollup=rollup, sealed=complete, day_counts=day_counts)
                 identity, payload = create_metadata(path, piece_size=ROLLUP_PIECE_SIZE)
                 entry = Entry(
                     dataset=schema.id,
@@ -280,16 +281,16 @@ class Publisher:
                 same = next((item for item in previous if item.info_hash == entry.info_hash), None)
                 if same:
                     if same.sparse:
-                        return self._activate(entry, register=True, rollup=rollup, sealed=complete)
+                        return self._activate(entry, register=True, rollup=rollup, sealed=complete, day_counts=day_counts)
                     if same.daily_sources != entry.daily_sources:
                         raise FQDBError("Existing content identity has a conflicting trading-day index")
                     active = self.store.active_revision(same.key)
                     if active and active[0].info_hash == same.info_hash:
-                        write_publication(self.store, same, rollup=rollup, sealed=complete)
+                        write_publication(self.store, same, rollup=rollup, sealed=complete, day_counts=day_counts)
                     return same.to_dict()
-                return self._activate(entry, register=True, rollup=rollup, sealed=complete)
+                return self._activate(entry, register=True, rollup=rollup, sealed=complete, day_counts=day_counts)
 
-    def _adopt_existing(self, entry, path, *, rollup, sealed):
+    def _adopt_existing(self, entry, path, *, rollup, sealed, day_counts):
         root = self.store.root
         if rollup is not None and create_metadata(path, piece_size=ROLLUP_PIECE_SIZE)[0] != entry.info_hash:
             raise FQDBError("Existing torrent identity differs from the reproducible rollup profile")
@@ -306,7 +307,7 @@ class Publisher:
             and sha256(snapshot) == entry.sha256
             and (visible.samefile(snapshot) or sha256(visible) == entry.sha256)
         ):
-            write_publication(self.store, entry, rollup=rollup, sealed=sealed)
+            write_publication(self.store, entry, rollup=rollup, sealed=sealed, day_counts=day_counts)
             return entry.to_dict()
 
         # A trusted catalog may know this identity before the bytes arrive.
@@ -314,7 +315,7 @@ class Publisher:
         if identity != entry.info_hash:
             raise FQDBError("Known market content has a conflicting torrent identity")
         self._stage(entry, path, payload)
-        return self._activate(entry, register=False, rollup=rollup, sealed=sealed)
+        return self._activate(entry, register=False, rollup=rollup, sealed=sealed, day_counts=day_counts)
 
     def _publication_lock(self):
         return FileLock(runtime_path(self.store.root, "state") / "publication.lock", timeout=60)
@@ -333,7 +334,7 @@ class Publisher:
         if self.verify_seed is not None:
             self.verify_seed(entry)
 
-    def _activate(self, entry, *, register, rollup=None, sealed=False):
+    def _activate(self, entry, *, register, rollup=None, sealed=False, day_counts=None):
         active = self.store.active_revision(entry.key)
         known = self.store.entries_by_hash([entry.info_hash])
         try:
@@ -342,7 +343,7 @@ class Publisher:
             self.store.activate(entry)
             current = self.store.active_revision(entry.key)
             if current is not None and current[0].info_hash == entry.info_hash:
-                write_publication(self.store, entry, rollup=rollup, sealed=sealed)
+                write_publication(self.store, entry, rollup=rollup, sealed=sealed, day_counts=day_counts)
         except BaseException:
             self.store.rollback_market_entry(
                 entry, active[0] if active else None, keep_entry=entry.info_hash in known

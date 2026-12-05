@@ -2,7 +2,8 @@
 
 import argparse
 from calendar import monthrange
-from datetime import date
+from datetime import date, timedelta
+import hashlib
 from pathlib import Path
 import re
 
@@ -20,11 +21,45 @@ from fqdb.util import atomic_json
 from gateway_helpers import loopback_config
 
 
+def add_record_count_fixture(root):
+    scope = "xx/stock/filings/daily"
+    atomic_json(root / "catalog" / dataset_path(scope), dataset("合成事件", ["symbol", "date"], "symbol", "date") | {
+        "kind": "event", "provided_range": {"start_date": "2024-02-05", "end_date": "2024-03-02"},
+    })
+    observations = {"2024-02-06": 2, "2024-02-08": 1, "2024-03-01": 3}
+    for period in ("2024", "202402", "20240206"):
+        counts = {d: n for d, n in observations.items() if d.replace("-", "").startswith(period)}
+        first, last = min(counts), max(counts)
+        start, end = date.fromisoformat(first), date.fromisoformat(last)
+        daily_rows = {}
+        current = start
+        while current <= end:
+            day = current.isoformat()
+            daily_rows[day] = counts.get(day, 0)
+            current += timedelta(days=1)
+        if period == "2024":
+            daily_rows["2024-03-02"] = 0
+        records = [
+            {"symbol": f"TEST{n}", "date": date.fromisoformat(day)}
+            for day, count in counts.items() for n in range(count)
+        ]
+        relative = package_path(scope, period)
+        path = root / "data" / relative.removesuffix(".json")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        pq.write_table(pa.Table.from_pylist(records), path)
+        descriptor = package(first, last, path.stat().st_size) | {
+            "rows": len(records), "instruments": max(counts.values()), "trading_days": len(counts),
+            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "daily_rows": daily_rows,
+        }
+        atomic_json(root / "catalog" / relative, descriptor)
+
+
 def prepare_periods(root):
     config = loopback_config(root / "SYNTHETIC-periods")
     store = Store(config.root)
     schema = market_schema(
-        days=["2024-05-14", "2026-02-03", "2026-02-05", "2026-11-16", "2026-11-18", "2026-11-19"],
+        days=["2024-05-14", "2025-01-02", "2026-02-03", "2026-02-05", "2026-09-01",
+              "2026-11-16", "2026-11-18", "2026-11-19"],
     )
     store.register(schema)
     publisher = Publisher(store)
@@ -74,6 +109,7 @@ def prepare_periods(root):
             },
         },
     )
+    add_record_count_fixture(config.root)
     return Client(config.root)
 
 
@@ -113,6 +149,7 @@ def check_mouse_leave_after_month_refresh(page):
     trigger.click()
     details = page.locator("#coverage-details")
     month = details.locator('[data-coverage-month="202611"]')
+    month.click()
     expect(month).to_have_attribute("aria-pressed", "true")
     status = details.locator("#coverage-status")
     expect(status).to_be_hidden()
@@ -133,7 +170,8 @@ def check_mouse_leave_after_month_refresh(page):
     expect(trigger).to_be_focused()
 
 
-def check_touch(page):
+def check_touch(page, root):
+    check_record_counts(page, root, touch=True)
     trigger = page.locator('#coverage-matrix [data-coverage-select="cn/stock/base/1d"]')
     trigger.tap()
     details = page.locator("dialog#coverage-details")
@@ -156,21 +194,89 @@ def check_touch(page):
     expect(details).to_be_hidden()
 
 
+def check_record_counts(page, root, *, touch=False):
+    trigger = page.locator('#coverage-matrix [data-coverage-select="xx/stock/filings/daily"]')
+
+    def activate(button):
+        if touch:
+            button.tap()
+        else:
+            button.click()
+
+    activate(trigger)
+    details = page.locator("#coverage-details:modal")
+
+    def tile(kind, period):
+        return details.locator(f'button[data-coverage-{kind}="{period}"]')
+
+    # February and its first day exist as separate copies of records already in the annual file.
+    activate(tile("year", "2024"))
+    expect(tile("year", "2024").locator(".coverage-period-records")).to_have_text("6 条")
+    for month in ("202402", "202403"):
+        expect(tile("month", month).locator(".coverage-period-records")).to_have_text("3 条")
+    expect(tile("month", "202403")).to_contain_text("归档内")
+    activate(tile("month", "202403"))
+    catalog_zero = tile("day", "20240302")
+    expect(catalog_zero).to_contain_text("无 · 确认无数据")
+    expect(catalog_zero.locator(".coverage-period-records")).to_have_text("0 条")
+    activate(tile("month", "202402"))
+    expect(tile("day", "20240206").locator(".coverage-period-records")).to_have_text("2 条")
+    expect(tile("day", "20240206")).to_have_attribute("data-source-status", "covered")
+    expect(tile("day", "20240208").locator(".coverage-period-records")).to_have_text("1 条")
+    empty = tile("day", "20240207")
+    expect(empty).to_contain_text("无 · 确认无数据")
+    expect(empty).to_have_attribute("data-source-status", "covered")
+    expect(empty.locator(".coverage-period-records")).to_have_text("0 条")
+    outside = tile("day", "20240204")
+    expect(outside).to_contain_text("不提供")
+    expect(outside).to_have_attribute("data-source-status", "not_provided")
+    expect(outside).not_to_contain_text("0 条")
+    unpublished = tile("day", "20240205")
+    expect(unpublished).to_contain_text("尚未发布")
+    expect(unpublished).to_have_attribute("data-source-status", "unpublished")
+    expect(unpublished).not_to_contain_text("0 条")
+    assert details.evaluate("dialog => dialog.scrollWidth <= dialog.clientWidth")
+    empty.scroll_into_view_if_needed()
+    page.screenshot(path=str(root / ("touch-record-counts.png" if touch else "desktop-record-counts.png")))
+    activate(details.get_by_role("button", name="关闭", exact=True))
+    expect(details).to_be_hidden()
+
+
 def check_calendar_stages(details, *, touch=False):
     stages = details.locator("section[data-coverage-stage]")
     expect(stages).to_have_count(3)
     assert stages.evaluate_all("items => items.map(item => item.dataset.coverageStage)") == ["year", "month", "day"]
+    geometry = stages.evaluate_all("""stages => stages.map(stage => {
+        const rect = stage.getBoundingClientRect();
+        return {top: rect.top, bottom: rect.bottom};
+    })""")
+    assert all(a["bottom"] <= b["top"] + 1 for a, b in zip(geometry, geometry[1:]))
+    if touch:
+        assert details.page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
     for kind, title in (("year", "年"), ("month", "月"), ("day", "日")):
         heading = stages.locator(f"#coverage-{kind}-heading")
-        expect(heading).to_have_text(title)
+        expect(heading).to_have_text(re.compile(f"^{title}(（.+）)?$"))
         assert heading.evaluate("""heading => {
-            const stage = heading.closest('section'), bounds = stage.getBoundingClientRect();
-            const first = stage.querySelector('button').getBoundingClientRect();
-            const next = stage.nextElementSibling;
-            return first.top >= heading.getBoundingClientRect().bottom - 1
-                && (!next || next.getBoundingClientRect().top >= bounds.bottom - 1);
+            const first = heading.closest('section').querySelector('button').getBoundingClientRect();
+            return first.top >= heading.getBoundingClientRect().bottom - 1;
         }""")
     year, month, day = (stages.nth(index) for index in range(3))
+    for stage in (year, month):
+        bounds = stage.locator("button").evaluate_all("""buttons => buttons.map(button => {
+            const r = button.getBoundingClientRect(); return [r.top, r.left, r.right];
+        })""")
+        assert all(abs(b[0] - bounds[0][0]) < 2 for b in bounds)
+        assert all(a[2] <= b[1] + 1 for a, b in zip(bounds, bounds[1:]))
+    weekdays = day.locator(".coverage-weekday")
+    assert [label.strip().removeprefix("星期").removeprefix("周") for label in weekdays.all_text_contents()] in (
+        list("一二三四五六日"), list("一二三四五六天"),
+    )
+    assert all(header.is_visible() for header in weekdays.all())
+    today = date.today()
+    visible_years = year.locator("button[data-coverage-year]").evaluate_all(
+        "buttons => buttons.map(b => Number(b.dataset.coverageYear))"
+    )
+    assert visible_years == sorted(visible_years) and visible_years[-1] <= today.year
 
     def select(button):
         if touch:
@@ -179,27 +285,36 @@ def check_calendar_stages(details, *, touch=False):
             button.click()
         expect(button).to_have_attribute("aria-pressed", "true")
 
-    for yyyy in ("2024", "2026"):
+    for yyyy in dict.fromkeys(("2024", "2026", str(today.year))):
         year_button = year.locator(f'[data-coverage-year="{yyyy}"]')
         select(year_button)
         expect(year.locator("#coverage-selected-year")).to_contain_text(f"{yyyy} 年")
-        expect(month.locator("#coverage-month-context")).to_have_text(f"{yyyy} 年")
+        expect(month.locator("#coverage-month-context")).to_contain_text(f"{yyyy} 年")
         months = month.locator("[data-coverage-month]")
+        last_month = today.month if int(yyyy) == today.year else 12
         assert months.evaluate_all("items => items.map(item => item.dataset.coverageMonth)") == [
-            f"{yyyy}{n:02}" for n in range(1, 13)
+            f"{yyyy}{n:02}" for n in range(1, last_month + 1)
         ]
         active_month = month.locator('[data-coverage-month][aria-pressed="true"]').get_attribute("data-coverage-month")
         assert active_month.startswith(yyyy)
-        for index, mm in enumerate((active_month[4:], "02")):
+        for index, mm in enumerate(dict.fromkeys((active_month[4:], f"{last_month:02}", f"{min(2, last_month):02}"))):
             if index:
                 select(month.locator(f'[data-coverage-month="{yyyy}{mm}"]'))
-            expect(day.locator("#coverage-day-context")).to_have_text(f"{yyyy} 年 {mm} 月")
+            expect(day.locator("#coverage-day-context")).to_have_text(f"{yyyy} 年 {int(mm)} 月")
             expect(year_button).to_have_attribute("aria-pressed", "true")
-            expect(month.locator("#coverage-month-context")).to_have_text(f"{yyyy} 年")
+            expect(month.locator("#coverage-month-context")).to_have_text(f"{yyyy} 年 {int(mm)} 月")
             dates = day.locator("[data-coverage-day]")
+            cutoff = today.day if (int(yyyy), int(mm)) == (today.year, today.month) else monthrange(int(yyyy), int(mm))[1]
             assert dates.evaluate_all("items => items.map(item => item.dataset.coverageDay)") == [
-                f"{yyyy}{mm}{n:02}" for n in range(1, monthrange(int(yyyy), int(mm))[1] + 1)
+                f"{yyyy}{mm}{n:02}" for n in range(1, cutoff + 1)
             ]
+            # The first of the month must line up with the correct weekday in the seven-column grid.
+            first_day = dates.first.bounding_box()
+            weekday = weekdays.nth(date(int(yyyy), int(mm), 1).weekday()).bounding_box()
+            assert abs(first_day["x"] - weekday["x"]) < 2
+            if cutoff > 7:
+                second_week = dates.nth(7).bounding_box()
+                assert abs(second_week["x"] - first_day["x"]) < 2 and second_week["y"] > first_day["y"]
 
 
 def check_boards(page, root):
@@ -264,7 +379,7 @@ def check_boards(page, root):
     def tile(kind, period):
         return coverage.locator(f'button[data-coverage-{kind}="{period}"]')
 
-    expect(matrix.locator("tr[data-coverage-row]")).to_have_count(4)
+    expect(matrix.locator("tr[data-coverage-row]")).to_have_count(5)
     expect(matrix.get_by_role("columnheader")).to_have_text(["数据集", "年（往年）", "月（本年）", "日（本月）"])
     expect(matrix.locator("[data-coverage-year]")).to_have_count(0)
     expect(page.locator("#coverage-year-pages")).to_have_count(0)
@@ -274,7 +389,8 @@ def check_boards(page, root):
     expect(page.locator("#coverage-mode")).to_have_count(0)
     expect_progress(declared, "—", "—", "—")
     scope_button(declared).click()
-    expect(tile("year", "2026")).to_have_attribute("aria-pressed", "true")
+    tile("year", "2026").click()
+    tile("month", "202606").click()
     expect(tile("month", "202606")).to_have_attribute("aria-pressed", "true")
     for period, text in (("20260604", "确认无数据"), ("20260605", "未发布"), ("20260606", "不提供")):
         expect(tile("day", period)).to_contain_text(text)
@@ -284,6 +400,7 @@ def check_boards(page, root):
     scope_button(market).click()
     check_calendar_stages(details_panel)
     close_details(scope_button(market))
+    check_record_counts(page, root)
     for scope in (market, events, calendar):
         expect(row(scope)).to_be_visible()
         header = row(scope).get_by_role("rowheader")
@@ -317,8 +434,8 @@ def check_boards(page, root):
     page.screenshot(path=str(root / "matrix-all-scopes.png"), full_page=True)
     open_settings(market)
     expect(details_panel).to_be_hidden()
-    first.fill("2030")
-    last.fill("2026")
+    first.fill("2026")
+    last.fill("2025")
     with page.expect_response("**/api/console/coverage?**") as invalid:
         save.click()
     assert invalid.value.status == 400
@@ -345,28 +462,33 @@ def check_boards(page, root):
     expect_periods(events, "day", "2026-03-18", "2026-11-03")
     year.click()
     expect(page.locator("#coverage-details:modal")).to_be_visible()
-    expect(coverage.get_by_role("heading", name="年", exact=True)).to_be_visible()
+    expect(coverage.locator('[data-coverage-stage="year"] h3')).to_be_visible()
     expect(coverage.locator("button[data-coverage-year]")).to_have_count(2)
     expect(tile("year", "2026")).to_have_attribute("aria-pressed", "true")
     expect(tile("year", "2026")).to_contain_text("2/3")
     expect(tile("year", "2026").locator(".coverage-mark.is-local")).to_have_count(2)
     expect(tile("year", "2026").locator(".coverage-mark.is-missing")).to_have_count(1)
     expect(tile("year", "2025").locator(".coverage-mark")).to_have_count(0)
-    expect(tile("year", "2025")).to_contain_text("未收录")
+    expect(tile("year", "2025")).to_contain_text("未声明")
     tile("year", "2025").click()
     expect(tile("year", "2025")).to_have_attribute("aria-pressed", "true")
     expect(tile("year", "2026")).to_have_attribute("aria-pressed", "false")
-    expect(tile("month", "202501")).to_contain_text("未收录")
+    expect(tile("month", "202501")).to_contain_text("未声明")
     tile("year", "2026").click()
     expect(tile("year", "2026")).to_have_attribute("aria-pressed", "true")
     expect(page.locator("#coverage-detail-total")).to_contain_text(re.compile(r"2\s*/\s*3"))
     for kind in ("1 年包", "1 月包", "1 日包"):
-        expect(page.locator("#coverage-selected-year")).to_contain_text(kind)
+        expect(tile("year", "2026")).to_have_attribute("aria-label", re.compile(kind))
     expect(tile("month", "202611")).to_contain_text("1/2")
-    expect(tile("month", "202609")).to_contain_text("未收录")
+    expect(tile("month", "202611")).to_contain_text("条数待核实")
+    expect(tile("month", "202609")).to_contain_text("未声明")
     tile("month", "202611").click()
-    expect(tile("day", "20261118")).to_contain_text("1/1")
-    expect(tile("day", "20261119")).to_contain_text("未列出当日记录")
+    expect(tile("day", "20261118")).to_have_attribute("data-package-status", "local")
+    unknown = tile("day", "20261119")
+    expect(unknown).to_have_attribute("data-source-status", "covered")
+    expect(unknown).to_have_attribute("data-package-status", "missing")
+    expect(unknown).to_contain_text("待核实")
+    expect(unknown).not_to_contain_text("0 条")
     tile("day", "20261118").click()
     package_detail = page.locator("#package-detail")
     expect(package_detail).to_contain_text("2026-11-18")
@@ -380,14 +502,16 @@ def check_boards(page, root):
     expect(package_detail).to_be_hidden()
     expect(page.locator("#coverage-details:modal")).to_be_visible()
     tile("day", "20261119").click()
-    expect(page.locator("#coverage-day-detail")).to_contain_text("未列出当日记录")
+    expect(page.locator("#coverage-day-detail")).to_contain_text("待核实")
     expect(page.locator("#package-detail")).to_be_hidden()
     page.screenshot(path=str(root / "mixed-year.png"))
     tile("month", "202602").click()
     expect(tile("month", "202602").locator(".coverage-mark")).to_have_count(0)
-    expect(tile("day", "20260203")).to_contain_text("本地有数据")
-    expect(tile("day", "20260205")).to_contain_text("本地有数据")
-    expect(tile("day", "20260204")).to_contain_text("非交易日")
+    for period in ("20260203", "20260205"):
+        expect(tile("day", period)).to_have_attribute("data-source-status", "covered")
+        expect(tile("day", period)).to_have_attribute("aria-label", re.compile("本地有数据|就绪"))
+    expect(tile("day", "20260204")).to_contain_text("无 · 非交易日")
+    expect(tile("day", "20260204").locator(".coverage-period-records")).to_have_text("0 条")
     close_details(year, escape=True)
 
     scope_button(events).click()
@@ -395,20 +519,21 @@ def check_boards(page, root):
     expect(tile("year", "2026")).to_have_attribute("aria-pressed", "true")
     expect(page.locator("#coverage-selected-name")).to_contain_text("合成财报事件")
     expect(coverage.locator("section[data-coverage-stage]")).to_have_count(3)
+    tile("month", "202611").click()
     expect(tile("month", "202611")).to_have_attribute("aria-pressed", "true")
-    expect(tile("day", "20261103")).to_contain_text("1/1")
+    expect(tile("day", "20261103")).to_have_attribute("data-package-status", "local")
     page.screenshot(path=str(root / "sparse-events.png"))
     tile("day", "20261103").click()
     expect(page.locator("#package-detail")).to_contain_text("2026-11-03")
     page.locator("#close-package").click()
     tile("month", "202603").click()
-    expect(tile("day", "20260318")).to_contain_text("1/1")
+    expect(tile("day", "20260318")).to_have_attribute("data-package-status", "local")
     tile("year", "2024").click()
     expect(tile("year", "2024")).to_have_attribute("aria-pressed", "true")
-    expect(coverage.locator("#coverage-selected-year")).to_contain_text("1 年包")
+    expect(tile("year", "2024")).to_have_attribute("aria-label", re.compile("1 年包"))
     tile("year", "2025").click()
     expect(tile("year", "2025")).to_have_attribute("aria-pressed", "true")
-    expect(tile("month", "202501")).to_contain_text("未收录")
+    expect(tile("month", "202501")).to_contain_text("未声明")
     close_details(scope_button(events))
     calendar_days = progress(calendar, "day")
     calendar_days.click()
@@ -418,9 +543,10 @@ def check_boards(page, root):
     expect(year_bar).to_have_attribute("value", "18")
     expect(page.locator("#coverage-selected-name")).to_contain_text("合成日历")
     tile("month", "202602").click()
-    expect(tile("day", "20260203")).to_contain_text("1/1")
-    expect(tile("day", "20260205")).to_contain_text("1/1")
-    expect(tile("day", "20260204")).to_contain_text("未收录")
+    expect(tile("day", "20260203")).to_have_attribute("data-package-status", "local")
+    expect(tile("day", "20260205")).to_have_attribute("data-package-status", "local")
+    expect(tile("day", "20260204")).to_have_attribute("aria-label", re.compile("数据源未声明"))
+    expect(tile("day", "20260204")).to_have_attribute("data-source-status", "unknown")
     close_details(calendar_days)
     open_settings(events)
     expect(first).to_have_value("")
@@ -459,7 +585,7 @@ def check_boards(page, root):
     assert details_panel.evaluate("element => element.scrollWidth <= element.clientWidth")
     page.screenshot(path=str(root / "sparse-events-mobile.png"))
     close_details(scope_button(events))
-    expect(matrix.locator("tr[data-coverage-row]")).to_have_count(4)
+    expect(matrix.locator("tr[data-coverage-row]")).to_have_count(5)
     open_settings(market)
     expect(first).to_have_value("2025")
     expect(last).to_have_value("2026")
@@ -516,7 +642,7 @@ def main():
                 touch_page = browser.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
                 touch_page.on("pageerror", lambda exc: errors.append(str(exc)))
                 touch_page.goto(addr)
-                check_touch(touch_page)
+                check_touch(touch_page, root)
                 assert not errors, errors
             finally:
                 browser.close()

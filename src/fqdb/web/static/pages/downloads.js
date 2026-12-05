@@ -278,7 +278,8 @@ export async function downloads(ctx) {
     ctx.state.plan = { scope, data };
     const previewPanel = $("#download-plan");
     const unavailable = {
-      empty: "所选日期已确认无数据。",
+      empty: "所选日期已确认无数据，共 0 条。",
+      non_session: "所选日期为非交易日，共 0 条。",
       not_provided: "发布者不提供所选日期的数据。",
       source_unpublished: "所选日期尚未发布。",
     }[data.publication_status];

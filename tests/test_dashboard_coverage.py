@@ -95,6 +95,7 @@ def test_progress_ranges_include_missing_units_and_exclude_absorbed_units():
 
 
 def test_coverage_api_reads_only_selected_scope_and_never_verifies_payload(data_root, monkeypatch):
+    monkeypatch.setattr("fqdb.web.dashboard.coverage.service_date", lambda: date(2026, 12, 5))
     owner = Owner(loopback_config(data_root / "client"))
     root = owner.store.root
     scope = "xx/stock/financial/events"
@@ -105,7 +106,10 @@ def test_coverage_api_reads_only_selected_scope_and_never_verifies_payload(data_
     endpoint = "/api/console/coverage"
     try:
         blank = client.get(endpoint, params=params).json()
-        assert blank["event_dataset"] and blank["years"] == [] and blank["year"] is None
+        assert blank["event_dataset"] and blank["year"] == blank["today"][:4]
+        assert blank["days"][-1]["period"] == blank["today"].replace("-", "")
+        assert all(day["source_status"] == "unknown" and day["rows"] is None for day in blank["days"])
+        params |= {"year": 2026, "month": 11, "last_year": 2026}
         period = "20261118"
         relative = package_path(scope, period)
         file = root / "data" / relative.removesuffix(".json")
@@ -126,11 +130,14 @@ def test_coverage_api_reads_only_selected_scope_and_never_verifies_payload(data_
         assert body["years"][-1]["counts"] == {"local": 1, "missing": 2}
         assert body["years"][-1]["kinds"] == {"year": 1, "month": 1, "day": 1}
         assert body["months"][10]["counts"] == {"local": 1, "missing": 1}
-        assert body["months"][3] == {"period": "202604", "state": "bundled", "counts": {}}
+        assert body["months"][3] == {"period": "202604", "state": "bundled", "counts": {}, "rows": None}
         assert body["days"][17] == {
             "period": period,
             "counts": {"local": 1},
             "state": "observed",
+            "rows": 1,
+            "source_status": "covered",
+            "package_status": "local",
             "path": relative,
         }
         assert body["days"][10]["state"] == "bundled" and body["days"][10]["counts"] == {}
@@ -209,13 +216,16 @@ def test_local_index_is_bound_to_active_hash_and_does_not_inflate_file_counts():
         "period": "20240205",
         "counts": {"missing": 1},
         "state": "observed",
+        "rows": None,
+        "source_status": "covered",
+        "package_status": "missing",
         "path": day["path"],
     }
     assert result["days"][3]["state"] == "non_session"
     assert result["latest_local"] == "2024-04-15" and result["latest_published"] == "2024-04-25"
-    other = dataset_coverage(store, index, [coarse | {"local_hash": "obsolete"}, day, later], month=2)
+    other = dataset_coverage(store, index, [coarse | {"local_hash": "obsolete"}, day, later], year=2024, month=2)
     assert other["days"][4]["state"] == "listed"
-    april = dataset_coverage(store, index, [coarse, day, later], month=4)
+    april = dataset_coverage(store, index, [coarse, day, later], year=2024, month=4)
     assert april["days"][18]["state"] == "calendar_gap"
     assert april["days"][29]["state"] == "calendar_gap"  # trusted session beyond the newest catalog package
 
@@ -246,7 +256,7 @@ def test_sparse_events_use_calendar_buckets_without_inventing_missing_days():
         )
     store = Mock(root="/synthetic")
     store.dataset.return_value = None
-    result = dataset_coverage(store, index, packages)
+    result = dataset_coverage(store, index, packages, last_year=2024)
     assert result["event_dataset"] and result["years"][-1]["counts"] == {"missing": 205}
     assert result["latest_local"] is None and result["latest_published"] == packages[-1]["end_date"]
     assert len(result["months"]) == 12 and len(result["days"]) == 31
@@ -263,7 +273,7 @@ def test_declared_scope_distinguishes_empty_unpublished_and_unprovided(kind):
     }
     store = Mock(root="/synthetic")
     store.dataset.return_value = None
-    body = dataset_coverage(store, index, [])
+    body = dataset_coverage(store, index, [], year=2024)
     assert body["event_dataset"] == (kind == "event")
     assert body["year"] == "2024" and body["month"] == "02" and body["latest_published"] is None
     assert [day["state"] for day in body["days"][2:7]] == [
@@ -272,8 +282,8 @@ def test_declared_scope_distinguishes_empty_unpublished_and_unprovided(kind):
     assert body["days"][20]["state"] == "not_provided"
     assert all(not day["counts"] and "path" not in day for day in body["days"])
     coarse = progress_package("2024", first="2024-02-10", last="2024-02-14") | {"local_status": "missing"}
-    assert dataset_coverage(store, index, [coarse])["days"][11]["state"] == "bundled"
+    assert dataset_coverage(store, index, [coarse], year=2024)["days"][11]["state"] == "bundled"
     states_only = {key: value for key, value in index.items() if key != "provided_range"}
-    assert dataset_coverage(store, states_only, [])["days"][5]["state"] == "not_listed"
+    assert dataset_coverage(store, states_only, [], year=2024)["days"][5]["state"] == "not_listed"
     bounds_only = {key: value for key, value in index.items() if key != "period_states"}
-    assert dataset_coverage(store, bounds_only, [])["days"][4]["state"] == "unpublished"
+    assert dataset_coverage(store, bounds_only, [], year=2024)["days"][4]["state"] == "unpublished"

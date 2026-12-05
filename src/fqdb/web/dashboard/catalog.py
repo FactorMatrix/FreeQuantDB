@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from ...catalog.magnet_manifest import dataset_path, json_object, parse_dataset
 from ...schema.assets import DEFAULT_DATASET
 from ...util import FQDBError, day, safe_path
-from .coverage import dataset_coverage, event_dataset, period_progress
+from .coverage import dataset_coverage, event_dataset, period_progress, service_date
 from .rows import page, task_row
 
 _WAITING_PEERS = {"waiting_peers", "waiting_metadata_peers"}
@@ -138,6 +138,7 @@ class CatalogViews:
         counts = Counter(p["status"] for p in packages)
         issues = [issue for issue in issues if issue["code"] in ("dataset_descriptor", "package_descriptor")]
         result = {
+            "today": service_date().isoformat(),
             "totals": {
                 "registered": len(rows),
                 "published_datasets": sum(r["published"] > 0 for r in rows),
