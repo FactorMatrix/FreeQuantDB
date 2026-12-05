@@ -1,5 +1,4 @@
 from datetime import date, timedelta
-from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pyarrow as pa
@@ -138,6 +137,7 @@ def test_coverage_api_reads_only_selected_scope_and_never_verifies_payload(data_
             "rows": 1,
             "source_status": "covered",
             "package_status": "local",
+            "calendar_status": "ready",
             "path": relative,
         }
         assert body["days"][10]["state"] == "bundled" and body["days"][10]["counts"] == {}
@@ -161,7 +161,7 @@ def test_coverage_api_reads_only_selected_scope_and_never_verifies_payload(data_
         owner.close()
 
 
-def test_local_index_is_bound_to_active_hash_and_does_not_inflate_file_counts():
+def test_local_archive_without_daily_declarations_does_not_mask_missing_day_package():
     index = {
         "scope": "xx/stock/base/1d",
         "dataset": "xx/stock/base",
@@ -188,6 +188,7 @@ def test_local_index_is_bound_to_active_hash_and_does_not_inflate_file_counts():
         "status": "missing",
         "local_status": "missing",
         "info_hash": "b",
+        "rows": 4,
         "start_date": "2024-02-05",
         "end_date": "2024-02-05",
     }
@@ -201,33 +202,26 @@ def test_local_index_is_bound_to_active_hash_and_does_not_inflate_file_counts():
     store.dataset.return_value.calendars = {
         "1d": ["2024-02-01", "2024-02-05", "2024-04-19", "2024-04-25", "2024-04-30"]
     }
-    store.entries_by_hash.return_value = {
-        "a": SimpleNamespace(
-            period="2024",
-            dataset=index["dataset"],
-            frequency="1d",
-            trading_days=["2024-02-01", "2024-02-05", "2024-04-15"],
-        )
-    }
     result = dataset_coverage(store, index, [coarse, day, later], year=2024, month=2)
-    store.entries_by_hash.assert_called_once_with({"a"})
+    store.entries_by_hash.assert_not_called()
     assert len(result["days"]) == 29
     assert result["days"][4] == {
         "period": "20240205",
         "counts": {"missing": 1},
-        "state": "observed",
-        "rows": None,
+        "state": "listed",
+        "rows": 4,
+        "calendar_status": "not_downloaded",
         "source_status": "covered",
         "package_status": "missing",
         "path": day["path"],
     }
-    assert result["days"][3]["state"] == "non_session"
+    assert result["days"][3]["calendar_status"] == "unknown"
     assert result["latest_local"] == "2024-04-15" and result["latest_published"] == "2024-04-25"
     other = dataset_coverage(store, index, [coarse | {"local_hash": "obsolete"}, day, later], year=2024, month=2)
     assert other["days"][4]["state"] == "listed"
     april = dataset_coverage(store, index, [coarse, day, later], year=2024, month=4)
-    assert april["days"][18]["state"] == "calendar_gap"
-    assert april["days"][29]["state"] == "calendar_gap"  # trusted session beyond the newest catalog package
+    assert april["days"][18]["calendar_status"] == "unknown"
+    assert april["days"][29]["calendar_status"] == "unknown"
 
 
 def test_sparse_events_use_calendar_buckets_without_inventing_missing_days():
@@ -247,6 +241,7 @@ def test_sparse_events_use_calendar_buckets_without_inventing_missing_days():
             | {
                 "period": period,
                 "period_kind": "day",
+                "rows": 1,
                 "start_date": event.isoformat(),
                 "end_date": event.isoformat(),
                 "path": period,

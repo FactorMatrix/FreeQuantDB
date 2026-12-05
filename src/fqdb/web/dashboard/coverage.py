@@ -1,10 +1,11 @@
-"""Coverage derived from listed packages and identity-bound local evidence."""
+"""Coverage derived from catalog declarations and current package availability."""
 
 from calendar import monthrange
 from collections import Counter, defaultdict
 from datetime import date
 import re
 
+from ...service.transfers import WORK_STATES
 from ...util import FQDBError
 from ...validation.coverage import dates
 from .record_counts import RecordCounts
@@ -106,24 +107,20 @@ def period_progress(packages, *, events, current_year=None):
     return counts_by_year, spans_by_year
 
 
-def _local_days(entries, packages):
-    dates = set()
-    for p in packages:
-        if p["local_status"] != "available":
-            continue
-        if p["period_kind"] == "day":
-            dates.add(p["end_date"])
-        evidence = p.get("observed") or {}
-        dates.update(evidence[key] for key in ("start_date", "end_date") if evidence.get(key))
-        entry = entries.get(p.get("info_hash"))
-        if (
-            entry
-            and entry.period == p["period"]
-            and entry.dataset == p["dataset"]
-            and entry.frequency == p["frequency"]
-        ):
-            dates.update(d for d in entry.trading_days if p["start_date"] <= d <= p["end_date"])
-    return dates
+def _day_result(package, rows, declaration, fallback):
+    status = package["status"] if package else None
+    if rows == 0 or (rows is None and declaration in ("empty", "non_session")):
+        state = "non_session" if declaration == "non_session" else "empty"
+        return state, 0, "covered", status, "no_increment"
+    if rows is not None:
+        task_state = (package.get("task") or {}).get("status")
+        if status == "local":
+            return "observed", rows, "covered", status, "ready"
+        downloading = status == "downloading" or (status == "no_peers" and task_state in WORK_STATES)
+        return "listed", rows, "covered", status, "downloading" if downloading else "not_downloaded"
+    state = declaration or fallback
+    source = state if state in ("unpublished", "not_provided") else "unknown"
+    return state, None, source, None, "unknown"
 
 
 def dataset_coverage(store, index, packages, first_year=None, last_year=None, year=None, month=None):
@@ -189,16 +186,7 @@ def dataset_coverage(store, index, packages, first_year=None, last_year=None, ye
             default=1,
         )
     prefix = f"{year}{focus_month:02}"
-    records = RecordCounts(store, index, packages, first, last, year, cutoff)
-    observed = _local_days(
-        records.entries,
-        [p for p in annual if p["start_date"][:7] <= f"{year}-{focus_month:02}" <= p["end_date"][:7]],
-    )
-    registered = (
-        store.dataset(index["dataset"], required=False) if earliest and not result["event_dataset"] else None
-    )
-    sessions = set(registered.calendars.get(index["frequency"], ())) if registered else set()
-    calendar_start, calendar_end = min(sessions, default=""), max(sessions, default="")
+    records = RecordCounts(packages, first, last, cutoff)
     coarse = [p for p in annual if p["period_kind"] != "day"]
     day_paths = {p["period"]: p["path"] for p in annual if p["period_kind"] == "day"}
 
@@ -206,29 +194,12 @@ def dataset_coverage(store, index, packages, first_year=None, last_year=None, ye
         end = min(end, cutoff)
         tally = counts.get(period, {})
         state = _state(tally)
-        rows = records.total(period)
-        package = records.package(period) if len(period) == 8 else None
-        non_session = len(period) == 8 and calendar_start <= start <= calendar_end and start not in sessions
-        if provided and (end < provided["start_date"] or start > provided["end_date"]):
+        outside = provided and (end < provided["start_date"] or start > provided["end_date"])
+        if outside:
             state = "not_provided"
-            rows = None
-        elif len(period) == 8 and start in observed:
-            state = "observed"
-        elif len(period) == 8 and tally:
-            state = "listed"
-        elif len(period) == 8 and rows:
-            state = "observed" if package["local_status"] == "available" else "listed"
-        elif len(period) == 8 and start in states:
-            state = "non_session" if states[start] == "empty" and non_session else states[start]
-        elif not tally and period in declared_periods:
-            state = "declared"
         elif not tally:
-            if non_session:
-                state = "non_session"
-            elif rows == 0 and package and start in sessions and not package.get("daily_rows"):
-                state = "calendar_gap"
-            elif rows == 0:
-                state = "empty"
+            if period in declared_periods:
+                state = "declared"
             elif len(period) > 4 and any(
                 len(p["period"]) < len(period) and p["start_date"] <= end and p["end_date"] >= start
                 for p in coarse
@@ -236,38 +207,24 @@ def dataset_coverage(store, index, packages, first_year=None, last_year=None, ye
                 state = "bundled"
             elif provided:
                 state = "unpublished"
-            elif len(period) == 8 and start in sessions:
-                state = "calendar_gap"
             elif earliest and (end < earliest or start > latest):
                 state = "outside_range"
-        if len(period) == 8 and state in ("empty", "non_session"):
-            rows = 0
-        elif state in ("unpublished", "not_provided"):
-            rows = None
-        if (
-            len(period) < 8
-            and not records.buckets.get(period)
-            and states
-            and (not provided or provided["start_date"] <= start <= end <= provided["end_date"])
-        ):
-            if all(states.get(d) in ("empty", "non_session") for d in dates(start, end)):
+        if len(period) == 8:
+            package, rows = (None, None) if outside else records.days.get(start, (None, None))
+            declaration = "not_provided" if outside else states.get(start)
+            state, rows, source, status, calendar_status = _day_result(package, rows, declaration, state)
+            return {
+                "period": period, "counts": dict(tally), "state": state, "rows": rows,
+                "source_status": source, "package_status": status, "calendar_status": calendar_status,
+            }
+        rows = None if outside else records.total(period)
+        if not outside and rows in (None, 0) and (states or rows == 0):
+            if all(
+                records.days[d][1] == 0 if d in records.days else states.get(d) in ("empty", "non_session")
+                for d in dates(start, end)
+            ):
                 state, rows = "empty", 0
         row = {"period": period, "counts": dict(tally), "state": state, "rows": rows}
-        if len(period) == 8:
-            if state in ("not_provided", "unpublished"):
-                source = state
-            elif (
-                package
-                or state in ("empty", "observed")
-                or (state == "non_session" and (provided or start in states))
-            ):
-                source = "covered"
-            else:
-                source = "unknown"
-            row["source_status"] = source
-            if source == "unknown":
-                row["rows"] = None
-            row["package_status"] = package["status"] if package and source == "covered" else None
         if period in kinds:
             row["kinds"] = dict(kinds[period])
         return row

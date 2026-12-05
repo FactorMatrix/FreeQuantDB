@@ -355,36 +355,26 @@
   color: var(--muted);
   font-size: 11px;
 }
-.coverage-period-state-short { display: none; }
 .coverage-period-records {
   color: var(--fg);
   font-size: 11px;
   font-weight: 500;
 }
-.coverage-period[data-source-status="unknown"] {
+.coverage-period[data-calendar-status="unknown"] {
   border-style: dashed;
   border-color: var(--muted);
   background: var(--card);
 }
-.coverage-period[data-source-status="unpublished"] {
+.coverage-period[data-calendar-status="not_downloaded"] {
   border-color: color-mix(in srgb, var(--warn) 45%, var(--line));
   background: var(--warn-bg);
 }
-.coverage-period[data-source-status="not_provided"] {
-  color: var(--muted);
-  background: var(--card);
-}
-.coverage-period[data-source-status="covered"],
-.coverage-period.has-observation:not([data-source-status]) {
+.coverage-period[data-calendar-status="ready"] {
   border-color: var(--cell-local);
   background: color-mix(in srgb, var(--cell-local) 14%, var(--card));
 }
-.coverage-period:is([data-package-status="missing"], [data-package-status="revision"],
-  [data-package-status="anomaly"], [data-package-status="pending"], [data-package-status="no_peers"],
-  [data-day-state="calendar_gap"]) {
-  background: var(--warn-bg);
-}
-.coverage-period[data-package-status="downloading"] {
+.coverage-period[data-calendar-status="downloading"] {
+  border-color: var(--cell-downloading);
   background: var(--blue-bg);
 }
 .coverage-period.is-no-data {
@@ -519,8 +509,6 @@
     font-size: 11px;
     line-height: 1.2;
   }
-  .coverage-period-state-full { display: none; }
-  .coverage-period-state-short { display: inline; }
   .coverage-periods-day :is(.coverage-period-records, .coverage-period-state, .coverage-weekday) {
     font-size: 10px;
   }

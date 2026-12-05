@@ -10,7 +10,7 @@
 | [指数](cn/index/base/1d/README.md) | 2005-01-04 至 2025-12-31 | 21 | 22,994,743 | [2025](cn/index/base/1d/2025/2025.parquet.json) |
 | [国内期货](cn/future/base/1d/README.md) | 2005-01-04 至 2025-12-31 | 21 | 2,137,788 | [2025](cn/future/base/1d/2025/2025.parquet.json) |
 
-安装支持磁力目录 v5 的 FQDB 后，可在看板点「更新磁力链接」，也可用命令行同步。官方入口固定，新包和修订共用这个地址。
+安装支持 `daily_rows` 的 FQDB 后，可在看板点「更新磁力链接」，也可用命令行同步。官方入口固定，新包和修订共用这个地址。PyPI 0.1.2 可使用含原有 105 个包的固定快照。[0.1.2 目录快照](https://raw.githubusercontent.com/FactorMatrix/FreeQuantDB/f0b7c800a6267cea82bd042110b769f376ad4180/catalog/index.json)
 
 ```bash
 fqdb catalog refresh

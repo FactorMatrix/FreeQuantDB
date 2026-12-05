@@ -54,8 +54,21 @@ def _rollup_receipt(store, entry):
     return receipt
 
 
-def daily_rows(counts, first=None, last=None):
-    """Fill every calendar date in this package's declared counting window."""
+def _offered_rows(counts, first, last, states):
+    result = {}
+    for d, n in counts.items():
+        if first <= d <= last and states.get(d) not in ("unpublished", "not_provided"):
+            result[d] = n
+        elif n:
+            raise FQDBError("Published rows conflict with the declared date coverage")
+    return result
+
+
+def daily_rows(counts, first=None, last=None, *, period_states=None, sealed=False, previous=None):
+    """Emit row counts backed by rows, an explicit absence, a prior receipt or a verified seal."""
+    if previous:
+        counts = {d: 0 for d, n in previous.items() if n == 0} | counts
+    states = period_states or {}
     start = date.fromisoformat(first or min(counts))
     end = date.fromisoformat(last or max(counts))
     if (end - start).days > 365:
@@ -63,15 +76,20 @@ def daily_rows(counts, first=None, last=None):
     result = {}
     for offset in range((end - start).days + 1):
         label = (start + timedelta(days=offset)).isoformat()
-        result[label] = counts.get(label, 0)
-    return result
+        if label in counts or sealed or states.get(label) in ("empty", "non_session"):
+            result[label] = counts.get(label, 0)
+    return _offered_rows(result, start.isoformat(), end.isoformat(), states)
 
 
 def _published_counts(store, entry, counts, sealed, previously_sealed):
+    schema = store.dataset(entry.dataset)
+    index = declared_coverage(store.root, schema, entry.frequency)
+    check_published_dates(entry.days, index)
     if entry.period_kind == "day":
         return {entry.start: entry.rows}
     path = _publication_receipt(store, entry, "daily_rows")
     previous = json_object(path.read_bytes()) if path.is_file() else {}
+    previous_counts = previous.get("daily_rows", {})
     if counts is None:
         counts = previous.get("daily_rows")
         if counts is None:
@@ -79,10 +97,10 @@ def _published_counts(store, entry, counts, sealed, previously_sealed):
             counts = {
                 d: sum(footer.row_group(i).num_rows for i in groups) for d, groups in entry.day_groups.items()
             }
-    first, last = entry.start, entry.end
+    bounds = index.get("provided_range", {})
+    first = max(min(previous_counts, default=entry.start), bounds.get("start_date", ""))
+    last = min(max(previous_counts, default=entry.end), bounds.get("end_date", "9999-12-31"))
     if sealed or entry.complete or previously_sealed or previous.get("sealed"):
-        schema = store.dataset(entry.dataset)
-        index = declared_coverage(store.root, schema, entry.frequency)
         low, high = period_bounds(entry.period_kind, entry.period)
         try:
             check_period_dates(schema, entry.frequency, entry.days, low, high, index)
@@ -90,10 +108,10 @@ def _published_counts(store, entry, counts, sealed, previously_sealed):
             if sealed:
                 raise
         else:
-            bounds = index.get("provided_range", {})
             first, last = max(low, bounds.get("start_date", low)), min(high, bounds.get("end_date", high))
             sealed = True
-    result = daily_rows(counts, first, last)
+    result = daily_rows(counts, first, last, period_states=index.get("period_states"),
+                        sealed=sealed, previous=previous_counts)
     record = {"daily_rows": result, "sealed": sealed}
     if previous != record:
         atomic_json(path, record)
@@ -255,11 +273,13 @@ def export_public_catalog(
             check_published_dates(dates, index)
         except FQDBError:
             continue
-        bounds = index.get("provided_range")
-        if bounds and "daily_rows" in expected:
-            expected = expected | {"daily_rows": {
-                d: n for d, n in expected["daily_rows"].items() if bounds["start_date"] <= d <= bounds["end_date"]
-            }}
+        if "daily_rows" in expected:
+            counts = expected["daily_rows"]
+            bounds = index.get("provided_range", {})
+            expected = expected | {"daily_rows": _offered_rows(
+                counts, bounds.get("start_date", min(counts)), bounds.get("end_date", max(counts)),
+                index.get("period_states", {}),
+            )}
         path = resolve_file(store.root, entry, immutable=True)
         stat = path.stat()
         if stat.st_size != evidence["size"] or stat.st_mtime_ns != evidence["mtime_ns"]:

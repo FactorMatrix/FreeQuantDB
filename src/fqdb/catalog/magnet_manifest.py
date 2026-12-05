@@ -181,14 +181,13 @@ def _validate_daily_rows(payload, first, last):
         raise FQDBError("Package daily_rows must map the covered dates to row counts")
     if any(not _date(d) or not first <= d <= last or type(n) is not int or n < 0 for d, n in counts.items()):
         raise FQDBError("Invalid package daily_rows date or count")
-    span = (date.fromisoformat(max(counts)) - date.fromisoformat(min(counts))).days + 1
     positive = [d for d, n in counts.items() if n]
     if (
-        len(counts) != span or len(positive) != payload["trading_days"]
+        len(positive) != payload["trading_days"]
         or min(positive) != payload["start_date"] or max(positive) != payload["end_date"]
         or sum(counts.values()) != payload["rows"]
     ):
-        raise FQDBError("Package daily_rows must be continuous and match its coverage and statistics")
+        raise FQDBError("Package daily_rows must match its positive-date coverage and row statistics")
 
 
 def parse_package(path, payload, *, require_magnet=False, strict_magnet=True):

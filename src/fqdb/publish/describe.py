@@ -47,9 +47,9 @@ def _package_statistics(path, index):
     check_published_dates(counts, index)
     statistics = {
         "start_date": min(counts), "end_date": max(counts), "rows": rows,
-        "instruments": len(instruments), "trading_days": len(counts), "daily_rows": daily_rows(counts),
+        "instruments": len(instruments), "trading_days": len(counts),
     }
-    return statistics, sorted(counts)
+    return statistics, counts
 
 
 def describe_public_package(store, catalog_path, input_path):
@@ -70,12 +70,20 @@ def describe_public_package(store, catalog_path, input_path):
     with TemporaryDirectory(dir=staging, prefix="describe-package-") as work:
         path = Path(work) / catalog_path.removesuffix(".json").rsplit("/", 1)[-1]
         shutil.copyfile(source, path)
-        stats, dates = _package_statistics(path, index)
+        stats, counts = _package_statistics(path, index)
         identity, payload = create_metadata(path)
         entry = Entry.from_magnet(
             index["dataset"], index["frequency"], period, f"magnet:?xt=urn:btih:{identity}"
         )
         entry = replace(entry, size=path.stat().st_size, magnet=make_magnet(entry))
+        receipt = _publication_receipt(store, entry, "authored")
+        previous = json_object(receipt.read_bytes())["package"].get("daily_rows", {}) if receipt.is_file() else {}
+        bounds = index.get("provided_range", {})
+        stats["daily_rows"] = daily_rows(
+            counts, max(min(previous, default=min(counts)), bounds.get("start_date", "")),
+            min(max(previous, default=max(counts)), bounds.get("end_date", "9999-12-31")),
+            period_states=index.get("period_states"), previous=previous,
+        )
         descriptor = stats | {"size_bytes": entry.size, "sha256": sha256(path), "magnet": entry.magnet}
         parse_package(catalog_path, descriptor, require_magnet=True)
         info = validate_daily(payload, entry, store.root)
@@ -95,5 +103,5 @@ def describe_public_package(store, catalog_path, input_path):
         if active is None or active[0].info_hash != entry.info_hash:
             raise FQDBError("A newer local package revision is already active")
         MagnetCatalog(store.root).write_package(scope, period, descriptor)
-        atomic_json(_publication_receipt(store, entry, "authored"), {"package": descriptor, "dates": dates})
+        atomic_json(receipt, {"package": descriptor, "dates": sorted(counts)})
     return {"path": catalog_path, "info_hash": entry.info_hash, "package": descriptor, "external_publication": False}

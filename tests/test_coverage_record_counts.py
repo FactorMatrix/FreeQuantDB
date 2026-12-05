@@ -1,16 +1,16 @@
-from datetime import date, datetime, timedelta
-import os
-from types import SimpleNamespace
+from datetime import date, timedelta
 from unittest.mock import Mock
 
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from fqdb.publish.paths import immutable_file
-from fqdb.schema.trading_days import MINUTE_DAY_INDEX, encode_minute_day_groups
+from fqdb.catalog.magnet_manifest import package_path
+from fqdb.service.core import Owner
+from fqdb.validation.coverage import dates
 from fqdb.web.dashboard.coverage import dataset_coverage
-from fqdb.web.dashboard.record_counts import _parquet_counts
+from gateway_helpers import loopback_config
+from test_magnet_web import _index, _open
 
 
 INDEX = {
@@ -47,6 +47,57 @@ def summary(store, packages, month=2, index=INDEX):
     return result["years"][0], result["months"], result["days"]
 
 
+def test_calendar_sums_published_daily_counts_without_reading_parquet_rows(data_root, monkeypatch):
+    owner = Owner(loopback_config(data_root))
+    catalog = owner.catalogs.catalog
+    scope = INDEX["scope"]
+    positives = {"2025-01-30": 2, "2025-01-31": 1, "2025-03-01": 4, "2025-03-02": 1}
+    daily = {d: positives.get(d, 0) for d in dates("2025-01-29", "2025-03-03")}
+    path = data_root / "data" / package_path(scope, "2025").removesuffix(".json")
+    path.parent.mkdir(parents=True)
+    items = [date.fromisoformat(d) for d, count in positives.items() for _ in range(count)]
+    pq.write_table(pa.table({"symbol": ["S"] * len(items), "trading_date": items}), path)
+    catalog.write_dataset(scope, _index(scope, ["symbol", "trading_date"], "symbol", "trading_date"))
+    catalog.write_package(scope, "2025", {
+        "start_date": min(positives), "end_date": max(positives), "size_bytes": path.stat().st_size,
+        "rows": 8, "instruments": 1, "trading_days": 4, "daily_rows": daily,
+    })
+
+    def forbid_count_scan(*args, **kwargs):
+        pytest.fail("A complete public descriptor must supply calendar counts without reading Parquet rows")
+
+    for operation in ("read", "read_row_group", "read_row_groups", "iter_batches"):
+        monkeypatch.setattr(pq.ParquetFile, operation, forbid_count_scan)
+    client = _open(owner)
+    try:
+        params = {"dataset": INDEX["dataset"], "frequency": "1d", "year": 2025, "month": 2}
+        response = client.get("/api/console/coverage", params=params)
+        assert response.status_code == 200
+        body = response.json()
+        assert [m["rows"] for m in body["months"][:4]] == [3, 0, 5, None]
+        assert [d["rows"] for d in body["days"]] == [0] * 28
+        assert all(d["source_status"] == "covered" and d["package_status"] == "local" for d in body["days"])
+
+        catalog.write_package(scope, "20250301", {
+            "start_date": "2025-03-01", "end_date": "2025-03-01", "size_bytes": 123,
+            "rows": 6, "instruments": 1, "trading_days": 1,
+            "daily_rows": {"2025-03-01": 6},
+        })
+        response = client.get("/api/console/coverage", params=params | {"month": 3})
+        assert response.status_code == 200
+        body = response.json()
+        assert next(y for y in body["years"] if y["period"] == "2025")["rows"] == 10
+        assert body["months"][2]["rows"] == 7
+        assert [d["rows"] for d in body["days"][:4]] == [6, 1, 0, None]
+        assert [d["calendar_status"] for d in body["days"][:4]] == [
+            "not_downloaded", "ready", "no_increment", "unknown",
+        ]
+        assert body["days"][0]["package_status"] == "missing"
+    finally:
+        client.close()
+        owner.close()
+
+
 def test_public_daily_counts_replace_overlaps_and_distinguish_known_zero():
     store = Mock(root="/synthetic")
     store.dataset.return_value.calendars = {"1d": [FIRST, "2025-01-31", LAST, "2025-02-07"]}
@@ -59,7 +110,6 @@ def test_public_daily_counts_replace_overlaps_and_distinguish_known_zero():
             FIRST: 3,
             "2025-01-31": 0,
             "2025-02-01": 0,
-            "2025-02-02": 0,
             LAST: 5,
             "2025-02-04": 0,
         },
@@ -68,7 +118,8 @@ def test_public_daily_counts_replace_overlaps_and_distinguish_known_zero():
     year, months, days = summary(store, [coarse, latest_day])
     assert year["rows"] == 10
     assert [row["rows"] for row in months[:3]] == [3, 7, None]
-    assert (days[0]["rows"], days[0]["state"]) == (0, "non_session")
+    assert (days[0]["rows"], days[0]["calendar_status"]) == (0, "no_increment")
+    assert (days[1]["rows"], days[1]["calendar_status"]) == (None, "unknown")
     assert (days[2]["rows"], days[2]["state"]) == (7, "listed")
     assert (days[2]["source_status"], days[2]["package_status"]) == ("covered", "missing")
     assert days[3]["rows"] == 0
@@ -81,6 +132,14 @@ def test_public_daily_counts_replace_overlaps_and_distinguish_known_zero():
     assert (events[4]["rows"], events[4]["state"]) == (None, "unpublished")
 
 
+def test_peer_wait_is_downloading_until_the_attempt_ends():
+    store = Mock(root="/synthetic")
+    day = package("20250203", LAST, LAST, 2, status="no_peers")
+    for task_state, expected in (("waiting_metadata_peers", "downloading"), ("failed", "not_downloaded")):
+        body = summary(store, [day | {"task": {"status": task_state}}])[2][2]
+        assert (body["calendar_status"], body["package_status"]) == (expected, "no_peers")
+
+
 def test_remote_archive_cannot_be_split_without_evidence():
     store = Mock(root="/synthetic")
     store.dataset.return_value = None
@@ -88,7 +147,7 @@ def test_remote_archive_cannot_be_split_without_evidence():
     year, months, days = summary(store, [coarse])
     assert year["rows"] == 8 and months[0]["rows"] is None and months[1]["rows"] is None
     assert (days[0]["rows"], days[0]["state"]) == (None, "bundled")
-    assert (days[0]["source_status"], days[0]["package_status"]) == ("covered", "missing")
+    assert (days[0]["source_status"], days[0]["package_status"]) == ("unknown", None)
     latest_day = package("20250203", LAST, LAST, 7)
     assert summary(store, [coarse, latest_day])[0]["rows"] is None
     index = INDEX | {
@@ -117,23 +176,7 @@ def test_market_calendar_without_source_claim_does_not_assert_zero_records():
     current = package("20260102", "2026-01-02", "2026-01-02", 2)
     year, months, days = summary(store, [old, current], index=index)
     assert year["rows"] is None and all(m["rows"] is None for m in months)
-    assert (days[0]["state"], days[0]["rows"], days[0]["source_status"]) == ("non_session", None, "unknown")
-
-
-def test_overnight_minute_rows_use_the_assigned_session():
-    index = {"time_column": "stamp"}
-    entry = SimpleNamespace(day_groups={}, frequency="1m")
-    package = {"start_date": "2025-03-03", "end_date": "2025-03-04"}
-    values = pa.table({"stamp": [datetime(2025, 2, 28, 21), datetime(2025, 3, 3, 21)]})
-    assignment = {"2025-03-03": [0], "2025-03-04": [1]}
-    for metadata, expected in [
-        ({}, None),
-        ({MINUTE_DAY_INDEX: encode_minute_day_groups(assignment)}, {"2025-03-03": 1, "2025-03-04": 1}),
-    ]:
-        output = pa.BufferOutputStream()
-        pq.write_table(values.replace_schema_metadata(metadata), output, row_group_size=1)
-        with pq.ParquetFile(pa.BufferReader(output.getvalue())) as reader:
-            assert _parquet_counts(reader, index, entry, package, project=True) == expected
+    assert (days[0]["state"], days[0]["rows"], days[0]["source_status"]) == ("not_listed", None, "unknown")
 
 
 def test_default_calendar_follows_today_and_future_requests_are_clamped(monkeypatch):
@@ -159,6 +202,9 @@ def test_default_calendar_follows_today_and_future_requests_are_clamped(monkeypa
         ("not_provided", None, None),
         ("unknown", None, None),
     ]
+    assert [d["calendar_status"] for d in body["days"]] == [
+        "no_increment", "unknown", "downloading", "unknown", "unknown",
+    ]
     historic = dataset_coverage(store, index, [future, published], year=2024, month=2)
     assert len(historic["months"]) == 12 and len(historic["days"]) == 29
     clamped = dataset_coverage(store, index, [], first_year=2030, last_year=2035, year=2032, month=11)
@@ -166,62 +212,16 @@ def test_default_calendar_follows_today_and_future_requests_are_clamped(monkeypa
     assert clamped["days"][-1]["period"] == "20260205"
 
 
-@pytest.mark.parametrize("rich", [True, False])
-def test_old_local_archive_uses_bound_footer_or_date_column(empty_data_root, rich, monkeypatch):
-    store = Mock(root=empty_data_root)
-    store.dataset.return_value = None
-    parent = package(
-        "2025",
-        FIRST,
-        LAST,
-        5,
-        info_hash="c" * 40,
-        local_hash="c" * 40,
-        version_status="current",
-        local_status="available",
-        status="local",
-        file="data/xx/stock/base/1d/2025/2025.parquet",
-    )
-    entry = SimpleNamespace(
-        **{key: parent[key] for key in ("info_hash", "file", "period", "dataset", "frequency")},
-        trading_days=[FIRST, LAST] if rich else [],
-        day_groups={FIRST: [0], LAST: [1]} if rich else {},
-    )
-    store.entries_by_hash.return_value = {entry.info_hash: entry}
-    visible = store.root / entry.file
-    visible.parent.mkdir(parents=True)
-    first, last = date.fromisoformat(FIRST), date.fromisoformat(LAST)
-    pq.write_table(
-        pa.table({"trading_date": [first] * 3 + [last] * 2, "price": list(range(5))}),
-        visible,
-        row_group_size=3 if rich else 5,
-    )
-    snapshot = immutable_file(store.root, entry)
-    snapshot.parent.mkdir(parents=True)
-    os.link(visible, snapshot)
-    store.active_file_evidence.return_value = {
-        entry.file: (entry.info_hash, visible.stat().st_size, visible.stat().st_mtime_ns)
-    }
-    calls = []
-    original = pq.ParquetFile.iter_batches
-
-    def project(reader, *args, **kwargs):
-        calls.append(kwargs.get("columns"))
-        return original(reader, *args, **kwargs)
-
-    monkeypatch.setattr(pq.ParquetFile, "iter_batches", project)
-    year, months, days = summary(store, [parent])
-    assert (year["rows"], months[0]["rows"], months[1]["rows"]) == (5, 3, 2)
-    assert (days[0]["rows"], days[0]["state"]) == (0, "empty")
-    assert (days[2]["rows"], days[2]["state"]) == (2, "observed")
-    assert calls == ([] if rich else [["trading_date"]])
-    store.dataset.return_value = SimpleNamespace(calendars={"1d": [FIRST, "2025-02-01", LAST]})
-    session = summary(store, [parent])[2][0]
-    assert (session["rows"], session["state"], session["source_status"], session["package_status"]) == (
-        0,
-        "calendar_gap",
-        "covered",
-        "local",
-    )
-    parent["local_hash"] = "old"
-    assert summary(store, [parent])[2][0]["rows"] is None
+@pytest.mark.parametrize("frequency", ["1d", "1m"])
+def test_legacy_local_dataset_does_not_supply_a_distribution(frequency):
+    store = Mock(root="/synthetic")
+    parent = package("2025", FIRST, LAST, 5, status="local", local_status="available",
+                     frequency=frequency, observed={"start_date": FIRST, "end_date": LAST})
+    index = INDEX | {"frequency": frequency}
+    year, months, days = summary(store, [parent], index=index)
+    assert year["rows"] == 5
+    assert [m["rows"] for m in months[:2]] == [None, None]
+    assert all(d["calendar_status"] == "unknown" and d["rows"] is None for d in days)
+    store.entries_by_hash.assert_not_called()
+    store.active_file_evidence.assert_not_called()
+    store.dataset.assert_not_called()

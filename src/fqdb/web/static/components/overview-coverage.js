@@ -2,18 +2,21 @@ import { $, $$, datasetLabel, empty, esc, human, label, num } from "../ui.js";
 import { openPackage } from "./packages.js";
 
 const statusOrder = ["local", "missing", "downloading", "no_peers", "revision", "anomaly", "pending"];
-const dayLabels = {
-  observed: ["就绪", "就绪"],
-  listed: ["已收录", "已收录"],
+const periodLabels = {
   bundled: ["包内日期待核实", "待核实"],
-  non_session: ["无 · 非交易日", "休市"],
-  calendar_gap: ["交易日缺记录", "缺记录"],
-  empty: ["无 · 确认无数据", "无数据"],
+  empty: ["无增量", "无增量"],
   unpublished: ["尚未发布", "未发布"],
   not_provided: ["不提供", "不提供"],
   declared: ["有日期声明", "已声明"],
   not_listed: ["数据源未声明", "未声明"],
   outside_range: ["数据源未声明", "未声明"],
+};
+const calendarLabels = {
+  ready: "就绪",
+  downloading: "下载中",
+  no_increment: "无增量",
+  unknown: "未知",
+  not_downloaded: "未下载",
 };
 const daySourceLabels = {
   covered: "数据源已覆盖",
@@ -21,14 +24,10 @@ const daySourceLabels = {
   not_provided: "数据源不提供",
   unknown: "数据源未声明",
 };
-const downloadLabels = {
-  local: ["就绪", "就绪"],
-  missing: ["本地缺失", "缺包"],
-  downloading: ["下载中", "下载中"],
-  pending: ["待处理", "待处理"],
-  no_peers: ["待处理 · 暂无可用节点", "待处理"],
-  revision: ["需处理 · 有新版本", "需处理"],
-  anomaly: ["需处理 · 文件异常", "需处理"],
+const downloadDetails = {
+  no_peers: "暂无可用节点",
+  revision: "有新版本",
+  anomaly: "文件异常",
 };
 const coverageLevels = [["year", "年", "往年"], ["month", "月", "本年"], ["day", "日", "本月"]];
 const nativeKinds = { year: "年包", month: "月包", day: "日包" };
@@ -110,18 +109,15 @@ function progressCell(row, years, level, title) {
 }
 
 function periodButton(row, level, focus, today) {
-  const { period, counts, state, source_status: source, package_status: packageStatus } = row;
+  const { period, counts, state, source_status: source, package_status: packageStatus,
+    calendar_status: calendarStatus = "unknown" } = row;
   const total = count(counts);
   const isDay = level === "day";
   const exact = Number.isInteger(row.rows);
   const periodState = !isDay && state === "bundled" && exact
     ? ["已由归档覆盖", "归档内"]
-    : dayLabels[state] || dayLabels.not_listed;
-  const emptyPeriod = state === "empty" || state === "non_session";
-  const noData = emptyPeriod && row.rows === 0 && (!isDay || source === "covered");
-  const showDateState = emptyPeriod || state === "calendar_gap"
-    || (state === "bundled" && packageStatus === "local");
-  const [dayState, dayShort] = (!showDateState && downloadLabels[packageStatus]) || periodState;
+    : periodLabels[state] || periodLabels.not_listed;
+  const noData = isDay ? calendarStatus === "no_increment" : state === "empty" && row.rows === 0;
   const packages = countDescription(counts);
   const kinds = ["year", "month", "day"].filter((kind) => row.kinds?.[kind]).map(
     (kind) => `${num(row.kinds[kind])} ${nativeKinds[kind]}`,
@@ -129,24 +125,23 @@ function periodButton(row, level, focus, today) {
   const date = periodDate(period);
   const records = exact
     ? `${num(row.rows)} 条`
-    : (source === "covered" || total || state === "bundled" ? "条数待核实" : "");
-  const text = total ? `${num(counts.local || 0)}/${num(total)} 包` : periodState[1];
-  const detail = [date, records, isDay && dayState, isDay && state === "observed" && "本地有数据",
-    daySourceLabels[source], !isDay && !total && periodState[0], packages, kinds].filter(Boolean).join(" · ");
+    : (!isDay && (total || state === "bundled") ? "条数未知" : "");
+  const text = isDay ? calendarLabels[calendarStatus] : total ? `${num(counts.local || 0)}/${num(total)} 包` : periodState[1];
+  const detail = [date, records, isDay && text, noData && state === "non_session" && "非交易日",
+    daySourceLabels[source], downloadDetails[packageStatus], !isDay && !total && periodState[0],
+    packages, kinds].filter(Boolean).join(" · ");
   const dayAttributes = isDay
-    ? `data-source-status="${esc(source || "unknown")}" data-day-state="${esc(state)}"
-       data-package-status="${esc(showDateState ? "" : packageStatus || "")}"`
+    ? `data-calendar-status="${esc(calendarStatus)}" data-source-status="${esc(source || "unknown")}"
+       data-package-status="${esc(packageStatus || "")}"`
     : "";
   const dateText = isDay ? Number(date.slice(-2)) : level === "month" ? `${Number(date.slice(-2))}月` : date;
-  return `<button class="coverage-period${state === "observed" ? " has-observation" : ""}${noData ? " is-no-data" : ""}" type="button"
+  return `<button class="coverage-period${noData ? " is-no-data" : ""}" type="button"
     data-coverage-${level}="${esc(period)}" ${dayAttributes}
     ${isDay && date === today ? 'aria-current="date"' : ""}
     aria-pressed="${focus === period}" aria-label="${esc(detail)}" title="${esc(detail)}">
     <strong>${dateText}</strong>
     ${records ? `<span class="coverage-period-records">${esc(records).replaceAll(",", ",<wbr>")}</span>` : ""}
-    <span class="coverage-period-state">${isDay
-      ? `<span class="coverage-period-state-full">${esc(dayState)}</span><span class="coverage-period-state-short" aria-hidden="true">${esc(dayShort)}</span>`
-      : esc(text)}</span>
+    <span class="coverage-period-state">${esc(text)}</span>
     ${!isDay && total ? packageMarks(counts) : ""}
   </button>`;
 }
