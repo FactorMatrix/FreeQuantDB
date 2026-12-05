@@ -1,10 +1,12 @@
 # FreeQuantDB 数据共享标准
 
-共享从已标准化的 Parquet 文件开始。一个数据集的不同频率分别使用 `市场/资产/数据类型/频率` 标识。行情、财报、预估和公告都沿用同一套年、月、日分包和日期声明。分包粒度决定一份文件装多少日期，频率决定每条数据的含义。将日包合成月包时，日线还是日线，分钟线还是分钟线。
+准备允许再次分发的标准化 Parquet，然后生成包描述、导出静态目录、启动做种。把公开目录的 `index.json` 地址发给下载者。目录站点提供 JSON，Parquet 由 BitTorrent 节点传输。数据的字段含义、单位、时区和使用许可可随目录放在单独的 README。
+
+内置格式的行情用 `fqdb publish`。财报、预估、公告等自定义数据用 `fqdb catalog describe`，作者自行声明列定义。两种方式都生成逐日条数、文件 SHA-256 和磁力链接。发布者和下载者都需要使用支持 `daily_rows` 的 FQDB，例如当前源码版。[Python 安装说明](PYTHON_SUPPORT.md)
 
 ## 数据集及提供范围
 
-公开目录由根索引、数据集索引和包描述组成。文件路径与本地数据路径镜像对应。
+同一个数据集使用稳定的 `市场/资产/数据类型` 标识，每个频率单独设目录。四段路径各为 1 至 64 个字符，以小写字母或数字开头，其余字符可用小写字母、数字、下划线和连字符。独立发布的数据使用自己的标识，便于下载者区分不同来源或口径的数据。频率描述记录本身的频率，分包周期决定一份文件装多少日期。日线封成月包后仍是日线。
 
 ```text
 catalog/index.json
@@ -13,9 +15,21 @@ catalog/xx/stock/forecast/1d/2025/03/20250303.parquet.json
 data/xx/stock/forecast/1d/2025/03/20250303.parquet
 ```
 
-根索引使用 `schema_version: 5`，`datasets` 与 `packages` 分别列出相对于 `catalog/` 的索引和包描述路径。目录同步只读取根索引列出的对象。下载者从包描述取得原始磁力，分享的是 Parquet 文件。
+年、月、日包的路径固定。下表以 `xx/stock/forecast/1d` 为例，命令中的包描述路径从数据集标识开始。
 
-下例是一个合成预估数据集。`kind` 可用 `market` 或 `event`。行情列的类型和字段顺序见[行情说明](MARKET_DATA.md)；自定义事件将标的列声明为字符串，将时间列声明为日期或带时区的时间戳。Parquet 字段名称和顺序须等于 `fields`，标的和时间列都必须有值。同一天、同一标的的不同事件可以在同一个日包里。
+| 包周期 | 相对于 `catalog/xx/stock/forecast/1d/` 的包描述路径 |
+| --- | --- |
+| 日 `YYYYMMDD` | `2025/03/20250303.parquet.json` |
+| 月 `YYYYMM` | `2025/03/202503.parquet.json` |
+| 年 `YYYY` | `2025/2025.parquet.json` |
+
+根索引使用 `schema_version: 5`。`datasets` 列出数据集索引，`packages` 列出包描述，均为相对于公开目录根的路径。同步时只读取根索引列出的文件，每份包描述的所属数据集必须也在根里。导出命令会生成根索引。
+
+## 发布一个自定义日包
+
+以下以两条合成预估记录为例。真实发布时替换为你自己的已标准化 Parquet，给工作目录、数据集标识和列名选用自己的值。每份 Parquet 的列名和顺序须与 `fields` 一致。标的列须为非空字符串，时间列须为非空日期或带时区的时间戳。同一天同一标的可以有多条不同事件，逐日计数按实际记录行数计算。日期按时间列的时区分组。
+
+把下面的内容保存为 `event-index.json`。行情用 `kind: "market"`，预估、财报和公告用 `kind: "event"`。示例提供 3 月 3 日至 7 日的一个范围，其中 3 月 3 日有数据、3 月 4 日已确认无增量。
 
 ```json
 {
@@ -25,7 +39,7 @@ data/xx/stock/forecast/1d/2025/03/20250303.parquet
   "fields": ["instrument", "event_date", "estimate"],
   "instrument_column": "instrument",
   "time_column": "event_date",
-  "provided_range": {"start_date": "2025-03-01", "end_date": "2025-03-07"},
+  "provided_range": {"start_date": "2025-03-03", "end_date": "2025-03-07"},
   "period_states": {
     "2025-03-04": "empty",
     "2025-03-06": "unpublished",
@@ -34,16 +48,39 @@ data/xx/stock/forecast/1d/2025/03/20250303.parquet
 }
 ```
 
+示例输入 `forecast-20250303.parquet` 有以下三列，保留表中的列顺序。
+
+| `instrument`（字符串） | `event_date`（日期） | `estimate`（双精度数值） |
+| --- | --- | ---: |
+| `DEMO-A` | `2025-03-03` | 1.5 |
+| `DEMO-B` | `2025-03-03` | 2.5 |
+
+在存放已标准化 Parquet 和数据集索引的目录中执行以下命令。使用绝对路径指定输入文件和导出目录，即使后台从其他工作目录启动也能定位文件。`package` 和 `--relative` 使用目录内的相对路径。示例配置文件独立保存最近使用的数据根。
+
+```bash
+export FQDB_USER_CONFIG="$PWD/fqdb-author-config.json"
+package=xx/stock/forecast/1d/2025/03/20250303.parquet.json
+
+fqdb -d "$PWD/author" catalog import "$PWD/event-index.json" --relative xx/stock/forecast/1d/index.json
+fqdb -d "$PWD/author" catalog describe "$package" --input-file "$PWD/forecast-20250303.parquet"
+fqdb -d "$PWD/author" catalog check "$package"
+fqdb -d "$PWD/author" catalog export "$PWD/public-catalog" --execute
+```
+
+`catalog describe` 从输入创建做种用的本地快照，并在 `./author/catalog/` 写包描述。成功后示例包的 `rows` 是 `2`，`daily_rows` 是 `{"2025-03-03": 2}`。检查命令核对字段、大小、整包行数和日期覆盖等统计。导出结果 `./public-catalog/` 将给下载者同步目录。
+
+## 每天怎样声明
+
 | 日期情况 | 声明和客户端行为 |
 | --- | --- |
-| 有记录 | 发布该日的真实 Parquet，或者把该日收入有效的月包、年包，并给出该日条数。 |
-| 确认无数据 | 当日可以声明为 `empty`，或由包描述的 `daily_rows` 明确记为 0。 |
-| 非交易日 | 使用 `non_session` 明确标注休市，客户端显示 0 条。 |
-| 尚未发布 | 当日可显式声明为 `unpublished`。已声明范围内未收录、没有其他可用日期证据的日期也按尚未发布显示。 |
-| 不提供 | 当日可以声明为 `not_provided`。位于 `provided_range` 两端之外的日期按不提供显示。提供了截至 3 月 7 日的数据时，3 月 8 日及以后就是不提供。 |
-| 数据源未声明 | 缺少逐日条数和明确日期声明时，日期显示「未知」。只有起止范围的旧归档仍可用于下载和查看整包总量。 |
+| 有记录 | 发布日包，或把该日收入对应的月包、年包，并在 `daily_rows` 写正整数。下载者根据本地文件和任务状态看到「就绪」「下载中」或「未下载」。 |
+| 确认无数据 | 当天没有包时，在数据集索引的 `period_states` 写 `empty`。封档包内已确认无记录的日期可以在 `daily_rows` 写 `0`。看板显示「无增量 · 0 条」。 |
+| 确认休市 | 在 `period_states` 写 `non_session`。看板同样显示「无增量 · 0 条」，日期详情注明非交易日。 |
+| 尚未发布 | 可以显式写 `unpublished`。日期条数在看板显示「未知」，日期详情可注明尚未发布。 |
+| 不提供 | 可以显式写 `not_provided`，或用 `provided_range` 划定提供范围。日期详情注明不提供。 |
+| 未声明 | 缺少逐日条数或明确声明的日期显示「未知」。 |
 
-`provided_range` 的两端都包含在内。发布下一段数据时，同步扩大范围并更新受影响的日期声明。`period_states` 用 ISO 日期作为键，适用于整个数据集在该日的发布状态。只有日期声明、暂时没有包的索引也可以发布。明确为空、未发布或不提供的日期通过目录同步，无须为这些日期制作零行 Parquet 或磁力。声明和包内记录必须一致。
+`provided_range` 的两端都包含在内。`period_states` 用 `YYYY-MM-DD` 作为键，适用于同一数据集和频率的全部包。更新时编辑完整的数据集索引，保留其他日期的声明，按需扩大范围。当天从尚未发布变成有数据时，先移除与记录冲突的日期状态，再生成包描述。只有日期声明时同样可以重新导入并导出索引，确认无增量的日期无需创建空 Parquet。
 
 ## 发布包和封档
 
@@ -63,30 +100,45 @@ data/xx/stock/forecast/1d/2025/03/20250303.parquet
 
 月和年合计都从 JSON 内的逐日条数汇总。日、月、年包同时覆盖某日时，使用最细粒度的一份声明。已核实的封档包可以在提供范围内将 `daily_rows` 延伸到周期两端，并为已经确认无记录的日期写 `0`。没有证据的日期保留未声明。
 
-包描述含 `daily_rows` 时请使用支持该字段的 FQDB。PyPI 0.1.2 的目录解析器需要升级才能同步含逐日条数的目录。
+## 发布内置格式的行情
 
-已过去的年份默认提供年包。当前年已结束且校验完整的月份提供月包，正在更新的月份按日提供日包。发布者可以在任一时期共享已有数据，只有通过完整性校验的已结束时期才能替代其细分发现入口。
-
-行情发布可用 `fqdb publish`。先注册该频率的标准行情定义，再发布已经标准化的输入。收齐后用 `--aggregate --complete` 封档。
+用 `fqdb -d "$PWD/author" datasets` 查看内置本地行情合同模板。从返回数组中取所需数据集对象，保存为 `market-contract.json`。核定该数据的来源、再分发许可、价格与量额单位、K 线时间含义和交易日口径，核定后在本地合同设置 `"units_confirmed": true`。公开目录由程序从本地合同生成所需字段。[行情字段规范](MARKET_DATA.md)
 
 ```bash
-fqdb -d ./author publish cn/stock/base ./daily.parquet --frequency 1d
-fqdb -d ./author publish cn/stock/base --frequency 1d --aggregate --granularity month --period 202501 --complete
-fqdb -d ./author publish cn/stock/base --frequency 1d --aggregate --granularity year --period 2025 --complete
+fqdb -d "$PWD/author" register "$PWD/market-contract.json"
+fqdb -d "$PWD/author" publish cn/stock/base "$PWD/daily.parquet" --frequency 1d --granularity day
+fqdb -d "$PWD/author" publish cn/stock/base --frequency 1d --aggregate --granularity month --period 202501 --complete
+fqdb -d "$PWD/author" publish cn/stock/base --frequency 1d --aggregate --granularity year --period 2025 --complete
 ```
 
-封档要求时期已经结束。行情使用可信交易日历和逐日标的、行数证据校验完整性。交易日历不能覆盖区间时，发布者可以声明提供范围，并逐日提供有效记录或显式空态来证明覆盖。范围内的 `unpublished` 会阻止封档。
+日线按 `trading_date` 归入日包。分钟线需要可靠的交易日归属，多交易日输入可用 `--trading-dates-file` 提供按 Parquet 行顺序排列的 ISO 日期数组。属于下一交易日的夜盘仍归到其交易日的包中。
 
-已有标准化事件 Parquet 的作者可以直接生成包描述。`--input-file` 从作者指定的文件生成本地不可变快照，发布者可以沿用自己的列定义。日、月和年包的命名方式相同。
+封月包要先收齐该月日包。封年包使用已核验的月包和日包。封档要求时期已结束，需有逐日标的状态与预期行数。用本地行情合同的 `calendars` 提供交易日期，用 `instruments` 提供日期到标的状态和预期条数的映射。交易日历无法覆盖区间时，可以按提供范围逐日证明有记录或确认无增量。范围内的 `unpublished` 会阻止封档。
+
+通过 `catalog describe` 发布的自定义月包、年包也要遵守同样的日期和计数规则。作者准备对应时期的标准化 Parquet，再按该周期的路径生成描述。自动合并、重建配方和依据配方省略子包适用于下文的标准行情归档。
+
+## 对外发布、验收和修订
+
+1. 将导出目录里的根索引、数据集索引和包描述按原路径部署到静态站点。分享可直接读取的 HTTPS `index.json` 地址。用 GitHub 托管时使用 Raw 或静态站点地址。更换目录快照时先上传新描述，再更新根索引。修改同一路径下的描述时，优先一次性发布整个快照。
+2. 在发布端为数据集启动做种，并保留发布时的 Parquet、数据根和相关做种状态。更正文件时重新执行 `publish` 或 `catalog describe`，导出新的目录快照。包路径随数据期保持稳定，文件字节改变会生成新的 BT info-hash。只更新无增量声明时重新导入数据集索引并导出即可。
+3. 用另一台设备或独立数据根接入你发布的目录，下载一个明确的包。下载后可在该包详情点击「校验本地哈希」，或比对实际文件的 SHA-256 与目录的 `sha256`。若要验收接力做种，让下载端从自己的副本做种。原提供端下线后，再用一个空数据根下载同一包并核对 SHA-256。
 
 ```bash
-fqdb -d ./author catalog import ./event-index.json --relative xx/stock/forecast/1d/index.json
-fqdb -d ./author catalog describe xx/stock/forecast/1d/2025/03/20250303.parquet.json --input-file ./events.parquet
-fqdb -d ./author catalog export ./public-catalog --execute
-fqdb -d ./author provider start --dataset xx/stock/forecast/1d
+# 发布端
+fqdb -d "$PWD/author" provider start --dataset xx/stock/forecast/1d
+fqdb -d "$PWD/author" provider status
+
+# 下载端将示例地址替换为发布者提供的目录链接
+export FQDB_USER_CONFIG="$PWD/fqdb-reader-config.json"
+package=xx/stock/forecast/1d/2025/03/20250303.parquet.json
+fqdb -d "$PWD/reader" catalog add https://example.org/fqdb/index.json
+fqdb -d "$PWD/reader" catalog download "$package"
+fqdb -d "$PWD/reader" catalog check "$package"
 ```
 
-`catalog export` 将根索引和描述导出到单独的目录。将该目录作为静态文件发布即可供其他人同步。`catalog describe` 和目录导出均为本地操作，对外发布和启动做种由提供者执行。普通磁力包及自定义事件包可以只发布完整文件；客户端字节重建配方目前适用于下面的标准行情写入规则。
+也可以在看板的「设置 → 目录源」验证并启用发布者的目录。每次同步使用选定来源的单个快照，验证独立目录时请为它使用单独的数据根。
+
+发布自己的目录后即可分享给别人。希望由 FreeQuantDB 官方目录收录，可在项目仓库提交 PR，附目录地址、数据说明、再分发许可和下载验证结果，供维护者审核。公开提交使用导出的 JSON 元数据。若在 PR 中提交目录文件，需要保留已有的根索引条目，并把新增的数据集和包路径加入对应列表。[官方目录结构](../catalog/README.md)
 
 ## 本地重建规则
 

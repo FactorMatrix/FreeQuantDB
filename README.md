@@ -22,10 +22,12 @@ FreeQuantDB 将整理后的数据保存为统一的 Parquet 格式，通过磁�
 
 ### （一）网页管理
 
-需要 Python 3.11+。在终端中安装并启动管理网页：
+需要 Python 3.11+ 和 Git。用新虚拟环境安装支持逐日条数的当前源码版，再启动管理网页。
 
 ```bash
-pip install fqdb
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install 'git+https://github.com/FactorMatrix/FreeQuantDB.git'
 fqdb gateway
 ```
 
@@ -131,6 +133,8 @@ fqdb subscribe cn/stock/base --frequency 1d --download
 | `option` | — | — | — | — | — | — |
 
 ## 六、文档与许可
+
+要分享自己的数据，可以按发布指南从标准化 Parquet 生成目录，部署 JSON 并开启做种。[发布自己的数据](docs/DATA_SHARING_STANDARD.md)
 
 [数据共享标准](docs/DATA_SHARING_STANDARD.md) · [管理网页](docs/DASHBOARD.md) · [行情字段](docs/MARKET_DATA.md) · [Python 与开发环境](docs/PYTHON_SUPPORT.md) · [架构](docs/ARCHITECTURE.md)
 

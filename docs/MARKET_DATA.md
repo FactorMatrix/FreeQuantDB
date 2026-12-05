@@ -34,4 +34,4 @@ data/cn/stock/base/1d/2005/2005.parquet
 
 ## 下载与校验
 
-官方磁力说明可同步到本机，也可从同结构的镜像或本地文件导入。下载完成采用 BitTorrent 分片校验结果。可在包详情点击「校验本地哈希」离线复检文件。需要比较目录与 Parquet 实际行数、字段和日期覆盖时，可运行 `fqdb catalog check`。[数据下载](../catalog/README.md)
+官方磁力说明可同步到本机，也可从同结构的镜像或本地文件导入。下载完成采用 BitTorrent 分片校验结果。可在包详情点击「校验本地哈希」离线复检文件。使用 `fqdb catalog check cn/stock/base/1d/2005/2005.parquet.json` 可比较 A 股 2005 年包的实际字段、行数和日期覆盖。[数据下载](../catalog/README.md)
