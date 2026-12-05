@@ -137,6 +137,7 @@ export async function bindOverviewCoverage(ctx, root) {
   const pages = $("#coverage-year-pages", root);
   const view = $("#coverage-view", root);
   const details = $("#coverage-details", root);
+  const packageDialog = $("#package-detail");
   if (!rows.length) {
     matrix.innerHTML = empty("暂无数据集", "更新磁力链接后可查看数据包覆盖。");
     $(".coverage-matrix-footer", root).hidden = true;
@@ -170,6 +171,7 @@ export async function bindOverviewCoverage(ctx, root) {
   const detailTotal = $("#coverage-detail-total", root);
   const latest = $("#coverage-latest", root);
   let current, trigger, editing, sequence = 0, yearPage = 0;
+  let detailPointer, closeOnPointerExit;
 
   function rowLabel(row) {
     return `${datasetLabel(row)} · ${human(row.frequency)}`;
@@ -277,11 +279,11 @@ export async function bindOverviewCoverage(ctx, root) {
         const day = result.days.find((item) => item.period === button.dataset.coverageDay);
         for (const item of $$("[data-coverage-day]", view)) item.setAttribute("aria-pressed", String(item === button));
         $("#coverage-day-detail", view).textContent = button.getAttribute("aria-label");
-        if (day.path) ctx.run(() => openPackage(ctx, day.path));
+        if (day.path) openCoveragePackage(day.path);
       };
     });
     $$("[data-coverage-package]", view).forEach((button) => {
-      button.onclick = () => ctx.run(() => openPackage(ctx, button.dataset.coveragePackage));
+      button.onclick = () => openCoveragePackage(button.dataset.coveragePackage);
     });
     $("#coverage-open-dataset", view).onclick = () => {
       ctx.state.year = result.year;
@@ -293,6 +295,11 @@ export async function bindOverviewCoverage(ctx, root) {
         dataset: current.dataset, frequency: current.frequency, year: result.year, month: focus.month ? result.month : "",
       });
     };
+  }
+
+  function openCoveragePackage(path) {
+    detailPointer = null;
+    return ctx.run(() => openPackage(ctx, path));
   }
 
   function coverage(row, { first_year, last_year }, focus = {}) {
@@ -319,9 +326,11 @@ export async function bindOverviewCoverage(ctx, root) {
     }
   }
 
-  function openDetails(row, button) {
+  function openDetails(row, button, event) {
     current = row;
     trigger = button;
+    closeOnPointerExit = event.pointerType === "mouse";
+    detailPointer = closeOnPointerExit ? [event.clientX, event.clientY] : null;
     heading.textContent = rowLabel(row);
     selectedYear.textContent = detailTotal.textContent = latest.textContent = "";
     view.replaceChildren();
@@ -330,6 +339,16 @@ export async function bindOverviewCoverage(ctx, root) {
     $(".coverage-details-body", details).scrollTop = 0;
     const year = button.dataset.coverageYear;
     return load(year ? { year } : {});
+  }
+
+  function trackDetailsPointer(event) {
+    if (!closeOnPointerExit || event.pointerType !== "mouse" || !details.open || packageDialog.open) return;
+    // Native dialog backdrops also target the dialog, so compare its visible bounds.
+    const { left, top, right, bottom } = details.getBoundingClientRect();
+    const inside = ([x, y]) => x >= left && x < right && y >= top && y < bottom;
+    const next = event.type === "pointerleave" ? null : [event.clientX, event.clientY];
+    if (detailPointer && inside(detailPointer) && (!next || !inside(next))) details.close();
+    detailPointer = next;
   }
 
   function openSettings(row) {
@@ -375,7 +394,7 @@ export async function bindOverviewCoverage(ctx, root) {
     const button = event.target.closest("[data-coverage-select], [data-coverage-year]");
     if (!button) return;
     const row = byScope.get(button.closest("[data-coverage-row]").dataset.coverageRow);
-    ctx.run(() => openDetails(row, button));
+    ctx.run(() => openDetails(row, button, event));
   };
   pages.onclick = (event) => {
     const button = event.target.closest("[data-year-step]");
@@ -386,6 +405,8 @@ export async function bindOverviewCoverage(ctx, root) {
     $("button:not([disabled])", pages)?.focus();
   };
   $("#coverage-close-details", root).onclick = () => details.close();
+  details.onpointermove = trackDetailsPointer;
+  details.onpointerleave = trackDetailsPointer;
   details.onclose = () => {
     if (details.open) return;
     sequence++;

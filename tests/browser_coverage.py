@@ -66,6 +66,58 @@ def prepare_periods(root):
     return Client(config.root)
 
 
+def check_mouse_leave(page):
+    page.set_viewport_size({"width": 2000, "height": 900})
+    trigger = page.locator('#coverage-matrix [data-coverage-select="cn/stock/base/1d"]')
+    details = page.locator("dialog#coverage-details")
+    trigger.scroll_into_view_if_needed()
+    button = trigger.bounding_box()
+    x, y = button["x"] + 3, button["y"] + button["height"] / 2
+    page.mouse.click(x, y)
+    previous = details.locator('[data-coverage-year="2025"]')
+    expect(previous).to_be_visible()
+    box = details.bounding_box()
+    assert x < box["x"], "This case needs an opening click outside the dialog."
+    page.mouse.move(box["x"] - 5, y, steps=8)
+    expect(details).to_be_visible()
+    previous.hover()
+    previous.click()
+    expect(previous).to_have_attribute("aria-pressed", "true")
+    details.locator("#coverage-year-heading").hover()
+    page.mouse.move(2, 2, steps=10)
+    expect(details).to_be_hidden()
+    expect(trigger).to_be_focused()
+    trigger.press("Enter")
+    previous.hover()
+    page.mouse.move(2, 2, steps=10)
+    expect(details).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(details).to_be_hidden()
+    expect(trigger).to_be_focused()
+
+
+def check_touch(page):
+    trigger = page.locator('#coverage-matrix [data-coverage-select="cn/stock/base/1d"]')
+    trigger.tap()
+    details = page.locator("dialog#coverage-details")
+    previous = details.locator('[data-coverage-year="2025"]')
+    previous.tap()
+    expect(previous).to_have_attribute("aria-pressed", "true")
+    heading = details.locator("#coverage-selected-name").bounding_box()
+    x, y = heading["x"] + 8, heading["y"] + heading["height"] / 2
+    session = page.context.new_cdp_session(page)
+    try:
+        for event, points in (
+            ("touchStart", [{"x": x, "y": y}]), ("touchMove", [{"x": 1, "y": y}]), ("touchEnd", []),
+        ):
+            session.send("Input.dispatchTouchEvent", {"type": event, "touchPoints": points})
+    finally:
+        session.detach()
+    expect(details).to_be_visible()
+    details.get_by_role("button", name="关闭", exact=True).tap()
+    expect(details).to_be_hidden()
+
+
 def check_boards(page, root):
     matrix = page.locator("#coverage-matrix")
     details_panel = page.locator("dialog#coverage-details")
@@ -193,8 +245,16 @@ def check_boards(page, root):
     expect(tile("day", "20261118")).to_contain_text("1/1")
     expect(tile("day", "20261119")).to_contain_text("未列出当日记录")
     tile("day", "20261118").click()
-    expect(page.locator("#package-detail")).to_contain_text("2026-11-18")
-    page.locator("#close-package").click()
+    package_detail = page.locator("#package-detail")
+    expect(package_detail).to_contain_text("2026-11-18")
+    drawer = package_detail.bounding_box()
+    outer = details_panel.bounding_box()
+    x = drawer["x"] + drawer["width"] - 4
+    assert x > outer["x"] + outer["width"]
+    page.mouse.move(x, drawer["y"] + 10, steps=10)
+    expect(details_panel).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(package_detail).to_be_hidden()
     expect(page.locator("#coverage-details:modal")).to_be_visible()
     tile("day", "20261119").click()
     expect(page.locator("#coverage-day-detail")).to_contain_text("未列出当日记录")
@@ -336,7 +396,13 @@ def main():
             page.on("pageerror", lambda exc: errors.append(str(exc)))
             try:
                 page.goto(addr)
+                check_mouse_leave(page)
+                page.set_viewport_size({"width": 1366, "height": 900})
                 check_boards(page, root)
+                touch_page = browser.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+                touch_page.on("pageerror", lambda exc: errors.append(str(exc)))
+                touch_page.goto(addr)
+                check_touch(touch_page)
                 assert not errors, errors
             finally:
                 browser.close()
