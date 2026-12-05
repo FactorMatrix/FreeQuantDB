@@ -223,11 +223,13 @@
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
+  background: var(--bg);
 }
 .coverage-controls {
-  padding: 12px 16px;
-  display: grid;
-  gap: 9px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  padding: 8px 16px;
 }
 .coverage-settings-dialog {
   width: min(380px, calc(100% - 24px));
@@ -273,25 +275,49 @@
 .coverage-latest:empty, .coverage-status:empty, #coverage-day-detail:empty {
   display: none;
 }
-.coverage-level {
-  padding: 13px 16px;
-  border-top: 1px solid var(--line);
+#coverage-view {
+  display: grid;
+  gap: 12px;
+  padding: 12px 16px;
+}
+.coverage-stage {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--card);
 }
 .coverage-level-heading {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 6px 12px;
-  margin-bottom: 9px;
+  gap: 3px 10px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  border-radius: 5px 5px 0 0;
+  background: var(--subtle);
 }
 .coverage-level-heading h3 {
-  font-size: 16px;
+  font-size: 17px;
+  line-height: 1.4;
   margin: 0;
 }
+.coverage-stage-context {
+  padding-inline-start: 10px;
+  border-inline-start: 1px solid var(--border);
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+.coverage-level-heading .panel-meta { margin-inline-start: auto; }
 .coverage-periods {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(82px, 1fr));
   gap: 5px;
+  margin: 10px 12px;
+}
+.coverage-periods-month {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
 }
 .coverage-periods-day {
   grid-template-columns: repeat(auto-fill, minmax(69px, 1fr));
@@ -341,6 +367,12 @@
   border-color: var(--blue);
   box-shadow: inset 0 0 0 1px var(--blue);
 }
+.coverage-periods-year [aria-pressed="true"], .coverage-periods-month [aria-pressed="true"] {
+  background: var(--blue-bg);
+}
+.coverage-periods-year [aria-pressed="true"] strong, .coverage-periods-month [aria-pressed="true"] strong {
+  color: var(--blue);
+}
 .coverage-period:hover {
   border-color: var(--blue);
 }
@@ -355,6 +387,11 @@
   height: 6px;
   border-radius: 1px;
   background: var(--muted);
+}
+.coverage-periods-year .coverage-marks { flex-wrap: nowrap; }
+.coverage-periods-year .coverage-mark {
+  flex: 0 1 6px;
+  min-width: 1px;
 }
 .coverage-mark.is-local { background: var(--cell-local); }
 .coverage-mark.is-missing { background: var(--cell-missing); }
@@ -391,9 +428,6 @@
 }
 .coverage-footer .text-link {
   margin-inline-start: auto;
-}
-#coverage-day-detail {
-  margin: 0 16px 9px;
 }
 .overview-activity, .overview-attention {
   display: flex;
@@ -437,10 +471,18 @@
   background: var(--hover);
   color: var(--blue);
 }
+@media (min-width: 940px) {
+  .coverage-periods-month { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+}
 @media (max-width: 600px) {
   .overview-metrics .metric-card { padding: 12px; }
   .overview-metrics .metric-card strong { font-size: 19px; }
-  .coverage-level, .coverage-controls { padding-inline: 12px; }
+  #coverage-view { padding: 8px; gap: 8px; }
+  .coverage-controls { padding-inline: 12px; }
+  .coverage-periods { margin: 8px; }
+  .coverage-periods-year { grid-template-columns: repeat(auto-fill, minmax(73px, 1fr)); }
+  .coverage-periods-month { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .coverage-level-heading { padding: 6px 8px; }
   .coverage-details {
     width: calc(100% - 16px);
     max-width: none;

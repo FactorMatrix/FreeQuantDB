@@ -43,16 +43,16 @@ export async function overview(ctx) {
       </div>
       <dialog id="coverage-details" class="coverage-details" aria-labelledby="coverage-selected-name">
         <div class="panel-header">
-          <div><h2 id="coverage-selected-name" tabindex="-1"></h2><span class="panel-meta" id="coverage-selected-year"></span></div>
+          <h2 id="coverage-selected-name" tabindex="-1"></h2>
           <button id="coverage-close-details" class="button" type="button">关闭</button>
         </div>
         <div class="coverage-details-body">
-          <div class="coverage-controls">
+          <p class="panel-note coverage-status" id="coverage-status" role="status"></p>
+          <div id="coverage-view"></div>
+          <div class="coverage-controls" id="coverage-summary" hidden>
             <p class="panel-meta" id="coverage-detail-total"></p>
             <p class="panel-meta coverage-latest" id="coverage-latest"></p>
           </div>
-          <p class="panel-note coverage-status" id="coverage-status" role="status"></p>
-          <div id="coverage-view"></div>
         </div>
       </dialog>
       <dialog id="coverage-settings-dialog" class="coverage-settings-dialog" aria-labelledby="coverage-settings-title" aria-describedby="coverage-settings-scope">

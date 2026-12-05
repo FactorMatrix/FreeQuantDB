@@ -1,6 +1,7 @@
 """Chromium acceptance of package calendars using isolated synthetic data."""
 
 import argparse
+from calendar import monthrange
 from datetime import date
 from pathlib import Path
 import re
@@ -100,6 +101,7 @@ def check_touch(page):
     trigger = page.locator('#coverage-matrix [data-coverage-select="cn/stock/base/1d"]')
     trigger.tap()
     details = page.locator("dialog#coverage-details")
+    check_calendar_stages(details, touch=True)
     previous = details.locator('[data-coverage-year="2025"]')
     previous.tap()
     expect(previous).to_have_attribute("aria-pressed", "true")
@@ -116,6 +118,52 @@ def check_touch(page):
     expect(details).to_be_visible()
     details.get_by_role("button", name="关闭", exact=True).tap()
     expect(details).to_be_hidden()
+
+
+def check_calendar_stages(details, *, touch=False):
+    stages = details.locator("section[data-coverage-stage]")
+    expect(stages).to_have_count(3)
+    assert stages.evaluate_all("items => items.map(item => item.dataset.coverageStage)") == ["year", "month", "day"]
+    for kind, title in (("year", "年"), ("month", "月"), ("day", "日")):
+        heading = stages.locator(f"#coverage-{kind}-heading")
+        expect(heading).to_have_text(title)
+        assert heading.evaluate("""heading => {
+            const stage = heading.closest('section'), bounds = stage.getBoundingClientRect();
+            const first = stage.querySelector('button').getBoundingClientRect();
+            const next = stage.nextElementSibling;
+            return first.top >= heading.getBoundingClientRect().bottom - 1
+                && (!next || next.getBoundingClientRect().top >= bounds.bottom - 1);
+        }""")
+    year, month, day = (stages.nth(index) for index in range(3))
+
+    def select(button):
+        if touch:
+            button.tap()
+        else:
+            button.click()
+        expect(button).to_have_attribute("aria-pressed", "true")
+
+    for yyyy in ("2024", "2026"):
+        year_button = year.locator(f'[data-coverage-year="{yyyy}"]')
+        select(year_button)
+        expect(year.locator("#coverage-selected-year")).to_contain_text(f"{yyyy} 年")
+        expect(month.locator("#coverage-month-context")).to_have_text(f"{yyyy} 年")
+        months = month.locator("[data-coverage-month]")
+        assert months.evaluate_all("items => items.map(item => item.dataset.coverageMonth)") == [
+            f"{yyyy}{n:02}" for n in range(1, 13)
+        ]
+        active_month = month.locator('[data-coverage-month][aria-pressed="true"]').get_attribute("data-coverage-month")
+        assert active_month.startswith(yyyy)
+        for index, mm in enumerate((active_month[4:], "02")):
+            if index:
+                select(month.locator(f'[data-coverage-month="{yyyy}{mm}"]'))
+            expect(day.locator("#coverage-day-context")).to_have_text(f"{yyyy} 年 {mm} 月")
+            expect(year_button).to_have_attribute("aria-pressed", "true")
+            expect(month.locator("#coverage-month-context")).to_have_text(f"{yyyy} 年")
+            dates = day.locator("[data-coverage-day]")
+            assert dates.evaluate_all("items => items.map(item => item.dataset.coverageDay)") == [
+                f"{yyyy}{mm}{n:02}" for n in range(1, monthrange(int(yyyy), int(mm))[1] + 1)
+            ]
 
 
 def check_boards(page, root):
@@ -168,6 +216,9 @@ def check_boards(page, root):
     expect(details_panel).to_have_count(1)
     expect(details_panel).to_be_hidden()
     expect(page.locator("#coverage-scope")).to_have_count(0)
+    scope_button(market).click()
+    check_calendar_stages(details_panel)
+    close_details(scope_button(market))
     indices = []
     for scope in (market, events, calendar):
         expect(row(scope)).to_be_visible()
@@ -272,6 +323,8 @@ def check_boards(page, root):
     expect(tile("year", "2026")).to_have_attribute("aria-pressed", "true")
     expect(page.locator("#coverage-event-heading")).to_contain_text("2026")
     expect(page.locator("#coverage-selected-name")).to_contain_text("合成财报事件")
+    expect(coverage.locator('[data-coverage-stage="year"] #coverage-year-heading')).to_have_text("年")
+    expect(coverage.locator('section[data-coverage-stage="month"], section[data-coverage-stage="day"]')).to_have_count(0)
     expect(coverage.locator("[data-coverage-day]")).to_have_count(0)
     expect(coverage.locator("[data-coverage-month]")).to_have_count(0)
     event_rows = coverage.locator("tbody tr")

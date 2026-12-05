@@ -107,17 +107,20 @@ function periodButton(row, level, focus) {
   </button>`;
 }
 
-function panel(level, title, rows, focus, description) {
-  return `<section class="coverage-level" aria-labelledby="coverage-${level}-heading">
+function panel(level, title, rows, focus, context, description) {
+  const contextId = level === "year" ? "coverage-selected-year" : `coverage-${level}-context`;
+  return `<section class="coverage-level coverage-stage" data-coverage-stage="${level}" aria-labelledby="coverage-${level}-heading" aria-describedby="${contextId}">
     <div class="coverage-level-heading"><h3 id="coverage-${level}-heading">${esc(title)}</h3>
+    <span class="coverage-stage-context" id="${contextId}">${esc(context)}</span>
     ${description ? `<span class="panel-meta">${esc(description)}</span>` : ""}</div>
     <div class="coverage-periods coverage-periods-${level}">${rows.map((row) => periodButton(row, level, focus)).join("")}</div>
+    ${level === "day" ? '<p id="coverage-day-detail" class="panel-note" aria-live="polite"></p>' : ""}
   </section>`;
 }
 
 function eventTable(result) {
   const rows = result.events || [];
-  return `<section class="coverage-level" aria-labelledby="coverage-event-heading">
+  return `<section class="coverage-level coverage-stage" data-coverage-stage="event" aria-labelledby="coverage-event-heading">
     <div class="coverage-level-heading"><h3 id="coverage-event-heading">${esc(result.year || "")} 年收录事件</h3>
       <span class="panel-meta">${num(result.event_total || 0)} 个目录包</span></div>
     <p class="panel-note">按目录已收录的日期显示。含多日的包只显示其起止范围。</p>
@@ -167,7 +170,7 @@ export async function bindOverviewCoverage(ctx, root) {
   const settingsStatus = $("#coverage-settings-status", root);
   const status = $("#coverage-status", root);
   const heading = $("#coverage-selected-name", root);
-  const selectedYear = $("#coverage-selected-year", root);
+  const summary = $("#coverage-summary", root);
   const detailTotal = $("#coverage-detail-total", root);
   const latest = $("#coverage-latest", root);
   let current, trigger, editing, sequence = 0, yearPage = 0;
@@ -236,26 +239,25 @@ export async function bindOverviewCoverage(ctx, root) {
       result.latest_local && `本地包记录最晚日期 ${result.latest_local}`,
       result.latest_published && `目录收录至 ${result.latest_published}`,
     ].filter(Boolean).join(" · ");
-    const yearly = result.years.find((row) => row.period === result.year);
-    selectedYear.textContent = yearly
-      ? [`${yearly.period} 年`, coverageKinds(yearly.kinds)].filter(Boolean).join(" · ")
-      : "";
+    summary.hidden = !result.years.length;
     if (!result.years.length) {
       view.innerHTML = empty("暂无已收录数据包");
       return;
     }
-    const month = result.year ? result.year + result.month : "";
+    const month = result.year + result.month;
+    const yearly = result.years.find((row) => row.period === result.year);
+    const yearScope = `${result.year} 年`;
+    const yearSummary = [yearScope, coverageKinds(yearly?.kinds)].filter(Boolean).join(" · ");
     const observed = result.days.filter((day) => day.state === "observed").length;
     const unpublished = result.days.filter((day) => day.state === "calendar_gap").length;
-    const daySummary = [periodDate(month), observed && `本地有记录 ${num(observed)} 天`,
+    const daySummary = [observed && `本地有记录 ${num(observed)} 天`,
       unpublished && `预期日未收录 ${num(unpublished)} 天`].filter(Boolean).join(" · ");
     const yearScroll = $(".coverage-periods-year", view)?.scrollTop;
     view.innerHTML = `
-      ${panel("year", "年", [...result.years].reverse(), result.year)}
+      ${panel("year", "年", [...result.years].reverse(), result.year, yearSummary)}
       ${isEvent ? eventTable(result) : `
-        ${panel("month", "月", result.months, month, `${result.year} 年 · 月包和日包`)}
-        ${panel("day", "日", result.days, "", daySummary)}
-        <p id="coverage-day-detail" class="panel-note" aria-live="polite"></p>
+        ${panel("month", "月", result.months, month, yearScope, "月包和日包")}
+        ${panel("day", "日", result.days, "", `${yearScope} ${result.month} 月`, daySummary)}
       `}
       <div class="coverage-footer">
         <button class="text-link" id="coverage-open-dataset" type="button">查看数据集详情 →</button>
@@ -332,7 +334,7 @@ export async function bindOverviewCoverage(ctx, root) {
     closeOnPointerExit = event.pointerType === "mouse";
     detailPointer = closeOnPointerExit ? [event.clientX, event.clientY] : null;
     heading.textContent = rowLabel(row);
-    selectedYear.textContent = detailTotal.textContent = latest.textContent = "";
+    summary.hidden = true;
     view.replaceChildren();
     details.showModal();
     heading.focus();
