@@ -50,6 +50,7 @@ export async function overview(ctx) {
             <p class="panel-meta coverage-latest" id="coverage-latest"></p>
             <div class="coverage-footer">
               <span class="coverage-key"><i class="coverage-mark is-local"></i>就绪</span>
+              <span class="coverage-key"><i class="coverage-mark is-no-data"></i>无数据</span>
               <span class="coverage-key"><i class="coverage-mark is-missing"></i>本地缺失</span>
               <span class="coverage-key"><i class="coverage-mark is-downloading"></i>下载中</span>
               <span class="coverage-key"><i class="coverage-mark is-anomaly"></i>需处理</span>

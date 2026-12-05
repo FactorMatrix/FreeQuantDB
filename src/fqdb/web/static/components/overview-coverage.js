@@ -117,7 +117,9 @@ function periodButton(row, level, focus, today) {
   const periodState = !isDay && state === "bundled" && exact
     ? ["已由归档覆盖", "归档内"]
     : dayLabels[state] || dayLabels.not_listed;
-  const showDateState = ["empty", "non_session", "calendar_gap"].includes(state)
+  const emptyPeriod = state === "empty" || state === "non_session";
+  const noData = emptyPeriod && row.rows === 0 && (!isDay || source === "covered");
+  const showDateState = emptyPeriod || state === "calendar_gap"
     || (state === "bundled" && packageStatus === "local");
   const [dayState, dayShort] = (!showDateState && downloadLabels[packageStatus]) || periodState;
   const packages = countDescription(counts);
@@ -136,7 +138,7 @@ function periodButton(row, level, focus, today) {
        data-package-status="${esc(showDateState ? "" : packageStatus || "")}"`
     : "";
   const dateText = isDay ? Number(date.slice(-2)) : level === "month" ? `${Number(date.slice(-2))}月` : date;
-  return `<button class="coverage-period ${state === "observed" ? "has-observation" : ""}" type="button"
+  return `<button class="coverage-period${state === "observed" ? " has-observation" : ""}${noData ? " is-no-data" : ""}" type="button"
     data-coverage-${level}="${esc(period)}" ${dayAttributes}
     ${isDay && date === today ? 'aria-current="date"' : ""}
     aria-pressed="${focus === period}" aria-label="${esc(detail)}" title="${esc(detail)}">

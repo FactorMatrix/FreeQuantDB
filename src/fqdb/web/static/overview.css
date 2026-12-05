@@ -177,6 +177,7 @@
   color: var(--blue);
 }
 .coverage-details {
+  --coverage-no-data: #754195;
   width: min(952px, calc(100% - 32px));
   max-height: calc(100dvh - 32px);
   margin: auto;
@@ -187,6 +188,9 @@
   background: var(--card);
   color: var(--fg);
   box-shadow: 0 12px 42px #17223826;
+}
+@media (prefers-color-scheme: dark) {
+  .coverage-details { --coverage-no-data: #d2a7e6; }
 }
 .coverage-details[open] {
   display: flex;
@@ -383,11 +387,17 @@
 .coverage-period[data-package-status="downloading"] {
   background: var(--blue-bg);
 }
+.coverage-period.is-no-data {
+  border-color: var(--coverage-no-data);
+  background: color-mix(in srgb, var(--coverage-no-data) 16%, var(--card));
+}
+.coverage-period.is-no-data .coverage-period-state { color: var(--coverage-no-data); }
 .coverage-period[aria-pressed="true"] {
   border-color: var(--blue);
   box-shadow: inset 0 0 0 1px var(--blue);
 }
-.coverage-periods-year [aria-pressed="true"], .coverage-periods-month [aria-pressed="true"] {
+.coverage-periods-year [aria-pressed="true"]:where(:not(.is-no-data)),
+.coverage-periods-month [aria-pressed="true"]:where(:not(.is-no-data)) {
   background: var(--blue-bg);
 }
 .coverage-periods-year [aria-pressed="true"] strong, .coverage-periods-month [aria-pressed="true"] strong {
@@ -414,6 +424,7 @@
   min-width: 1px;
 }
 .coverage-mark.is-local { background: var(--cell-local); }
+.coverage-mark.is-no-data { background: var(--coverage-no-data); }
 .coverage-mark.is-missing { background: var(--cell-missing); }
 .coverage-mark.is-downloading { background: var(--cell-downloading); }
 .coverage-mark.is-anomaly,
