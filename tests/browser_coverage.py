@@ -113,7 +113,7 @@ def prepare_periods(root):
     return Client(config.root)
 
 
-def check_mouse_leave(page):
+def check_explicit_close(page):
     page.set_viewport_size({"width": 2000, "height": 900})
     trigger = page.locator('#coverage-matrix [data-coverage-select="cn/stock/base/1d"]')
     details = page.locator("dialog#coverage-details")
@@ -132,6 +132,13 @@ def check_mouse_leave(page):
     expect(previous).to_have_attribute("aria-pressed", "true")
     details.locator("#coverage-year-heading").hover()
     page.mouse.move(2, 2, steps=10)
+    expect(details).to_be_visible()
+    page.mouse.click(2, 2)
+    expect(details).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(details).to_be_visible()
+    close = details.get_by_role("button", name="关闭", exact=True)
+    close.click()
     expect(details).to_be_hidden()
     expect(trigger).to_be_focused()
     trigger.press("Enter")
@@ -139,6 +146,8 @@ def check_mouse_leave(page):
     page.mouse.move(2, 2, steps=10)
     expect(details).to_be_visible()
     page.keyboard.press("Escape")
+    expect(details).to_be_visible()
+    close.press("Enter")
     expect(details).to_be_hidden()
     expect(trigger).to_be_focused()
 
@@ -164,8 +173,10 @@ def check_mouse_leave_after_month_refresh(page):
     held[0].continue_()
     expect(status).to_be_hidden()
     after = details.bounding_box()
-    assert y < after["y"], "Hiding the loading notice should recenter the dialog past the pointer."
     page.mouse.move(x, after["y"] - 25)
+    expect(details).to_be_visible()
+    expect(month).to_have_attribute("aria-pressed", "true")
+    details.get_by_role("button", name="关闭", exact=True).click()
     expect(details).to_be_hidden()
     expect(trigger).to_be_focused()
 
@@ -190,8 +201,11 @@ def check_touch(page, root):
     finally:
         session.detach()
     expect(details).to_be_visible()
+    page.touchscreen.tap(2, 2)
+    expect(details).to_be_visible()
     details.get_by_role("button", name="关闭", exact=True).tap()
     expect(details).to_be_hidden()
+    expect(trigger).to_be_focused()
 
 
 def check_record_counts(page, root, *, touch=False):
@@ -361,11 +375,8 @@ def check_boards(page, root):
     def scope_button(scope):
         return row(scope).locator(f'button[data-coverage-select="{scope}"]')
 
-    def close_details(trigger, *, escape=False):
-        if escape:
-            page.keyboard.press("Escape")
-        else:
-            details_panel.get_by_role("button", name="关闭", exact=True).click()
+    def close_details(trigger):
+        details_panel.get_by_role("button", name="关闭", exact=True).click()
         expect(details_panel).to_be_hidden()
         expect(trigger).to_be_focused()
 
@@ -512,7 +523,7 @@ def check_boards(page, root):
         expect(tile("day", period)).to_have_attribute("aria-label", re.compile("本地有数据|就绪"))
     expect(tile("day", "20260204")).to_contain_text("无 · 非交易日")
     expect(tile("day", "20260204").locator(".coverage-period-records")).to_have_text("0 条")
-    close_details(year, escape=True)
+    close_details(year)
 
     scope_button(events).click()
     expect(page.locator("#coverage-details:modal")).to_be_visible()
@@ -635,7 +646,7 @@ def main():
             page.on("pageerror", lambda exc: errors.append(str(exc)))
             try:
                 page.goto(addr)
-                check_mouse_leave(page)
+                check_explicit_close(page)
                 check_mouse_leave_after_month_refresh(page)
                 page.set_viewport_size({"width": 1366, "height": 900})
                 check_boards(page, root)
