@@ -41,18 +41,20 @@ export async function overview(ctx) {
         <span class="coverage-key"><i class="coverage-mark is-anomaly"></i>需处理</span>
         <div id="coverage-year-pages" class="coverage-year-pages"></div>
       </div>
-      <section id="coverage-details" class="coverage-details" aria-labelledby="coverage-selected-name" hidden>
+      <dialog id="coverage-details" class="coverage-details" aria-labelledby="coverage-selected-name">
         <div class="panel-header">
-          <div><h3 id="coverage-selected-name" tabindex="-1"></h3><span class="panel-meta" id="coverage-selected-year"></span></div>
-          <button id="coverage-close-details" class="text-link" type="button">收起详情</button>
+          <div><h2 id="coverage-selected-name" tabindex="-1"></h2><span class="panel-meta" id="coverage-selected-year"></span></div>
+          <button id="coverage-close-details" class="button" type="button">关闭</button>
         </div>
-        <div class="coverage-controls">
-          <p class="panel-meta" id="coverage-detail-total"></p>
-          <p class="panel-note coverage-latest" id="coverage-latest"></p>
+        <div class="coverage-details-body">
+          <div class="coverage-controls">
+            <p class="panel-meta" id="coverage-detail-total"></p>
+            <p class="panel-meta coverage-latest" id="coverage-latest"></p>
+          </div>
+          <p class="panel-note coverage-status" id="coverage-status" role="status"></p>
+          <div id="coverage-view"></div>
         </div>
-        <p class="panel-note coverage-status" id="coverage-status" role="status"></p>
-        <div id="coverage-view"></div>
-      </section>
+      </dialog>
       <dialog id="coverage-settings-dialog" class="coverage-settings-dialog" aria-labelledby="coverage-settings-title" aria-describedby="coverage-settings-scope">
         <h2 id="coverage-settings-title">显示范围</h2>
         <p id="coverage-settings-scope" class="panel-meta"></p>
