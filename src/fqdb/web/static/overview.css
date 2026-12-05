@@ -119,9 +119,11 @@
   color: var(--blue);
 }
 .coverage-progress-button {
-  display: grid;
+  display: flex;
+  flex-wrap: wrap;
   align-content: center;
-  gap: 5px;
+  align-items: baseline;
+  gap: 3px 7px;
   width: 100%;
   min-height: 38px;
   padding: 4px var(--progress-padding);
@@ -142,10 +144,24 @@
   color: var(--muted);
   font-weight: 400;
 }
+.coverage-progress-range {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 3px;
+  max-width: 100%;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.35;
+}
+.coverage-progress-range time {
+  white-space: nowrap;
+}
 .coverage-progress-button .coverage-progress {
   display: block;
+  flex: 0 0 100%;
   min-width: 0;
   height: 5px;
+  margin-top: 2px;
   border-radius: 3px;
   overflow: hidden;
 }
@@ -454,14 +470,21 @@
   }
   .coverage-details > .panel-header { padding: 10px 12px; }
   .coverage-matrix {
-    --name-width: 38%;
+    --name-width: 37%;
     --cell-padding: 2px;
     --progress-padding: 4px;
   }
+  .coverage-matrix thead th:nth-child(2) { width: 15%; }
+  .coverage-matrix thead th:nth-child(3) { width: 22%; }
   .coverage-matrix .coverage-row-name { padding-inline: 9px 7px; }
   .coverage-matrix .coverage-row-meta { font-size: 10px; }
   .coverage-progress-count { font-size: 11px; }
+  .coverage-progress-range { flex-basis: 100%; }
 }
 @media (max-width: 360px) {
-  .coverage-matrix { --progress-padding: 1px; }
+  .coverage-matrix {
+    --cell-padding: 1px;
+    --progress-padding: 0px;
+  }
+  .coverage-progress-range { column-gap: 1px; }
 }

@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from ...catalog.magnet_manifest import dataset_path, json_object, parse_dataset
 from ...schema.assets import DEFAULT_DATASET
 from ...util import FQDBError, day, safe_path
-from .coverage import dataset_coverage, event_dataset, progress_by_year
+from .coverage import dataset_coverage, event_dataset, period_progress
 from .rows import page, task_row
 
 _WAITING_PEERS = {"waiting_peers", "waiting_metadata_peers"}
@@ -128,10 +128,12 @@ class CatalogViews:
             for package in scoped:
                 years[package["period"][:4]][package["status"]] += 1
             events = event_dataset(dataset)
+            counts, spans = period_progress(scoped, events=events)
             rows.append(_scope_stats(dataset, scoped) | {
                 "years": dict(years),
                 "event_dataset": events,
-                "progress_by_year": progress_by_year(scoped, events=events),
+                "progress_by_year": counts,
+                "progress_spans_by_year": spans,
             })
         counts = Counter(p["status"] for p in packages)
         issues = [issue for issue in issues if issue["code"] in ("dataset_descriptor", "package_descriptor")]

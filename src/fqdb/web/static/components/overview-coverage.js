@@ -67,22 +67,35 @@ function packageMarks(counts) {
 function progressCell(row, years, level, title) {
   const counts = {};
   let lastYear = "";
+  let firstPeriod = "", lastPeriod = "";
   for (const year of years) {
     const bucket = row.progress_by_year?.[year]?.[level] || {};
     for (const [state, value] of Object.entries(bucket)) {
       counts[state] = (counts[state] || 0) + value;
       lastYear = year;
     }
+    const span = row.progress_spans_by_year?.[year]?.[level];
+    if (span) {
+      firstPeriod ||= span[0];
+      lastPeriod = span[1];
+    }
   }
   const total = count(counts);
   const ready = counts.local || 0;
   const ratio = total ? `${num(ready)}/${num(total)}` : "—";
   const status = total ? `${ratio} 就绪 · ${countDescription(counts)}` : "显示范围内无单列数据";
-  const summary = `${datasetLabel(row)} · ${human(row.frequency)} · ${title} · ${status}`;
+  const firstDate = periodDate(firstPeriod);
+  const lastDate = periodDate(lastPeriod);
+  const dates = firstDate === lastDate ? [firstDate] : [firstDate, lastDate];
+  const range = dates.join(" 至 ");
+  const rangeMarkup = dates.map((date) => `<time datetime="${esc(date)}">${esc(date)}</time>`)
+    .join('<span aria-hidden="true">–</span>');
+  const summary = [datasetLabel(row), human(row.frequency), title, status, range].filter(Boolean).join(" · ");
   return `<td><button type="button" class="coverage-progress-button${total ? "" : " is-empty"}"
     data-coverage-level="${level}" data-coverage-focus-year="${esc(lastYear)}"
     aria-haspopup="dialog" aria-controls="coverage-details" aria-label="${esc(summary)}" title="${esc(summary)}">
     <span class="coverage-progress-count">${ratio}</span>
+    ${range ? `<span class="coverage-progress-range">${rangeMarkup}</span>` : ""}
     <progress class="coverage-progress" value="${ready}" max="${total || 1}" aria-hidden="true"></progress>
   </button></td>`;
 }
@@ -178,7 +191,7 @@ export async function bindOverviewCoverage(ctx, root) {
   const detailTotal = $("#coverage-detail-total", root);
   const latest = $("#coverage-latest", root);
   let current, trigger, editing, sequence = 0;
-  let detailPointer, closeOnPointerExit;
+  let detailPointer, detailPointerInside, closeOnPointerExit;
 
   function rowLabel(row) {
     return `${datasetLabel(row)} · ${human(row.frequency)}`;
@@ -284,6 +297,7 @@ export async function bindOverviewCoverage(ctx, root) {
 
   function openCoveragePackage(path) {
     detailPointer = null;
+    detailPointerInside = false;
     return ctx.run(() => openPackage(ctx, path));
   }
 
@@ -316,6 +330,7 @@ export async function bindOverviewCoverage(ctx, root) {
     trigger = button;
     closeOnPointerExit = event.pointerType === "mouse";
     detailPointer = closeOnPointerExit ? [event.clientX, event.clientY] : null;
+    detailPointerInside = false;
     heading.textContent = rowLabel(row);
     summary.hidden = true;
     view.replaceChildren();
@@ -332,8 +347,11 @@ export async function bindOverviewCoverage(ctx, root) {
     const { left, top, right, bottom } = details.getBoundingClientRect();
     const inside = ([x, y]) => x >= left && x < right && y >= top && y < bottom;
     const next = event.type === "pointerleave" ? null : [event.clientX, event.clientY];
-    if (detailPointer && inside(detailPointer) && (!next || !inside(next))) details.close();
+    // A coverage response can resize the dialog between pointer events.
+    const wasInside = detailPointerInside || (detailPointer && inside(detailPointer));
+    detailPointerInside = Boolean(next && inside(next));
     detailPointer = next;
+    if (wasInside && !detailPointerInside) details.close();
   }
 
   function openSettings(row) {

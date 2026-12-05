@@ -56,6 +56,7 @@ def test_publishing_exposes_only_written_catalog_and_query_schema(console_client
     row = summary["datasets"][0]
     assert row["event_dataset"] is False
     assert row["progress_by_year"] == {"2026": {"year": {}, "month": {}, "day": {"local": 2}}}
+    assert row["progress_spans_by_year"] == {"2026": {"day": ["20261112", "20261113"]}}
     assert (row["market"], row["asset"], row["data_type"]) == ("cn", "stock", "base")
     assert row["status"] == "local" and row["published_rows"] == 4
     assert row["published_instruments"] is None, "Distinct instruments cannot be summed across packages"

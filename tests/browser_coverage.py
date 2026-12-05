@@ -97,6 +97,32 @@ def check_mouse_leave(page):
     expect(trigger).to_be_focused()
 
 
+def check_mouse_leave_after_month_refresh(page):
+    page.set_viewport_size({"width": 1440, "height": 1100})
+    trigger = page.locator('#coverage-matrix [data-coverage-row="cn/stock/base/1d"] [data-coverage-level="month"]')
+    trigger.click()
+    details = page.locator("#coverage-details")
+    month = details.locator('[data-coverage-month="202611"]')
+    expect(month).to_have_attribute("aria-pressed", "true")
+    status = details.locator("#coverage-status")
+    expect(status).to_be_hidden()
+    # Hold the real response so the pointer enters before the loading notice disappears.
+    held = []
+    page.route("**/api/console/coverage?**", lambda route: held.append(route), times=1)
+    month.click()
+    expect(status).to_be_visible()
+    before = details.bounding_box()
+    x, y = before["x"] + 22, before["y"] + 4
+    page.mouse.move(x, y)
+    held[0].continue_()
+    expect(status).to_be_hidden()
+    after = details.bounding_box()
+    assert y < after["y"], "Hiding the loading notice should recenter the dialog past the pointer."
+    page.mouse.move(x, after["y"] - 25)
+    expect(details).to_be_hidden()
+    expect(trigger).to_be_focused()
+
+
 def check_touch(page):
     trigger = page.locator('#coverage-matrix [data-coverage-select="cn/stock/base/1d"]')
     trigger.tap()
@@ -198,6 +224,15 @@ def check_boards(page, root):
                 expect(bar).to_have_attribute("value", ready)
                 expect(bar).to_have_attribute("max", total)
 
+    def expect_periods(scope, level, *periods):
+        dates = progress(scope, level).locator(".coverage-progress-range time")
+        expect(dates).to_have_count(len(periods))
+        for index, period in enumerate(periods):
+            date_label = dates.nth(index)
+            expect(date_label).to_be_visible()
+            expect(date_label).to_have_text(period)
+            expect(date_label).to_have_attribute("datetime", period)
+
     def scope_button(scope):
         return row(scope).locator(f'button[data-coverage-select="{scope}"]')
 
@@ -246,6 +281,13 @@ def check_boards(page, root):
     expect_progress(market, archived_market, "0/1", "2/2")
     expect_progress(events, "1/1", "—", "2/2")
     expect_progress(calendar, "—", "—", "20/21")
+    expect_periods(market, "year", *(["2026"] if archived_market != "—" else []))
+    expect_periods(market, "month", "2026-11")
+    expect_periods(market, "day", "2024-05-14", "2026-11-18")
+    expect_periods(events, "year", "2024")
+    expect_periods(events, "month")
+    expect_periods(events, "day", "2026-03-18", "2026-11-03")
+    expect_periods(calendar, "day", "2024-05-01", "2026-02-05")
     # Different levels on a single row open the latest year contributing to that level.
     for level, focus in (("year", "2024"), ("month", "2026"), ("day", "2026")):
         button = progress(events, level)
@@ -281,6 +323,8 @@ def check_boards(page, root):
     expect(details_panel).to_be_hidden()
     expect_progress(market, archived_market, "0/1", "1/1")
     expect_progress(events, "1/1", "—", "2/2")
+    expect_periods(market, "day", "2026-11-18")
+    expect_periods(events, "day", "2026-03-18", "2026-11-03")
     year.click()
     expect(page.locator("#coverage-details:modal")).to_be_visible()
     expect(coverage.get_by_role("heading", name="年", exact=True)).to_be_visible()
@@ -320,7 +364,7 @@ def check_boards(page, root):
     tile("day", "20261119").click()
     expect(page.locator("#coverage-day-detail")).to_contain_text("未列出当日记录")
     expect(page.locator("#package-detail")).to_be_hidden()
-    page.screenshot(path=str(root / "mixed-year.png"), full_page=True)
+    page.screenshot(path=str(root / "mixed-year.png"))
     tile("month", "202602").click()
     expect(tile("month", "202602").locator(".coverage-mark")).to_have_count(0)
     expect(tile("day", "20260203")).to_contain_text("本地有数据")
@@ -341,7 +385,7 @@ def check_boards(page, root):
     expect(event_rows).to_have_count(2)
     expect(event_rows.nth(0)).to_contain_text("2026-11-03")
     expect(event_rows.nth(1)).to_contain_text("2026-03-18")
-    page.screenshot(path=str(root / "sparse-events.png"), full_page=True)
+    page.screenshot(path=str(root / "sparse-events.png"))
     event_rows.nth(0).get_by_role("button", name="查看包").click()
     expect(page.locator("#package-detail")).to_contain_text("2026-11-03")
     page.locator("#close-package").click()
@@ -377,12 +421,18 @@ def check_boards(page, root):
     expect(dialog).to_be_hidden()
     expect_progress(events, "1/1", "—", "—")
     expect_progress(market, archived_market, "0/1", "1/1")
+    expect_periods(events, "year", "2024")
+    expect_periods(events, "day")
     expect(details_panel).to_be_hidden()
     page.set_viewport_size({"width": 390, "height": 844})
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert row(calendar).locator("[data-coverage-level]").evaluate_all("""buttons =>
         buttons.every(button => button.getBoundingClientRect().left >= 0
             && button.getBoundingClientRect().right <= innerWidth)""")
+    assert row(calendar).locator(".coverage-progress-range time").evaluate_all("""dates => dates.every(date => {
+        const cell = date.closest('button').getBoundingClientRect(), text = date.getBoundingClientRect();
+        return text.left >= cell.left - 1 && text.right <= cell.right + 1;
+    })""")
     page.screenshot(path=str(root / "coverage-matrix-mobile.png"), full_page=True)
     page.reload()
     expect(details_panel).to_be_hidden()
@@ -409,6 +459,7 @@ def check_boards(page, root):
     dialog.locator("#coverage-reset").click()
     expect(dialog).to_be_hidden()
     expect_progress(market, archived_market, "0/1", "2/2")
+    expect_periods(market, "day", "2024-05-14", "2026-11-18")
     scope_button(market).click()
     expect(page.locator("#coverage-detail-total")).to_contain_text(re.compile(r"3\s*/\s*4"))
     close_details(scope_button(market))
@@ -424,6 +475,7 @@ def check_boards(page, root):
     save.click()
     expect(dialog).to_be_hidden()
     expect_progress(events, "1/1", "—", "—")
+    expect_periods(events, "year", "2024")
     progress(events, "year").click()
     expect(coverage.locator("button[data-coverage-year]")).to_have_count(100)
     tile("year", "1925").click()
@@ -451,6 +503,7 @@ def main():
             try:
                 page.goto(addr)
                 check_mouse_leave(page)
+                check_mouse_leave_after_month_refresh(page)
                 page.set_viewport_size({"width": 1366, "height": 900})
                 check_boards(page, root)
                 touch_page = browser.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)

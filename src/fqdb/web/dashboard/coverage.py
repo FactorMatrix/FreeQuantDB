@@ -47,44 +47,55 @@ def _covers(parent, child):
     )
 
 
-def progress_by_year(packages, *, events, current_year=None):
-    """Count native units, promoting twelve ready months only after their year closes."""
+def _progress_units(year, periods, events, current_year):
+    if events:
+        for p in periods.values():
+            yield p["period_kind"], p["period"], p["status"]
+        return
+
+    closed = int(year) < current_year
+    annual = periods.get(year) if closed else None
+    months = [p for p in periods.values() if p["period_kind"] == "month"]
+    twelve_listed = closed and len(months) == 12
+    assembled = twelve_listed and all(p["status"] == "local" for p in months)
+    if assembled:
+        yield "year", year, "local"
+    elif annual:
+        yield "year", year, annual["status"]
+    elif twelve_listed:
+        states = {p["status"] for p in months}
+        priority = ("anomaly", "revision", "no_peers", "downloading", "missing")
+        yield "year", year, next((status for status in priority if status in states), "pending")
+
+    for p in months:
+        if not assembled and not _covers(annual, p):
+            yield "month", p["period"], p["status"]
+    for p in periods.values():
+        if p["period_kind"] == "day" and not (
+            _covers(annual, p) or _covers(periods.get(p["period"][:6]), p)
+        ):
+            yield "day", p["period"], p["status"]
+
+
+def period_progress(packages, *, events, current_year=None):
+    """Count displayed periods and bound each denominator by its first and last period."""
     current_year = date.today().year if current_year is None else current_year
     grouped = defaultdict(dict)
     for p in packages:
         grouped[p["period"][:4]][p["period"]] = p
-    result = {}
+    counts_by_year = {}
+    spans_by_year = {}
     for year, periods in grouped.items():
         counts = {kind: Counter() for kind in ("year", "month", "day")}
-        result[year] = counts
-        if events:
-            for p in periods.values():
-                counts[p["period_kind"]][p["status"]] += 1
-            continue
-
-        closed = int(year) < current_year
-        annual = periods.get(year) if closed else None
-        months = [p for p in periods.values() if p["period_kind"] == "month"]
-        twelve_listed = closed and len(months) == 12
-        assembled = twelve_listed and all(p["status"] == "local" for p in months)
-        if assembled:
-            counts["year"]["local"] = 1
-        elif annual:
-            counts["year"][annual["status"]] = 1
-        elif twelve_listed:
-            states = {p["status"] for p in months}
-            priority = ("anomaly", "revision", "no_peers", "downloading", "missing")
-            counts["year"][next((status for status in priority if status in states), "pending")] = 1
-
-        for p in months:
-            if not assembled and not _covers(annual, p):
-                counts["month"][p["status"]] += 1
-        for p in periods.values():
-            if p["period_kind"] == "day" and not (
-                _covers(annual, p) or _covers(periods.get(p["period"][:6]), p)
-            ):
-                counts["day"][p["status"]] += 1
-    return result
+        spans = {}
+        for kind, period, status in _progress_units(year, periods, events, current_year):
+            counts[kind][status] += 1
+            first, last = spans.get(kind, (period, period))
+            spans[kind] = [min(first, period), max(last, period)]
+        counts_by_year[year] = counts
+        if spans:
+            spans_by_year[year] = spans
+    return counts_by_year, spans_by_year
 
 
 def _local_days(store, packages):
