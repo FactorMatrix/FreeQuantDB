@@ -1,4 +1,4 @@
-import { $, $$, datasetLabel, empty, esc, human, label, num, options, table } from "../ui.js";
+import { $, $$, datasetLabel, empty, esc, human, label, num } from "../ui.js";
 import { openPackage } from "./packages.js";
 
 const statusOrder = ["local", "missing", "downloading", "no_peers", "revision", "anomaly", "pending"];
@@ -8,10 +8,13 @@ const dayLabels = {
   bundled: "归档包范围 · 未列出当日记录",
   non_session: "非交易日",
   calendar_gap: "预期日未收录",
+  empty: "确认无数据",
+  unpublished: "尚未发布",
+  not_provided: "不提供",
+  declared: "有日期声明",
   not_listed: "未收录",
   outside_range: "目录范围外",
 };
-const modes = [["auto", "自动"], ["calendar", "年月日"], ["event", "事件"]];
 const coverageLevels = [["year", "年", "往年"], ["month", "月", "本年"], ["day", "日", "本月"]];
 const nativeKinds = { year: "年包", month: "月包", day: "日包" };
 const count = (counts) => Object.values(counts).reduce((total, value) => total + value, 0);
@@ -26,7 +29,6 @@ function displayPreference(root, scope, value) {
     return {
       first_year: typeof saved?.first_year === "string" ? saved.first_year : "",
       last_year: typeof saved?.last_year === "string" ? saved.last_year : "",
-      mode: modes.some(([mode]) => mode === saved?.mode) ? saved.mode : "auto",
     };
   } catch {
     return value || {};
@@ -34,7 +36,11 @@ function displayPreference(root, scope, value) {
 }
 
 function yearWindow(row, saved) {
-  const latest = Number(row.latest_published?.slice(0, 4));
+  const lastDate = Object.keys(row.period_states || {}).reduce(
+    (latest, date) => date > latest ? date : latest,
+    [row.latest_published || "", row.provided_range?.end_date || ""].sort().at(-1),
+  );
+  const latest = Number(lastDate.slice(0, 4));
   if (!latest) return [];
   const first = Number(saved.first_year) || Math.max(1, (Number(saved.last_year) || latest) - 9);
   const last = Number(saved.last_year) || Math.max(first, latest);
@@ -136,22 +142,6 @@ function panel(level, title, rows, focus, context, description) {
   </section>`;
 }
 
-function eventTable(result) {
-  const rows = result.events || [];
-  return `<section class="coverage-level coverage-stage" data-coverage-stage="event" aria-labelledby="coverage-event-heading">
-    <div class="coverage-level-heading"><h3 id="coverage-event-heading">${esc(result.year || "")} 年收录事件</h3>
-      <span class="panel-meta">${num(result.event_total || 0)} 个目录包</span></div>
-    <p class="panel-note">按目录已收录的日期显示。含多日的包只显示其起止范围。</p>
-    ${table([
-      { title: "日期或包内范围", render: (row) => esc(row.start_date === row.end_date ? row.start_date : `${row.start_date} — ${row.end_date}`) },
-      { title: "分包", render: (row) => esc(nativeKinds[row.period_kind]) },
-      { title: "状态", render: (row) => esc(label(row.status)) },
-      { title: "", render: (row) => `<button type="button" class="text-link" data-coverage-package="${esc(row.path)}">查看包</button>` },
-    ], rows, "所选年份未收录事件包。")}
-    ${rows.length < result.event_total ? '<p class="panel-note">此处显示最新收录的包。可打开数据集查看全部。</p>' : ""}
-  </section>`;
-}
-
 export async function bindOverviewCoverage(ctx, root) {
   const rows = ctx.summary.datasets;
   const matrix = $("#coverage-matrix-wrap", root);
@@ -180,8 +170,6 @@ export async function bindOverviewCoverage(ctx, root) {
 
   const first = $("#coverage-first-year", root);
   const last = $("#coverage-last-year", root);
-  const mode = $("#coverage-mode", root);
-  mode.innerHTML = options(modes, "auto");
   const dialog = $("#coverage-settings-dialog", root);
   const form = $("#coverage-options-form", root);
   const settingsStatus = $("#coverage-settings-status", root);
@@ -224,8 +212,6 @@ export async function bindOverviewCoverage(ctx, root) {
   }
 
   function drawDetail(result, focus) {
-    const displayMode = preferences.get(current.scope).mode;
-    const isEvent = displayMode === "event" || (displayMode !== "calendar" && result.event_dataset);
     const total = result.years.reduce((sum, row) => sum + count(row.counts), 0);
     const ready = result.years.reduce((sum, row) => sum + (row.counts.local || 0), 0);
     detailTotal.textContent = total
@@ -251,10 +237,8 @@ export async function bindOverviewCoverage(ctx, root) {
     const yearScroll = $(".coverage-periods-year", view)?.scrollTop;
     view.innerHTML = `
       ${panel("year", "年", [...result.years].reverse(), result.year, yearSummary)}
-      ${isEvent ? eventTable(result) : `
-        ${panel("month", "月", result.months, month, yearScope, "月包和日包")}
-        ${panel("day", "日", result.days, "", `${yearScope} ${result.month} 月`, daySummary)}
-      `}
+      ${panel("month", "月", result.months, month, yearScope, "月包和日包")}
+      ${panel("day", "日", result.days, "", `${yearScope} ${result.month} 月`, daySummary)}
       <div class="coverage-footer">
         <button class="text-link" id="coverage-open-dataset" type="button">查看数据集详情 →</button>
       </div>`;
@@ -279,9 +263,6 @@ export async function bindOverviewCoverage(ctx, root) {
         $("#coverage-day-detail", view).textContent = button.getAttribute("aria-label");
         if (day.path) openCoveragePackage(day.path);
       };
-    });
-    $$("[data-coverage-package]", view).forEach((button) => {
-      button.onclick = () => openCoveragePackage(button.dataset.coveragePackage);
     });
     $("#coverage-open-dataset", view).onclick = () => {
       ctx.state.year = result.year;
@@ -362,7 +343,6 @@ export async function bindOverviewCoverage(ctx, root) {
     last.value = saved.last_year || "";
     first.placeholder = years[0] || "";
     last.placeholder = years.at(-1) || "";
-    mode.value = saved.mode || "auto";
     $("#coverage-settings-scope", dialog).textContent = rowLabel(row);
     settingsStatus.textContent = "";
     dialog.showModal();
@@ -410,10 +390,10 @@ export async function bindOverviewCoverage(ctx, root) {
   };
   form.onsubmit = (event) => {
     event.preventDefault();
-    ctx.run(() => saveSettings({ first_year: first.value, last_year: last.value, mode: mode.value }));
+    ctx.run(() => saveSettings({ first_year: first.value, last_year: last.value }));
   };
   $("#coverage-reset", root).onclick = () => {
-    ctx.run(() => saveSettings({ first_year: "", last_year: "", mode: "auto" }));
+    ctx.run(() => saveSettings({ first_year: "", last_year: "" }));
   };
   $("#coverage-close-settings", root).onclick = () => dialog.close();
   dialog.oncancel = (event) => {

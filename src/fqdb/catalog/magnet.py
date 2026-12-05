@@ -316,9 +316,15 @@ class MagnetCatalog:
 
     def write_publication(self, scope, dataset_payload, period, package_payload):
         with self._locked():
+            index = dataset_path(scope)
+            previous = _read(self._path(index))
+            if previous is not None:
+                current = _descriptor(index, previous)
+                declared = {key: current[key] for key in ("kind", "period_states", "provided_range") if key in current}
+                dataset_payload = declared | dataset_payload
             self._write_manual(
                 {
-                    dataset_path(scope): _encode(dataset_payload),
+                    index: _encode(dataset_payload),
                     package_path(scope, period): _encode(package_payload),
                 }
             )

@@ -54,6 +54,10 @@ def test_current_manifest_hashes_visible_bytes_without_writing_evidence(publicat
 def test_missing_manifest_uses_only_the_current_original_metadata(publication):
     producer, entry, descriptor = publication
     root = producer.store.root
+    package = root / "catalog" / descriptor
+    description = json.loads(package.read_text())
+    description.pop("sha256")
+    package.write_text(json.dumps(description))
     receiver = Owner(Config(root / "synthetic-receiver"))
     try:
         local = receiver.store.root
@@ -78,7 +82,6 @@ def test_missing_manifest_uses_only_the_current_original_metadata(publication):
     finally:
         receiver.close()
     # A catalog revision cannot inherit the installed version's rich SHA-256.
-    package = root / "catalog" / descriptor
     data = json.loads(package.read_text())
     data["magnet"] = "magnet:?xt=urn:btih:" + "0" * 39 + "a"
     package.write_text(json.dumps(data))

@@ -1,0 +1,100 @@
+"""Create an authored catalog package from standardized local Parquet."""
+
+from dataclasses import replace
+from datetime import datetime
+from pathlib import Path
+import shutil
+from tempfile import TemporaryDirectory
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+from ..bt.torrents import create_metadata, make_magnet, torrent_cache_path, validate_daily, verify_pieces
+from ..catalog.magnet import MagnetCatalog, dataset_path, package_path, parse_dataset, parse_package
+from ..catalog.magnet_manifest import json_object
+from ..catalog.models import Entry
+from ..layout import runtime_path
+from ..util import FQDBError, atomic_bytes, atomic_json, safe_path, sha256
+from .catalog import _publication_receipt
+from .coverage import check_published_dates
+
+
+def _package_statistics(path, index):
+    instrument_name, time_name = index["instrument_column"], index["time_column"]
+    instruments, dates = set(), set()
+    with pq.ParquetFile(path) as parquet:
+        schema = parquet.schema_arrow
+        if schema.names != index["fields"]:
+            raise FQDBError("Parquet fields must match the dataset index in order")
+        instrument = schema.field(instrument_name).type
+        timestamp = schema.field(time_name).type
+        if not (pa.types.is_string(instrument) or pa.types.is_large_string(instrument)):
+            raise FQDBError("The instrument column must contain strings")
+        if not (pa.types.is_date(timestamp) or (pa.types.is_timestamp(timestamp) and timestamp.tz)):
+            raise FQDBError("The time column must contain dates or timestamps with a time zone")
+        rows = parquet.metadata.num_rows
+        for batch in parquet.iter_batches(columns=[instrument_name, time_name]):
+            symbols = batch.column(instrument_name)
+            moments = batch.column(time_name)
+            if symbols.null_count or moments.null_count:
+                raise FQDBError("Instrument and time fields must not contain nulls")
+            instruments.update(symbols.unique().to_pylist())
+            dates.update(
+                (value.date() if isinstance(value, datetime) else value).isoformat()
+                for value in moments.unique().to_pylist()
+            )
+    if not dates or "" in instruments:
+        raise FQDBError("Use a period state for empty data, and nonempty identifiers for published rows")
+    check_published_dates(dates, index)
+    statistics = {
+        "start_date": min(dates), "end_date": max(dates), "rows": rows,
+        "instruments": len(instruments), "trading_days": len(dates),
+    }
+    return statistics, sorted(dates)
+
+
+def describe_public_package(store, catalog_path, input_path):
+    """Validate one local package and add its descriptor and immutable seed locally."""
+    if not isinstance(catalog_path, str) or not catalog_path.endswith(".parquet.json"):
+        raise FQDBError("Supply the canonical catalog-relative Parquet descriptor path")
+    scope = "/".join(catalog_path.split("/")[:4])
+    period = Path(catalog_path).name.removesuffix(".parquet.json")
+    if catalog_path != package_path(scope, period):
+        raise FQDBError("Supply the canonical catalog-relative Parquet descriptor path")
+    relative_index = dataset_path(scope)
+    index = parse_dataset(relative_index, json_object(safe_path(store.root, "catalog/" + relative_index).read_bytes()))
+    source = Path(input_path).expanduser().resolve()
+    if not source.is_file():
+        raise FQDBError("Supply an existing standardized input Parquet file")
+    staging = runtime_path(store.root, "staging")
+    staging.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=staging, prefix="describe-package-") as work:
+        path = Path(work) / catalog_path.removesuffix(".json").rsplit("/", 1)[-1]
+        shutil.copyfile(source, path)
+        stats, dates = _package_statistics(path, index)
+        identity, payload = create_metadata(path)
+        entry = Entry.from_magnet(
+            index["dataset"], index["frequency"], period, f"magnet:?xt=urn:btih:{identity}"
+        )
+        entry = replace(entry, size=path.stat().st_size, magnet=make_magnet(entry))
+        descriptor = stats | {"size_bytes": entry.size, "sha256": sha256(path), "magnet": entry.magnet}
+        parse_package(catalog_path, descriptor, require_magnet=True)
+        info = validate_daily(payload, entry, store.root)
+        if not verify_pieces(info, path):
+            raise FQDBError("Authored package failed native torrent piece verification")
+        current = store.validate_entry(entry)
+        visible = safe_path(store.root, entry.file)
+        if visible.exists() and store.active_revision(entry.key) is None:
+            raise FQDBError("The canonical destination already contains an unregistered file")
+        target = torrent_cache_path(store.root, current)
+        if target.exists():
+            validate_daily(target.read_bytes(), current, store.root)
+        else:
+            atomic_bytes(target, payload, immutable=True)
+        store.activate_bt(current, path, entry.size)
+        active = store.active_revision(entry.key)
+        if active is None or active[0].info_hash != entry.info_hash:
+            raise FQDBError("A newer local package revision is already active")
+        MagnetCatalog(store.root).write_package(scope, period, descriptor)
+        atomic_json(_publication_receipt(store, entry, "authored"), {"package": descriptor, "dates": dates})
+    return {"path": catalog_path, "info_hash": entry.info_hash, "package": descriptor, "external_publication": False}

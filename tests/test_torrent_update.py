@@ -110,7 +110,7 @@ def test_catalog_failure_restores_old_query_and_package_description(data_root, m
     original_description = descriptor(data_root, first).read_bytes()
     import fqdb.publish.publisher as publisher_module
 
-    def fail(*_):
+    def fail(*_, **kwargs):
         raise OSError("SYNTHETIC catalog write failure")
 
     monkeypatch.setattr(publisher_module, "write_publication", fail)

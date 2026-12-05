@@ -18,6 +18,8 @@ def _number(value, minimum, maximum, field):
 
 
 def event_dataset(index):
+    if "kind" in index:
+        return index["kind"] == "event"
     value = " ".join((index["scope"], index["name"], index["time_column"])).lower()
     words = " ".join(re.findall(r"[a-z0-9]+", value))
     return bool(
@@ -149,13 +151,16 @@ def dataset_coverage(store, index, packages, first_year=None, last_year=None, ye
         "years": [],
         "months": [],
         "days": [],
-        "events": [],
-        "event_total": 0,
     }
-    if not packages:
+    states = index.get("period_states", {})
+    provided = index.get("provided_range")
+    if not packages and not states and not provided:
         return result
-    earliest = min(p["start_date"] for p in packages)
-    latest = max(p["end_date"] for p in packages)
+    latest_package = max((p["end_date"] for p in packages), default=None)
+    declaration_dates = list(states) + (list(provided.values()) if provided else [])
+    earliest = min([p["start_date"] for p in packages] + declaration_dates)
+    latest = max([p["end_date"] for p in packages] + declaration_dates)
+    declared_periods = {day[:length].replace("-", "") for day in states for length in (4, 7)}
     first = first or max(1, (last or int(latest[:4])) - 9)
     last = last or max(first, int(latest[:4]))
     if last - first >= 100:
@@ -169,17 +174,21 @@ def dataset_coverage(store, index, packages, first_year=None, last_year=None, ye
                 counts[period][p["status"]] += 1
                 if length < 8:
                     kinds[period][p["period_kind"]] += 1
-    focus = focus or max((y for y in range(first, last + 1) if f"{y:04}" in counts), default=last)
+    possible = {p["end_date"][:4] for p in packages} | {d[:4] for d in declaration_dates}
+    focus = focus or max((int(y) for y in possible if first <= int(y) <= last), default=last)
     if not first <= focus <= last:
         raise FQDBError("选中年份应在显示范围内。")
     year = f"{focus:04}"
     annual = [p for p in packages if p["period"].startswith(year)]
-    focus_month = focus_month or max((int(p["end_date"][5:7]) for p in annual), default=1)
+    focus_month = focus_month or max(
+        [int(p["end_date"][5:7]) for p in annual] + [int(d[5:7]) for d in declaration_dates if d.startswith(year)],
+        default=1,
+    )
     prefix = f"{year}{focus_month:02}"
     observed = _local_days(
         store, [p for p in annual if p["start_date"][:7] <= f"{year}-{focus_month:02}" <= p["end_date"][:7]]
     )
-    registered = store.dataset(index["dataset"], required=False)
+    registered = None if result["event_dataset"] else store.dataset(index["dataset"], required=False)
     sessions = set(registered.calendars.get(index["frequency"], ())) if registered else set()
     calendar_start, calendar_end = min(sessions, default=""), max(sessions, default="")
     coarse = [p for p in annual if p["period_kind"] != "day"]
@@ -188,18 +197,26 @@ def dataset_coverage(store, index, packages, first_year=None, last_year=None, ye
     def bucket(period, start, end):
         tally = counts.get(period, {})
         state = _state(tally)
-        if len(period) == 8 and start in observed:
+        if provided and (end < provided["start_date"] or start > provided["end_date"]):
+            state = "not_provided"
+        elif len(period) == 8 and start in observed:
             state = "observed"
         elif len(period) == 8 and tally:
             state = "listed"
+        elif len(period) == 8 and start in states:
+            state = states[start]
+        elif not tally and period in declared_periods:
+            state = "declared"
         elif not tally:
-            if len(period) == 8 and calendar_start <= start <= calendar_end and start not in sessions:
+            if not provided and len(period) == 8 and calendar_start <= start <= calendar_end and start not in sessions:
                 state = "non_session"
             elif len(period) > 4 and any(
                 len(p["period"]) < len(period) and p["start_date"] <= end and p["end_date"] >= start
                 for p in coarse
             ):
                 state = "bundled"
+            elif provided:
+                state = "unpublished"
             elif len(period) == 8 and start in sessions:
                 state = "calendar_gap"
             elif end < earliest or start > latest:
@@ -222,7 +239,6 @@ def dataset_coverage(store, index, packages, first_year=None, last_year=None, ye
         if period in day_paths:
             row["path"] = day_paths[period]
         days.append(row)
-    events = sorted(annual, key=lambda p: (p["end_date"], p["period"]), reverse=True)
     return result | {
         "first_year": earliest[:4],
         "last_year": latest[:4],
@@ -238,13 +254,8 @@ def dataset_coverage(store, index, packages, first_year=None, last_year=None, ye
             ),
             default=None,
         ),
-        "latest_published": latest,
+        "latest_published": latest_package,
         "years": years,
         "months": months,
         "days": days,
-        "events": [
-            {key: p[key] for key in ("period", "period_kind", "path", "start_date", "end_date", "status")}
-            for p in events[:200]
-        ],
-        "event_total": len(events),
     }

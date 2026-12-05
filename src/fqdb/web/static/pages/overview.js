@@ -64,7 +64,6 @@ export async function overview(ctx) {
           <div class="coverage-settings-fields">
             <label>起始年<input id="coverage-first-year" type="number" min="1" max="9999" step="1" autofocus></label>
             <label>结束年<input id="coverage-last-year" type="number" min="1" max="9999" step="1"></label>
-            <label>显示方式<select id="coverage-mode"></select></label>
           </div>
           <p id="coverage-settings-status" class="panel-meta" role="status"></p>
           <div class="action-row">

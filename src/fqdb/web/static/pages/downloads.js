@@ -277,6 +277,11 @@ export async function downloads(ctx) {
     if (!ctx.live()) return;
     ctx.state.plan = { scope, data };
     const previewPanel = $("#download-plan");
+    const unavailable = {
+      empty: "所选日期已确认无数据。",
+      not_provided: "发布者不提供所选日期的数据。",
+      source_unpublished: "所选日期尚未发布。",
+    }[data.publication_status];
     previewPanel.hidden = false;
     previewPanel.innerHTML = `
         <div class="panel-header"><h2>下载预览</h2><span class="panel-meta">${num(data.total)} 个数据包</span></div>
@@ -295,7 +300,7 @@ export async function downloads(ctx) {
             no_magnet: pill("pending", "无磁力链接"),
           })[r.action] },
           { title: "大小", render: (r) => bytes(r.package.size_bytes) },
-        ], data.items, "本地目录中没有匹配的数据包。", "plan-table")}
+        ], data.items, unavailable || "本地目录中没有匹配的数据包。", "plan-table")}
         ${pager(data, "plan")}
         <div class="plan-footer"><button class="button button-primary" id="sync" ${data.to_download ? "" : "disabled"}><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#magnet"/></svg>开始磁力下载 · ${num(data.to_download)} 个数据包</button></div>`;
     if (offset === 0) previewPanel.scrollIntoView({ block: "nearest" });

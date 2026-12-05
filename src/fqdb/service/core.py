@@ -214,6 +214,12 @@ class Owner:
                 self.seeding.storage_changed(entry["info_hash"])
         return result
 
+    def describe_package(self, args):
+        from ..publish.describe import describe_public_package
+
+        with self.storage_lock:
+            return describe_public_package(self.store, **args)
+
     def dispatch(self, action, args):
         self.config.check_available()
         return dispatch(self, action, args)

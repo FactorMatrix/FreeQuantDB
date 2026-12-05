@@ -70,6 +70,51 @@ def _package_options(body):
     return {key: body[key] for key in ("granularity", "year", "month", "allow_daily_fallback") if key in body}
 
 
+def _scope_snapshot(snapshot, dataset, frequency, first, last):
+    scope = f"{dataset}/{frequency}"
+    descriptor = next((row for row in snapshot["datasets"] if row["scope"] == scope), {})
+    provided = descriptor.get("provided_range")
+    states = {
+        d: state
+        for d, state in sorted(descriptor.get("period_states", {}).items())
+        if (not first or first <= d) and (not last or d <= last)
+    }
+    declared = list(states)
+    lower = max(first or "", provided["start_date"] if provided else "")
+    upper = min(last or "9999-12-31", provided["end_date"] if provided else "9999-12-31")
+    packages = []
+    for item in snapshot["packages"]:
+        if item["scope"] != scope or not item["start_date"] or not item["end_date"]:
+            continue
+        start, end = max(item["start_date"], lower), min(item["end_date"], upper)
+        if start > end:
+            continue
+        if declared:
+            blocked = bisect_right(declared, end) - bisect_left(declared, start)
+            if blocked == (date.fromisoformat(end) - date.fromisoformat(start)).days + 1:
+                continue
+        packages.append(item)
+    return packages, states, provided
+
+
+def _empty_plan_status(preview):
+    first, last = preview["start_date"], preview["end_date"]
+    provided = preview["provided_range"]
+    if provided and ((last and last < provided["start_date"]) or (first and first > provided["end_date"])):
+        return "not_provided"
+    if preview["source_unpublished"]:
+        return "source_unpublished"
+    states = preview["period_states"]
+    if first and last and len(states) == (date.fromisoformat(last) - date.fromisoformat(first)).days + 1:
+        distinct = set(states.values())
+        if len(distinct) == 1:
+            return distinct.pop()
+        return "not_listed"
+    if provided and (first or last):
+        return "source_unpublished"
+    return "not_listed"
+
+
 def _package_dates(package, first, last, calendar):
     start, end = package["start_date"], package["end_date"]
     possible = dates(max(start, first or start), min(end, last or end))
@@ -149,13 +194,14 @@ class Catalogs:
         except FileNotFoundError:
             return {"status": "missing", "method": None}
         identity = package["info_hash"]
-        if not identity:
+        if not identity and not package.get("sha256"):
             return {"status": "unavailable", "method": None}
-        entry = self.store.entries_by_hash([identity]).get(identity)
-        if entry and entry.sha256:
+        entry = self.store.entries_by_hash([identity]).get(identity) if identity else None
+        expected = package.get("sha256") or (entry and entry.sha256)
+        if expected:
             actual = sha256(path)
-            valid = actual == entry.sha256
-            result = {"method": "sha256", "expected": entry.sha256, "actual": actual}
+            valid = actual == expected
+            result = {"method": "sha256", "expected": expected, "actual": actual}
         else:
             entry = self._entry(package)
             metadata = torrent_cache_path(root, entry)
@@ -218,16 +264,7 @@ class Catalogs:
     ):
         first, last = scope_bounds(start_date, end_date, year, month)
         snapshot = self.inspect()
-        candidates = [
-            item
-            for item in snapshot["packages"]
-            if item["dataset"] == dataset
-            and item["frequency"] == frequency
-            and item["start_date"]
-            and item["end_date"]
-            and (not first or item["end_date"] >= first)
-            and (not last or item["start_date"] <= last)
-        ]
+        candidates, period_states, provided = _scope_snapshot(snapshot, dataset, frequency, first, last)
         preferred, expected, fallback = preferred_packages(
             candidates,
             granularity=granularity,
@@ -238,14 +275,7 @@ class Catalogs:
         items = [self._item(item) for item in select_periods(preferred, first, last)]
         schema = self.store.dataset(dataset, required=False)
         calendar = schema.calendars.get(frequency, []) if schema else []
-        unpublished = [
-            d
-            for d in calendar
-            if (not first or first <= d)
-            and (not last or d <= last)
-            and not any(item["start_date"] <= d <= item["end_date"] for item in candidates)
-        ]
-        return {
+        preview = {
             "dataset": dataset,
             "frequency": frequency,
             "start_date": first,
@@ -254,7 +284,9 @@ class Catalogs:
             "bytes": sum(
                 i["entry"]["size"] for i in items if i["action"] in ("verify_or_download", "revision")
             ),
-            "source_unpublished": unpublished,
+            "period_states": period_states,
+            "provided_range": provided,
+            "source_unpublished": [d for d, state in period_states.items() if state == "unpublished"],
             "catalog_empty": not items,
             "calendar": "known_within_declared_range" if calendar else "pending",
             "expected_kind": expected,
@@ -264,6 +296,9 @@ class Catalogs:
             "stale_packages": [],
             "fallback_reason": "Requested package kind unavailable" if fallback else None,
         }
+        if not candidates:
+            preview["publication_status"] = _empty_plan_status(preview)
+        return preview
 
     def _enqueue(self, items):
         ids = []
@@ -283,15 +318,8 @@ class Catalogs:
         dataset, frequency = body["dataset"], body["frequency"]
         identity = f"{dataset}/{frequency}"
         first, last = scope_bounds(*(body.get(key) for key in ("start_date", "end_date", "year", "month")))
-        packages = [
-            p
-            for p in refreshed["packages"]
-            if p["dataset"] == dataset
-            and p["frequency"] == frequency
-            and p["magnet_status"] == "available"
-            and (not first or p["end_date"] >= first)
-            and (not last or p["start_date"] <= last)
-        ]
+        candidates, _, _ = _scope_snapshot(refreshed, dataset, frequency, first, last)
+        packages = [p for p in candidates if p["magnet_status"] == "available"]
         observed = {p["path"]: p["info_hash"] for p in packages}
         previous = self.store.subscription_packages(identity)
         if previous == observed:
@@ -346,7 +374,10 @@ class Catalogs:
                 local.get(package["file"], identity) != identity
                 or previous.get(package["path"], identity) != identity
             )
-            candidates.append((package, None if revision else _package_dates(package, first, last, calendar)))
+            exact_parent = revision or package.get("rollup")
+            candidates.append(
+                (package, None if exact_parent else _package_dates(package, first, last, calendar))
+            )
 
         wanted = set().union(*(days for _, days in candidates if days is not None))
         covered = set()
@@ -390,13 +421,19 @@ class Catalogs:
         preview = self.preview(**scope)
         if not download:
             return preview
-        if preview["fallback_required"] and not preview["daily_fallback_selected"]:
+        if preview.get("publication_status"):
+            return {"task_ids": [], "plan": preview, "status": preview["publication_status"]}
+        if (
+            preview["fallback_required"]
+            and not preview["daily_fallback_selected"]
+            and preview["available_granularities"]
+        ):
             return {"task_ids": [], "plan": preview, "status": "fallback_required"}
         ids = self._enqueue(preview["items"])
         if ids:
             status = "queued"
         elif preview["catalog_empty"]:
-            status = "source_unpublished"
+            status = _empty_plan_status(preview)
         elif any(item["action"] == "no_magnet" and item["local"] != "available" for item in preview["items"]):
             status = "no_magnet"
         else:

@@ -24,6 +24,8 @@ fqdb download cn/future/base --frequency 1d --year 2025
 
 独立镜像沿用根索引和相对目录结构。用 `fqdb catalog add MIRROR_URL` 配置并同步镜像，或用 `fqdb catalog import /path/to/catalog` 导入本地说明。已同步的磁力在目录服务离线时仍可使用。
 
+行情、财报、预估的公开目录格式、日期状态及日包合成月包和年包的规则见[数据共享标准](../docs/DATA_SHARING_STANDARD.md)。
+
 ```bash
 fqdb catalog check cn/stock/base/1d/2025/2025.parquet.json
 ```

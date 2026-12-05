@@ -12,6 +12,10 @@ def _catalog(client, args):
         return {"sources": catalog.list_sources(), **catalog.scan()}
     if operation == "refresh":
         return catalog.refresh(args["source"])
+    if operation == "describe":
+        if not args["source"] or not args["input_file"]:
+            raise ValueError("catalog describe requires a catalog-relative path and --input-file")
+        return client.call("catalog_describe", {"catalog_path": args["source"], "input_path": args["input_file"]})
     if operation == "migrate":
         fields = {key: args[key] for key in ("source", "dataset", "frequency", "period")}
         if not all(fields.values()):
@@ -81,7 +85,7 @@ def _sources(_, args):
 
 
 def register(cli):
-    index = cli.add("catalog", "Scan, refresh, import or download from the magnet catalog", _catalog)
+    index = cli.add("catalog", "Publish local Parquet or consume a magnet catalog", _catalog)
     index.add_argument(
         "operation",
         choices=[
@@ -92,6 +96,7 @@ def register(cli):
             "import",
             "check",
             "download",
+            "describe",
             "export",
             "migrate",
             "scan",
@@ -99,6 +104,7 @@ def register(cli):
     )
     index.add_argument("source", nargs="?")
     index.add_argument("--output")
+    index.add_argument("--input-file", help="Standardized local Parquet for catalog describe")
     index.add_argument("--relative", help="Canonical catalog path for a single imported description")
     index.add_argument("--background", action="store_true")
     index.add_argument("--dataset", help="Only export packages of the specified market dataset")

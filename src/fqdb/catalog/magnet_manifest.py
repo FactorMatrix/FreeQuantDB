@@ -12,6 +12,10 @@ SCHEMA_VERSION = 5
 DATASET_FIELDS = {"schema_version", "name", "fields", "instrument_column", "time_column"}
 PACKAGE_STATS = ("start_date", "end_date", "rows", "instruments", "trading_days", "size_bytes")
 PACKAGE_FIELDS = set(PACKAGE_STATS)
+ROLLUP_FORMAT = "fqdb-parquet-v1"
+ROLLUP_PYARROW = "26.0.1"
+ROLLUP_PIECE_SIZE = 262144
+PERIOD_STATES = {"empty", "unpublished", "not_provided"}
 _SEGMENT = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 _PERIOD_KIND = {4: "year", 6: "month", 8: "day"}
 
@@ -84,9 +88,16 @@ def _package_identity(path):
     return identity | {"period": period, "period_kind": kind, "path": path}, first, last
 
 
+def _date(value):
+    try:
+        return date.fromisoformat(value).isoformat() == value
+    except (TypeError, ValueError):
+        return False
+
+
 def parse_dataset(path, payload):
     identity = _dataset_location(path)
-    if not isinstance(payload, dict) or payload.keys() != DATASET_FIELDS:
+    if not isinstance(payload, dict) or payload.keys() - {"kind", "period_states", "provided_range"} != DATASET_FIELDS:
         raise FQDBError("Invalid dataset descriptor fields")
     if type(payload["schema_version"]) is not int or payload["schema_version"] != SCHEMA_VERSION:
         raise FQDBError("Unsupported dataset descriptor version")
@@ -103,13 +114,72 @@ def parse_dataset(path, payload):
     instrument, time = payload["instrument_column"], payload["time_column"]
     if instrument not in fields or time not in fields or instrument == time:
         raise FQDBError("Dataset instrument and time columns must name distinct fields")
+    if "kind" in payload and payload["kind"] not in ("market", "event"):
+        raise FQDBError("Dataset kind must be market or event")
+    bounds = payload.get("provided_range")
+    if "provided_range" in payload and (
+        not isinstance(bounds, dict) or set(bounds) != {"start_date", "end_date"}
+        or not all(_date(v) for v in bounds.values()) or bounds["start_date"] > bounds["end_date"]
+    ):
+        raise FQDBError("Invalid dataset provided_range")
+    if "period_states" in payload:
+        states = payload["period_states"]
+        if not isinstance(states, dict):
+            raise FQDBError("Dataset period_states must map dates to publication states")
+        for key, value in states.items():
+            if not _date(key) or not isinstance(value, str) or value not in PERIOD_STATES:
+                raise FQDBError("Invalid dataset period_states date or publication state")
+            if bounds and value != "not_provided" and not bounds["start_date"] <= key <= bounds["end_date"]:
+                raise FQDBError("Dataset period state falls outside provided_range")
     return identity | {"path": path} | payload
+
+
+def _digest(value, length):
+    return isinstance(value, str) and re.fullmatch(rf"[0-9a-f]{{{length}}}", value) is not None
+
+
+def validate_rollup(parent_period, rollup):
+    """Validate the canonical order and non-overlap of inputs within one parent."""
+    if not isinstance(parent_period, str) or len(parent_period) not in (4, 6):
+        raise FQDBError("Rollups require a year or month parent")
+    first, last = period_bounds(_PERIOD_KIND[len(parent_period)], parent_period)
+    if not isinstance(rollup, dict) or set(rollup) != {"format", "pyarrow", "piece_size", "inputs"}:
+        raise FQDBError("Invalid rollup recipe fields")
+    if (
+        rollup["format"] != ROLLUP_FORMAT or rollup["pyarrow"] != ROLLUP_PYARROW
+        or type(rollup["piece_size"]) is not int or rollup["piece_size"] != ROLLUP_PIECE_SIZE
+    ):
+        raise FQDBError("Unsupported rollup writer or piece size")
+    inputs = rollup["inputs"]
+    max_inputs = (date.fromisoformat(last) - date.fromisoformat(first)).days + 1
+    if not isinstance(inputs, list) or not 1 <= len(inputs) <= max_inputs:
+        raise FQDBError("Invalid number of rollup inputs")
+    previous_end = ""
+    identities = set()
+    for item in inputs:
+        if not isinstance(item, dict) or set(item) != {"period", "sha256", "info_hash"}:
+            raise FQDBError("Invalid rollup input fields")
+        period = item["period"]
+        if (
+            not isinstance(period, str) or len(period) not in (6, 8)
+            or len(period) <= len(parent_period) or not period.startswith(parent_period)
+        ):
+            raise FQDBError("Rollup input must be a subperiod of its parent")
+        start, end = period_bounds(_PERIOD_KIND[len(period)], period)
+        if start <= previous_end:
+            raise FQDBError("Rollup inputs must be ordered and must not overlap")
+        if not _digest(item["sha256"], 64) or not _digest(item["info_hash"], 40) or item["info_hash"] in identities:
+            raise FQDBError("Invalid or duplicate rollup input identity")
+        identities.add(item["info_hash"])
+        previous_end = end
 
 
 def parse_package(path, payload, *, require_magnet=False, strict_magnet=True):
     identity, first, last = _package_identity(path)
-    if not isinstance(payload, dict) or payload.keys() - {"magnet"} != PACKAGE_FIELDS:
+    if not isinstance(payload, dict) or payload.keys() - {"magnet", "sha256", "rollup"} != PACKAGE_FIELDS:
         raise FQDBError("Invalid package descriptor fields")
+    if "sha256" in payload and not _digest(payload["sha256"], 64):
+        raise FQDBError("Invalid package SHA-256")
     start, end = payload["start_date"], payload["end_date"]
     try:
         if date.fromisoformat(start).isoformat() != start or date.fromisoformat(end).isoformat() != end:
@@ -137,6 +207,14 @@ def parse_package(path, payload, *, require_magnet=False, strict_magnet=True):
             status, error = "invalid", str(exc)
         else:
             status = "available"
+    if "rollup" in payload:
+        if "sha256" not in payload or not identity_hash:
+            raise FQDBError("Rollup package requires a target SHA-256 and magnet")
+        validate_rollup(identity["period"], payload["rollup"])
+        for item in payload["rollup"]["inputs"]:
+            low, high = period_bounds(_PERIOD_KIND[len(item["period"])], item["period"])
+            if high < start or low > end or item["info_hash"] == identity_hash:
+                raise FQDBError("Rollup input conflicts with the advertised parent coverage or identity")
     data_file = "data/" + path.removesuffix(".json")
     return (
         identity

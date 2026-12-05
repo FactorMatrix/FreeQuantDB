@@ -117,6 +117,8 @@ def register(cli):
     )
     publish.add_argument("--period", help="YYYY, YYYYMM or YYYYMMDD matching the selected granularity")
     publish.add_argument("--trading-dates-file", help="JSON per-row source trading dates for minute input")
+    publish.add_argument("--complete", action="store_true", help="Seal the ended period after coverage validation")
+    publish.add_argument("--as-of", help="Last checked date within the package, as YYYY-MM-DD")
     publish.add_argument(
-        "--aggregate", action="store_true", help="Stream a month/year from verified daily packages"
+        "--aggregate", action="store_true", help="Build a verified month from days or a year from months and days"
     )

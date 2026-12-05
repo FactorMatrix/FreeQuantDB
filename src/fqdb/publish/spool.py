@@ -27,6 +27,19 @@ _SPOOL_SCHEMA = """
         PRIMARY KEY(instrument,stamp)) WITHOUT ROWID;
 """
 _ROW_GROUP_SIZE = 1024 * 1024
+# fqdb-parquet-v1 fixes these PyArrow writer settings for both publication and local reconstruction.
+_PARQUET_OPTIONS = {
+    "version": "2.6",
+    "data_page_version": "1.0",
+    "compression": "zstd",
+    "compression_level": 1,
+    "use_dictionary": True,
+    "write_statistics": True,
+    "write_batch_size": 1024,
+    "data_page_size": 1024 * 1024,
+    "dictionary_pagesize_limit": 1024 * 1024,
+    "store_schema": True,
+}
 
 
 @dataclass
@@ -66,7 +79,7 @@ class ParquetSpool:
     def _write_daily(self, path, frames, content, progress):
         index = 0
         previous_day = None
-        with pq.ParquetWriter(path, self.physical, compression="zstd") as writer:
+        with pq.ParquetWriter(path, self.physical, **_PARQUET_OPTIONS) as writer:
             for trading_day, data in frames:
                 if previous_day is not None and trading_day <= previous_day:
                     raise FQDBError("Daily input must contain each trading day once in date order")
@@ -140,7 +153,7 @@ class ParquetSpool:
             "SELECT instrument,source_day,first_key,last_key,payload,nrows "
             "FROM parts ORDER BY instrument,first_key,source_day"
         )
-        with pq.ParquetWriter(path, self.physical, compression="zstd") as writer:
+        with pq.ParquetWriter(path, self.physical, **_PARQUET_OPTIONS) as writer:
             for instrument, trading_day, first_key, last_key, payload, count in cursor:
                 if instrument == previous_instrument and first_key <= previous_last:
                     raise FQDBError(

@@ -5,15 +5,18 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 import shutil
+import tempfile
 import time
+import uuid
 
 import libtorrent as lt
 
 from ..bt.torrents import torrent_cache_path, validate_daily, validate_info
+from ..catalog.magnet_manifest import package_path
 from ..catalog.models import Entry
 from ..layout import runtime_path
 from ..publish.paths import resolve_file
-from ..util import FQDBError
+from ..util import FQDBError, atomic_bytes
 
 log = logging.getLogger(__name__)
 
@@ -92,13 +95,14 @@ class Transfers:
         if identity in self.owner.engine.metadata_pending:
             self._start_attempt(task, "fetching_metadata")
             return
-        job_id = self.preparation_jobs.get(identity)
-        if job_id is None:
-            job = self.owner.jobs.submit("transfer_prepare", body)
-            self.preparation_jobs[identity] = job["job_id"]
+        preparation = self.preparation_jobs.get(identity)
+        if preparation is None:
+            token = uuid.uuid4().hex
+            job = self.owner.jobs.submit("transfer_prepare", body | {"attempt_token": token})
+            self.preparation_jobs[identity] = (job["job_id"], token)
             self.store.set_task(identity, status="preparing", reason=None)
             return
-        job = self.owner.jobs.get(job_id)
+        job = self.owner.jobs.get(preparation[0])
         if job["status"] in ("queued", "running"):
             return
         if job["status"] != "complete":
@@ -133,11 +137,7 @@ class Transfers:
         source = Path(status.save_path) / Path(entry.file).name
         entry = self.store.activate_bt(entry, source, info.files().file_size(0))
         identity = task["id"]
-        self.owner.seeding.storage_changed(identity)
-        metrics = self.store.task(identity)["metrics"] | {"bt_pieces_verified": True}
-        self.store.set_task(identity, status="complete", reason=None, progress=1, metrics=metrics)
-        self.started.pop(identity, None)
-        self._authorized.discard(identity)
+        self._complete(identity)
         if self.owner.seeding.wants_seed(entry):
             try:
                 self.owner.engine.promote(
@@ -152,6 +152,14 @@ class Transfers:
             source.unlink(missing_ok=True)
         except OSError:
             log.warning("Could not remove completed staging file for %s", identity, exc_info=True)
+
+    def _complete(self, identity, **details):
+        self.owner.seeding.storage_changed(identity)
+        metrics = self.store.task(identity)["metrics"] | {"bt_pieces_verified": True} | details
+        metrics.setdefault("downloaded", 0)
+        self.store.set_task(identity, status="complete", reason=None, progress=1, metrics=metrics)
+        self.started.pop(identity, None)
+        self._authorized.discard(identity)
 
     def fail(self, task, reason, retry):
         cfg = self.config.read()
@@ -206,7 +214,10 @@ class Transfers:
                         active += 1
                 except Exception as exc:
                     self.fail(task, str(exc), retry=False)
-            elif identity in self.owner.engine.metadata_pending and task["status"] in ("queued", "retry_wait"):
+            elif identity in self.owner.engine.metadata_pending and task["status"] in (
+                "queued",
+                "retry_wait",
+            ):
                 waiting_metadata.append(identity)
 
         # A pending retry can occupy a spare slot but must yield to ready work.
@@ -332,10 +343,14 @@ class Transfers:
 
     def prepare(self, args, progress):
         entry = Entry(**args["entry"])
+        staging = runtime_path(self.store.root, "staging")
+        staging.mkdir(parents=True, exist_ok=True)
+        if entry.period_kind != "day" and self._try_rollup(entry, staging, args["attempt_token"], progress):
+            return {"reconstructed": True}
         cached = torrent_cache_path(self.store.root, entry)
         if cached.is_file():
             validate_daily(cached.read_bytes(), entry, self.store.root)
-        save = runtime_path(self.store.root, "staging") / entry.info_hash
+        save = staging / entry.info_hash
         save.mkdir(parents=True, exist_ok=True)
         candidate = save / Path(entry.file).name
         existing = resolve_file(self.store.root, entry)
@@ -344,3 +359,47 @@ class Transfers:
                 progress(0, 1, "copying existing pieces into isolated staging")
                 shutil.copy2(existing, candidate)
         return {"save_path": str(save)}
+
+    def _try_rollup(self, entry, staging, token, progress):
+        catalog = self.owner.catalogs.catalog
+        relative = package_path(f"{entry.dataset}/{entry.frequency}", entry.period)
+        try:
+            with self.owner.storage_lock:
+                package = catalog.package_descriptor(relative)
+        except (OSError, FQDBError):
+            return False
+        if package["info_hash"] != entry.info_hash or not package.get("rollup"):
+            return False
+        from ..publish.reconstruct import reconstruct_rollup
+
+        progress(0, 1, "reconstructing from local packages")
+        with tempfile.TemporaryDirectory(dir=staging, prefix="rollup-") as directory:
+            result = Path(directory) / Path(entry.file).name
+            try:
+                payload = reconstruct_rollup(self.store, package, result)
+                info = validate_daily(payload, entry, self.store.root)
+            except (OSError, ValueError, RuntimeError) as exc:
+                log.info("Local reconstruction of %s unavailable: %s", entry.info_hash, exc)
+                return False
+            # Cancellation, retry or a replacement catalog may win during the merge.
+            # Leave partial native downloads and their resume state untouched.
+            with self.owner.storage_lock, self.lock:
+                current = self.preparation_jobs.get(entry.info_hash)
+                if self.owner.closing or current is None or current[1] != token:
+                    raise FQDBError("Local reconstruction attempt was superseded")
+                if self.owner.jobs.get(current[0])["status"] != "running":
+                    raise FQDBError("Local reconstruction job was cancelled")
+                visible = catalog.package_descriptor(relative)
+                if visible["info_hash"] != entry.info_hash:
+                    raise FQDBError("Catalog changed during local reconstruction")
+                if visible.get("rollup") != package["rollup"] or visible.get("sha256") != package["sha256"]:
+                    return False
+                cached = torrent_cache_path(self.store.root, entry)
+                try:
+                    atomic_bytes(cached, payload, immutable=True)
+                except FileExistsError:
+                    validate_daily(cached.read_bytes(), entry, self.store.root)
+                self.store.activate_bt(entry, result, info.files().file_size(0))
+                self._complete(entry.info_hash, reconstructed=True)
+                self.preparation_jobs.pop(entry.info_hash, None)
+        return True
