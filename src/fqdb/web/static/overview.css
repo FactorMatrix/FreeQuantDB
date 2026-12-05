@@ -26,29 +26,27 @@
   outline-offset: -2px;
 }
 .coverage-matrix {
-  --name-width: clamp(156px, 16vw, 216px);
+  --name-width: 28%;
+  --cell-padding: 6px;
+  --progress-padding: 8px;
+  table-layout: fixed;
   width: 100%;
   border-collapse: separate;
   border-spacing: 0;
   font-variant-numeric: tabular-nums;
 }
 .coverage-matrix th, .coverage-matrix td {
-  padding: 4px;
+  padding: 4px var(--cell-padding);
   vertical-align: middle;
-  text-align: center;
+  text-align: start;
   border-bottom: 1px solid var(--line);
 }
 .coverage-matrix thead th {
-  padding-block: 5px;
+  padding: 6px calc(var(--cell-padding) + var(--progress-padding) + 1px);
   background: var(--subtle);
   color: var(--muted);
   font-size: 11px;
   font-weight: 600;
-}
-.coverage-matrix thead .coverage-year-group {
-  padding: 3px 10px;
-  text-align: start;
-  color: var(--fg);
 }
 .coverage-matrix tbody tr {
   --row-surface: var(--card);
@@ -64,8 +62,6 @@
   inset-inline-start: 0;
   z-index: 1;
   width: var(--name-width);
-  min-width: var(--name-width);
-  max-width: var(--name-width);
   padding-inline: 14px 10px;
   text-align: start;
   border-inline-end: 1px solid var(--line);
@@ -122,74 +118,42 @@
   background: var(--hover);
   color: var(--blue);
 }
-.coverage-window-label :is(span, small) {
-  display: block;
-  white-space: nowrap;
-}
-.coverage-window-label small {
-  font-size: 10px;
-  font-weight: 400;
-}
-.coverage-matrix .coverage-row-total {
-  padding-inline: 10px;
-  border-inline-end: 1px solid var(--line);
-  color: var(--fg);
-  font-weight: 600;
-}
-.coverage-year-cell {
+.coverage-progress-button {
   display: grid;
   align-content: center;
-  gap: 4px;
+  gap: 5px;
   width: 100%;
-  min-width: 46px;
-  min-height: 33px;
-  padding: 3px 6px;
-  background: var(--subtle);
+  min-height: 38px;
+  padding: 4px var(--progress-padding);
   border: 1px solid transparent;
-  border-radius: 4px;
+  border-radius: 5px;
+  background: transparent;
   color: var(--fg);
-  line-height: 1.15;
+  text-align: start;
 }
-.coverage-year-cell.is-ready {
-  background: color-mix(in srgb, var(--cell-local) 11%, var(--card));
+.coverage-progress-count {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
-.coverage-year-cell.is-mixed, .coverage-year-cell.is-missing {
-  background: color-mix(in srgb, var(--cell-missing) 12%, var(--card));
-}
-.coverage-year-cell:hover, .coverage-year-cell:focus-visible {
-  border-color: var(--blue);
-}
-.coverage-year-ratio, .coverage-year-empty {
-  font-size: 11px;
-  white-space: nowrap;
-}
-.coverage-year-empty {
+.coverage-progress-button.is-empty .coverage-progress-count {
   color: var(--muted);
+  font-weight: 400;
 }
-.coverage-year-cell .coverage-marks {
-  flex-wrap: nowrap;
-  gap: 1px;
+.coverage-progress-button .coverage-progress {
+  display: block;
   min-width: 0;
+  height: 5px;
+  border-radius: 3px;
+  overflow: hidden;
 }
-.coverage-year-cell .coverage-mark {
-  flex: 1 1 0;
-  min-width: 1px;
-  height: 3px;
+.coverage-progress-button:hover, .coverage-progress-button:focus-visible {
+  border-color: var(--blue-border);
+  background: var(--blue-bg);
+  color: var(--blue);
 }
-.coverage-year-cell .coverage-progress {
-  height: 3px;
-}
-.coverage-year-pages {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 12px;
-  margin-inline-start: auto;
-  justify-content: flex-end;
-  font-size: 11px;
-  color: var(--muted);
-}
-.coverage-year-pages:empty { display: none; }
 .coverage-details {
   width: min(952px, calc(100% - 32px));
   max-height: calc(100dvh - 32px);
@@ -489,9 +453,15 @@
     max-height: calc(100dvh - 16px);
   }
   .coverage-details > .panel-header { padding: 10px 12px; }
-  .coverage-matrix { --name-width: clamp(106px, 30vw, 148px); }
+  .coverage-matrix {
+    --name-width: 38%;
+    --cell-padding: 2px;
+    --progress-padding: 4px;
+  }
   .coverage-matrix .coverage-row-name { padding-inline: 9px 7px; }
-  .coverage-matrix .coverage-row-total { padding-inline: 6px; }
   .coverage-matrix .coverage-row-meta { font-size: 10px; }
-  .coverage-year-cell { min-width: 43px; min-height: 37px; }
+  .coverage-progress-count { font-size: 11px; }
+}
+@media (max-width: 360px) {
+  .coverage-matrix { --progress-padding: 1px; }
 }

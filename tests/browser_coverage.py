@@ -179,12 +179,24 @@ def check_boards(page, root):
     market = "cn/stock/base/1d"
     events = "xx/stock/finance/events"
     calendar = "xx/market/calendar/daily"
+    archived_market = "1/1" if date.today().year > 2026 else "—"
 
     def row(scope):
         return matrix.locator(f'tr[data-coverage-row="{scope}"]')
 
-    def year_in(scope, period):
-        return row(scope).locator(f'button[data-coverage-year="{period}"]')
+    def progress(scope, level):
+        return row(scope).locator(f'button[data-coverage-level="{level}"]')
+
+    def expect_progress(scope, year, month, day):
+        for level, value in (("year", year), ("month", month), ("day", day)):
+            button = progress(scope, level)
+            expect(button.locator(".coverage-progress-count")).to_have_text(value)
+            bar = button.locator("progress")
+            expect(bar).to_be_visible()
+            if value != "—":
+                ready, total = value.split("/")
+                expect(bar).to_have_attribute("value", ready)
+                expect(bar).to_have_attribute("max", total)
 
     def scope_button(scope):
         return row(scope).locator(f'button[data-coverage-select="{scope}"]')
@@ -208,18 +220,15 @@ def check_boards(page, root):
         return coverage.locator(f'button[data-coverage-{kind}="{period}"]')
 
     expect(matrix.locator("tr[data-coverage-row]")).to_have_count(3)
-    year_group = matrix.get_by_role("columnheader", name="年", exact=True)
-    expect(year_group).to_have_attribute("scope", "colgroup")
-    year_columns = matrix.locator("thead tr").nth(1).get_by_role("columnheader")
-    expect(year_columns).to_have_count(10)
-    expect(year_group).to_have_attribute("colspan", str(year_columns.count()))
+    expect(matrix.get_by_role("columnheader")).to_have_text(["数据集", "年", "月", "日"])
+    expect(matrix.locator("[data-coverage-year]")).to_have_count(0)
+    expect(page.locator("#coverage-year-pages")).to_have_count(0)
     expect(details_panel).to_have_count(1)
     expect(details_panel).to_be_hidden()
     expect(page.locator("#coverage-scope")).to_have_count(0)
     scope_button(market).click()
     check_calendar_stages(details_panel)
     close_details(scope_button(market))
-    indices = []
     for scope in (market, events, calendar):
         expect(row(scope)).to_be_visible()
         header = row(scope).get_by_role("rowheader")
@@ -229,23 +238,20 @@ def check_boards(page, root):
             """button => button.getBoundingClientRect().left >=
                 button.closest('th').querySelector('[data-coverage-select]').getBoundingClientRect().right - 1"""
         )
-        indices.append(year_in(scope, "2026").evaluate("button => button.closest('td').cellIndex"))
-    assert len(set(indices)) == 1
-    year = year_in(market, "2026")
-    expect(year).to_contain_text("2/3")
-    expect(year_in(events, "2026")).to_contain_text("2/2")
-    expect(year_in(calendar, "2026")).to_contain_text("2/2")
-    expect(year.locator(".coverage-mark.is-local")).to_have_count(2)
-    expect(year.locator(".coverage-mark.is-missing")).to_have_count(1)
-    marks = year.locator(".coverage-mark")
-    assert marks.evaluate_all(
-        """marks => marks.every(mark => mark.getBoundingClientRect().width > 0)
-            && new Set(marks.map(mark => getComputedStyle(mark).backgroundColor)).size === 2"""
-    )
-    expect(year_in(market, "2024")).to_contain_text("1/1")
-    expect(year_columns.filter(has_text=re.compile(r"^2025$"))).to_have_count(1)
-    expect(year_in(market, "2025")).to_have_accessible_name(re.compile("未收录"))
-    expect(year_in(market, "2025").locator(".coverage-mark")).to_have_count(0)
+        levels = row(scope).locator("button[data-coverage-level]")
+        assert levels.evaluate_all("items => items.map(button => button.dataset.coverageLevel)") == [
+            "year", "month", "day",
+        ]
+    year = progress(market, "year")
+    expect_progress(market, archived_market, "0/1", "2/2")
+    expect_progress(events, "1/1", "—", "2/2")
+    expect_progress(calendar, "—", "—", "20/21")
+    # Different levels on a single row open the latest year contributing to that level.
+    for level, focus in (("year", "2024"), ("month", "2026"), ("day", "2026")):
+        button = progress(events, level)
+        button.click()
+        expect(tile("year", focus)).to_have_attribute("aria-pressed", "true")
+        close_details(button)
     page.screenshot(path=str(root / "matrix-all-scopes.png"), full_page=True)
     open_settings(market)
     expect(details_panel).to_be_hidden()
@@ -257,12 +263,12 @@ def check_boards(page, root):
     assert invalid.value.status == 400
     expect(dialog.get_by_role("status")).to_contain_text("年份范围")
     expect(dialog).to_be_visible()
-    expect(year_in(market, "2024")).to_be_enabled()
+    expect_progress(market, archived_market, "0/1", "2/2")
     page.keyboard.press("Escape")
     expect(dialog).to_be_hidden()
     market_gear = row(market).locator(f'[data-coverage-settings="{market}"]')
     expect(market_gear).to_be_focused()
-    expect(year_in(market, "2024")).to_be_enabled()
+    expect_progress(market, archived_market, "0/1", "2/2")
     open_settings(market)
     expect(first).to_have_value("")
     expect(last).to_have_value("")
@@ -273,13 +279,17 @@ def check_boards(page, root):
     expect(dialog).to_be_hidden()
     expect(market_gear).to_be_focused()
     expect(details_panel).to_be_hidden()
-    expect(row(market).locator('button[data-coverage-year="2024"]:enabled')).to_have_count(0)
-    expect(year_in(events, "2024")).to_be_enabled()
+    expect_progress(market, archived_market, "0/1", "1/1")
+    expect_progress(events, "1/1", "—", "2/2")
     year.click()
     expect(page.locator("#coverage-details:modal")).to_be_visible()
     expect(coverage.get_by_role("heading", name="年", exact=True)).to_be_visible()
     expect(coverage.locator("button[data-coverage-year]")).to_have_count(2)
     expect(tile("year", "2026")).to_have_attribute("aria-pressed", "true")
+    expect(tile("year", "2026")).to_contain_text("2/3")
+    expect(tile("year", "2026").locator(".coverage-mark.is-local")).to_have_count(2)
+    expect(tile("year", "2026").locator(".coverage-mark.is-missing")).to_have_count(1)
+    expect(tile("year", "2025").locator(".coverage-mark")).to_have_count(0)
     expect(tile("year", "2025")).to_contain_text("未收录")
     tile("year", "2025").click()
     expect(tile("year", "2025")).to_have_attribute("aria-pressed", "true")
@@ -345,16 +355,18 @@ def check_boards(page, root):
     expect(coverage.locator("#coverage-event-heading")).to_contain_text("2025")
     expect(coverage).to_contain_text("所选年份未收录事件包")
     close_details(scope_button(events))
-    progress = year_in(calendar, "2024").get_by_role("progressbar", include_hidden=True)
-    expect(progress).to_have_attribute("max", "19")
-    expect(progress).to_have_attribute("value", "18")
-    year_in(calendar, "2026").click()
+    calendar_days = progress(calendar, "day")
+    calendar_days.click()
+    expect(tile("year", "2026")).to_have_attribute("aria-pressed", "true")
+    year_bar = tile("year", "2024").get_by_role("progressbar", include_hidden=True)
+    expect(year_bar).to_have_attribute("max", "19")
+    expect(year_bar).to_have_attribute("value", "18")
     expect(page.locator("#coverage-selected-name")).to_contain_text("合成日历")
     tile("month", "202602").click()
     expect(tile("day", "20260203")).to_contain_text("1/1")
     expect(tile("day", "20260205")).to_contain_text("1/1")
     expect(tile("day", "20260204")).to_contain_text("未收录")
-    close_details(year_in(calendar, "2026"))
+    close_details(calendar_days)
     open_settings(events)
     expect(first).to_have_value("")
     expect(last).to_have_value("")
@@ -363,25 +375,14 @@ def check_boards(page, root):
     mode.select_option("event")
     save.click()
     expect(dialog).to_be_hidden()
-    expect(row(events).locator('button[data-coverage-year="2026"]:enabled')).to_have_count(0)
-    expect(year_in(market, "2026")).to_be_enabled()
+    expect_progress(events, "1/1", "—", "—")
+    expect_progress(market, archived_market, "0/1", "1/1")
     expect(details_panel).to_be_hidden()
     page.set_viewport_size({"width": 390, "height": 844})
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-    assert row(calendar).evaluate(
-        """row => {
-            const first = row.cells[0], next = row.cells[1];
-            const scroller = row.closest('.coverage-matrix-wrap');
-            if (!scroller || !['auto', 'scroll'].includes(getComputedStyle(scroller).overflowX)) return false;
-            scroller.scrollLeft = 0;
-            const firstX = first.getBoundingClientRect().x, nextX = next.getBoundingClientRect().x;
-            scroller.scrollLeft = scroller.scrollWidth;
-            const pinned = Math.abs(first.getBoundingClientRect().x - firstX) < 2;
-            const moved = next.getBoundingClientRect().x < nextX - 30;
-            scroller.scrollLeft = 0;
-            return pinned && moved;
-        }"""
-    )
+    assert row(calendar).locator("[data-coverage-level]").evaluate_all("""buttons =>
+        buttons.every(button => button.getBoundingClientRect().left >= 0
+            && button.getBoundingClientRect().right <= innerWidth)""")
     page.screenshot(path=str(root / "coverage-matrix-mobile.png"), full_page=True)
     page.reload()
     expect(details_panel).to_be_hidden()
@@ -404,11 +405,10 @@ def check_boards(page, root):
     expect(first).to_have_value("2025")
     expect(last).to_have_value("2026")
     expect(mode).to_have_value("auto")
-    expect(row(market).locator('button[data-coverage-year="2024"]:enabled')).to_have_count(0)
-    expect(year).to_contain_text("2/3")
+    expect_progress(market, archived_market, "0/1", "1/1")
     dialog.locator("#coverage-reset").click()
     expect(dialog).to_be_hidden()
-    expect(year_in(market, "2024")).to_be_enabled()
+    expect_progress(market, archived_market, "0/1", "2/2")
     scope_button(market).click()
     expect(page.locator("#coverage-detail-total")).to_contain_text(re.compile(r"3\s*/\s*4"))
     close_details(scope_button(market))
@@ -420,15 +420,16 @@ def check_boards(page, root):
     expect(first).to_have_value("2024")
     expect(last).to_have_value("2024")
     expect(mode).to_have_value("event")
-    first.fill("2005")
+    first.fill("1925")
     save.click()
-    pages = page.locator("#coverage-year-pages")
-    pages.locator('[data-year-step="1"]').click()
-    expect(year_in(events, "2005")).to_be_visible()
-    expect(year).to_have_count(0)
-    expect(row(calendar)).to_be_visible()
-    pages.locator('[data-year-step="-1"]').click()
-    expect(year).to_contain_text("2/3")
+    expect(dialog).to_be_hidden()
+    expect_progress(events, "1/1", "—", "—")
+    progress(events, "year").click()
+    expect(coverage.locator("button[data-coverage-year]")).to_have_count(100)
+    tile("year", "1925").click()
+    expect(tile("year", "1925")).to_have_attribute("aria-pressed", "true")
+    expect(coverage.locator("#coverage-event-heading")).to_contain_text("1925")
+    close_details(progress(events, "year"))
 
 
 def main():

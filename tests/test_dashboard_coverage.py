@@ -9,9 +9,67 @@ import pytest
 from fqdb.catalog.magnet_manifest import dataset_path, package_path
 from fqdb.service.core import Owner
 from fqdb.util import atomic_json
-from fqdb.web.dashboard.coverage import dataset_coverage
+from fqdb.web.dashboard.coverage import dataset_coverage, progress_by_year
 from gateway_helpers import loopback_config
 from test_magnet_web import _description, _index, _open
+
+
+def progress_package(period, status="local", *, first=None, last=None):
+    kind = {4: "year", 6: "month", 8: "day"}[len(period)]
+    prefix = "-".join(filter(None, [period[:4], period[4:6], period[6:]]))
+    return {
+        "period": period,
+        "period_kind": kind,
+        "status": status,
+        "start_date": first or prefix + {"year": "-01-01", "month": "-01", "day": ""}[kind],
+        "end_date": last or prefix + {"year": "-12-31", "month": "-28", "day": ""}[kind],
+    }
+
+
+def test_annual_progress_counts_years_and_keeps_current_months_separate():
+    months = [progress_package(f"2026{number:02}") for number in range(1, 10)]
+    packages = [progress_package("2025"), progress_package("202509"), progress_package("20250911"), *months]
+    result = progress_by_year(packages, events=False, current_year=2026)
+    assert result == {
+        "2025": {"year": {"local": 1}, "month": {}, "day": {}},
+        "2026": {"year": {}, "month": {"local": 9}, "day": {}},
+    }
+    months.extend(progress_package(f"2026{number:02}") for number in range(10, 13))
+    current = progress_by_year([*months, progress_package("2026")], events=False, current_year=2026)
+    assert current["2026"] == {"year": {}, "month": {"local": 12}, "day": {}}
+
+
+def test_closed_year_requires_twelve_distinct_ready_months():
+    months = [progress_package(f"2025{number:02}") for number in range(1, 13)]
+    days = [progress_package("20251120"), progress_package("20251229")]
+
+    def progress(packages):
+        return progress_by_year(packages, events=False, current_year=2026)["2025"]
+
+    # The December day lies beyond that month's listed coverage.
+    assert progress(months + days) == {"year": {"local": 1}, "month": {}, "day": {"local": 1}}
+    assert progress(months[:-1] + days) == {"year": {}, "month": {"local": 11}, "day": {"local": 1}}
+    months[-1] = progress_package("202512", "revision")
+    assert progress(months + days + [progress_package("20251215")]) == {
+        "year": {"revision": 1}, "month": {"local": 11, "revision": 1}, "day": {"local": 2},
+    }
+
+
+def test_month_suppresses_only_covered_days_and_events_keep_native_units():
+    packages = [
+        progress_package("202409", first="2024-09-07", last="2024-09-24"),
+        progress_package("20240906"),
+        progress_package("20240912", "missing"),
+        progress_package("20240925", "anomaly"),
+    ]
+    assert progress_by_year(packages, events=False, current_year=2026)["2024"] == {
+        "year": {}, "month": {"local": 1}, "day": {"local": 1, "missing": 1, "anomaly": 1},
+    }
+    packages.extend(progress_package(f"2024{number:02}") for number in range(1, 13) if number != 9)
+    packages.append(progress_package("2024", "missing"))
+    assert progress_by_year(packages, events=True, current_year=2026)["2024"] == {
+        "year": {"missing": 1}, "month": {"local": 12}, "day": {"local": 1, "missing": 1, "anomaly": 1},
+    }
 
 
 def test_coverage_api_reads_only_selected_scope_and_never_verifies_payload(data_root, monkeypatch):

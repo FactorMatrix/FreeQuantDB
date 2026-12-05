@@ -17,7 +17,7 @@ def _number(value, minimum, maximum, field):
     return int(text)
 
 
-def _event_dataset(index):
+def event_dataset(index):
     value = " ".join((index["scope"], index["name"], index["time_column"])).lower()
     words = " ".join(re.findall(r"[a-z0-9]+", value))
     return bool(
@@ -36,6 +36,55 @@ def _state(counts):
     if len(counts) == 1:
         return next(iter(counts))
     return "mixed" if counts else "not_listed"
+
+
+def _covers(parent, child):
+    return (
+        parent is not None
+        and parent["status"] == "local"
+        and child["status"] == "local"
+        and parent["start_date"] <= child["start_date"] <= child["end_date"] <= parent["end_date"]
+    )
+
+
+def progress_by_year(packages, *, events, current_year=None):
+    """Count native units, promoting twelve ready months only after their year closes."""
+    current_year = date.today().year if current_year is None else current_year
+    grouped = defaultdict(dict)
+    for p in packages:
+        grouped[p["period"][:4]][p["period"]] = p
+    result = {}
+    for year, periods in grouped.items():
+        counts = {kind: Counter() for kind in ("year", "month", "day")}
+        result[year] = counts
+        if events:
+            for p in periods.values():
+                counts[p["period_kind"]][p["status"]] += 1
+            continue
+
+        closed = int(year) < current_year
+        annual = periods.get(year) if closed else None
+        months = [p for p in periods.values() if p["period_kind"] == "month"]
+        twelve_listed = closed and len(months) == 12
+        assembled = twelve_listed and all(p["status"] == "local" for p in months)
+        if assembled:
+            counts["year"]["local"] = 1
+        elif annual:
+            counts["year"][annual["status"]] = 1
+        elif twelve_listed:
+            states = {p["status"] for p in months}
+            priority = ("anomaly", "revision", "no_peers", "downloading", "missing")
+            counts["year"][next((status for status in priority if status in states), "pending")] = 1
+
+        for p in months:
+            if not assembled and not _covers(annual, p):
+                counts["month"][p["status"]] += 1
+        for p in periods.values():
+            if p["period_kind"] == "day" and not (
+                _covers(annual, p) or _covers(periods.get(p["period"][:6]), p)
+            ):
+                counts["day"][p["status"]] += 1
+    return result
 
 
 def _local_days(store, packages):
@@ -77,7 +126,7 @@ def dataset_coverage(store, index, packages, first_year=None, last_year=None, ye
     result = {
         "data_dir": str(store.root),
         "scope": index["scope"],
-        "event_dataset": _event_dataset(index),
+        "event_dataset": event_dataset(index),
         "first_year": None,
         "last_year": None,
         "window_start": None,

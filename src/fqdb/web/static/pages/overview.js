@@ -33,13 +33,9 @@ export async function overview(ctx) {
         <h2 id="overview-coverage-heading">数据包覆盖</h2>
         <span class="panel-meta" id="coverage-total"></span>
       </div>
-      <div id="coverage-matrix-wrap" class="coverage-matrix-wrap" role="region" aria-label="各数据集的年度覆盖" tabindex="0"></div>
+      <div id="coverage-matrix-wrap" class="coverage-matrix-wrap" role="region" aria-label="各数据集的年月日覆盖" tabindex="0"></div>
       <div class="coverage-footer coverage-matrix-footer">
-        <span class="coverage-key"><i class="coverage-mark is-local"></i>就绪</span>
-        <span class="coverage-key"><i class="coverage-mark is-missing"></i>本地缺失</span>
-        <span class="coverage-key"><i class="coverage-mark is-downloading"></i>下载中</span>
-        <span class="coverage-key"><i class="coverage-mark is-anomaly"></i>需处理</span>
-        <div id="coverage-year-pages" class="coverage-year-pages"></div>
+        <span class="coverage-key"><i class="coverage-mark is-local"></i>就绪 / 收录</span>
       </div>
       <dialog id="coverage-details" class="coverage-details" aria-labelledby="coverage-selected-name">
         <div class="panel-header">
@@ -52,6 +48,12 @@ export async function overview(ctx) {
           <div class="coverage-controls" id="coverage-summary" hidden>
             <p class="panel-meta" id="coverage-detail-total"></p>
             <p class="panel-meta coverage-latest" id="coverage-latest"></p>
+            <div class="coverage-footer">
+              <span class="coverage-key"><i class="coverage-mark is-local"></i>就绪</span>
+              <span class="coverage-key"><i class="coverage-mark is-missing"></i>本地缺失</span>
+              <span class="coverage-key"><i class="coverage-mark is-downloading"></i>下载中</span>
+              <span class="coverage-key"><i class="coverage-mark is-anomaly"></i>需处理</span>
+            </div>
           </div>
         </div>
       </dialog>

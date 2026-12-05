@@ -12,10 +12,10 @@ const dayLabels = {
   outside_range: "目录范围外",
 };
 const modes = [["auto", "自动"], ["calendar", "年月日"], ["event", "事件"]];
+const coverageLevels = [["year", "年"], ["month", "月"], ["day", "日"]];
 const nativeKinds = { year: "年包", month: "月包", day: "日包" };
 const count = (counts) => Object.values(counts).reduce((total, value) => total + value, 0);
 const periodDate = (period) => [period.slice(0, 4), period.slice(4, 6), period.slice(6)].filter(Boolean).join("-");
-const yearPageSize = 12;
 
 function displayPreference(root, scope, value) {
   if (!root) return value || {};
@@ -64,21 +64,26 @@ function packageMarks(counts) {
   ).join("")}</span>`;
 }
 
-function yearCell(row, year, inWindow) {
-  const counts = row.years?.[year] ?? {};
+function progressCell(row, years, level, title) {
+  const counts = {};
+  let lastYear = "";
+  for (const year of years) {
+    const bucket = row.progress_by_year?.[year]?.[level] || {};
+    for (const [state, value] of Object.entries(bucket)) {
+      counts[state] = (counts[state] || 0) + value;
+      lastYear = year;
+    }
+  }
   const total = count(counts);
   const ready = counts.local || 0;
-  const name = datasetLabel(row);
-  if (!inWindow) {
-    const note = total ? "显示范围外" : "未收录";
-    return `<td><span class="coverage-year-empty" title="${esc(note)}" aria-label="${esc(year + " · " + note)}">—</span></td>`;
-  }
-  const state = total ? ready === total ? "is-ready" : counts.missing === total ? "is-missing" : "is-mixed" : "is-empty";
-  const summary = `${name} · ${year} 年 · ${countDescription(counts) || "未收录"}`;
-  return `<td><button type="button" class="coverage-year-cell ${state}" data-coverage-year="${esc(year)}"
+  const ratio = total ? `${num(ready)}/${num(total)}` : "—";
+  const status = total ? `${ratio} 就绪 · ${countDescription(counts)}` : "显示范围内无单列数据";
+  const summary = `${datasetLabel(row)} · ${human(row.frequency)} · ${title} · ${status}`;
+  return `<td><button type="button" class="coverage-progress-button${total ? "" : " is-empty"}"
+    data-coverage-level="${level}" data-coverage-focus-year="${esc(lastYear)}"
     aria-haspopup="dialog" aria-controls="coverage-details" aria-label="${esc(summary)}" title="${esc(summary)}">
-    <span class="coverage-year-ratio">${total ? `${num(ready)}/${num(total)}` : "—"}</span>
-    ${total ? packageMarks(counts) : ""}
+    <span class="coverage-progress-count">${ratio}</span>
+    <progress class="coverage-progress" value="${ready}" max="${total || 1}" aria-hidden="true"></progress>
   </button></td>`;
 }
 
@@ -137,7 +142,6 @@ function eventTable(result) {
 export async function bindOverviewCoverage(ctx, root) {
   const rows = ctx.summary.datasets;
   const matrix = $("#coverage-matrix-wrap", root);
-  const pages = $("#coverage-year-pages", root);
   const view = $("#coverage-view", root);
   const details = $("#coverage-details", root);
   const packageDialog = $("#package-detail");
@@ -173,7 +177,7 @@ export async function bindOverviewCoverage(ctx, root) {
   const summary = $("#coverage-summary", root);
   const detailTotal = $("#coverage-detail-total", root);
   const latest = $("#coverage-latest", root);
-  let current, trigger, editing, sequence = 0, yearPage = 0;
+  let current, trigger, editing, sequence = 0;
   let detailPointer, closeOnPointerExit;
 
   function rowLabel(row) {
@@ -181,27 +185,11 @@ export async function bindOverviewCoverage(ctx, root) {
   }
 
   function drawMatrix() {
-    const windows = new Map(rows.map((row) => [row.scope, new Set(yearWindow(row, preferences.get(row.scope)))]));
-    const allYears = [...new Set([...windows.values()].flatMap((years) => [...years]))].sort().reverse();
-    const pageCount = Math.ceil(allYears.length / yearPageSize);
-    yearPage = Math.min(yearPage, Math.max(0, pageCount - 1));
-    const yearSlice = allYears.slice(yearPage * yearPageSize, (yearPage + 1) * yearPageSize);
-    const span = yearSlice.length ? ' rowspan="2"' : "";
-    matrix.innerHTML = `<table class="coverage-matrix" id="coverage-matrix" aria-label="各数据范围的年度数据包">
-      <colgroup span="2"></colgroup>
-      ${yearSlice.length ? `<colgroup span="${yearSlice.length}"></colgroup>` : ""}
-      <thead><tr><th class="coverage-row-name" scope="col"${span}>数据集</th>
-      <th scope="col" class="coverage-window-label"${span}><span>就绪 / 收录</span><small>显示范围内</small></th>
-      ${yearSlice.length ? `<th scope="colgroup" colspan="${yearSlice.length}" class="coverage-year-group">年</th>` : ""}
-      </tr>${yearSlice.length ? `<tr class="coverage-year-headings">${yearSlice.map((year) => `<th scope="col">${year}</th>`).join("")}</tr>` : ""}</thead>
+    matrix.innerHTML = `<table class="coverage-matrix" id="coverage-matrix" aria-label="各数据集的年月日覆盖进度">
+      <thead><tr><th class="coverage-row-name" scope="col">数据集</th>
+      ${coverageLevels.map(([, title]) => `<th scope="col">${title}</th>`).join("")}</tr></thead>
       <tbody>${rows.map((row) => {
-        const years = windows.get(row.scope);
-        let done = 0, total = 0;
-        for (const year of years) {
-          const counts = row.years?.[year] ?? {};
-          done += counts.local || 0;
-          total += count(counts);
-        }
+        const years = yearWindow(row, preferences.get(row.scope));
         return `<tr data-coverage-row="${esc(row.scope)}">
           <th scope="row" class="coverage-row-name">
             <div class="coverage-row-heading">
@@ -217,14 +205,9 @@ export async function bindOverviewCoverage(ctx, root) {
               </button>
             </div>
           </th>
-          <td class="coverage-row-total" title="该数据集的显示范围">${total ? `${num(done)}/${num(total)}` : "—"}</td>
-          ${yearSlice.map((year) => yearCell(row, year, years.has(year))).join("")}
+          ${coverageLevels.map(([level, title]) => progressCell(row, years, level, title)).join("")}
         </tr>`;
       }).join("")}</tbody></table>`;
-    pages.innerHTML = pageCount > 1 ? `
-      <button type="button" class="text-link" data-year-step="-1" ${yearPage ? "" : "disabled"}>较新年份</button>
-      <span class="panel-meta">${yearSlice.at(-1)}–${yearSlice[0]}</span>
-      <button type="button" class="text-link" data-year-step="1" ${yearPage + 1 < pageCount ? "" : "disabled"}>较旧年份</button>` : "";
   }
 
   function drawDetail(result, focus) {
@@ -339,7 +322,7 @@ export async function bindOverviewCoverage(ctx, root) {
     details.showModal();
     heading.focus();
     $(".coverage-details-body", details).scrollTop = 0;
-    const year = button.dataset.coverageYear;
+    const year = button.dataset.coverageFocusYear;
     return load(year ? { year } : {});
   }
 
@@ -393,18 +376,10 @@ export async function bindOverviewCoverage(ctx, root) {
       openSettings(byScope.get(settings.dataset.coverageSettings));
       return;
     }
-    const button = event.target.closest("[data-coverage-select], [data-coverage-year]");
+    const button = event.target.closest("[data-coverage-select], [data-coverage-level]");
     if (!button) return;
     const row = byScope.get(button.closest("[data-coverage-row]").dataset.coverageRow);
     ctx.run(() => openDetails(row, button, event));
-  };
-  pages.onclick = (event) => {
-    const button = event.target.closest("[data-year-step]");
-    if (!button) return;
-    yearPage += Number(button.dataset.yearStep);
-    matrix.scrollLeft = 0;
-    drawMatrix();
-    $("button:not([disabled])", pages)?.focus();
   };
   $("#coverage-close-details", root).onclick = () => details.close();
   details.onpointermove = trackDetailsPointer;
