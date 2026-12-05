@@ -58,22 +58,6 @@ export async function overview(ctx) {
           </div>
         </div>
       </dialog>
-      <dialog id="coverage-settings-dialog" class="coverage-settings-dialog" aria-labelledby="coverage-settings-title" aria-describedby="coverage-settings-scope">
-        <h2 id="coverage-settings-title">显示范围</h2>
-        <p id="coverage-settings-scope" class="panel-meta"></p>
-        <form id="coverage-options-form">
-          <div class="coverage-settings-fields">
-            <label>起始年<input id="coverage-first-year" type="number" min="1" max="9999" step="1" autofocus></label>
-            <label>结束年<input id="coverage-last-year" type="number" min="1" max="9999" step="1"></label>
-          </div>
-          <p id="coverage-settings-status" class="panel-meta" role="status"></p>
-          <div class="action-row">
-            <button class="text-link" id="coverage-reset" type="button">恢复默认</button>
-            <button class="button" id="coverage-close-settings" type="button">取消</button>
-            <button class="button button-primary" type="submit">保存显示范围</button>
-          </div>
-        </form>
-      </dialog>
     </section>
     <section class="overview-activity" aria-labelledby="overview-downloads-heading">
         <h2 id="overview-downloads-heading">最近下载</h2>
@@ -118,5 +102,5 @@ export async function overview(ctx) {
     if (go) ctx.navigate(go, go === "datasets" && status ? { status } : {});
     else $("#overview-issues h2", view)?.focus();
   }));
-  await bindOverviewCoverage(ctx, $("#overview-coverage", view));
+  bindOverviewCoverage(ctx, $("#overview-coverage", view));
 }

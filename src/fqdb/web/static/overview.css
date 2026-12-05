@@ -70,12 +70,6 @@
   text-align: start;
   border-inline-end: 1px solid var(--line);
 }
-.coverage-row-heading {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 4px;
-}
 .coverage-row-button {
   display: grid;
   gap: 1px;
@@ -105,22 +99,6 @@
 }
 .coverage-row-date time {
   white-space: nowrap;
-}
-.coverage-row-settings {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  background: var(--card);
-  color: var(--muted);
-}
-.coverage-row-settings:hover, .coverage-row-settings:focus-visible {
-  border-color: var(--blue);
-  background: var(--hover);
-  color: var(--blue);
 }
 .coverage-progress-button {
   display: flex;
@@ -234,40 +212,8 @@
   gap: 4px 16px;
   padding: 8px 16px;
 }
-.coverage-settings-dialog {
-  width: min(380px, calc(100% - 24px));
-  padding: 18px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--card);
-  color: var(--fg);
-  box-shadow: 0 12px 42px #17223826;
-}
-.coverage-details::backdrop, .coverage-settings-dialog::backdrop {
+.coverage-details::backdrop {
   background: #17223855;
-}
-.coverage-settings-dialog h2 {
-  margin: 0 0 4px;
-}
-.coverage-settings-dialog .panel-meta {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.coverage-settings-fields {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  margin-block: 14px;
-}
-.coverage-settings-fields label:last-child {
-  grid-column: 1 / -1;
-}
-.coverage-settings-dialog .action-row {
-  justify-content: flex-end;
-  margin-top: 14px;
-}
-#coverage-reset {
-  margin-inline-end: auto;
 }
 .coverage-latest, .coverage-status {
   margin: 0;

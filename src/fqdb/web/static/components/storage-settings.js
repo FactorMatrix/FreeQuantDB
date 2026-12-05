@@ -7,14 +7,23 @@ const pathLabels = {
 
 export function bindStorageSettings(ctx, panel) {
   $(".panel-body", panel).innerHTML = `
-    <dl class="fact"><dt>当前数据根目录</dt><dd><code id="storage-current"></code></dd></dl>
     <form id="storage-form" class="form-grid">
-      <label class="full">数据目录（绝对路径）<input name="path" required spellcheck="false" autocomplete="off"
-        aria-describedby="storage-hint"></label>
-      <p class="panel-note full" id="storage-hint"></p>
+      <div class="storage-root full">
+        <dl class="fact">
+          <dt id="storage-path-label">当前数据根目录</dt>
+          <dd>
+            <code id="storage-current"></code>
+            <input name="path" required spellcheck="false" autocomplete="off"
+              aria-labelledby="storage-path-label" aria-describedby="storage-hint" hidden disabled>
+          </dd>
+        </dl>
+        <button class="button" type="button" id="storage-edit" hidden>编辑</button>
+      </div>
+      <p class="panel-note full" id="storage-hint" hidden></p>
       <div class="action-row full">
-        <button class="button" type="button" id="storage-choose">选择文件夹</button>
-        <button class="button button-primary" type="submit" id="storage-save">保存数据目录</button>
+        <button class="button" type="button" id="storage-choose" hidden>选择文件夹</button>
+        <button class="button button-primary" type="submit" id="storage-save" hidden>保存数据目录</button>
+        <button class="button" type="button" id="storage-cancel" hidden>取消</button>
         <button class="button" type="button" id="storage-open">打开行情文件夹</button>
         <button class="button" type="button" id="layout-preview">刷新目录信息</button>
       </div>
@@ -33,6 +42,11 @@ export function bindStorageSettings(ctx, panel) {
     </dialog>`;
   const form = $("#storage-form", panel);
   const input = form.elements.path;
+  const current = $("#storage-current", panel);
+  const editButton = $("#storage-edit", panel);
+  const save = $("#storage-save", panel);
+  const cancel = $("#storage-cancel", panel);
+  const hint = $("#storage-hint", panel);
   const dialog = $("#storage-browser", panel);
   const list = $("#storage-list", panel);
   const status = $("#storage-list-status", panel);
@@ -52,9 +66,18 @@ export function bindStorageSettings(ctx, panel) {
   }
 
   function updateControls() {
-    const waiting = !info || Boolean(ctx.state.storagePending);
-    const disabled = waiting || !info.storage_can_switch;
-    for (const control of [input, choose, open, $("#storage-save", panel)]) control.disabled = disabled;
+    const editable = Boolean(info?.storage_can_switch);
+    const editing = editable && ctx.state.storageDraft?.root === info.data_dir;
+    const waiting = Boolean(ctx.state.storagePending);
+    current.hidden = editing;
+    editButton.hidden = !editable || editing;
+    editButton.disabled = waiting;
+    hint.hidden = !info || (editable && !editing);
+    open.disabled = !editable || waiting;
+    for (const control of [input, choose, save, cancel]) {
+      control.hidden = !editing;
+      control.disabled = !editing || waiting;
+    }
   }
 
   async function inspectFolder(path) {
@@ -133,11 +156,22 @@ export function bindStorageSettings(ctx, panel) {
     }
     if (select && result.path !== null) edit(result.path);
   }
+  editButton.onclick = () => {
+    edit(info.data_dir);
+    updateControls();
+    input.focus();
+  };
+  cancel.onclick = () => {
+    delete ctx.state.storageDraft;
+    updateControls();
+    editButton.focus();
+  };
   choose.onclick = () => perform(() => openFolder(true));
   open.onclick = () => perform(() => openFolder(false));
-  form.onsubmit = (event) => {
+  form.onsubmit = async (event) => {
     event.preventDefault();
-    perform(async () => {
+    if (input.disabled) return;
+    await perform(async () => {
       const result = await ctx.act("storage_switch", { path: input.value });
       delete ctx.state.storageDraft;
       if (!result.url) {
@@ -150,6 +184,7 @@ export function bindStorageSettings(ctx, panel) {
       destination.hash = "/settings?tab=storage";
       location.assign(destination.href);
     });
+    if (ctx.live() && !editButton.hidden) editButton.focus();
   };
 
   async function load() {
@@ -157,12 +192,12 @@ export function bindStorageSettings(ctx, panel) {
     const result = await ctx.api("layout");
     if (!ctx.live()) return;
     info = result;
-    $("#storage-current", panel).textContent = info.data_dir;
+    current.textContent = info.data_dir;
     const draft = ctx.state.storageDraft;
     input.value = draft?.root === info.data_dir ? draft.path : info.data_dir;
     updateControls();
-    $("#storage-hint", panel).textContent = !info.storage_can_switch ? "当前工作台只能查看目录信息。"
-      : info.desktop_choose ? "选择或输入新目录后，点击保存。" : "可在此浏览网关主机的文件夹，也可手动输入绝对路径。";
+    hint.textContent = !info.storage_can_switch ? "当前工作台只能查看目录信息。"
+      : "选择文件夹或输入网关主机上的绝对路径。";
     $("#layout-result", panel).innerHTML = table([
       { title: "用途", render: (r) => esc(pathLabels[r.name] || r.name) },
       { title: "目录", render: (r) => `<code>${esc(r.path)}</code>` },
