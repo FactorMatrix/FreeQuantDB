@@ -2,16 +2,20 @@ import {
   $,
   $$,
   esc,
-  num,
   pill,
   table,
 } from "../ui.js";
 import { bindEasyTierSettings } from "../components/easytier-settings.js";
 import { bindStorageSettings } from "../components/storage-settings.js";
 
-const officialCatalogSource = "https://raw.githubusercontent.com/FactorMatrix/FreeQuantDB/main/catalog/index.json";
-
 export async function settings(ctx) {
+  const tab = ctx.routeParams.get("tab");
+  if (tab === "sources") {
+    const params = new URLSearchParams(ctx.routeParams);
+    params.delete("tab");
+    location.replace("#/downloads" + (params.size ? "?" + params : ""));
+    return;
+  }
   const r = await ctx.api("settings");
   if (!ctx.live()) return;
   const cfg = r.settings;
@@ -20,7 +24,6 @@ export async function settings(ctx) {
       ["transfer", "任务参数"],
       ["nodes", "节点"],
       ["easytier", "EasyTier"],
-      ["sources", "目录源"],
       ["storage", "存储"],
     ]
       .map(
@@ -55,30 +58,6 @@ export async function settings(ctx) {
     <section class="panel" data-settings-section="easytier" hidden>
       <div class="panel-header"><h2>EasyTier 组网下载</h2><span class="panel-meta" id="easytier-state"></span></div>
       <div class="panel-body"><p class="panel-note">正在读取本地配置…</p></div>
-    </section>
-    <section class="panel" data-settings-section="sources">
-      <div class="panel-header"><h2>磁力目录源</h2></div>
-      <div class="panel-body">
-        ${cfg.sources.length ? table([
-          { title: "镜像地址", render: (r) => esc(r.source) },
-          { title: "优先顺序", render: (r) => r.first ? "当前目录源" : "已配置" },
-          { title: "操作", render: (r) => `<button class="text-link" data-remove-source="${esc(r.source)}">移除</button>` },
-        ], cfg.sources.map((source, index) => ({ source, first: index === 0 }))) : '<p class="panel-note">当前目录源为 GitHub 官方目录。</p>'}
-        <form id="source-form" class="form-row">
-          <label>本地目录或 HTTP(S) 地址<input name="source" required spellcheck="false"
-            value="${esc(cfg.sources[0] ?? officialCatalogSource)}"></label>
-          <button type="button" class="button" id="catalog-source-default">填入 GitHub 默认地址</button>
-          <button class="button">验证并设为目录源</button>
-        </form>
-        <details class="advanced">
-          <summary>导入本地目录说明</summary>
-          <form id="catalog-import-form" class="form-row">
-            <label>本地路径<input name="source" required placeholder="catalog 目录或本地 JSON 文件"></label>
-            <label>目录内相对路径<input name="relative" placeholder="仅单个包说明需要填写"></label>
-            <button class="button">导入说明</button>
-          </form>
-        </details>
-      </div>
     </section>
     <section class="panel" data-settings-section="storage"><div class="panel-header"><h2>数据位置</h2></div><div class="panel-body"></div></section>`;
   const loadEasyTier = bindEasyTierSettings(ctx, $('[data-settings-section="easytier"]'));
@@ -179,37 +158,6 @@ export async function settings(ctx) {
     });
   };
   $("#peer-node-reset").onclick = resetNode;
-  const sourceForm = $("#source-form");
-  $("#catalog-source-default").onclick = () => {
-    sourceForm.elements.source.value = officialCatalogSource;
-    sourceForm.elements.source.focus();
-  };
-  sourceForm.onsubmit = (event) => {
-    event.preventDefault();
-    ctx.run(async () => {
-      await ctx.act("source", { source: sourceForm.elements.source.value.trim() });
-      await ctx.reloadSummary();
-      await ctx.render();
-      ctx.toast("目录源已启用");
-    });
-  };
-  $$("[data-remove-source]").forEach((button) => {
-    button.onclick = () => ctx.run(async () => {
-      await ctx.act("source_remove", { source: button.dataset.removeSource });
-      await ctx.reloadSummary();
-      await ctx.render();
-    });
-  });
-  $("#catalog-import-form").onsubmit = (event) => {
-    event.preventDefault();
-    ctx.run(async () => {
-      const args = Object.fromEntries(new FormData(event.target));
-      if (!args.relative) delete args.relative;
-      const result = await ctx.act("catalog_import", args);
-      await ctx.reloadSummary();
-      ctx.toast(`已导入 ${num(result.imported.length)} 个目录项`);
-    });
-  };
   $("#settings-form").onsubmit = (e) => {
     e.preventDefault();
     ctx.run(async () => {
@@ -222,8 +170,9 @@ export async function settings(ctx) {
       ctx.toast("任务参数已保存。");
     });
   };
-  const storageLink = ctx.routeChanged && ctx.routeParams.get("tab") === "storage";
-  await selectSettings(storageLink ? "storage" : ctx.state.settingsTab || "transfer", r);
+  const selected = ctx.routeChanged && tab ? tab : ctx.state.settingsTab;
+  const available = $$("[data-settings-tab]").some((button) => button.dataset.settingsTab === selected);
+  await selectSettings(available ? selected : "transfer", r);
   ctx.poll = async () => {
     if (ctx.state.settingsTab === "nodes") await nodes();
   };

@@ -363,7 +363,11 @@ class Catalogs:
             if inspect_file_stat(stat, entry, evidence)["file"] == "verified_cached":
                 verified.append((entry, evidence))
         ready = {entry.info_hash for entry, _ in verified}
-        schema = self.store.dataset(dataset)
+        schema = self.store.dataset(dataset, required=False)
+        if schema is None or frequency not in schema.frequencies:
+            # A catalog-only scope has no registered trading-day or instrument
+            # contract to establish equivalence between overlapping packages.
+            return [package for package in selected if package["info_hash"] not in ready]
         calendar = sorted(set(schema.calendars.get(frequency) or ()))
         candidates = []
         for package in selected:

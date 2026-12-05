@@ -204,6 +204,16 @@ class MagnetCatalog:
         with self._locked():
             return self._scan(deep=deep, path=path, scope=scope)
 
+    def dataset_descriptor(self, scope):
+        """Read the current scope declaration without scanning its files."""
+        relative = dataset_path(scope)
+        before = self._read_stamp()
+        payload = _read(self._path(relative))
+        descriptor = None if payload is None else _descriptor(relative, payload)
+        if self._read_stamp() != before:
+            raise FQDBError("磁力目录正在更新，请稍后刷新。")
+        return descriptor
+
     def package_descriptor(self, path):
         """Read one visible package without inspecting Parquet or updating catalog state."""
         if not isinstance(path, str) or not path.endswith(".parquet.json"):

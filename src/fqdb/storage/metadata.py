@@ -9,6 +9,7 @@ import sqlite3
 from filelock import FileLock
 
 from ..layout import runtime_path
+from ..catalog.magnet import MagnetCatalog
 from ..catalog.models import Entry
 from ..schema.base import Dataset
 from ..util import FQDBError, now, atomic_json, safe_path
@@ -591,8 +592,19 @@ class Store:
         dataset = body.get("dataset")
         frequency = body.get("frequency")
         identity = f"{dataset}/{frequency}" if dataset else "catalog"
-        if dataset and frequency not in self.dataset(dataset).frequencies:
-            raise FQDBError(f"Frequency not declared in dataset: {frequency}")
+        if dataset:
+            if not isinstance(frequency, str) or "/" in frequency:
+                raise FQDBError("Invalid subscription frequency")
+            schema = self.dataset(dataset, required=False)
+            registered = schema is not None and frequency in schema.frequencies
+            if (
+                not registered
+                and self.subscription(identity) is None
+                and MagnetCatalog(self.root).dataset_descriptor(identity) is None
+            ):
+                if schema is None:
+                    raise FQDBError(f"Unregistered dataset: {dataset}")
+                raise FQDBError(f"Frequency not declared in dataset: {frequency}")
         with self.db() as c:
             c.execute(
                 "INSERT INTO subscriptions VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET "

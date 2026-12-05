@@ -7,8 +7,8 @@ export async function schedules(ctx) {
   const paint = bindSubscriptions(ctx, view, refresh);
 
   async function refresh() {
-    const { subscriptions } = await ctx.api("settings");
-    if (ctx.live()) paint(subscriptions);
+    const { subscriptions, settings } = await ctx.api("settings");
+    if (ctx.live()) paint(subscriptions, settings.sources[0]);
   }
 
   await refresh();

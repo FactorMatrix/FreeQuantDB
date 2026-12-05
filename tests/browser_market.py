@@ -5,6 +5,7 @@ script creates synthetic descriptors and one synthetic local Parquet file.
 """
 
 import argparse
+from contextlib import contextmanager
 from datetime import date
 import os
 from pathlib import Path
@@ -96,6 +97,29 @@ def prepare(root):
     return Client(client_root), mirror, local_path, remote_path
 
 
+@contextmanager
+def refresh_failure(page, action, status, *, persistent=False):
+    """Record each submit and status query while dropping the selected response."""
+    calls = {"job_submit": [], "job_status": []}
+    pattern = "**/api/action/job_*"
+
+    def intercept(route):
+        name = route.request.url.rsplit("/", 1)[-1]
+        if name in calls:
+            calls[name].append(route.request)
+        if name == action and (persistent or len(calls[name]) == 1):
+            if status == 503:
+                return route.fulfill(status=status, json={"error": "synthetic private request detail"})
+            return route.fulfill(status=status, content_type="text/plain", body="synthetic private request detail")
+        return route.continue_()
+
+    page.route(pattern, intercept)
+    try:
+        yield calls
+    finally:
+        page.unroute(pattern, intercept)
+
+
 def check_empty_refresh(browser, root):
     # Consume the TLS ClientHello and close before sending a ServerHello.
     class DropTLS(BaseRequestHandler):
@@ -118,14 +142,21 @@ def check_empty_refresh(browser, root):
             expect(output.locator("details p")).to_have_text("读取或校验目录索引 index.json 时出错。")
             assert "test-private-path" not in output.text_content()
             page.screenshot(path=str(root / "09-empty-refresh.png"), full_page=True)
-            page.route(
-                "**/api/action/job_status",
-                lambda route: route.fulfill(status=503, json={"error": "synthetic private request detail"}),
-                times=1,
-            )
-            page.get_by_role("button", name="更新磁力链接").click()
-            expect(output).to_contain_text("暂时无法确认同步结果")
-            assert "synthetic private request detail" not in output.text_content()
+            refresh = page.get_by_role("button", name="更新磁力链接")
+            with refresh_failure(page, "job_status", 503, persistent=True) as calls:
+                refresh.click()
+                expect(output).to_contain_text("同步作业已提交，暂时无法读取进度")
+                expect(output).to_contain_text("查询同步进度时，网关返回 HTTP 503。")
+                expect(output).not_to_contain_text("synthetic private request detail")
+                assert len(calls["job_submit"]) == 1
+                job_id = calls["job_submit"][0].response().json()["job_id"]
+                assert [request.post_data_json["id"] for request in calls["job_status"]] == [job_id] * 3
+            with refresh_failure(page, "job_submit", 400, persistent=True) as calls:
+                refresh.click()
+                expect(output).to_contain_text("暂时无法确认同步作业是否提交")
+                expect(output).to_contain_text("提交同步作业时，网关返回 HTTP 400。")
+                expect(output).not_to_contain_text("synthetic private request detail")
+                assert len(calls["job_submit"]) == 1 and not calls["job_status"]
         finally:
             page.close()
             if client.endpoint():
@@ -136,27 +167,35 @@ def check_empty_refresh(browser, root):
 
 def check_catalog_source(page, client, mirror):
     page.locator('.sidebar [data-page="settings"]').click()
-    tab = page.get_by_role("button", name="目录源", exact=True)
-    tab.click()
+    expect(page.locator('[data-settings-tab="storage"]')).to_be_visible()
+    expect(page.locator('[data-settings-tab="sources"], #source-form')).to_have_count(0)
+    page.locator('.sidebar [data-page="downloads"]').click()
     address = page.locator('#source-form [name="source"]')
+    source_status = page.locator("#catalog-source-status")
+    expect(address).to_be_visible()
     expect(address).to_have_value(str(mirror))
     page.get_by_role("button", name="填入 GitHub 默认地址").click()
     expect(address).to_have_value(OFFICIAL_SOURCE)
+    expect(source_status).to_have_text("尚未保存")
     assert client.config.read()["sources"] == [str(mirror)]
 
+    page.locator("#catalog-source-advanced > summary").click()
     page.locator("[data-remove-source]").click()
-    expect(page.get_by_text("当前目录源为 GitHub 官方目录。", exact=True)).to_be_visible()
+    expect(source_status).to_have_text("当前目录源为 GitHub 官方目录。")
     expect(address).to_have_value(OFFICIAL_SOURCE)
     assert client.config.read()["sources"] == []
 
     address.fill(str(mirror))
     with page.expect_response("**/api/action/source") as saved:
-        page.get_by_role("button", name="验证并设为目录源").click()
+        page.get_by_role("button", name="验证并设为默认").click()
     assert saved.value.ok and client.config.read()["sources"] == [str(mirror)]
-    expect(page.get_by_text("当前目录源", exact=True)).to_be_visible()
+    expect(source_status).to_have_text("已设为默认")
     page.reload()
-    tab.click()
     expect(address).to_have_value(str(mirror))
+    planner = page.locator("#download-planner")
+    expect(planner).to_have_js_property("open", False)
+    page.get_by_role("button", name="新建下载").click()
+    expect(planner).to_have_js_property("open", True)
 
 
 def main():
@@ -273,8 +312,13 @@ def main():
             expect(page.locator("#overview-datasets")).to_contain_text("合成镜像行情")
             expect(attention.get_by_role("button", name="本地缺失 1", exact=True)).to_be_visible()
             expect(attention.get_by_text("覆盖待核对", exact=False)).to_have_count(0)
-            page.get_by_role("button", name="更新磁力链接").click()
-            expect(page.locator("#catalog-refresh-result")).to_contain_text("目录已同步，无变更")
+            with refresh_failure(page, "job_status", 400) as calls:
+                page.get_by_role("button", name="更新磁力链接").click()
+                expect(page.locator("#catalog-refresh-result")).to_contain_text("目录已同步，无变更")
+                assert len(calls["job_submit"]) == 1 and len(calls["job_status"]) >= 2
+                job_id = calls["job_submit"][0].response().json()["job_id"]
+                assert all(request.post_data_json["id"] == job_id for request in calls["job_status"])
+                expect(page.locator("#error")).to_be_hidden()
             expect(matrix.locator("tr[data-coverage-row]")).to_have_count(3)
             stock = matrix.locator('tr[data-coverage-row="cn/stock/base/1d"]')
             expect(stock.locator('button[data-coverage-level="month"]')).to_contain_text(re.compile(r"0\s*/\s*1"))
@@ -295,6 +339,7 @@ def main():
             page.get_by_role("button", name="合成镜像行情", exact=True).click()
             expect(page.locator(f'[data-package-download="{remote_path}"]')).to_be_enabled()
             page.get_by_role("button", name="预览下载").click()
+            expect(page.locator("#download-planner")).to_have_js_property("open", True)
             page.locator('#download-form [name="start_date"]').fill("2026-10-08")
             page.locator('#download-form [name="end_date"]').fill("2026-10-08")
             page.locator("#plan").click()

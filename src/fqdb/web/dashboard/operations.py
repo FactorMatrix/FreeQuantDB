@@ -71,7 +71,7 @@ class OperationViews:
             ]
         }
 
-    def tasks(self, dataset=None, frequency=None, status=None, month=None, offset=0, limit=50):
+    def tasks(self, dataset=None, frequency=None, status=None, month=None, offset=0, limit=50, *, exact_month=None):
         def period_key(row):
             if row["period_kind"] == "year":
                 return row["period"]
@@ -87,6 +87,7 @@ class OperationViews:
             and (not frequency or r["frequency"] == frequency)
             and (not status or r["status"] == status)
             and (not month or period_key(r).startswith(month))
+            and (not exact_month or period_key(r) == exact_month)
         ]
         groups = defaultdict(list)
         for r in rows:

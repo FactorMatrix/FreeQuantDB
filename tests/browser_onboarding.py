@@ -99,33 +99,86 @@ def check_daily_schedule(page, client, evidence):
     tasks = page.locator("#subscriptions tbody tr")
     expect(form).to_be_visible()
     assert page.url.endswith("#/schedules")
-    form.locator('[name="dataset"]').select_option("cn/stock/base")
+    dataset = form.get_by_role("combobox", name="数据集", exact=True)
+    frequency = form.get_by_role("combobox", name="频率", exact=True)
+    download = form.locator('[name="download"]')
+    save = form.get_by_role("button", name="保存定时任务", exact=True)
+    mirror = client.config.read()["sources"][0]
+    expect(form.get_by_role("heading")).to_have_text(["检查时间", "自动下载范围"])
+    expect(form.locator("#subscribe-source")).to_have_text(mirror)
+    expect(form.get_by_role("link", name="设置目录源")).to_have_attribute("href", "#/downloads")
+    expect(dataset).to_have_value("")
+    expect(frequency).to_be_disabled()
+    expect(download).to_be_hidden()
+    expect(form.locator(".subscription-range")).to_be_hidden()
+    save.click()
+    expect(tasks).to_have_count(1)
+    expect(tasks).to_contain_text("仅同步目录")
+    [catalog] = client.get("/api/status")["subscriptions"]
+    assert catalog["id"] == "catalog" and catalog["body"]["download"] is False
+    assert "dataset" not in catalog["body"] and catalog["body"]["interval"] == 3 * 3600
+
     form.locator('[name="schedule"]').select_option("daily")
     at = form.locator('[name="at"]')
     at.fill("19:15:37")
     form.locator('[name="timezone"]').fill("Asia/Shanghai")
-    expect(form.locator('[name="download"]')).not_to_be_checked()
-    form.get_by_role("button", name="保存定时任务").click()
-    expect(tasks).to_contain_text("每天 19:15:37")
-    expect(tasks).to_contain_text("Asia/Shanghai")
+    dataset.select_option("cn/stock/base")
+    expect(frequency).to_have_value("1d")
+    expect(download).to_be_hidden()
+    expect(form.get_by_text("回补日期范围（可选）")).to_be_visible()
+    expect(form.get_by_label("开始日期")).to_be_hidden()
+    save.click()
+    scoped = tasks.filter(has=page.locator('[data-subscription="cn/stock/base/1d"]'))
+    expect(scoped).to_contain_text("每天 19:15:37")
+    expect(scoped).to_contain_text("跟进新发布")
+    assert next(row for row in client.get("/api/status")["subscriptions"]
+                if row["id"] == "cn/stock/base/1d")["body"]["download"]
     page.reload()
-    expect(tasks).to_contain_text("每天 19:15:37")
-    tasks.get_by_role("button", name="停用").click()
-    expect(tasks.get_by_role("button", name="启用")).to_be_visible()
-    tasks.get_by_role("button", name="编辑").click()
+    expect(scoped).to_contain_text("Asia/Shanghai")
+    scoped.get_by_role("button", name="停用").click()
+    expect(scoped.get_by_role("button", name="启用")).to_be_visible()
+    scoped.get_by_role("button", name="编辑").click()
     expect(at).to_have_value("19:15:37")
     expect(form.locator('[name="timezone"]')).to_have_value("Asia/Shanghai")
+    expect(download).to_be_checked()
     at.fill("08:45:22")
+    form.locator(".subscription-range summary").click()
+    form.get_by_label("开始日期").fill("2026-11-10")
     form.get_by_role("button", name="保存修改").click()
-    expect(tasks).to_contain_text("每天 08:45:22")
+    expect(scoped).to_contain_text("每天 08:45:22")
     page.reload()
-    expect(tasks).to_have_count(1)
-    expect(tasks.get_by_role("button", name="启用")).to_be_visible()
-    expect(tasks).to_contain_text("每天 08:45:22")
-    [row] = client.get("/api/status")["subscriptions"]
-    assert row["id"] == "cn/stock/base/1d"
+    expect(tasks).to_have_count(2)
+    expect(scoped.get_by_role("button", name="启用")).to_be_visible()
+    expect(scoped).to_contain_text("2026-11-10")
+    row = next(r for r in client.get("/api/status")["subscriptions"] if r["id"] == "cn/stock/base/1d")
     assert row["body"]["at"] == "08:45:22" and row["body"]["timezone"] == "Asia/Shanghai"
-    assert row["body"]["enabled"] is False and row["body"]["download"] is False
+    assert row["body"]["enabled"] is False and row["body"]["download"] is True
+
+    legacy_schema = market_schema(asset="etf", days=["2025-03-03"], frequency="1d")
+    client.call("register", legacy_schema.to_dict())
+    saved = {
+        "dataset": legacy_schema.id, "frequency": "1d", "download": False, "enabled": False,
+        "year": 2025, "month": 3, "granularity": "month", "allow_daily_fallback": True,
+        "source": mirror, "interval": 7200, "start_date": "2025-03-01",
+    }
+    client.call("subscribe", saved)
+    page.reload()
+    legacy_id = f"{legacy_schema.id}/1d"
+    legacy = tasks.filter(has=page.locator(f'[data-subscription="{legacy_id}"]'))
+    legacy.get_by_role("button", name="编辑").click()
+    expect(dataset).to_have_value(legacy_schema.id)
+    expect(frequency).to_have_value("1d")
+    expect(download).to_be_visible()
+    expect(download).not_to_be_checked()
+    expect(form.locator("#subscribe-source-label")).to_have_text("任务指定目录源")
+    form.get_by_label("间隔（小时）").fill("4")
+    form.get_by_role("button", name="保存修改").click()
+    expect(legacy).to_contain_text("每 4 小时")
+    legacy.get_by_role("button", name="启用").click()
+    expect(legacy.get_by_role("button", name="停用")).to_be_visible()
+    updated = next(r for r in client.get("/api/status")["subscriptions"] if r["id"] == legacy_id)
+    for field, value in (saved | {"interval": 14400, "enabled": True}).items():
+        assert updated["body"][field] == value
     page.screenshot(path=str(evidence / "daily-schedule.png"), full_page=True)
 
 
@@ -214,7 +267,7 @@ def main():
                         "Both transfer limits save in bytes per second, including unlimited.",
                         "IPv4 and IPv6 rules share a high-priority native class and can be deleted.",
                         "Page pauses and resumes seeding and persists the pause preference.",
-                        "The schedule tab saves, reloads, disables and edits one daily task using a local catalog.",
+                        "Schedules persist catalog-only and scoped automatic downloads and preserve existing check-only settings.",
                     ])
                 else:
                     expect(page.locator("#provider-message")).to_have_text(

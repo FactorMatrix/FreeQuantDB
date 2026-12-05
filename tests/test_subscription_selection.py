@@ -3,14 +3,17 @@
 import pytest
 
 from fqdb.bt.torrents import torrent_cache_path
-from fqdb.catalog.magnet_manifest import package_path
+from fqdb.catalog.magnet_manifest import dataset_path, package_path
 from fqdb.catalog.models import Entry
+from fqdb.publish.catalog import export_public_catalog
 from fqdb.publish.paths import immutable_file
 from fqdb.publish.publisher import Publisher, import_native_publication
 from fqdb.service.core import Owner
+from fqdb.util import FQDBError
 from gateway_helpers import loopback_config
 from test_contracts import DAYS, sample_frame, sample_schema
 from test_magnet_catalog import SCOPE, description, install_mirror
+from test_sharing_standard import event_file, event_index
 
 
 DATASET, FREQUENCY = SCOPE.rsplit("/", 1)
@@ -157,3 +160,61 @@ def test_only_pending_automatic_tasks_are_reauthorized_after_restart(data_root):
         assert owner.store.task("c" * 40)["body"]["entry"]["magnet"] == entries[2].magnet
     finally:
         owner.close()
+
+
+def test_catalog_only_subscription_queues_new_packages_and_can_stop_after_delisting(data_root):
+    author = Owner(loopback_config(data_root / "SYNTHETIC-author"))
+    reader = Owner(loopback_config(data_root / "SYNTHETIC-reader"))
+    mirror = data_root / "SYNTHETIC-events"
+    dataset, frequency = "xx/stock/forecast", "events"
+    scope = f"{dataset}/{frequency}"
+    options = {"dataset": dataset, "frequency": frequency, "download": True, "source": str(mirror)}
+    try:
+        author.catalogs.catalog.write_dataset(scope, event_index())
+        export_public_catalog(author.store, mirror)
+        reader.catalogs.refresh({"source": str(mirror)})
+        assert reader.store.dataset(dataset, required=False) is None
+        with pytest.raises(FQDBError, match="Unregistered dataset"):
+            reader.dispatch("subscribe", options | {"frequency": "missing"})
+        assert reader.dispatch("subscribe", options)["id"] == scope
+        generation = reader.store.subscription(scope)["body"]["generation"]
+        check = {"source": str(mirror), "checks": {scope: generation}, "download": True}
+        assert reader.subscriptions.check(check, lambda *_: None)["subscriptions"][scope] == {"task_ids": []}
+
+        day = "20250303"
+        path = package_path(scope, day)
+        source = data_root / "SYNTHETIC-events.parquet"
+        event_file(source, "2025-03-03")
+        author.dispatch("catalog_describe", {"catalog_path": path, "input_path": str(source)})
+        original = author.store.active()[0][0]
+        export_public_catalog(author.store, mirror)
+        outcome = reader.subscriptions.check(check, lambda *_: None)["subscriptions"][scope]
+        assert outcome["task_ids"] == [original.info_hash]
+        task = reader.store.task(original.info_hash)
+        assert task["status"] == "queued" and task["body"]["subscription_id"] == scope
+
+        # Install this isolated fixture with its author's original BT metadata.
+        metadata = torrent_cache_path(reader.store.root, original)
+        metadata.parent.mkdir(parents=True, exist_ok=True)
+        metadata.write_bytes(torrent_cache_path(author.store.root, original).read_bytes())
+        reader.store.activate_bt(original, immutable_file(author.store.root, original), original.size)
+        # A new month package can overlap the ready day. These custom
+        # event files have no registered market calendar for deduplication.
+        second = author.dispatch("catalog_describe", {
+            "catalog_path": package_path(scope, "202503"), "input_path": str(source),
+        })
+        export_public_catalog(author.store, mirror)
+        outcome = reader.subscriptions.check(check, lambda *_: None)["subscriptions"][scope]
+        assert outcome["task_ids"] == [second["info_hash"]]
+        assert reader.store.dataset(dataset, required=False) is None
+
+        (reader.store.root / "catalog" / dataset_path(scope)).unlink()
+        reader.dispatch("subscribe", options | {"interval": 43200, "enabled": False})
+        saved = reader.store.subscription(scope)["body"]
+        assert saved["interval"] == 43200 and not saved["enabled"]
+        reader.dispatch("unsubscribe", {"id": scope})
+        with pytest.raises(FQDBError, match="Unregistered dataset"):
+            reader.dispatch("subscribe", options)
+    finally:
+        author.close()
+        reader.close()

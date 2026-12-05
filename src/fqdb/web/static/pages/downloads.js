@@ -1,3 +1,4 @@
+import { mountCatalogSource } from "../components/catalog-source.js";
 import { scopeControls, bindScope } from "../components/scope.js";
 import { bindPackages, packageColumns } from "../components/packages.js";
 import {
@@ -15,6 +16,8 @@ import {
   pager,
   bindPager,
   empty,
+  datasetName,
+  human,
   packageKind,
   packagePeriod,
   reasonText,
@@ -64,7 +67,7 @@ const taskTable = (tasks) =>
           const link = r.catalog_path
             ? `<button class="text-link" data-package="${esc(r.catalog_path)}">${name}</button>`
             : name;
-          return link + (r.origin === "subscription" ? '<span class="cell-sub">订阅下载</span>' : "");
+          return link + `<span class="cell-sub">${esc(datasetName(r.dataset))} · ${esc(human(r.frequency))}</span>` + (r.origin === "subscription" ? '<span class="cell-sub">订阅下载</span>' : "");
         }
       },
       { title: "状态", render: (r) => statusText(r.status) },
@@ -108,6 +111,7 @@ function bindTasks(ctx, root = document) {
 
 export async function downloads(ctx) {
   const preset = ctx.state.downloadPreset;
+  if (ctx.routeChanged) ctx.state.downloadPlannerOpen = !!preset;
   if (preset) {
     ctx.state.downloadMode = preset.month
       ? "month"
@@ -125,7 +129,7 @@ export async function downloads(ctx) {
     month = preset?.month
       ? String(preset.month).padStart(2, "0")
       : end.slice(5, 7);
-  const plannerOpen = !!preset || (ctx.state.downloadPlannerOpen ?? true);
+  const plannerOpen = !!preset || !!ctx.state.downloadPlannerOpen;
   const settingsOpen = ctx.state.transferSettingsOpen;
   const filters = `<label>任务状态<select id="task-status" aria-label="任务状态筛选">${options(
     taskFilters.map((k) => [k, taskLabel(k)]),
@@ -140,20 +144,23 @@ export async function downloads(ctx) {
     ctx.state.taskGroup || "month",
   )}</select></label>`;
   $("#view").innerHTML = `
-    <div class="ops-download-scope">${scopeControls(ctx, "download")}</div>
-    <section class="panel ops-download-preview" id="download-plan" aria-label="下载预览" hidden></section>
-    <div class="ops-workspace">
+    <section class="panel catalog-source" aria-labelledby="catalog-source-title">
+      <div class="panel-header"><h2 id="catalog-source-title">目录 JSON 地址</h2>
+        <span class="panel-meta" id="catalog-source-status" role="status"></span></div>
+      <div class="panel-body"></div>
+    </section>
       <section class="panel ops-task-panel" aria-labelledby="task-queue-title">
         <div class="panel-header"><h2 id="task-queue-title" tabindex="-1">任务队列</h2>
           <button type="button" id="new-download" class="button button-primary"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#download"/></svg>新建下载</button>
         </div>
-        <div class="metric-grid ops-task-metrics" id="task-metrics" aria-label="筛选范围内的任务统计"></div>
+        <div class="metric-grid ops-task-metrics" id="task-metrics" aria-label="下载任务统计"></div>
         <div class="filter-bar ops-task-filters">${filters}</div>
         <div id="task-board"></div>
       </section>
       <details class="panel download-planner ops-planner" id="download-planner" ${plannerOpen ? "open" : ""}>
         <summary class="panel-header"><h2>下载范围</h2></summary>
         <div class="panel-body">
+          ${scopeControls(ctx, "download")}
     <div class="segmented" id="download-modes" aria-label="下载范围">${[
       ["day", "单日"],
       ["month", "整月"],
@@ -181,12 +188,13 @@ export async function downloads(ctx) {
     }
     <button class="button button-primary" id="plan" type="submit">预览下载计划</button></div></form>
         </div>
+        <section class="ops-download-preview" id="download-plan" aria-label="下载预览" hidden></section>
       </details>
-    </div>
     <details class="panel ops-transfer-settings" id="transfer-settings" ${settingsOpen ? "open" : ""}>
       <summary class="panel-header"><h2>共享与限速</h2></summary>
       <div class="panel-body" id="transfer-settings-content"></div>
     </details>`;
+  ctx.run(() => mountCatalogSource(ctx, $(".catalog-source")));
   const settings = $("#transfer-settings");
   let refreshSettings;
   let settingsRequest;
@@ -215,10 +223,11 @@ export async function downloads(ctx) {
   bindScope(ctx, "download");
   $("#plan").disabled = !ctx.selection().dataset;
   $("#download-planner").ontoggle = (e) => {
-    ctx.state.downloadPlannerOpen = e.target.open;
+    if (e.target.isConnected) ctx.state.downloadPlannerOpen = e.target.open;
   };
   $("#new-download").onclick = () => {
     $("#download-plan").hidden = true;
+    ctx.state.downloadPlannerOpen = true;
     $("#download-planner").open = true;
     $("#download-form input, #download-form select").focus();
   };
@@ -352,7 +361,6 @@ export async function downloads(ctx) {
   };
   ctx.updateTasks = async () => {
     const args = {
-      ...ctx.selection(),
       offset: ctx.state.taskOffset || 0,
       limit: 25,
     };
@@ -375,38 +383,28 @@ export async function downloads(ctx) {
       bindTasks(ctx, $("#task-board"));
       return;
     }
-    let groups = data.groups;
-    if (grouping === "year") {
-      const grouped = {};
-      for (const g of groups) {
-        const key =
-            g.month.slice(0, 4),
-          x = (grouped[key] ||= {
-            ...g,
-            month: key,
-            total: 0,
-            subscription_tasks: 0,
-            size: 0,
-            weighted: 0,
-            weight: 0,
-            unweighted: 0,
-            counts: {},
-          });
-        x.total += g.total;
-        x.subscription_tasks += g.subscription_tasks;
-        x.size = g.size == null || x.size == null ? null : x.size + g.size;
-        const weight = Math.max(g.size || 0, 1);
-        x.weighted += g.progress * weight;
-        x.weight += weight;
-        x.unweighted += g.progress * g.total;
-        for (const [k, v] of Object.entries(g.counts))
-          x.counts[k] = (x.counts[k] || 0) + v;
-      }
-      groups = Object.values(grouped).map((g) => ({
-        ...g,
-        progress: g.size == null ? g.unweighted / g.total : g.weighted / g.weight,
-      }));
+    const grouped = new Map();
+    for (const g of data.groups) {
+      const period = grouping === "year" ? g.month.slice(0, 4) : g.month;
+      const x = grouped.get(period) || {
+        month: period, total: 0, subscription_tasks: 0, size: 0,
+        weighted: 0, weight: 0, unweighted: 0, counts: {},
+      };
+      x.total += g.total;
+      x.subscription_tasks += g.subscription_tasks;
+      x.size = g.size == null || x.size == null ? null : x.size + g.size;
+      const weight = Math.max(g.size || 0, 1);
+      x.weighted += g.progress * weight;
+      x.weight += weight;
+      x.unweighted += g.progress * g.total;
+      for (const [k, v] of Object.entries(g.counts))
+        x.counts[k] = (x.counts[k] || 0) + v;
+      grouped.set(period, x);
     }
+    const groups = Array.from(grouped.values(), (g) => ({
+      ...g,
+      progress: g.size == null ? g.unweighted / g.total : g.weighted / g.weight,
+    })).sort((a, b) => b.month.localeCompare(a.month));
     const groupOffset = ctx.state.taskGroupOffset || 0,
       shown = groups.slice(groupOffset, groupOffset + 12);
     const pageData = { total: groups.length, offset: groupOffset, limit: 12 };
@@ -434,8 +432,7 @@ export async function downloads(ctx) {
       const g = shown[i],
         body = $(`[data-group-days="${i}"]`),
         days = await ctx.api("tasks", {
-          ...ctx.selection(),
-          month: g.month,
+          ...(grouping === "month" && /^\d{4}$/.test(g.month) ? { exact_month: g.month } : { month: g.month }),
           offset,
           limit: 20,
           ...(ctx.state.taskStatus ? { status: ctx.state.taskStatus } : {}),

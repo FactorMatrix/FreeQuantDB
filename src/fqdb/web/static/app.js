@@ -190,11 +190,15 @@ async function request(path, body, signal) {
   try {
     data = await response.json();
   } catch {
-    throw Error(`服务未返回有效结果（HTTP ${response.status}）。`);
+    throw Object.assign(Error(`服务未返回有效结果（HTTP ${response.status}）。`), {
+      httpStatus: response.status,
+      invalidJson: true,
+    });
   }
   if (!response.ok)
-    throw Error(
-      data.error || data.detail || `请求失败（HTTP ${response.status}）。`,
+    throw Object.assign(
+      Error(data?.error || data?.detail || `请求失败（HTTP ${response.status}）。`),
+      { httpStatus: response.status },
     );
   return data;
 }
@@ -498,7 +502,7 @@ setInterval(async () => {
     try {
       await ctx.poll();
     } catch (e) {
-      if (ctx.live() && e.name !== "AbortError") showError(e);
+      if (ctx.live() && !state.busy && e.name !== "AbortError") showError(e);
     }
   } finally {
     polling = false;

@@ -11,23 +11,36 @@ export const subscriptionSettings = `
   <section class="panel" id="subscription-settings" aria-labelledby="subscription-settings-title">
     <div class="panel-header"><h2 id="subscription-settings-title">新增定时任务</h2></div>
     <div class="panel-body">
-      <p class="panel-note">默认更新磁力目录。选定数据集并勾选自动下载后，后台会下载新数据包。</p>
       <form id="subscribe-form">
-        <div class="form-row">
-          <label>数据集<select name="dataset" id="subscription-dataset"></select></label>
-          <label>频率<select name="frequency" id="subscription-frequency"></select></label>
-          <label>检查方式<select name="schedule"><option value="interval">按间隔检查</option><option value="daily">每天固定时间</option></select></label>
-          <label id="subscribe-interval">间隔（小时）<input name="interval" type="number" min="${10 / SECONDS_PER_HOUR}" step="any"></label>
-          <label id="subscribe-at" hidden>每天时间<input name="at" type="time" step="1"></label>
-          <label id="subscribe-timezone" hidden>时区<input name="timezone" placeholder="如 Asia/Shanghai"></label>
-        </div>
-        <div class="form-row subscription-range" hidden>
-          <label>开始日期<input name="start_date" id="subscription-start" type="date"></label>
-          <label>结束日期<input name="end_date" id="subscription-end" type="date"></label>
-          <small class="muted" id="subscribe-range-note">日期留空时跟进新发布</small>
-        </div>
+        <section aria-labelledby="subscribe-time-heading">
+          <h3 id="subscribe-time-heading">检查时间</h3>
+          <div class="form-row">
+            <label>检查方式<select name="schedule"><option value="interval">按间隔检查</option><option value="daily">每天固定时间</option></select></label>
+            <label id="subscribe-interval">间隔（小时）<input name="interval" type="number" min="${10 / SECONDS_PER_HOUR}" step="any"></label>
+            <label id="subscribe-at" hidden>每天时间<input name="at" type="time" step="1"></label>
+            <label id="subscribe-timezone" hidden>时区<input name="timezone" placeholder="如 Asia/Shanghai"></label>
+          </div>
+          <p class="panel-note"><span id="subscribe-source-label">当前目录源</span> · <span id="subscribe-source"></span>
+            <a class="text-link" href="#/downloads">设置目录源</a></p>
+        </section>
+        <section aria-labelledby="subscribe-scope-heading">
+          <h3 id="subscribe-scope-heading">自动下载范围</h3>
+          <div class="form-row">
+            <label>数据集<select name="dataset" id="subscription-dataset"></select></label>
+            <label>频率<select name="frequency" id="subscription-frequency"></select></label>
+          </div>
+          <p class="panel-note" id="subscribe-scope-note"></p>
+          <label class="check" id="subscribe-existing-download" hidden><input name="download" type="checkbox">自动下载此范围的数据包</label>
+          <details class="subscription-range" hidden>
+            <summary>回补日期范围（可选）</summary>
+            <div class="form-row">
+              <label>开始日期<input name="start_date" id="subscription-start" type="date"></label>
+              <label>结束日期<input name="end_date" id="subscription-end" type="date"></label>
+            </div>
+            <small class="muted" id="subscribe-range-note"></small>
+          </details>
+        </section>
         <div class="action-row">
-          <label class="check"><input name="download" type="checkbox">自动下载新数据包</label>
           <button class="button button-primary" id="subscribe-submit">保存定时任务</button>
           <button class="button" type="button" id="subscribe-reset" hidden>取消编辑</button>
         </div>
@@ -65,8 +78,8 @@ function periodLabel(body) {
 }
 
 function subscriptionScope(body) {
-  if (!body.dataset) return "仅更新磁力目录";
-  let detail = "仅更新磁力目录";
+  if (!body.dataset) return "仅同步目录";
+  let detail = "仅同步目录";
   if (body.download) {
     detail = body.start_date || body.end_date
       ? `${body.start_date || "不限开始"} — ${body.end_date || "后续发布"}`
@@ -91,22 +104,33 @@ export function bindSubscriptions(ctx, view, refresh) {
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   let editing = null;
   let subscriptions = [];
+  let defaultSource;
   let lastContent;
 
   function showRange() {
-    range.hidden = !fields.download.checked;
+    const selected = Boolean(fields.dataset.value && fields.frequency.value);
+    if (!editing) fields.download.checked = selected;
+    $("#subscribe-existing-download", form).hidden = !editing || !selected;
+    fields.download.disabled = !selected;
+    range.hidden = !selected || !fields.download.checked;
     fields.start_date.disabled = range.hidden;
     fields.end_date.disabled = range.hidden;
+    $("#subscribe-scope-note", form).textContent = !selected ? "留空时只同步目录。"
+      : fields.download.checked ? "检查目录后自动下载此范围的新包和修订。" : "此任务当前只同步目录。";
+  }
+
+  function showSource() {
+    $("#subscribe-source-label", form).textContent = editing?.body.source ? "任务指定目录源" : "当前目录源";
+    $("#subscribe-source", form).textContent = editing?.body.source || defaultSource || "GitHub 官方目录";
   }
 
   function setFrequency(selected) {
     const frequencies = ctx.summary.datasets
       .filter((row) => row.dataset === fields.dataset.value)
       .map((row) => row.frequency);
-    fields.frequency.innerHTML = options(frequencies, selected);
+    if (selected && !frequencies.includes(selected)) frequencies.push(selected);
+    fields.frequency.innerHTML = options(frequencies, selected, frequencies.length ? "" : "先选择数据集");
     fields.frequency.disabled = !!editing || !frequencies.length;
-    fields.download.disabled = !fields.dataset.value || !fields.frequency.value;
-    if (fields.download.disabled) fields.download.checked = false;
     showRange();
   }
 
@@ -126,13 +150,18 @@ export function bindSubscriptions(ctx, view, refresh) {
   function fillForm(row = null) {
     editing = row;
     const body = row?.body ?? {};
-    fields.dataset.innerHTML = '<option value="">仅更新磁力目录</option>' +
-      datasetOptions(ctx.summary.datasets, body.dataset);
+    const datasets = ctx.summary.datasets;
+    fields.dataset.innerHTML = '<option value="">选择数据集（可选）</option>' + datasetOptions(datasets, body.dataset);
+    if (body.dataset && !datasets.some((item) => item.dataset === body.dataset)) {
+      fields.dataset.add(new Option(datasetName(body.dataset), body.dataset, true, true));
+    }
     fields.dataset.disabled = !!row;
     fields.download.checked = !!body.download;
     setFrequency(body.frequency);
     fields.start_date.value = body.start_date || "";
     fields.end_date.value = body.end_date || "";
+    range.open = Boolean(body.start_date || body.end_date || body.year);
+    showSource();
     const period = periodLabel(body);
     $("#subscribe-range-note", form).textContent = period ? `限定 ${period}` : "日期留空时跟进新发布";
     fields.interval.value = (body.interval ?? DEFAULT_INTERVAL) / SECONDS_PER_HOUR;
@@ -154,6 +183,10 @@ export function bindSubscriptions(ctx, view, refresh) {
   form.onsubmit = (event) => {
     event.preventDefault();
     ctx.run(async () => {
+      const identity = fields.dataset.value ? `${fields.dataset.value}/${fields.frequency.value}` : "catalog";
+      if (!editing && subscriptions.some((row) => row.id === identity)) {
+        throw Error("此范围已有定时任务，请在已保存的任务中编辑。");
+      }
       const args = {
         ...config(editing?.body, advancedOptions),
         enabled: editing?.body.enabled !== false,
@@ -168,14 +201,23 @@ export function bindSubscriptions(ctx, view, refresh) {
       if (fields.schedule.value === "daily") {
         args.at = fields.at.value;
         args.timezone = fields.timezone.value.trim();
-      } else args.interval = Math.round(fields.interval.valueAsNumber * SECONDS_PER_HOUR);
+        if (editing) args.interval = editing.body.interval;
+      } else {
+        args.interval = Math.round(fields.interval.valueAsNumber * SECONDS_PER_HOUR);
+        if (editing?.body.timezone) args.timezone = editing.body.timezone;
+      }
       await ctx.act("subscribe", args);
       fillForm();
       await refresh();
       ctx.toast("定时任务已保存。");
     });
   };
-  fields.dataset.onchange = () => setFrequency();
+  fields.dataset.onchange = () => {
+    fields.start_date.value = fields.end_date.value = "";
+    range.open = false;
+    setFrequency();
+  };
+  fields.frequency.onchange = showRange;
   fields.download.onchange = showRange;
   fields.schedule.onchange = scheduleFields;
   reset.onclick = () => fillForm();
@@ -203,12 +245,14 @@ export function bindSubscriptions(ctx, view, refresh) {
   };
   fillForm();
 
-  return (rows) => {
+  return (rows, source) => {
     subscriptions = rows;
+    defaultSource = source;
+    showSource();
     const content = table(
       [
-        { title: "同步范围", render: ({ body }) => subscriptionScope(body) },
-        { title: "检查计划", render: subscriptionSchedule },
+        { title: "检查时间", render: subscriptionSchedule },
+        { title: "自动下载范围", render: ({ body }) => subscriptionScope(body) },
         {
           title: "最近检查",
           render: ({ body }) => `${body.last_check ? shortTime(body.last_check) : "暂无记录"}${checkResult(body)}`,
