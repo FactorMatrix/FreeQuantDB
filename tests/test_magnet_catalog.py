@@ -5,15 +5,19 @@ from datetime import date
 from functools import partial
 import hashlib
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 import json
 import threading
+from zipfile import ZipFile
 
+import httpx
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
 from fqdb.catalog import magnet
-from fqdb.catalog.magnet import MagnetCatalog, dataset_path, package_path
+from fqdb.catalog.magnet import OFFICIAL_SOURCE, MagnetCatalog, dataset_path, package_path
+from fqdb.catalog.remote import GITHUB_ARCHIVE_URL
 from fqdb.util import FQDBError
 
 SCOPE = "cn/stock/base/1d"
@@ -118,7 +122,7 @@ def test_same_http_source_discovers_added_packages_and_offline_mirror(data_root)
     assert MagnetCatalog(data_root / "fresh-mirror-client").sync(root)["packages"][0]["info_hash"] == "a" * 40
 
 
-def test_manually_edited_and_deleted_objects_survive_official_updates(data_root):
+def test_manually_edited_and_deleted_objects_survive_mirror_updates(data_root):
     root = data_root / "synthetic-mirror"
     catalog = MagnetCatalog(data_root / "client")
     annual = {ANNUAL: description(DAY, "a")}
@@ -149,6 +153,83 @@ def test_manually_edited_and_deleted_objects_survive_official_updates(data_root)
     assert not (catalog.directory / MONTHLY).exists()
     write(catalog.directory, DATASET, local_dataset)
     assert catalog.sync(root)["packages"][1]["period"] == "202601"
+
+
+def serve_official_snapshot(monkeypatch, files, *, raw_unavailable):
+    buffer = BytesIO()
+    with ZipFile(buffer, "w") as archive:
+        for path, payload in files.items():
+            archive.writestr("FreeQuantDB-main/catalog/" + path, payload)
+    raw_root = OFFICIAL_SOURCE.removesuffix("index.json")
+    requests = []
+
+    def handle(request):
+        url = str(request.url)
+        requests.append(url)
+        if url.startswith(raw_root):
+            if raw_unavailable:
+                raise httpx.ConnectError("UNEXPECTED_EOF_WHILE_READING", request=request)
+            return httpx.Response(200, content=files[url.removeprefix(raw_root)])
+        assert url == GITHUB_ARCHIVE_URL
+        return httpx.Response(200, content=buffer.getvalue())
+
+    client = httpx.Client
+    monkeypatch.setattr(magnet.httpx, "Client", lambda: client(transport=httpx.MockTransport(handle)))
+    return requests
+
+
+@pytest.mark.parametrize("raw_unavailable", [False, True])
+def test_official_refresh_updates_matching_descriptions_and_preserves_local_packages(
+    data_root, monkeypatch, raw_unavailable
+):
+    annual = description(DAY, "a")
+    monthly = description("2026-01-05", "b")
+    daily = description("2026-11-17", "c")
+    mirror = install_mirror(data_root / "mirror", {ANNUAL: annual, MONTHLY: monthly, DAILY: daily})
+    catalog = MagnetCatalog(data_root / "client")
+    catalog.sync(mirror)
+    write(catalog.directory, ANNUAL, annual | {"rows": 3})
+    write(catalog.directory, DATASET, DATASET_BODY | {"name": "Manual override"})
+    (catalog.directory / DAILY).unlink()
+    parquet = catalog.root / "data" / ANNUAL.removesuffix(".json")
+    parquet.parent.mkdir(parents=True)
+    parquet.write_bytes(b"offline fixture; refresh must leave data untouched")
+    source = install_mirror(data_root / "official", {ANNUAL: annual, DAILY: daily})
+    files = {path: (source / path).read_bytes() for path in ("index.json", DATASET, ANNUAL, DAILY)}
+    requests = serve_official_snapshot(monkeypatch, files, raw_unavailable=raw_unavailable)
+
+    stamp = parquet.stat().st_mtime_ns
+    result = catalog.sync(OFFICIAL_SOURCE)
+
+    assert set(result["updated"]) == {DATASET, ANNUAL}
+    assert result["removed"] == [] and result["hidden"] == [DAILY]
+    assert (catalog.directory / ANNUAL).read_bytes() == files[ANNUAL]
+    assert (catalog.directory / DATASET).read_bytes() == files[DATASET]
+    assert (catalog.directory / MONTHLY).read_bytes() == (mirror / MONTHLY).read_bytes()
+    assert parquet.read_bytes() == b"offline fixture; refresh must leave data untouched"
+    assert parquet.stat().st_mtime_ns == stamp
+    assert result.get("transport") == ("github_archive" if raw_unavailable else None)
+    assert (GITHUB_ARCHIVE_URL in requests) == raw_unavailable
+    assert catalog.sync(OFFICIAL_SOURCE)["updated"] == []
+
+
+def test_incomplete_official_archive_leaves_catalog_unchanged(data_root, monkeypatch):
+    original = install_mirror(data_root / "mirror", {ANNUAL: description(DAY, "a")})
+    catalog = MagnetCatalog(data_root / "client")
+    catalog.sync(original)
+    saved_records = catalog.sync_state.read_bytes()
+    saved_package = (catalog.directory / ANNUAL).read_bytes()
+    supplied = install_mirror(data_root / "official", {ANNUAL: description(DAY, "b")})
+    files = {path: (supplied / path).read_bytes() for path in ("index.json", DATASET)}
+    requests = serve_official_snapshot(monkeypatch, files, raw_unavailable=True)
+
+    with pytest.raises(FQDBError):
+        catalog.sync(OFFICIAL_SOURCE)
+
+    assert requests == [OFFICIAL_SOURCE, GITHUB_ARCHIVE_URL]
+    assert catalog.sync_state.read_bytes() == saved_records
+    assert (catalog.directory / ANNUAL).read_bytes() == saved_package
+    assert not catalog.journal.exists()
 
 
 def test_failed_refresh_and_partial_disk_write_retain_last_success(data_root, monkeypatch):

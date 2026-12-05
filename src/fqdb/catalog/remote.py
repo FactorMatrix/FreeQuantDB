@@ -1,16 +1,65 @@
 """Conditional reads for a configured HTTP(S) or filesystem catalog mirror."""
 
 from base64 import b64decode, b64encode
+from contextlib import contextmanager
 import hashlib
+from io import BytesIO
 import json
 from pathlib import Path, PurePosixPath
+from stat import S_ISLNK
 from urllib.parse import urljoin, urlparse, urlunparse
+from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
+from zlib import error as ZlibError
 
 import httpx
 
 from ..util import FQDBError, atomic_json, safe_path
 
 MAX_CATALOG = 32 * 1024 * 1024
+GITHUB_ARCHIVE_URL = "https://codeload.github.com/FactorMatrix/FreeQuantDB/zip/refs/heads/main"
+MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
+MAX_ARCHIVE_CATALOG_BYTES = 128 * 1024 * 1024
+_ARCHIVE_PREFIX = "FreeQuantDB-main/catalog/"
+
+
+@contextmanager
+def github_archive_reader(client):
+    """Read individual catalog members of the official repository snapshot in memory."""
+    with BytesIO() as buffer:
+        with client.stream("GET", GITHUB_ARCHIVE_URL, timeout=20, follow_redirects=False) as response:
+            response.raise_for_status()
+            for block in response.iter_bytes(chunk_size=64 * 1024):
+                if buffer.tell() + len(block) > MAX_ARCHIVE_BYTES:
+                    raise FQDBError("GitHub archive exceeds size limit")
+                buffer.write(block)
+        try:
+            with ZipFile(buffer) as archive:
+                members = {}
+                for member in archive.infolist():
+                    name = member.orig_filename
+                    if name.startswith(_ARCHIVE_PREFIX) and name.endswith(".json"):
+                        members[name] = None if name in members else member
+                total = 0
+
+                def read(relative):
+                    nonlocal total
+                    info = members.get(_ARCHIVE_PREFIX + relative)
+                    if info is None:
+                        raise FQDBError(f"Missing or duplicate GitHub archive member: {relative}")
+                    if S_ISLNK(info.external_attr >> 16) or info.compress_type not in (ZIP_STORED, ZIP_DEFLATED):
+                        raise FQDBError(f"Invalid GitHub archive member: {relative}")
+                    if info.file_size > MAX_CATALOG or total + info.file_size > MAX_ARCHIVE_CATALOG_BYTES:
+                        raise FQDBError("GitHub archive catalog objects exceed size limit")
+                    with archive.open(info) as stream:
+                        payload = stream.read(info.file_size + 1)
+                    if len(payload) != info.file_size:
+                        raise FQDBError(f"Incomplete GitHub archive member: {relative}")
+                    total += len(payload)
+                    return payload
+
+                yield read
+        except (BadZipFile, EOFError, RuntimeError, ZlibError) as exc:
+            raise FQDBError(f"Invalid GitHub catalog archive: {exc}") from exc
 
 
 def source_root(source):

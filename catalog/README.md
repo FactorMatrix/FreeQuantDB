@@ -20,6 +20,8 @@ fqdb download cn/index/base --frequency 1d --year 2025
 fqdb download cn/future/base --frequency 1d --year 2025
 ```
 
+同步官方目录时，程序优先读取 GitHub Raw。连接中断时改从同一仓库的 GitHub 官方归档读取完整目录，验证通过后更新同路径的本地 JSON。官方清单之外的本地说明和已手工隐藏的条目按照原状态保留。
+
 同步后，下载使用本地包说明中的磁力链接。新安装默认启用 DHT 发现。如果当前目录曾关闭发现，可用 `fqdb settings --discovery on` 重新启用。也可以用 `fqdb peers add NODE_IP NODE_PORT` 指定已知节点。
 
 独立镜像沿用根索引和相对目录结构。用 `fqdb catalog add MIRROR_URL` 配置并同步镜像，或用 `fqdb catalog import /path/to/catalog` 导入本地说明。已同步的磁力在目录服务离线时仍可使用。

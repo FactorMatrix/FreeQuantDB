@@ -19,7 +19,7 @@ from .magnet_manifest import (
     parse_package,
     parse_root,
 )
-from .remote import MAX_CATALOG, read_source, source_root
+from .remote import MAX_CATALOG, github_archive_reader, read_source, source_root
 from .verification import inspect_package, problem
 
 __all__ = [
@@ -68,6 +68,14 @@ def _descriptor(path, payload, *, remote=False, strict_magnet=True):
         return parse_package(path, body, require_magnet=remote, strict_magnet=strict_magnet)
     except (ValueError, TypeError) as exc:
         raise FQDBError(f"{path}: {exc}") from exc
+
+
+def _request_failed(error):
+    while error is not None:
+        if isinstance(error, httpx.RequestError):
+            return True
+        error = error.__cause__
+    return False
 
 
 class MagnetCatalog:
@@ -211,17 +219,27 @@ class MagnetCatalog:
             raise FQDBError("磁力目录正在更新，请稍后刷新。")
         return package
 
-    def _read_remote(self, source):
+    def _read_remote(self, source, official):
         with httpx.Client() as client:
-            return self._fetch_snapshot(source, client)
+            def fetch(relative):
+                try:
+                    return read_source(source, relative, cache_dir=self.state / "http", client=client)
+                except (OSError, ValueError, httpx.HTTPError) as exc:
+                    raise FQDBError(f"Cannot read catalog object {relative}: {exc}") from exc
 
-    def _fetch_snapshot(self, source, client):
-        def fetch(relative):
             try:
-                return read_source(source, relative, cache_dir=self.state / "http", client=client)
-            except (OSError, ValueError, httpx.HTTPError) as exc:
-                raise FQDBError(f"Cannot read catalog object {relative}: {exc}") from exc
+                return self._fetch_snapshot(fetch), None
+            except FQDBError as raw_error:
+                if not official or not _request_failed(raw_error):
+                    raise
+                try:
+                    with github_archive_reader(client) as read:
+                        return self._fetch_snapshot(read), "github_archive"
+                except (ValueError, OSError, httpx.HTTPError) as exc:
+                    raise FQDBError(f"{raw_error}. GitHub archive fallback failed: {exc}") from exc
 
+    @staticmethod
+    def _fetch_snapshot(fetch):
         try:
             index = parse_root(json_object(fetch("index.json")))
         except FQDBError as exc:
@@ -243,7 +261,7 @@ class MagnetCatalog:
         content = _read(self.sync_state)
         return json_object(content)["files"] if content is not None else {}
 
-    def _sync_changes(self, remote, records):
+    def _sync_changes(self, remote, records, *, official):
         changes, added, updated, removed = {}, [], [], []
         available = {path: _read(self._path(path)) for path in records.keys() | remote.keys()}
         for path, record in records.items():
@@ -257,34 +275,38 @@ class MagnetCatalog:
                 parent = dataset_path("/".join(path.split("/")[:4]))
                 if records.get(parent, {}).get("hidden"):
                     continue
-            if current is not None and (record is None or _digest(current) != record["digest"]):
+            if not official and current is not None and (record is None or _digest(current) != record["digest"]):
                 records.setdefault(path, {"digest": None, "hidden": False})
                 continue
             if current != payload:
                 changes[path] = payload
                 (added if current is None else updated).append(path)
             records[path] = {"digest": _digest(payload), "hidden": False}
-        for path in records.keys() - remote.keys():
-            current = available[path]
-            if current is not None and _digest(current) == records[path]["digest"]:
-                changes[path] = None
-                removed.append(path)
-                del records[path]
+        if not official:
+            for path in records.keys() - remote.keys():
+                current = available[path]
+                if current is not None and _digest(current) == records[path]["digest"]:
+                    changes[path] = None
+                    removed.append(path)
+                    del records[path]
         return changes, {"added": sorted(added), "updated": sorted(updated), "removed": sorted(removed)}
 
     def sync(self, source=OFFICIAL_SOURCE):
-        """Apply a complete validated remote snapshot while preserving manual files."""
+        """Apply a validated snapshot using official or mirror merge rules."""
         source = source_root(source)
+        official = source == source_root(OFFICIAL_SOURCE)
         self.state.mkdir(parents=True, exist_ok=True)
         # Serialize syncs without preventing offline readers from scanning while HTTP is in flight.
         with FileLock(self.state / "sync.lock", timeout=30):
-            remote = self._read_remote(source)
+            remote, transport = self._read_remote(source, official)
             with self._locked():
                 records = self._records()
-                changes, result = self._sync_changes(remote, records)
+                changes, result = self._sync_changes(remote, records, official=official)
                 if changes or records != self._records():
                     self._commit(changes, records)
                 scan = self._scan(changed=set(result["added"] + result["updated"]))
+            if transport is not None:
+                result["transport"] = transport
             return (
                 scan
                 | result
