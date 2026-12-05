@@ -192,10 +192,39 @@ def check_catalog_source(page, client, mirror):
     expect(source_status).to_have_text("已设为默认")
     page.reload()
     expect(address).to_have_value(str(mirror))
-    planner = page.locator("#download-planner")
-    expect(planner).to_have_js_property("open", False)
-    page.get_by_role("button", name="新建下载").click()
-    expect(planner).to_have_js_property("open", True)
+    rows = page.locator(".transfer-dataset-row")
+    expect(rows).to_have_count(3)
+    assert set(rows.evaluate_all("rows => rows.map(row => row.dataset.scope)")) == {
+        "cn/stock/base/1d", "cn/etf/base/1d", "xx/index/constituents/daily"
+    }
+    for row in rows.all():
+        expect(row.locator("[data-subscribe]")).to_have_text("订阅")
+        expect(row.locator("[data-download]")).to_have_text("下载")
+    dialog = page.locator("#download-dialog")
+    expect(dialog).to_be_hidden()
+    local = page.locator('.transfer-dataset-row[data-scope="xx/index/constituents/daily"]')
+    expect(local).to_contain_text("暂无下载任务")
+    for width in (1440, 390):
+        page.set_viewport_size({"width": width, "height": 844})
+        assert local.evaluate("""row => {
+            const rect = selector => row.querySelector(selector).getBoundingClientRect();
+            const name = rect('.scope-transfer-identity');
+            const subscribe = rect('[data-subscribe]');
+            const download = rect('[data-download]');
+            return name.right <= subscribe.left && subscribe.right <= download.left && download.right <= innerWidth;
+        }""")
+    assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+    local.locator("[data-download]").click()
+    expect(dialog).to_be_visible()
+    with page.expect_response("**/api/console/plan") as preview:
+        dialog.locator("#plan").click()
+    assert preview.value.ok
+    requested = preview.value.request.post_data_json
+    assert (requested["dataset"], requested["frequency"]) == ("xx/index/constituents", "daily")
+    dialog.locator("#close-download").click()
+    expect(dialog).to_be_hidden()
+    expect(local.locator("[data-download]")).to_be_focused()
+    page.set_viewport_size({"width": 1440, "height": 1000})
 
 
 def main():
@@ -339,13 +368,33 @@ def main():
             page.get_by_role("button", name="合成镜像行情", exact=True).click()
             expect(page.locator(f'[data-package-download="{remote_path}"]')).to_be_enabled()
             page.get_by_role("button", name="预览下载").click()
-            expect(page.locator("#download-planner")).to_have_js_property("open", True)
+            dialog = page.locator("#download-dialog")
+            expect(dialog).to_be_visible()
             page.locator('#download-form [name="start_date"]').fill("2026-10-08")
             page.locator('#download-form [name="end_date"]').fill("2026-10-08")
             page.locator("#plan").click()
             expect(page.locator("#plan-table")).to_contain_text("2026-10")
             expect(page.locator("#sync")).to_be_enabled()
             page.screenshot(path=str(root / "03-download-preview.png"), full_page=True)
+            with page.expect_response("**/api/action/sync") as queued:
+                dialog.locator("#sync").click()
+            assert queued.value.ok
+            [task_id] = queued.value.json()["task_ids"]
+            assert task_id == "22" * 20
+            expect(dialog).to_be_hidden()
+            page.reload()
+            stock_row = page.locator('.transfer-dataset-row[data-scope="cn/stock/base/1d"]')
+            etf_row = page.locator('.transfer-dataset-row[data-scope="cn/etf/base/1d"]')
+            expect(etf_row).to_contain_text("暂无下载任务")
+            stock_row.locator("[data-tasks]").click()
+            history = stock_row.locator(".scope-task-history")
+            task = history.locator(f'[data-task="{task_id}"][data-operation="pause"]')
+            with page.expect_response("**/api/action/task") as paused:
+                task.click()
+            assert paused.value.ok and paused.value.request.post_data_json == {"id": task_id, "operation": "pause"}
+            expect(history.locator('[data-operation="resume"]')).to_be_visible()
+            expect(etf_row).to_contain_text("暂无下载任务")
+            expect(etf_row.locator("[data-tasks]")).to_be_hidden()
 
             (mirror / "index.json").rename(mirror / "broken-index.json")
             page.get_by_role("button", name="更新磁力链接").click()

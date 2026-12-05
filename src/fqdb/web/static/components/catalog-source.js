@@ -2,25 +2,26 @@ import { $, $$, esc, num, table } from "../ui.js";
 
 const officialSource = "https://raw.githubusercontent.com/FactorMatrix/FreeQuantDB/main/catalog/index.json";
 
-export async function mountCatalogSource(ctx, panel) {
+export async function mountCatalogSource(ctx, panel, onSettings) {
   const status = $("#catalog-source-status", panel);
   const body = $(".panel-body", panel);
   status.textContent = "正在读取…";
-  let sources;
+  let result;
   try {
-    const { settings } = await ctx.api("settings");
-    sources = settings.sources;
+    result = await ctx.api("settings");
   } catch {
     if (!ctx.live()) return;
     status.textContent = "目录设置读取失败";
     body.innerHTML = '<button type="button" class="button">重新读取</button>';
     $("button", body).onclick = (event) => {
       event.currentTarget.disabled = true;
-      ctx.run(() => mountCatalogSource(ctx, panel));
+      ctx.run(() => mountCatalogSource(ctx, panel, onSettings));
     };
     return;
   }
   if (!ctx.live()) return;
+  const sources = result.settings.sources;
+  onSettings?.(result);
   const mirrors = sources.map((source, index) => ({ source, first: index === 0 }));
   body.innerHTML = `<form id="source-form" class="form-row">
         <input name="source" aria-label="数据源地址" required spellcheck="false"

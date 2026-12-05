@@ -94,93 +94,109 @@ def configure_limits(page, client):
 
 
 def check_daily_schedule(page, client, evidence):
-    page.locator("#section-nav").get_by_role("link", name="定时任务").click()
-    form = page.locator("#subscribe-form")
-    tasks = page.locator("#subscriptions tbody tr")
-    expect(form).to_be_visible()
-    assert page.url.endswith("#/schedules")
-    dataset = form.get_by_role("combobox", name="数据集", exact=True)
-    frequency = form.get_by_role("combobox", name="频率", exact=True)
+    dialog = page.locator("#subscription-editor")
+    form = dialog.locator("#subscribe-form")
+    scope = dialog.locator("#subscription-scope")
+    submit = form.locator("#subscribe-submit")
+    toggle = dialog.locator("#subscribe-toggle")
     download = form.locator('[name="download"]')
-    save = form.get_by_role("button", name="保存定时任务", exact=True)
+    daily_id, minute_id = "cn/stock/base/1d", "cn/stock/base/1m"
+    daily = page.locator(f'.transfer-dataset-row[data-scope="{daily_id}"]')
+    minute = page.locator(f'.transfer-dataset-row[data-scope="{minute_id}"]')
     mirror = client.config.read()["sources"][0]
-    expect(form.get_by_role("heading")).to_have_text(["检查时间", "自动下载范围"])
-    expect(form.locator("#subscribe-source-label")).to_have_text("当前数据源")
+
+    def saved_schedules():
+        return {row["id"]: row["body"] for row in client.get("/api/status")["subscriptions"]}
+
+    expect(daily.get_by_role("button", name="下载", exact=True)).to_be_visible()
+    expect(daily).to_contain_text("暂无下载任务")
+    page.locator("#catalog-schedule").click()
+    expect(dialog).to_be_visible()
+    expect(scope).to_have_text("仅同步目录")
     expect(form.locator("#subscribe-source")).to_have_text(mirror)
-    expect(form.get_by_role("link", name="设置数据源")).to_have_attribute("href", "#/downloads")
-    expect(dataset).to_have_value("")
-    expect(frequency).to_be_disabled()
     expect(download).to_be_hidden()
     expect(form.locator(".subscription-range")).to_be_hidden()
-    save.click()
-    expect(tasks).to_have_count(1)
-    expect(tasks).to_contain_text("仅同步目录")
-    [catalog] = client.get("/api/status")["subscriptions"]
-    assert catalog["id"] == "catalog" and catalog["body"]["download"] is False
-    assert "dataset" not in catalog["body"] and catalog["body"]["interval"] == 3 * 3600
+    expect(submit).to_have_text("保存定时同步")
+    submit.click()
+    expect(dialog).to_be_hidden()
+    catalog = saved_schedules()["catalog"]
+    assert "dataset" not in catalog and catalog["download"] is False and catalog["interval"] == 3 * 3600
 
+    daily.get_by_role("button", name="订阅", exact=True).click()
+    expect(dialog).to_be_visible()
+    expect(dialog).to_have_attribute("data-scope", daily_id)
+    expect(scope).to_contain_text(daily.locator(".scope-name").inner_text())
+    expect(form.locator('select[name="dataset"], select[name="frequency"]')).to_have_count(0)
+    expect(form.locator("#subscribe-source-label")).to_have_text("当前数据源")
+    expect(submit).to_have_text("保存订阅")
     form.locator('[name="schedule"]').select_option("daily")
     at = form.locator('[name="at"]')
     at.fill("19:15:37")
     form.locator('[name="timezone"]').fill("Asia/Shanghai")
-    dataset.select_option("cn/stock/base")
-    expect(frequency).to_have_value("1d")
     expect(download).to_be_hidden()
-    expect(form.get_by_text("回补日期范围（可选）")).to_be_visible()
     expect(form.get_by_label("开始日期")).to_be_hidden()
-    save.click()
-    scoped = tasks.filter(has=page.locator('[data-subscription="cn/stock/base/1d"]'))
-    expect(scoped).to_contain_text("每天 19:15:37")
-    expect(scoped).to_contain_text("跟进新发布")
-    assert next(row for row in client.get("/api/status")["subscriptions"]
-                if row["id"] == "cn/stock/base/1d")["body"]["download"]
+    submit.click()
+    expect(dialog).to_be_hidden()
+    expect(daily.locator("[data-subscribe]")).to_have_text("已订阅")
+    assert saved_schedules()[daily_id]["download"] is True
     page.reload()
-    expect(scoped).to_contain_text("Asia/Shanghai")
-    scoped.get_by_role("button", name="停用").click()
-    expect(scoped.get_by_role("button", name="启用")).to_be_visible()
-    scoped.get_by_role("button", name="编辑").click()
+    daily.locator("[data-subscribe]").click()
     expect(at).to_have_value("19:15:37")
     expect(form.locator('[name="timezone"]')).to_have_value("Asia/Shanghai")
     expect(download).to_be_checked()
+    expect(toggle).to_have_text("停用")
+    toggle.click()
+    expect(toggle).to_have_text("启用")
     at.fill("08:45:22")
     form.locator(".subscription-range summary").click()
     form.get_by_label("开始日期").fill("2026-11-10")
-    form.get_by_role("button", name="保存修改").click()
-    expect(scoped).to_contain_text("每天 08:45:22")
+    expect(submit).to_have_text("保存修改")
+    submit.click()
+    expect(dialog).to_be_hidden()
+    expect(daily.locator("[data-subscribe]")).to_have_text("订阅已停用")
     page.reload()
-    expect(tasks).to_have_count(2)
-    expect(scoped.get_by_role("button", name="启用")).to_be_visible()
-    expect(scoped).to_contain_text("2026-11-10")
-    row = next(r for r in client.get("/api/status")["subscriptions"] if r["id"] == "cn/stock/base/1d")
-    assert row["body"]["at"] == "08:45:22" and row["body"]["timezone"] == "Asia/Shanghai"
-    assert row["body"]["enabled"] is False and row["body"]["download"] is True
+    daily.locator("[data-subscribe]").click()
+    expect(at).to_have_value("08:45:22")
+    expect(toggle).to_have_text("启用")
+    changed = saved_schedules()[daily_id]
+    assert changed["at"] == "08:45:22" and changed["timezone"] == "Asia/Shanghai"
+    assert changed["enabled"] is False and changed["download"] is True
+    assert changed["start_date"] == "2026-11-10"
+    dialog.get_by_role("button", name="关闭").click()
 
-    legacy_schema = market_schema(asset="etf", days=["2025-03-03"], frequency="1d")
-    client.call("register", legacy_schema.to_dict())
+    # A second frequency on the same dataset preserves all of its original CLI options.
+    schema = market_schema(days=["2025-03-03"])
+    client.call("register", schema.to_dict())
     saved = {
-        "dataset": legacy_schema.id, "frequency": "1d", "download": False, "enabled": False,
+        "dataset": schema.id, "frequency": "1m", "download": False, "enabled": False,
         "year": 2025, "month": 3, "granularity": "month", "allow_daily_fallback": True,
         "source": mirror, "interval": 7200, "start_date": "2025-03-01",
     }
     client.call("subscribe", saved)
     page.reload()
-    legacy_id = f"{legacy_schema.id}/1d"
-    legacy = tasks.filter(has=page.locator(f'[data-subscription="{legacy_id}"]'))
-    legacy.get_by_role("button", name="编辑").click()
-    expect(dataset).to_have_value(legacy_schema.id)
-    expect(frequency).to_have_value("1d")
+    expect(daily).to_be_visible()
+    minute.locator("[data-subscribe]").click()
+    expect(dialog).to_have_attribute("data-scope", minute_id)
     expect(download).to_be_visible()
     expect(download).not_to_be_checked()
     expect(form.locator("#subscribe-source-label")).to_have_text("任务指定数据源")
-    form.get_by_label("间隔（小时）").fill("4")
-    form.get_by_role("button", name="保存修改").click()
-    expect(legacy).to_contain_text("每 4 小时")
-    legacy.get_by_role("button", name="启用").click()
-    expect(legacy.get_by_role("button", name="停用")).to_be_visible()
-    updated = next(r for r in client.get("/api/status")["subscriptions"] if r["id"] == legacy_id)
+    form.locator('[name="interval"]').fill("4")
+    submit.click()
+    expect(dialog).to_be_hidden()
+    minute.locator("[data-subscribe]").click()
+    expect(toggle).to_have_text("启用")
+    toggle.click()
+    expect(toggle).to_have_text("停用")
+    updated = saved_schedules()
     for field, value in (saved | {"interval": 14400, "enabled": True}).items():
-        assert updated["body"][field] == value
+        assert updated[minute_id][field] == value
+    assert updated[daily_id]["enabled"] is False and updated["catalog"]["download"] is False
     page.screenshot(path=str(evidence / "daily-schedule.png"), full_page=True)
+    dialog.locator("#subscribe-delete").click()
+    expect(dialog).to_be_hidden()
+    remaining = saved_schedules()
+    assert set(remaining) == {daily_id, "catalog"}
+    assert remaining[daily_id]["at"] == "08:45:22" and remaining["catalog"]["interval"] == 3 * 3600
 
 
 def main():
@@ -223,7 +239,7 @@ def main():
                 )
                 endpoint, session = client.open_gateway()
                 page.goto(endpoint["url"] + "/?session=" + session["session_id"] + "#/downloads")
-                expect(page.locator("#task-queue-title")).to_be_visible()
+                expect(page.locator("#catalog-schedule")).to_be_visible()
                 expect(page.locator("#provider-state")).to_have_count(0)
                 assert runtime_reads == []
                 if name == "ready":
@@ -232,7 +248,7 @@ def main():
                 expect(sharing).to_contain_text("共享与限速")
                 sharing.click()
                 expect(page.locator("#provider-state")).to_have_text("后台共享已开启")
-                expect(page.locator("#subscribe-form")).to_have_count(0)
+                expect(page.locator("#subscription-editor")).to_be_hidden()
                 toggle = page.locator("#provider-toggle")
                 expect(toggle).to_have_text("暂停共享")
                 expect(page.locator("#provider-metrics")).to_contain_text("0 MB/s")

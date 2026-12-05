@@ -28,6 +28,5 @@ export function bindScope(ctx, id, dates = false) {
     for (const side of ["start", "end"])
       $(`#${id}-${side}`).onchange = () => {
         ctx.setRange($(`#${id}-start`).value, $(`#${id}-end`).value);
-        ctx.state.plan = null;
       };
 }

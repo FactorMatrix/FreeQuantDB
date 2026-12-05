@@ -119,8 +119,6 @@ async function distribution(ctx, target, summary) {
       ...(year ? { year: Number(year) } : {}),
       ...(month ? { month: Number(month) } : {}),
     };
-    ctx.state.plan = null;
-    ctx.state.downloadPlannerOpen = true;
     ctx.navigate("downloads");
   };
   bindPager("catalog", browsing, (offset) => {

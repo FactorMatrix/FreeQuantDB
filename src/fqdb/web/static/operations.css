@@ -34,19 +34,11 @@
 .catalog-source #catalog-import-form {
   margin-top: 12px;
 }
-.ops-planner .local-scope {
-  max-width: 540px;
-  margin-bottom: 12px;
-}
-.ops-task-metrics.metric-grid,
 #provider-metrics.metric-grid {
   margin: 0;
   border: 0;
   border-radius: 0;
   border-bottom: 1px solid var(--line);
-}
-.ops-task-metrics.metric-grid {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 #provider-metrics.metric-grid {
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -54,27 +46,12 @@
 #provider-metrics .metric-card {
   border-bottom: 0;
 }
-.ops-task-metrics .metric-card,
 #provider-metrics .metric-card {
   padding: 14px 16px;
 }
-.ops-task-filters.filter-bar {
-  border-bottom: 1px solid var(--line);
-  background: var(--bg);
-}
-.ops-task-filters label {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-weight: 500;
-}
-.ops-task-filters select,
 #audit-status {
   width: auto;
   max-width: 100%;
-}
-.ops-task-panel .empty-state {
-  padding: 32px 16px;
 }
 .ops-planner {
   container-type: inline-size;
@@ -132,30 +109,6 @@
   flex: none;
   inline-size: 6px;
   block-size: 6px;
-}
-.ops-task-panel .task-group > summary {
-  gap: 10px;
-  min-height: 54px;
-  padding: 9px 16px;
-  background: var(--card);
-}
-.ops-task-panel .task-group > summary:hover {
-  background: var(--hover);
-}
-.ops-group-period {
-  display: grid;
-  min-width: 120px;
-}
-.ops-group-period small {
-  color: var(--muted);
-  font-size: 11px;
-}
-.ops-group-states {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-  margin-left: auto;
-  font-size: 11px;
 }
 .ops-provision {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -218,28 +171,58 @@
     gap: 12px;
   }
 }
-@media (max-width: 600px) {
-  .ops-task-filters label {
-    display: grid;
-    flex: 1 1 110px;
+.transfer-dataset-row + .transfer-dataset-row { border-top: 1px solid var(--line); }
+.scope-transfer-main {
+  display: grid;
+  grid-template-columns: minmax(10rem, 1.1fr) minmax(8rem, 1fr) auto auto;
+  grid-template-areas: "name progress history actions";
+  align-items: center;
+  gap: 8px 18px;
+  padding: 12px 16px;
+}
+.scope-transfer-identity { grid-area: name; min-width: 0; overflow-wrap: anywhere; }
+.scope-frequency, .scope-transfer-progress small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.scope-frequency { margin-top: 2px; }
+.scope-transfer-progress { grid-area: progress; min-width: 0; }
+.scope-transfer-progress .progress-cell { margin-bottom: 2px; }
+.scope-transfer-actions {
+  grid-area: actions;
+  display: flex;
+  gap: 6px;
+  justify-self: end;
+}
+.scope-transfer-actions button { white-space: nowrap; }
+.scope-history-toggle { grid-area: history; justify-self: end; white-space: nowrap; }
+.scope-task-history {
+  padding: 10px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+  min-width: 0;
+}
+.scope-status-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.scope-status-filter select { width: auto; }
+#download-dialog { width: min(720px, 100%); }
+#download-scope, #subscription-scope { margin: 0 0 12px; overflow-wrap: anywhere; }
+#subscribe-source { overflow-wrap: anywhere; }
+#download-dialog .ops-download-preview { padding-inline: 16px; }
+#download-dialog #download-error { color: var(--bad); }
+@media (max-width: 760px) {
+  .scope-transfer-main {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "name actions" "progress history";
+    padding: 10px 12px;
+    gap: 6px 10px;
   }
-  .ops-task-filters label select {
-    width: 100%;
-  }
-  .ops-task-metrics.metric-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .ops-task-metrics .metric-card:nth-child(-n + 2) {
-    border-bottom: 1px solid var(--line);
-  }
-  .ops-task-metrics .metric-card:nth-child(even) {
-    border-right: 0;
-  }
-  .ops-task-panel .task-group > summary {
-    flex-wrap: wrap;
-  }
-  .ops-group-states {
-    flex-basis: 100%;
-    margin-left: 14px;
-  }
+  .scope-transfer-actions .button { padding-inline: 8px; }
+  .scope-task-history { padding-inline: 8px; }
 }

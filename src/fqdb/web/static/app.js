@@ -275,14 +275,11 @@ function setSelection(dataset, frequency) {
   state.selection = { dataset: row.dataset, frequency: row.frequency };
   if (changed) {
     defaultRange(row);
-    state.plan = null;
     state.queryIds = null;
     state.queryFields = null;
     state.year = null;
     state.month = null;
     state.catalogOffset = 0;
-    state.taskOffset = 0;
-    state.openGroups = [];
   }
   fillContext();
 }
@@ -357,6 +354,10 @@ async function render() {
     if (requested === "overview") parsed.search = "";
     else parsed.searchParams.delete("tab");
     history.replaceState(null, "", `#/${requested}${parsed.search}`);
+  }
+  if (requested === "schedules") {
+    requested = "downloads";
+    history.replaceState(null, "", `#/downloads${parsed.search}`);
   }
   state.page = Object.hasOwn(routes, requested) ? requested : "overview";
   const route = routes[state.page];
