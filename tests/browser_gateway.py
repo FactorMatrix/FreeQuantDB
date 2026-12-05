@@ -438,6 +438,7 @@ def main():
                 expect(page.locator("#view")).not_to_contain_text("当前页面尚未加载完成")
                 expect(page.locator("#view")).not_to_contain_text("正在读取本地状态…")
                 if name == "downloads":
+                    expect(page.get_by_role("heading", name="数据源", exact=True)).to_be_visible()
                     expect(page.locator("#source-form")).to_be_visible()
                     expect(page.locator("#catalog-source-advanced")).to_have_js_property("open", False)
                     expect(page.locator("#task-queue-title")).to_be_visible()

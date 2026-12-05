@@ -145,7 +145,7 @@ export async function downloads(ctx) {
   )}</select></label>`;
   $("#view").innerHTML = `
     <section class="panel catalog-source" aria-labelledby="catalog-source-title">
-      <div class="panel-header"><h2 id="catalog-source-title">目录 JSON 地址</h2>
+      <div class="panel-header"><h2 id="catalog-source-title">数据源</h2>
         <span class="panel-meta" id="catalog-source-status" role="status"></span></div>
       <div class="panel-body"></div>
     </section>

@@ -23,7 +23,7 @@ export async function mountCatalogSource(ctx, panel) {
   if (!ctx.live()) return;
   const mirrors = sources.map((source, index) => ({ source, first: index === 0 }));
   body.innerHTML = `<form id="source-form" class="form-row">
-        <input name="source" aria-label="目录 JSON 地址" required spellcheck="false"
+        <input name="source" aria-label="数据源地址" required spellcheck="false"
           placeholder="本地目录或 HTTP(S) 地址" value="${esc(sources[0] ?? officialSource)}">
         <button type="button" class="button" id="catalog-source-default">填入 GitHub 默认地址</button>
         <button class="button button-primary" type="submit">验证并设为默认</button>
@@ -31,7 +31,7 @@ export async function mountCatalogSource(ctx, panel) {
       <details class="advanced" id="catalog-source-advanced"><summary>镜像管理与本地导入</summary>
         ${table([
           { title: "镜像地址", render: (r) => esc(r.source) },
-          { title: "顺序", render: (r) => r.first ? "当前目录源" : "备用镜像" },
+          { title: "顺序", render: (r) => r.first ? "当前数据源" : "备用镜像" },
           { title: "操作", render: (r) => `<button type="button" class="text-link" data-remove-source="${esc(r.source)}">移除</button>` },
         ], mirrors, "没有自定义镜像")}
         <form id="catalog-import-form" class="form-row">
@@ -46,7 +46,7 @@ export async function mountCatalogSource(ctx, panel) {
   const saved = sources[0] ?? officialSource;
   const updateStatus = () => {
     status.textContent = field.value.trim() !== saved ? "尚未保存"
-      : sources.length ? "已设为默认" : "当前目录源为 GitHub 官方目录。";
+      : sources.length ? "已设为默认" : "当前数据源为 GitHub 官方目录。";
   };
   updateStatus();
   field.oninput = updateStatus;

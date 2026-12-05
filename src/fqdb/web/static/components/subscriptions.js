@@ -20,8 +20,8 @@ export const subscriptionSettings = `
             <label id="subscribe-at" hidden>每天时间<input name="at" type="time" step="1"></label>
             <label id="subscribe-timezone" hidden>时区<input name="timezone" placeholder="如 Asia/Shanghai"></label>
           </div>
-          <p class="panel-note"><span id="subscribe-source-label">当前目录源</span> · <span id="subscribe-source"></span>
-            <a class="text-link" href="#/downloads">设置目录源</a></p>
+          <p class="panel-note"><span id="subscribe-source-label">当前数据源</span> · <span id="subscribe-source"></span>
+            <a class="text-link" href="#/downloads">设置数据源</a></p>
         </section>
         <section aria-labelledby="subscribe-scope-heading">
           <h3 id="subscribe-scope-heading">自动下载范围</h3>
@@ -120,7 +120,7 @@ export function bindSubscriptions(ctx, view, refresh) {
   }
 
   function showSource() {
-    $("#subscribe-source-label", form).textContent = editing?.body.source ? "任务指定目录源" : "当前目录源";
+    $("#subscribe-source-label", form).textContent = editing?.body.source ? "任务指定数据源" : "当前数据源";
     $("#subscribe-source", form).textContent = editing?.body.source || defaultSource || "GitHub 官方目录";
   }
 

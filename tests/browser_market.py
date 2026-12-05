@@ -170,7 +170,7 @@ def check_catalog_source(page, client, mirror):
     expect(page.locator('[data-settings-tab="storage"]')).to_be_visible()
     expect(page.locator('[data-settings-tab="sources"], #source-form')).to_have_count(0)
     page.locator('.sidebar [data-page="downloads"]').click()
-    address = page.locator('#source-form [name="source"]')
+    address = page.get_by_role("textbox", name="数据源地址", exact=True)
     source_status = page.locator("#catalog-source-status")
     expect(address).to_be_visible()
     expect(address).to_have_value(str(mirror))
@@ -181,7 +181,7 @@ def check_catalog_source(page, client, mirror):
 
     page.locator("#catalog-source-advanced > summary").click()
     page.locator("[data-remove-source]").click()
-    expect(source_status).to_have_text("当前目录源为 GitHub 官方目录。")
+    expect(source_status).to_have_text("当前数据源为 GitHub 官方目录。")
     expect(address).to_have_value(OFFICIAL_SOURCE)
     assert client.config.read()["sources"] == []
 
