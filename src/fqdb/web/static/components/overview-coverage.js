@@ -8,8 +8,8 @@ const periodLabels = {
   unpublished: ["尚未发布", "未发布"],
   not_provided: ["不提供", "不提供"],
   declared: ["有日期声明", "已声明"],
-  not_listed: ["数据源未声明", "未声明"],
-  outside_range: ["数据源未声明", "未声明"],
+  not_listed: ["未知", "未知"],
+  outside_range: ["未知", "未知"],
 };
 const calendarLabels = {
   ready: "就绪",
@@ -22,7 +22,6 @@ const daySourceLabels = {
   covered: "数据源已覆盖",
   unpublished: "数据源尚未发布",
   not_provided: "数据源不提供",
-  unknown: "数据源未声明",
 };
 const downloadDetails = {
   no_peers: "暂无可用节点",
