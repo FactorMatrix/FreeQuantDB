@@ -177,8 +177,14 @@
   color: var(--blue);
 }
 .coverage-details {
-  --coverage-no-data: #754195;
+  --coverage-ready-bg: #176248;
+  --coverage-no-data-bg: #e0f3e6;
+  --coverage-no-data-fg: #245338;
+  --coverage-no-data-border: #9bc0a7;
+  --coverage-week-height: 3.5rem;
   width: min(952px, calc(100% - 32px));
+  /* Keep room for six calendar weeks, the period selectors and the summary. */
+  height: calc(31rem + 6 * var(--coverage-week-height));
   max-height: calc(100dvh - 32px);
   margin: auto;
   padding: 0;
@@ -190,7 +196,11 @@
   box-shadow: 0 12px 42px #17223826;
 }
 @media (prefers-color-scheme: dark) {
-  .coverage-details { --coverage-no-data: #d2a7e6; }
+  .coverage-details {
+    --coverage-ready-bg: #104a34;
+    --coverage-no-data-bg: #add6ba;
+    --coverage-no-data-border: #83b994;
+  }
 }
 .coverage-details[open] {
   display: flex;
@@ -210,9 +220,11 @@
   overflow-wrap: anywhere;
 }
 .coverage-details-body {
+  flex: 1;
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
   background: var(--bg);
 }
@@ -261,10 +273,17 @@
   margin: 0;
 }
 .coverage-status {
-  padding-inline: 16px;
+  min-height: 24px;
+  padding: 2px 16px;
 }
-.coverage-latest:empty, .coverage-status:empty, #coverage-day-detail:empty {
+.coverage-latest:empty {
   display: none;
+}
+.coverage-status:empty { visibility: hidden; }
+#coverage-day-detail {
+  min-height: 28px;
+  margin: 0;
+  padding-block: 4px;
 }
 #coverage-view {
   display: grid;
@@ -325,6 +344,7 @@
 }
 .coverage-periods-day {
   grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-rows: auto repeat(6, minmax(var(--coverage-week-height), auto));
 }
 .coverage-weekday {
   padding-block: 1px;
@@ -370,18 +390,22 @@
   background: var(--warn-bg);
 }
 .coverage-period[data-calendar-status="ready"] {
-  border-color: var(--cell-local);
-  background: color-mix(in srgb, var(--cell-local) 14%, var(--card));
+  border-color: var(--coverage-ready-bg);
+  background: var(--coverage-ready-bg);
+  color: #f5fff8;
 }
 .coverage-period[data-calendar-status="downloading"] {
   border-color: var(--cell-downloading);
   background: var(--blue-bg);
 }
 .coverage-period.is-no-data {
-  border-color: var(--coverage-no-data);
-  background: color-mix(in srgb, var(--coverage-no-data) 16%, var(--card));
+  border-color: var(--coverage-no-data-border);
+  background: var(--coverage-no-data-bg);
+  color: var(--coverage-no-data-fg);
 }
-.coverage-period.is-no-data .coverage-period-state { color: var(--coverage-no-data); }
+.coverage-period:is([data-calendar-status="ready"], .is-no-data) :is(.coverage-period-records, .coverage-period-state) {
+  color: inherit;
+}
 .coverage-period[aria-pressed="true"] {
   border-color: var(--blue);
   box-shadow: inset 0 0 0 1px var(--blue);
@@ -390,7 +414,8 @@
 .coverage-periods-month [aria-pressed="true"]:where(:not(.is-no-data)) {
   background: var(--blue-bg);
 }
-.coverage-periods-year [aria-pressed="true"] strong, .coverage-periods-month [aria-pressed="true"] strong {
+.coverage-periods-year [aria-pressed="true"]:where(:not(.is-no-data)) strong,
+.coverage-periods-month [aria-pressed="true"]:where(:not(.is-no-data)) strong {
   color: var(--blue);
 }
 .coverage-period:hover {
@@ -414,7 +439,11 @@
   min-width: 1px;
 }
 .coverage-mark.is-local { background: var(--cell-local); }
-.coverage-mark.is-no-data { background: var(--coverage-no-data); }
+.coverage-details .coverage-mark.is-local { background: var(--coverage-ready-bg); }
+.coverage-mark.is-no-data {
+  border: 1px solid var(--coverage-no-data-border);
+  background: var(--coverage-no-data-bg);
+}
 .coverage-mark.is-missing { background: var(--cell-missing); }
 .coverage-mark.is-downloading { background: var(--cell-downloading); }
 .coverage-mark.is-anomaly,
@@ -513,6 +542,7 @@
     font-size: 10px;
   }
   .coverage-details {
+    --coverage-week-height: 3rem;
     width: calc(100% - 16px);
     max-width: none;
     max-height: calc(100dvh - 16px);

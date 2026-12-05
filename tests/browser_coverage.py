@@ -131,6 +131,26 @@ def expect_day(tile, status, rows=None):
         expect(records).to_have_text(f"{rows} 条")
 
 
+def check_calendar_colors(details, ready, empty):
+    def background(element):
+        return element.evaluate("""el => {
+            const ctx = document.createElement('canvas').getContext('2d');
+            ctx.fillStyle = getComputedStyle(el).backgroundColor;
+            ctx.fillRect(0, 0, 1, 1);
+            return Array.from(ctx.getImageData(0, 0, 1, 1).data);
+        }""")
+
+    for theme in ("light", "dark"):
+        details.page.emulate_media(color_scheme=theme)
+        dark, pale = background(ready), background(empty)
+        assert dark == background(details.locator(".coverage-key .is-local"))
+        assert pale == background(details.locator(".coverage-key .is-no-data"))
+        for red, green, blue, alpha in (dark, pale):
+            assert green > max(red, blue) and alpha == 255, (theme, dark, pale)
+        assert pale[1] - dark[1] >= 64, (theme, dark, pale)
+    details.page.emulate_media(color_scheme=None)
+
+
 def check_downloading_day(page, client):
     scope = "xx/market/calendar/daily"
     page.locator(f'#coverage-matrix [data-coverage-select="{scope}"]').click()
@@ -186,31 +206,58 @@ def check_explicit_close(page):
     expect(trigger).to_be_focused()
 
 
-def check_mouse_leave_after_month_refresh(page):
-    page.set_viewport_size({"width": 1440, "height": 1100})
+def check_dialog_size(page, *, touch=False, short=False):
+    def activate(button):
+        if touch:
+            button.tap()
+        else:
+            button.click()
+
     trigger = page.locator('#coverage-matrix [data-coverage-row="cn/stock/base/1d"] [data-coverage-level="month"]')
-    trigger.click()
     details = page.locator("#coverage-details")
-    month = details.locator('[data-coverage-month="202611"]')
-    month.click()
-    expect(month).to_have_attribute("aria-pressed", "true")
     status = details.locator("#coverage-status")
-    expect(status).to_be_hidden()
-    # Hold the real response so the pointer enters before the loading notice disappears.
     held = []
     page.route("**/api/console/coverage?**", lambda route: held.append(route), times=1)
-    month.click()
+    activate(trigger)
     expect(status).to_be_visible()
-    before = details.bounding_box()
-    x, y = before["x"] + 22, before["y"] + 4
-    page.mouse.move(x, y)
-    held[0].continue_()
+    initial = details.bounding_box()
+
+    def check_bounds():
+        box = details.bounding_box()
+        assert box and all(abs(box[key] - initial[key]) < 1 for key in initial), (initial, box)
+
+    held.pop().continue_()
     expect(status).to_be_hidden()
-    after = details.bounding_box()
-    page.mouse.move(x, after["y"] - 25)
-    expect(details).to_be_visible()
+    check_bounds()
+
+    month = details.locator('[data-coverage-month="202611"]')
+    page.route("**/api/console/coverage?**", lambda route: held.append(route), times=1)
+    activate(month)
+    expect(status).to_be_visible()
+    check_bounds()
+    if not touch:
+        page.mouse.move(initial["x"] + 22, initial["y"] + 4)
+    held.pop().continue_()
     expect(month).to_have_attribute("aria-pressed", "true")
-    details.get_by_role("button", name="关闭", exact=True).click()
+    expect(status).to_be_hidden()
+    if not touch:
+        page.mouse.move(2, 2)
+    check_bounds()
+
+    for level, period in (("year", "2024"), ("month", "202402"), ("day", "20240210")):
+        button = details.locator(f'[data-coverage-{level}="{period}"]')
+        activate(button)
+        expect(button).to_have_attribute("aria-pressed", "true")
+        expect(status).to_be_hidden()
+        check_bounds()
+    expect(details.locator("#coverage-day-detail")).to_contain_text("2024-02-10")
+    close = details.get_by_role("button", name="关闭", exact=True)
+    if short:
+        body = details.locator(".coverage-details-body")
+        assert body.evaluate("el => { el.scrollTop = el.scrollHeight; return el.scrollTop > 0; }")
+        expect(close).to_be_in_viewport(ratio=1)
+        check_bounds()
+    activate(close)
     expect(details).to_be_hidden()
     expect(trigger).to_be_focused()
 
@@ -274,6 +321,7 @@ def check_record_counts(page, root, *, touch=False):
     empty = tile("day", "20240207")
     expect_day(empty, "no_increment", 0)
     expect(empty).to_have_attribute("data-source-status", "covered")
+    check_calendar_colors(details, tile("day", "20240206"), empty)
     expect_day(tile("day", "20240210"), "unknown")
     outside = tile("day", "20240204")
     expect_day(outside, "unknown")
@@ -680,13 +728,17 @@ def main():
             try:
                 page.goto(addr)
                 check_explicit_close(page)
-                check_mouse_leave_after_month_refresh(page)
+                page.set_viewport_size({"width": 1440, "height": 1100})
+                check_dialog_size(page)
                 page.set_viewport_size({"width": 1366, "height": 900})
                 check_boards(page, root)
                 touch_page = browser.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
                 touch_page.on("pageerror", lambda exc: errors.append(str(exc)))
                 touch_page.goto(addr)
+                check_dialog_size(touch_page, touch=True)
                 check_touch(touch_page, root)
+                touch_page.set_viewport_size({"width": 390, "height": 460})
+                check_dialog_size(touch_page, touch=True, short=True)
                 check_downloading_day(page, client)
                 assert not errors, errors
             finally:
