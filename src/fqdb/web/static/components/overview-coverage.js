@@ -12,7 +12,7 @@ const dayLabels = {
   outside_range: "目录范围外",
 };
 const modes = [["auto", "自动"], ["calendar", "年月日"], ["event", "事件"]];
-const coverageLevels = [["year", "年"], ["month", "月"], ["day", "日"]];
+const coverageLevels = [["year", "年", "往年"], ["month", "月", "本年"], ["day", "日", "本月"]];
 const nativeKinds = { year: "年包", month: "月包", day: "日包" };
 const count = (counts) => Object.values(counts).reduce((total, value) => total + value, 0);
 const periodDate = (period) => [period.slice(0, 4), period.slice(4, 6), period.slice(6)].filter(Boolean).join("-");
@@ -90,12 +90,12 @@ function progressCell(row, years, level, title) {
   const range = dates.join(" 至 ");
   const rangeMarkup = dates.map((date) => `<time datetime="${esc(date)}">${esc(date)}</time>`)
     .join('<span aria-hidden="true">–</span>');
-  const summary = [datasetLabel(row), human(row.frequency), title, status, range].filter(Boolean).join(" · ");
+  const summary = [datasetLabel(row), human(row.frequency), title, range, status].filter(Boolean).join(" · ");
   return `<td><button type="button" class="coverage-progress-button${total ? "" : " is-empty"}"
     data-coverage-level="${level}" data-coverage-focus-year="${esc(lastYear)}"
     aria-haspopup="dialog" aria-controls="coverage-details" aria-label="${esc(summary)}" title="${esc(summary)}">
-    <span class="coverage-progress-count">${ratio}</span>
     ${range ? `<span class="coverage-progress-range">${rangeMarkup}</span>` : ""}
+    <span class="coverage-progress-count">${ratio}</span>
     <progress class="coverage-progress" value="${ready}" max="${total || 1}" aria-hidden="true"></progress>
   </button></td>`;
 }
@@ -200,7 +200,7 @@ export async function bindOverviewCoverage(ctx, root) {
   function drawMatrix() {
     matrix.innerHTML = `<table class="coverage-matrix" id="coverage-matrix" aria-label="各数据集的年月日覆盖进度">
       <thead><tr><th class="coverage-row-name" scope="col">数据集</th>
-      ${coverageLevels.map(([, title]) => `<th scope="col">${title}</th>`).join("")}</tr></thead>
+      ${coverageLevels.map(([, title, period]) => `<th scope="col">${title}<span class="coverage-period-caption">（${period}）</span></th>`).join("")}</tr></thead>
       <tbody>${rows.map((row) => {
         const years = yearWindow(row, preferences.get(row.scope));
         return `<tr data-coverage-row="${esc(row.scope)}">

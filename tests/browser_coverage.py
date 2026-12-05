@@ -255,7 +255,7 @@ def check_boards(page, root):
         return coverage.locator(f'button[data-coverage-{kind}="{period}"]')
 
     expect(matrix.locator("tr[data-coverage-row]")).to_have_count(3)
-    expect(matrix.get_by_role("columnheader")).to_have_text(["数据集", "年", "月", "日"])
+    expect(matrix.get_by_role("columnheader")).to_have_text(["数据集", "年（往年）", "月（本年）", "日（本月）"])
     expect(matrix.locator("[data-coverage-year]")).to_have_count(0)
     expect(page.locator("#coverage-year-pages")).to_have_count(0)
     expect(details_panel).to_have_count(1)

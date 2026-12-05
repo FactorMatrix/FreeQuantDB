@@ -48,6 +48,10 @@
   font-size: 11px;
   font-weight: 600;
 }
+.coverage-period-caption {
+  display: inline-block;
+  white-space: nowrap;
+}
 .coverage-matrix tbody tr {
   --row-surface: var(--card);
 }
@@ -134,9 +138,11 @@
   text-align: start;
 }
 .coverage-progress-count {
+  margin-inline-start: auto;
   font-size: 12px;
   font-weight: 600;
   line-height: 1.2;
+  text-align: end;
   white-space: normal;
   overflow-wrap: anywhere;
 }
@@ -476,10 +482,13 @@
   }
   .coverage-matrix thead th:nth-child(2) { width: 15%; }
   .coverage-matrix thead th:nth-child(3) { width: 22%; }
+  .coverage-period-caption {
+    display: block;
+    font-size: 9px;
+  }
   .coverage-matrix .coverage-row-name { padding-inline: 9px 7px; }
   .coverage-matrix .coverage-row-meta { font-size: 10px; }
   .coverage-progress-count { font-size: 11px; }
-  .coverage-progress-range { flex-basis: 100%; }
 }
 @media (max-width: 360px) {
   .coverage-matrix {
