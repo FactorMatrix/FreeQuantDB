@@ -1,23 +1,26 @@
 # 数据下载目录
 
-公开目录包含 A 股、ETF、LOF、指数和国内期货的日线年包。更新磁力目录后可按数据集和年份下载。[根索引](index.json)
+公开目录包含 A 股、ETF、LOF、指数和国内期货的 180 个日线包。各数据集均有 2005 至 2025 年的年包、2026 年 1 至 11 月的月包和 12 月 1 至 4 日的日包。更新磁力目录后可按数据集和日期范围下载。[根索引](index.json)
 
-| 日线数据集 | 覆盖范围 | 年包数 | 记录数 | 最近年包 |
+| 日线数据集 | 覆盖范围 | 包数 | 记录数 | 最新日包 |
 | --- | --- | ---: | ---: | --- |
-| [A 股](cn/stock/base/1d/README.md) | 2005-01-04 至 2025-12-31 | 21 | 15,368,408 | [2025](cn/stock/base/1d/2025/2025.parquet.json) |
-| [ETF](cn/etf/base/1d/README.md) | 2005-02-23 至 2025-12-31 | 21 | 1,354,052 | [2025](cn/etf/base/1d/2025/2025.parquet.json) |
-| [LOF](cn/lof/base/1d/README.md) | 2005-01-04 至 2025-12-31 | 21 | 945,361 | [2025](cn/lof/base/1d/2025/2025.parquet.json) |
-| [指数](cn/index/base/1d/README.md) | 2005-01-04 至 2025-12-31 | 21 | 22,994,743 | [2025](cn/index/base/1d/2025/2025.parquet.json) |
-| [国内期货](cn/future/base/1d/README.md) | 2005-01-04 至 2025-12-31 | 21 | 2,137,788 | [2025](cn/future/base/1d/2025/2025.parquet.json) |
+| [A 股](cn/stock/base/1d/README.md) | 2005-01-04 至 2026-12-04 | 36 | 16,529,151 | [2026-12-04](cn/stock/base/1d/2026/12/20261204.parquet.json) |
+| [ETF](cn/etf/base/1d/README.md) | 2005-02-23 至 2026-12-04 | 36 | 1,703,458 | [2026-12-04](cn/etf/base/1d/2026/12/20261204.parquet.json) |
+| [LOF](cn/lof/base/1d/README.md) | 2005-01-04 至 2026-12-04 | 36 | 1,028,735 | [2026-12-04](cn/lof/base/1d/2026/12/20261204.parquet.json) |
+| [指数](cn/index/base/1d/README.md) | 2005-01-04 至 2026-12-04 | 36 | 24,284,619 | [2026-12-04](cn/index/base/1d/2026/12/20261204.parquet.json) |
+| [国内期货](cn/future/base/1d/README.md) | 2005-01-04 至 2026-12-04 | 36 | 2,324,407 | [2026-12-04](cn/future/base/1d/2026/12/20261204.parquet.json) |
+
+12 月 4 日的指数日包收录 5,309 条记录，另有部分指数的当日记录待补齐。
 
 安装支持 `daily_rows` 的 FQDB 后，可在看板点「更新磁力链接」，也可用命令行同步。官方入口固定，新包和修订共用这个地址。PyPI 0.1.2 可使用含原有 105 个包的固定快照。[0.1.2 目录快照](https://raw.githubusercontent.com/FactorMatrix/FreeQuantDB/f0b7c800a6267cea82bd042110b769f376ad4180/catalog/index.json)
 
 ```bash
 fqdb catalog refresh
-fqdb download cn/etf/base --frequency 1d --year 2025
-fqdb download cn/lof/base --frequency 1d --year 2025
-fqdb download cn/index/base --frequency 1d --year 2025
-fqdb download cn/future/base --frequency 1d --year 2025
+fqdb download cn/stock/base --frequency 1d --year 2026
+fqdb download cn/etf/base --frequency 1d --year 2026
+fqdb download cn/lof/base --frequency 1d --year 2026
+fqdb download cn/index/base --frequency 1d --year 2026
+fqdb download cn/future/base --frequency 1d --year 2026
 ```
 
 同步官方目录时，程序优先读取 GitHub Raw。连接中断时改从同一仓库的 GitHub 官方归档读取完整目录，验证通过后更新同路径的本地 JSON。官方清单之外的本地说明和已手工隐藏的条目按照原状态保留。
