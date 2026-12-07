@@ -15,7 +15,7 @@ const calendarLabels = {
   ready: "就绪",
   downloading: "下载中",
   no_increment: "无增量",
-  revision: "需要覆盖",
+  revision: label("revision"),
   unknown: "未知",
   not_downloaded: "未下载",
 };
@@ -42,7 +42,7 @@ function coverageYears(row, currentYear) {
 
 function countDescription(counts) {
   return statusOrder.filter((status) => counts[status]).map(
-    (status) => `${status === "revision" ? calendarLabels.revision : label(status)} ${num(counts[status])}`,
+    (status) => `${label(status)} ${num(counts[status])}`,
   ).join("，");
 }
 
@@ -172,9 +172,9 @@ function revisionActions(paths, period) {
   };
   const action = (path, name) => `<button class="button" type="button" data-coverage-revision="${esc(path)}">${esc(name)}</button>`;
   if (paths.length === 1) return `<div class="coverage-revisions">
-    <strong>${esc(packageName(paths[0]))}需要覆盖</strong>${action(paths[0], "查看并下载新版")}</div>`;
+    <strong>${esc(packageName(paths[0]))}${calendarLabels.revision}</strong>${action(paths[0], "查看并下载新版")}</div>`;
   return `<details class="coverage-revisions">
-    <summary>${esc(period)}有 ${num(paths.length)} 个数据包需要覆盖</summary>
+    <summary>${esc(period)}数据包${calendarLabels.revision}（${num(paths.length)} 个）</summary>
     <div class="coverage-revision-actions">${paths.map((path) => action(path, packageName(path))).join("")}</div>
   </details>`;
 }

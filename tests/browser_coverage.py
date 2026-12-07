@@ -123,7 +123,7 @@ def prepare_periods(root):
 
 def expect_day(tile, status, rows=None):
     labels = {"ready": "就绪", "downloading": "下载中", "no_increment": "无增量",
-              "unknown": "未知", "not_downloaded": "未下载", "revision": "需要覆盖"}
+              "unknown": "未知", "not_downloaded": "未下载", "revision": "有更新"}
     expect(tile).to_have_attribute("data-calendar-status", status)
     expect(tile.locator(".coverage-period-state")).to_have_text(labels[status])
     records = tile.locator(".coverage-period-records")
@@ -221,7 +221,7 @@ def check_revision_download(browser, root):
 
             page.goto(addr)
             expect(annual_progress).to_have_attribute("data-revision-count", "1")
-            expect(annual_progress.locator(".coverage-revision-count")).to_have_text("需要覆盖 1")
+            expect(annual_progress.locator(".coverage-revision-count")).to_have_text("有更新 1")
             annual_progress.click()
             expect(year).to_have_attribute("data-needs-overwrite", re.compile(".*"))
             expect(month).to_have_attribute("data-needs-overwrite", re.compile(".*"))
@@ -412,7 +412,7 @@ def check_record_counts(page, root, *, touch=False):
 
     activate(trigger)
     details = page.locator("#coverage-details:modal")
-    expect(details.locator(".coverage-key")).to_have_text(["就绪", "下载中", "无增量", "未知", "未下载", "需要覆盖"])
+    expect(details.locator(".coverage-key")).to_have_text(["就绪", "下载中", "无增量", "未知", "未下载", "有更新"])
 
     def tile(kind, period):
         return details.locator(f'button[data-coverage-{kind}="{period}"]')

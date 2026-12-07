@@ -1,11 +1,11 @@
 import { bindDatasetLinks } from "../components/datasets.js";
-import { $, $$, bindPager, bytes, datasetLabel, datasetName, esc, human, num, options, pager, pill } from "../ui.js";
+import { $, $$, bindPager, bytes, datasetLabel, datasetName, esc, human, label, num, options, pager, pill } from "../ui.js";
 
 const statuses = [
   ["", "全部"],
   ["local", "本地就绪"],
   ["missing", "本地缺失"],
-  ["revision", "待更新"],
+  ["revision", label("revision")],
   ["anomaly", "异常"],
   ["downloading", "下载中"],
   ["no_peers", "等待节点"],
