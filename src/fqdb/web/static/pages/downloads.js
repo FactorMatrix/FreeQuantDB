@@ -1,6 +1,7 @@
 import { mountCatalogSource } from "../components/catalog-source.js";
 import { mountDownloadDialog } from "../components/download-dialog.js";
 import { mountSubscriptionDialog } from "../components/subscriptions.js";
+import { transferButtons, transferDialogs, updateSubscribeButton } from "../components/dataset-transfer.js";
 import { bindPackages } from "../components/packages.js";
 import { $, $$, esc, num, bytes, rate, label, table, options, pager, bindPager, empty,
   datasetLabel, human, packageKind, packagePeriod, reasonText, tone } from "../ui.js";
@@ -140,8 +141,7 @@ export async function downloads(ctx) {
       <summary class="panel-header"><h2>共享与限速</h2></summary>
       <div class="panel-body" id="transfer-settings-content"></div>
     </details>
-    <dialog id="download-dialog" class="drawer" aria-labelledby="download-title"></dialog>
-    <dialog id="subscription-editor" class="drawer" aria-labelledby="subscription-title"></dialog>`;
+    ${transferDialogs}`;
 
   const list = $("#transfer-datasets");
   const catalogSchedule = $("#catalog-schedule");
@@ -184,8 +184,7 @@ export async function downloads(ctx) {
     el.innerHTML = `<div class="scope-transfer-main">
       <div class="scope-transfer-identity"><strong class="scope-name"></strong><small class="scope-frequency"></small></div>
       <div class="scope-transfer-progress"></div>
-      <div class="scope-transfer-actions"><button type="button" class="button" data-subscribe>订阅</button>
-        <button type="button" class="button button-primary" data-download>下载</button></div>
+      <div class="scope-transfer-actions">${transferButtons}</div>
       <button type="button" class="text-link scope-history-toggle" data-tasks aria-expanded="false"></button>
     </div><div class="scope-task-history" hidden></div>`;
     elements.set(row.key, el);
@@ -212,12 +211,7 @@ export async function downloads(ctx) {
       const frequency = $(".scope-frequency", el);
       frequency.textContent = human(row.frequency);
       frequency.title = row.key;
-      const subscribe = $("[data-subscribe]", el);
-      const subscribed = Boolean(row.subscription && row.subscription.body.enabled !== false);
-      subscribe.disabled = !subscriptionsReady;
-      subscribe.textContent = subscribed ? "已订阅" : "订阅";
-      subscribe.classList.toggle("is-subscribed", subscribed);
-      subscribe.title = subscriptionsReady ? "设置订阅" : "请先读取数据源设置";
+      updateSubscribeButton($("[data-subscribe]", el), row.subscription, subscriptionsReady);
       const total = row.total;
       const summary = Object.entries(row.counts).map(([s, n]) => `${taskLabel(s)} ${num(n)}`).join(" · ");
       const display = total ? progress(row.hasSizes ? row.weighted / row.bytes : row.byCount / total)

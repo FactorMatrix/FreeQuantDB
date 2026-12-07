@@ -192,17 +192,20 @@
 .scope-transfer-progress .progress-cell { margin-bottom: 2px; }
 .scope-transfer-actions {
   grid-area: actions;
-  display: flex;
-  gap: 6px;
   justify-self: end;
 }
-.scope-transfer-actions button { white-space: nowrap; }
-.scope-transfer-actions .is-subscribed {
+.dataset-transfer-actions {
+  display: flex;
+  gap: 6px;
+  justify-content: end;
+}
+.dataset-transfer-actions button { white-space: nowrap; }
+.dataset-transfer-actions .is-subscribed {
   border-color: color-mix(in srgb, var(--good) 60%, var(--line));
   background: var(--good-bg);
   color: color-mix(in srgb, var(--good) 72%, var(--fg));
 }
-.scope-transfer-actions .is-subscribed:hover {
+.dataset-transfer-actions .is-subscribed:hover {
   background: color-mix(in srgb, var(--good) 12%, var(--good-bg));
 }
 .scope-history-toggle { grid-area: history; justify-self: end; white-space: nowrap; }
@@ -231,6 +234,6 @@
     padding: 10px 12px;
     gap: 6px 10px;
   }
-  .scope-transfer-actions .button { padding-inline: 8px; }
+  .dataset-transfer-actions .button { padding-inline: 8px; }
   .scope-task-history { padding-inline: 8px; }
 }

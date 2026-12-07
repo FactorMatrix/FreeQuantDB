@@ -227,6 +227,55 @@ def check_catalog_source(page, client, mirror):
     page.set_viewport_size({"width": 1440, "height": 1000})
 
 
+def check_dataset_actions(page):
+    table = page.locator("#dataset-table tbody")
+    expect(table.locator("[data-subscribe]")).to_have_count(2)
+    expect(table.locator("[data-download]")).to_have_count(2)
+    dataset_id, frequency = "cn/etf/base", "1d"
+    dataset_scope = f"{dataset_id}/{frequency}"
+    etf = table.locator(f'tr[data-scope="{dataset_scope}"]')
+    dataset_name = etf.locator("[data-open-dataset]").inner_text()
+    download = etf.get_by_role("button", name="下载", exact=True)
+    plan = page.locator("#download-dialog")
+    download.click()
+    expect(plan.locator("#download-scope")).to_contain_text(dataset_name)
+    plan.get_by_role("button", name="单日", exact=True).click()
+    day = "2026-11-16"
+    plan.get_by_label("交易日").fill(day)
+    with page.expect_response("**/api/console/plan") as preview:
+        plan.get_by_role("button", name="预览下载计划").click()
+    assert preview.value.ok
+    request = preview.value.request.post_data_json
+    assert (request["dataset"], request["frequency"]) == (dataset_id, frequency)
+    assert request["start_date"] == request["end_date"] == day
+    expect(plan.locator("#download-plan")).to_contain_text("本地已就绪")
+    expect(plan.locator("#sync")).to_be_disabled()
+    plan.get_by_role("button", name="关闭", exact=True).click()
+    expect(download).to_be_focused()
+
+    editor = page.locator("#subscription-editor")
+    etf.get_by_role("button", name="订阅", exact=True).click()
+    expect(editor).to_have_attribute("data-scope", dataset_scope)
+    expect(editor.locator("#subscription-scope")).to_contain_text(dataset_name)
+    with page.expect_response("**/api/action/subscribe") as saved:
+        editor.get_by_role("button", name="保存订阅").click()
+    assert saved.value.ok
+    request = saved.value.request.post_data_json
+    assert (request["dataset"], request["frequency"]) == (dataset_id, frequency)
+    expect(editor).to_be_hidden()
+    expect(etf.locator("[data-subscribe].is-subscribed")).to_have_text("已订阅")
+
+    page.locator('.sidebar [data-page="downloads"]').click()
+    transfer = page.locator(f'.transfer-dataset-row[data-scope="{dataset_scope}"]')
+    transfer.locator("[data-subscribe].is-subscribed").click()
+    editor.get_by_role("button", name="停用", exact=True).click()
+    expect(editor.get_by_role("button", name="启用", exact=True)).to_be_visible()
+    editor.get_by_role("button", name="关闭", exact=True).click()
+    expect(transfer.locator("[data-subscribe]:not(.is-subscribed)")).to_have_text("订阅")
+    page.locator('.sidebar [data-page="datasets"]').click()
+    expect(etf.locator("[data-subscribe]:not(.is-subscribed)")).to_have_text("订阅")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-dir", required=True)
@@ -307,8 +356,14 @@ def main():
             page.set_viewport_size({"width": 390, "height": 844})
             assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
             expect(page.locator("#exit-gateway")).to_be_visible()
+            assert table.locator("tbody tr").first.evaluate("""row => {
+                const subscribe = row.querySelector('[data-subscribe]').getBoundingClientRect();
+                const download = row.querySelector('[data-download]').getBoundingClientRect();
+                return 0 <= subscribe.left && subscribe.right <= download.left && download.right <= innerWidth;
+            }""")
             page.screenshot(path=str(root / "07-mobile-dataset-list.png"), full_page=True)
             page.set_viewport_size({"width": 1440, "height": 1000})
+            check_dataset_actions(page)
 
             page.get_by_role("button", name="合成本地数据", exact=True).click()
             expect(page.locator(".catalog-tree")).to_contain_text("xx")
@@ -370,6 +425,11 @@ def main():
             page.get_by_role("button", name="预览下载").click()
             dialog = page.locator("#download-dialog")
             expect(dialog).to_be_visible()
+            dialog.get_by_role("button", name="关闭", exact=True).click()
+            page.locator('.sidebar [data-page="datasets"]').click()
+            stock_dataset = page.locator('#dataset-table [data-scope="cn/stock/base/1d"]')
+            stock_dataset.get_by_role("button", name="下载", exact=True).click()
+            expect(dialog).to_be_visible()
             page.locator('#download-form [name="start_date"]').fill("2026-10-08")
             page.locator('#download-form [name="end_date"]').fill("2026-10-08")
             page.locator("#plan").click()
@@ -382,6 +442,8 @@ def main():
             [task_id] = queued.value.json()["task_ids"]
             assert task_id == "22" * 20
             expect(dialog).to_be_hidden()
+            expect(page.locator('.sidebar [data-page="datasets"]')).to_have_attribute("aria-current", "page")
+            page.locator('.sidebar [data-page="downloads"]').click()
             page.reload()
             stock_row = page.locator('.transfer-dataset-row[data-scope="cn/stock/base/1d"]')
             etf_row = page.locator('.transfer-dataset-row[data-scope="cn/etf/base/1d"]')
@@ -436,7 +498,7 @@ def main():
         assert errors == [], errors
         print(
             "Chromium verified searchable catalog, mobile width, coverage filters, package audit, "
-            "missing magnet, refresh, download preview, failure retention and local query."
+            "missing magnet, refresh, subscriptions and downloads from datasets, failure retention and local query."
         )
     finally:
         if client.endpoint():

@@ -1,4 +1,7 @@
 import { bindDatasetLinks } from "../components/datasets.js";
+import { transferButtons, transferDialogs, updateSubscribeButton } from "../components/dataset-transfer.js";
+import { mountDownloadDialog } from "../components/download-dialog.js";
+import { mountSubscriptionDialog } from "../components/subscriptions.js";
 import { $, $$, bindPager, bytes, datasetLabel, datasetName, esc, human, label, num, options, pager, pill } from "../ui.js";
 
 const statuses = [
@@ -25,13 +28,14 @@ const matchesStatus = (row, key) => row.status === key || row.counts[key] > 0;
 
 function datasetRows(rows) {
   return rows.map((row) => `
-    <tr>
+    <tr data-scope="${esc(row.scope)}">
       <td><button type="button" class="text-link catalog-dataset-name" data-open-dataset="${esc(row.dataset)}" data-frequency="${esc(row.frequency)}">${esc(datasetLabel(row))}</button><span class="cell-sub catalog-code">${esc(row.dataset)}</span></td>
       <td class="catalog-frequency">${esc(human(row.frequency))}</td>
       <td>${pill(row.status, row.status === "no_peers" ? "等待节点" : undefined)}</td>
       <td><div class="catalog-row-coverage">${row.published > 0 ? `<progress max="${row.published}" value="${row.local}" aria-label="本地数据包占目录数据包"></progress>` : ""}<span>${num(row.local)} / ${num(row.published)}</span></div></td>
       <td class="catalog-date">${esc(row.latest_local || "—")}${row.latest_published ? `<span class="cell-sub">目录至 ${esc(row.latest_published)}</span>` : ""}</td>
       <td class="numeric">${bytes(row.bytes)}</td>
+      <td class="catalog-transfer-cell">${transferButtons}</td>
     </tr>`).join("");
 }
 
@@ -52,6 +56,7 @@ function compare(a, b, { sort, direction }) {
 
 export async function datasets(ctx) {
   const rows = ctx.summary.datasets;
+  const byScope = new Map(rows.map((row) => [row.scope, row]));
   const filters = (ctx.state.datasetFilters ||= {
     search: "",
     market: "",
@@ -91,12 +96,58 @@ export async function datasets(ctx) {
           <thead><tr>${columns.map(([key, title]) =>
             key ? `<th scope="col" ${key === "bytes" ? 'class="numeric"' : ""}><button type="button" class="sort-button" data-dataset-sort="${key}">${title}<span aria-hidden="true"></span></button></th>`
               : `<th scope="col">${title}</th>`,
-          ).join("")}</tr></thead>
+          ).join("")}<th scope="col" class="catalog-transfer-cell">操作</th></tr></thead>
           <tbody></tbody>
         </table>
       </div>
       <div id="dataset-pages"></div>
-    </section>`;
+    </section>
+    ${transferDialogs}`;
+
+  const list = $("#dataset-list", view);
+  const downloadDialog = $("#download-dialog", view);
+  const subscriptionDialog = $("#subscription-editor", view);
+  const download = mountDownloadDialog(ctx, downloadDialog, async () => {
+    await ctx.reloadSummary();
+    if (ctx.live()) await ctx.render();
+  });
+  const subscription = mountSubscriptionDialog(ctx, subscriptionDialog, refreshSubscriptions);
+  let subscriptions;
+  let settingsRequest;
+  let settingsGeneration = 0;
+
+  function paintSubscriptionButtons() {
+    for (const button of $$("[data-subscribe]", list)) {
+      const scope = button.closest("[data-scope]").dataset.scope;
+      updateSubscribeButton(button, subscriptions?.get(scope));
+    }
+  }
+
+  async function refreshSubscriptions() {
+    const generation = ++settingsGeneration;
+    const result = await ctx.api("settings");
+    if (!ctx.live() || generation !== settingsGeneration) return;
+    subscriptions = new Map(result.subscriptions.map((row) => [row.id, row]));
+    subscription.update(result.subscriptions, result.settings.sources[0]);
+    paintSubscriptionButtons();
+  }
+
+  function loadSubscriptions() {
+    settingsRequest ||= refreshSubscriptions().finally(() => { settingsRequest = null; });
+    return settingsRequest;
+  }
+
+  list.onclick = (event) => {
+    const button = event.target.closest("[data-subscribe], [data-download]");
+    if (!button) return;
+    const row = byScope.get(button.closest("[data-scope]").dataset.scope);
+    if (button.hasAttribute("data-download")) download(row, {}, button);
+    else ctx.run(async () => {
+      if (!subscriptions) await loadSubscriptions();
+      if (ctx.live() && button.isConnected && !downloadDialog.open && !subscriptionDialog.open)
+        subscription.open(row, button);
+    });
+  };
 
   function paint() {
     const search = filters.search.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -114,7 +165,7 @@ export async function datasets(ctx) {
     const subset = filtered.slice(filters.offset, filters.offset + pageSize);
     $("#dataset-count", view).textContent = `${num(filtered.length)} 个数据范围`;
     $("#dataset-table tbody", view).innerHTML = subset.length ? datasetRows(subset)
-      : `<tr><td colspan="${columns.length}" class="empty-cell">${rows.length ? "没有匹配的数据集" : "目录为空。更新磁力链接后可浏览数据集。"}</td></tr>`;
+      : `<tr><td colspan="${columns.length + 1}" class="empty-cell">${rows.length ? "没有匹配的数据集" : "目录为空。更新磁力链接后可浏览数据集。"}</td></tr>`;
     $("#dataset-pages", view).innerHTML = filtered.length > pageSize ? pager(result, "datasets") : "";
     $("#dataset-status", view).hidden = availableStatuses.length < 3 && !filters.status;
     $$("[data-dataset-status]", view).forEach((button) => {
@@ -131,7 +182,8 @@ export async function datasets(ctx) {
       filters.offset = offset;
       paint();
     });
-    bindDatasetLinks(ctx, $("#dataset-list", view));
+    paintSubscriptionButtons();
+    bindDatasetLinks(ctx, list);
   }
   function filter(key, value) {
     filters[key] = value;
@@ -159,4 +211,5 @@ export async function datasets(ctx) {
     };
   });
   paint();
+  if (rows.length) ctx.run(loadSubscriptions);
 }
