@@ -10,14 +10,10 @@ function sourceRow(source, index, canRemove) {
     </div>
     <div class="catalog-source-actions">
       <button type="button" class="button button-small" data-source-action="refresh" aria-label="刷新磁力链接">刷新</button>
-      <details class="catalog-source-menu"><summary class="button button-small">更多</summary>
-        <div class="catalog-source-menu-items">
-          <button type="button" class="text-link" data-source-action="test">测试链接</button>
-          <button type="button" class="text-link" data-source-action="edit">编辑地址</button>
-          ${index ? '<button type="button" class="text-link" data-source-action="default">设为默认</button>' : ""}
-          ${canRemove ? '<button type="button" class="text-link" data-source-action="remove">移除</button>' : ""}
-        </div>
-      </details>
+      <button type="button" class="text-link" data-source-action="test">测试链接</button>
+      <button type="button" class="text-link" data-source-action="edit">编辑地址</button>
+      ${index ? '<button type="button" class="text-link" data-source-action="default">设为默认</button>' : ""}
+      ${canRemove ? '<button type="button" class="text-link" data-source-action="remove">移除</button>' : ""}
     </div>
   </article>`;
 }
@@ -224,24 +220,10 @@ export async function mountCatalogSource(ctx, panel, onSettings) {
     const row = button.closest("[data-catalog-source]");
     const source = row.dataset.catalogSource;
     const action = button.dataset.sourceAction;
-    const menu = button.closest("details");
-    if (menu) menu.open = false;
-    if (action === "edit") openEditor(source, $("summary", menu));
+    if (action === "edit") openEditor(source, button);
     else if (action === "default") ctx.run(() => configure("catalog_source_save", { source, make_default: true }));
     else if (action === "remove") ctx.run(() => configure("source_remove", { source }));
     else ctx.run(() => verifySource(source, action));
-  };
-  panel.addEventListener("click", (event) => {
-    for (const menu of $$(".catalog-source-menu[open]", list)) {
-      if (!menu.contains(event.target)) menu.open = false;
-    }
-  });
-  list.onkeydown = (event) => {
-    const menu = event.target.closest(".catalog-source-menu[open]");
-    if (!menu || event.key !== "Escape") return;
-    event.preventDefault();
-    menu.open = false;
-    $("summary", menu).focus();
   };
   $("#catalog-import-form", panel).onsubmit = (event) => {
     event.preventDefault();

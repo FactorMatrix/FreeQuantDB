@@ -4,18 +4,18 @@ import ipaddress
 import json
 import os
 from pathlib import Path
-import re
 import shlex
 import stat
 import sys
 import tomllib
 
 from .catalog.magnet_manifest import _package_identity
+from .easytier_public import read_public_cache, validate_bootstrap
 from .layout import runtime_path
 from .util import FQDBError, atomic_bytes
 
 
-_FIELDS = ("virtual_ip", "bootstrap", "credentials", "instance_dir", "peer_file", "catalog", "package")
+_FIELDS = ("virtual_ip", "bootstrap", "public_bootstrap", "credentials", "instance_dir", "peer_file", "catalog", "package")
 _PATHS = ("credentials", "instance_dir", "peer_file", "catalog")
 _ROLE_FILENAMES = {"host": "easytier-host.toml", "join": "easytier-join.toml"}
 
@@ -37,12 +37,23 @@ def _role_error(profile, role):
     return None
 
 
-def _validate(profile, directory):
-    required = {"virtual_ip", "bootstrap", "credentials", "instance_dir"}
+def _bootstrap_error(profile, public_config):
+    if profile.get("public_bootstrap") and not profile.get("bootstrap") and not (public_config or {}).get("bootstrap"):
+        return "暂无公共组网入口。请刷新公共配置或填写自定义组网入口。"
+    return None
+
+
+def _validate(profile, directory, *, public_config=None, require_bootstrap=True):
+    required = {"virtual_ip", "credentials", "instance_dir"}
     if not isinstance(profile, dict) or not required <= profile.keys() or profile.keys() - set(_FIELDS):
         raise FQDBError("组网配置的字段有误。请填写虚拟地址、组网入口、凭据文件和实例目录。")
+    use_public = profile.get("public_bootstrap", False)
+    if type(use_public) is not bool:
+        raise FQDBError("是否使用公共组网入口需要使用布尔值。")
     for key, value in profile.items():
-        if key != "bootstrap" and not (isinstance(value, str) and value.strip() and value.isprintable()):
+        if key not in ("bootstrap", "public_bootstrap") and not (
+            isinstance(value, str) and value.strip() and value.isprintable()
+        ):
             raise FQDBError(f"组网配置字段 {key} 需要填写单行文本。")
     try:
         ip = ipaddress.IPv4Interface(profile["virtual_ip"])
@@ -62,24 +73,17 @@ def _validate(profile, directory):
         )
     ):
         raise FQDBError("虚拟子网 (overlay subnet) 与保留地址或隔离 NAT 网段重叠。")
-    endpoints = profile["bootstrap"]
-    if not isinstance(endpoints, list) or not endpoints:
-        raise FQDBError("至少需要一个组网入口。")
-    for endpoint in endpoints:
-        match = isinstance(endpoint, str) and re.fullmatch(
-            r"(tcp|udp|wss)://[A-Za-z0-9.-]+(?::([0-9]{1,5}))?", endpoint
-        )
-        if match:
-            scheme, port = match.groups()
-            if (port is None and scheme == "wss") or (port is not None and 1 <= int(port) <= 65535):
-                continue
-        raise FQDBError("组网入口支持 TCP、UDP 和 WSS。端口范围为 1–65535，WSS 可省略端口。")
+    endpoints = validate_bootstrap(profile.get("bootstrap", []), allow_empty=use_public)
+    if require_bootstrap and (error := _bootstrap_error(profile, public_config)):
+        raise FQDBError(error)
+    if use_public and public_config and public_config["bootstrap"]:
+        endpoints = validate_bootstrap(endpoints + public_config["bootstrap"])
     if "package" in profile:
         try:
             _package_identity(profile["package"])
         except (TypeError, ValueError):
             raise FQDBError("下载包需要填写目录中 .parquet.json 描述符的相对路径。") from None
-    result = dict(profile)
+    result = profile | {"bootstrap": endpoints}
     for key in _PATHS:
         if key in result:
             result[key] = (directory / result[key]).resolve()
@@ -93,17 +97,21 @@ def load_profile(path):
     path = Path(path).resolve()
     with path.open("rb") as f:
         profile = tomllib.load(f)
-    return _validate(profile, path.parent)
+    public = read_public_cache(path.parent) if profile.get("public_bootstrap") is True else None
+    return _validate(profile, path.parent, public_config=public)
 
 
-def _response(path, profile=None, *, error=None):
+def _response(path, profile=None, *, public_config=None, error=None):
     supported = sys.platform == "linux"
     command = None
     if supported and profile is not None and not error:
         command = shlex.join(
             ["sudo", sys.executable, "-I", "-m", "fqdb", "easytier", "run", "--config", str(path)]
         )
-    result = {"path": str(path), "profile": profile, "command": command, "supported": supported}
+    result = {
+        "path": str(path), "profile": profile, "command": command, "supported": supported,
+        "public_config": public_config,
+    }
     if error:
         result["error"] = error
     return result
@@ -122,7 +130,7 @@ def _read_managed_profile(path):
         if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
             raise FQDBError("组网配置需要使用常规文件。")
         profile = tomllib.load(f)
-    _validate(profile, path.parent)
+    _validate(profile, path.parent, require_bootstrap=False)
     return profile
 
 
@@ -136,6 +144,7 @@ def gateway_profile(config, args=None):
         path = _managed_path(config, role)
         if sys.platform != "linux":
             return _response(path)
+        public = read_public_cache(path.parent)
         candidates = (path, _managed_path(config, None)) if role else (path,)
         for candidate in candidates:
             try:
@@ -143,13 +152,14 @@ def gateway_profile(config, args=None):
             except FileNotFoundError:
                 continue
             except (OSError, ValueError, RuntimeError):
-                return _response(path, error="当前组网配置无法读取或格式有误，可重新填写并保存。")
+                return _response(path, public_config=public, error="当前组网配置无法读取或格式有误，可重新填写并保存。")
             if candidate != path:
                 legacy_role = "join" if profile.keys() & {"peer_file", "package"} else "host"
                 if legacy_role != role:
                     break
-            return _response(candidate, profile, error=_role_error(profile, role))
-        return _response(path)
+            error = _role_error(profile, role) or _bootstrap_error(profile, public)
+            return _response(candidate, profile, public_config=public, error=error)
+        return _response(path, public_config=public)
 
 
 def save_gateway_profile(config, args):
@@ -161,12 +171,13 @@ def save_gateway_profile(config, args):
     profile = args["profile"]
     with config.pin():
         path = _managed_path(config, role)
-        _validate(profile, path.parent)
+        public = read_public_cache(path.parent)
+        _validate(profile, path.parent, public_config=public)
         if error := _role_error(profile, role):
             raise FQDBError(error)
-        # This fixed schema has only strings and a list of strings. JSON quotes are TOML basic strings.
+        # The allowed strings, string list and boolean have the same TOML representation.
         lines = [
             f"{key} = {json.dumps(profile[key], ensure_ascii=False)}\n" for key in _FIELDS if key in profile
         ]
         atomic_bytes(path, "".join(lines).encode("utf-8"))
-        return _response(path, profile)
+        return _response(path, profile, public_config=public)

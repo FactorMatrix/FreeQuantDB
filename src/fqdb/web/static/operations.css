@@ -23,7 +23,6 @@
 .ops-workspace > .panel {
   min-width: 0;
 }
-.catalog-source { overflow: visible; }
 .catalog-source > .panel-body { padding-block: 4px; }
 .catalog-source-row {
   display: grid;
@@ -47,31 +46,15 @@
 .catalog-source-result { margin-top: 3px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .catalog-source-result:empty { margin: 0; }
 .catalog-source-result.is-error { color: var(--bad); }
-.catalog-source-actions { display: flex; align-items: center; justify-content: end; gap: 6px; }
-.catalog-source-actions > button, .catalog-source-menu > summary { min-height: 32px; white-space: nowrap; }
-.catalog-source-menu { position: relative; }
-.catalog-source-menu > summary { list-style: none; border-color: transparent; cursor: pointer; }
-.catalog-source-menu > summary::-webkit-details-marker { display: none; }
-.catalog-source-menu-items {
-  display: grid;
-  position: absolute;
-  z-index: 4;
-  inset-inline-end: 0;
-  inset-block-start: calc(100% + 4px);
-  min-width: 112px;
-  padding: 4px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--card);
-  box-shadow: 0 6px 18px #17223820;
+.catalog-source-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: end;
+  gap: 4px 10px;
 }
-.catalog-source-menu-items .text-link {
-  min-height: 32px;
-  padding-inline: 8px;
-  text-align: start;
-  white-space: nowrap;
-}
-.catalog-source-menu-items .text-link:hover { background: var(--hover); }
+.catalog-source-actions > button { min-height: 32px; white-space: nowrap; }
+.catalog-source-actions [data-source-action="remove"] { color: var(--bad); }
 .catalog-source-tools {
   display: flex;
   flex-wrap: wrap;
@@ -98,8 +81,9 @@
 #catalog-source-editor input { width: 100%; }
 #catalog-source-editor .text-link { justify-self: start; }
 #catalog-source-editor .action-row { justify-content: end; }
-@media (max-width: 440px) {
-  .catalog-source-row { align-items: start; gap: 8px; }
+@media (max-width: 700px) {
+  .catalog-source-row { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .catalog-source-actions { justify-content: start; }
 }
 #provider-metrics.metric-grid {
   margin: 0;

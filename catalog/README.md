@@ -33,6 +33,8 @@ fqdb download cn/future/base --frequency 1d --year 2026
 
 维护目录显示名时，编辑与根索引同级的 [labels.json](labels.json)。新增市场、资产或频率时，在相应路径放置数据集索引和包描述，再更新根索引。只需要改显示名时，更新这份对照表即可。
 
+[easytier.json](easytier.json) 维护 EasyTier 的公共共享节点和可选的公开网络名。节点变更后，用户可在「设置 → EasyTier」刷新公共节点。入网凭据保存在各自设备的本地文件。
+
 ```bash
 fqdb catalog check cn/stock/base/1d/2025/2025.parquet.json
 ```

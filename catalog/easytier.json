@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "bootstrap": [
+    "tcp://225284.xyz:11010",
+    "tcp://easytier.weiai.org.cn:11010",
+    "tcp://et-cn-02.kivotos.online:11010",
+    "tcp://et.sumnight.top:11010",
+    "tcp://183.230.36.171:11010",
+    "wss://eo.w0m.top",
+    "wss://et.chinokou.cn"
+  ]
+}

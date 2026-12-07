@@ -12,6 +12,7 @@ import socket
 import subprocess
 import sys
 import time
+import tomllib
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
@@ -19,8 +20,10 @@ from playwright.sync_api import expect, sync_playwright
 # Use the explicit synthetic Gateway managed below.
 os.environ["FQDB_AUTOSTART"] = "0"
 
+from fqdb.catalog.magnet_manifest import SCHEMA_VERSION
 from fqdb.service.client import Client
 from fqdb.service.daemon import process_alive
+from fqdb.util import atomic_json
 from gateway_helpers import loopback_config
 
 
@@ -34,16 +37,27 @@ def until(predicate, timeout=20):
     raise AssertionError("Synthetic gateway lifecycle transition timed out")
 
 
-def check_easytier_settings(page, evidence):
+def check_easytier_settings(page, evidence, public_manifest):
     from fqdb.easytier import _profile
 
     tab = page.locator('[data-settings-tab="easytier"]')
-    tab.click()
+    with page.expect_response("**/api/action/easytier_profile_get") as loaded:
+        tab.click()
+    assert loaded.value.ok and loaded.value.request.post_data_json == {"role": "host"}
+    assert loaded.value.json()["public_config"] is None
     form = page.locator("#easytier-form")
     address = form.locator('[name="virtual_ip"]')
     command = page.locator("#easytier-command")
     host = page.get_by_role("button", name="开启组网", exact=True)
     join = page.get_by_role("button", name="加入组网", exact=True)
+    use_public = form.get_by_role("checkbox", name="使用公共备用节点", exact=True)
+    refresh_public = page.get_by_role("button", name="刷新公共节点", exact=True)
+    public_status = page.locator("#easytier-public-status")
+    public_config = {
+        "schema_version": 1,
+        "bootstrap": ["tcp://public-a.example:12345", "wss://public-b.example"],
+        "network_name": "synthetic-public-mesh",
+    }
     secret = secrets.token_urlsafe()
     credentials = evidence / "synthetic-auth.toml"
     credentials.write_text(f'network_name = "synthetic"\nnetwork_secret = "{secret}"\n')
@@ -74,19 +88,23 @@ def check_easytier_settings(page, evidence):
         for name, value in values.items():
             expect(field(name)).to_have_value(value)
 
-    def save(role, values):
+    def save(role, values, *, public=False):
         with page.expect_response("**/api/action/easytier_profile_save") as saved:
             page.locator("#easytier-save").click()
         response = saved.value
         assert response.ok, response.text()
         expected_profile = values | {"bootstrap": values["bootstrap"].splitlines()}
+        if public:
+            expected_profile["public_bootstrap"] = True
         assert response.request.post_data_json == {"role": role, "profile": expected_profile}
         body = response.json()
+        assert body["public_config"] == public_config
         path = Path(body["path"])
         assert path.name == f"easytier-{role}.toml"
         contents = path.read_text()
+        assert tomllib.loads(contents) == expected_profile
         profile, ip = _profile(path)
-        assert str(ip) == values["virtual_ip"] and profile["bootstrap"] == expected_profile["bootstrap"]
+        assert str(ip) == values["virtual_ip"]
         assert profile["credentials"] == credentials
         if role == "join":
             assert profile["peer_file"] == Path(values["peer_file"])
@@ -109,34 +127,27 @@ def check_easytier_settings(page, evidence):
         expect(field("peer_file")).to_have_count(0)
         expect(field("package")).to_have_count(0)
         expect(command).to_be_hidden()
+        expect(use_public).not_to_be_checked()
+        expect(public_status).to_contain_text("暂无公共节点缓存")
         fill(host_values)
-        bootstrap = field("bootstrap")
-        add_backups = page.locator("#easytier-add-backups")
-        manual = host_values["bootstrap"].splitlines()
-        add_backups.click()
-        entries = bootstrap.input_value().splitlines()
-        assert entries[: len(manual)] == manual
-        backups = entries[len(manual) :]
-        assert {uri.split("://", 1)[0] for uri in backups} == {"tcp", "wss"}
-        assert len(set(entries)) == len(entries)
-        wss_backup = next(
-            uri for uri in backups if uri.startswith("wss://") and ":" not in uri.removeprefix("wss://")
-        )
-        explicit_port = wss_backup + ":443"
-        bootstrap.fill("\n".join([*manual, explicit_port]))
-        add_backups.click()
-        remaining = [uri for uri in backups if uri != wss_backup]
-        expected = "\n".join([*manual, explicit_port, *remaining])
-        expect(bootstrap).to_have_value(expected)
-        add_backups.click()
-        expect(bootstrap).to_have_value(expected)
-        host_values["bootstrap"] = expected
+        use_public.check()
+        for nodes in (public_config["bootstrap"], [*public_config["bootstrap"], "udp://public-c.example:12345"]):
+            public_config["bootstrap"] = nodes
+            atomic_json(public_manifest, public_config)
+            with page.expect_response("**/api/action/easytier_public_refresh") as refreshed:
+                refresh_public.click()
+            assert refreshed.value.ok and refreshed.value.request.post_data_json == {}
+            assert refreshed.value.json()["public_config"] == public_config
+            expect(public_status).to_contain_text(f"当前公共节点：{len(nodes)} 个")
+            expect_values(host_values)
+            expect(use_public).to_be_checked()
         page.locator("#refresh").click()
         expect(field("instance_dir")).to_have_value(host_values["instance_dir"])
         page.locator('[data-settings-tab="nodes"]').click()
         expect(page.locator("#peer-node-form")).to_be_visible()
         tab.click()
         expect_values(host_values)
+        expect(use_public).to_be_checked()
 
         join.click()
         expect(page).to_have_url(re.compile(r"#/settings\?tab=easytier&mode=join$"))
@@ -144,27 +155,35 @@ def check_easytier_settings(page, evidence):
         expect(field("package")).to_have_js_property("required", False)
         expect(address).to_have_value("")
         expect(command).to_be_hidden()
+        expect(use_public).not_to_be_checked()
         fill({name: value for name, value in join_values.items() if name != "peer_file"})
         assert field("peer_file").evaluate("(el) => el.validity.valueMissing")
         field("peer_file").fill(join_values["peer_file"])
         host.click()
         expect(field("peer_file")).to_have_count(0)
         expect_values(host_values)
-        host_path, host_contents, host_command = save("host", host_values)
+        expect(use_public).to_be_checked()
+        host_path, host_contents, host_command = save("host", host_values, public=True)
 
         join.click()
         expect_values(join_values)
+        expect(use_public).not_to_be_checked()
         join_path, join_contents, join_command = save("join", join_values)
         assert join_path.parent == host_path.parent and host_path.read_text() == host_contents
         page.context.grant_permissions(["clipboard-read", "clipboard-write"])
         page.locator("#easytier-copy").click()
         assert page.evaluate("navigator.clipboard.readText()") == join_command
-        page.reload()
+        with page.expect_response("**/api/action/easytier_profile_get") as reloaded:
+            page.reload()
+        assert reloaded.value.ok and reloaded.value.request.post_data_json == {"role": "join"}
+        assert reloaded.value.json()["public_config"] == public_config
         expect_values(join_values)
         expect(command).to_have_value(join_command)
+        expect(use_public).not_to_be_checked()
         host.click()
         expect_values(host_values)
         expect(command).to_have_value(host_command)
+        expect(use_public).to_be_checked()
         assert secret not in page.content()
         page.screenshot(path=str(evidence / "easytier-settings.png"), full_page=True)
         page.set_viewport_size({"width": 390, "height": 844})
@@ -172,6 +191,8 @@ def check_easytier_settings(page, evidence):
             button.click()
             expect(host).to_be_visible()
             expect(join).to_be_visible()
+            expect(use_public).to_be_visible()
+            expect(refresh_public).to_be_visible()
             expect(page.locator("#easytier-save")).to_be_visible()
             expect(command).to_be_visible()
             expect(command).to_have_value(launch_command)
@@ -458,6 +479,9 @@ def main():
         raise SystemExit("Use a new empty SYNTHETIC test directory")
     root.mkdir(parents=True, exist_ok=True)
     os.environ["FQDB_USER_CONFIG"] = str(root / "gateway-user.json")
+    public_catalog = root / "SYNTHETIC-public-catalog" / "index.json"
+    atomic_json(public_catalog, {"schema_version": SCHEMA_VERSION, "datasets": [], "packages": []})
+    os.environ["FQDB_DEFAULT_CATALOG_SOURCE"] = str(public_catalog)
     evidence = root / "browser-evidence"
     evidence.mkdir()
     client = Client(root / "SYNTHETIC-data")
@@ -528,10 +552,15 @@ def main():
             add_source = page.get_by_role("button", name="添加来源", exact=True)
             expect(add_source).to_be_visible()
             expect(page.locator("#source-form")).to_be_hidden()
-            expect(page.locator("[data-catalog-source]")).to_have_count(1)
-            expect(page.get_by_role("button", name="刷新磁力链接", exact=True)).to_have_text("刷新")
-            expect(page.locator("[data-catalog-source]").get_by_text("更多", exact=True)).to_be_visible()
-            expect(page.locator('[data-source-action="test"]')).to_be_hidden()
+            source = page.locator("[data-catalog-source]")
+            expect(source).to_have_count(1)
+            expect(source).to_have_attribute("data-catalog-source", str(public_catalog))
+            expect(source.get_by_text("更多", exact=True)).to_have_count(0)
+            expect(source.locator("[data-source-action]")).to_have_count(3)
+            for action, label in (("refresh", "刷新"), ("test", "测试链接"), ("edit", "编辑地址")):
+                button = source.locator(f'[data-source-action="{action}"]')
+                expect(button).to_have_text(label)
+                expect(button).to_be_visible()
             expect(page.get_by_role("button", name="定时同步目录", exact=True)).to_be_visible()
             expect(page.get_by_text("本地导入", exact=True)).to_be_visible()
             settings_api = "**/api/console/settings"
@@ -551,9 +580,9 @@ def main():
             expect(page.locator("#subscription-editor")).to_be_hidden()
             expect(page.locator("#register-form, #logs")).to_have_count(0)
             if sys.platform == "linux":
-                check_easytier_settings(page, evidence)
+                check_easytier_settings(page, evidence, public_catalog.with_name("easytier.json"))
                 checks.append("EasyTier host and join forms keep separate drafts, saved profiles and start commands.")
-                checks.append("EasyTier preserves backup entrypoints and rejects invalid edits without changing either profile.")
+                checks.append("EasyTier refreshes the public list without modifying manual nodes or the other role profile.")
             page.locator('.sidebar [data-page="overview"]').click()
             page.screenshot(path=str(evidence / "gateway-open.png"), full_page=True)
             checks.append(

@@ -21,28 +21,22 @@ fqdb easytier init instance
 
 凭据栏填写 `auth.toml` 的文件路径。保存后在网关主机执行该入口显示的命令。正在运行的实例会在下次启动时读取修改。
 
-两端都可以点「添加公共备用入口」，在已有入口后追加不同运营者提供的地址。可以逐行删改，重复点击会跳过已有地址。做种端和下载端保存相同的一组备用入口后，EasyTier 可以同时尝试多个入口。对于限制出站端口的网络，列表也提供通过 TCP 443 连接的 WSS 入口。BT 做种端仍使用启动时分配的虚拟网 TCP 端口。社区节点的中继策略和可用性见[公共节点目录](https://ruixuan.online/uptime/easytierv2/)。
+勾选「使用公共备用节点」，点击「刷新公共节点」，然后保存配置。工作台从默认发布目录读取公共节点清单，并在当前数据根的 `.state/easytier-public.json` 缓存，两种角色共用这份缓存。清单有可用节点时，手填入口可留空或保留自用入口。启动时读取配置文件同级的缓存，将公共节点追加到手填入口之后。刷新失败时沿用上次缓存。发布方撤回全部节点后，再刷新会显示零个公共节点，手填入口仍可使用。[公共节点配置](../catalog/easytier.json)
+
+配置页会显示缓存中的节点数量和清单提供的公共网名。实际组网使用本地 `auth.toml` 中两端约定的网名和密钥。WSS 入口可通过 TCP 443 连接。BT 做种端使用启动时分配的虚拟网 TCP 端口。社区节点的中继策略和可用性见[公共节点目录](https://ruixuan.online/uptime/easytierv2/)。
 
 ## 开启组网示例
 
 ```toml
 # seed.toml
 virtual_ip = "10.77.0.1/24"
-bootstrap = [
-  "tcp://225284.xyz:11010",
-  "tcp://easytier.weiai.org.cn:11010",
-  "tcp://et-cn-02.kivotos.online:11010",
-  "tcp://et.sumnight.top:11010",
-  "tcp://183.230.36.171:11010",
-  "wss://eo.w0m.top",
-  "wss://et.chinokou.cn",
-]
+bootstrap = ["tcp://bootstrap.example:11010"]
 credentials = "auth.toml"
 instance_dir = "instance"
 catalog = "synthetic-catalog"
 ```
 
-有自用入口时，可将它添加到 `bootstrap` 列表。每个实例目录第一次使用时必须为空。将已有合成包的目录描述符放在 `synthetic-catalog`，将对应的已发布 Parquet 按目录相对路径放入 `instance/data-root/data/`。若原种子的元数据无法由文件重建，做种端也需要对应的原始 BT 元数据缓存。也可以直接用本模式下载过数据的实例接力。
+把示例中的入口换成可用地址。若独立 CLI 配置使用公共节点，可设置 `public_bootstrap = true`，并在配置文件同一目录放置 `easytier-public.json`。每个实例目录第一次使用时必须为空。将已有合成包的目录描述符放在 `synthetic-catalog`，将对应的已发布 Parquet 按目录相对路径放入 `instance/data-root/data/`。若原种子的元数据无法由文件重建，做种端也需要对应的原始 BT 元数据缓存。也可以直接用本模式下载过数据的实例接力。
 
 ```sh
 sudo /absolute/path/to/venv/bin/fqdb easytier run --config "$PWD/seed.toml" --worker-user "$(id -un)"
@@ -55,15 +49,7 @@ sudo /absolute/path/to/venv/bin/fqdb easytier run --config "$PWD/seed.toml" --wo
 ```toml
 # download.toml
 virtual_ip = "10.77.0.2/24"
-bootstrap = [
-  "tcp://225284.xyz:11010",
-  "tcp://easytier.weiai.org.cn:11010",
-  "tcp://et-cn-02.kivotos.online:11010",
-  "tcp://et.sumnight.top:11010",
-  "tcp://183.230.36.171:11010",
-  "wss://eo.w0m.top",
-  "wss://et.chinokou.cn",
-]
+bootstrap = ["tcp://bootstrap.example:11010"]
 credentials = "auth.toml"
 instance_dir = "instance"
 peer_file = "seed-node.json"
