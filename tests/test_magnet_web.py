@@ -51,6 +51,54 @@ def _open(owner):
     return client
 
 
+def test_overview_counts_latest_daily_magnet_entries(data_root):
+    owner = Owner(loopback_config(data_root / "client"))
+    catalog = owner.store.root / "catalog"
+    try:
+        client = _open(owner)
+
+        def summary():
+            response = client.get("/api/console/summary?include_runtime=false")
+            assert response.status_code == 200
+            return response.json()["latest_daily_magnets"]
+
+        assert summary() is None
+        scopes = {
+            "ready": {},
+            "no-magnet": {},
+            "invalid": {},
+            "waiting": {},
+            "unpublished": {"period_states": {DATE: "unpublished"}},
+            "closed": {"period_states": {DATE: "non_session"}},
+            "empty": {"kind": "event", "period_states": {DATE: "empty"}},
+            "outside": {"provided_range": {"start_date": MON, "end_date": "2026-11-17"}},
+            "archive": {},
+            "older-archive": {},
+        }
+        for asset, declarations in scopes.items():
+            scope = f"venue/{asset}/records/regular"
+            atomic_json(catalog / dataset_path(scope), _index(scope, ["symbol", "date"], "symbol", "date") | declarations)
+
+        def package(asset, period, body):
+            atomic_json(catalog / package_path(f"venue/{asset}/records/regular", period), body)
+
+        magnet = "magnet:?xt=urn:btih:" + "a" * 40
+        package("older-archive", "2026", _description(first=MON, magnet=magnet) | {"end_date": "2026-11-30"})
+        assert summary() is None
+        package("ready", "20261118", _description(magnet=magnet))
+        package("no-magnet", "20261118", _description())
+        package("invalid", "20261118", _description(magnet="invalid"))
+        for asset in ("waiting", "closed", "empty", "outside", "archive"):
+            package(asset, "20261117", _description(first="2026-11-17", magnet=magnet) | {"end_date": "2026-11-17"})
+        package("archive", "202611", _description(first=MON, magnet=magnet))
+
+        assert summary() == {"date": DATE, "available": 1, "expected": 5}
+        package("waiting", "20261119", _description(first="2026-11-19") | {"end_date": "2026-11-19"})
+        assert summary() == {"date": "2026-11-19", "available": 0, "expected": 7}
+    finally:
+        owner.close()
+
+
 def test_catalog_views_offline_and_manual_file_evidence(data_root, monkeypatch):
     owner = Owner(loopback_config(data_root / "client"))
     catalog = owner.store.root / "catalog"

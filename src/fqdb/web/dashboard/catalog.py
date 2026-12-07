@@ -95,6 +95,41 @@ def _period_months(package):
     return {f"{number:02}" for number in range(int(first[5:7]), int(last[5:7]) + 1)}
 
 
+def _latest_daily_magnets(datasets, packages, groups):
+    daily = [package for package in packages if package["period_kind"] == "day"]
+    if not daily:
+        return None
+    latest = max(package["end_date"] for package in daily)
+    on_date = {package["scope"]: package for package in daily if package["end_date"] == latest}
+    daily_scopes = {package["scope"] for package in daily}
+    expected = len(on_date)
+    for dataset in datasets:
+        scope = dataset["scope"]
+        if scope in on_date:
+            continue
+        state = dataset.get("period_states", {}).get(latest)
+        bounds = dataset.get("provided_range")
+        if state in ("empty", "non_session", "not_provided"):
+            continue
+        if bounds and not bounds["start_date"] <= latest <= bounds["end_date"]:
+            continue
+        if scope not in daily_scopes and state != "unpublished" and not bounds:
+            continue
+        if any(
+            package["period_kind"] != "day"
+            and package["magnet_status"] == "available"
+            and package["start_date"] <= latest <= package["end_date"]
+            for package in groups.get(scope, ())
+        ):
+            continue
+        expected += 1
+    return {
+        "date": latest,
+        "available": sum(package["magnet_status"] == "available" for package in on_date.values()),
+        "expected": expected,
+    }
+
+
 class CatalogViews:
     def __init__(self, owner):
         self.owner = owner
@@ -144,6 +179,7 @@ class CatalogViews:
         issues = [issue for issue in issues if issue["code"] in ("dataset_descriptor", "package_descriptor")]
         result = {
             "today": service_date().isoformat(),
+            "latest_daily_magnets": _latest_daily_magnets(datasets, packages, groups),
             "totals": {
                 "registered": len(rows),
                 "published_datasets": sum(r["published"] > 0 for r in rows),

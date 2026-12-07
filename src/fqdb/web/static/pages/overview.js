@@ -6,11 +6,10 @@ const idleTaskStates = new Set(["complete", "cancelled", "failed", "paused"]);
 const previewLength = 8;
 
 export async function overview(ctx) {
-  const { datasets, issue_count, issues, latest_task, task_counts, totals } = ctx.summary;
+  const { datasets, issue_count, issues, latest_daily_magnets: daily, latest_task, task_counts, totals } = ctx.summary;
   const active = Object.entries(task_counts)
     .filter(([status]) => !idleTaskStates.has(status))
     .reduce((sum, [, count]) => sum + count, 0);
-  const latest = datasets.reduce((found, row) => row.latest_published > found ? row.latest_published : found, "");
   const alerts = [
     ["anomaly", issue_count, "目录异常", ""],
     ["anomaly", totals.anomaly, "文件异常", "datasets"],
@@ -25,7 +24,8 @@ export async function overview(ctx) {
     <section class="metric-grid metrics-four overview-metrics" id="stats" aria-label="目录与下载指标">
       ${metric(num(totals.registered), "目录数据集", `${num(totals.published)} 个数据包`)}
       ${metric(bytes(totals.bytes), "本地存储", `${num(totals.local_files)} 个文件`)}
-      ${metric(latest || "—", "最新日期")}
+      ${metric(daily?.date || "—", "最新日磁力链接", daily ?
+        `已录入 ${num(daily.available)} / ${num(daily.expected)}` : "暂无日包")}
       ${metric(num(active), "活动下载")}
     </section>
     <section class="panel overview-coverage" id="overview-coverage" aria-labelledby="overview-coverage-heading">
