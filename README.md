@@ -49,14 +49,16 @@ print(df.head())
 
 ### （三）Docker 部署
 
-在空目录运行以下命令，打开最后输出的管理地址。
+安装 Docker Compose 后运行。默认安装目录为 `~/.local/share/freequantdb`，打开最后输出的管理地址。
 
 ```bash
-curl -fL https://github.com/FactorMatrix/FreeQuantDB/archive/refs/heads/main.tar.gz -o FreeQuantDB.tar.gz
-tar -xzf FreeQuantDB.tar.gz
-cd FreeQuantDB-main
-docker compose up -d --build --wait              # 构建并启动
-docker compose exec fqdb fqdb gateway --url-only # 获取管理地址
+curl -fsSL https://raw.githubusercontent.com/FactorMatrix/FreeQuantDB/main/install.sh | bash
+```
+
+指定安装目录时，在命令末尾传入路径。
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/FactorMatrix/FreeQuantDB/main/install.sh | bash -s -- "$HOME/fqdb"
 ```
 
 ## 四、自动更新
