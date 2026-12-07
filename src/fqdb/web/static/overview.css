@@ -14,6 +14,10 @@
 .overview-coverage, .coverage-details {
   min-width: 0;
 }
+.overview-coverage {
+  --coverage-revision-bg: #a92933;
+  --coverage-revision-fg: #fff8f8;
+}
 .coverage-matrix-wrap {
   max-width: 100%;
   overflow-x: auto;
@@ -149,6 +153,16 @@
   border-radius: 3px;
   overflow: hidden;
 }
+.coverage-progress-button .coverage-progress-stack {
+  flex: 0 0 100%;
+}
+.coverage-revision-count {
+  flex-basis: 100%;
+  color: var(--bad);
+  font-size: 11px;
+  font-weight: 600;
+  text-align: end;
+}
 .coverage-progress-button:hover, .coverage-progress-button:focus-visible {
   border-color: var(--blue-border);
   background: var(--blue-bg);
@@ -179,6 +193,7 @@
     --coverage-no-data-bg: #add6ba;
     --coverage-no-data-border: #83b994;
   }
+  .overview-coverage { --coverage-revision-bg: #ad303a; }
 }
 .coverage-details[open] {
   display: flex;
@@ -241,6 +256,27 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 6px;
+}
+.coverage-revisions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+  padding: 5px 8px;
+  border: 1px solid var(--bad);
+  border-radius: 5px;
+  background: var(--bad-bg);
+  color: var(--bad);
+}
+.coverage-revisions summary { cursor: pointer; font-weight: 600; }
+.coverage-revision-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+  max-height: 9rem;
+  overflow-y: auto;
 }
 .coverage-stage {
   min-width: 0;
@@ -349,19 +385,24 @@
   background: var(--coverage-no-data-bg);
   color: var(--coverage-no-data-fg);
 }
-.coverage-period:is([data-calendar-status="ready"], .is-no-data) :is(.coverage-period-records, .coverage-period-state) {
+.coverage-period[data-needs-overwrite] {
+  border-color: var(--coverage-revision-bg);
+  background: var(--coverage-revision-bg);
+  color: var(--coverage-revision-fg);
+}
+.coverage-period:is([data-calendar-status="ready"], .is-no-data, [data-needs-overwrite]) :is(.coverage-period-records, .coverage-period-state) {
   color: inherit;
 }
 .coverage-period[aria-pressed="true"] {
   border-color: var(--blue);
   box-shadow: inset 0 0 0 1px var(--blue);
 }
-.coverage-periods-year [aria-pressed="true"]:where(:not(.is-no-data)),
-.coverage-periods-month [aria-pressed="true"]:where(:not(.is-no-data)) {
+.coverage-periods-year [aria-pressed="true"]:not(.is-no-data, [data-needs-overwrite]),
+.coverage-periods-month [aria-pressed="true"]:not(.is-no-data, [data-needs-overwrite]) {
   background: var(--blue-bg);
 }
-.coverage-periods-year [aria-pressed="true"]:where(:not(.is-no-data)) strong,
-.coverage-periods-month [aria-pressed="true"]:where(:not(.is-no-data)) strong {
+.coverage-periods-year [aria-pressed="true"]:not(.is-no-data, [data-needs-overwrite]) strong,
+.coverage-periods-month [aria-pressed="true"]:not(.is-no-data, [data-needs-overwrite]) strong {
   color: var(--blue);
 }
 .coverage-period:hover {
@@ -392,8 +433,9 @@
 }
 .coverage-mark.is-missing { background: var(--cell-missing); }
 .coverage-mark.is-downloading { background: var(--cell-downloading); }
+.coverage-mark.is-revision { background: var(--coverage-revision-bg); }
+.coverage-period[data-needs-overwrite] .coverage-mark.is-revision { background: currentColor; }
 .coverage-mark.is-anomaly,
-.coverage-mark.is-revision,
 .coverage-mark.is-no_peers { background: var(--cell-anomaly); }
 .coverage-progress {
   appearance: none;
@@ -407,6 +449,16 @@
 .coverage-progress::-webkit-progress-bar { background: var(--line); }
 .coverage-progress::-webkit-progress-value { background: var(--cell-local); }
 .coverage-progress::-moz-progress-bar { background: var(--cell-local); }
+.coverage-progress-stack {
+  display: grid;
+  min-width: 0;
+  width: 100%;
+}
+.coverage-progress-stack .coverage-progress { grid-area: 1 / 1; overflow: hidden; }
+.coverage-progress-front { background: transparent; }
+.coverage-progress-front::-webkit-progress-bar { background: transparent; }
+.coverage-progress-revised::-webkit-progress-value { background: var(--coverage-revision-bg); }
+.coverage-progress-revised::-moz-progress-bar { background: var(--coverage-revision-bg); }
 .coverage-footer {
   display: flex;
   align-items: center;

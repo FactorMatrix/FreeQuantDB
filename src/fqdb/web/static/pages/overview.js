@@ -14,7 +14,7 @@ export async function overview(ctx) {
   const alerts = [
     ["anomaly", issue_count, "目录异常", ""],
     ["anomaly", totals.anomaly, "文件异常", "datasets"],
-    ["revision", totals.revision, "有新版本", "datasets"],
+    ["revision", totals.revision, "需要覆盖", "datasets"],
     ["missing", totals.missing, "本地缺失", "datasets"],
     ["no_peers", totals.no_peers, "等待节点", "downloads"],
     ["failed", task_counts.failed, "下载失败", "downloads"],
@@ -36,6 +36,7 @@ export async function overview(ctx) {
       <div id="coverage-matrix-wrap" class="coverage-matrix-wrap" role="region" aria-label="各数据集的年月日覆盖" tabindex="0"></div>
       <div class="coverage-footer coverage-matrix-footer">
         <span class="coverage-key"><i class="coverage-mark is-local"></i>就绪 / 收录</span>
+        <span class="coverage-key"><i class="coverage-mark is-revision"></i>需要覆盖</span>
       </div>
       <dialog id="coverage-details" class="coverage-details" aria-labelledby="coverage-selected-name">
         <div class="panel-header">
@@ -54,6 +55,7 @@ export async function overview(ctx) {
               <span class="coverage-key"><i class="coverage-mark is-no-data"></i>无增量</span>
               <span class="coverage-key"><i class="coverage-mark"></i>未知</span>
               <span class="coverage-key"><i class="coverage-mark is-missing"></i>未下载</span>
+              <span class="coverage-key"><i class="coverage-mark is-revision"></i>需要覆盖</span>
             </div>
           </div>
         </div>

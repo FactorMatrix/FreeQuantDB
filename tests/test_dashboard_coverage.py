@@ -51,6 +51,7 @@ def test_closed_year_requires_twelve_distinct_ready_months():
     assert progress(months + days) == {"year": {"local": 1}, "month": {}, "day": {"local": 1}}
     _, spans = period_progress(months + days, events=False, current_year=2026)
     assert spans == {"2025": {"year": ["2025", "2025"], "day": ["20251229", "20251229"]}}
+    assert progress(months + [progress_package("2025", "revision")])["year"] == {"revision": 1}
     assert progress(months[:-1] + days) == {"year": {}, "month": {"local": 11}, "day": {"local": 1}}
     months[-1] = progress_package("202512", "revision")
     assert progress(months + days + [progress_package("20251215")]) == {

@@ -18,8 +18,9 @@ from fqdb.demo import market_frame, market_schema
 from fqdb.publish.publisher import Publisher
 from fqdb.service.client import Client
 from fqdb.storage.metadata import Store
-from fqdb.util import atomic_json
+from fqdb.util import atomic_json, sha256
 from gateway_helpers import loopback_config
+from magnet_helpers import mirror
 
 
 def add_record_count_fixture(root):
@@ -122,7 +123,7 @@ def prepare_periods(root):
 
 def expect_day(tile, status, rows=None):
     labels = {"ready": "就绪", "downloading": "下载中", "no_increment": "无增量",
-              "unknown": "未知", "not_downloaded": "未下载"}
+              "unknown": "未知", "not_downloaded": "未下载", "revision": "需要覆盖"}
     expect(tile).to_have_attribute("data-calendar-status", status)
     expect(tile.locator(".coverage-period-state")).to_have_text(labels[status])
     records = tile.locator(".coverage-period-records")
@@ -132,20 +133,21 @@ def expect_day(tile, status, rows=None):
         expect(records).to_have_text(f"{rows} 条")
 
 
-def check_calendar_colors(details, ready, empty):
-    def background(element):
-        return element.evaluate("""el => {
-            const ctx = document.createElement('canvas').getContext('2d');
-            ctx.fillStyle = getComputedStyle(el).backgroundColor;
-            ctx.fillRect(0, 0, 1, 1);
-            return Array.from(ctx.getImageData(0, 0, 1, 1).data);
-        }""")
+def calendar_background(element):
+    return element.evaluate("""el => {
+        const ctx = document.createElement('canvas').getContext('2d');
+        ctx.fillStyle = getComputedStyle(el).backgroundColor;
+        ctx.fillRect(0, 0, 1, 1);
+        return Array.from(ctx.getImageData(0, 0, 1, 1).data);
+    }""")
 
+
+def check_calendar_colors(details, ready, empty):
     for theme in ("light", "dark"):
         details.page.emulate_media(color_scheme=theme)
-        dark, pale = background(ready), background(empty)
-        assert dark == background(details.locator(".coverage-key .is-local"))
-        assert pale == background(details.locator(".coverage-key .is-no-data"))
+        dark, pale = calendar_background(ready), calendar_background(empty)
+        assert dark == calendar_background(details.locator(".coverage-key .is-local"))
+        assert pale == calendar_background(details.locator(".coverage-key .is-no-data"))
         for red, green, blue, alpha in (dark, pale):
             assert green > max(red, blue) and alpha == 255, (theme, dark, pale)
         assert pale[1] - dark[1] >= 64, (theme, dark, pale)
@@ -166,6 +168,115 @@ def check_downloading_day(page, client):
     month.click()
     expect_day(day, "downloading", 1)
     details.get_by_role("button", name="关闭", exact=True).click()
+
+
+def check_revision_download(browser, root):
+    receiver = Client(loopback_config(root / "SYNTHETIC-revision-reader").root)
+    sender = Client(loopback_config(root / "SYNTHETIC-revision-publisher").root)
+    days = ["2024-02-06", "2024-02-08"]
+    schema = market_schema(days=days)
+    scope = f"{schema.id}/1d"
+    archive = "2024"
+    expected_path = package_path(scope, archive)
+    publisher_store = Store(sender.config.root)
+    publisher_store.register(schema)
+    publisher = Publisher(publisher_store)
+
+    def publish(correction):
+        return publisher.publish(
+            schema.id, "1d", market_frame(days=days, correction=correction),
+            granularity="year", period=archive,
+        )["entries"][0]
+
+    def connect_sender():
+        peer = sender.call("provider_start", {"datasets": [scope]})
+        receiver.call("peers_add", {"ip": "127.0.0.1", "port": peer["listen_port"]})
+
+    try:
+        original = publish(0)
+        receiver.call("source", {"source": str(mirror(sender.config.root))})
+        session = receiver.call("gateway_open")
+        connect_sender()
+        initial = receiver.call("download_package", {"catalog_path": expected_path})
+        assert receiver.wait(initial, timeout=45)["status"] == "complete"
+        sender.call("provider_stop")
+        receiver.call("settings", {"peer_nodes": []})
+        revised = publish(2)
+        local = receiver.config.root / original["file"]
+        assert original["file"] == revised["file"] and original["info_hash"] != revised["info_hash"]
+        synced = receiver.call("source", {"source": str(mirror(sender.config.root))})
+        assert expected_path in synced["updated"]
+        addr = receiver.endpoint()["url"] + "/?session=" + session["session_id"]
+        page = browser.new_page(viewport={"width": 1366, "height": 900})
+        errors = []
+        page.on("pageerror", lambda exc: errors.append(str(exc)))
+        try:
+            row = page.locator(f'#coverage-matrix [data-coverage-row="{scope}"]')
+            annual_progress = row.locator('[data-coverage-level="year"]')
+            details = page.locator("#coverage-details:modal")
+            year = details.locator('[data-coverage-year="2024"]')
+            month = details.locator('[data-coverage-month="202402"]')
+            day = details.locator('[data-coverage-day="20240206"]')
+            package_detail = page.locator("#package-detail")
+
+            page.goto(addr)
+            expect(annual_progress).to_have_attribute("data-revision-count", "1")
+            expect(annual_progress.locator(".coverage-revision-count")).to_have_text("需要覆盖 1")
+            annual_progress.click()
+            expect(year).to_have_attribute("data-needs-overwrite", re.compile(".*"))
+            expect(month).to_have_attribute("data-needs-overwrite", re.compile(".*"))
+            expect_day(day, "revision", 3)
+            expect_day(details.locator('[data-coverage-day="20240207"]'), "unknown")
+            revision_key = details.locator(".coverage-key .is-revision")
+            for theme in ("light", "dark"):
+                page.emulate_media(color_scheme=theme)
+                red, green, blue, alpha = calendar_background(day)
+                assert [red, green, blue, alpha] == calendar_background(revision_key)
+                assert red > max(green, blue) and alpha == 255
+            page.emulate_media(color_scheme=None)
+
+            def assert_archive(button):
+                with page.expect_response("**/api/console/package?**") as response:
+                    button.click()
+                assert response.value.json()["path"] == expected_path
+                expect(package_detail).to_contain_text(f"{archive} 年 · 年包")
+                expect(package_detail.locator("#package-download")).to_have_text("下载新版并覆盖")
+
+            assert_archive(details.locator('[data-coverage-revision]').first)
+            page.locator("#close-package").click()
+            assert_archive(day)
+            assert [task["id"] for task in receiver.get("/api/status")["tasks"]] == [original["info_hash"]]
+            assert sha256(local) == original["sha256"]
+
+            with page.expect_response("**/api/action/download_package") as started:
+                package_detail.locator("#package-download").click()
+            response = started.value
+            assert response.request.post_data_json == {"catalog_path": expected_path}
+            pending = response.json()
+            assert pending["task_ids"] == [revised["info_hash"]]
+            assert sha256(local) == original["sha256"]
+
+            page.reload()
+            annual_progress.click()
+            expect_day(day, "downloading", 3)
+            connect_sender()
+            finished = receiver.wait(pending, timeout=45)
+            assert finished["status"] == "complete", finished
+            assert finished["tasks"][0]["metrics"]["downloaded"] > 0
+            assert sha256(local) == revised["sha256"]
+
+            page.reload()
+            expect(annual_progress.locator(".coverage-revision-count")).to_have_count(0)
+            annual_progress.click()
+            expect_day(day, "ready", 3)
+            expect(details.locator("[data-needs-overwrite], [data-coverage-revision]")).to_have_count(0)
+            assert not errors, errors
+        finally:
+            page.close()
+    finally:
+        for client in (receiver, sender):
+            if client.endpoint():
+                client.call("shutdown")
 
 
 def check_explicit_close(page):
@@ -301,7 +412,7 @@ def check_record_counts(page, root, *, touch=False):
 
     activate(trigger)
     details = page.locator("#coverage-details:modal")
-    expect(details.locator(".coverage-key")).to_have_text(["就绪", "下载中", "无增量", "未知", "未下载"])
+    expect(details.locator(".coverage-key")).to_have_text(["就绪", "下载中", "无增量", "未知", "未下载", "需要覆盖"])
 
     def tile(kind, period):
         return details.locator(f'button[data-coverage-{kind}="{period}"]')
@@ -666,6 +777,7 @@ def main():
                 touch_page.set_viewport_size({"width": 390, "height": 460})
                 check_dialog_size(touch_page, touch=True, short=True)
                 check_downloading_day(page, client)
+                check_revision_download(browser, root)
                 assert not errors, errors
             finally:
                 browser.close()

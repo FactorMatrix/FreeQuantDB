@@ -67,13 +67,14 @@ def _progress_units(year, periods, events, current_year):
     months = [p for p in periods.values() if p["period_kind"] == "month"]
     twelve_listed = closed and len(months) == 12
     assembled = twelve_listed and all(p["status"] == "local" for p in months)
-    if assembled:
-        yield "year", year, "local"
-    elif annual:
+    annual_revision = annual and (annual["status"] == "revision" or annual.get("version_status") == "new_version")
+    if annual and (not assembled or annual_revision):
         yield "year", year, annual["status"]
+    elif assembled:
+        yield "year", year, "local"
     elif twelve_listed:
         states = {p["status"] for p in months}
-        priority = ("anomaly", "revision", "no_peers", "downloading", "missing")
+        priority = ("revision", "anomaly", "no_peers", "downloading", "missing")
         yield "year", year, next((status for status in priority if status in states), "pending")
 
     for p in months:
@@ -109,18 +110,29 @@ def period_progress(packages, *, events, current_year=None):
 
 def _day_result(package, rows, declaration, fallback):
     status = package["status"] if package else None
+    task_state = ((package or {}).get("task") or {}).get("status")
+    downloading = status == "downloading" or (status == "no_peers" and task_state in WORK_STATES)
+    transfer = "revision" if status == "revision" else "downloading" if downloading else None
     if rows == 0 or (rows is None and declaration in ("empty", "non_session")):
         state = "non_session" if declaration == "non_session" else "empty"
-        return state, 0, "covered", status, "no_increment"
+        replacement = package and (status == "revision" or package.get("version_status") == "new_version")
+        return state, 0, "covered", status, (transfer if replacement else None) or "no_increment"
     if rows is not None:
-        task_state = (package.get("task") or {}).get("status")
         if status == "local":
             return "observed", rows, "covered", status, "ready"
-        downloading = status == "downloading" or (status == "no_peers" and task_state in WORK_STATES)
-        return "listed", rows, "covered", status, "downloading" if downloading else "not_downloaded"
+        return "listed", rows, "covered", status, transfer or "not_downloaded"
     state = declaration or fallback
     source = state if state in ("unpublished", "not_provided") else "unknown"
     return state, None, source, None, "unknown"
+
+
+def _revision_periods(package, cutoff):
+    yield package["period"][:4]
+    if package.get("daily_rows"):
+        yield from {day[:7].replace("-", "") for day in package["daily_rows"] if day <= cutoff}
+    else:
+        first, last = package["start_date"], min(package["end_date"], cutoff)
+        yield from (f"{first[:4]}{month:02}" for month in range(int(first[5:7]), int(last[5:7]) + 1))
 
 
 def dataset_coverage(store, index, packages, first_year=None, last_year=None, year=None, month=None):
@@ -162,9 +174,13 @@ def dataset_coverage(store, index, packages, first_year=None, last_year=None, ye
         raise FQDBError("年份范围应为连续的 1 至 100 年。")
     counts = defaultdict(Counter)
     kinds = defaultdict(Counter)
+    revisions = defaultdict(list)
     for p in packages:
         if p["start_date"] > cutoff:
             continue
+        if p["status"] == "revision":
+            for period in _revision_periods(p, cutoff):
+                revisions[period].append(p["path"])
         for length in (4, 6, 8):
             if len(p["period"]) >= length:
                 period = p["period"][:length]
@@ -213,10 +229,13 @@ def dataset_coverage(store, index, packages, first_year=None, last_year=None, ye
             package, rows = (None, None) if outside else records.days.get(start, (None, None))
             declaration = "not_provided" if outside else states.get(start)
             state, rows, source, status, calendar_status = _day_result(package, rows, declaration, state)
-            return {
+            row = {
                 "period": period, "counts": dict(tally), "state": state, "rows": rows,
                 "source_status": source, "package_status": status, "calendar_status": calendar_status,
             }
+            if calendar_status == "revision":
+                row["path"] = package["path"]
+            return row
         rows = None if outside else records.total(period)
         if not outside and rows in (None, 0) and (states or rows == 0):
             if all(
@@ -227,6 +246,9 @@ def dataset_coverage(store, index, packages, first_year=None, last_year=None, ye
         row = {"period": period, "counts": dict(tally), "state": state, "rows": rows}
         if period in kinds:
             row["kinds"] = dict(kinds[period])
+        revision_paths = revisions.get(period)
+        if not outside and revision_paths:
+            row["revision_paths"] = revision_paths
         return row
 
     years = [bucket(f"{n:04}", f"{n:04}-01-01", f"{n:04}-12-31") for n in range(first, last + 1)]
@@ -243,7 +265,7 @@ def dataset_coverage(store, index, packages, first_year=None, last_year=None, ye
         period = prefix + f"{n:02}"
         row = bucket(period, day, day)
         if period in day_paths:
-            row["path"] = day_paths[period]
+            row.setdefault("path", day_paths[period])
         days.append(row)
     return result | {
         "first_year": earliest[:4] if earliest else None,

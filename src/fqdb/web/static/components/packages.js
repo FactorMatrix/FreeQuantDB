@@ -26,7 +26,7 @@ const formatValue = (field, value) => {
   return (values[field]?.[1] || String)(value);
 };
 function downloadButton(row, inDrawer = false) {
-  let label = row.status === "revision" ? "下载新版本" : "下载";
+  let label = row.version_status === "new_version" ? "下载新版并覆盖" : "下载";
   let disabled = true;
   if (row.version_status === "current") label = row.local_status === "invalid" ? "文件异常" : "已在本地";
   else if (row.magnet_status !== "available") label = magnetLabels[row.magnet_status] || magnetLabels.invalid;
@@ -128,6 +128,7 @@ export async function openPackage(ctx, path) {
     target.innerHTML = `
       <div class="section-heading"><div><h2>${esc(fileLabel(data))} · ${packageKind(data)}</h2><p>${esc(data.scope)}</p></div>${pill(data.status, data.status === "no_peers" ? "暂未发现可用节点" : undefined)}</div>
       <div class="action-row package-actions">${downloadButton(data, true)}<button class="button" id="package-check" type="button" ${data.local_status === "missing" ? "disabled" : ""}>校验本地哈希</button>${data.query_supported ? `<button class="button" id="package-query">查询本地行情</button>` : ""}</div>
+      ${data.version_status === "new_version" ? '<p class="panel-note">新版通过校验后会替换本地旧文件。</p>' : ""}
       <div id="package-hash-result" class="callout" role="status" hidden></div>
       ${data.magnet_status === "available" ? `<details class="advanced package-magnet"><summary><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#magnet"/></svg> 磁力链接</summary><label>磁力链接<input readonly value="${esc(data.magnet)}"></label></details>` : ""}
       <dl class="facts">${[

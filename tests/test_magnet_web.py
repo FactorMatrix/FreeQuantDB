@@ -181,3 +181,33 @@ def test_package_waiting_for_peers_and_failed_refresh_keep_same_catalog(data_roo
     finally:
         client.close()
         owner.close()
+
+
+def test_exact_download_resumes_a_paused_package_without_duplicating_it(data_root):
+    owner = Owner(loopback_config(data_root / "client"))
+    client = _open(owner)
+    try:
+        catalog = owner.store.root / "catalog"
+        identity = "22" * 20
+        descriptor = package_path(CN, "202611")
+        schema = owner.store.dataset("cn/stock/base").for_frequency("1d")
+        atomic_json(catalog / dataset_path(CN), _index(CN, list(schema.fields), "instrument", "trading_date"))
+        atomic_json(catalog / descriptor, _description(first=MON, magnet=f"magnet:?xt=urn:btih:{identity}"))
+
+        def action(name, args):
+            response = client.post(f"/api/action/{name}", json=args)
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        args = {"catalog_path": descriptor}
+        assert action("download_package", args)["task_ids"] == [identity]
+        assert action("task", {"id": identity, "operation": "pause"})["status"] == "paused"
+        action("sync", {"dataset": "cn/stock/base", "frequency": "1d", "year": 2026, "month": 11})
+        assert owner.store.task(identity)["status"] == "paused"
+        result = action("download_package", args)
+        assert (result["status"], result["task_ids"]) == ("queued", [identity])
+        assert [(task["id"], task["status"]) for task in owner.store.tasks()] == [(identity, "queued")]
+        assert owner.transfers.is_active(identity)
+    finally:
+        client.close()
+        owner.close()

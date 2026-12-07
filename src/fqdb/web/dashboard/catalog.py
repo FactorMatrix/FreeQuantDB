@@ -17,14 +17,14 @@ def _package_status(package, task):
         return "anomaly"
     if task:
         status = task["status"]
-        if status in _WAITING_PEERS or (
-            "no_available_peers" in (task["reason"] or "") and package["version_status"] != "current"
-        ):
+        if status in _WAITING_PEERS:
             return "no_peers"
         if status in _RUNNING:
             return "downloading"
     if package["local_status"] == "new_version" or package.get("version_status") == "new_version":
         return "revision"
+    if task and "no_available_peers" in (task["reason"] or "") and package["version_status"] != "current":
+        return "no_peers"
     return {"available": "local", "missing": "missing"}.get(package["local_status"], "pending")
 
 

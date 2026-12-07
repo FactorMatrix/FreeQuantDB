@@ -300,7 +300,10 @@ class Catalogs:
             preview["publication_status"] = _empty_plan_status(preview)
         return preview
 
-    def _enqueue(self, items):
+    def _enqueue(self, items, *, resume_paused=False):
+        restart_states = ("complete", "failed", "cancelled")
+        if resume_paused:
+            restart_states += ("paused",)
         ids = []
         with self.owner.lock:
             for item in items:
@@ -308,7 +311,7 @@ class Catalogs:
                     continue
                 entry = self.store.add_magnet(self._entry(item["package"]))
                 old = self.store.task(entry.info_hash)
-                force = old is not None and old["status"] in ("complete", "failed", "cancelled")
+                force = old is not None and old["status"] in restart_states
                 ids.append(self.store.enqueue(entry, force=force))
             self.owner.transfers.activate(ids)
         return ids
@@ -448,7 +451,7 @@ class Catalogs:
         package = self._package(catalog_path)
         if package["magnet_status"] != "available":
             raise FQDBError(f"Package has no usable magnet link: {catalog_path}")
-        ids = self._enqueue([self._item(package)])
+        ids = self._enqueue([self._item(package)], resume_paused=True)
         return {"task_ids": ids, "package": package, "status": "queued" if ids else "complete"}
 
     def export(self, output_dir, *, dry_run=False, **scope):

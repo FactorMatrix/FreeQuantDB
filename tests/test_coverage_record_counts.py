@@ -8,6 +8,7 @@ import pytest
 from fqdb.catalog.magnet_manifest import package_path
 from fqdb.service.core import Owner
 from fqdb.validation.coverage import dates
+from fqdb.web.dashboard.catalog import _package_status
 from fqdb.web.dashboard.coverage import dataset_coverage
 from gateway_helpers import loopback_config
 from test_magnet_web import _index, _open
@@ -138,6 +139,46 @@ def test_peer_wait_is_downloading_until_the_attempt_ends():
     for task_state, expected in (("waiting_metadata_peers", "downloading"), ("failed", "not_downloaded")):
         body = summary(store, [day | {"task": {"status": task_state}}])[2][2]
         assert (body["calendar_status"], body["package_status"]) == (expected, "no_peers")
+
+
+def test_revision_uses_current_package_paths_for_year_month_and_day():
+    store = Mock(root="/synthetic")
+    defaults = {"status": "revision", "local_status": "new_version", "version_status": "new_version"}
+    # An annual package can explicitly declare a zero beyond its last positive date.
+    daily = {FIRST: 3, "2025-02-01": 0, LAST: 5, "2025-03-01": 0}
+    annual = package("2025", FIRST, LAST, 8, daily_rows=daily, **defaults)
+    feb2 = "2025-02-02"
+    month = package("202502", feb2, feb2, 2, daily_rows={feb2: 2}, **defaults)
+    day = package("20250203", LAST, LAST, 7, **defaults)
+    year, months, days = summary(store, [annual, month, day])
+    expected = [annual["path"], month["path"], day["path"]]
+    assert year["revision_paths"] == months[1]["revision_paths"] == expected
+    assert months[0]["revision_paths"] == months[2]["revision_paths"] == [annual["path"]]
+    assert "revision_paths" not in months[3]
+    assert [row["path"] for row in days[:3]] == expected
+    assert all(row["calendar_status"] == row["package_status"] == "revision" for row in days[:3])
+    assert days[0]["rows"] == 0 and days[0]["state"] == "empty"
+    assert days[3]["calendar_status"] == "unknown" and "path" not in days[3]
+
+
+@pytest.mark.parametrize(
+    ("task_state", "calendar_status"),
+    [("paused", "revision"), ("failed", "revision"), ("waiting_metadata_peers", "downloading"), ("complete", "ready")],
+)
+def test_revision_pending_during_pause_or_failure_and_clears_when_current(task_state, calendar_status):
+    store = Mock(root="/synthetic")
+    current = task_state == "complete"
+    local, version = ("available", "current") if current else ("new_version", "new_version")
+    annual = package(
+        "2025", FIRST, LAST, 8, daily_rows={FIRST: 3, "2025-02-01": 0, LAST: 5},
+        local_status=local, version_status=version, magnet_status="available",
+    )
+    task = {"status": task_state, "reason": "no_available_peers" if not current else None}
+    result = annual | {"status": _package_status(annual, task), "task": task}
+    year, _, days = summary(store, [result])
+    assert days[2]["calendar_status"] == calendar_status
+    assert days[0]["calendar_status"] == ("no_increment" if current else calendar_status)
+    assert ("revision_paths" in year) == (calendar_status == "revision")
 
 
 def test_remote_archive_cannot_be_split_without_evidence():
