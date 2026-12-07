@@ -1,4 +1,5 @@
 import { bindDatasetLinks } from "../components/datasets.js";
+import { matchesCatalogScope, mountCatalogTree } from "../components/catalog-tree.js";
 import { transferButtons, transferDialogs, updateSubscribeButton } from "../components/dataset-transfer.js";
 import { mountDownloadDialog } from "../components/download-dialog.js";
 import { mountSubscriptionDialog } from "../components/subscriptions.js";
@@ -58,6 +59,7 @@ export async function datasets(ctx) {
   const rows = ctx.summary.datasets;
   const byScope = new Map(rows.map((row) => [row.scope, row]));
   const filters = (ctx.state.datasetFilters ||= {
+    treeScope: "",
     search: "",
     market: "",
     asset: "",
@@ -67,24 +69,32 @@ export async function datasets(ctx) {
     direction: 1,
     offset: 0,
   });
-  const assets = () => choices(rows.filter((r) => !filters.market || r.market === filters.market), "asset");
   const availableStatuses = statuses.filter(([key]) => !key || rows.some((r) => matchesStatus(r, key)));
   const linkedStatus = ctx.routeParams.get("status");
   if (ctx.routeChanged && linkedStatus) {
-    Object.assign(filters, { search: "", market: "", asset: "", frequency: "", status: linkedStatus, offset: 0 });
+    Object.assign(filters, { treeScope: "", search: "", market: "", asset: "", frequency: "", status: linkedStatus, offset: 0 });
   }
   if (!availableStatuses.some(([key]) => key === filters.status)) filters.status = "";
+  const rowsInScope = () => rows.filter((row) => matchesCatalogScope(row, filters.treeScope || ""));
+  let scopedRows = rowsInScope();
+  if (!scopedRows.length && filters.treeScope) {
+    Object.assign(filters, { treeScope: "", market: "", asset: "", frequency: "", offset: 0 });
+    scopedRows = rows;
+  }
+  const assets = () => choices(scopedRows.filter((r) => !filters.market || r.market === filters.market), "asset");
   const view = $("#view");
   view.innerHTML = `
+    <div${rows.length ? ' class="catalog-filter-layout"' : ""}>
+    ${rows.length ? '<aside id="dataset-tree" aria-label="数据目录筛选"></aside>' : ""}
     <section class="panel catalog-list">
       <div class="catalog-toolbar">
         <label class="catalog-search">
           <input id="dataset-search" type="search" placeholder="搜索名称、市场、资产或频率" value="${esc(filters.search)}" aria-label="搜索数据集" autocomplete="off">
         </label>
         <div class="catalog-selects" role="group" aria-label="数据范围">
-          <label>市场<select id="market-filter" aria-label="市场筛选">${options(choices(rows, "market"), filters.market, "全部市场")}</select></label>
+          <label>市场<select id="market-filter" aria-label="市场筛选">${options(choices(scopedRows, "market"), filters.market, "全部市场")}</select></label>
           <label>资产<select id="asset-filter" aria-label="资产筛选">${options(assets(), filters.asset, "全部资产")}</select></label>
-          <label>频率<select id="frequency-filter" aria-label="频率筛选">${options(choices(rows, "frequency"), filters.frequency, "全部频率")}</select></label>
+          <label>频率<select id="frequency-filter" aria-label="频率筛选">${options(choices(scopedRows, "frequency"), filters.frequency, "全部频率")}</select></label>
         </div>
         <span class="panel-meta" id="dataset-count"></span>
       </div>
@@ -102,6 +112,7 @@ export async function datasets(ctx) {
       </div>
       <div id="dataset-pages"></div>
     </section>
+    </div>
     ${transferDialogs}`;
 
   const list = $("#dataset-list", view);
@@ -151,7 +162,7 @@ export async function datasets(ctx) {
 
   function paint() {
     const search = filters.search.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    const matching = rows.filter((r) => {
+    const matching = scopedRows.filter((r) => {
       if (filters.market && r.market !== filters.market) return false;
       if (filters.asset && r.asset !== filters.asset) return false;
       if (filters.frequency && r.frequency !== filters.frequency) return false;
@@ -189,6 +200,16 @@ export async function datasets(ctx) {
     filters[key] = value;
     filters.offset = 0;
     paint();
+  }
+  if (rows.length) {
+    mountCatalogTree($("#dataset-tree", view), rows, filters.treeScope || "", (path) => {
+      Object.assign(filters, { treeScope: path, market: "", asset: "", frequency: "", offset: 0 });
+      scopedRows = rowsInScope();
+      $("#market-filter", view).innerHTML = options(choices(scopedRows, "market"), "", "全部市场");
+      $("#asset-filter", view).innerHTML = options(assets(), "", "全部资产");
+      $("#frequency-filter", view).innerHTML = options(choices(scopedRows, "frequency"), "", "全部频率");
+      paint();
+    });
   }
   $("#dataset-search", view).oninput = (event) => filter("search", event.target.value);
   $("#market-filter", view).onchange = (event) => {

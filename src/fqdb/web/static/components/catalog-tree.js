@@ -1,0 +1,92 @@
+import { $$, esc, human } from "../ui.js";
+
+const levels = ["market", "asset", "data_type", "frequency"];
+let treeId = 0;
+
+export function matchesCatalogScope(row, path) {
+  return !path || row.scope === path || row.scope.startsWith(`${path}/`);
+}
+
+export function buildCatalogTree(rows) {
+  const roots = new Map();
+  for (const row of rows) {
+    let branch = roots;
+    let path = "";
+    for (const level of levels) {
+      const part = row[level];
+      path = path ? `${path}/${part}` : part;
+      if (!branch.has(part)) {
+        branch.set(part, { part, level, path, children: new Map(), row: level === "frequency" ? row : null });
+      }
+      branch = branch.get(part).children;
+    }
+  }
+  return roots;
+}
+
+export function mountCatalogTree(root, rows, selectedPath, onSelect) {
+  const tree = buildCatalogTree(rows);
+  const prefix = `catalog-filter-tree-${++treeId}`;
+  const labels = new Map();
+  const children = new Map();
+  let branchId = 0;
+
+  function render(branch) {
+    return [...branch.values()].map((node) => {
+      const { part, path, level, children: descendants } = node;
+      const label = human(part);
+      const pathAttr = esc(path);
+      const id = `${prefix}-${++branchId}`;
+      labels.set(path, label);
+      return `<li data-catalog-level="${level}"><div class="catalog-filter-item">
+        ${descendants.size ? `<button type="button" class="catalog-filter-toggle" data-catalog-toggle="${pathAttr}"
+          aria-label="展开 ${esc(label)}" aria-controls="${id}" aria-expanded="false"></button>` : ""}
+        <button type="button" class="catalog-filter-choice" data-catalog-select="${pathAttr}" aria-pressed="false">${esc(label)}</button>
+        </div>${descendants.size ? `<ul id="${id}" data-catalog-children="${pathAttr}" hidden>${render(descendants)}</ul>` : ""}</li>`;
+    }).join("");
+  }
+
+  root.classList.add("catalog-filter-tree");
+  root.innerHTML = `<div class="catalog-filter-title">数据目录</div>
+    <button type="button" class="catalog-filter-choice catalog-filter-root" data-catalog-select="" aria-pressed="false">全部数据</button>
+    <ul>${render(tree)}</ul>`;
+  for (const list of $$("[data-catalog-children]", root)) children.set(list.dataset.catalogChildren, list);
+  const choices = new Map($$("[data-catalog-select]", root).map((button) => [button.dataset.catalogSelect, button]));
+  const toggles = new Map($$("[data-catalog-toggle]", root).map((button) => [button.dataset.catalogToggle, button]));
+  let active;
+
+  function expand(path, expanded) {
+    const toggle = toggles.get(path);
+    if (!toggle) return;
+    toggle.setAttribute("aria-expanded", String(expanded));
+    toggle.setAttribute("aria-label", `${expanded ? "收起" : "展开"} ${labels.get(path)}`);
+    children.get(path).hidden = !expanded;
+  }
+
+  function select(path) {
+    const button = choices.get(path) || choices.get("");
+    active?.setAttribute("aria-pressed", "false");
+    button.setAttribute("aria-pressed", "true");
+    active = button;
+    const selected = button.dataset.catalogSelect;
+    let ancestor = "";
+    for (const part of selected.split("/")) {
+      ancestor = ancestor ? `${ancestor}/${part}` : part;
+      expand(ancestor, true);
+    }
+    return selected;
+  }
+
+  if (tree.size === 1) expand(tree.keys().next().value, true);
+  select(selectedPath);
+  root.onclick = (event) => {
+    const button = event.target.closest("[data-catalog-toggle], [data-catalog-select]");
+    if (!button) return;
+    if (button.hasAttribute("data-catalog-toggle")) {
+      expand(button.dataset.catalogToggle, button.getAttribute("aria-expanded") === "false");
+      return;
+    }
+    onSelect(select(button.dataset.catalogSelect));
+  };
+  return { select };
+}

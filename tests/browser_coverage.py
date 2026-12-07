@@ -281,17 +281,17 @@ def check_revision_download(browser, root):
 
 def check_explicit_close(page):
     page.set_viewport_size({"width": 2000, "height": 900})
-    trigger = page.locator('#coverage-matrix [data-coverage-select="cn/stock/base/1d"]')
+    trigger = page.locator('#coverage-matrix [data-coverage-row="cn/stock/base/1d"] [data-coverage-level="day"]')
     details = page.locator("dialog#coverage-details")
     trigger.scroll_into_view_if_needed()
     button = trigger.bounding_box()
-    x, y = button["x"] + 3, button["y"] + button["height"] / 2
+    x, y = button["x"] + button["width"] - 3, button["y"] + button["height"] / 2
     page.mouse.click(x, y)
     previous = details.locator('[data-coverage-year="2025"]')
     expect(previous).to_be_visible()
     box = details.bounding_box()
-    assert x < box["x"], "This case needs an opening click outside the dialog."
-    page.mouse.move(box["x"] - 5, y, steps=8)
+    assert x > box["x"] + box["width"], "This case needs an opening click outside the dialog."
+    page.mouse.move(box["x"] + box["width"] + 5, y, steps=8)
     expect(details).to_be_visible()
     previous.hover()
     previous.click()

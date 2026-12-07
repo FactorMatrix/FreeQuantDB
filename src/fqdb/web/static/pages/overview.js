@@ -31,12 +31,17 @@ export async function overview(ctx) {
     <section class="panel overview-coverage" id="overview-coverage" aria-labelledby="overview-coverage-heading">
       <div class="panel-header">
         <h2 id="overview-coverage-heading">数据包覆盖</h2>
-        <span class="panel-meta" id="coverage-total"></span>
+        <span class="panel-meta" id="coverage-total" aria-live="polite"></span>
       </div>
-      <div id="coverage-matrix-wrap" class="coverage-matrix-wrap" role="region" aria-label="各数据集的年月日覆盖" tabindex="0"></div>
-      <div class="coverage-footer coverage-matrix-footer">
-        <span class="coverage-key"><i class="coverage-mark is-local"></i>就绪 / 收录</span>
-        <span class="coverage-key"><i class="coverage-mark is-revision"></i>${label("revision")}</span>
+      <div${datasets.length ? ' class="catalog-filter-layout"' : ""}>
+        ${datasets.length ? '<aside id="coverage-catalog-tree" aria-label="按数据目录筛选覆盖"></aside>' : ""}
+        <div class="coverage-matrix-content">
+          <div id="coverage-matrix-wrap" class="coverage-matrix-wrap" role="region" aria-label="各数据集的年月日覆盖" tabindex="0"></div>
+          <div class="coverage-footer coverage-matrix-footer">
+            <span class="coverage-key"><i class="coverage-mark is-local"></i>就绪 / 收录</span>
+            <span class="coverage-key"><i class="coverage-mark is-revision"></i>${label("revision")}</span>
+          </div>
+        </div>
       </div>
       <dialog id="coverage-details" class="coverage-details" aria-labelledby="coverage-selected-name">
         <div class="panel-header">

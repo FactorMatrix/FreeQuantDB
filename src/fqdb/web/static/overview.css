@@ -18,6 +18,9 @@
   --coverage-revision-bg: #a92933;
   --coverage-revision-fg: #fff8f8;
 }
+.coverage-matrix-content {
+  min-width: 0;
+}
 .coverage-matrix-wrap {
   max-width: 100%;
   overflow-x: auto;

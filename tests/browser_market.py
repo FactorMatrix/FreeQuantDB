@@ -335,6 +335,122 @@ def check_dataset_actions(page):
     expect(etf.locator("[data-subscribe]:not(.is-subscribed)")).to_have_text("订阅")
 
 
+def check_catalog_tree(browser, root):
+    client_root = root / "SYNTHETIC-catalog-tree"
+    loopback_config(client_root)
+    scopes = {
+        "cn/etf/base/1d": "合成基金日线",
+        "cn/etf/base/1m": "合成基金分钟",
+        "cn/etf/nav/1d": "合成基金净值",
+        "cn/index/base/1d": "合成指数行情",
+        "xx/stock/base/1d": "合成境外股票",
+    }
+    for scope, name in scopes.items():
+        atomic_json(client_root / "catalog" / dataset_path(scope), dataset(name, ["id", "date"], "id", "date"))
+        atomic_json(
+            client_root / "catalog" / package_path(scope, "20251008"),
+            package("2025-10-08", "2025-10-08", 1200),
+        )
+    client = Client(client_root)
+    page = browser.new_page(viewport={"width": 1440, "height": 1000})
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+
+    def select(tree, path):
+        button = tree.locator(f'[data-catalog-select="{path}"]')
+        button.click()
+        expect(button).to_have_attribute("aria-pressed", "true")
+
+    try:
+        session = client.call("gateway_open")
+        entry = client.endpoint()["url"] + "/?session=" + session["session_id"]
+        page.goto(entry)
+        coverage_tree = page.locator("#coverage-catalog-tree")
+        coverage = page.locator("#coverage-matrix-wrap")
+        coverage_rows = coverage.locator("[data-coverage-row]")
+        expect(coverage_rows).to_have_count(5)
+        assert coverage_tree.bounding_box()["x"] < coverage.bounding_box()["x"]
+        market_toggle = coverage_tree.locator('[data-catalog-toggle="cn"]')
+        if market_toggle.get_attribute("aria-expanded") == "true":
+            market_toggle.press("Enter")
+            expect(market_toggle).to_have_attribute("aria-expanded", "false")
+        market_toggle.press("Enter")
+        expect(market_toggle).to_have_attribute("aria-expanded", "true")
+        expect(coverage_rows).to_have_count(5)
+        select(coverage_tree, "cn")
+        expect(coverage_rows).to_have_count(4)
+        select(coverage_tree, "cn/etf")
+        expect(coverage_rows).to_have_count(3)
+        select(coverage_tree, "cn/etf/base")
+        expect(coverage_rows).to_have_count(2)
+        select(coverage_tree, "cn/etf/base/1m")
+        expect(coverage_rows).to_have_count(1)
+        expect(page.locator("#coverage-total")).to_contain_text("1 个数据范围")
+        details_button = coverage.locator('[data-coverage-select="cn/etf/base/1m"]')
+        details_button.click()
+        details = page.locator("#coverage-details")
+        expect(details).to_be_visible()
+        expect(details.locator("#coverage-selected-name")).to_contain_text(scopes["cn/etf/base/1m"])
+        details.get_by_role("button", name="关闭", exact=True).click()
+        expect(details_button).to_be_focused()
+        select(coverage_tree, "xx")
+        expect(coverage_rows).to_have_count(1)
+        expect(coverage_rows).to_have_attribute("data-coverage-row", "xx/stock/base/1d")
+        select(coverage_tree, "")
+        expect(coverage_rows).to_have_count(5)
+
+        page.locator('.sidebar [data-page="datasets"]').click()
+        dataset_tree = page.locator("#dataset-tree")
+        table = page.locator("#dataset-table")
+        rows = table.locator("tbody tr[data-scope]")
+        expect(rows).to_have_count(5)
+        assert dataset_tree.bounding_box()["x"] < table.bounding_box()["x"]
+        select(dataset_tree, "cn")
+        select(dataset_tree, "cn/etf")
+        expect(rows).to_have_count(3)
+        page.locator("#dataset-search").fill("分钟")
+        expect(rows).to_have_count(1)
+        expect(rows).to_have_attribute("data-scope", "cn/etf/base/1m")
+        page.locator("#dataset-search").fill("境外")
+        expect(page.locator("#dataset-count")).to_have_text("0 个数据范围")
+        select(dataset_tree, "")
+        expect(rows).to_have_count(1)
+        expect(rows).to_have_attribute("data-scope", "xx/stock/base/1d")
+        page.locator("#dataset-search").fill("")
+        expect(rows).to_have_count(5)
+
+        page.set_viewport_size({"width": 390, "height": 844})
+        select(dataset_tree, "cn")
+        select(dataset_tree, "cn/etf")
+        select(dataset_tree, "cn/etf/base")
+        page.locator("#frequency-filter").select_option("1m")
+        expect(rows).to_have_count(1)
+        expect(rows).to_have_attribute("data-scope", "cn/etf/base/1m")
+        assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+        for action in ("订阅", "下载"):
+            button = rows.get_by_role("button", name=action, exact=True)
+            box = button.bounding_box()
+            assert 0 <= box["x"] and box["x"] + box["width"] <= 390
+        rows.get_by_role("button", name="下载", exact=True).click()
+        expect(page.locator("#download-scope")).to_contain_text(scopes["cn/etf/base/1m"])
+        page.locator("#download-dialog").get_by_role("button", name="关闭", exact=True).click()
+        rows.get_by_role("button", name="订阅", exact=True).click()
+        expect(page.locator("#subscription-editor")).to_have_attribute("data-scope", "cn/etf/base/1m")
+        page.locator("#subscription-editor").get_by_role("button", name="关闭", exact=True).click()
+        select(dataset_tree, "xx")
+        expect(rows).to_have_count(1)
+        expect(rows).to_have_attribute("data-scope", "xx/stock/base/1d")
+        page.locator('.sidebar [data-page="overview"]').click()
+        select(coverage_tree, "xx")
+        expect(coverage_rows).to_have_count(1)
+        assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+        assert not errors, errors
+    finally:
+        page.close()
+        if client.endpoint():
+            client.call("shutdown")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-dir", required=True)
@@ -350,6 +466,7 @@ def main():
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
             check_empty_refresh(browser, root)
+            check_catalog_tree(browser, root)
             page = browser.new_page(viewport={"width": 1440, "height": 1000})
             page.on("pageerror", lambda error: errors.append(str(error)))
             with page.expect_response("**/api/console/summary?include_runtime=false") as initial:

@@ -1,4 +1,5 @@
 import { $, $$, datasetLabel, empty, esc, human, label, num } from "../ui.js";
+import { matchesCatalogScope, mountCatalogTree } from "./catalog-tree.js";
 import { openPackage } from "./packages.js";
 
 const statusOrder = ["local", "missing", "downloading", "no_peers", "revision", "anomaly", "pending"];
@@ -182,21 +183,18 @@ function revisionActions(paths, period) {
 export function bindOverviewCoverage(ctx, root) {
   const rows = ctx.summary.datasets;
   const matrix = $("#coverage-matrix-wrap", root);
+  const footer = $(".coverage-matrix-footer", root);
   const view = $("#coverage-view", root);
   const details = $("#coverage-details", root);
   if (!rows.length) {
     matrix.innerHTML = empty("暂无数据集", "更新磁力链接后可查看数据包覆盖。");
-    $(".coverage-matrix-footer", root).hidden = true;
+    footer.hidden = true;
     return;
   }
 
   const byScope = new Map(rows.map((row) => [row.scope, row]));
-  const { published } = ctx.summary.totals;
   const currentYear = Number(ctx.summary.today?.slice(0, 4)) || new Date().getFullYear();
-  const ready = rows.reduce((sum, row) => sum + (row.counts.local || 0), 0);
-  $("#coverage-total", root).textContent =
-    `${num(rows.length)} 个数据范围 · ${num(ready)} / ${num(published)} 个包就绪`;
-
+  const coverageTotal = $("#coverage-total", root);
   const status = $("#coverage-status", root);
   const heading = $("#coverage-selected-name", root);
   const summary = $("#coverage-summary", root);
@@ -208,11 +206,21 @@ export function bindOverviewCoverage(ctx, root) {
     return `${datasetLabel(row)} · ${human(row.frequency)}`;
   }
 
-  function drawMatrix() {
+  function drawMatrix(scope) {
+    const filteredRows = rows.filter((row) => matchesCatalogScope(row, scope));
+    const published = filteredRows.reduce((sum, row) => sum + row.published, 0);
+    const ready = filteredRows.reduce((sum, row) => sum + (row.counts.local || 0), 0);
+    coverageTotal.textContent =
+      `${num(filteredRows.length)} 个数据范围 · ${num(ready)} / ${num(published)} 个包就绪`;
+    footer.hidden = !filteredRows.length;
+    if (!filteredRows.length) {
+      matrix.innerHTML = empty("没有匹配的数据集");
+      return;
+    }
     matrix.innerHTML = `<table class="coverage-matrix" id="coverage-matrix" aria-label="各数据集的年月日覆盖进度">
       <thead><tr><th class="coverage-row-name" scope="col">数据集</th>
       ${coverageLevels.map(([, title, period]) => `<th scope="col">${title}<span class="coverage-period-caption">（${period}）</span></th>`).join("")}</tr></thead>
-      <tbody>${rows.map((row) => {
+      <tbody>${filteredRows.map((row) => {
         const years = coverageYears(row, currentYear);
         return `<tr data-coverage-row="${esc(row.scope)}">
           <th scope="row" class="coverage-row-name">
@@ -352,5 +360,11 @@ export function bindOverviewCoverage(ctx, root) {
     view.inert = false;
     trigger?.focus({ preventScroll: true });
   };
-  drawMatrix();
+  const savedScope = ctx.state.overviewCoverageScope || "";
+  const activeScope = rows.some((row) => matchesCatalogScope(row, savedScope)) ? savedScope : "";
+  mountCatalogTree($("#coverage-catalog-tree", root), rows, activeScope, (scope) => {
+    ctx.state.overviewCoverageScope = scope;
+    drawMatrix(scope);
+  });
+  drawMatrix(activeScope);
 }

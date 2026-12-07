@@ -2,42 +2,28 @@ import {
   $, $$, bindPager, bytes, datasetLabel, datasetName, esc, human, metric, num, options, pager, pill, table,
 } from "../ui.js";
 import { bindPackages, packageColumns } from "../components/packages.js";
+import { buildCatalogTree } from "../components/catalog-tree.js";
 
 const statusKeys = ["local", "missing", "revision", "downloading", "no_peers", "anomaly", "pending"];
 const statusText = (ctx, status) => status === "no_peers" ? "等待节点" : ctx.label(status);
 
 function treeMarkup(ctx) {
-  const tree = new Map();
   const selected = ctx.selection();
-  for (const row of ctx.summary.datasets) {
-    const levels = ["market", "asset", "data_type"];
-    const parts = [row.market, row.asset, row.data_type];
-    let branch = tree;
-    let node;
-    parts.forEach((part, i) => {
-      if (!branch.has(part)) branch.set(part, {
-        part, level: levels[i], path: parts.slice(0, i + 1).join("/"),
-        children: new Map(), frequencies: [],
-      });
-      node = branch.get(part);
-      branch = node.children;
-    });
-    node.frequencies.push(row);
-  }
   function render(branch) {
     return [...branch.values()].map((node) => {
+      if (node.row) {
+        const { dataset, frequency } = node.row;
+        const match = selected.dataset === dataset && selected.frequency === frequency;
+        return `<button type="button" data-tree-frequency="${esc(frequency)}" data-dataset="${esc(dataset)}" aria-current="${match ? "page" : "false"}" class="${match ? "selected" : ""}">${esc(human(frequency))}</button>`;
+      }
       const open = selected.dataset === node.path || selected.dataset.startsWith(node.path + "/");
       return `<details data-tree-level="${node.level}" ${open ? "open" : ""}>
         <summary>${esc(human(node.part))}</summary>
-        <div class="catalog-branches">${render(node.children)}
-        ${node.frequencies.map((row) => {
-          const match = selected.dataset === row.dataset && selected.frequency === row.frequency;
-          return `<button type="button" data-tree-frequency="${esc(row.frequency)}" data-dataset="${esc(row.dataset)}" aria-current="${match ? "page" : "false"}" class="${match ? "selected" : ""}">${esc(human(row.frequency))}</button>`;
-        }).join("")}</div>
+        <div class="catalog-branches">${render(node.children)}</div>
       </details>`;
     }).join("");
   }
-  return `<div class="tree-title">数据目录</div>${render(tree)}`;
+  return `<div class="tree-title">数据目录</div>${render(buildCatalogTree(ctx.summary.datasets))}`;
 }
 
 function dateRange(summary) {
