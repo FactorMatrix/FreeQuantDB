@@ -15,7 +15,7 @@ main() {
         return 1
     fi
 
-    install_dir="${1:-${FQDB_INSTALL_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/freequantdb}}"
+    install_dir="${1:-${FQDB_INSTALL_DIR:-$HOME/.fqdb/freequantdb}}"
     mkdir -p -- "$install_dir"
     cd -- "$install_dir"
     install_dir="$(pwd -P)"
