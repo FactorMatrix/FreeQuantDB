@@ -49,8 +49,12 @@ print(df.head())
 
 ### （三）Docker 部署
 
-在项目目录运行 `docker compose up -d --build --wait`。
-运行 `docker compose exec fqdb fqdb gateway --url-only`，打开命令输出的管理地址。
+在项目目录运行以下命令。
+
+```bash
+docker compose up -d --build --wait              # 构建并启动
+docker compose exec fqdb fqdb gateway --url-only # 获取管理地址
+```
 
 ## 四、自动更新
 
