@@ -84,7 +84,7 @@ def test_overview_counts_latest_daily_magnet_entries(data_root):
 
         magnet = "magnet:?xt=urn:btih:" + "a" * 40
         package("older-archive", "2026", _description(first=MON, magnet=magnet) | {"end_date": "2026-11-30"})
-        assert summary() is None
+        assert summary() == {"date": DATE, "available": 0, "no_increment": 2, "expected": 3}
         package("ready", "20261118", _description(magnet=magnet))
         package("no-magnet", "20261118", _description())
         package("invalid", "20261118", _description(magnet="invalid"))
@@ -92,9 +92,48 @@ def test_overview_counts_latest_daily_magnet_entries(data_root):
             package(asset, "20261117", _description(first="2026-11-17", magnet=magnet) | {"end_date": "2026-11-17"})
         package("archive", "202611", _description(first=MON, magnet=magnet))
 
-        assert summary() == {"date": DATE, "available": 1, "expected": 5}
+        assert summary() == {"date": DATE, "available": 1, "no_increment": 2, "expected": 7}
         package("waiting", "20261119", _description(first="2026-11-19") | {"end_date": "2026-11-19"})
-        assert summary() == {"date": "2026-11-19", "available": 0, "expected": 7}
+        assert summary() == {"date": "2026-11-19", "available": 0, "no_increment": 0, "expected": 7}
+    finally:
+        owner.close()
+
+
+def test_overview_latest_daily_publication_includes_weekend_states(data_root):
+    owner = Owner(loopback_config(data_root / "client"))
+    catalog = owner.store.root / "catalog"
+    market = "venue/stock/quotes/daily"
+    events = "venue/company/filings/by-event"
+    saturday, sunday = "2026-11-21", "2026-11-22"
+    market_index = _index(market, ["symbol", "date"], "symbol", "date")
+    events_index = _index(events, ["symbol", "date"], "symbol", "date") | {"kind": "event"}
+    try:
+        client = _open(owner)
+
+        def summary():
+            response = client.get("/api/console/summary?include_runtime=false")
+            assert response.status_code == 200
+            return response.json()["latest_daily_magnets"]
+
+        atomic_json(catalog / dataset_path(market), market_index | {
+            "period_states": {saturday: "non_session", sunday: "non_session", "2026-11-23": "not_provided"},
+        })
+        atomic_json(catalog / dataset_path(events), events_index | {
+            "period_states": {"2026-11-23": "unpublished"},
+        })
+        assert summary() == {"date": sunday, "available": 0, "no_increment": 1, "expected": 1}
+
+        recorded = catalog / package_path(events, "20261122")
+        atomic_json(recorded, _description(first=sunday, magnet="magnet:?xt=urn:btih:" + "a" * 40) | {
+            "end_date": sunday,
+        })
+        assert summary() == {"date": sunday, "available": 1, "no_increment": 1, "expected": 2}
+
+        recorded.unlink()
+        atomic_json(catalog / dataset_path(events), events_index | {
+            "period_states": {sunday: "empty", "2026-11-23": "unpublished"},
+        })
+        assert summary() == {"date": sunday, "available": 0, "no_increment": 2, "expected": 2}
     finally:
         owner.close()
 

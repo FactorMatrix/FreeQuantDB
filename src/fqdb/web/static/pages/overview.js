@@ -10,6 +10,9 @@ export async function overview(ctx) {
   const active = Object.entries(task_counts)
     .filter(([status]) => !idleTaskStates.has(status))
     .reduce((sum, [, count]) => sum + count, 0);
+  const dailyProgress = !daily ? "暂无日更新" : daily.no_increment
+    ? `已更新 ${num(daily.available + daily.no_increment)} / ${num(daily.expected)} · 无增量 ${num(daily.no_increment)}`
+    : `已录入 ${num(daily.available)} / ${num(daily.expected)}`;
   const alerts = [
     ["anomaly", issue_count, "目录异常", ""],
     ["anomaly", totals.anomaly, "文件异常", "datasets"],
@@ -24,8 +27,7 @@ export async function overview(ctx) {
     <section class="metric-grid metrics-four overview-metrics" id="stats" aria-label="目录与下载指标">
       ${metric(num(totals.registered), "目录数据集", `${num(totals.published)} 个数据包`)}
       ${metric(bytes(totals.bytes), "本地存储", `${num(totals.local_files)} 个文件`)}
-      ${metric(daily?.date || "—", "最新日磁力链接", daily ?
-        `已录入 ${num(daily.available)} / ${num(daily.expected)}` : "暂无日包")}
+      ${metric(daily?.date || "—", "最新日磁力链接", dailyProgress)}
       ${metric(num(active), "活动下载")}
     </section>
     <section class="panel overview-coverage" id="overview-coverage" aria-labelledby="overview-coverage-heading">

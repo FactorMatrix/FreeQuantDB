@@ -15,6 +15,7 @@ from .rows import page, task_row
 
 _WAITING_PEERS = {"waiting_peers", "waiting_metadata_peers"}
 _RUNNING = {"queued", "fetching_metadata", "downloading", "checking", "moving", "retry_wait", "preparing"}
+_NO_INCREMENT = {"empty", "non_session"}
 
 
 def _package_status(package, task):
@@ -95,25 +96,40 @@ def _period_months(package):
     return {f"{number:02}" for number in range(int(first[5:7]), int(last[5:7]) + 1)}
 
 
+def _within_provided_range(dataset, date):
+    bounds = dataset.get("provided_range")
+    return not bounds or bounds["start_date"] <= date <= bounds["end_date"]
+
+
 def _latest_daily_magnets(datasets, packages, groups):
     daily = [package for package in packages if package["period_kind"] == "day"]
-    if not daily:
+    latest_package = max((package["end_date"] for package in daily), default="")
+    latest_no_increment = max(
+        (
+            date for dataset in datasets for date, state in dataset.get("period_states", {}).items()
+            if state in _NO_INCREMENT and _within_provided_range(dataset, date)
+        ),
+        default="",
+    )
+    latest = max(latest_package, latest_no_increment)
+    if not latest:
         return None
-    latest = max(package["end_date"] for package in daily)
     on_date = {package["scope"]: package for package in daily if package["end_date"] == latest}
     daily_scopes = {package["scope"] for package in daily}
     expected = len(on_date)
+    no_increment = 0
     for dataset in datasets:
         scope = dataset["scope"]
         if scope in on_date:
             continue
         state = dataset.get("period_states", {}).get(latest)
-        bounds = dataset.get("provided_range")
-        if state in ("empty", "non_session", "not_provided"):
+        if state == "not_provided" or not _within_provided_range(dataset, latest):
             continue
-        if bounds and not bounds["start_date"] <= latest <= bounds["end_date"]:
+        if state in _NO_INCREMENT:
+            expected += 1
+            no_increment += 1
             continue
-        if scope not in daily_scopes and state != "unpublished" and not bounds:
+        if scope not in daily_scopes and state != "unpublished" and not dataset.get("provided_range"):
             continue
         if any(
             package["period_kind"] != "day"
@@ -126,6 +142,7 @@ def _latest_daily_magnets(datasets, packages, groups):
     return {
         "date": latest,
         "available": sum(package["magnet_status"] == "available" for package in on_date.values()),
+        "no_increment": no_increment,
         "expected": expected,
     }
 
