@@ -63,4 +63,6 @@ main() {
     "${compose[@]}" exec -T fqdb fqdb gateway --url-only </dev/null
 }
 
-main "$@"
+{
+    main "$@"
+}
