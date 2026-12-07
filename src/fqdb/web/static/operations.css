@@ -199,6 +199,7 @@
     gap: 12px;
   }
 }
+#transfer-datasets { container-type: inline-size; }
 .transfer-dataset-row + .transfer-dataset-row { border-top: 1px solid var(--line); }
 .scope-transfer-main {
   display: grid;
@@ -255,13 +256,16 @@
 #subscribe-source { overflow-wrap: anywhere; }
 #download-dialog .ops-download-preview { padding-inline: 16px; }
 #download-dialog #download-error { color: var(--bad); }
-@media (max-width: 760px) {
+@container (max-width: 570px) {
   .scope-transfer-main {
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas: "name actions" "progress history";
     padding: 10px 12px;
     gap: 6px 10px;
   }
-  .dataset-transfer-actions .button { padding-inline: 8px; }
+  .scope-transfer-actions .button { padding-inline: 8px; }
   .scope-task-history { padding-inline: 8px; }
+}
+@media (max-width: 760px) {
+  .dataset-transfer-actions .button { padding-inline: 8px; }
 }

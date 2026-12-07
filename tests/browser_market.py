@@ -336,6 +336,60 @@ def check_dataset_actions(page):
     expect(etf.locator("[data-subscribe]:not(.is-subscribed)")).to_have_text("订阅")
 
 
+def check_transfer_catalog_tree(page, task_id):
+    tree = page.locator("#transfer-catalog-tree")
+    transfer_list = page.locator("#transfer-datasets")
+    rows = transfer_list.locator(".transfer-dataset-row")
+    stock = transfer_list.locator('[data-scope="cn/stock/base/1d"]')
+    etf = transfer_list.locator('[data-scope="cn/etf/base/1d"]')
+
+    def select(path):
+        button = tree.locator(f'[data-catalog-select="{path}"]')
+        button.click()
+        expect(button).to_have_attribute("aria-pressed", "true")
+
+    expect(rows).to_have_count(3)
+    assert tree.bounding_box()["x"] < transfer_list.bounding_box()["x"]
+    select("cn")
+    expect(rows).to_have_count(2)
+    select("cn/stock")
+    expect(rows).to_have_count(1)
+    expect(stock).to_be_visible()
+    stock.locator("[data-tasks]").click()
+    history = stock.locator(".scope-task-history")
+    expect(history.locator(f'[data-task="{task_id}"]')).not_to_have_count(0)
+
+    select("cn/etf")
+    expect(rows).to_have_count(1)
+    expect(history).to_be_hidden()
+    select("cn/etf/base")
+    select("cn/etf/base/1d")
+    expect(etf).to_be_visible()
+    expect(etf.locator("[data-tasks]")).to_be_hidden()
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert tree.bounding_box()["y"] < transfer_list.bounding_box()["y"]
+    assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+    editor = page.locator("#subscription-editor")
+    etf.get_by_role("button", name="订阅", exact=True).click()
+    expect(editor).to_have_attribute("data-scope", "cn/etf/base/1d")
+    editor.get_by_role("button", name="关闭", exact=True).click()
+    plan = page.locator("#download-dialog")
+    etf.get_by_role("button", name="下载", exact=True).click()
+    expect(plan.locator("#download-scope")).to_contain_text("ETF")
+    plan.get_by_role("button", name="关闭", exact=True).click()
+    page.set_viewport_size({"width": 1440, "height": 1000})
+
+    page.locator('.sidebar [data-page="datasets"]').click()
+    page.locator('[data-open-dataset="cn/stock/base"]').click()
+    page.get_by_role("button", name="预览下载").click()
+    expect(plan.locator("#download-scope")).to_contain_text("合成镜像行情")
+    plan.get_by_role("button", name="关闭", exact=True).click()
+    expect(stock).to_be_visible()
+    expect(tree.locator('[data-catalog-select="cn/stock/base/1d"]')).to_have_attribute("aria-pressed", "true")
+    select("")
+    expect(rows).to_have_count(3)
+
+
 def check_query_catalog_tree(page):
     tree = page.locator("#query-catalog-tree")
     scope = page.locator("#query-scope")
@@ -683,6 +737,7 @@ def main():
             expect(page.locator('.sidebar [data-page="datasets"]')).to_have_attribute("aria-current", "page")
             page.locator('.sidebar [data-page="downloads"]').click()
             page.reload()
+            check_transfer_catalog_tree(page, task_id)
             stock_row = page.locator('.transfer-dataset-row[data-scope="cn/stock/base/1d"]')
             etf_row = page.locator('.transfer-dataset-row[data-scope="cn/etf/base/1d"]')
             expect(etf_row).to_contain_text("暂无下载任务")
@@ -738,7 +793,7 @@ def main():
         print(
             "Chromium verified searchable catalog, mobile width, coverage filters, package audit, "
             "missing magnet, per-source probe and refresh, subscriptions and downloads from datasets, "
-            "failure retention and local query via catalog tree."
+            "failure retention and local query and transfer filters via catalog tree."
         )
     finally:
         if client.endpoint():

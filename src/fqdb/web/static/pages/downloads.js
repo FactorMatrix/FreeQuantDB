@@ -1,3 +1,4 @@
+import { matchesCatalogScope, mountCatalogTree } from "../components/catalog-tree.js";
 import { mountDownloadDialog } from "../components/download-dialog.js";
 import { mountSubscriptionDialog } from "../components/subscriptions.js";
 import { transferButtons, transferDialogs, updateSubscribeButton } from "../components/dataset-transfer.js";
@@ -96,9 +97,13 @@ function scopeRows(datasets, groups, subscriptions) {
   const rows = new Map();
   function rowFor(scope) {
     const key = keyOf(scope);
-    if (!rows.has(key)) rows.set(key, {
-      ...scope, key, total: 0, counts: {}, hasSizes: true, bytes: 0, weighted: 0, byCount: 0,
-    });
+    if (!rows.has(key)) {
+      const [market, asset, data_type] = scope.dataset.split("/");
+      rows.set(key, {
+        ...scope, market, asset, data_type, scope: key, key,
+        total: 0, counts: {}, hasSizes: true, bytes: 0, weighted: 0, byCount: 0,
+      });
+    }
     return rows.get(key);
   }
   for (const dataset of datasets) rowFor(dataset);
@@ -124,13 +129,21 @@ function scopeRows(datasets, groups, subscriptions) {
 export async function downloads(ctx) {
   const preset = ctx.state.downloadPreset;
   ctx.state.downloadPreset = null;
+  const presetKey = preset ? keyOf(preset) : "";
+  const presetRow = ctx.summary.datasets.find((row) => row.scope === presetKey);
+  if (presetRow && !matchesCatalogScope(presetRow, ctx.state.transferTreeScope))
+    ctx.state.transferTreeScope = presetKey;
   const settingsOpen = ctx.state.transferSettingsOpen;
   $("#view").innerHTML = `
-    <section class="panel" aria-labelledby="transfer-list-title">
-      <div class="panel-header"><h2 id="transfer-list-title">数据传输</h2>
-        <a class="text-link" href="#/settings?tab=sources">数据源设置</a></div>
-      <div id="transfer-datasets"></div>
-    </section>
+    <div id="transfer-catalog-layout">
+      <aside id="transfer-catalog-tree" aria-label="按数据目录筛选传输" hidden></aside>
+      <section class="panel" aria-labelledby="transfer-list-title">
+        <div class="panel-header"><h2 id="transfer-list-title">数据传输</h2>
+          <div class="action-row"><span class="panel-meta" id="transfer-scope-count" aria-live="polite"></span>
+            <a class="text-link" href="#/settings?tab=sources">数据源设置</a></div></div>
+        <div id="transfer-datasets"></div>
+      </section>
+    </div>
     <details class="panel ops-transfer-settings" id="transfer-settings" ${settingsOpen ? "open" : ""}>
       <summary class="panel-header"><h2>共享与限速</h2></summary>
       <div class="panel-body" id="transfer-settings-content"></div>
@@ -138,8 +151,12 @@ export async function downloads(ctx) {
     ${transferDialogs}`;
 
   const list = $("#transfer-datasets");
+  const layout = $("#transfer-catalog-layout");
+  const tree = $("#transfer-catalog-tree");
+  const scopeCount = $("#transfer-scope-count");
   const elements = new Map();
   let rows = new Map();
+  let treeSnapshot;
   let groups = [];
   let subscriptions = [];
   let subscriptionsReady = false;
@@ -176,13 +193,29 @@ export async function downloads(ctx) {
       <button type="button" class="text-link scope-history-toggle" data-tasks aria-expanded="false"></button>
     </div><div class="scope-task-history" hidden></div>`;
     elements.set(row.key, el);
-    list.append(el);
     return el;
   }
   function drawRows() {
     rows = scopeRows(ctx.summary.datasets, groups, subscriptions);
+    const scopes = [...rows.values()];
+    const savedScope = ctx.state.transferTreeScope || "";
+    const activeScope = scopes.some((row) => matchesCatalogScope(row, savedScope)) ? savedScope : "";
+    if (tasksReady && subscriptionsReady && activeScope !== savedScope) ctx.state.transferTreeScope = activeScope;
+    const snapshot = [...rows.keys()].join("\n");
+    if (treeSnapshot !== snapshot) {
+      treeSnapshot = snapshot;
+      layout.classList.toggle("catalog-filter-layout", rows.size > 0);
+      tree.hidden = !rows.size;
+      if (rows.size) mountCatalogTree(tree, scopes, activeScope, (path) => {
+        ctx.state.transferTreeScope = path;
+        drawRows();
+      });
+    }
+    const visibleRows = new Map(scopes.filter((row) => matchesCatalogScope(row, activeScope)).map((row) => [row.key, row]));
+    const countText = visibleRows.size ? `${num(visibleRows.size)} 个数据范围` : "";
+    if (scopeCount.textContent !== countText) scopeCount.textContent = countText;
     for (const [key, el] of elements) {
-      if (rows.has(key)) continue;
+      if (visibleRows.has(key)) continue;
       if (historyScope === key) clearHistory();
       el.remove();
       elements.delete(key);
@@ -193,8 +226,11 @@ export async function downloads(ctx) {
         : empty(taskError ? "暂时无法读取传输记录" : "正在读取传输记录…");
       return;
     }
-    for (const row of rows.values()) {
+    let next = list.firstElementChild;
+    for (const row of visibleRows.values()) {
       const el = elements.get(row.key) || createRow(row);
+      if (el === next) next = next.nextElementSibling;
+      else list.insertBefore(el, next);
       $(".scope-name", el).textContent = datasetLabel(row);
       const frequency = $(".scope-frequency", el);
       frequency.textContent = human(row.frequency);
@@ -297,10 +333,8 @@ export async function downloads(ctx) {
   };
   drawRows();
   ctx.run(refreshSubscriptions);
-  if (preset && rows.has(keyOf(preset))) {
-    const key = keyOf(preset);
-    download(rows.get(key), preset, $("[data-download]", elements.get(key)));
-  }
+  if (presetKey && elements.has(presetKey))
+    download(rows.get(presetKey), preset, $("[data-download]", elements.get(presetKey)));
   const settings = $("#transfer-settings");
   let refreshSettings;
   let settingsRequest;
