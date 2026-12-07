@@ -66,7 +66,7 @@ export const labels = {
   anomaly: "异常",
   pending: "待确认",
   closed: "闭市",
-  revision: "有更新",
+  revision: "需替换",
   no_peers: "暂未发现可用节点",
   downloading: "下载中",
   fetching_metadata: "获取种子元数据",
