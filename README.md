@@ -49,9 +49,12 @@ print(df.head())
 
 ### （三）Docker 部署
 
-在项目目录运行以下命令。
+在空目录运行以下命令，打开最后输出的管理地址。
 
 ```bash
+curl -fL https://github.com/FactorMatrix/FreeQuantDB/archive/refs/heads/main.tar.gz -o FreeQuantDB.tar.gz
+tar -xzf FreeQuantDB.tar.gz
+cd FreeQuantDB-main
 docker compose up -d --build --wait              # 构建并启动
 docker compose exec fqdb fqdb gateway --url-only # 获取管理地址
 ```
