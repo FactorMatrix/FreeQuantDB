@@ -80,6 +80,16 @@
 }
 
 .catalog-filter-toggle[aria-expanded="true"]::before { transform: rotate(135deg); }
+.catalog-filter-branch {
+  grid-column: 1 / -1;
+  grid-template-columns: 23px minmax(0, 1fr);
+  justify-items: start;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.catalog-filter-branch::before { justify-self: center; color: var(--muted); }
+.catalog-filter-branch span { padding: 4px 7px; }
 .catalog-filter-choice:hover,
 .catalog-filter-toggle:hover { background: var(--subtle); }
 

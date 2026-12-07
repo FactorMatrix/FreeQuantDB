@@ -201,6 +201,21 @@ def check_browser(root):
                 page.locator('#query-form [type="submit"]').click()
                 expect(market.locator("tbody tr")).to_have_count(1)
                 expect(market).to_contain_text("4.75")
+
+                tree = page.locator("#query-catalog-tree")
+                expect(tree.locator(f'[data-catalog-select="{MARKET}"]')).to_have_attribute("aria-pressed", "true")
+                tree.locator('[data-catalog-toggle="synthetic/research"]').click()
+                tree.locator('[data-catalog-toggle="synthetic/research/disclosure"]').click()
+                event_leaf = tree.locator(f'[data-catalog-select="{EVENT}"]')
+                with page.expect_response("**/api/query") as selected:
+                    event_leaf.click()
+                assert selected.value.ok
+                requested_query = selected.value.request.post_data_json
+                assert (requested_query["dataset"], requested_query["frequency"]) == tuple(EVENT.rsplit("/", 1))
+                expect(event_leaf).to_have_attribute("aria-pressed", "true")
+                expect(events).to_contain_text("note-a")
+                expect(events).to_contain_text("note-b")
+                expect(page.locator("#query-time")).to_have_count(0)
                 assert not errors, errors
                 verify_copied_parquet(browser, root, mirror, packages[EVENT])
             finally:

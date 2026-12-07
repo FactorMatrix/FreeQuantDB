@@ -24,7 +24,7 @@ export function buildCatalogTree(rows) {
   return roots;
 }
 
-export function mountCatalogTree(root, rows, selectedPath, onSelect) {
+export function mountCatalogTree(root, rows, selectedPath, onSelect, { leavesOnly = false } = {}) {
   const tree = buildCatalogTree(rows);
   const prefix = `catalog-filter-tree-${++treeId}`;
   const labels = new Map();
@@ -37,18 +37,19 @@ export function mountCatalogTree(root, rows, selectedPath, onSelect) {
       const label = human(part);
       const pathAttr = esc(path);
       const id = `${prefix}-${++branchId}`;
+      const expandable = descendants.size > 0;
       labels.set(path, label);
       return `<li data-catalog-level="${level}"><div class="catalog-filter-item">
-        ${descendants.size ? `<button type="button" class="catalog-filter-toggle" data-catalog-toggle="${pathAttr}"
-          aria-label="展开 ${esc(label)}" aria-controls="${id}" aria-expanded="false"></button>` : ""}
-        <button type="button" class="catalog-filter-choice" data-catalog-select="${pathAttr}" aria-pressed="false">${esc(label)}</button>
-        </div>${descendants.size ? `<ul id="${id}" data-catalog-children="${pathAttr}" hidden>${render(descendants)}</ul>` : ""}</li>`;
+        ${expandable ? `<button type="button" class="catalog-filter-toggle${leavesOnly ? " catalog-filter-branch" : ""}" data-catalog-toggle="${pathAttr}"
+          aria-label="展开 ${esc(label)}" aria-controls="${id}" aria-expanded="false">${leavesOnly ? `<span>${esc(label)}</span>` : ""}</button>` : ""}
+        ${leavesOnly && expandable ? "" : `<button type="button" class="catalog-filter-choice" data-catalog-select="${pathAttr}" aria-pressed="false">${esc(label)}</button>`}
+        </div>${expandable ? `<ul id="${id}" data-catalog-children="${pathAttr}" hidden>${render(descendants)}</ul>` : ""}</li>`;
     }).join("");
   }
 
   root.classList.add("catalog-filter-tree");
   root.innerHTML = `<div class="catalog-filter-title">数据目录</div>
-    <button type="button" class="catalog-filter-choice catalog-filter-root" data-catalog-select="" aria-pressed="false">全部数据</button>
+    ${leavesOnly ? "" : '<button type="button" class="catalog-filter-choice catalog-filter-root" data-catalog-select="" aria-pressed="false">全部数据</button>'}
     <ul>${render(tree)}</ul>`;
   for (const list of $$("[data-catalog-children]", root)) children.set(list.dataset.catalogChildren, list);
   const choices = new Map($$("[data-catalog-select]", root).map((button) => [button.dataset.catalogSelect, button]));
@@ -64,15 +65,21 @@ export function mountCatalogTree(root, rows, selectedPath, onSelect) {
   }
 
   function select(path) {
-    const button = choices.get(path) || choices.get("");
     active?.setAttribute("aria-pressed", "false");
-    button.setAttribute("aria-pressed", "true");
-    active = button;
-    const selected = button.dataset.catalogSelect;
+    active = choices.get(path) || choices.get("");
+    if (!active) return "";
+    active.setAttribute("aria-pressed", "true");
+    const selected = active.dataset.catalogSelect;
     let ancestor = "";
     for (const part of selected.split("/")) {
       ancestor = ancestor ? `${ancestor}/${part}` : part;
       expand(ancestor, true);
+    }
+    if (leavesOnly) {
+      const offset = active.getBoundingClientRect().top - root.getBoundingClientRect().top;
+      if (offset < 0) root.scrollTop += offset;
+      else if (offset + active.offsetHeight > root.clientHeight)
+        root.scrollTop += offset + active.offsetHeight - root.clientHeight;
     }
     return selected;
   }

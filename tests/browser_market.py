@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 from socketserver import BaseRequestHandler, TCPServer
 from threading import Thread
+from urllib.parse import parse_qs, urlsplit
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -333,6 +334,67 @@ def check_dataset_actions(page):
     expect(transfer.locator("[data-subscribe]:not(.is-subscribed)")).to_have_text("订阅")
     page.locator('.sidebar [data-page="datasets"]').click()
     expect(etf.locator("[data-subscribe]:not(.is-subscribed)")).to_have_text("订阅")
+
+
+def check_query_catalog_tree(page):
+    tree = page.locator("#query-catalog-tree")
+    scope = page.locator("#query-scope")
+    etf = tree.locator('[data-catalog-select="cn/etf/base/1d"]')
+    stock = tree.locator('[data-catalog-select="cn/stock/base/1d"]')
+    query = page.locator("#query-form")
+    expect(tree).to_be_visible()
+    expect(page.locator("#context")).to_be_hidden()
+    expect(etf).to_have_attribute("aria-pressed", "true")
+    expect(query.locator('[name="start"]')).to_have_value("2026-11-16")
+    expect(query.locator('[name="end"]')).to_have_value("2026-11-16")
+    assert tree.bounding_box()["x"] < scope.bounding_box()["x"]
+
+    initial_url = page.url
+    requests = []
+
+    def capture_query(request):
+        if urlsplit(request.url).path == "/api/query":
+            requests.append(request.post_data_json)
+
+    page.on("request", capture_query)
+    try:
+        stock_branch = tree.locator('[data-catalog-toggle="cn/stock"]')
+        expect(stock_branch).to_have_attribute("aria-expanded", "false")
+        stock_branch.press("Enter")
+        expect(stock_branch).to_have_attribute("aria-expanded", "true")
+        tree.locator('[data-catalog-toggle="cn/stock/base"]').click()
+        expect(stock).to_be_visible()
+        expect(etf).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("#query-table")).to_contain_text("510300.SH")
+        assert page.url == initial_url and not requests
+
+        with page.expect_response(lambda response: urlsplit(response.url).path == "/api/console/dataset") as selected:
+            stock.click()
+        assert selected.value.ok
+        assert parse_qs(urlsplit(selected.value.url).query) == {"dataset": ["cn/stock/base"], "frequency": ["1d"]}
+        expect(stock).to_have_attribute("aria-pressed", "true")
+        expect(scope).to_contain_text("合成镜像行情")
+        expect(page.get_by_text("暂无本地数据", exact=True)).to_be_visible()
+        expect(query).to_have_count(0)
+        assert not requests
+
+        page.set_viewport_size({"width": 390, "height": 844})
+        assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+        assert tree.bounding_box()["y"] < scope.bounding_box()["y"]
+        for branch in ("cn", "cn/etf", "cn/etf/base"):
+            toggle = tree.locator(f'[data-catalog-toggle="{branch}"]')
+            if toggle.get_attribute("aria-expanded") == "false":
+                toggle.click()
+        with page.expect_response("**/api/query") as result:
+            etf.click()
+        assert result.value.ok and len(requests) == 1
+        assert (requests[0]["dataset"], requests[0]["frequency"]) == ("cn/etf/base", "1d")
+        expect(etf).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("#query-table")).to_contain_text("510300.SH")
+        expect(page.locator("#csv")).to_be_enabled()
+    finally:
+        page.remove_listener("request", capture_query)
+        page.set_viewport_size({"width": 1440, "height": 1000})
 
 
 def check_catalog_tree(browser, root):
@@ -665,6 +727,7 @@ def main():
             expect(page.locator('#query-form [name="start"]')).to_have_value("2026-11-16")
             expect(page.locator("#query-table")).to_contain_text("510300.SH")
             page.screenshot(path=str(root / "05-local-query.png"), full_page=True)
+            check_query_catalog_tree(page)
             (mirror / "broken-index.json").rename(mirror / "index.json")
             check_catalog_source(page, client, mirror)
             page.locator("#exit-gateway").click()
@@ -675,7 +738,7 @@ def main():
         print(
             "Chromium verified searchable catalog, mobile width, coverage filters, package audit, "
             "missing magnet, per-source probe and refresh, subscriptions and downloads from datasets, "
-            "failure retention and local query."
+            "failure retention and local query via catalog tree."
         )
     finally:
         if client.endpoint():

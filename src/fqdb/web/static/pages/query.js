@@ -1,4 +1,5 @@
-import { $, $$, esc, empty, num, options, pill, table, jsonDetails } from "../ui.js";
+import { mountCatalogTree } from "../components/catalog-tree.js";
+import { $, $$, datasetLabel, esc, empty, human, num, options, pill, table, jsonDetails } from "../ui.js";
 
 async function selectQueryData(ctx) {
   const selection = ctx.selection();
@@ -41,28 +42,65 @@ function timestampFormatter(timezone) {
 }
 
 export async function query(ctx) {
-  const target = $("#view");
+  const view = $("#view");
   const requestedDataset = ctx.routeParams.get("dataset");
   const requestedFrequency = ctx.routeParams.get("frequency");
   const rows = ctx.summary.datasets;
-  if (!rows.length || (requestedDataset && !rows.some(
+  const requested = rows.find(
     (row) => row.dataset === requestedDataset && (!requestedFrequency || row.frequency === requestedFrequency),
-  ))) {
-    target.innerHTML = `<section class="panel panel-body">${empty(rows.length ? "目录中没有所选数据集或频率" : "本地目录暂无数据集")}<div class="action-row"><button type="button" id="query-catalog" class="button">查看数据集</button></div></section>`;
+  );
+  const byScope = new Map(rows.map((row) => [row.scope, row]));
+  let activeScope = requested?.scope || "";
+  const focusScope = ctx.state.queryTreeFocus;
+  ctx.state.queryTreeFocus = null;
+  view.innerHTML = `
+    <div${rows.length ? ' class="catalog-filter-layout"' : ""}>
+      ${rows.length ? '<aside id="query-catalog-tree" aria-label="查询数据目录"></aside>' : ""}
+      <section class="panel" aria-labelledby="query-scope">
+        <div class="panel-header"><h2 id="query-scope">查询数据</h2></div>
+        <div class="panel-body query-workspace" id="query-workspace"></div>
+      </section>
+    </div>`;
+  const target = $("#query-workspace", view);
+  const directory = $("#query-catalog-tree", view);
+  const tree = directory && mountCatalogTree(directory, rows, activeScope, (path) => {
+    const row = byScope.get(path);
+    if (!row || path === activeScope) return;
+    activeScope = path;
+    ctx.state.queryTreeFocus = path;
+    ctx.navigate("query", { dataset: row.dataset, frequency: row.frequency });
+  }, { leavesOnly: true });
+
+  if (!rows.length || (requestedDataset && !requested)) {
+    target.innerHTML = `${empty(rows.length ? "目录中没有所选数据集或频率" : "本地目录暂无数据集")}<div class="action-row"><button type="button" id="query-catalog" class="button">查看数据集</button></div>`;
     $("#query-catalog").onclick = () => ctx.navigate("datasets");
     return;
   }
-  const data = await selectQueryData(ctx);
+  target.innerHTML = empty("正在读取数据集…");
+  let data;
+  try {
+    data = await selectQueryData(ctx);
+  } catch (error) {
+    if (ctx.live() && error.name !== "AbortError")
+      target.innerHTML = `<div class="callout error-callout">${esc(error.message)}</div>`;
+    return;
+  }
   if (!ctx.live()) return;
-  const { dataset, frequency } = data.summary;
+  const { dataset, frequency, scope } = data.summary;
   ctx.setSelection(dataset, frequency);
   ctx.state.querySelection = { dataset, frequency };
+  activeScope = scope;
+  tree.select(scope);
+  $("#query-scope", view).textContent = `${datasetLabel(data.summary)} · ${human(frequency)}`;
+  if (focusScope === scope) requestAnimationFrame(() => {
+    if (ctx.live()) $('[aria-pressed="true"]', directory)?.focus({ preventScroll: true });
+  });
   const selection = ctx.selection();
   updateQueryLink(selection, ctx.routeParams.get("start"), ctx.routeParams.get("end"));
   if (!data.summary.local || !data.schema.query_supported) {
     const title = data.summary.local ? "暂无可查询的本地数据" : "暂无本地数据";
     const note = "可在数据目录查看并下载所选频率的数据包。";
-    target.innerHTML = `<section class="panel panel-body">${empty(title, note)}<div class="action-row"><button type="button" id="query-catalog" class="button">查看数据目录</button></div></section>`;
+    target.innerHTML = `${empty(title, note)}<div class="action-row"><button type="button" id="query-catalog" class="button">查看数据目录</button></div>`;
     $("#query-catalog").onclick = () => ctx.navigate("detail", { ...selection, tab: "coverage" });
     return;
   }
@@ -84,8 +122,7 @@ export async function query(ctx) {
       <label>开始时间（含时区）<input name="start_time" placeholder="ISO8601，含时区偏移"></label>
       <label>结束时间（含时区）<input name="end_time" placeholder="ISO8601，含时区偏移"></label>
     </div></details>` : "";
-  target.innerHTML = `<section class="panel panel-body query-workspace">
-    <form id="query-form">
+  target.innerHTML = `<form id="query-form">
       <div class="filter-bar query-controls">
         <label>标的<input name="ids" aria-label="查询标的" list="symbol-options"
           value="${esc(ctx.state.queryIds ?? data.symbols.slice(0, 1).join(","))}"
@@ -109,8 +146,7 @@ export async function query(ctx) {
         <span class="panel-meta filter-end">${esc([schema.timezone, "日期包含两端"].filter(Boolean).join(" · "))}</span>
       </div>
     </form>
-    <div id="query-result">${empty(instrumentOptional ? "选择日期后查询" : "输入标的和日期后查询")}</div>
-  </section>`;
+    <div id="query-result">${empty(instrumentOptional ? "选择日期后查询" : "输入标的和日期后查询")}</div>`;
   let last = null;
   let sequence = 0;
   function readForm() {
@@ -220,5 +256,5 @@ export async function query(ctx) {
       a.click();
       URL.revokeObjectURL(url);
     });
-  if ((instrumentOptional || data.symbols.length) && start && end) await ctx.run(() => execute(readForm()));
+  if ((instrumentOptional || data.symbols.length) && start && end) ctx.run(() => execute(readForm()));
 }

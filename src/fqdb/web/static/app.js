@@ -4,9 +4,6 @@ import {
   $,
   $$,
   label,
-  human,
-  datasetOptions,
-  options,
   empty,
 } from "./ui.js";
 import { bindCatalogRefresh } from "./components/catalog-refresh.js";
@@ -67,7 +64,6 @@ function gatewayEnded(shutdownState) {
     if (shutdownDialog.open) shutdownDialog.close();
     $(".heading-tools").hidden = true;
     $("#section-nav").hidden = true;
-    $("#context").hidden = true;
     $("#error").hidden = true;
     $("#catalog-refresh-result").hidden = true;
     $("#title").textContent = message;
@@ -281,25 +277,10 @@ function setSelection(dataset, frequency) {
     state.month = null;
     state.catalogOffset = 0;
   }
-  fillContext();
 }
 function setRange(start, end) {
   state.start = start || "";
   state.end = end || "";
-}
-function fillContext() {
-  if (!state.summary) return;
-  $("#dataset").innerHTML = datasetOptions(
-    state.summary.datasets,
-    state.selection.dataset,
-  );
-  const freqs = state.summary.datasets
-    .filter((r) => r.dataset === state.selection.dataset)
-    .map((r) => r.frequency);
-  $("#frequency").innerHTML = options(
-    freqs.map((f) => [f, human(f)]),
-    state.selection.frequency,
-  );
 }
 function acceptSummary(data) {
   state.summary = data;
@@ -319,7 +300,7 @@ function acceptSummary(data) {
       state.selection = { dataset: "", frequency: "" };
       setRange("", "");
     }
-  } else fillContext();
+  }
   const running = Object.entries(data.task_counts)
     .filter(([s]) => !["complete", "failed", "cancelled", "paused"].includes(s))
     .reduce((n, [, v]) => n + v, 0);
@@ -405,7 +386,6 @@ async function render() {
     state.page === "detail",
   );
   document.title = `${route.title} · FreeQuantDB`;
-  $("#context").hidden = !route.scope || !state.selection.dataset;
   $("#heading-actions").innerHTML = route.headingAction
     ? `<button class="button" data-heading="datasets">${route.headingAction}</button>`
     : "";
@@ -475,14 +455,6 @@ $("#refresh").onclick = () =>
     await reloadSummary();
     await render();
   });
-$("#dataset").onchange = (e) => {
-  setSelection(e.target.value);
-  navigate(state.page);
-};
-$("#frequency").onchange = (e) => {
-  setSelection(state.selection.dataset, e.target.value);
-  navigate(state.page);
-};
 $("#close-package").onclick = () => $("#package-detail").close();
 $("#package-detail").onclick = (e) => {
   if (
