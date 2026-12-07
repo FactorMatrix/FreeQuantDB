@@ -32,7 +32,7 @@ export async function mountTransferSettings(ctx, view) {
       <section class="panel" id="provider-status" aria-label="共享设置">
         <div class="panel-header">
           <div class="ops-provider-state"><h2><i class="dot" aria-hidden="true"></i><span id="provider-state"></span></h2><p id="provider-message" class="muted"></p></div>
-          <button class="button" type="button" id="provider-toggle"></button>
+          <button class="button" type="button" id="provider-toggle" aria-describedby="provider-sharing-note"></button>
         </div>
         <div class="metric-grid" id="provider-metrics"></div>
         <div class="panel-body ops-provider-limit">
@@ -43,6 +43,7 @@ export async function mountTransferSettings(ctx, view) {
           </form>
           <small id="provider-limit-note" class="muted">0 表示不限速</small>
           <small>当前总上传上限 <strong id="effective-upload-limit"></strong></small>
+          <small id="provider-sharing-note" class="muted">提示：下载基于BT协议，关闭上传可能影响下载速度，建议保持上传，下载后继续做种。</small>
         </div>
       </section>
       <section class="panel ops-ip-rules">
