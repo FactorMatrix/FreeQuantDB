@@ -137,7 +137,7 @@ def check_daily_schedule(page, client, evidence):
     expect(form.get_by_label("开始日期")).to_be_hidden()
     submit.click()
     expect(dialog).to_be_hidden()
-    expect(daily.locator("[data-subscribe]")).to_have_text("已订阅")
+    expect(daily.locator("[data-subscribe].is-subscribed")).to_have_text("已订阅")
     assert saved_schedules()[daily_id]["download"] is True
     page.reload()
     daily.locator("[data-subscribe]").click()
@@ -153,7 +153,7 @@ def check_daily_schedule(page, client, evidence):
     expect(submit).to_have_text("保存修改")
     submit.click()
     expect(dialog).to_be_hidden()
-    expect(daily.locator("[data-subscribe]")).to_have_text("订阅已停用")
+    expect(daily.locator("[data-subscribe]:not(.is-subscribed)")).to_have_text("订阅")
     page.reload()
     daily.locator("[data-subscribe]").click()
     expect(at).to_have_value("08:45:22")
@@ -187,6 +187,7 @@ def check_daily_schedule(page, client, evidence):
     expect(toggle).to_have_text("启用")
     toggle.click()
     expect(toggle).to_have_text("停用")
+    expect(minute.locator("[data-subscribe].is-subscribed")).to_have_text("已订阅")
     updated = saved_schedules()
     for field, value in (saved | {"interval": 14400, "enabled": True}).items():
         assert updated[minute_id][field] == value
@@ -194,6 +195,7 @@ def check_daily_schedule(page, client, evidence):
     page.screenshot(path=str(evidence / "daily-schedule.png"), full_page=True)
     dialog.locator("#subscribe-delete").click()
     expect(dialog).to_be_hidden()
+    expect(daily.locator("[data-subscribe]:not(.is-subscribed)")).to_have_text("订阅")
     remaining = saved_schedules()
     assert set(remaining) == {daily_id, "catalog"}
     assert remaining[daily_id]["at"] == "08:45:22" and remaining["catalog"]["interval"] == 3 * 3600

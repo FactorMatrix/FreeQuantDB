@@ -197,6 +197,14 @@
   justify-self: end;
 }
 .scope-transfer-actions button { white-space: nowrap; }
+.scope-transfer-actions .is-subscribed {
+  border-color: color-mix(in srgb, var(--good) 60%, var(--line));
+  background: var(--good-bg);
+  color: color-mix(in srgb, var(--good) 72%, var(--fg));
+}
+.scope-transfer-actions .is-subscribed:hover {
+  background: color-mix(in srgb, var(--good) 12%, var(--good-bg));
+}
 .scope-history-toggle { grid-area: history; justify-self: end; white-space: nowrap; }
 .scope-task-history {
   padding: 10px 16px;

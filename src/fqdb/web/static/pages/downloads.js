@@ -213,8 +213,10 @@ export async function downloads(ctx) {
       frequency.textContent = human(row.frequency);
       frequency.title = row.key;
       const subscribe = $("[data-subscribe]", el);
+      const subscribed = Boolean(row.subscription && row.subscription.body.enabled !== false);
       subscribe.disabled = !subscriptionsReady;
-      subscribe.textContent = row.subscription ? row.subscription.body.enabled === false ? "订阅已停用" : "已订阅" : "订阅";
+      subscribe.textContent = subscribed ? "已订阅" : "订阅";
+      subscribe.classList.toggle("is-subscribed", subscribed);
       subscribe.title = subscriptionsReady ? "设置订阅" : "请先读取数据源设置";
       const total = row.total;
       const summary = Object.entries(row.counts).map(([s, n]) => `${taskLabel(s)} ${num(n)}`).join(" · ");
