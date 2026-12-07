@@ -1,10 +1,16 @@
 """Read-only dashboard views of the current on-disk magnet catalog."""
 
 from collections import Counter, defaultdict
+import csv
+from io import StringIO
+import json
 
-from ...catalog.magnet_manifest import dataset_path, json_object, parse_dataset
+import pyarrow as pa
+
 from ...schema.assets import DEFAULT_DATASET
-from ...util import FQDBError, day, safe_path
+from ...storage.descriptor_query import descriptor_schema, query_descriptor
+from ...storage.query import get_price
+from ...util import FQDBError, day
 from .coverage import dataset_coverage, event_dataset, period_progress, service_date
 from .rows import page, task_row
 
@@ -116,6 +122,16 @@ class CatalogViews:
             raise FQDBError(f"数据集目录中没有 {scope}")
         return found
 
+    def _market_schema(self, index):
+        schema = self.owner.store.dataset(index["dataset"], required=False)
+        frequency = index["frequency"]
+        if schema is None or frequency not in schema.frequencies or index.get("kind") == "event":
+            return None
+        specific = schema.for_frequency(frequency)
+        if specific.primary_key != [index["instrument_column"], index["time_column"]]:
+            return None
+        return specific if list(specific.fields) == index["fields"] else None
+
     def summary(self, runtime, include_runtime="true"):
         if include_runtime not in ("true", "false"):
             raise FQDBError("include_runtime must be true or false")
@@ -166,26 +182,35 @@ class CatalogViews:
         datasets, _, groups, _ = self._snapshot(scope=f"{dataset}/{frequency}")
         index = self._scope(datasets, dataset, frequency)
         packages = groups[index["scope"]]
-        registered = self.owner.store.dataset(dataset, required=False)
-        specific = (
-            registered.for_frequency(frequency)
-            if registered and frequency in registered.frequencies
-            else None
-        )
-        types = specific.fields if specific else {}
-        query_supported = bool(specific and set(types) == set(index["fields"]))
-        identities = {p.get("info_hash") for p in packages if p["local_status"] == "available"}
-        symbols = {
-            symbol
-            for entry in self.owner.store.entries(dataset, frequency)
-            if entry.info_hash in identities
-            for symbol in (entry.symbols or ())
-        }
+        market = self._market_schema(index)
+        symbols = set()
+        if market is not None:
+            types = market.fields
+            timezone = market.timezone
+            time_filter = frequency == "1m"
+            query_supported = True
+            identities = {p.get("info_hash") for p in packages if p["local_status"] == "available"}
+            symbols = {
+                symbol
+                for entry in self.owner.store.entries(dataset, frequency)
+                if entry.info_hash in identities
+                for symbol in (entry.symbols or ())
+            }
+        else:
+            physical = descriptor_schema(self.owner.store, index, packages)
+            types = {field.name: str(field.type) for field in physical} if physical is not None else {}
+            moment = physical.field(index["time_column"]).type if physical is not None else None
+            time_filter = moment is not None and pa.types.is_timestamp(moment)
+            timezone = moment.tz if time_filter else None
+            query_supported = physical is not None
         return {
             "schema": {
                 "fields": {field: types.get(field) for field in index["fields"]},
-                "timezone": specific.timezone if specific else None,
+                "field_order": index["fields"],
+                "timezone": timezone,
                 "query_supported": query_supported,
+                "time_filter_supported": time_filter,
+                "instrument_optional": market is None,
                 "instrument_column": index["instrument_column"],
                 "time_column": index["time_column"],
             },
@@ -241,14 +266,10 @@ class CatalogViews:
         if found is None:
             raise FQDBError(f"当前目录中没有数据包 {catalog_path}")
         index = self._scope(datasets, found["dataset"], found["frequency"])
-        schema = self.owner.store.dataset(index["dataset"], required=False)
-        query_supported = (
-            found["local_status"] == "available"
-            and found["version_status"] == "current"
-            and schema is not None
-            and index["frequency"] in schema.frequencies
-            and set(schema.fields_for(index["frequency"])) == set(index["fields"])
-        )
+        if self._market_schema(index) is not None:
+            query_supported = found["local_status"] == "available" and found["version_status"] == "current"
+        else:
+            query_supported = descriptor_schema(self.owner.store, index, [found]) is not None
         return found | {"query_supported": query_supported}
 
     def audit(self, dataset, frequency, start_date=None, end_date=None, status=None, offset=0, limit=30):
@@ -262,11 +283,39 @@ class CatalogViews:
             limit=limit,
         )
 
-    def validate_query(self, args):
-        scope = f"{args.get('dataset', DEFAULT_DATASET)}/{args.get('frequency', '1d')}"
-        relative = dataset_path(scope)
-        root = self.owner.store.root
-        path = safe_path(root, f"catalog/{relative}")
-        if path != root / "catalog" / relative or not path.is_file():
+    def query(self, args, *, limit, offset, export):
+        dataset = args.get("dataset", DEFAULT_DATASET)
+        frequency = args.get("frequency", "1d")
+        scope = f"{dataset}/{frequency}"
+        index = self.owner.catalogs.catalog.dataset_descriptor(scope)
+        if index is None:
             raise FQDBError(f"数据集目录中没有 {scope}")
-        parse_dataset(relative, json_object(path.read_bytes()))
+        if self._market_schema(index) is not None:
+            frame = get_price(self.owner.store, **args, limit=limit, offset=offset)
+            if export:
+                return frame.to_csv(index=False)
+            records = json.loads(frame.to_json(orient="records", date_format="iso"))
+            metadata = frame.attrs
+        else:
+            datasets, _, packages, _ = self._snapshot(scope=scope, readonly=True)
+            index = self._scope(datasets, dataset, frequency)
+            options = {key: value for key, value in args.items() if key not in ("dataset", "frequency")}
+            records, metadata, fields = query_descriptor(
+                self.owner.store, index, packages[scope], **options, limit=limit, offset=offset
+            )
+            if export:
+                output = StringIO(newline="")
+                writer = csv.DictWriter(output, fieldnames=fields)
+                writer.writeheader()
+                writer.writerows({
+                    key: json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else value
+                    for key, value in row.items()
+                } for row in records)
+                return output.getvalue()
+        return {
+            "records": records,
+            "metadata": metadata,
+            "offset": offset,
+            "limit": limit,
+            "next_offset": offset + len(records) if metadata.get("page_has_more") else None,
+        }

@@ -1,0 +1,221 @@
+"""Gateway acceptance for independently authored JSON catalogs and Parquet."""
+
+import argparse
+from datetime import date, datetime
+import os
+from pathlib import Path
+from shutil import copyfile
+from urllib.parse import urlencode
+from zoneinfo import ZoneInfo
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+from playwright.sync_api import expect, sync_playwright
+
+os.environ["FQDB_AUTOSTART"] = "0"
+
+from fqdb.catalog.magnet_manifest import SCHEMA_VERSION, dataset_path, package_path
+from fqdb.service.client import Client
+from fqdb.util import atomic_json, sha256
+from gateway_helpers import loopback_config
+
+
+EVENT = "synthetic/research/disclosure/per-event"
+MARKET = "synthetic/curve/spread-observation/5m"
+EVENT_FIELDS = ["entity_key", "reported_on", "disclosure_signal"]
+MARKET_FIELDS = ["series_key", "captured_at", "spread_value"]
+DAY = "2025-03-03"
+PERIOD = "20250303"
+
+
+def publish(sender, root, scope, index, table):
+    source = root / f"{index['kind']}-dataset.json"
+    parquet = root / f"{index['kind']}.parquet"
+    atomic_json(source, {"schema_version": SCHEMA_VERSION, "fields": table.column_names} | index)
+    pq.write_table(table, parquet)
+    sender.call("catalog_import", {"source": str(source), "relative": dataset_path(scope)})
+    descriptor = package_path(scope, PERIOD)
+    result = sender.call("catalog_describe", {"catalog_path": descriptor, "input_path": str(parquet)})
+    assert result["package"]["sha256"] == sha256(parquet)
+    assert result["package"]["daily_rows"] == {DAY: len(table)}
+    return result
+
+
+def author_catalog(sender, root):
+    events = publish(sender, root, EVENT, {
+        "name": "合成独立披露数据",
+        "kind": "event",
+        "instrument_column": "entity_key",
+        "time_column": "reported_on",
+        "period_states": {"2025-03-04": "empty"},
+    }, pa.table({
+        "entity_key": ["SYNTH-A", "SYNTH-A"],
+        "reported_on": [date.fromisoformat(DAY)] * 2,
+        "disclosure_signal": ["note-a", "note-b"],
+    }))
+    market = publish(sender, root, MARKET, {
+        "name": "合成独立价差行情",
+        "kind": "market",
+        "instrument_column": "series_key",
+        "time_column": "captured_at",
+    }, pa.table({
+        "series_key": ["SYNTH-SPREAD", "SYNTH-SPREAD"],
+        "captured_at": [datetime(2025, 3, 3, 0, minute, tzinfo=ZoneInfo("Asia/Tokyo")) for minute in (15, 20)],
+        "spread_value": [1.25, 4.75],
+    }))
+    mirror = root / "public-catalog"
+    sender.call("catalog_export", {"output_dir": str(mirror)})
+    return mirror, {EVENT: events, MARKET: market}
+
+
+def dataset_row(page, scope):
+    return page.locator(f'#dataset-table tr[data-scope="{scope}"]')
+
+
+def verify_coverage(page, scope, state):
+    page.locator('.sidebar [data-page="overview"]').click()
+    page.locator(f'[data-coverage-select="{scope}"]').click()
+    details = page.locator("#coverage-details:modal")
+    details.locator('[data-coverage-year="2025"]').click()
+    details.locator('[data-coverage-month="202503"]').click()
+    received = details.locator(f'[data-coverage-day="{PERIOD}"]')
+    expect(received).to_have_attribute("data-calendar-status", state)
+    expect(received.locator(".coverage-period-records")).to_have_text("2 条")
+    if scope == EVENT:
+        empty = details.locator('[data-coverage-day="20250304"]')
+        expect(empty).to_have_attribute("data-calendar-status", "no_increment")
+        expect(empty.locator(".coverage-period-records")).to_have_text("0 条")
+    page.locator("#coverage-close-details").click()
+
+
+def download_from_list(page, scope):
+    name, frequency = scope.rsplit("/", 1)
+    page.locator('.sidebar [data-page="datasets"]').click()
+    dataset_row(page, scope).get_by_role("button", name="下载", exact=True).click()
+    dialog = page.locator("#download-dialog")
+    dialog.locator('[data-mode="day"]').click()
+    dialog.locator('[name="date"]').fill(DAY)
+    with page.expect_response("**/api/console/plan") as plan:
+        dialog.get_by_role("button", name="预览下载计划").click()
+    assert plan.value.ok, plan.value.text()
+    payload = plan.value.request.post_data_json
+    assert (payload["dataset"], payload["frequency"], payload["start_date"], payload["end_date"]) == (
+        name, frequency, DAY, DAY,
+    )
+    with page.expect_response("**/api/action/sync") as started:
+        dialog.get_by_role("button", name="开始磁力下载 · 1 个数据包").click()
+    assert started.value.ok, started.value.text()
+    expect(page.locator("#download-dialog")).to_be_hidden()
+    return started.value.json()
+
+
+def verify_fields_and_query(page, receiver, scope, fields):
+    dataset, frequency = scope.rsplit("/", 1)
+    page.locator('.sidebar [data-page="datasets"]').click()
+    dataset_row(page, scope).locator("[data-open-dataset]").click()
+    page.get_by_role("tab", name="字段", exact=True).click()
+    for field in fields:
+        expect(page.locator("#detail-body")).to_contain_text(field)
+    endpoint = "/api/console/dataset?" + urlencode({"dataset": dataset, "frequency": frequency})
+    schema = receiver.get(endpoint)["schema"]
+    assert schema["query_supported"], f"Installed external dataset remains unqueryable: {scope}"
+    assert list(schema["fields"]) == fields
+    page.locator("#detail-query").click()
+    query = page.locator("#query-form")
+    expect(query.locator('[name="start"]')).to_have_value(DAY)
+    expect(query.locator('[name="end"]')).to_have_value(DAY)
+    expect(page.locator("#query-table tbody tr")).to_have_count(2)
+    for field in fields:
+        expect(page.locator("#query-table").get_by_role("columnheader", name=field, exact=True)).to_be_visible()
+    return page.locator("#query-table")
+
+
+def verify_copied_parquet(browser, root, mirror, package):
+    reader = Client(loopback_config(root / "offline-reader").root)
+    page = browser.new_page(viewport={"width": 1440, "height": 1000})
+    try:
+        reader.call("source", {"source": str(mirror)})
+        data = reader.config.root / "data" / package["path"].removesuffix(".json")
+        data.parent.mkdir(parents=True)
+        copyfile(root / "event.parquet", data)
+        endpoint, session = reader.open_gateway()
+        page.goto(endpoint["url"] + "/?session=" + session["session_id"])
+        verify_coverage(page, EVENT, "ready")
+        events = verify_fields_and_query(page, reader, EVENT, EVENT_FIELDS)
+        expect(events).to_contain_text("note-a")
+        expect(events).to_contain_text("note-b")
+        assert reader.get("/api/status")["tasks"] == []
+    finally:
+        page.close()
+        if reader.endpoint():
+            reader.call("shutdown")
+
+
+def check_browser(root):
+    sender = Client(loopback_config(root / "author").root)
+    receiver = Client(loopback_config(root / "reader").root)
+    mirror, packages = author_catalog(sender, root)
+    try:
+        seed = sender.call("provider_start", {"datasets": [EVENT, MARKET]})
+        receiver.call("peers_add", {"ip": "127.0.0.1", "port": seed["listen_port"]})
+        endpoint, session = receiver.open_gateway()
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            try:
+                page = browser.new_page(viewport={"width": 1440, "height": 1000})
+                errors = []
+                page.on("pageerror", lambda error: errors.append(str(error)))
+                page.goto(endpoint["url"] + "/?session=" + session["session_id"])
+                page.locator('.sidebar [data-page="downloads"]').click()
+                page.get_by_role("textbox", name="数据源地址", exact=True).fill(str(mirror))
+                with page.expect_response("**/api/action/source") as added:
+                    page.get_by_role("button", name="验证并设为默认").click()
+                assert added.value.ok, added.value.text()
+                for scope in packages:
+                    expect(page.locator(f'.transfer-dataset-row[data-scope="{scope}"]')).to_be_visible()
+                for scope in packages:
+                    verify_coverage(page, scope, "not_downloaded")
+                    result = receiver.wait(download_from_list(page, scope), timeout=40)
+                    assert result["status"] == "complete", result
+                    assert result["tasks"][0]["metrics"]["downloaded"] > 0
+                    spec = packages[scope]
+                    local = receiver.config.root / "data" / spec["path"].removesuffix(".json")
+                    assert sha256(local) == spec["package"]["sha256"]
+                    page.reload()
+                    verify_coverage(page, scope, "ready")
+                events = verify_fields_and_query(page, receiver, EVENT, EVENT_FIELDS)
+                expect(events).to_contain_text("note-a")
+                expect(events).to_contain_text("note-b")
+                expect(page.locator("#query-time")).to_have_count(0)
+                market = verify_fields_and_query(page, receiver, MARKET, MARKET_FIELDS)
+                expect(market).to_contain_text("2025-03-03 00:15:00")
+                expect(market).to_contain_text("4.75")
+                time = page.locator("#query-time")
+                time.locator("summary").click()
+                time.locator('[name="start_time"]').fill("2025-03-03T00:20:00+09:00")
+                page.locator('#query-form [type="submit"]').click()
+                expect(market.locator("tbody tr")).to_have_count(1)
+                expect(market).to_contain_text("4.75")
+                assert not errors, errors
+                verify_copied_parquet(browser, root, mirror, packages[EVENT])
+            finally:
+                browser.close()
+    finally:
+        for client in (sender, receiver):
+            if client.endpoint():
+                client.call("shutdown")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--data-dir", required=True)
+    root = Path(parser.parse_args().data_dir).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    if any(root.iterdir()):
+        raise SystemExit("Choose an empty synthetic test directory.")
+    check_browser(root)
+    print("Chromium verified independently authored datasets, exact BT bytes and descriptor-driven queries.")
+
+
+if __name__ == "__main__":
+    main()

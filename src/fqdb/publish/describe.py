@@ -14,6 +14,7 @@ from ..bt.torrents import create_metadata, make_magnet, torrent_cache_path, vali
 from ..catalog.magnet import MagnetCatalog, dataset_path, package_path, parse_dataset, parse_package
 from ..catalog.magnet_manifest import json_object
 from ..catalog.models import Entry
+from ..catalog.verification import validate_parquet_schema
 from ..layout import runtime_path
 from ..util import FQDBError, atomic_bytes, atomic_json, safe_path, sha256
 from .catalog import _publication_receipt, daily_rows
@@ -24,15 +25,7 @@ def _package_statistics(path, index):
     instrument_name, time_name = index["instrument_column"], index["time_column"]
     instruments, counts = set(), Counter()
     with pq.ParquetFile(path) as parquet:
-        schema = parquet.schema_arrow
-        if schema.names != index["fields"]:
-            raise FQDBError("Parquet fields must match the dataset index in order")
-        instrument = schema.field(instrument_name).type
-        timestamp = schema.field(time_name).type
-        if not (pa.types.is_string(instrument) or pa.types.is_large_string(instrument)):
-            raise FQDBError("The instrument column must contain strings")
-        if not (pa.types.is_date(timestamp) or (pa.types.is_timestamp(timestamp) and timestamp.tz)):
-            raise FQDBError("The time column must contain dates or timestamps with a time zone")
+        validate_parquet_schema(parquet.schema_arrow, index)
         rows = parquet.metadata.num_rows
         for batch in parquet.iter_batches(columns=[instrument_name, time_name]):
             symbols = batch.column(instrument_name)

@@ -43,7 +43,7 @@ export const names = {
   "1d": "日线",
   "1m": "1 分钟",
 };
-export const human = (value) => names[value] || value || "—";
+export const human = (value) => Object.hasOwn(names, value) ? names[value] : value || "—";
 export const datasetName = (id) =>
   id ? id.split("/").map(human).join(" / ") : "—";
 export const datasetLabel = (row) =>

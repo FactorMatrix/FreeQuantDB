@@ -43,7 +43,7 @@ const taskTable = (tasks) =>
   table(
     [
       {
-        title: "交易日 / 数据包",
+        title: "日期 / 数据包",
         render: (r) => {
           const name = esc(packagePeriod(r)) + " · " + packageKind(r);
           const link = r.catalog_path

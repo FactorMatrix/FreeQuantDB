@@ -21,7 +21,6 @@ from starlette.concurrency import run_in_threadpool
 from ..config import DataRootUnavailable, default_data_root
 from ..layout import runtime_path
 from ..service.lifetime import Lifetime
-from ..storage.query import get_price
 from ..util import FQDBError
 from .dashboard import Dashboard, UnknownView
 from .desktop import capabilities, choose_directory, open_directory
@@ -226,21 +225,14 @@ def create_app(owner, token, *, require_gateway_session=False):
             export = args.pop("export", False)
             limit = min(max(int(args.pop("limit", 100)), 1), 1000)
             offset = max(int(args.pop("offset", 0)), 0)
-            dashboard.datasets.validate_query(args)
-            frame = get_price(owner.store, **args, limit=limit, offset=offset)
+            result = dashboard.datasets.query(args, limit=limit, offset=offset, export=export)
             if export:
                 return Response(
-                    frame.to_csv(index=False),
+                    result,
                     media_type="text/csv",
                     headers={"Content-Disposition": 'attachment; filename="prices.csv"'},
                 )
-            return {
-                "records": json.loads(frame.to_json(orient="records", date_format="iso")),
-                "metadata": frame.attrs,
-                "offset": offset,
-                "limit": limit,
-                "next_offset": offset + len(frame) if frame.attrs.get("page_has_more") else None,
-            }
+            return result
         except Exception as exc:
             return JSONResponse({"error": str(exc), "type": type(exc).__name__}, 400)
 

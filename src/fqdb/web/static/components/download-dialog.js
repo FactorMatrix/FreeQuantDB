@@ -11,7 +11,7 @@ const unavailable = {
 
 function dateInputs(mode, start, end) {
   if (mode === "day")
-    return `<label>交易日<input name="date" type="date" value="${esc(end)}" required></label>`;
+    return `<label>日期<input name="date" type="date" value="${esc(end)}" required></label>`;
   if (mode === "range")
     return `<label>开始日期<input name="start_date" type="date" value="${esc(start)}" required></label>
       <label>结束日期<input name="end_date" type="date" value="${esc(end)}" required></label>`;

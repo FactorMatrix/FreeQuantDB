@@ -33,7 +33,7 @@ fqdb gateway
 
 希望关闭浏览器或终端后继续从原网址打开工作台，可运行 `fqdb gateway --background`。使用命令输出的本机地址。需要停止下载、做种和定时任务时，点击工作台的「彻底关闭」并确认，或运行 `fqdb service stop`。
 
-打开网页后，点击「更新磁力链接」，进入「传输」。在 A 股日线这一行点「下载」，可选择 2005 年并预览年包。下载完成后，可在数据集详情的「行情查询」中查看行情。
+打开网页后，点击「更新磁力链接」，进入「传输」。在 A 股日线这一行点「下载」，可选择 2005 年并预览年包。下载完成后，可在数据集详情点「查询数据」查看记录。
 
 自动做种默认开启。下载完成后，保留文件并让 FreeQuantDB 后台运行，就会用原磁力链接继续做种。原分享者下线后，其他人仍可从能连上的在线节点下载。
 
@@ -134,7 +134,7 @@ fqdb subscribe cn/stock/base --frequency 1d --download
 
 ## 六、文档与许可
 
-要分享自己的数据，可以按发布指南从标准化 Parquet 生成目录，部署 JSON 并开启做种。[发布自己的数据](docs/DATA_SHARING_STANDARD.md)
+可以从标准化 Parquet 自建数据目录，导入工作台查看和查询。需要分享时，将目录 JSON 部署到静态站点并开启做种。[自建和发布数据目录](docs/DATA_SHARING_STANDARD.md)
 
 [数据共享标准](docs/DATA_SHARING_STANDARD.md) · [管理网页](docs/DASHBOARD.md) · [行情字段](docs/MARKET_DATA.md) · [Python 与开发环境](docs/PYTHON_SUPPORT.md) · [架构](docs/ARCHITECTURE.md)
 

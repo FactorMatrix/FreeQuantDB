@@ -241,7 +241,7 @@ def check_dataset_actions(page):
     expect(plan.locator("#download-scope")).to_contain_text(dataset_name)
     plan.get_by_role("button", name="单日", exact=True).click()
     day = "2026-11-16"
-    plan.get_by_label("交易日").fill(day)
+    plan.get_by_label("日期").fill(day)
     with page.expect_response("**/api/console/plan") as preview:
         plan.get_by_role("button", name="预览下载计划").click()
     assert preview.value.ok
@@ -472,7 +472,7 @@ def main():
             page.locator('[data-open-dataset="cn/etf/base"]').click()
             page.get_by_role("tab", name="字段").click()
             expect(page.locator("#detail-body")).to_contain_text("instrument")
-            page.get_by_role("button", name="行情查询", exact=True).click()
+            page.get_by_role("button", name="查询数据", exact=True).click()
             expect(page.locator('.sidebar [data-page="query"]')).to_have_attribute("aria-current", "page")
             expect(page.locator("#query-table")).to_contain_text("510300.SH")
             page.locator('.sidebar [data-page="datasets"]').click()

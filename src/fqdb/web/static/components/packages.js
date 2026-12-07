@@ -3,9 +3,9 @@ import { $, $$, bytes, esc, num, packageKind, packagePeriod, pill, table, empty 
 const values = {
   start_date: ["开始日期", (value) => value],
   end_date: ["结束日期", (value) => value],
-  rows: ["行情行数", num],
+  rows: ["记录行数", num],
   instruments: ["标的数", num],
-  trading_days: ["交易日数", num],
+  trading_days: ["有记录天数", num],
   size_bytes: ["文件大小", bytes],
   fields: ["字段", (value) => Array.isArray(value) ? value.join("、") : value],
 };
@@ -127,7 +127,7 @@ export async function openPackage(ctx, path) {
     const messages = Array.isArray(data.issues) ? data.issues : [];
     target.innerHTML = `
       <div class="section-heading"><div><h2>${esc(fileLabel(data))} · ${packageKind(data)}</h2><p>${esc(data.scope)}</p></div>${pill(data.status, data.status === "no_peers" ? "暂未发现可用节点" : undefined)}</div>
-      <div class="action-row package-actions">${downloadButton(data, true)}<button class="button" id="package-check" type="button" ${data.local_status === "missing" ? "disabled" : ""}>校验本地哈希</button>${data.query_supported ? `<button class="button" id="package-query">查询本地行情</button>` : ""}</div>
+      <div class="action-row package-actions">${downloadButton(data, true)}<button class="button" id="package-check" type="button" ${data.local_status === "missing" ? "disabled" : ""}>校验本地哈希</button>${data.query_supported ? `<button class="button" id="package-query">查询本地数据</button>` : ""}</div>
       ${data.version_status === "new_version" ? '<p class="panel-note">新版通过校验后会替换本地旧文件。</p>' : ""}
       <div id="package-hash-result" class="callout" role="status" hidden></div>
       ${data.magnet_status === "available" ? `<details class="advanced package-magnet"><summary><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#magnet"/></svg> 磁力链接</summary><label>磁力链接<input readonly value="${esc(data.magnet)}"></label></details>` : ""}

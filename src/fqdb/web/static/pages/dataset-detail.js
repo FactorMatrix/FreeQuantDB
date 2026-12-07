@@ -139,7 +139,7 @@ export async function detail(ctx) {
       ${datasetName(summary.dataset) !== datasetLabel(summary) ? `<span>${esc(datasetName(summary.dataset))}</span>` : ""}
       <span class="catalog-frequency">${esc(human(summary.frequency))}</span>
       <code class="catalog-code">${esc(summary.scope)}</code>${pill(summary.status, statusText(ctx, summary.status))}
-      <button type="button" class="button button-small" id="detail-query">行情查询</button>
+      <button type="button" class="button button-small" id="detail-query">查询数据</button>
     </div>
     <section class="metric-grid metrics-four catalog-detail-metrics" aria-label="数据集关键指标">
       ${metric(`${num(summary.local)} / ${num(summary.published)}`, "本地 / 目录数据包")}
@@ -161,7 +161,7 @@ export async function detail(ctx) {
   if (tab === "fields") {
     target.innerHTML = `
       <dl class="facts">
-        <div class="fact"><dt>目录行情行数</dt><dd>${num(summary.published_rows)}</dd></div>
+        <div class="fact"><dt>目录记录行数</dt><dd>${num(summary.published_rows)}</dd></div>
         <div class="fact"><dt>标的数</dt><dd>${summary.published_instruments == null ? "见单包" : num(summary.published_instruments)}</dd></div>
         <div class="fact"><dt>标的列</dt><dd>${esc(schema.instrument_column)}</dd></div>
         <div class="fact"><dt>时间列</dt><dd>${esc(schema.time_column)}</dd></div>
@@ -169,7 +169,7 @@ export async function detail(ctx) {
       ${table([
         { title: "字段", key: "field" },
         { title: "类型", render: (row) => esc(row.type || "待核对") },
-      ], Object.entries(schema.fields).map(([field, type]) => ({ field, type })))}
+      ], (schema.field_order || Object.keys(schema.fields)).map((field) => ({ field, type: schema.fields[field] })))}
     `;
   } else {
     await distribution(ctx, target, summary);
