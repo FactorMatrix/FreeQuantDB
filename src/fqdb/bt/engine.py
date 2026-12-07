@@ -77,9 +77,6 @@ class Engine:
             "dht_bootstrap_nodes": "",
             "enable_incoming_utp": False,
             "enable_outgoing_utp": False,
-            # The overlay supervisor verifies the socket. A TUN restart must
-            # retain its selected port instead of letting libtorrent bind again.
-            "enable_ip_notifier": False,
             "listen_system_port_fallback": False,
             "max_retry_port_bind": 0,
         }

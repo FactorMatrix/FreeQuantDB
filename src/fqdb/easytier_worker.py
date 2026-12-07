@@ -46,6 +46,11 @@ def run(options, ready_fd):
         owner = Owner(cfg, overlay_ip=options["virtual_ip"])
         try:
             ip, port = owner.engine.overlay_endpoint
+            discovered = Path(options["discovered_peers"]) if "discovered_peers" in options else None
+            if discovered is not None:
+                # Keep the bound socket across the public TUN handover. The
+                # supervisor verifies that the same listener still owns the port.
+                owner.engine.session.apply_settings({"enable_ip_notifier": False})
             with os.fdopen(ready_fd, "w") as ready:
                 print(json.dumps({"ip": ip, "port": port}), file=ready)
             # The parent opens the firewall and authorizes only this peer before acknowledging.
@@ -57,7 +62,6 @@ def run(options, ready_fd):
                 owner.peers.remove(node["ip"], node["port"])
             if peer:
                 owner.peers.add(peer["ip"], peer["port"])
-            discovered = Path(options["discovered_peers"]) if "discovered_peers" in options else None
             peers_seen = set()
             if options.get("catalog"):
                 owner.catalogs.import_local(options["catalog"])

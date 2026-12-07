@@ -39,11 +39,24 @@ network_secret = "replace-with-network-secret"
 
 勾选「使用公共备用节点」，点击「刷新公共节点」，然后保存配置。工作台从默认发布目录读取公共节点清单，并在当前数据根的 `.state/easytier-public.json` 缓存，两种角色共用这份缓存。清单有可用节点时，手填入口可留空或保留自用入口。启动时读取配置文件同级的缓存，将公共节点追加到手填入口之后。刷新失败时沿用上次缓存。发布方撤回全部节点后，再刷新会显示零个公共节点，手填入口仍可使用。[公共节点配置](../catalog/easytier.json)
 
-配置页会显示缓存中的节点数量和清单提供的公共网名。实际组网使用本地凭据文件中的网名和凭据。WSS 入口可通过 TCP 443 连接。BT 做种端使用启动时分配的虚拟网 TCP 端口。社区节点的中继策略和可用性见[公共节点目录](https://ruixuan.online/uptime/easytierv2/)。
+配置页会显示缓存中的节点数量和清单提供的公共网名。自定义组网使用本地凭据文件中的网名和凭据。WSS 入口可通过 TCP 443 连接。BT 做种端使用启动时分配的虚拟网 TCP 端口。社区节点的中继策略和可用性见[公共节点目录](https://ruixuan.online/uptime/easytierv2/)。
 
 ## 加入公开组网
 
 在「加入组网 → 公开组网」指定实例目录，可选填本地目录快照及要下载的数据包。点击保存后，在本机终端执行页面给出的启动命令。首次保存会自动获取公开组网配置，之后可手动刷新。`catalog/easytier.json` 同时发布引导节点、公开网络名、共用入网口令和 IPv4 网段。人人都可以使用该公开口令加入。自定义网络的口令与个人凭据文件请单独保管。
+
+使用 CLI 时，把 `easytier-public.json` 缓存和下面的 `public.toml` 放在同一目录。`catalog` 指向本地描述符快照，`package` 是要下载的描述符。做种实例可省略 `package`。
+
+```toml
+public_network = true
+instance_dir = "instance"
+catalog = "synthetic-catalog"
+package = "cn/stock/base/1d/2097/2097.parquet.json"
+```
+
+```sh
+sudo /absolute/path/to/venv/bin/fqdb easytier run --config "$PWD/public.toml" --worker-user "$(id -un)"
+```
 
 实例通过 EasyTier 自动取得虚拟地址，在虚拟地址上绑定 BT 端口，再通过 EasyTier 路由发布实际端口。同网里的 fqdb 实例自动发现这些 BT 节点，按原始磁力校验和下载。已发布的 Parquet 可提前放入实例的数据目录做种。下载完成后，保持此实例在线即可接力做种。中继或直连是否可用取决于实际网络和在线节点。
 
