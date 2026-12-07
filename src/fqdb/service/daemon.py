@@ -133,7 +133,8 @@ def _serve(config, port, *, bt_port=None):
                 # endpoint metadata and the data-root lock are released first.
                 owner.shutdown()
 
-        server = WorkerServer(uvicorn.Config(app, host=host, port=port, log_level="warning"))
+        # Local management checks the socket peer, never a client-supplied address.
+        server = WorkerServer(uvicorn.Config(app, host=host, port=port, log_level="warning", proxy_headers=False))
         owner.lifecycle_exiting = lambda: server.should_exit
         url = f"http://127.0.0.1:{sock.getsockname()[1]}"
 

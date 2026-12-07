@@ -24,6 +24,7 @@ from test_magnet_catalog import serve_github_snapshot
 
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="isolated EasyTier requires Linux")
+_LOCAL_CLIENT = ("127.0.0.1", 50000)
 
 
 def test_private_profile_and_port_only_peer(empty_data_root):
@@ -83,11 +84,15 @@ def test_init_does_not_select_a_root_or_start_a_worker(empty_data_root, monkeypa
 def test_gateway_edits_the_cli_profile_without_activating_or_reading_references(empty_data_root):
     owner = Owner(Config(empty_data_root / "user's test root"))
     try:
-        with TestClient(create_app(owner, "test-token"), base_url="http://127.0.0.1") as client:
+        with TestClient(
+            create_app(owner, "test-token"), base_url="http://127.0.0.1", client=_LOCAL_CLIENT,
+        ) as client:
             get = "/api/action/easytier_profile_get"
             save = "/api/action/easytier_profile_save"
             assert client.post(get, json={}).status_code == 401
             client.headers["Authorization"] = "Bearer test-token"
+            client.post("/api/action/gateway_open", json={}).raise_for_status()
+            assert client.get("/api/console/settings").json()["easytier_can_manage"] is True
             blank = client.post(get, json={}).json()
             target = Path(blank["path"])
             assert blank == {
@@ -172,6 +177,65 @@ def test_gateway_edits_the_cli_profile_without_activating_or_reading_references(
 
 
 @pytest.mark.parametrize(
+    ("peer", "proxy_headers", "container"),
+    [
+        pytest.param(("192.0.2.42", 50000), {}, False, id="remote-with-localhost-host"),
+        pytest.param(_LOCAL_CLIENT, {"Forwarded": "for=192.0.2.42"}, False, id="standard-forwarded"),
+        pytest.param(_LOCAL_CLIENT, {"X-Forwarded-For": "127.0.0.1"}, False, id="forwarded-for"),
+        pytest.param(_LOCAL_CLIENT, {"X-Forwarded-Host": "localhost"}, False, id="forwarded-host"),
+        pytest.param(_LOCAL_CLIENT, {"X-Real-IP": "127.0.0.1"}, False, id="real-ip"),
+        pytest.param(_LOCAL_CLIENT, {"Via": "1.1 loopback-proxy"}, False, id="via"),
+        pytest.param(_LOCAL_CLIENT, {}, True, id="authenticated-container-browser"),
+    ],
+)
+def test_easytier_actions_reject_nonlocal_management(empty_data_root, monkeypatch, peer, proxy_headers, container):
+    source = empty_data_root / "catalog"
+    source.mkdir()
+    (source / "easytier.json").write_text(json.dumps({
+        "schema_version": 1, "bootstrap": ["tcp://relay.example:443"],
+    }))
+    monkeypatch.setenv("FQDB_DEFAULT_CATALOG_SOURCE", str(source / "index.json"))
+    owner = Owner(Config(empty_data_root / "managed"))
+    profile = {
+        "virtual_ip": "10.97.0.3/24", "bootstrap": ["tcp://relay.example:443"],
+        "credentials": "auth.toml", "instance_dir": "../instance",
+    }
+    actions = {
+        "profile_get": {"role": "host"},
+        "profile_save": {"role": "host", "profile": profile},
+        "network_list": {},
+        "network_get": {"id": "0" * 32},
+        "network_save": {"name": "SYNTHETIC", "profile": profile},
+        "public_refresh": {},
+    }
+    try:
+        with TestClient(
+            create_app(owner, "test-token", require_gateway_session=container),
+            base_url="http://localhost", client=peer, headers=proxy_headers,
+        ) as client:
+            auth = {"Authorization": "Bearer test-token"}
+            session = client.post("/api/action/gateway_open", json={}, headers=auth)
+            session.raise_for_status()
+            if container:
+                client.get("/", params={"session": session.json()["session_id"]}).raise_for_status()
+                assert client.cookies.get("fqdb_80") == "test-token"
+            else:
+                client.headers.update(auth)
+
+            settings = client.get("/api/console/settings")
+            assert settings.status_code == 200 and settings.json()["easytier_can_manage"] is False
+            for action, payload in actions.items():
+                assert client.post(f"/api/action/easytier_{action}", json=payload).status_code == 404
+            malformed = client.post(
+                "/api/action/easytier_network%5fsave", content="{", headers={"Content-Type": "application/json"},
+            )
+            assert malformed.status_code == 404
+            assert not list((owner.config.root / ".state").glob("easytier*"))
+    finally:
+        owner.close()
+
+
+@pytest.mark.parametrize(
     ("legacy_fields", "legacy_role", "runnable"),
     [
         ({}, "host", True),
@@ -198,7 +262,7 @@ def test_gateway_keeps_role_profiles_and_legacy_separate(empty_data_root, legacy
     auth.chmod(0o600)
     try:
         with TestClient(
-            create_app(owner, "test-token"), base_url="http://127.0.0.1",
+            create_app(owner, "test-token"), base_url="http://127.0.0.1", client=_LOCAL_CLIENT,
             headers={"Authorization": "Bearer test-token"},
         ) as client:
             get = "/api/action/easytier_profile_get"
@@ -288,7 +352,7 @@ def test_refresh_public_nodes_updates_enabled_profiles_at_launch(empty_data_root
     }
     try:
         with TestClient(
-            create_app(owner, "test-token"), base_url="http://127.0.0.1",
+            create_app(owner, "test-token"), base_url="http://127.0.0.1", client=_LOCAL_CLIENT,
             headers={"Authorization": "Bearer test-token"},
         ) as client:
             get = "/api/action/easytier_profile_get"
@@ -400,7 +464,9 @@ def test_gateway_manages_independent_local_networks_and_excludes_joiners(empty_d
         "credentials": "auth.toml", "instance_dir": "../first-instance",
     }
     try:
-        with TestClient(create_app(owner, "test-token"), base_url="http://127.0.0.1") as client:
+        with TestClient(
+            create_app(owner, "test-token"), base_url="http://127.0.0.1", client=_LOCAL_CLIENT,
+        ) as client:
             listing = "/api/action/easytier_network_list"
             get = "/api/action/easytier_network_get"
             save = "/api/action/easytier_network_save"
@@ -514,7 +580,7 @@ def test_public_join_uses_current_catalog_configuration_without_private_inputs(e
     }
     try:
         with TestClient(
-            create_app(owner, "test-token"), base_url="http://127.0.0.1",
+            create_app(owner, "test-token"), base_url="http://127.0.0.1", client=_LOCAL_CLIENT,
             headers={"Authorization": "Bearer test-token"},
         ) as client:
             get = "/api/action/easytier_profile_get"

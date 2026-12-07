@@ -20,6 +20,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ..config import DataRootUnavailable, default_data_root
 from ..layout import runtime_path
+from ..service.actions import is_local_only
 from ..service.lifetime import Lifetime
 from ..util import FQDBError
 from .dashboard import Dashboard, UnknownView
@@ -50,8 +51,26 @@ def create_app(owner, token, *, require_gateway_session=False):
         )
         return secrets.compare_digest(supplied.encode(), token.encode())
 
+    def local_management(request):
+        return (
+            not require_gateway_session
+            and request.client is not None
+            and request.client.host in {"127.0.0.1", "::1"}
+            and not any(
+                name in {"forwarded", "via", "x-real-ip"} or name.startswith("x-forwarded-")
+                for name in request.headers
+            )
+        )
+
     @app.middleware("http")
     async def local_access(request: Request, call_next):
+        path = request.scope["path"]
+        root_path = request.scope.get("root_path", "").rstrip("/")
+        if root_path and path.startswith(root_path + "/"):
+            path = path[len(root_path):]
+        if path.startswith("/api/action/") and is_local_only(path.removeprefix("/api/action/").rstrip("/")):
+            if not local_management(request):
+                return JSONResponse({"detail": "Not Found"}, 404)
         host = request.url.hostname
         if host not in ("127.0.0.1", "localhost"):
             return JSONResponse({"error": "Local host required"}, 403)
@@ -60,13 +79,13 @@ def create_app(owner, token, *, require_gateway_session=False):
             return JSONResponse({"error": "Cross-origin control is disabled"}, 403)
         if request.headers.get("sec-fetch-site") == "cross-site":
             return JSONResponse({"error": "Cross-site access is disabled"}, 403)
-        if request.url.path.startswith("/api/") and not authenticated(request):
+        if path.startswith("/api/") and not authenticated(request):
             return JSONResponse({"error": "Service token required"}, 401)
         try:
             owner.config.check_available()
         except DataRootUnavailable as exc:
             return JSONResponse({"error": str(exc), "type": type(exc).__name__}, 503)
-        if request.url.path == "/" or request.url.path.startswith(
+        if path == "/" or path.startswith(
             ("/static/", "/api/console/", "/api/query")
         ):
             if not owner.lifetime.has_gateway():
@@ -141,6 +160,8 @@ def create_app(owner, token, *, require_gateway_session=False):
     def console_view(view: str, request: Request):
         try:
             result = dashboard.view(view, dict(request.query_params))
+            if view == "settings":
+                result["easytier_can_manage"] = local_management(request)
             if view == "layout":
                 desktop = {} if require_gateway_session else capabilities()
                 result.update(

@@ -188,7 +188,12 @@ export async function settings(ctx) {
   } else if (selected === "storage") {
     await bindStorageSettings(ctx, $('[data-settings-section="storage"]'))();
   } else if (selected === "easytier") {
-    await bindEasyTierSettings(ctx, $('[data-settings-section="easytier"]'));
+    const panel = $('[data-settings-section="easytier"]');
+    if (r.easytier_can_manage === false) {
+      $(".panel-body", panel).textContent = "请在宿主机的本机工作台管理 EasyTier。";
+    } else {
+      await bindEasyTierSettings(ctx, panel);
+    }
   } else if (selected === "nodes") {
     await nodes(cfg.peer_nodes);
     ctx.poll = () => nodes();

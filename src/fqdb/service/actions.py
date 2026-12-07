@@ -21,6 +21,7 @@ class Action:
     run: Callable[[Owner, dict], Any]
     locked: bool = False
     worker: bool | Callable[[dict], bool] = False
+    local_only: bool = False
 
 
 ACTIONS = {
@@ -63,12 +64,18 @@ ACTIONS = {
         locked=True,
         worker=lambda args: args.get("operation") in {"resume", "retry"},
     ),
-    "easytier_profile_get": Action(lambda owner, args: gateway_profile(owner.config, args), locked=True),
-    "easytier_profile_save": Action(lambda owner, args: save_gateway_profile(owner.config, args), locked=True),
-    "easytier_network_list": Action(lambda owner, args: gateway_networks(owner.config, args), locked=True),
-    "easytier_network_get": Action(lambda owner, args: gateway_network(owner.config, args), locked=True),
-    "easytier_network_save": Action(lambda owner, args: save_gateway_network(owner.config, args), locked=True),
-    "easytier_public_refresh": Action(lambda owner, args: refresh_public_config(owner.config, args)),
+    "easytier_profile_get": Action(lambda owner, args: gateway_profile(owner.config, args), locked=True, local_only=True),
+    "easytier_profile_save": Action(
+        lambda owner, args: save_gateway_profile(owner.config, args), locked=True, local_only=True,
+    ),
+    "easytier_network_list": Action(
+        lambda owner, args: gateway_networks(owner.config, args), locked=True, local_only=True,
+    ),
+    "easytier_network_get": Action(lambda owner, args: gateway_network(owner.config, args), locked=True, local_only=True),
+    "easytier_network_save": Action(
+        lambda owner, args: save_gateway_network(owner.config, args), locked=True, local_only=True,
+    ),
+    "easytier_public_refresh": Action(lambda owner, args: refresh_public_config(owner.config, args), local_only=True),
     "settings": Action(lambda owner, args: owner.peers.settings(args), locked=True),
     "subscribe": Action(lambda owner, args: owner.subscriptions.subscribe(args), locked=True),
     "unsubscribe": Action(lambda owner, args: owner.subscriptions.unsubscribe(args["id"]), locked=True),
@@ -85,6 +92,11 @@ ACTIONS = {
     "priority_enable": Action(lambda owner, args: owner.peers.enable_priority(**args), locked=True),
     "priority_list": Action(lambda owner, args: owner.peers.priority_status(), locked=True),
 }
+
+
+def is_local_only(name):
+    action = ACTIONS.get(name)
+    return action is not None and action.local_only
 
 
 def dispatch(owner, name, args):
