@@ -110,6 +110,8 @@ def check_daily_schedule(page, client, evidence):
 
     expect(daily.get_by_role("button", name="下载", exact=True)).to_be_visible()
     expect(daily).to_contain_text("暂无下载任务")
+    page.locator('.sidebar [data-page="settings"]').click()
+    page.locator('[data-settings-tab="sources"]').click()
     page.locator("#catalog-schedule").click()
     expect(dialog).to_be_visible()
     expect(scope).to_have_text("仅同步目录")
@@ -122,6 +124,7 @@ def check_daily_schedule(page, client, evidence):
     catalog = saved_schedules()["catalog"]
     assert "dataset" not in catalog and catalog["download"] is False and catalog["interval"] == 3 * 3600
 
+    page.locator('.sidebar [data-page="downloads"]').click()
     daily.get_by_role("button", name="订阅", exact=True).click()
     expect(dialog).to_be_visible()
     expect(dialog).to_have_attribute("data-scope", daily_id)
@@ -241,7 +244,7 @@ def main():
                 )
                 endpoint, session = client.open_gateway()
                 page.goto(endpoint["url"] + "/?session=" + session["session_id"] + "#/downloads")
-                expect(page.locator("#catalog-schedule")).to_be_visible()
+                expect(page.locator("#catalog-schedule")).to_have_count(0)
                 expect(page.locator("#provider-state")).to_have_count(0)
                 assert runtime_reads == []
                 if name == "ready":

@@ -5,33 +5,34 @@ import {
   pill,
   table,
 } from "../ui.js";
+import { mountCatalogSource } from "../components/catalog-source.js";
 import { bindEasyTierSettings } from "../components/easytier-settings.js";
 import { bindStorageSettings } from "../components/storage-settings.js";
+import { mountSubscriptionDialog } from "../components/subscriptions.js";
+
+const tabs = [
+  ["transfer", "任务参数"],
+  ["sources", "数据源"],
+  ["nodes", "下载节点"],
+  ["easytier", "EasyTier"],
+  ["storage", "存储"],
+];
 
 export async function settings(ctx) {
-  const tab = ctx.routeParams.get("tab");
-  if (tab === "sources") {
-    const params = new URLSearchParams(ctx.routeParams);
-    params.delete("tab");
-    location.replace("#/downloads" + (params.size ? "?" + params : ""));
-    return;
-  }
-  const r = await ctx.api("settings");
+  const requested = ctx.routeParams.get("tab") || ctx.state.settingsTab;
+  const selected = tabs.some(([key]) => key === requested) ? requested : "transfer";
+  ctx.state.settingsTab = selected;
+  const r = selected === "sources" ? null : await ctx.api("settings");
   if (!ctx.live()) return;
-  const cfg = r.settings;
+  const cfg = r?.settings;
   $("#view").innerHTML = `
-    <nav class="detail-tabs tabs" id="settings-tabs" aria-label="设置分类">${[
-      ["transfer", "任务参数"],
-      ["nodes", "下载节点"],
-      ["easytier", "EasyTier"],
-      ["storage", "存储"],
-    ]
+    <nav class="detail-tabs tabs" id="settings-tabs" aria-label="设置分类">${tabs
       .map(
         ([k, t]) =>
-          `<button type="button" data-settings-tab="${k}" class="tab">${t}</button>`,
+          `<button type="button" data-settings-tab="${k}" class="tab${k === selected ? " active" : ""}" aria-selected="${k === selected}">${t}</button>`,
       )
       .join("")}</nav>
-    <section class="panel" data-settings-section="transfer"><div class="panel-header"><h2>任务参数</h2></div><div class="panel-body"><form id="settings-form" class="form-grid">${[
+    <section class="panel" data-settings-section="transfer" ${selected === "transfer" ? "" : "hidden"}><div class="panel-header"><h2>任务参数</h2></div><div class="panel-body"><form id="settings-form" class="form-grid">${[
       ["max_active", "并发下载数", 1],
       ["connections_limit", "连接上限", 1],
       ["peer_timeout", "停滞超时（秒）", 1],
@@ -39,13 +40,19 @@ export async function settings(ctx) {
     ]
       .map(
         ([k, t, min]) =>
-          `<label>${t}<input name="${k}" type="number" value="${cfg[k]}" min="${min}"></label>`,
+          `<label>${t}<input name="${k}" type="number" value="${cfg?.[k] ?? ""}" min="${min}"></label>`,
       )
       .join(
         "",
       )}<div class="full action-row"><button class="button button-primary">保存设置</button></div></form></div></section>
-    <section class="panel" data-settings-section="nodes">
-      <div class="panel-header"><h2>下载节点</h2><span class="panel-meta">自动发现${cfg.discovery ? "已开启" : "已关闭"}</span></div>
+    <section class="panel catalog-source" data-settings-section="sources" ${selected === "sources" ? "" : "hidden"} aria-labelledby="catalog-source-title">
+      <div class="panel-header"><h2 id="catalog-source-title">数据源</h2><div class="action-row">
+        <span class="panel-meta" id="catalog-source-status" role="status"></span>
+        <button class="text-link" id="catalog-schedule" type="button" disabled>定时同步目录</button></div></div>
+      <div class="panel-body"></div>
+    </section>
+    <section class="panel" data-settings-section="nodes" ${selected === "nodes" ? "" : "hidden"}>
+      <div class="panel-header"><h2>下载节点</h2><span class="panel-meta">自动发现${cfg?.discovery ? "已开启" : "已关闭"}</span></div>
       <div id="peer-nodes"></div>
       <div class="panel-body"><form id="peer-node-form" class="form-grid">
         <label>下载节点 IP<input name="ip" required placeholder="IPv4 / IPv6"></label>
@@ -55,28 +62,16 @@ export async function settings(ctx) {
         <div class="full action-row"><button class="button" id="peer-node-save">添加下载节点</button><button class="button" type="button" id="peer-node-reset" hidden>取消编辑</button></div>
       </form></div>
     </section>
-    <section class="panel" data-settings-section="easytier" hidden>
+    <section class="panel" data-settings-section="easytier" ${selected === "easytier" ? "" : "hidden"}>
       <div class="panel-header"><h2>EasyTier 组网下载</h2><span class="panel-meta" id="easytier-state"></span></div>
       <div class="panel-body"><p class="panel-note">正在读取本地配置…</p></div>
     </section>
-    <section class="panel" data-settings-section="storage"><div class="panel-header"><h2>数据位置</h2></div><div class="panel-body"></div></section>`;
-  const loadEasyTier = bindEasyTierSettings(ctx, $('[data-settings-section="easytier"]'));
-  const loadStorage = bindStorageSettings(ctx, $('[data-settings-section="storage"]'));
-  async function selectSettings(tab, snapshot) {
-    ctx.state.settingsTab = tab;
-    $$("[data-settings-tab]").forEach((b) => {
-      b.classList.toggle("active", b.dataset.settingsTab === tab);
-      b.setAttribute("aria-selected", String(b.dataset.settingsTab === tab));
-    });
-    $$("[data-settings-section]").forEach((panel) => {
-      panel.hidden = panel.dataset.settingsSection !== tab;
-    });
-    if (tab === "storage") await loadStorage();
-    if (tab === "nodes") await nodes(snapshot?.settings.peer_nodes);
-    if (tab === "easytier") await loadEasyTier();
-  }
+    <section class="panel" data-settings-section="storage" ${selected === "storage" ? "" : "hidden"}><div class="panel-header"><h2>数据位置</h2></div><div class="panel-body"></div></section>
+    <dialog id="subscription-editor" class="drawer" aria-labelledby="subscription-title"></dialog>`;
   $$("[data-settings-tab]").forEach((b) => {
-    b.onclick = () => ctx.run(() => selectSettings(b.dataset.settingsTab));
+    b.onclick = () => {
+      if (b.dataset.settingsTab !== selected) ctx.navigate("settings", { tab: b.dataset.settingsTab });
+    };
   });
   const nodeForm = $("#peer-node-form");
   let nodeRows = [];
@@ -170,10 +165,29 @@ export async function settings(ctx) {
       ctx.toast("任务参数已保存。");
     });
   };
-  const selected = ctx.routeChanged && tab ? tab : ctx.state.settingsTab;
-  const available = $$("[data-settings-tab]").some((button) => button.dataset.settingsTab === selected);
-  await selectSettings(available ? selected : "transfer", r);
-  ctx.poll = async () => {
-    if (ctx.state.settingsTab === "nodes") await nodes();
-  };
+  if (selected === "sources") {
+    const schedule = $("#catalog-schedule");
+    let autoOpenSchedule = ctx.routeChanged && ctx.routeParams.get("schedule") === "1";
+    const subscription = mountSubscriptionDialog(ctx, $("#subscription-editor"), async () => {
+      updateSchedule(await ctx.api("settings"));
+    });
+    function updateSchedule(result) {
+      if (!ctx.live()) return;
+      subscription.update(result.subscriptions, result.settings.sources[0]);
+      schedule.disabled = false;
+      if (autoOpenSchedule) {
+        autoOpenSchedule = false;
+        subscription.open(null, schedule);
+      }
+    }
+    schedule.onclick = () => subscription.open(null, schedule);
+    ctx.run(() => mountCatalogSource(ctx, $(".catalog-source"), updateSchedule));
+  } else if (selected === "storage") {
+    await bindStorageSettings(ctx, $('[data-settings-section="storage"]'))();
+  } else if (selected === "easytier") {
+    await bindEasyTierSettings(ctx, $('[data-settings-section="easytier"]'))();
+  } else if (selected === "nodes") {
+    await nodes(cfg.peer_nodes);
+    ctx.poll = () => nodes();
+  }
 }

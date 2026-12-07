@@ -1,7 +1,7 @@
 import { $, esc, num } from "../ui.js";
 import { waitJob } from "./jobs.js";
 
-function catalogError(message) {
+export function catalogError(message) {
   // Report recognized diagnostics without copying request URLs, paths or credentials into the page.
   const status = message.match(/(?:HTTP\s+|(?:Client|Server) error ')([45]\d{2})\b/i);
   if (status) return `目录源返回 HTTP ${status[1]}。`;
@@ -13,6 +13,16 @@ function catalogError(message) {
   if (/Cannot read catalog object/i.test(message)) return "无法读取目录源文件。";
   if (/Catalog index|Invalid .*path|Invalid package|Expected version/i.test(message)) return "目录内容校验失败。";
   return "";
+}
+
+export function catalogRefreshMessage(result) {
+  const count = (key) => Array.isArray(result[key]) ? result[key].length : result[key];
+  const parts = [
+    ["added", "新增"], ["updated", "更新"],
+    ["hidden", "手工隐藏"], ["removed", "撤下"],
+  ].filter(([key]) => count(key) > 0).map(([key, label]) => `${label} ${num(count(key))}`);
+  const synced = result.transport === "github_archive" ? "目录已通过 GitHub 官方归档同步" : "目录已同步";
+  return parts.length ? `${synced} · ${parts.join("，")}` : `${synced}，无变更`;
 }
 
 export function bindCatalogRefresh(ctx, button = $("#refresh-magnets")) {
@@ -30,13 +40,7 @@ export function bindCatalogRefresh(ctx, button = $("#refresh-magnets")) {
       const result = await waitJob(ctx, jobId, (row) => { jobStatus = row.status; });
       await ctx.reloadSummary();
       await ctx.render();
-      const count = (key) => Array.isArray(result[key]) ? result[key].length : result[key];
-      const parts = [
-        ["added", "新增"], ["updated", "更新"],
-        ["hidden", "手工隐藏"], ["removed", "撤下"],
-      ].filter(([key]) => count(key) > 0).map(([key, label]) => `${label} ${num(count(key))}`);
-      const synced = result.transport === "github_archive" ? "目录已通过 GitHub 官方归档同步" : "目录已同步";
-      showResult(parts.length ? `${synced} · ${parts.join("，")}` : `${synced}，无变更`);
+      showResult(catalogRefreshMessage(result));
     } catch (error) {
       output.classList.add("error-callout");
       if (jobStatus === "complete") {

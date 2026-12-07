@@ -1,4 +1,3 @@
-import { mountCatalogSource } from "../components/catalog-source.js";
 import { mountDownloadDialog } from "../components/download-dialog.js";
 import { mountSubscriptionDialog } from "../components/subscriptions.js";
 import { transferButtons, transferDialogs, updateSubscribeButton } from "../components/dataset-transfer.js";
@@ -127,14 +126,9 @@ export async function downloads(ctx) {
   ctx.state.downloadPreset = null;
   const settingsOpen = ctx.state.transferSettingsOpen;
   $("#view").innerHTML = `
-    <section class="panel catalog-source" aria-labelledby="catalog-source-title">
-      <div class="panel-header"><h2 id="catalog-source-title">数据源</h2><div class="action-row">
-        <span class="panel-meta" id="catalog-source-status" role="status"></span>
-        <button class="text-link" id="catalog-schedule" type="button" disabled>定时同步目录</button></div></div>
-      <div class="panel-body"></div>
-    </section>
     <section class="panel" aria-labelledby="transfer-list-title">
-      <div class="panel-header"><h2 id="transfer-list-title">数据传输</h2></div>
+      <div class="panel-header"><h2 id="transfer-list-title">数据传输</h2>
+        <a class="text-link" href="#/settings?tab=sources">数据源设置</a></div>
       <div id="transfer-datasets"></div>
     </section>
     <details class="panel ops-transfer-settings" id="transfer-settings" ${settingsOpen ? "open" : ""}>
@@ -144,7 +138,6 @@ export async function downloads(ctx) {
     ${transferDialogs}`;
 
   const list = $("#transfer-datasets");
-  const catalogSchedule = $("#catalog-schedule");
   const elements = new Map();
   let rows = new Map();
   let groups = [];
@@ -158,24 +151,19 @@ export async function downloads(ctx) {
   let historyRequest = 0;
   let historySnapshot;
   let tasksRequest = 0;
-  let catalogSchedulePending = ctx.routeChanged && ctx.routeParams.get("tab") === "catalog-schedule";
+  let subscriptionsRequest;
   const download = mountDownloadDialog(ctx, $("#download-dialog"), refreshTasks);
-  const subscription = mountSubscriptionDialog(ctx, $("#subscription-editor"), async () => {
-    const result = await ctx.api("settings");
-    if (ctx.live()) updateSubscriptions(result);
-  });
-  function updateSubscriptions(result) {
-    subscriptions = result.subscriptions;
-    subscription.update(subscriptions, result.settings.sources[0]);
-    subscriptionsReady = true;
-    catalogSchedule.disabled = false;
-    drawRows();
-    if (catalogSchedulePending) {
-      catalogSchedulePending = false;
-      subscription.open(null, catalogSchedule);
-    }
+  const subscription = mountSubscriptionDialog(ctx, $("#subscription-editor"), refreshSubscriptions);
+  function refreshSubscriptions() {
+    subscriptionsRequest ||= ctx.api("settings").then((result) => {
+      if (!ctx.live()) return;
+      subscriptions = result.subscriptions;
+      subscription.update(subscriptions, result.settings.sources[0]);
+      subscriptionsReady = true;
+      drawRows();
+    }).finally(() => { subscriptionsRequest = null; });
+    return subscriptionsRequest;
   }
-  catalogSchedule.onclick = () => subscription.open(null, catalogSchedule);
 
   function createRow(row) {
     const el = document.createElement("article");
@@ -308,7 +296,7 @@ export async function downloads(ctx) {
     else openHistory(row.key);
   };
   drawRows();
-  ctx.run(() => mountCatalogSource(ctx, $(".catalog-source"), updateSubscriptions));
+  ctx.run(refreshSubscriptions);
   if (preset && rows.has(keyOf(preset))) {
     const key = keyOf(preset);
     download(rows.get(key), preset, $("[data-download]", elements.get(key)));
@@ -335,5 +323,5 @@ export async function downloads(ctx) {
   };
   if (settingsOpen) ctx.run(updateSettings);
   ctx.run(refreshTasks);
-  ctx.poll = () => Promise.all([refreshTasks(), updateSettings()]);
+  ctx.poll = () => Promise.all([refreshTasks(), updateSettings(), subscriptionsReady ? null : refreshSubscriptions()]);
 }

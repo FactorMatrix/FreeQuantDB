@@ -229,31 +229,36 @@ class MagnetCatalog:
             raise FQDBError("磁力目录正在更新，请稍后刷新。")
         return package
 
-    def _read_remote(self, source, official):
+    @staticmethod
+    def _read_remote(source, official, read, *, cache_dir=None):
         with httpx.Client() as client:
             def fetch(relative):
                 try:
-                    return read_source(source, relative, cache_dir=self.state / "http", client=client)
+                    return read_source(source, relative, cache_dir=cache_dir, client=client)
                 except (OSError, ValueError, httpx.HTTPError) as exc:
                     raise FQDBError(f"Cannot read catalog object {relative}: {exc}") from exc
 
             try:
-                return self._fetch_snapshot(fetch), None
+                return read(fetch), None
             except FQDBError as raw_error:
                 if not official or not _request_failed(raw_error):
                     raise
                 try:
-                    with github_archive_reader(client) as read:
-                        return self._fetch_snapshot(read), "github_archive"
+                    with github_archive_reader(client) as archive_read:
+                        return read(archive_read), "github_archive"
                 except (ValueError, OSError, httpx.HTTPError) as exc:
                     raise FQDBError(f"{raw_error}. GitHub archive fallback failed: {exc}") from exc
 
     @staticmethod
-    def _fetch_snapshot(fetch):
+    def _fetch_index(fetch):
         try:
-            index = parse_root(json_object(fetch("index.json")))
+            return parse_root(json_object(fetch("index.json")))
         except FQDBError as exc:
             raise FQDBError(f"Catalog index: {exc}") from exc
+
+    @classmethod
+    def _fetch_snapshot(cls, fetch):
+        index = cls._fetch_index(fetch)
         payloads = {}
         identities = set()
         for path in index["datasets"] + index["packages"]:
@@ -267,11 +272,20 @@ class MagnetCatalog:
             payloads[path] = payload
         return payloads
 
+    def test_source(self, source):
+        """Read and validate a fresh root index without modifying the catalog or HTTP cache."""
+        root = source_root(source)
+        index, transport = self._read_remote(root, root == source_root(OFFICIAL_SOURCE), self._fetch_index)
+        result = {key: len(index[key]) for key in ("datasets", "packages")}
+        if transport is not None:
+            result["transport"] = transport
+        return result
+
     def _records(self):
         content = _read(self.sync_state)
         return json_object(content)["files"] if content is not None else {}
 
-    def _sync_changes(self, remote, records, *, official):
+    def _sync_changes(self, remote, records, *, source, official):
         changes, added, updated, removed = {}, [], [], []
         available = {path: _read(self._path(path)) for path in records.keys() | remote.keys()}
         for path, record in records.items():
@@ -291,14 +305,22 @@ class MagnetCatalog:
             if current != payload:
                 changes[path] = payload
                 (added if current is None else updated).append(path)
-            records[path] = {"digest": _digest(payload), "hidden": False}
+            owner = record.get("source") if record and current == payload else None
+            records[path] = {"digest": _digest(payload), "hidden": False, "source": owner or source}
         if not official:
-            for path in records.keys() - remote.keys():
-                current = available[path]
-                if current is not None and _digest(current) == records[path]["digest"]:
-                    changes[path] = None
-                    removed.append(path)
-                    del records[path]
+            candidates = {
+                path for path in records.keys() - remote.keys()
+                if records[path].get("source") == source
+                and available[path] is not None and _digest(available[path]) == records[path]["digest"]
+            }
+            for path in candidates:
+                if path.endswith("/index.json") and any(
+                    child not in candidates for child in self._paths("*.parquet.json", path.removesuffix("/index.json"))
+                ):
+                    continue
+                changes[path] = None
+                removed.append(path)
+                del records[path]
         return changes, {"added": sorted(added), "updated": sorted(updated), "removed": sorted(removed)}
 
     def sync(self, source=OFFICIAL_SOURCE):
@@ -308,10 +330,10 @@ class MagnetCatalog:
         self.state.mkdir(parents=True, exist_ok=True)
         # Serialize syncs without preventing offline readers from scanning while HTTP is in flight.
         with FileLock(self.state / "sync.lock", timeout=30):
-            remote, transport = self._read_remote(source, official)
+            remote, transport = self._read_remote(source, official, self._fetch_snapshot, cache_dir=self.state / "http")
             with self._locked():
                 records = self._records()
-                changes, result = self._sync_changes(remote, records, official=official)
+                changes, result = self._sync_changes(remote, records, source=source, official=official)
                 if changes or records != self._records():
                     self._commit(changes, records)
                 scan = self._scan(changed=set(result["added"] + result["updated"]))

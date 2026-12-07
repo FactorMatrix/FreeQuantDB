@@ -166,11 +166,16 @@ def check_browser(root):
                 errors = []
                 page.on("pageerror", lambda error: errors.append(str(error)))
                 page.goto(endpoint["url"] + "/?session=" + session["session_id"])
-                page.locator('.sidebar [data-page="downloads"]').click()
+                page.locator('.sidebar [data-page="settings"]').click()
+                page.locator('[data-settings-tab="sources"]').click()
                 page.get_by_role("textbox", name="数据源地址", exact=True).fill(str(mirror))
-                with page.expect_response("**/api/action/source") as added:
-                    page.get_by_role("button", name="验证并设为默认").click()
+                with page.expect_response("**/api/action/catalog_source_save") as added:
+                    page.get_by_role("button", name="添加数据源", exact=True).click()
                 assert added.value.ok, added.value.text()
+                source = page.locator(f'[data-catalog-source="{mirror}"]')
+                source.get_by_role("button", name="刷新磁力链接", exact=True).click()
+                expect(source.locator("[data-source-result]")).to_contain_text("目录已同步")
+                page.locator('.sidebar [data-page="downloads"]').click()
                 for scope in packages:
                     expect(page.locator(f'.transfer-dataset-row[data-scope="{scope}"]')).to_be_visible()
                 for scope in packages:

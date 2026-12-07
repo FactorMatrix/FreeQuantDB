@@ -359,6 +359,12 @@ async function render() {
     requested = "downloads";
     history.replaceState(null, "", `#/downloads${parsed.search}`);
   }
+  if (requested === "downloads" && parsed.searchParams.get("tab") === "catalog-schedule") {
+    requested = "settings";
+    parsed.searchParams.set("tab", "sources");
+    parsed.searchParams.set("schedule", "1");
+    history.replaceState(null, "", `#/settings${parsed.search}`);
+  }
   state.page = Object.hasOwn(routes, requested) ? requested : "overview";
   const route = routes[state.page];
   const changedRoute = state.lastHash !== location.hash;

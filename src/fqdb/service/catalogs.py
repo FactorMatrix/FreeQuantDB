@@ -10,6 +10,7 @@ from stat import S_ISREG
 from ..bt.torrents import MAX_METADATA, torrent_cache_path, validate_daily, verify_pieces
 from ..catalog.magnet import OFFICIAL_SOURCE, MagnetCatalog
 from ..catalog.models import Entry
+from ..catalog.remote import source_root
 from ..storage.market import local_sparse_dates
 from ..util import FQDBError, day, now, safe_path, sha256
 from ..validation.coverage import dates
@@ -495,6 +496,46 @@ class Catalogs:
             sources = self.config.read()["sources"]
             self.config.update(sources=[source, *(item for item in sources if item != source)])
         return result
+
+    @staticmethod
+    def _source_address(source):
+        if not isinstance(source, str) or not source.strip() or not source.strip().isprintable():
+            raise FQDBError("A catalog source address is required")
+        return source.strip()
+
+    def save_source(self, source, previous=None, make_default=False):
+        """Save a catalog address independently from refreshing its snapshot."""
+        if type(make_default) is not bool:
+            raise FQDBError("make_default must be boolean")
+        source = self._source_address(source)
+        root = source_root(source)
+        saved = list(self.config.read()["sources"] or [OFFICIAL_SOURCE])
+        duplicate = None
+        for index, item in enumerate(saved):
+            try:
+                if source_root(item) == root:
+                    duplicate = index
+                    break
+            except (ValueError, OSError):
+                continue
+        if previous is not None:
+            if previous not in saved:
+                raise FQDBError("The catalog source no longer exists")
+            index = saved.index(previous)
+            if duplicate is not None and duplicate != index:
+                raise FQDBError("The catalog source already exists")
+            saved[index] = source
+        elif duplicate is not None:
+            index = duplicate
+        else:
+            index = len(saved)
+            saved.append(source)
+        if make_default:
+            saved.insert(0, saved.pop(index))
+        return {"sources": self.config.update(sources=saved)["sources"]}
+
+    def test_source(self, source):
+        return self.catalog.test_source(self._source_address(source))
 
     def remove(self, source):
         sources = self.config.read()["sources"]

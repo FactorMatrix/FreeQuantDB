@@ -18,6 +18,8 @@ import pytest
 from fqdb.catalog import magnet
 from fqdb.catalog.magnet import OFFICIAL_SOURCE, MagnetCatalog, dataset_path, package_path
 from fqdb.catalog.remote import GITHUB_ARCHIVE_URL
+from fqdb.config import Config
+from fqdb.service.core import Owner
 from fqdb.util import FQDBError
 
 SCOPE = "cn/stock/base/1d"
@@ -120,6 +122,74 @@ def test_same_http_source_discovers_added_packages_and_offline_mirror(data_root)
         catalog.sync(address)
     assert [row["period"] for row in catalog.scan()["packages"]] == ["2005", "202601", "20261117"]
     assert MagnetCatalog(data_root / "fresh-mirror-client").sync(root)["packages"][0]["info_hash"] == "a" * 40
+
+
+def test_source_settings_and_testing_do_not_sync_catalog(data_root):
+    first = install_mirror(data_root / "first", {ANNUAL: description(DAY, "a")})
+    missing = str(data_root / "not-created")
+    owner = Owner(Config(data_root / "reader"))
+    try:
+        with http_mirror(first) as (address, requests):
+            assert owner.dispatch("catalog_source_save", {"source": address})["sources"] == [
+                OFFICIAL_SOURCE, address,
+            ]
+            assert owner.dispatch("catalog_source_save", {"source": missing})["sources"] == [
+                OFFICIAL_SOURCE, address, missing,
+            ]
+            assert requests == []
+            assert owner.dispatch("catalog_source_test", {"source": address}) == {"datasets": 1, "packages": 1}
+            assert requests == [("/index.json", None)]
+            assert not owner.catalogs.catalog.state.exists()
+            with pytest.raises(FQDBError, match="Cannot read catalog object index.json"):
+                owner.dispatch("catalog_source_test", {"source": missing})
+
+            result = owner.dispatch("catalog_refresh", {"source": address})
+            assert set(result["added"]) == {DATASET, ANNUAL}
+            assert owner.config.read()["sources"] == [OFFICIAL_SOURCE, address, missing]
+            assert owner.store.tasks() == []
+            edited = str(data_root / "edited")
+            assert owner.dispatch("catalog_source_save", {"source": edited, "previous": missing})["sources"] == [
+                OFFICIAL_SOURCE, address, edited,
+            ]
+            assert owner.dispatch("catalog_source_save", {"source": address, "make_default": True})["sources"] == [
+                address, OFFICIAL_SOURCE, edited,
+            ]
+    finally:
+        owner.close()
+
+
+def test_mirror_refresh_keeps_packages_owned_by_other_sources(data_root):
+    first = install_mirror(data_root / "first", {ANNUAL: description(DAY, "a")})
+    second = install_mirror(data_root / "second", {MONTHLY: description("2026-01-05", "b")})
+    catalog = MagnetCatalog(data_root / "reader")
+    catalog.sync(first)
+    result = catalog.sync(second)
+    assert not result["removed"]
+    assert {package["path"] for package in result["packages"]} == {ANNUAL, MONTHLY}
+
+    write(first, "index.json", {"schema_version": 5, "datasets": [], "packages": []})
+    removed = catalog.sync(first)
+    assert removed["removed"] == [ANNUAL]
+    assert [row["path"] for row in removed["packages"]] == [MONTHLY]
+    assert [row["path"] for row in removed["datasets"]] == [DATASET]
+
+
+def test_legacy_paths_keep_unknown_ownership_until_observed(data_root):
+    first = install_mirror(data_root / "first", {ANNUAL: description(DAY, "a")})
+    second = install_mirror(data_root / "second", {MONTHLY: description("2026-01-05", "b")})
+    catalog = MagnetCatalog(data_root / "reader")
+    catalog.sync(first)
+    records = json.loads(catalog.sync_state.read_bytes())
+    for record in records["files"].values():
+        del record["source"]
+    catalog.sync_state.write_text(json.dumps(records))
+
+    assert catalog.sync(second)["removed"] == []
+    catalog.sync(first)
+    install_mirror(first, {})
+    retired = catalog.sync(first)
+    assert retired["removed"] == [ANNUAL]
+    assert [row["path"] for row in retired["packages"]] == [MONTHLY]
 
 
 def test_manually_edited_and_deleted_objects_survive_mirror_updates(data_root):

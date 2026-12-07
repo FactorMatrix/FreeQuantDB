@@ -7,6 +7,7 @@ script creates synthetic descriptors and one synthetic local Parquet file.
 import argparse
 from contextlib import contextmanager
 from datetime import date
+import json
 import os
 from pathlib import Path
 import re
@@ -19,7 +20,6 @@ from playwright.sync_api import expect, sync_playwright
 
 os.environ["FQDB_AUTOSTART"] = "0"
 
-from fqdb.catalog.magnet import OFFICIAL_SOURCE
 from fqdb.catalog.magnet_manifest import SCHEMA_VERSION, dataset_path, package_path
 from fqdb.demo import market_frame, market_schema
 from fqdb.publish.publisher import Publisher
@@ -166,36 +166,95 @@ def check_empty_refresh(browser, root):
 
 
 def check_catalog_source(page, client, mirror):
-    page.locator('.sidebar [data-page="settings"]').click()
-    expect(page.locator('[data-settings-tab="storage"]')).to_be_visible()
-    expect(page.locator('[data-settings-tab="sources"], #source-form')).to_have_count(0)
+    alternate = mirror.with_name("SYNTHETIC-alternate")
+    missing = mirror.with_name("SYNTHETIC-missing-mirror")
+    scope = "xx/bond/alternate/daily"
+    index = dataset_path(scope)
+    descriptor = package_path(scope, "20261118")
+    atomic_json(alternate / "index.json", {"schema_version": SCHEMA_VERSION, "datasets": [index], "packages": [descriptor]})
+    atomic_json(alternate / index, dataset("合成第二数据源", ["symbol", "date", "value"], "symbol", "date"))
+    atomic_json(alternate / descriptor, package("2026-11-18", "2026-11-18", 1400, "magnet:?xt=urn:btih:" + "35" * 20))
+
     page.locator('.sidebar [data-page="downloads"]').click()
+    expect(page.get_by_role("textbox", name="数据源地址", exact=True)).to_have_count(0)
+    page.locator('.sidebar [data-page="settings"]').click()
+    page.locator('[data-settings-tab="sources"]').click()
     address = page.get_by_role("textbox", name="数据源地址", exact=True)
-    source_status = page.locator("#catalog-source-status")
     expect(address).to_be_visible()
-    expect(address).to_have_value(str(mirror))
-    page.get_by_role("button", name="填入 GitHub 默认地址").click()
-    expect(address).to_have_value(OFFICIAL_SOURCE)
-    expect(source_status).to_have_text("尚未保存")
-    assert client.config.read()["sources"] == [str(mirror)]
 
-    page.locator("#catalog-source-advanced > summary").click()
-    page.locator("[data-remove-source]").click()
-    expect(source_status).to_have_text("当前数据源为 GitHub 官方目录。")
-    expect(address).to_have_value(OFFICIAL_SOURCE)
-    assert client.config.read()["sources"] == []
+    def row(source):
+        return page.locator(f"[data-catalog-source={json.dumps(str(source))}]")
 
-    address.fill(str(mirror))
-    with page.expect_response("**/api/action/source") as saved:
-        page.get_by_role("button", name="验证并设为默认").click()
-    assert saved.value.ok and client.config.read()["sources"] == [str(mirror)]
-    expect(source_status).to_have_text("已设为默认")
+    def action(source, name):
+        return row(source).locator(f'[data-source-action="{name}"]')
+
+    def task_states():
+        return [(item["id"], item["status"]) for item in client.get("/api/status")["tasks"]]
+
+    expect(row(mirror).locator(".catalog-source-default")).to_have_text("默认")
+    for source in (alternate, missing):
+        address.fill(str(source))
+        with page.expect_response("**/api/action/catalog_source_save") as saved:
+            page.get_by_role("button", name="添加数据源", exact=True).click()
+        assert saved.value.ok and saved.value.request.post_data_json["source"] == str(source)
+        expect(row(source)).to_be_visible()
+    configured = [str(mirror), str(alternate), str(missing)]
+    assert client.config.read()["sources"] == configured
+    catalog = client.config.root / "catalog"
+    original = catalog / dataset_path("cn/stock/base/1d")
+    original_bytes = original.read_bytes()
+    tasks = task_states()
+    assert not (catalog / index).exists()
+
+    with page.expect_response("**/api/action/catalog_source_test") as tested:
+        expect(action(alternate, "test")).to_have_text("测试链接")
+        action(alternate, "test").click()
+    assert tested.value.ok and tested.value.request.post_data_json == {"source": str(alternate)}
+    assert tested.value.json()["datasets"] == tested.value.json()["packages"] == 1
+    expect(row(alternate).locator("[data-source-result]")).to_have_text("链接正常 · 1 个数据集，1 个数据包")
+    with page.expect_response("**/api/action/catalog_source_test") as tested:
+        action(missing, "test").click()
+    assert not tested.value.ok and tested.value.request.post_data_json == {"source": str(missing)}
+    expect(row(missing).locator("[data-source-result]")).to_contain_text("测试链接失败")
+    expect(row(alternate).locator("[data-source-result]")).to_have_text("链接正常 · 1 个数据集，1 个数据包")
+    assert client.config.read()["sources"] == configured
+    assert original.read_bytes() == original_bytes and not (catalog / index).exists()
+    assert task_states() == tasks
+
+    with page.expect_response("**/api/action/job_submit") as submitted:
+        expect(action(alternate, "refresh")).to_have_text("刷新磁力链接")
+        action(alternate, "refresh").click()
+    assert submitted.value.ok
+    assert submitted.value.request.post_data_json == {"kind": "catalog_refresh", "args": {"source": str(alternate)}}
+    expect(row(alternate).locator("[data-source-result]")).to_contain_text("目录已同步")
+    assert (catalog / index).is_file() and original.read_bytes() == original_bytes
+    assert client.config.read()["sources"] == configured and task_states() == tasks
+
+    row(alternate).get_by_text("管理", exact=True).click()
+    with page.expect_response("**/api/action/catalog_source_save") as saved:
+        action(alternate, "default").click()
+    assert saved.value.ok
+    assert client.config.read()["sources"] == [str(alternate), str(mirror), str(missing)]
+    expect(row(alternate).locator(".catalog-source-default")).to_have_text("默认")
     page.reload()
-    expect(address).to_have_value(str(mirror))
+    expect(row(alternate).locator(".catalog-source-default")).to_have_text("默认")
+    expect(page.locator("[data-catalog-source]")).to_have_count(3)
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+    for name in ("refresh", "test"):
+        assert action(alternate, name).evaluate("e => e.getBoundingClientRect().right <= innerWidth")
+    page.set_viewport_size({"width": 1440, "height": 1000})
+    row(missing).get_by_text("管理", exact=True).click()
+    with page.expect_response("**/api/action/source_remove") as removed:
+        action(missing, "remove").click()
+    assert removed.value.ok
+    expect(row(missing)).to_have_count(0)
+    assert client.config.read()["sources"] == [str(alternate), str(mirror)]
+    page.locator('.sidebar [data-page="downloads"]').click()
     rows = page.locator(".transfer-dataset-row")
-    expect(rows).to_have_count(3)
+    expect(rows).to_have_count(4)
     assert set(rows.evaluate_all("rows => rows.map(row => row.dataset.scope)")) == {
-        "cn/stock/base/1d", "cn/etf/base/1d", "xx/index/constituents/daily"
+        "cn/stock/base/1d", "cn/etf/base/1d", "xx/index/constituents/daily", scope,
     }
     for row in rows.all():
         expect(row.locator("[data-subscribe]")).to_have_text("订阅")
@@ -498,7 +557,8 @@ def main():
         assert errors == [], errors
         print(
             "Chromium verified searchable catalog, mobile width, coverage filters, package audit, "
-            "missing magnet, refresh, subscriptions and downloads from datasets, failure retention and local query."
+            "missing magnet, per-source probe and refresh, subscriptions and downloads from datasets, "
+            "failure retention and local query."
         )
     finally:
         if client.endpoint():

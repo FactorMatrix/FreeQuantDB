@@ -29,6 +29,8 @@ ACTIONS = {
     "download_package": Action(lambda owner, args: owner.catalogs.download_package(**args), worker=True),
     "source": Action(lambda owner, args: owner.catalogs.add(args["source"])),
     "source_remove": Action(lambda owner, args: owner.catalogs.remove(args["source"]), locked=True),
+    "catalog_source_save": Action(lambda owner, args: owner.catalogs.save_source(**args), locked=True),
+    "catalog_source_test": Action(lambda owner, args: owner.catalogs.test_source(**args)),
     "source_list": Action(lambda owner, args: owner.upstream.source_list(), locked=True),
     "source_configure": Action(lambda owner, args: owner.upstream.configure(args), locked=True),
     "source_fetch": Action(
