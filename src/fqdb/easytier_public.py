@@ -5,10 +5,11 @@ from pathlib import Path
 import re
 import stat
 import sys
+import time
 
 from filelock import FileLock
 
-from .catalog.magnet import MagnetCatalog, default_catalog_source
+from .catalog.magnet import MagnetCatalog, _request_failed, default_catalog_source
 from .catalog.magnet_manifest import json_object
 from .catalog.remote import MAX_CATALOG, source_root
 from .layout import runtime_path
@@ -67,6 +68,17 @@ def read_public_cache(directory):
         return None
 
 
+def _fetch_public_config(source):
+    for attempt in range(3):
+        try:
+            config, _ = MagnetCatalog._read_remote(source, lambda fetch: _public_config(fetch(_SOURCE_NAME)))
+            return config
+        except FQDBError as error:
+            if attempt == 2 or not _request_failed(error):
+                raise
+            time.sleep(0.5)
+
+
 def refresh_public_config(config, args):
     if args:
         raise FQDBError("刷新公共组网配置无需提交参数。")
@@ -78,7 +90,7 @@ def refresh_public_config(config, args):
             raise FQDBError("组网配置目录必须位于当前数据根目录。")
         with FileLock(path.with_suffix(".lock"), timeout=60):
             source = source_root(default_catalog_source())
-            result, _ = MagnetCatalog._read_remote(source, lambda fetch: _public_config(fetch(_SOURCE_NAME)))
+            result = _fetch_public_config(source)
             config.check_available()
             atomic_json(path, result)
     return {"public_config": result}

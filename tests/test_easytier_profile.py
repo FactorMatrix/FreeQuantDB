@@ -7,11 +7,12 @@ import subprocess
 import sys
 import tomllib
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from fqdb.config import Config
-from fqdb.catalog.magnet import OFFICIAL_SOURCE
+from fqdb.catalog.magnet import OFFICIAL_SOURCE, MagnetCatalog
 from fqdb.easytier import _core_config, _node, _profile
 from fqdb.easytier_worker import initialize
 from fqdb.service.core import Owner
@@ -357,15 +358,27 @@ def test_refresh_public_nodes_updates_enabled_profiles_at_launch(empty_data_root
         owner.close()
 
 
-def test_public_configuration_uses_github_archive_fallback(empty_data_root, monkeypatch):
+@pytest.mark.parametrize("network_failures", [0, 2])
+def test_public_configuration_uses_github_archive_fallback(empty_data_root, monkeypatch, network_failures):
     public = {"schema_version": 1, "bootstrap": ["tcp://relay.example:11010"]}
     requests = serve_github_snapshot(
         monkeypatch, {"easytier.json": json.dumps(public).encode()}, raw_unavailable=True,
     )
+    read_remote = MagnetCatalog._read_remote
+    attempts = []
+
+    def interrupted(source, read):
+        attempts.append(source)
+        if len(attempts) <= network_failures:
+            raise FQDBError("GitHub archive fallback failed") from httpx.ConnectError("TLS connection closed")
+        return read_remote(source, read)
+
+    monkeypatch.setattr(MagnetCatalog, "_read_remote", staticmethod(interrupted))
     monkeypatch.setenv("FQDB_DEFAULT_CATALOG_SOURCE", OFFICIAL_SOURCE)
     owner = Owner(Config(empty_data_root / "reader"))
     try:
         assert owner.dispatch("easytier_public_refresh", {}) == {"public_config": public}
+        assert len(attempts) == network_failures + 1
         assert requests[0] == OFFICIAL_SOURCE.removesuffix("index.json") + "easytier.json"
         assert requests[1] == "https://codeload.github.com/FactorMatrix/FreeQuantDB/zip/main"
     finally:
