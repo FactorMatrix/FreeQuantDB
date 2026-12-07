@@ -66,7 +66,7 @@ export async function settings(ctx) {
       </form></div>
     </section>
     <section class="panel" data-settings-section="easytier" ${selected === "easytier" ? "" : "hidden"}>
-      <div class="panel-header"><h2>EasyTier 组网下载</h2><span class="panel-meta" id="easytier-state"></span></div>
+      <div class="panel-header"><h2>EasyTier 组网</h2><span class="panel-meta" id="easytier-state"></span></div>
       <div class="panel-body"><p class="panel-note">正在读取本地配置…</p></div>
     </section>
     <section class="panel" data-settings-section="storage" ${selected === "storage" ? "" : "hidden"}><div class="panel-header"><h2>数据位置</h2></div><div class="panel-body"></div></section>
@@ -188,7 +188,7 @@ export async function settings(ctx) {
   } else if (selected === "storage") {
     await bindStorageSettings(ctx, $('[data-settings-section="storage"]'))();
   } else if (selected === "easytier") {
-    await bindEasyTierSettings(ctx, $('[data-settings-section="easytier"]'))();
+    await bindEasyTierSettings(ctx, $('[data-settings-section="easytier"]'));
   } else if (selected === "nodes") {
     await nodes(cfg.peer_nodes);
     ctx.poll = () => nodes();

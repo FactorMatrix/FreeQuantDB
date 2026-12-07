@@ -17,11 +17,13 @@ fqdb easytier init instance
 
 在两端分别创建权限为 `0600` 的 `auth.toml`。里面只放 EasyTier 测试网的 `network_name` 和 `network_secret` 两个字符串。用本地安全渠道分发此文件。所有相对路径都从配置文件所在目录解析。
 
-使用工作台时，可在「管理 → 设置 → EasyTier」填写下列配置。界面将配置保存在当前数据根目录的 `.state/easytier.toml`，凭据栏只填 `auth.toml` 的文件路径。建议填写绝对路径，尤其是在已有测试目录中准备好了凭据和节点文件时。保存后用页面显示的命令启动独立实例。正在运行的实例会在下次启动时读取修改。
+在「管理 → 设置 → EasyTier」下选择「开启组网」或「加入组网」。做种端使用「开启组网」，下载端使用「加入组网」并填写做种端提供的节点文件。两套配置分别保存在当前数据根目录下的 `.state/easytier-host.toml` 和 `.state/easytier-join.toml`。旧的 `.state/easytier.toml` 会显示在对应入口，保存后使用新配置文件。
+
+凭据栏填写 `auth.toml` 的文件路径。保存后在网关主机执行该入口显示的命令。正在运行的实例会在下次启动时读取修改。
 
 两端都可以点「添加公共备用入口」，在已有入口后追加不同运营者提供的地址。可以逐行删改，重复点击会跳过已有地址。做种端和下载端保存相同的一组备用入口后，EasyTier 可以同时尝试多个入口。对于限制出站端口的网络，列表也提供通过 TCP 443 连接的 WSS 入口。BT 做种端仍使用启动时分配的虚拟网 TCP 端口。社区节点的中继策略和可用性见[公共节点目录](https://ruixuan.online/uptime/easytierv2/)。
 
-## 浩南一侧的配置示例
+## 开启组网示例
 
 ```toml
 # seed.toml
@@ -48,7 +50,7 @@ sudo /absolute/path/to/venv/bin/fqdb easytier run --config "$PWD/seed.toml" --wo
 
 管理员环境的 PATH 需要包含上述系统工具及 EasyTier。成功后标准输出给出 `namespace`、`node_file`、虚拟 IP 和内核分配的 TCP 端口。把 `node_file` 的当前内容复制到下载端的 `seed-node.json`。该文件只有 `ip` 和 `port` 两项，可以与入网凭据分开发放。重启做种端后重新复制，再用新文件启动下载端。
 
-## 下载端
+## 加入组网示例
 
 ```toml
 # download.toml

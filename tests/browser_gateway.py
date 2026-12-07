@@ -42,26 +42,77 @@ def check_easytier_settings(page, evidence):
     form = page.locator("#easytier-form")
     address = form.locator('[name="virtual_ip"]')
     command = page.locator("#easytier-command")
+    host = page.get_by_role("button", name="开启组网", exact=True)
+    join = page.get_by_role("button", name="加入组网", exact=True)
     secret = secrets.token_urlsafe()
     credentials = evidence / "synthetic-auth.toml"
     credentials.write_text(f'network_name = "synthetic"\nnetwork_secret = "{secret}"\n')
     credentials.chmod(0o600)
-    values = {
+    host_values = {
         "virtual_ip": "10.71.42.3/24",
         "bootstrap": "tcp://bootstrap.example:11010\nudp://bootstrap.example:11010",
         "credentials": str(credentials),
-        "instance_dir": str(evidence / "user's isolated instance"),
-        "peer_file": str(evidence / "seed-node.json"),
+        "instance_dir": str(evidence / "host's isolated instance"),
         "catalog": str(evidence / "catalog"),
-        "package": "cn/stock/base/1d/2097/2097.parquet.json",
     }
-    try:
-        expect(command).to_be_hidden()
+    join_values = host_values | {
+        "virtual_ip": "10.71.42.6/24",
+        "bootstrap": "wss://another-bootstrap.example",
+        "instance_dir": str(evidence / "joiner's isolated instance"),
+        "peer_file": str(evidence / "seed-node.json"),
+        "package": "synthetic/research/disclosure/per-event/2097/2097.parquet.json",
+    }
+
+    def field(name):
+        return form.locator(f'[name="{name}"]')
+
+    def fill(values):
         for name, value in values.items():
-            form.locator(f'[name="{name}"]').fill(value)
-        bootstrap = form.locator('[name="bootstrap"]')
+            field(name).fill(value)
+
+    def expect_values(values):
+        for name, value in values.items():
+            expect(field(name)).to_have_value(value)
+
+    def save(role, values):
+        with page.expect_response("**/api/action/easytier_profile_save") as saved:
+            page.locator("#easytier-save").click()
+        response = saved.value
+        assert response.ok, response.text()
+        expected_profile = values | {"bootstrap": values["bootstrap"].splitlines()}
+        assert response.request.post_data_json == {"role": role, "profile": expected_profile}
+        body = response.json()
+        path = Path(body["path"])
+        assert path.name == f"easytier-{role}.toml"
+        contents = path.read_text()
+        profile, ip = _profile(path)
+        assert str(ip) == values["virtual_ip"] and profile["bootstrap"] == expected_profile["bootstrap"]
+        assert profile["credentials"] == credentials
+        if role == "join":
+            assert profile["peer_file"] == Path(values["peer_file"])
+            assert profile["package"] == values["package"]
+        else:
+            assert not profile.get("peer_file") and not profile.get("package")
+        assert not Path(values["instance_dir"]).exists()
+        assert secret not in contents + response.text() + response.request.post_data
+        expect(command).to_have_value(body["command"])
+        argv = shlex.split(body["command"])
+        assert argv[argv.index("--config") + 1] == str(path)
+        assert argv[0] == "sudo"
+        help_output = subprocess.check_output([*argv[1:], "--help"], text=True)
+        assert "fqdb easytier run" in help_output and "--config" in help_output
+        return path, contents, body["command"]
+
+    try:
+        expect(host).to_have_attribute("data-easytier-role", "host")
+        expect(join).to_have_attribute("data-easytier-role", "join")
+        expect(field("peer_file")).to_have_count(0)
+        expect(field("package")).to_have_count(0)
+        expect(command).to_be_hidden()
+        fill(host_values)
+        bootstrap = field("bootstrap")
         add_backups = page.locator("#easytier-add-backups")
-        manual = values["bootstrap"].splitlines()
+        manual = host_values["bootstrap"].splitlines()
         add_backups.click()
         entries = bootstrap.input_value().splitlines()
         assert entries[: len(manual)] == manual
@@ -79,58 +130,73 @@ def check_easytier_settings(page, evidence):
         expect(bootstrap).to_have_value(expected)
         add_backups.click()
         expect(bootstrap).to_have_value(expected)
-        values["bootstrap"] = expected
+        host_values["bootstrap"] = expected
         page.locator("#refresh").click()
-        expect(form.locator('[name="instance_dir"]')).to_have_value(values["instance_dir"])
+        expect(field("instance_dir")).to_have_value(host_values["instance_dir"])
         page.locator('[data-settings-tab="nodes"]').click()
         expect(page.locator("#peer-node-form")).to_be_visible()
         tab.click()
-        expect(address).to_have_value(values["virtual_ip"])
-        with page.expect_response("**/api/action/easytier_profile_save") as saved:
-            page.locator("#easytier-save").click()
-        response = saved.value
-        assert response.ok, response.status
-        body = response.json()
-        path = Path(body["path"])
-        contents = path.read_text()
-        profile, ip = _profile(path)
-        assert str(ip) == values["virtual_ip"] and profile["bootstrap"] == values["bootstrap"].splitlines()
-        assert profile["credentials"] == credentials and profile["package"] == values["package"]
-        assert not Path(values["instance_dir"]).exists()
-        assert secret not in contents + response.text() + response.request.post_data
-        expect(command).to_have_value(body["command"])
-        argv = shlex.split(body["command"])
-        assert argv[argv.index("--config") + 1] == str(path)
-        assert argv[0] == "sudo"
-        help_output = subprocess.check_output([*argv[1:], "--help"], text=True)
-        assert "fqdb easytier run" in help_output and "--config" in help_output
+        expect_values(host_values)
+
+        join.click()
+        expect(page).to_have_url(re.compile(r"#/settings\?tab=easytier&mode=join$"))
+        expect(field("peer_file")).to_have_js_property("required", True)
+        expect(field("package")).to_have_js_property("required", False)
+        expect(address).to_have_value("")
+        expect(command).to_be_hidden()
+        fill({name: value for name, value in join_values.items() if name != "peer_file"})
+        assert field("peer_file").evaluate("(el) => el.validity.valueMissing")
+        field("peer_file").fill(join_values["peer_file"])
+        host.click()
+        expect(field("peer_file")).to_have_count(0)
+        expect_values(host_values)
+        host_path, host_contents, host_command = save("host", host_values)
+
+        join.click()
+        expect_values(join_values)
+        join_path, join_contents, join_command = save("join", join_values)
+        assert join_path.parent == host_path.parent and host_path.read_text() == host_contents
         page.context.grant_permissions(["clipboard-read", "clipboard-write"])
         page.locator("#easytier-copy").click()
-        assert page.evaluate("navigator.clipboard.readText()") == body["command"]
+        assert page.evaluate("navigator.clipboard.readText()") == join_command
         page.reload()
-        tab.click()
-        for name, value in values.items():
-            expect(form.locator(f'[name="{name}"]')).to_have_value(value)
-        expect(command).to_have_value(body["command"])
+        expect_values(join_values)
+        expect(command).to_have_value(join_command)
+        host.click()
+        expect_values(host_values)
+        expect(command).to_have_value(host_command)
         assert secret not in page.content()
         page.screenshot(path=str(evidence / "easytier-settings.png"), full_page=True)
         page.set_viewport_size({"width": 390, "height": 844})
-        expect(page.locator("#easytier-save")).to_be_visible()
-        assert form.evaluate(
-            "(el) => Math.ceil(el.getBoundingClientRect().right) <= document.documentElement.clientWidth"
-        )
-        assert command.evaluate("(el) => el.scrollHeight <= el.clientHeight + 1")
+        for button, launch_command in ((host, host_command), (join, join_command)):
+            button.click()
+            expect(host).to_be_visible()
+            expect(join).to_be_visible()
+            expect(page.locator("#easytier-save")).to_be_visible()
+            expect(command).to_be_visible()
+            expect(command).to_have_value(launch_command)
+            assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+            assert form.evaluate(
+                "(el) => Math.ceil(el.getBoundingClientRect().right) <= document.documentElement.clientWidth"
+            )
+            assert command.evaluate("(el) => el.scrollHeight <= el.clientHeight + 1")
         page.screenshot(path=str(evidence / "easytier-settings-mobile.png"), full_page=True)
         page.set_viewport_size({"width": 1440, "height": 1000})
+        host.click()
+        expect(command).to_have_value(host_command)
         address.fill("10.0.2.5/24")
         with page.expect_response("**/api/action/easytier_profile_save") as invalid:
             page.locator("#easytier-save").click()
-        assert invalid.value.status == 400 and path.read_text() == contents
+        submitted = invalid.value.request.post_data_json
+        assert submitted["role"] == "host" and submitted["profile"]["virtual_ip"] == "10.0.2.5/24"
+        assert invalid.value.status == 400, invalid.value.text()
+        assert host_path.read_text() == host_contents and join_path.read_text() == join_contents
         expect(page.locator("#error")).to_be_visible()
-        path.write_text(contents.replace(values["virtual_ip"], "10.71.42.4/24"))
+        host_path.write_text(host_contents.replace(host_values["virtual_ip"], "10.71.42.4/24"))
         page.reload()
-        tab.click()
         expect(address).to_have_value("10.71.42.4/24")
+        join.click()
+        expect_values(join_values)
     finally:
         credentials.unlink(missing_ok=True)
 
@@ -486,8 +552,8 @@ def main():
             expect(page.locator("#register-form, #logs")).to_have_count(0)
             if sys.platform == "linux":
                 check_easytier_settings(page, evidence)
-                checks.append("EasyTier appends missing backup entrypoints in order and persists the list for the CLI.")
-                checks.append("EasyTier settings reject an invalid edit and retain the last saved profile.")
+                checks.append("EasyTier host and join forms keep separate drafts, saved profiles and start commands.")
+                checks.append("EasyTier preserves backup entrypoints and rejects invalid edits without changing either profile.")
             page.locator('.sidebar [data-page="overview"]').click()
             page.screenshot(path=str(evidence / "gateway-open.png"), full_page=True)
             checks.append(

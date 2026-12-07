@@ -161,3 +161,94 @@ def test_gateway_edits_the_cli_profile_without_activating_or_reading_references(
             assert owner._engine is None and not owner.background_active
     finally:
         owner.close()
+
+
+@pytest.mark.parametrize(
+    ("legacy_fields", "legacy_role", "runnable"),
+    [
+        ({}, "host", True),
+        ({"peer_file": "node.json"}, "join", True),
+        ({"package": "cn/stock/base/1d/2097/2097.parquet.json"}, "join", False),
+    ],
+    ids=["host", "join", "package-only"],
+)
+def test_gateway_keeps_role_profiles_and_legacy_separate(empty_data_root, legacy_fields, legacy_role, runnable):
+    owner = Owner(Config(empty_data_root / "two roles"))
+    profile = {
+        "virtual_ip": "10.97.0.3/24",
+        "bootstrap": ["tcp://bootstrap.example:443"],
+        "credentials": "auth.toml",
+        "instance_dir": "../legacy-instance",
+    }
+    directory = owner.config.root / ".state"
+    legacy_path = directory / "easytier.toml"
+    host_path = directory / "easytier-host.toml"
+    join_path = directory / "easytier-join.toml"
+    auth = directory / "auth.toml"
+    secret = secrets.token_urlsafe()
+    auth.write_text(f'network_name = "synthetic"\nnetwork_secret = "{secret}"\n')
+    auth.chmod(0o600)
+    try:
+        with TestClient(
+            create_app(owner, "test-token"), base_url="http://127.0.0.1",
+            headers={"Authorization": "Bearer test-token"},
+        ) as client:
+            get = "/api/action/easytier_profile_get"
+            save = "/api/action/easytier_profile_save"
+            paths = {"host": host_path, "join": join_path}
+            for role, path in paths.items():
+                assert client.post(get, json={"role": role}).json() == {
+                    "path": str(path), "profile": None, "command": None, "supported": True,
+                }
+
+            legacy = profile | legacy_fields
+            assert client.post(save, json={"profile": legacy}).status_code == 200
+            previous_legacy = legacy_path.read_bytes()
+            other_role = "join" if legacy_role == "host" else "host"
+            assert client.post(get, json={"role": other_role}).json()["profile"] is None
+            assert client.post(get, json={"role": other_role}).json()["path"] == str(paths[other_role])
+            fallback = client.post(get, json={"role": legacy_role}).json()
+            assert fallback["profile"] == legacy and fallback["path"] == str(legacy_path)
+            if runnable:
+                assert shlex.split(fallback["command"])[-1] == str(legacy_path)
+            else:
+                assert fallback["command"] is None and "对端节点文件" in fallback["error"]
+            assert all(not path.exists() for path in paths.values())
+            assert legacy_path.read_bytes() == previous_legacy
+
+            for bad_role in ("../../auth.toml", None, ["host"]):
+                assert client.post(get, json={"role": bad_role}).status_code == 400
+                assert client.post(save, json={"role": bad_role, "profile": profile}).status_code == 400
+
+            host = profile | {"instance_dir": "../host-instance", "catalog": "../catalog"}
+            join = profile | {
+                "virtual_ip": "10.97.0.4/24", "instance_dir": "../join-instance", "peer_file": "node.json",
+            }
+            for role, values in (("host", host), ("join", join)):
+                response = client.post(save, json={"role": role, "profile": values})
+                assert response.status_code == 200 and secret not in response.text
+                result = response.json()
+                assert result["profile"] == values and result["path"] == str(paths[role])
+                assert shlex.split(result["command"])[-1] == str(paths[role])
+                assert client.post(get, json={"role": role}).json() == result
+                resolved, _ = _profile(paths[role])
+                assert resolved["credentials"] == auth
+                assert resolved["instance_dir"] == owner.config.root / f"{role}-instance"
+                assert not resolved["instance_dir"].exists()
+                assert stat.S_IMODE(paths[role].stat().st_mode) == 0o600
+            assert _profile(join_path)[0]["peer_file"] == directory / "node.json"
+            assert tomllib.loads(host_path.read_text()) == host
+            assert tomllib.loads(join_path.read_text()) == join
+            assert legacy_path.read_bytes() == previous_legacy
+
+            for role, invalid in (
+                ("host", host | {"peer_file": "node.json"}),
+                ("host", host | {"package": "cn/stock/base/1d/2097/2097.parquet.json"}),
+                ("join", profile | {"package": "cn/stock/base/1d/2097/2097.parquet.json"}),
+            ):
+                previous = paths[role].read_bytes()
+                assert client.post(save, json={"role": role, "profile": invalid}).status_code == 400
+                assert paths[role].read_bytes() == previous
+            assert owner._engine is None and not owner.background_active
+    finally:
+        owner.close()

@@ -60,7 +60,7 @@ ACTIONS = {
         locked=True,
         worker=lambda args: args.get("operation") in {"resume", "retry"},
     ),
-    "easytier_profile_get": Action(lambda owner, args: gateway_profile(owner.config), locked=True),
+    "easytier_profile_get": Action(lambda owner, args: gateway_profile(owner.config, args), locked=True),
     "easytier_profile_save": Action(lambda owner, args: save_gateway_profile(owner.config, args), locked=True),
     "settings": Action(lambda owner, args: owner.peers.settings(args), locked=True),
     "subscribe": Action(lambda owner, args: owner.subscriptions.subscribe(args), locked=True),

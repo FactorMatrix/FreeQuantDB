@@ -17,6 +17,24 @@ from .util import FQDBError, atomic_bytes
 
 _FIELDS = ("virtual_ip", "bootstrap", "credentials", "instance_dir", "peer_file", "catalog", "package")
 _PATHS = ("credentials", "instance_dir", "peer_file", "catalog")
+_ROLE_FILENAMES = {"host": "easytier-host.toml", "join": "easytier-join.toml"}
+
+
+def _gateway_role(args):
+    if "role" not in args:
+        return None
+    role = args["role"]
+    if not isinstance(role, str) or role not in _ROLE_FILENAMES:
+        raise FQDBError("请选择开启组网或加入组网。")
+    return role
+
+
+def _role_error(profile, role):
+    if role == "host" and profile.keys() & {"peer_file", "package"}:
+        return "开启组网无需填写对端节点文件或下载包。"
+    if role == "join" and "peer_file" not in profile:
+        return "加入组网需要填写对端节点文件。"
+    return None
 
 
 def _validate(profile, directory):
@@ -78,52 +96,74 @@ def load_profile(path):
     return _validate(profile, path.parent)
 
 
-def _response(path, profile=None):
+def _response(path, profile=None, *, error=None):
     supported = sys.platform == "linux"
     command = None
-    if supported and profile is not None:
+    if supported and profile is not None and not error:
         command = shlex.join(
             ["sudo", sys.executable, "-I", "-m", "fqdb", "easytier", "run", "--config", str(path)]
         )
-    return {"path": str(path), "profile": profile, "command": command, "supported": supported}
+    result = {"path": str(path), "profile": profile, "command": command, "supported": supported}
+    if error:
+        result["error"] = error
+    return result
 
 
-def _managed_path(config):
-    path = runtime_path(config.root, "config").with_name("easytier.toml")
+def _managed_path(config, role):
+    path = runtime_path(config.root, "config").with_name(_ROLE_FILENAMES.get(role, "easytier.toml"))
     if path.parent.is_symlink():
         raise FQDBError("组网配置目录必须位于当前数据根目录。")
     return path
 
 
-def gateway_profile(config):
+def _read_managed_profile(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            raise FQDBError("组网配置需要使用常规文件。")
+        profile = tomllib.load(f)
+    _validate(profile, path.parent)
+    return profile
+
+
+def gateway_profile(config, args=None):
     """Return only public profile fields; never open referenced files or start an instance."""
+    args = {} if args is None else args
+    if args.keys() - {"role"}:
+        raise FQDBError("请提交要读取的组网设置。")
+    role = _gateway_role(args)
     with config.pin():
-        path = _managed_path(config)
+        path = _managed_path(config, role)
         if sys.platform != "linux":
             return _response(path)
-        try:
-            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-            with os.fdopen(fd, "rb") as f:
-                if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-                    raise FQDBError("组网配置需要使用常规文件。")
-                profile = tomllib.load(f)
-            _validate(profile, path.parent)
-        except FileNotFoundError:
-            return _response(path)
-        except (OSError, ValueError, RuntimeError):
-            return _response(path) | {"error": "当前组网配置无法读取或格式有误，可重新填写并保存。"}
-        return _response(path, profile)
+        candidates = (path, _managed_path(config, None)) if role else (path,)
+        for candidate in candidates:
+            try:
+                profile = _read_managed_profile(candidate)
+            except FileNotFoundError:
+                continue
+            except (OSError, ValueError, RuntimeError):
+                return _response(path, error="当前组网配置无法读取或格式有误，可重新填写并保存。")
+            if candidate != path:
+                legacy_role = "join" if profile.keys() & {"peer_file", "package"} else "host"
+                if legacy_role != role:
+                    break
+            return _response(candidate, profile, error=_role_error(profile, role))
+        return _response(path)
 
 
 def save_gateway_profile(config, args):
     if sys.platform != "linux":
         raise FQDBError("EasyTier 隔离实例需要 Linux。")
-    if args.keys() != {"profile"}:
+    if "profile" not in args or args.keys() - {"role", "profile"}:
         raise FQDBError("请提交一份组网配置。")
+    role = _gateway_role(args)
     profile = args["profile"]
     with config.pin():
-        path = _managed_path(config)
+        path = _managed_path(config, role)
         _validate(profile, path.parent)
+        if error := _role_error(profile, role):
+            raise FQDBError(error)
         # This fixed schema has only strings and a list of strings. JSON quotes are TOML basic strings.
         lines = [
             f"{key} = {json.dumps(profile[key], ensure_ascii=False)}\n" for key in _FIELDS if key in profile
