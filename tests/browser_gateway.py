@@ -43,13 +43,16 @@ def check_easytier_settings(page, evidence, public_manifest):
     tab = page.locator('[data-settings-tab="easytier"]')
     with page.expect_response("**/api/action/easytier_profile_get") as loaded:
         tab.click()
-    assert loaded.value.ok and loaded.value.request.post_data_json == {"role": "host"}
+    assert loaded.value.ok and loaded.value.request.post_data_json == {"role": "join"}
     assert loaded.value.json()["public_config"] is None
     form = page.locator("#easytier-form")
     address = form.locator('[name="virtual_ip"]')
     command = page.locator("#easytier-command")
-    host = page.get_by_role("button", name="开启组网", exact=True)
     join = page.get_by_role("button", name="加入组网", exact=True)
+    create = page.get_by_role("button", name="组建组网", exact=True)
+    manage = page.get_by_role("button", name="管理组网", exact=True)
+    public_join = form.get_by_role("button", name="公开组网", exact=True)
+    custom_join = form.get_by_role("button", name="自定义组网", exact=True)
     use_public = form.get_by_role("checkbox", name="使用公共备用节点", exact=True)
     refresh_public = page.get_by_role("button", name="刷新公共节点", exact=True)
     public_status = page.locator("#easytier-public-status")
@@ -57,12 +60,20 @@ def check_easytier_settings(page, evidence, public_manifest):
         "schema_version": 1,
         "bootstrap": ["tcp://public-a.example:12345", "wss://public-b.example"],
         "network_name": "synthetic-public-mesh",
+        "network_secret": secrets.token_urlsafe(),
+        "ipv4_subnet": "10.76.10.0/24",
     }
+    public_secret = public_config["network_secret"]
     secret = secrets.token_urlsafe()
     credentials = evidence / "synthetic-auth.toml"
     credentials.write_text(f'network_name = "synthetic"\nnetwork_secret = "{secret}"\n')
     credentials.chmod(0o600)
+    join_secret = secrets.token_urlsafe()
+    join_credentials = evidence / "synthetic-credential.toml"
+    join_credentials.write_text(f'network_name = "synthetic"\ncredential = "{join_secret}"\n')
+    join_credentials.chmod(0o600)
     host_values = {
+        "auth_mode": "shared_password",
         "virtual_ip": "10.71.42.3/24",
         "bootstrap": "tcp://bootstrap.example:11010\nudp://bootstrap.example:11010",
         "credentials": str(credentials),
@@ -70,8 +81,10 @@ def check_easytier_settings(page, evidence, public_manifest):
         "catalog": str(evidence / "catalog"),
     }
     join_values = host_values | {
+        "auth_mode": "credential",
         "virtual_ip": "10.71.42.6/24",
         "bootstrap": "wss://another-bootstrap.example",
+        "credentials": str(join_credentials),
         "instance_dir": str(evidence / "joiner's isolated instance"),
         "peer_file": str(evidence / "seed-node.json"),
         "package": "synthetic/research/disclosure/per-event/2097/2097.parquet.json",
@@ -82,54 +95,132 @@ def check_easytier_settings(page, evidence, public_manifest):
 
     def fill(values):
         for name, value in values.items():
-            field(name).fill(value)
+            if name == "auth_mode":
+                field(name).select_option(value)
+            else:
+                field(name).fill(value)
 
     def expect_values(values):
         for name, value in values.items():
             expect(field(name)).to_have_value(value)
 
-    def save(role, values, *, public=False):
-        with page.expect_response("**/api/action/easytier_profile_save") as saved:
+    def public_summary():
+        return {key: value for key, value in public_config.items() if key != "network_secret"} | {
+            "join_supported": True,
+        }
+
+    def save(values, *, name=None, identity=None, public=False):
+        action = "easytier_profile_save" if name is None else "easytier_network_save"
+        with page.expect_response(f"**/api/action/{action}") as saved:
             page.locator("#easytier-save").click()
         response = saved.value
         assert response.ok, response.text()
         expected_profile = values | {"bootstrap": values["bootstrap"].splitlines()}
         if public:
             expected_profile["public_bootstrap"] = True
-        assert response.request.post_data_json == {"role": role, "profile": expected_profile}
+        expected_request = {"profile": expected_profile}
+        if name is None:
+            expected_request["role"] = "join"
+        else:
+            expected_request["name"] = name
+        if identity:
+            expected_request["id"] = identity
+        assert response.request.post_data_json == expected_request
         body = response.json()
-        assert body["public_config"] == public_config
+        assert body["public_config"] == public_summary()
         path = Path(body["path"])
-        assert path.name == f"easytier-{role}.toml"
+        if name is None:
+            assert path.name == "easytier-join.toml"
+        else:
+            assert body["id"] and body["name"] == name and body["auth_mode"] == values["auth_mode"]
+            if identity:
+                assert body["id"] == identity
         contents = path.read_text()
-        assert tomllib.loads(contents) == expected_profile
+        assert tomllib.loads(contents) == (expected_profile | ({"display_name": name} if name else {}))
         profile, ip = _profile(path)
         assert str(ip) == values["virtual_ip"]
-        assert profile["credentials"] == credentials
-        if role == "join":
+        assert profile["credentials"] == Path(values["credentials"])
+        assert profile["auth_mode"] == values["auth_mode"]
+        assert profile["bootstrap"] == (
+            expected_profile["bootstrap"] + (public_config["bootstrap"] if public else [])
+        )
+        if name is None:
             assert profile["peer_file"] == Path(values["peer_file"])
             assert profile["package"] == values["package"]
         else:
             assert not profile.get("peer_file") and not profile.get("package")
         assert not Path(values["instance_dir"]).exists()
-        assert secret not in contents + response.text() + response.request.post_data
+        visible_content = contents + response.text() + response.request.post_data
+        assert all(value not in visible_content for value in (secret, join_secret, public_secret))
         expect(command).to_have_value(body["command"])
         argv = shlex.split(body["command"])
         assert argv[argv.index("--config") + 1] == str(path)
         assert argv[0] == "sudo"
         help_output = subprocess.check_output([*argv[1:], "--help"], text=True)
         assert "fqdb easytier run" in help_output and "--config" in help_output
-        return path, contents, body["command"]
+        return body, contents
+
+    def network_row(network):
+        return page.locator(f'[data-easytier-network="{network["id"]}"]')
 
     try:
-        expect(host).to_have_attribute("data-easytier-role", "host")
-        expect(join).to_have_attribute("data-easytier-role", "join")
+        expect(join).to_have_attribute("aria-pressed", "true")
+        expect(public_join).to_have_attribute("aria-pressed", "true")
+        expect(command).to_be_hidden()
+        expect(public_status).to_contain_text("暂无公共节点缓存")
+        expect(page.locator("#easytier-public-join-help")).to_contain_text("终端")
+        for name in ("virtual_ip", "peer_file", "credentials", "auth_mode", "bootstrap"):
+            expect(field(name)).to_be_hidden()
+        public_instance = str(evidence / "public instance")
+        field("instance_dir").fill(public_instance)
+        atomic_json(public_manifest, public_config)
+        with (
+            page.expect_response("**/api/action/easytier_public_refresh") as fetched,
+            page.expect_response("**/api/action/easytier_profile_save") as public_saved,
+        ):
+            page.locator("#easytier-save").click()
+        assert fetched.value.ok and fetched.value.json()["public_config"] == public_summary()
+        assert public_saved.value.ok, public_saved.value.text()
+        public_profile = {"public_network": True, "instance_dir": public_instance}
+        assert public_saved.value.request.post_data_json == {"role": "join", "profile": public_profile}
+        public_result = public_saved.value.json()
+        public_path = Path(public_result["path"])
+        assert public_result["public_config"] == public_summary()
+        assert tomllib.loads(public_path.read_text()) == public_profile and not Path(public_instance).exists()
+        resolved, subnet = _profile(public_path)
+        assert str(subnet) == public_config["ipv4_subnet"] and resolved["bootstrap"] == public_config["bootstrap"]
+        assert public_secret not in public_saved.value.text() and public_secret not in page.content()
+        expect(command).to_have_value(public_result["command"])
+        page.reload()
+        expect(public_join).to_have_attribute("aria-pressed", "true")
+        expect(field("instance_dir")).to_have_value(public_instance)
+        expect(command).to_have_value(public_result["command"])
+
+        custom_join.click()
+        expect(custom_join).to_have_attribute("aria-pressed", "true")
+        expect(field("auth_mode")).to_be_visible()
+        expect(field("auth_mode")).to_have_value("shared_password")
+        expect(field("name")).to_have_count(0)
+        expect(field("peer_file")).to_have_js_property("required", True)
+        expect(field("package")).to_have_js_property("required", False)
+        fill({name: value for name, value in join_values.items() if name != "peer_file"})
+        expect(page.locator("#easytier-auth-help")).to_contain_text("credential")
+        assert field("peer_file").evaluate("(el) => el.validity.valueMissing")
+        field("peer_file").fill(join_values["peer_file"])
+        manage.click()
+        expect(page.get_by_text("本机尚未组建网络。", exact=True)).to_be_visible()
+        create.click()
+        expect(create).to_have_attribute("aria-pressed", "true")
+        expect(field("auth_mode")).to_have_value("shared_password")
         expect(field("peer_file")).to_have_count(0)
         expect(field("package")).to_have_count(0)
         expect(command).to_be_hidden()
         expect(use_public).not_to_be_checked()
-        expect(public_status).to_contain_text("暂无公共节点缓存")
+        expect(public_status).to_contain_text("当前公共节点：2 个")
         fill(host_values)
+        shared_name = "合成共享网络"
+        field("name").fill(shared_name)
+        expect(page.locator("#easytier-auth-help")).to_contain_text("相同的网名和密码")
         use_public.check()
         for nodes in (public_config["bootstrap"], [*public_config["bootstrap"], "udp://public-c.example:12345"]):
             public_config["bootstrap"] = nodes
@@ -137,7 +228,7 @@ def check_easytier_settings(page, evidence, public_manifest):
             with page.expect_response("**/api/action/easytier_public_refresh") as refreshed:
                 refresh_public.click()
             assert refreshed.value.ok and refreshed.value.request.post_data_json == {}
-            assert refreshed.value.json()["public_config"] == public_config
+            assert refreshed.value.json()["public_config"] == public_summary()
             expect(public_status).to_contain_text(f"当前公共节点：{len(nodes)} 个")
             expect_values(host_values)
             expect(use_public).to_be_checked()
@@ -146,80 +237,101 @@ def check_easytier_settings(page, evidence, public_manifest):
         page.locator('[data-settings-tab="nodes"]').click()
         expect(page.locator("#peer-node-form")).to_be_visible()
         tab.click()
-        expect_values(host_values)
-        expect(use_public).to_be_checked()
-
-        join.click()
-        expect(page).to_have_url(re.compile(r"#/settings\?tab=easytier&mode=join$"))
-        expect(field("peer_file")).to_have_js_property("required", True)
-        expect(field("package")).to_have_js_property("required", False)
-        expect(address).to_have_value("")
-        expect(command).to_be_hidden()
+        expect_values(join_values)
         expect(use_public).not_to_be_checked()
-        fill({name: value for name, value in join_values.items() if name != "peer_file"})
-        assert field("peer_file").evaluate("(el) => el.validity.valueMissing")
-        field("peer_file").fill(join_values["peer_file"])
-        host.click()
-        expect(field("peer_file")).to_have_count(0)
+        create.click()
         expect_values(host_values)
+        expect(field("name")).to_have_value(shared_name)
         expect(use_public).to_be_checked()
-        host_path, host_contents, host_command = save("host", host_values, public=True)
+        shared, shared_contents = save(host_values, name=shared_name, public=True)
+        expect(manage).to_have_attribute("aria-pressed", "true")
+        expect(page).to_have_url(re.compile(r"#/settings\?tab=easytier&mode=manage&network=" + shared["id"] + "$"))
+
+        create.click()
+        expect(field("name")).to_have_value("")
+        credential_name = "合成凭据网络"
+        credential_values = host_values | {
+            "auth_mode": "credential",
+            "virtual_ip": "10.72.42.3/24",
+            "instance_dir": str(evidence / "credential instance"),
+        }
+        field("name").fill(credential_name)
+        fill(credential_values)
+        expect(page.locator("#easytier-auth-help")).to_contain_text("逐个撤销")
+        expect(page.locator("#easytier-auth-guide")).to_be_visible()
+        credential_net, credential_contents = save(credential_values, name=credential_name)
+        assert credential_net["id"] != shared["id"]
+        assert Path(credential_net["path"]) != Path(shared["path"])
 
         join.click()
         expect_values(join_values)
         expect(use_public).not_to_be_checked()
-        join_path, join_contents, join_command = save("join", join_values)
-        assert join_path.parent == host_path.parent and host_path.read_text() == host_contents
+        joined, join_contents = save(join_values)
         page.context.grant_permissions(["clipboard-read", "clipboard-write"])
         page.locator("#easytier-copy").click()
-        assert page.evaluate("navigator.clipboard.readText()") == join_command
+        assert page.evaluate("navigator.clipboard.readText()") == joined["command"]
         with page.expect_response("**/api/action/easytier_profile_get") as reloaded:
             page.reload()
         assert reloaded.value.ok and reloaded.value.request.post_data_json == {"role": "join"}
-        assert reloaded.value.json()["public_config"] == public_config
+        assert reloaded.value.json()["public_config"] == public_summary()
+        expect(custom_join).to_have_attribute("aria-pressed", "true")
         expect_values(join_values)
-        expect(command).to_have_value(join_command)
+        expect(command).to_have_value(joined["command"])
         expect(use_public).not_to_be_checked()
-        host.click()
+
+        manage.click()
+        expect(page.locator("[data-easytier-network]")).to_have_count(2)
+        expect(network_row(shared)).to_contain_text(shared_name)
+        expect(network_row(shared)).to_contain_text("共享网络密码")
+        expect(network_row(credential_net)).to_contain_text(credential_name)
+        expect(network_row(credential_net)).to_contain_text("独立入网凭据")
+        network_row(credential_net).locator("[data-easytier-copy]").click()
+        assert page.evaluate("navigator.clipboard.readText()") == credential_net["command"]
+        with page.expect_response("**/api/action/easytier_network_get") as editing:
+            network_row(shared).locator("[data-easytier-edit]").click()
+        assert editing.value.ok and editing.value.request.post_data_json == {"id": shared["id"]}
         expect_values(host_values)
-        expect(command).to_have_value(host_command)
+        expect(command).to_have_value(shared["command"])
         expect(use_public).to_be_checked()
-        assert secret not in page.content()
+        assert Path(shared["path"]).read_text() == shared_contents
+        updated_name = "已改名的合成网络"
+        field("name").fill(updated_name)
+        shared, shared_contents = save(host_values, name=updated_name, identity=shared["id"], public=True)
+        page.reload()
+        expect(field("name")).to_have_value(updated_name)
+        expect(command).to_have_value(shared["command"])
+        assert all(value not in page.content() for value in (secret, join_secret, public_secret))
         page.screenshot(path=str(evidence / "easytier-settings.png"), full_page=True)
         page.set_viewport_size({"width": 390, "height": 844})
-        for button, launch_command in ((host, host_command), (join, join_command)):
-            button.click()
-            expect(host).to_be_visible()
-            expect(join).to_be_visible()
-            expect(use_public).to_be_visible()
-            expect(refresh_public).to_be_visible()
-            expect(page.locator("#easytier-save")).to_be_visible()
-            expect(command).to_be_visible()
-            expect(command).to_have_value(launch_command)
-            assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
-            assert form.evaluate(
-                "(el) => Math.ceil(el.getBoundingClientRect().right) <= document.documentElement.clientWidth"
-            )
-            assert command.evaluate("(el) => el.scrollHeight <= el.clientHeight + 1")
+        page.locator("#easytier-back").click()
+        expect(network_row(shared)).to_contain_text(updated_name)
+        for button in (join, create, manage):
+            expect(button).to_be_visible()
+        for network in (shared, credential_net):
+            expect(network_row(network).locator("[data-easytier-edit]")).to_be_visible()
+            expect(network_row(network).locator("[data-easytier-copy]")).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+        network_row(shared).locator("[data-easytier-edit]").click()
+        expect(command).to_have_value(shared["command"])
+        assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+        assert command.evaluate("(el) => el.scrollHeight <= el.clientHeight + 1")
         page.screenshot(path=str(evidence / "easytier-settings-mobile.png"), full_page=True)
         page.set_viewport_size({"width": 1440, "height": 1000})
-        host.click()
-        expect(command).to_have_value(host_command)
         address.fill("10.0.2.5/24")
-        with page.expect_response("**/api/action/easytier_profile_save") as invalid:
+        with page.expect_response("**/api/action/easytier_network_save") as invalid:
             page.locator("#easytier-save").click()
         submitted = invalid.value.request.post_data_json
-        assert submitted["role"] == "host" and submitted["profile"]["virtual_ip"] == "10.0.2.5/24"
+        assert submitted["id"] == shared["id"] and submitted["profile"]["virtual_ip"] == "10.0.2.5/24"
         assert invalid.value.status == 400, invalid.value.text()
-        assert host_path.read_text() == host_contents and join_path.read_text() == join_contents
+        assert Path(shared["path"]).read_text() == shared_contents
+        assert Path(credential_net["path"]).read_text() == credential_contents
+        assert Path(joined["path"]).read_text() == join_contents
         expect(page.locator("#error")).to_be_visible()
-        host_path.write_text(host_contents.replace(host_values["virtual_ip"], "10.71.42.4/24"))
-        page.reload()
-        expect(address).to_have_value("10.71.42.4/24")
         join.click()
         expect_values(join_values)
     finally:
         credentials.unlink(missing_ok=True)
+        join_credentials.unlink(missing_ok=True)
 
 
 def check_background_reopen(pw, client, start_foreground, evidence):
@@ -581,8 +693,8 @@ def main():
             expect(page.locator("#register-form, #logs")).to_have_count(0)
             if sys.platform == "linux":
                 check_easytier_settings(page, evidence, public_catalog.with_name("easytier.json"))
-                checks.append("EasyTier host and join forms keep separate drafts, saved profiles and start commands.")
-                checks.append("EasyTier refreshes the public list without modifying manual nodes or the other role profile.")
+                checks.append("EasyTier joins public and custom networks and manages separate local networks.")
+                checks.append("EasyTier refreshes public nodes without changing manual nodes or saved profiles.")
             page.locator('.sidebar [data-page="overview"]').click()
             page.screenshot(path=str(evidence / "gateway-open.png"), full_page=True)
             checks.append(

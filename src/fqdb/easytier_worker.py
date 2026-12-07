@@ -57,6 +57,8 @@ def run(options, ready_fd):
                 owner.peers.remove(node["ip"], node["port"])
             if peer:
                 owner.peers.add(peer["ip"], peer["port"])
+            discovered = Path(options["discovered_peers"]) if "discovered_peers" in options else None
+            peers_seen = set()
             if options.get("catalog"):
                 owner.catalogs.import_local(options["catalog"])
             owner.start()
@@ -69,6 +71,16 @@ def run(options, ready_fd):
             while not select.select([sys.stdin], [], [], 0.5)[0]:
                 if not owner.running or owner.engine.overlay_endpoint != (ip, port):
                     raise FQDBError("EasyTier BT worker lost its listener or storage")
+                if discovered is not None:
+                    try:
+                        endpoints = {tuple(endpoint) for endpoint in json.loads(discovered.read_bytes())}
+                    except FileNotFoundError:
+                        endpoints = set()
+                    for address, peer_port in peers_seen - endpoints:
+                        owner.peers.remove(address, peer_port)
+                    for address, peer_port in endpoints - peers_seen:
+                        owner.peers.add(address, peer_port)
+                    peers_seen = endpoints
                 for identity in set(ids) - reported:
                     task = owner.store.task(identity)
                     if task["status"] in {"complete", "failed", "paused", "cancelled"}:

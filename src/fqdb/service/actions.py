@@ -6,7 +6,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from ..easytier_profile import gateway_profile, save_gateway_profile
+from ..easytier_profile import (
+    gateway_network, gateway_networks, gateway_profile, save_gateway_network, save_gateway_profile,
+)
 from ..easytier_public import refresh_public_config
 from ..util import FQDBError
 
@@ -63,6 +65,9 @@ ACTIONS = {
     ),
     "easytier_profile_get": Action(lambda owner, args: gateway_profile(owner.config, args), locked=True),
     "easytier_profile_save": Action(lambda owner, args: save_gateway_profile(owner.config, args), locked=True),
+    "easytier_network_list": Action(lambda owner, args: gateway_networks(owner.config, args), locked=True),
+    "easytier_network_get": Action(lambda owner, args: gateway_network(owner.config, args), locked=True),
+    "easytier_network_save": Action(lambda owner, args: save_gateway_network(owner.config, args), locked=True),
     "easytier_public_refresh": Action(lambda owner, args: refresh_public_config(owner.config, args)),
     "settings": Action(lambda owner, args: owner.peers.settings(args), locked=True),
     "subscribe": Action(lambda owner, args: owner.subscriptions.subscribe(args), locked=True),

@@ -1,5 +1,6 @@
-"""Validate and cache the public EasyTier bootstrap list from the default catalog."""
+"""Validate and cache the public EasyTier configuration from the default catalog."""
 
+import ipaddress
 import os
 from pathlib import Path
 import re
@@ -20,6 +21,9 @@ _CACHE_NAME = "easytier-public.json"
 _SOURCE_NAME = "easytier.json"
 _ENDPOINT = re.compile(r"(tcp|udp|wss)://([A-Za-z0-9.-]+)(?::([0-9]{1,5}))?")
 _ENDPOINT_ERROR = "组网入口支持 TCP、UDP 和 WSS。端口范围为 1–65535，WSS 可省略端口。"
+_NETWORK_FIELDS = {"network_name", "network_secret", "ipv4_subnet"}
+_PRIVATE_SUBNETS = tuple(ipaddress.IPv4Network(value) for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+_ISOLATION_NAT = ipaddress.IPv4Network("10.0.2.0/24")
 
 
 def validate_bootstrap(endpoints, *, allow_empty=False):
@@ -41,16 +45,39 @@ def validate_bootstrap(endpoints, *, allow_empty=False):
 def _public_config(payload):
     document = json_object(payload)
     if (
-        document.keys() - {"network_name"} != {"schema_version", "bootstrap"}
+        document.keys() - _NETWORK_FIELDS != {"schema_version", "bootstrap"}
         or type(document["schema_version"]) is not int
         or document["schema_version"] != 1
     ):
-        raise FQDBError("公共组网配置字段有误。仅接受版本、入口列表和可选的公开网络名。")
-    if "network_name" in document:
-        name = document["network_name"]
-        if not (isinstance(name, str) and name.strip() and name.isprintable()):
-            raise FQDBError("公开网络名必须是单行文本。")
+        raise FQDBError("公共组网配置的版本或字段有误。")
+    if document.keys() & {"network_secret", "ipv4_subnet"} and not _NETWORK_FIELDS <= document.keys():
+        raise FQDBError("公开网络配置必须同时包含网络名、公开口令和 IPv4 子网。")
+    for field in ("network_name", "network_secret"):
+        if field in document:
+            value = document[field]
+            if not (isinstance(value, str) and value.strip() and value.isprintable()):
+                raise FQDBError("公开网络名称和口令必须是单行文本。")
+    if "ipv4_subnet" in document:
+        try:
+            subnet = ipaddress.IPv4Network(document["ipv4_subnet"])
+        except (TypeError, ValueError):
+            raise FQDBError("公开网络需要有效的 IPv4 子网。") from None
+        if (
+            str(subnet) != document["ipv4_subnet"]
+            or not 16 <= subnet.prefixlen <= 24
+            or subnet.overlaps(_ISOLATION_NAT)
+            or not any(subnet.subnet_of(private) for private in _PRIVATE_SUBNETS)
+        ):
+            raise FQDBError("公开网络需要 /16 至 /24 的私有 IPv4 子网，并避开隔离 NAT 网段。")
     return document | {"bootstrap": validate_bootstrap(document["bootstrap"], allow_empty=True)}
+
+
+def public_summary(config):
+    if config is None:
+        return None
+    keys = ("schema_version", "bootstrap", "network_name", "ipv4_subnet")
+    summary = {key: config[key] for key in keys if key in config}
+    return summary | {"join_supported": bool(config.get("ipv4_subnet") and config["bootstrap"])}
 
 
 def read_public_cache(directory):
@@ -93,4 +120,4 @@ def refresh_public_config(config, args):
             result = _fetch_public_config(source)
             config.check_available()
             atomic_json(path, result)
-    return {"public_config": result}
+    return {"public_config": public_summary(result)}

@@ -1,5 +1,8 @@
 {
   "schema_version": 1,
+  "network_name": "freequantdb-public",
+  "network_secret": "freequantdb-public-swarm-v1",
+  "ipv4_subnet": "10.189.0.0/16",
   "bootstrap": [
     "tcp://225284.xyz:11010",
     "tcp://easytier.weiai.org.cn:11010",

@@ -1,3 +1,4 @@
+from ipaddress import IPv4Network
 import json
 from pathlib import Path
 import shlex
@@ -14,6 +15,7 @@ from fastapi.testclient import TestClient
 from fqdb.config import Config
 from fqdb.catalog.magnet import OFFICIAL_SOURCE, MagnetCatalog
 from fqdb.easytier import _core_config, _node, _profile
+from fqdb.easytier_public import _public_config
 from fqdb.easytier_worker import initialize
 from fqdb.service.core import Owner
 from fqdb.util import FQDBError
@@ -269,6 +271,7 @@ def test_refresh_public_nodes_updates_enabled_profiles_at_launch(empty_data_root
         "bootstrap": ["wss://relay.example", "udp://relay.example:11010"],
         "network_name": "SYNTHETIC Public Network",
     }
+    relay_only = {"join_supported": False}
     published.write_text(json.dumps(first))
     monkeypatch.setenv("FQDB_DEFAULT_CATALOG_SOURCE", str(mirror / "index.json"))
     owner = Owner(Config(empty_data_root / "reader"))
@@ -296,13 +299,13 @@ def test_refresh_public_nodes_updates_enabled_profiles_at_launch(empty_data_root
             assert client.post(save, json={"role": "join", "profile": profiles["join"]}).status_code == 400
             assert client.post(refresh, json={"source": "https://untrusted.invalid"}).status_code == 400
             owner.config.update(sources=[str(empty_data_root / "untrusted-magnet-source")])
-            assert client.post(refresh, json={}).json() == {"public_config": first}
+            assert client.post(refresh, json={}).json() == {"public_config": first | relay_only}
             assert json.loads(cache.read_bytes()) == first and stat.S_IMODE(cache.stat().st_mode) == 0o600
             for role, profile in profiles.items():
                 response = client.post(save, json={"role": role, "profile": profile})
                 assert response.status_code == 200, response.text
                 body = response.json()
-                assert body["profile"] == profile and body["public_config"] == first
+                assert body["profile"] == profile and body["public_config"] == first | relay_only
                 assert client.post(get, json={"role": role}).json() == body
                 assert tomllib.loads(Path(body["path"]).read_text()) == profile
 
@@ -313,7 +316,7 @@ def test_refresh_public_nodes_updates_enabled_profiles_at_launch(empty_data_root
             updated = first | {"bootstrap": ["wss://new-relay.example"]}
             published.write_text(json.dumps(updated))
             assert _profile(join)[0]["bootstrap"] == first["bootstrap"]
-            assert client.post(refresh, json={}).json() == {"public_config": updated}
+            assert client.post(refresh, json={}).json() == {"public_config": updated | relay_only}
             assert _profile(host)[0]["bootstrap"] == [*manual, *updated["bootstrap"]]
             assert _profile(join)[0]["bootstrap"] == updated["bootstrap"]
             assert tomllib.loads(host.read_text()) == profiles["host"]
@@ -333,18 +336,18 @@ def test_refresh_public_nodes_updates_enabled_profiles_at_launch(empty_data_root
                 published.write_text(json.dumps(invalid))
                 failure = client.post(refresh, json={})
                 assert failure.status_code == 400 and secret not in failure.text
-                assert client.post(get, json={"role": "join"}).json()["public_config"] == updated
+                assert client.post(get, json={"role": "join"}).json()["public_config"] == updated | relay_only
                 assert _profile(join)[0]["bootstrap"] == updated["bootstrap"]
 
             empty = first | {"bootstrap": []}
             published.write_text(json.dumps(empty))
-            assert client.post(refresh, json={}).json() == {"public_config": empty}
+            assert client.post(refresh, json={}).json() == {"public_config": empty | relay_only}
             assert json.loads(cache.read_bytes()) == empty
             assert _profile(host)[0]["bootstrap"] == manual
             with pytest.raises(FQDBError, match="暂无公共组网入口"):
                 _profile(join)
             unavailable = client.post(get, json={"role": "join"}).json()
-            assert unavailable["public_config"] == empty and unavailable["command"] is None
+            assert unavailable["public_config"] == empty | relay_only and unavailable["command"] is None
 
             cache.unlink()
             assert _profile(host)[0]["bootstrap"] == manual
@@ -377,9 +380,207 @@ def test_public_configuration_uses_github_archive_fallback(empty_data_root, monk
     monkeypatch.setenv("FQDB_DEFAULT_CATALOG_SOURCE", OFFICIAL_SOURCE)
     owner = Owner(Config(empty_data_root / "reader"))
     try:
-        assert owner.dispatch("easytier_public_refresh", {}) == {"public_config": public}
+        assert owner.dispatch("easytier_public_refresh", {}) == {"public_config": public | {"join_supported": False}}
         assert len(attempts) == network_failures + 1
         assert requests[0] == OFFICIAL_SOURCE.removesuffix("index.json") + "easytier.json"
         assert requests[1] == "https://codeload.github.com/FactorMatrix/FreeQuantDB/zip/main"
     finally:
         owner.close()
+
+
+def test_gateway_manages_independent_local_networks_and_excludes_joiners(empty_data_root):
+    owner = Owner(Config(empty_data_root / "managed networks"))
+    directory = owner.config.root / ".state"
+    secret = secrets.token_urlsafe()
+    auth = directory / "auth.toml"
+    auth.write_text(f'network_name = "SYNTHETIC"\nnetwork_secret = "{secret}"\n')
+    auth.chmod(0o600)
+    profile = {
+        "virtual_ip": "10.98.0.1/24", "bootstrap": ["tcp://relay.example:443"],
+        "credentials": "auth.toml", "instance_dir": "../first-instance",
+    }
+    try:
+        with TestClient(create_app(owner, "test-token"), base_url="http://127.0.0.1") as client:
+            listing = "/api/action/easytier_network_list"
+            get = "/api/action/easytier_network_get"
+            save = "/api/action/easytier_network_save"
+            assert client.post(listing, json={}).status_code == 401
+            client.headers["Authorization"] = "Bearer test-token"
+            joiner = profile | {"peer_file": "host.json", "auth_mode": "credential"}
+            saved_join = client.post("/api/action/easytier_profile_save", json={"role": "join", "profile": joiner})
+            assert saved_join.status_code == 200
+            assert client.post(listing, json={}).json() == {"networks": [], "supported": True}
+
+            first = client.post(save, json={"name": "合成组网", "profile": profile})
+            assert first.status_code == 200 and secret not in first.text
+            first = first.json()
+            next_profile = profile | {"virtual_ip": "10.99.0.1/24", "instance_dir": "../second-instance",
+                                      "auth_mode": "credential"}
+            second = client.post(save, json={"name": "合成组网", "profile": next_profile})
+            assert second.status_code == 200 and secret not in second.text
+            second = second.json()
+            assert first["id"] != second["id"] and first["path"] != second["path"]
+            for item, value, auth_mode in (
+                (first, profile, "shared_password"), (second, next_profile, "credential"),
+            ):
+                path = Path(item["path"])
+                assert path == directory / f"easytier-network-{item['id']}.toml"
+                assert item["profile"] == value and item["auth_mode"] == auth_mode
+                assert shlex.split(item["command"])[-1] == str(path)
+                assert tomllib.loads(path.read_text()) == value | {"display_name": "合成组网"}
+                assert stat.S_IMODE(path.stat().st_mode) == 0o600
+                assert _profile(path)[0]["auth_mode"] == auth_mode
+                assert client.post(get, json={"id": item["id"]}).json() == item
+
+            summary = client.post(listing, json={}).json()["networks"]
+            assert {row["id"]: row for row in summary} == {
+                item["id"]: {key: item[key] for key in ("id", "name", "auth_mode", "path", "command")}
+                for item in (first, second)
+            }
+            first_bytes = Path(first["path"]).read_bytes()
+            edit = {"id": second["id"], "name": " 合成组网 B ", "profile": next_profile}
+            edited = client.post(save, json=edit).json()
+            assert edited["id"] == second["id"] and edited["path"] == second["path"]
+            assert edited["name"] == "合成组网 B" and edited["profile"] == next_profile
+            assert Path(first["path"]).read_bytes() == first_bytes
+
+            fake_id = "0" * 32
+            (directory / f"easytier-network-{fake_id}.toml").symlink_to(first["path"])
+            for invalid_id in (None, "../auth.toml", "easytier-join.toml", fake_id, "1" * 32):
+                assert client.post(get, json={"id": invalid_id}).status_code == 400
+                assert client.post(save, json=edit | {"id": invalid_id}).status_code == 400
+            for invalid in (
+                {"name": "", "profile": profile},
+                {"name": "bad\nname", "profile": profile},
+                {"name": "joined network", "profile": joiner},
+                {"name": "bad mode", "profile": profile | {"auth_mode": "unsupported"}},
+                {"name": "raw secret", "profile": profile | {"network_secret": secret}},
+            ):
+                rejected = client.post(save, json=invalid)
+                assert rejected.status_code == 400 and secret not in rejected.text
+            assert {row["id"] for row in client.post(listing, json={}).json()["networks"]} == {
+                first["id"], second["id"],
+            }
+            assert Path(first["path"]).read_bytes() == first_bytes
+            assert auth.read_text().endswith(f'network_secret = "{secret}"\n')
+            assert owner._engine is None and not owner.background_active
+    finally:
+        owner.close()
+
+
+@pytest.mark.parametrize("role", [None, "host"])
+def test_gateway_lists_and_edits_legacy_host_in_place(empty_data_root, role):
+    owner = Owner(Config(empty_data_root / "legacy network"))
+    initial = {
+        "virtual_ip": "10.98.0.1/24", "bootstrap": ["wss://relay.example"],
+        "credentials": "unopened-auth.toml", "instance_dir": "../legacy-instance",
+    }
+    role_args = {"role": role} if role is not None else {}
+    try:
+        previous = owner.dispatch("easytier_profile_save", role_args | {"profile": initial})
+        legacy = owner.dispatch("easytier_network_list", {})["networks"]
+        assert len(legacy) == 1 and legacy[0]["id"] == "legacy" and legacy[0]["path"] == previous["path"]
+        edit = initial | {"virtual_ip": "10.98.0.2/24", "auth_mode": "shared_password"}
+        updated = owner.dispatch("easytier_network_save", {"id": "legacy", "name": "编辑后的旧组网", "profile": edit})
+        assert updated["path"] == previous["path"] and updated["name"] == "编辑后的旧组网"
+        assert owner.dispatch("easytier_network_get", {"id": "legacy"}) == updated
+        assert owner.dispatch("easytier_profile_get", role_args)["profile"] == edit
+        path = Path(updated["path"])
+        assert list(path.parent.glob("easytier-network-*.toml")) == []
+        assert _profile(path)[0]["credentials"] == path.parent / "unopened-auth.toml"
+        assert owner.dispatch("easytier_profile_save", role_args | {"profile": initial})["profile"] == initial
+        assert owner.dispatch("easytier_network_get", {"id": "legacy"})["name"] == "编辑后的旧组网"
+    finally:
+        owner.close()
+
+
+def test_public_join_uses_current_catalog_configuration_without_private_inputs(empty_data_root, monkeypatch):
+    mirror = empty_data_root / "public-catalog"
+    mirror.mkdir()
+    published = mirror / "easytier.json"
+    relay = {"schema_version": 1, "bootstrap": ["tcp://relay.example:11010"], "network_name": "SYNTHETIC"}
+    public_password = secrets.token_urlsafe()
+    public = relay | {"network_secret": public_password, "ipv4_subnet": "10.189.0.0/16"}
+    published.write_text(json.dumps(relay))
+    monkeypatch.setenv("FQDB_DEFAULT_CATALOG_SOURCE", str(mirror / "index.json"))
+    owner = Owner(Config(empty_data_root / "reader"))
+    directory = owner.config.root / ".state"
+    args = {"role": "join"}
+    profile = {
+        "public_network": True,
+        "instance_dir": "../public-instance",
+        "catalog": "../catalog-snapshot",
+        "package": "zz/spot/sample/daily/2025/2025.parquet.json",
+    }
+    try:
+        with TestClient(
+            create_app(owner, "test-token"), base_url="http://127.0.0.1",
+            headers={"Authorization": "Bearer test-token"},
+        ) as client:
+            get = "/api/action/easytier_profile_get"
+            save = "/api/action/easytier_profile_save"
+            refresh = "/api/action/easytier_public_refresh"
+            path = Path(client.post(get, json=args).json()["path"])
+            pending = client.post(save, json=args | {"profile": profile})
+            assert pending.status_code == 400 and "先刷新" in pending.json()["error"] and not path.exists()
+            assert not client.post(refresh, json={}).json()["public_config"]["join_supported"]
+            assert client.post(save, json=args | {"profile": profile}).status_code == 400
+
+            published.write_text(json.dumps(public))
+            refreshed = client.post(refresh, json={})
+            public_view = relay | {"ipv4_subnet": public["ipv4_subnet"], "join_supported": True}
+            assert refreshed.status_code == 200 and refreshed.json() == {"public_config": public_view}
+            assert public_password not in refreshed.text
+            for forbidden in (
+                {"bootstrap": []}, {"virtual_ip": "10.189.0.9/16"}, {"credentials": "auth.toml"},
+                {"auth_mode": "shared_password"}, {"public_bootstrap": True}, {"peer_file": "peer.json"},
+                {"public_network": False}, {"package": "../outside.parquet.json"},
+            ):
+                assert client.post(save, json=args | {"profile": profile | forbidden}).status_code == 400
+            for invalid_role in ({}, {"role": "host"}):
+                rejected = client.post(save, json=invalid_role | {"profile": profile})
+                assert rejected.status_code == 400 and "只用于加入组网" in rejected.json()["error"]
+            hosted = {key: value for key, value in profile.items() if key != "package"}
+            rejected = client.post("/api/action/easytier_network_save", json={"name": "Synthetic", "profile": hosted})
+            assert rejected.status_code == 400 and "只用于加入组网" in rejected.json()["error"]
+
+            response = client.post(save, json=args | {"profile": profile})
+            assert response.status_code == 200 and public_password not in response.text
+            result = response.json()
+            assert result["profile"] == profile and result["public_config"] == public_view
+            assert result == client.post(get, json=args).json()
+            assert shlex.split(result["command"])[-1] == str(path)
+            assert tomllib.loads(path.read_text()) == profile
+            effective, subnet = _profile(path)
+            assert effective == profile | {
+                "instance_dir": owner.config.root / "public-instance", "catalog": owner.config.root / "catalog-snapshot",
+                "bootstrap": public["bootstrap"], "public_config": public,
+            }
+            assert subnet == IPv4Network(public["ipv4_subnet"])
+            assert not client.post("/api/action/easytier_network_list", json={}).json()["networks"]
+
+            empty = public | {"bootstrap": []}
+            published.write_text(json.dumps(empty))
+            assert _profile(path)[0]["bootstrap"] == public["bootstrap"]
+            assert client.post(refresh, json={}).json() == {
+                "public_config": public_view | {"bootstrap": [], "join_supported": False},
+            }
+            assert json.loads((directory / "easytier-public.json").read_bytes()) == empty
+            assert tomllib.loads(path.read_text()) == profile
+            disabled = client.post(get, json=args).json()
+            assert disabled["profile"] == profile and disabled["command"] is None
+            with pytest.raises(FQDBError, match="暂无可用的公共组网入口"):
+                _profile(path)
+            assert owner._engine is None and not owner.background_active
+    finally:
+        owner.close()
+
+
+@pytest.mark.parametrize("subnet", ["8.8.0.0/16", "fd00::/24", "10.189.0.3/16", "10.189.0.0/25", "10.0.0.0/16", 1])
+def test_public_network_rejects_unusable_subnets(subnet):
+    record = {
+        "schema_version": 1, "bootstrap": [], "network_name": "SYNTHETIC",
+        "network_secret": "SYNTHETIC", "ipv4_subnet": subnet,
+    }
+    with pytest.raises(FQDBError, match="IPv4 子网"):
+        _public_config(json.dumps(record))

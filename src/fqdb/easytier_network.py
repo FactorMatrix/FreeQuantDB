@@ -88,9 +88,10 @@ def _port(value):
 class _IsolatedNetwork:
     interface = _TUN
 
-    def __init__(self, name, ip):
+    def __init__(self, name, ip, exclusions=None):
         self.name = name
         self.ip = ip
+        self.exclusions = exclusions
         self.prefix = ["ip", "netns", "exec", name]
         self.nat = None
         self.reaper = None
@@ -141,12 +142,23 @@ class _IsolatedNetwork:
 
     def allow_peer(self, ip, port):
         """Permit a locally configured outbound BT/TCP destination and its replies."""
+        self.allow_peers(((ip, port),))
+
+    def allow_peers(self, peers):
+        """Atomically replace the allowed overlay TCP destinations and their replies."""
         try:
             self.check()
-            self._replace("peer", f"{_address(ip)} . {_port(port)}")
+            elements = ", ".join(f"{_address(ip)} . {_port(port)}" for ip, port in peers)
+            self._replace("peer", elements or None)
         except BaseException:
             self.revoke()
             raise
+
+    def configure_address(self, address):
+        """Select the actual overlay address before any BT ports are opened."""
+        ip = _address(address)
+        self._nft(f"delete table inet {_TABLE}\n" + _policy(ip, self.exclusions))
+        self.ip = ip
 
     def allow_port(self, port, owner_pid=None):
         """Publishable only after the exact TCP socket and the installed policy are verified."""
@@ -274,8 +286,8 @@ def isolated_network(virtual_ip, state_dir=None):
     for binary in ("ip", "ss", "nft", "slirp4netns", "sysctl", "unshare", "nsenter"):
         if shutil.which(binary) is None:
             raise FQDBError(f"Missing EasyTier isolation dependency: {binary}")
-    net = _IsolatedNetwork(f"fqdb-et-{secrets.token_hex(8)}", ip)
     exclusions = _underlay_exclusions()
+    net = _IsolatedNetwork(f"fqdb-et-{secrets.token_hex(8)}", ip, exclusions)
     with ExitStack() as cleanup, ExitStack() as stack:
         _command(["ip", "netns", "add", net.name])
         stack.callback(_command, ["ip", "netns", "del", net.name])

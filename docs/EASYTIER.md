@@ -4,7 +4,7 @@
 
 ## 准备
 
-在两端安装带本功能的 fqdb、EasyTier 2.6.4 的 `easytier-core` 和 `easytier-cli`、iproute2、nftables、slirp4netns、util-linux、procps。Linux 内核需要支持网络命名空间、TUN、nftables 和连接跟踪。启动进程需要创建网络命名空间的权限。运行 BT 的普通账户需要能访问 Python 环境、独立工作目录和本地目录清单。组网入口需要接受出站 IPv4 TCP 或 UDP。公共入口的转发权限、可用性和两端的 NAT 会影响连接路径。
+在两端安装带本功能的 fqdb、同版本的 `easytier-core` 和 `easytier-cli`，以及 iproute2、nftables、slirp4netns、util-linux、procps。自定义共享密码模式支持 EasyTier 2.6.4。公开自动加入及独立入网凭据使用 [EasyTier v2.7.1](https://github.com/EasyTier/EasyTier/releases/tag/v2.7.1) 验证。Linux 内核需要支持网络命名空间、TUN、nftables 和连接跟踪。启动进程需要创建网络命名空间的权限。运行 BT 的普通账户需要能访问 Python 环境、独立工作目录和本地目录清单。组网入口需要接受出站 IPv4 TCP 或 UDP。公共入口的转发权限、可用性和两端的 NAT 会影响连接路径。
 
 以普通用户执行一次：
 
@@ -15,20 +15,45 @@ cd ~/fqdb-test
 fqdb easytier init instance
 ```
 
-在两端分别创建权限为 `0600` 的 `auth.toml`。里面只放 EasyTier 测试网的 `network_name` 和 `network_secret` 两个字符串。用本地安全渠道分发此文件。所有相对路径都从配置文件所在目录解析。
+## 工作台设置
 
-在「管理 → 设置 → EasyTier」下选择「开启组网」或「加入组网」。做种端使用「开启组网」，下载端使用「加入组网」并填写做种端提供的节点文件。两套配置分别保存在当前数据根目录下的 `.state/easytier-host.toml` 和 `.state/easytier-join.toml`。旧的 `.state/easytier.toml` 会显示在对应入口，保存后使用新配置文件。
+在「管理 → 设置 → EasyTier」选择以下入口。
 
-凭据栏填写 `auth.toml` 的文件路径。保存后在网关主机执行该入口显示的命令。正在运行的实例会在下次启动时读取修改。
+- **加入组网**是默认页面。选择「公开组网」自动发现做种端，或选择「自定义组网」并填写本机凭据文件和做种端提供的节点文件。设置保存在当前数据根目录的 `.state/easytier-join.toml`。
+- **组建组网**可连续建立多个网络。为每个网络填写显示名称、选择认证方式，并使用各自的 EasyTier 网名、管理员凭据和实例目录。每个网络单独保存为 `.state/easytier-network-<id>.toml`。
+- **管理组网**列出由当前数据根目录组建的网络。可查看、编辑配置和复制该网络的启动命令。此前通过工作台保存的组建配置也会列出。
+
+| 认证方式 | 用户怎么加入 | 管理特点 |
+| --- | --- | --- |
+| 共享网络密码 | 使用相同的 `network_name` 和 `network_secret`。 | 配置简单。更换共享密码时，所有继续使用的成员都需要更新。 |
+| 独立入网凭据 | 使用相同的 `network_name` 和管理员发放的 `credential`。 | 每人可持有单独的凭据，可设置有效期并单独撤销。 |
+
+在网关主机上创建权限为 `0600` 的凭据 TOML，工作台只填写文件路径。共享模式的两端和独立模式的管理员使用以下格式。`network_name` 是实际的 EasyTier 网名，工作台中的显示名称可自行命名。
+
+```toml
+network_name = "my-easytier-network"
+network_secret = "replace-with-network-secret"
+```
+
+保存设置后，在网关主机执行对应的启动命令。运行中的实例会在下次启动时读取修改。配置里的相对路径从配置文件所在目录解析。
 
 勾选「使用公共备用节点」，点击「刷新公共节点」，然后保存配置。工作台从默认发布目录读取公共节点清单，并在当前数据根的 `.state/easytier-public.json` 缓存，两种角色共用这份缓存。清单有可用节点时，手填入口可留空或保留自用入口。启动时读取配置文件同级的缓存，将公共节点追加到手填入口之后。刷新失败时沿用上次缓存。发布方撤回全部节点后，再刷新会显示零个公共节点，手填入口仍可使用。[公共节点配置](../catalog/easytier.json)
 
-配置页会显示缓存中的节点数量和清单提供的公共网名。实际组网使用本地 `auth.toml` 中两端约定的网名和密钥。WSS 入口可通过 TCP 443 连接。BT 做种端使用启动时分配的虚拟网 TCP 端口。社区节点的中继策略和可用性见[公共节点目录](https://ruixuan.online/uptime/easytierv2/)。
+配置页会显示缓存中的节点数量和清单提供的公共网名。实际组网使用本地凭据文件中的网名和凭据。WSS 入口可通过 TCP 443 连接。BT 做种端使用启动时分配的虚拟网 TCP 端口。社区节点的中继策略和可用性见[公共节点目录](https://ruixuan.online/uptime/easytierv2/)。
 
-## 开启组网示例
+## 加入公开组网
+
+在「加入组网 → 公开组网」指定实例目录，可选填本地目录快照及要下载的数据包。点击保存后，在本机终端执行页面给出的启动命令。首次保存会自动获取公开组网配置，之后可手动刷新。`catalog/easytier.json` 同时发布引导节点、公开网络名、共用入网口令和 IPv4 网段。人人都可以使用该公开口令加入。自定义网络的口令与个人凭据文件请单独保管。
+
+实例通过 EasyTier 自动取得虚拟地址，在虚拟地址上绑定 BT 端口，再通过 EasyTier 路由发布实际端口。同网里的 fqdb 实例自动发现这些 BT 节点，按原始磁力校验和下载。已发布的 Parquet 可提前放入实例的数据目录做种。下载完成后，保持此实例在线即可接力做种。中继或直连是否可用取决于实际网络和在线节点。
+
+公开模式沿用独立网络命名空间。发现沿用 EasyTier 已有路由，虚拟网入口只放行当前 BT/TCP 端口，防火墙拒绝访问工作台、SSH、宿主机局域网和 EasyTier 管理口。
+
+## 组建组网示例
 
 ```toml
 # seed.toml
+auth_mode = "shared_password"
 virtual_ip = "10.77.0.1/24"
 bootstrap = ["tcp://bootstrap.example:11010"]
 credentials = "auth.toml"
@@ -48,6 +73,7 @@ sudo /absolute/path/to/venv/bin/fqdb easytier run --config "$PWD/seed.toml" --wo
 
 ```toml
 # download.toml
+auth_mode = "shared_password"
 virtual_ip = "10.77.0.2/24"
 bootstrap = ["tcp://bootstrap.example:11010"]
 credentials = "auth.toml"
@@ -67,6 +93,28 @@ sudo ip netns exec "$namespace" nft list table inet fqdb_easytier
 ```
 
 `route` 中选择对方虚拟 IP 那一行；比较目的节点和下一跳，并核对路径代价。按 Ctrl-C 停止前台实例。程序撤销测试放行并释放命名空间、节点公告和临时 EasyTier 配置，实例目录保留下载结果及续传状态。
+
+## 发放和撤销独立入网凭据
+
+组建端和加入端都选择「独立入网凭据」。用 CLI 配置时，两端都设置 `auth_mode = "credential"`。组建端仍使用自己的 `network_name` 和 `network_secret`。启动该网络后，把输出的 `namespace` 值设为下例中的变量，再在网关主机另开一个终端操作。
+
+```sh
+namespace='换成该组网输出的 namespace'
+umask 077
+sudo ip netns exec "$namespace" easytier-cli -o json credential generate --ttl 86400 --reusable false > issued-credential.json
+sudo ip netns exec "$namespace" easytier-cli credential list
+credential_id='换成待撤销的 credential_id'
+sudo ip netns exec "$namespace" easytier-cli credential revoke "$credential_id"
+```
+
+上例发放有效期为 24 小时的凭据。发放结果保存在本机私有文件，其中的 `credential_secret` 仅交给对应成员，成员将它填入本机权限为 `0600` 的凭据文件。经过中继时，所用中继须支持 Secure Mode 并允许转发该网络。
+
+```toml
+network_name = "my-easytier-network"
+credential = "replace-with-issued-credential-secret"
+```
+
+加入时还需做种端当前的节点文件。凭据文件和节点文件分别交付。凭据以本机私有文件维护，组建端会持久保存已发放凭据的记录。[EasyTier 安全模式](https://easytier.cn/en/guide/network/secure-mode.html)
 
 ## 网络范围
 
