@@ -1,5 +1,5 @@
 import { datasetCols, bindDatasetLinks } from "../components/datasets.js";
-import { bindOverviewCoverage } from "../components/overview-coverage.js";
+import { bindOverviewCoverage, coverageLegend } from "../components/overview-coverage.js";
 import { $, $$, bytes, esc, label, metric, num, packagePeriod, pill, shortTime, table } from "../ui.js";
 
 const idleTaskStates = new Set(["complete", "cancelled", "failed", "paused"]);
@@ -39,10 +39,7 @@ export async function overview(ctx) {
         ${datasets.length ? '<aside id="coverage-catalog-tree" aria-label="按数据目录筛选覆盖"></aside>' : ""}
         <div class="coverage-matrix-content">
           <div id="coverage-matrix-wrap" class="coverage-matrix-wrap" role="region" aria-label="各数据集的年月日覆盖" tabindex="0"></div>
-          <div class="coverage-footer coverage-matrix-footer">
-            <span class="coverage-key"><i class="coverage-mark is-local"></i>就绪 / 收录</span>
-            <span class="coverage-key"><i class="coverage-mark is-revision"></i>${label("revision")}</span>
-          </div>
+          <div class="coverage-footer coverage-matrix-footer" role="group" aria-label="覆盖状态图例">${coverageLegend}</div>
         </div>
       </div>
       <dialog id="coverage-details" class="coverage-details" aria-labelledby="coverage-selected-name">
@@ -56,14 +53,7 @@ export async function overview(ctx) {
           <div class="coverage-controls" id="coverage-summary" hidden>
             <p class="panel-meta" id="coverage-detail-total"></p>
             <p class="panel-meta coverage-latest" id="coverage-latest"></p>
-            <div class="coverage-footer">
-              <span class="coverage-key"><i class="coverage-mark is-local"></i>就绪</span>
-              <span class="coverage-key"><i class="coverage-mark is-downloading"></i>下载中</span>
-              <span class="coverage-key"><i class="coverage-mark is-no-data"></i>无增量</span>
-              <span class="coverage-key"><i class="coverage-mark"></i>未知</span>
-              <span class="coverage-key"><i class="coverage-mark is-missing"></i>未下载</span>
-              <span class="coverage-key"><i class="coverage-mark is-revision"></i>${label("revision")}</span>
-            </div>
+            <div class="coverage-footer" role="group" aria-label="覆盖状态图例">${coverageLegend}</div>
           </div>
         </div>
       </dialog>

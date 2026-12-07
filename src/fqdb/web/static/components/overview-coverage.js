@@ -20,6 +20,16 @@ const calendarLabels = {
   unknown: "未知",
   not_downloaded: "未下载",
 };
+export const coverageLegend = [
+  ["ready", "is-local"],
+  ["downloading", "is-downloading"],
+  ["no_increment", "is-no-data"],
+  ["unknown", ""],
+  ["not_downloaded", "is-missing"],
+  ["revision", "is-revision"],
+].map(([state, mark]) =>
+  `<span class="coverage-key"><i class="coverage-mark ${mark}" aria-hidden="true"></i>${esc(calendarLabels[state])}</span>`,
+).join("");
 const daySourceLabels = {
   covered: "数据源已覆盖",
   unpublished: "数据源尚未发布",

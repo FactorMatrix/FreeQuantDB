@@ -15,6 +15,10 @@
   min-width: 0;
 }
 .overview-coverage {
+  --coverage-ready-bg: #176248;
+  --coverage-no-data-bg: #e0f3e6;
+  --coverage-no-data-fg: #245338;
+  --coverage-no-data-border: #9bc0a7;
   --coverage-revision-bg: #a92933;
   --coverage-revision-fg: #fff8f8;
 }
@@ -172,10 +176,6 @@
   color: var(--blue);
 }
 .coverage-details {
-  --coverage-ready-bg: #176248;
-  --coverage-no-data-bg: #e0f3e6;
-  --coverage-no-data-fg: #245338;
-  --coverage-no-data-border: #9bc0a7;
   --coverage-week-height: 3.5rem;
   width: min(952px, calc(100% - 32px));
   /* Keep room for six calendar weeks, the period selectors and the summary. */
@@ -191,12 +191,12 @@
   box-shadow: 0 12px 42px #17223826;
 }
 @media (prefers-color-scheme: dark) {
-  .coverage-details {
+  .overview-coverage {
     --coverage-ready-bg: #104a34;
     --coverage-no-data-bg: #add6ba;
     --coverage-no-data-border: #83b994;
+    --coverage-revision-bg: #ad303a;
   }
-  .overview-coverage { --coverage-revision-bg: #ad303a; }
 }
 .coverage-details[open] {
   display: flex;
@@ -428,8 +428,7 @@
   flex: 0 1 6px;
   min-width: 1px;
 }
-.coverage-mark.is-local { background: var(--cell-local); }
-.coverage-details .coverage-mark.is-local { background: var(--coverage-ready-bg); }
+.coverage-mark.is-local { background: var(--coverage-ready-bg); }
 .coverage-mark.is-no-data {
   border: 1px solid var(--coverage-no-data-border);
   background: var(--coverage-no-data-bg);
@@ -476,6 +475,11 @@
   gap: 4px;
   color: var(--muted);
   font-size: 11px;
+}
+.coverage-key .coverage-mark {
+  flex: none;
+  width: 8px;
+  height: 8px;
 }
 .coverage-footer .text-link {
   margin-inline-start: auto;
