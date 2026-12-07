@@ -22,7 +22,7 @@ export async function settings(ctx) {
   $("#view").innerHTML = `
     <nav class="detail-tabs tabs" id="settings-tabs" aria-label="设置分类">${[
       ["transfer", "任务参数"],
-      ["nodes", "节点"],
+      ["nodes", "下载节点"],
       ["easytier", "EasyTier"],
       ["storage", "存储"],
     ]
@@ -45,14 +45,14 @@ export async function settings(ctx) {
         "",
       )}<div class="full action-row"><button class="button button-primary">保存设置</button></div></form></div></section>
     <section class="panel" data-settings-section="nodes">
-      <div class="panel-header"><h2>手动节点</h2><span class="panel-meta">自动发现${cfg.discovery ? "已开启" : "已关闭"}</span></div>
+      <div class="panel-header"><h2>下载节点</h2><span class="panel-meta">自动发现${cfg.discovery ? "已开启" : "已关闭"}</span></div>
       <div id="peer-nodes"></div>
       <div class="panel-body"><form id="peer-node-form" class="form-grid">
-        <label>节点 IP<input name="ip" required placeholder="IPv4 / IPv6"></label>
+        <label>下载节点 IP<input name="ip" required placeholder="IPv4 / IPv6"></label>
         <label>端口<input name="port" type="number" min="1" max="65535" required></label>
         <label>备注<input name="note" maxlength="240"></label>
         <label>状态<select name="enabled"><option value="true">启用</option><option value="false">停用</option></select></label>
-        <div class="full action-row"><button class="button" id="peer-node-save">添加节点</button><button class="button" type="button" id="peer-node-reset" hidden>取消编辑</button></div>
+        <div class="full action-row"><button class="button" id="peer-node-save">添加下载节点</button><button class="button" type="button" id="peer-node-reset" hidden>取消编辑</button></div>
       </form></div>
     </section>
     <section class="panel" data-settings-section="easytier" hidden>
@@ -84,7 +84,7 @@ export async function settings(ctx) {
     nodeForm.reset();
     nodeForm.elements.ip.readOnly = false;
     nodeForm.elements.port.readOnly = false;
-    $("#peer-node-save").textContent = "添加节点";
+    $("#peer-node-save").textContent = "添加下载节点";
     $("#peer-node-reset").hidden = true;
   }
   async function nodes(initial) {
@@ -94,7 +94,7 @@ export async function settings(ctx) {
     $("#peer-nodes").innerHTML = table(
       [
         {
-          title: "节点",
+          title: "下载节点",
           render: (n) =>
             `<code>${esc(n.ip.includes(":") ? "[" + n.ip + "]" : n.ip)}:${esc(n.port)}</code>`,
         },
@@ -114,7 +114,7 @@ export async function settings(ctx) {
         },
       ],
       nodeRows,
-      "暂无手动节点",
+      "暂无下载节点",
     );
   }
   $("#peer-nodes").onclick = (e) => {
@@ -127,7 +127,7 @@ export async function settings(ctx) {
         nodeForm.elements[field].value = String(node[field] ?? "");
       nodeForm.elements.ip.readOnly = true;
       nodeForm.elements.port.readOnly = true;
-      $("#peer-node-save").textContent = "保存节点修改";
+      $("#peer-node-save").textContent = "保存下载节点";
       $("#peer-node-reset").hidden = false;
       nodeForm.elements.note.focus();
       return;
@@ -139,7 +139,7 @@ export async function settings(ctx) {
       );
       resetNode();
       await nodes();
-      ctx.toast("节点配置已更新。");
+      ctx.toast("下载节点已更新。");
     });
   };
   nodeForm.onsubmit = (e) => {
@@ -154,7 +154,7 @@ export async function settings(ctx) {
       });
       resetNode();
       await nodes();
-      ctx.toast("节点已保存。");
+      ctx.toast("下载节点已保存。");
     });
   };
   $("#peer-node-reset").onclick = resetNode;
