@@ -2,8 +2,10 @@
 
 from base64 import b64decode, b64encode
 from contextlib import contextmanager
+from functools import partial
 import hashlib
 import json
+import os
 from pathlib import Path
 
 from filelock import FileLock
@@ -15,11 +17,12 @@ from .magnet_manifest import (
     dataset_path,
     json_object,
     package_path,
+    parse_catalog_labels,
     parse_dataset,
     parse_package,
     parse_root,
 )
-from .remote import MAX_CATALOG, github_archive_reader, read_source, source_root
+from .remote import MAX_CATALOG, github_archive_location, github_archive_reader, read_source, source_root
 from .verification import inspect_package, problem
 
 __all__ = [
@@ -34,6 +37,11 @@ __all__ = [
 ]
 
 OFFICIAL_SOURCE = "https://raw.githubusercontent.com/FactorMatrix/FreeQuantDB/main/catalog/index.json"
+LABELS_PATH = "labels.json"
+
+
+def default_catalog_source():
+    return os.getenv("FQDB_DEFAULT_CATALOG_SOURCE", "").strip() or OFFICIAL_SOURCE
 
 
 def _encode(payload):
@@ -68,6 +76,30 @@ def _descriptor(path, payload, *, remote=False, strict_magnet=True):
         return parse_package(path, body, require_magnet=remote, strict_magnet=strict_magnet)
     except (ValueError, TypeError) as exc:
         raise FQDBError(f"{path}: {exc}") from exc
+
+
+def _fetch_labels(fetch):
+    payload = fetch(LABELS_PATH, optional=True)
+    if payload is None:
+        return {}
+    try:
+        return parse_catalog_labels(json_object(payload))
+    except FQDBError as exc:
+        raise FQDBError(f"{LABELS_PATH}: {exc}") from exc
+
+
+def _with_catalog_labels(payload, dataset, defaults):
+    inline = dataset.get("labels", {})
+    inherited = {
+        dimension: defaults[dimension][dataset[dimension]] for dimension in sorted(defaults)
+        if dimension not in inline and dataset[dimension] in defaults[dimension]
+    }
+    if not inherited:
+        return payload
+    updated = _encode(json_object(payload) | {"labels": inherited | inline})
+    if len(updated) > MAX_CATALOG:
+        raise FQDBError(f"{dataset['path']}: Catalog descriptor with labels exceeds the supported size")
+    return updated
 
 
 def _request_failed(error):
@@ -139,13 +171,9 @@ class MagnetCatalog:
         directory = self.directory / scope if scope else self.directory
         return sorted(path.relative_to(self.directory).as_posix() for path in directory.rglob(pattern))
 
-    def _scan(self, *, deep=False, path=None, scope=None, changed=(), readonly=False):
+    def _scan_datasets(self, scope=None):
         issues = []
         datasets = {}
-        if path is not None:
-            if not isinstance(path, str) or not path.endswith(".parquet.json"):
-                raise FQDBError("Expected a Parquet package descriptor path")
-            scope = "/".join(path.split("/")[:4])
         index_paths = [dataset_path(scope)] if scope is not None else self._paths("index.json")
         for relative in index_paths:
             if relative == "index.json":
@@ -155,6 +183,14 @@ class MagnetCatalog:
                 datasets[dataset["scope"]] = dataset
             except (OSError, FQDBError) as exc:
                 issues.append(problem(relative, "dataset_descriptor", str(exc)))
+        return datasets, issues
+
+    def _scan(self, *, deep=False, path=None, scope=None, changed=(), readonly=False):
+        if path is not None:
+            if not isinstance(path, str) or not path.endswith(".parquet.json"):
+                raise FQDBError("Expected a Parquet package descriptor path")
+            scope = "/".join(path.split("/")[:4])
+        datasets, issues = self._scan_datasets(scope)
         packages = []
         package_paths = [path] if path is not None else self._paths("*.parquet.json", scope)
         for relative in package_paths:
@@ -214,6 +250,27 @@ class MagnetCatalog:
             raise FQDBError("磁力目录正在更新，请稍后刷新。")
         return descriptor
 
+    def dataset_descriptors(self):
+        """Read visible scope declarations without inspecting package files."""
+        before = self._read_stamp()
+        datasets, _ = self._scan_datasets()
+        if before != self._read_stamp():
+            raise FQDBError("磁力目录正在更新，请稍后刷新。")
+        return list(datasets.values())
+
+    def resolve_scope(self, dataset=None, frequency=None):
+        """Infer omitted scope fields only when the catalog identifies a single dataset."""
+        matching = [
+            item for item in self.dataset_descriptors()
+            if (dataset is None or item["dataset"] == dataset)
+            and (frequency is None or item["frequency"] == frequency)
+        ]
+        if not matching:
+            raise FQDBError("当前目录没有符合条件的数据集，请指定数据集和频率。")
+        if len(matching) > 1:
+            raise FQDBError("目录有多个匹配的数据集，请选择数据集和频率。")
+        return matching[0]
+
     def package_descriptor(self, path):
         """Read one visible package without inspecting Parquet or updating catalog state."""
         if not isinstance(path, str) or not path.endswith(".parquet.json"):
@@ -230,21 +287,24 @@ class MagnetCatalog:
         return package
 
     @staticmethod
-    def _read_remote(source, official, read, *, cache_dir=None):
+    def _read_remote(source, read, *, cache_dir=None):
         with httpx.Client() as client:
-            def fetch(relative):
+            def fetch(relative, *, optional=False):
                 try:
-                    return read_source(source, relative, cache_dir=cache_dir, client=client)
+                    return read_source(source, relative, cache_dir=cache_dir, client=client, optional=optional)
                 except (OSError, ValueError, httpx.HTTPError) as exc:
                     raise FQDBError(f"Cannot read catalog object {relative}: {exc}") from exc
 
             try:
                 return read(fetch), None
             except FQDBError as raw_error:
-                if not official or not _request_failed(raw_error):
+                if not _request_failed(raw_error):
+                    raise
+                archive = github_archive_location(source)
+                if archive is None:
                     raise
                 try:
-                    with github_archive_reader(client) as archive_read:
+                    with github_archive_reader(client, *archive) as archive_read:
                         return read(archive_read), "github_archive"
                 except (ValueError, OSError, httpx.HTTPError) as exc:
                     raise FQDBError(f"{raw_error}. GitHub archive fallback failed: {exc}") from exc
@@ -259,11 +319,14 @@ class MagnetCatalog:
     @classmethod
     def _fetch_snapshot(cls, fetch):
         index = cls._fetch_index(fetch)
+        labels = _fetch_labels(fetch)
         payloads = {}
         identities = set()
         for path in index["datasets"] + index["packages"]:
             payload = fetch(path)
             descriptor = _descriptor(path, payload, remote=True)
+            if path.endswith("/index.json"):
+                payload = _with_catalog_labels(payload, descriptor, labels)
             identity = descriptor.get("info_hash")
             if identity is not None:
                 if identity in identities:
@@ -275,7 +338,7 @@ class MagnetCatalog:
     def test_source(self, source):
         """Read and validate a fresh root index without modifying the catalog or HTTP cache."""
         root = source_root(source)
-        index, transport = self._read_remote(root, root == source_root(OFFICIAL_SOURCE), self._fetch_index)
+        index, transport = self._read_remote(root, self._fetch_index)
         result = {key: len(index[key]) for key in ("datasets", "packages")}
         if transport is not None:
             result["transport"] = transport
@@ -323,14 +386,14 @@ class MagnetCatalog:
                 del records[path]
         return changes, {"added": sorted(added), "updated": sorted(updated), "removed": sorted(removed)}
 
-    def sync(self, source=OFFICIAL_SOURCE):
+    def sync(self, source=None):
         """Apply a validated snapshot using official or mirror merge rules."""
-        source = source_root(source)
+        source = source_root(default_catalog_source() if source is None else source)
         official = source == source_root(OFFICIAL_SOURCE)
         self.state.mkdir(parents=True, exist_ok=True)
         # Serialize syncs without preventing offline readers from scanning while HTTP is in flight.
         with FileLock(self.state / "sync.lock", timeout=30):
-            remote, transport = self._read_remote(source, official, self._fetch_snapshot, cache_dir=self.state / "http")
+            remote, transport = self._read_remote(source, self._fetch_snapshot, cache_dir=self.state / "http")
             with self._locked():
                 records = self._records()
                 changes, result = self._sync_changes(remote, records, source=source, official=official)
@@ -372,13 +435,17 @@ class MagnetCatalog:
         with self._locked():
             index = dataset_path(scope)
             previous = _read(self._path(index))
+            declared = {"name": scope.rsplit("/", 1)[0]}
             if previous is not None:
                 current = _descriptor(index, previous)
-                declared = {key: current[key] for key in ("kind", "period_states", "provided_range") if key in current}
-                dataset_payload = declared | dataset_payload
+                declared.update({
+                    key: current[key]
+                    for key in ("name", "kind", "labels", "period_states", "provided_range")
+                    if key in current
+                })
             self._write_manual(
                 {
-                    index: _encode(dataset_payload),
+                    index: _encode(declared | dataset_payload),
                     package_path(scope, period): _encode(package_payload),
                 }
             )
@@ -387,7 +454,8 @@ class MagnetCatalog:
         """Install a directory/index snapshot or one descriptor as manual metadata."""
         incoming = Path(source).expanduser().resolve()
         with self._locked():
-            descriptors = self._manual_descriptors(incoming, relative)
+            descriptors, directory = self._manual_descriptors(incoming, relative)
+            labels = _fetch_labels(partial(read_source, directory)) if directory is not None else {}
             for path, payload in descriptors.items():
                 info = _descriptor(path, payload)
                 parent = dataset_path(info["scope"])
@@ -397,6 +465,8 @@ class MagnetCatalog:
                     and not self._path(parent).is_file()
                 ):
                     raise FQDBError(f"Import dataset index {parent} before its package {path}")
+                if path == parent:
+                    descriptors[path] = _with_catalog_labels(payload, info, labels)
             self._write_manual(descriptors)
             return self._scan(changed=descriptors) | {"imported": sorted(descriptors)}
 
@@ -411,7 +481,7 @@ class MagnetCatalog:
                     path.relative_to(incoming).as_posix(): path.read_bytes()
                     for pattern in ("index.json", "*.parquet.json")
                     for path in sorted(incoming.rglob(pattern))
-                }
+                }, incoming
             incoming /= "index.json"
         payload = incoming.read_bytes()
         if relative is None and incoming.name == "index.json" and "datasets" in json_object(payload):
@@ -419,9 +489,9 @@ class MagnetCatalog:
             return {
                 path: safe_path(incoming.parent, path).read_bytes()
                 for path in index["datasets"] + index["packages"]
-            }
+            }, incoming.parent
         if relative is not None:
-            return {relative: payload}
+            return {relative: payload}, None
         for length in (5, 6, 7):
             inferred = "/".join(incoming.parts[-length:])
             try:
@@ -434,5 +504,5 @@ class MagnetCatalog:
                 source_index = incoming.parents[length - 1] / index
                 if source_index.is_file() and not self._path(index).is_file():
                     descriptors[index] = source_index.read_bytes()
-            return descriptors
+            return descriptors, None
         raise FQDBError("Supply the canonical catalog-relative path for this descriptor")

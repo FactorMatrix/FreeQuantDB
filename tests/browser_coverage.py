@@ -79,9 +79,9 @@ def prepare_periods(root):
     }
     atomic_json(config.root / "catalog" / package_path("cn/stock/base/1d", "202611"), remote)
 
-    def add_sparse_scope(scope, label, date_column, periods):
+    def add_sparse_scope(scope, label, date_column, periods, *, kind="market"):
         fields = ["symbol", date_column]
-        atomic_json(config.root / "catalog" / dataset_path(scope), dataset(label, fields, *fields))
+        atomic_json(config.root / "catalog" / dataset_path(scope), dataset(label, fields, *fields) | {"kind": kind})
         for period, days in periods.items():
             relative = package_path(scope, period)
             data = config.root / "data" / relative.removesuffix(".json")
@@ -96,6 +96,7 @@ def prepare_periods(root):
     add_sparse_scope(
         "xx/stock/finance/events", "合成财报事件", "announced",
         {"2024": ["2024-04-15", "2024-10-21"], "20260318": ["2026-03-18"], "20261103": ["2026-11-03"]},
+        kind="event",
     )
     add_sparse_scope(
         "xx/market/calendar/daily", "合成日历", "date",

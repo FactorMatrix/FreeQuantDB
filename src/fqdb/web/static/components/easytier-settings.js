@@ -47,7 +47,7 @@ export function bindEasyTierSettings(ctx, panel) {
         <label>入网凭据文件路径（权限 0600）<input name="credentials" placeholder="/path/to/auth.toml" required></label>
         <label>对端节点文件（可选）<input name="peer_file" placeholder="/path/to/seed-node.json"><small>下载时填做种端启动后提供的节点文件路径。</small></label>
         <label>本地磁力目录快照（可选）<input name="catalog" placeholder="/path/to/catalog"></label>
-        <label>下载包的目录内相对路径（可选）<input name="package" placeholder="cn/stock/base/1d/2097/2097.parquet.json"></label>
+        <label>下载包的目录内相对路径（可选）<input name="package" placeholder="market/asset/data_type/frequency/YYYY/YYYY.parquet.json"></label>
         <div class="full action-row"><button id="easytier-save" class="button button-primary">保存配置</button></div>
       </form>
       <div id="easytier-launch" hidden>

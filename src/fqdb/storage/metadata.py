@@ -131,6 +131,19 @@ class Store:
         if required:
             raise FQDBError(f"Unregistered dataset: {id}")
 
+    def catalog_market_schema(self, index):
+        """Return a native market schema only when the catalog declares compatible columns."""
+        if not index or index.get("kind") == "event":
+            return None
+        schema = self.dataset(index["dataset"], required=False)
+        frequency = index["frequency"]
+        if schema is None or frequency not in schema.frequencies:
+            return None
+        schema = schema.for_frequency(frequency)
+        if schema.primary_key != [index["instrument_column"], index["time_column"]]:
+            return None
+        return schema if list(schema.fields) == index["fields"] else None
+
     def datasets(self):
         with self.db() as c:
             return [json.loads(r[0]) for r in c.execute("SELECT body FROM datasets ORDER BY id")]

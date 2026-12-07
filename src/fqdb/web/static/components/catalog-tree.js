@@ -1,4 +1,4 @@
-import { $$, esc, human } from "../ui.js";
+import { $$, categoryLabel, esc } from "../ui.js";
 
 const levels = ["market", "asset", "data_type", "frequency"];
 let treeId = 0;
@@ -14,11 +14,14 @@ export function buildCatalogTree(rows) {
     let path = "";
     for (const level of levels) {
       const part = row[level];
+      const label = categoryLabel(row, level);
       path = path ? `${path}/${part}` : part;
       if (!branch.has(part)) {
-        branch.set(part, { part, level, path, children: new Map(), row: level === "frequency" ? row : null });
+        branch.set(part, { label, level, path, children: new Map(), row: level === "frequency" ? row : null });
       }
-      branch = branch.get(part).children;
+      const node = branch.get(part);
+      if (node.label === part) node.label = label;
+      branch = node.children;
     }
   }
   return roots;
@@ -33,8 +36,7 @@ export function mountCatalogTree(root, rows, selectedPath, onSelect, { leavesOnl
 
   function render(branch) {
     return [...branch.values()].map((node) => {
-      const { part, path, level, children: descendants } = node;
-      const label = human(part);
+      const { label, path, level, children: descendants } = node;
       const pathAttr = esc(path);
       const id = `${prefix}-${++branchId}`;
       const expandable = descendants.size > 0;

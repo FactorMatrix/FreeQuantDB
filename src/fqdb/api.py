@@ -23,7 +23,7 @@ def client():
 
 def sync(
     dataset,
-    frequency,
+    frequency=None,
     start_date=None,
     end_date=None,
     *,
@@ -76,7 +76,7 @@ class Report(dict):
         return self["summary"]
 
 
-def check(dataset, frequency, **options):
+def check(dataset, frequency=None, **options):
     return Report(client().call("check", {"dataset": dataset, "frequency": frequency, **options}))
 
 
@@ -100,7 +100,7 @@ def subscribe(dataset=None, frequency=None, *, interval=DEFAULT_INTERVAL, downlo
         "subscribe",
         {
             "dataset": dataset,
-            "frequency": frequency or ("1d" if dataset else None),
+            "frequency": frequency,
             "interval": interval,
             "download": download,
             **options,

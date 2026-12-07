@@ -3,6 +3,7 @@
 import json
 import time
 
+from ..catalog.magnet import MagnetCatalog
 from ..catalog.models import Entry
 from ..planning.planner import plan
 from ..publish.paths import resolve_file
@@ -17,9 +18,11 @@ class Checks:
         self.lock = lock
         self.activate_downloads = activate_downloads
 
-    def check(self, dataset, frequency, start_date=None, end_date=None, deep=False, progress=None, **scope):
+    def check(self, dataset, frequency=None, start_date=None, end_date=None, deep=False, progress=None, **scope):
         from ..catalog.index import select
 
+        if frequency is None:
+            frequency = MagnetCatalog(self.store.root).resolve_scope(dataset)["frequency"]
         entries, start, end = select(
             self.store, dataset, frequency, start_date, end_date, scope.get("year"), scope.get("month")
         )

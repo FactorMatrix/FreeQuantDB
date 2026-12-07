@@ -1,5 +1,5 @@
 import { mountCatalogTree } from "../components/catalog-tree.js";
-import { $, $$, datasetLabel, esc, empty, human, num, options, pill, table, jsonDetails } from "../ui.js";
+import { $, $$, categoryLabel, datasetLabel, esc, empty, num, options, pill, table, jsonDetails } from "../ui.js";
 
 async function selectQueryData(ctx) {
   const selection = ctx.selection();
@@ -91,7 +91,7 @@ export async function query(ctx) {
   ctx.state.querySelection = { dataset, frequency };
   activeScope = scope;
   tree.select(scope);
-  $("#query-scope", view).textContent = `${datasetLabel(data.summary)} · ${human(frequency)}`;
+  $("#query-scope", view).textContent = `${datasetLabel(data.summary)} · ${categoryLabel(data.summary, "frequency")}`;
   if (focusScope === scope) requestAnimationFrame(() => {
     if (ctx.live()) $('[aria-pressed="true"]', directory)?.focus({ preventScroll: true });
   });

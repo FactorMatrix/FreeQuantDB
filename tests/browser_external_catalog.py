@@ -24,6 +24,15 @@ EVENT = "synthetic/research/disclosure/per-event"
 MARKET = "synthetic/curve/spread-observation/5m"
 EVENT_FIELDS = ["entity_key", "reported_on", "disclosure_signal"]
 MARKET_FIELDS = ["series_key", "captured_at", "spread_value"]
+EVENT_LABELS = {
+    "market": "模拟市场 & 自建源",
+    "asset": "合成研究",
+    "data_type": "独立披露",
+    "frequency": "按披露更新",
+}
+EVENT_NAME = "模拟市场 & 自建源 / 合成研究 / 独立披露"
+EVENT_TITLE = f"{EVENT_NAME} · {EVENT_LABELS['frequency']}"
+MARKET_TYPE_LABEL = "价差分类（数据集定义）"
 DAY = "2025-03-03"
 PERIOD = "20250303"
 
@@ -43,7 +52,7 @@ def publish(sender, root, scope, index, table):
 
 def author_catalog(sender, root):
     events = publish(sender, root, EVENT, {
-        "name": "合成独立披露数据",
+        "name": EVENT.rsplit("/", 1)[0],
         "kind": "event",
         "instrument_column": "entity_key",
         "time_column": "reported_on",
@@ -55,6 +64,7 @@ def author_catalog(sender, root):
     }))
     market = publish(sender, root, MARKET, {
         "name": "合成独立价差行情",
+        "labels": {"data_type": MARKET_TYPE_LABEL},
         "kind": "market",
         "instrument_column": "series_key",
         "time_column": "captured_at",
@@ -65,6 +75,15 @@ def author_catalog(sender, root):
     }))
     mirror = root / "public-catalog"
     sender.call("catalog_export", {"output_dir": str(mirror)})
+    atomic_json(mirror / "labels.json", {
+        "market": {"synthetic": EVENT_LABELS["market"]},
+        "asset": {"research": EVENT_LABELS["asset"]},
+        "data_type": {
+            "disclosure": EVENT_LABELS["data_type"],
+            "spread-observation": "价差分类（目录定义）",
+        },
+        "frequency": {"per-event": EVENT_LABELS["frequency"]},
+    })
     return mirror, {EVENT: events, MARKET: market}
 
 
@@ -76,6 +95,8 @@ def verify_coverage(page, scope, state):
     page.locator('.sidebar [data-page="overview"]').click()
     page.locator(f'[data-coverage-select="{scope}"]').click()
     details = page.locator("#coverage-details:modal")
+    if scope == EVENT:
+        expect(details.locator("#coverage-selected-name")).to_have_text(EVENT_TITLE)
     details.locator('[data-coverage-year="2025"]').click()
     details.locator('[data-coverage-month="202503"]').click()
     received = details.locator(f'[data-coverage-day="{PERIOD}"]')
@@ -93,6 +114,8 @@ def download_from_list(page, scope):
     page.locator('.sidebar [data-page="datasets"]').click()
     dataset_row(page, scope).get_by_role("button", name="下载", exact=True).click()
     dialog = page.locator("#download-dialog")
+    if scope == EVENT:
+        expect(dialog.locator("#download-scope")).to_have_text(EVENT_TITLE)
     dialog.locator('[data-mode="day"]').click()
     dialog.locator('[name="date"]').fill(DAY)
     with page.expect_response("**/api/console/plan") as plan:
@@ -113,6 +136,12 @@ def verify_fields_and_query(page, receiver, scope, fields):
     dataset, frequency = scope.rsplit("/", 1)
     page.locator('.sidebar [data-page="datasets"]').click()
     dataset_row(page, scope).locator("[data-open-dataset]").click()
+    if scope == EVENT:
+        expect(page.locator("#title")).to_have_text(EVENT_NAME)
+        expect(page.locator(".dataset-identity .catalog-frequency")).to_have_text(EVENT_LABELS["frequency"])
+        expect(page.locator(f'[data-tree-frequency="{frequency}"][data-dataset="{dataset}"]')).to_have_text(
+            EVENT_LABELS["frequency"]
+        )
     page.get_by_role("tab", name="字段", exact=True).click()
     for field in fields:
         expect(page.locator("#detail-body")).to_contain_text(field)
@@ -121,6 +150,8 @@ def verify_fields_and_query(page, receiver, scope, fields):
     assert schema["query_supported"], f"Installed external dataset remains unqueryable: {scope}"
     assert list(schema["fields"]) == fields
     page.locator("#detail-query").click()
+    if scope == EVENT:
+        expect(page.locator("#query-scope")).to_have_text(EVENT_TITLE)
     query = page.locator("#query-form")
     expect(query.locator('[name="start"]')).to_have_value(DAY)
     expect(query.locator('[name="end"]')).to_have_value(DAY)
@@ -178,6 +209,36 @@ def check_browser(root):
                 page.locator('.sidebar [data-page="downloads"]').click()
                 for scope in packages:
                     expect(page.locator(f'.transfer-dataset-row[data-scope="{scope}"]')).to_be_visible()
+                transfer = page.locator(f'.transfer-dataset-row[data-scope="{EVENT}"]')
+                expect(transfer.locator(".scope-name")).to_have_text(EVENT_NAME)
+                expect(transfer.locator(".scope-frequency")).to_have_text(EVENT_LABELS["frequency"])
+                transfer.get_by_role("button", name="订阅", exact=True).click()
+                subscription = page.locator("#subscription-editor")
+                expect(subscription.locator("#subscription-scope")).to_have_text(EVENT_TITLE)
+                subscription.get_by_role("button", name="关闭", exact=True).click()
+
+                page.locator('.sidebar [data-page="datasets"]').click()
+                tree = page.locator("#dataset-tree")
+                expect(tree.locator('[data-catalog-select="synthetic"]')).to_have_text(EVENT_LABELS["market"])
+                expect(tree.locator('[data-catalog-select="synthetic/curve"]')).to_have_text("curve")
+                expect(tree.locator('[data-catalog-select="synthetic/research"]')).to_have_text(EVENT_LABELS["asset"])
+                tree.locator('[data-catalog-toggle="synthetic/curve"]').click()
+                expect(tree.locator('[data-catalog-select="synthetic/curve/spread-observation"]')).to_have_text(
+                    MARKET_TYPE_LABEL
+                )
+                tree.locator('[data-catalog-toggle="synthetic/research"]').click()
+                expect(tree.locator('[data-catalog-select="synthetic/research/disclosure"]')).to_have_text(
+                    EVENT_LABELS["data_type"]
+                )
+                expect(page.locator('#frequency-filter option[value="5m"]')).to_have_text("5m")
+                expect(page.locator('#frequency-filter option[value="per-event"]')).to_have_text(
+                    EVENT_LABELS["frequency"]
+                )
+                search = page.locator("#dataset-search")
+                search.fill(EVENT_LABELS["frequency"])
+                expect(dataset_row(page, EVENT)).to_be_visible()
+                expect(dataset_row(page, MARKET)).to_have_count(0)
+                search.clear()
                 for scope in packages:
                     verify_coverage(page, scope, "not_downloaded")
                     result = receiver.wait(download_from_list(page, scope), timeout=40)
@@ -207,6 +268,7 @@ def check_browser(root):
                 tree.locator('[data-catalog-toggle="synthetic/research"]').click()
                 tree.locator('[data-catalog-toggle="synthetic/research/disclosure"]').click()
                 event_leaf = tree.locator(f'[data-catalog-select="{EVENT}"]')
+                expect(event_leaf).to_have_text(EVENT_LABELS["frequency"])
                 with page.expect_response("**/api/query") as selected:
                     event_leaf.click()
                 assert selected.value.ok

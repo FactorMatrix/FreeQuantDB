@@ -230,7 +230,7 @@ def create_app(owner, token, *, require_gateway_session=False):
                 return Response(
                     result,
                     media_type="text/csv",
-                    headers={"Content-Disposition": 'attachment; filename="prices.csv"'},
+                    headers={"Content-Disposition": 'attachment; filename="data.csv"'},
                 )
             return result
         except Exception as exc:

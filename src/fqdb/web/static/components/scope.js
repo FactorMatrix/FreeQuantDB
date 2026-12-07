@@ -1,17 +1,15 @@
-import { $, esc, options, datasetOptions, human } from "../ui.js";
+import { $, categoryOptions, datasetOptions, esc, options } from "../ui.js";
 
 // Page-local scope controls keep filters next to the action they affect.
 export function scopeControls(ctx, id, dates = false) {
   const selected = ctx.selection(),
     range = ctx.scope();
-  const freqs = ctx.summary.datasets
-    .filter((r) => r.dataset === selected.dataset)
-    .map((r) => r.frequency);
+  const rows = ctx.summary.datasets.filter((row) => row.dataset === selected.dataset);
   return `<div class="form-row local-scope" data-scope="${id}"><label>数据集<select id="${id}-dataset" aria-label="数据集">${datasetOptions(
     ctx.summary.datasets,
     selected.dataset,
   )}</select></label><label>频率<select id="${id}-frequency" aria-label="频率">${options(
-    freqs.map((v) => [v, human(v)]),
+    categoryOptions(rows, "frequency"),
     selected.frequency,
   )}</select></label>${dates ? `<label>开始日期<input id="${id}-start" type="date" value="${esc(range.start_date || "")}"></label><label>结束日期<input id="${id}-end" type="date" value="${esc(range.end_date || "")}"></label>` : ""}</div>`;
 }

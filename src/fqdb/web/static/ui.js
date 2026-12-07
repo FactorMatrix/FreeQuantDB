@@ -25,29 +25,21 @@ export const shortTime = (value) =>
   value
     ? new Date(value).toLocaleString("zh-CN", { hour12: false })
     : "暂无记录";
-export const names = {
-  cn: "中国",
-  us: "美国",
-  hk: "中国香港",
-  stock: "股票",
-  etf: "ETF",
-  lof: "LOF",
-  future: "期货",
-  option: "期权",
-  fund: "基金",
-  index: "指数",
-  constituents: "成分",
-  base: "基础行情",
-  financial: "财务",
-  instrument: "证券资料",
-  "1d": "日线",
-  "1m": "1 分钟",
-};
-export const human = (value) => Object.hasOwn(names, value) ? names[value] : value || "—";
-export const datasetName = (id) =>
-  id ? id.split("/").map(human).join(" / ") : "—";
+export const categoryLabel = (row, key) => row.labels?.[key] || row[key] || "—";
+export const datasetName = (row) => row.dataset
+  ? ["market", "asset", "data_type"].map((key) => categoryLabel(row, key)).join(" / ") : "—";
 export const datasetLabel = (row) =>
-  row.name && row.name !== row.dataset ? row.name : datasetName(row.dataset);
+  row.name && row.name !== row.dataset ? row.name : datasetName(row);
+export function categoryOptions(rows, key) {
+  const choices = new Map();
+  for (const row of rows) {
+    const value = row[key];
+    if (!choices.has(value) || choices.get(value) === value) {
+      choices.set(value, categoryLabel(row, key));
+    }
+  }
+  return [...choices].sort(([a], [b]) => a.localeCompare(b));
+}
 export const packageKind = (entry) =>
   ({ day: "日包", month: "月包", year: "年包" })[entry?.period_kind || "day"] ||
   "数据包";
@@ -155,9 +147,7 @@ export function options(values, selected, placeholder = "") {
     (placeholder ? `<option value="">${esc(placeholder)}</option>` : "") +
     values
       .map((value) => {
-        const [key, text] = Array.isArray(value)
-          ? value
-          : [value, human(value)];
+        const [key, text] = Array.isArray(value) ? value : [value, value];
         return `<option value="${esc(key)}" ${String(key) === String(selected) ? "selected" : ""}>${esc(text)}</option>`;
       })
       .join("")
@@ -165,14 +155,15 @@ export function options(values, selected, placeholder = "") {
 }
 export function datasetOptions(rows, selected) {
   const markets = new Map();
-  for (const { market, asset, data_type, dataset } of rows) {
+  for (const row of rows) {
+    const { market, dataset } = row;
     if (!markets.has(market)) markets.set(market, new Map());
-    markets.get(market).set(dataset, `${human(asset)} / ${human(data_type)}`);
+    markets.get(market).set(dataset, `${categoryLabel(row, "asset")} / ${categoryLabel(row, "data_type")}`);
   }
-  return [...markets]
+  return categoryOptions(rows, "market")
     .map(
-      ([market, datasets]) =>
-        `<optgroup label="${esc(human(market))}">${options([...datasets], selected)}</optgroup>`,
+      ([market, title]) =>
+        `<optgroup label="${esc(title)}">${options([...markets.get(market)], selected)}</optgroup>`,
     )
     .join("");
 }

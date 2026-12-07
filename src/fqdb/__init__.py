@@ -21,7 +21,7 @@ from .startup import start_on_import as _start_on_import
 
 def download(
     dataset,
-    frequency="1d",
+    frequency=None,
     start_date=None,
     end_date=None,
     *,

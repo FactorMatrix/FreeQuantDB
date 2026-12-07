@@ -1,4 +1,4 @@
-import { $, datasetLabel, human, num, shortTime } from "../ui.js";
+import { $, categoryLabel, datasetLabel, num, shortTime } from "../ui.js";
 
 const SECONDS_PER_HOUR = 3600;
 const DEFAULT_INTERVAL = 3 * SECONDS_PER_HOUR;
@@ -94,7 +94,7 @@ export function mountSubscriptionDialog(ctx, dialog, onChange) {
     const row = rows.get(id);
     const body = row?.body ?? {};
     $("#subscribe-source-label", form).textContent = body.source ? "任务指定数据源" : "当前数据源";
-    $("#subscribe-source", form).textContent = body.source || source || "GitHub 官方目录";
+    $("#subscribe-source", form).textContent = body.source || source || "默认数据源";
     $("#subscribe-submit", form).textContent = row ? "保存修改" : scope ? "保存订阅" : "保存定时同步";
     toggle.hidden = remove.hidden = !row;
     toggle.textContent = body.enabled === false ? "启用" : "停用";
@@ -113,7 +113,7 @@ export function mountSubscriptionDialog(ctx, dialog, onChange) {
     dialog.dataset.scope = id;
     $("#subscription-title", dialog).textContent = scope ? "数据订阅" : "定时同步目录";
     $("#subscription-scope", form).textContent = scope
-      ? `${datasetLabel(scope)} · ${human(scope.frequency)}` : "仅同步目录";
+      ? `${datasetLabel(scope)} · ${categoryLabel(scope, "frequency")}` : "仅同步目录";
     fields.schedule.value = body.at ? "daily" : "interval";
     fields.interval.value = (body.interval ?? DEFAULT_INTERVAL) / SECONDS_PER_HOUR;
     fields.at.value = body.at || "";

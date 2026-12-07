@@ -2,6 +2,7 @@
 
 from collections import Counter, defaultdict
 
+from ...catalog.magnet import default_catalog_source
 from ...layout import runtime_path
 from .rows import page, task_row
 
@@ -14,6 +15,7 @@ class OperationViews:
     def settings(self):
         return {
             "settings": self.owner.config.read(),
+            "default_catalog_source": default_catalog_source(),
             "data_dir": str(self.store.root),
             "subscriptions": self.store.subscriptions(),
         }

@@ -10,6 +10,7 @@ from .models import period_bounds
 
 SCHEMA_VERSION = 5
 DATASET_FIELDS = {"schema_version", "name", "fields", "instrument_column", "time_column"}
+DATASET_LABEL_KEYS = {"market", "asset", "data_type", "frequency"}
 PACKAGE_STATS = ("start_date", "end_date", "rows", "instruments", "trading_days", "size_bytes")
 PACKAGE_FIELDS = set(PACKAGE_STATS)
 ROLLUP_FORMAT = "fqdb-parquet-v1"
@@ -95,9 +96,26 @@ def _date(value):
         return False
 
 
+def _display_label(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def parse_catalog_labels(payload):
+    if not isinstance(payload, dict) or payload.keys() - DATASET_LABEL_KEYS:
+        raise FQDBError("Catalog labels must use market, asset, data_type or frequency")
+    for dimension, labels in payload.items():
+        if not isinstance(labels, dict) or any(
+            not isinstance(code, str) or _SEGMENT.fullmatch(code) is None or not _display_label(label)
+            for code, label in labels.items()
+        ):
+            raise FQDBError(f"Catalog {dimension} labels must map scope codes to display strings")
+    return payload
+
+
 def parse_dataset(path, payload):
     identity = _dataset_location(path)
-    if not isinstance(payload, dict) or payload.keys() - {"kind", "period_states", "provided_range"} != DATASET_FIELDS:
+    optional_fields = {"kind", "labels", "period_states", "provided_range"}
+    if not isinstance(payload, dict) or payload.keys() - optional_fields != DATASET_FIELDS:
         raise FQDBError("Invalid dataset descriptor fields")
     if type(payload["schema_version"]) is not int or payload["schema_version"] != SCHEMA_VERSION:
         raise FQDBError("Unsupported dataset descriptor version")
@@ -111,6 +129,14 @@ def parse_dataset(path, payload):
         raise FQDBError("Dataset fields must be a list of distinct column names")
     if not isinstance(payload["name"], str) or not payload["name"].strip():
         raise FQDBError("Dataset must have a display name")
+    if "labels" in payload:
+        labels = payload["labels"]
+        if (
+            not isinstance(labels, dict)
+            or labels.keys() - DATASET_LABEL_KEYS
+            or not all(_display_label(label) for label in labels.values())
+        ):
+            raise FQDBError("Dataset labels must map market, asset, data_type or frequency to display strings")
     instrument, time = payload["instrument_column"], payload["time_column"]
     if instrument not in fields or time not in fields or instrument == time:
         raise FQDBError("Dataset instrument and time columns must name distinct fields")

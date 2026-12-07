@@ -148,6 +148,8 @@ def test_catalog_transport_accepts_new_market_scope_without_producer_schema(data
     descriptor = receiver.add_magnet(descriptor)
     assert descriptor.file == "data/synthetic-market/fx/quote/5m/2026/11/20261113.parquet"
     assert descriptor.timezone is None
+    custom = Entry.from_magnet("cn/fx/quote", "5m", original.period, original.magnet)
+    assert custom.timezone is None
 
     private = torrent_cache_path(receiver.root, descriptor)
     private.parent.mkdir(parents=True)

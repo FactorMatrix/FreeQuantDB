@@ -8,8 +8,8 @@ from ..service.subscriptions import DEFAULT_INTERVAL
 
 def _scope_args(parser, *, subscription=False):
     dataset = {"nargs": "?"} if subscription else {}
-    parser.add_argument("dataset", help="Market-qualified dataset such as cn/stock/base", **dataset)
-    parser.add_argument("--frequency", default=None if subscription else "1d")
+    parser.add_argument("dataset", help="Dataset identifier from the catalog (market/asset/data_type)", **dataset)
+    parser.add_argument("--frequency", help="Catalog frequency. May be omitted when only one scope matches")
     parser.add_argument("--start-date")
     parser.add_argument("--end-date")
     if not subscription:

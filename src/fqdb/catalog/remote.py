@@ -6,6 +6,7 @@ import hashlib
 from io import BytesIO
 import json
 from pathlib import Path, PurePosixPath
+import re
 from stat import S_ISLNK
 from urllib.parse import urljoin, urlparse, urlunparse
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
@@ -16,17 +17,29 @@ import httpx
 from ..util import FQDBError, atomic_json, safe_path
 
 MAX_CATALOG = 32 * 1024 * 1024
-GITHUB_ARCHIVE_URL = "https://codeload.github.com/FactorMatrix/FreeQuantDB/zip/refs/heads/main"
 MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
 MAX_ARCHIVE_CATALOG_BYTES = 128 * 1024 * 1024
-_ARCHIVE_PREFIX = "FreeQuantDB-main/catalog/"
+_GITHUB_PATH = re.compile(r"/([A-Za-z0-9-]+)/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)(/[^%]*)?")
+
+
+def github_archive_location(root):
+    source = urlparse(root)
+    if source.scheme != "https" or source.netloc.lower() != "raw.githubusercontent.com":
+        return None
+    match = _GITHUB_PATH.fullmatch(source.path)
+    if match is None:
+        return None
+    owner, repository, ref, directory = match.groups()
+    if any(part in (".", "..") for part in (repository, ref, *(directory or "").split("/"))):
+        return None
+    return f"https://codeload.github.com/{owner}/{repository}/zip/{ref}", f"{repository}-{ref}{directory or ''}/"
 
 
 @contextmanager
-def github_archive_reader(client):
-    """Read individual catalog members of the official repository snapshot in memory."""
+def github_archive_reader(client, url, prefix):
+    """Read individual catalog members of a GitHub repository snapshot in memory."""
     with BytesIO() as buffer:
-        with client.stream("GET", GITHUB_ARCHIVE_URL, timeout=20, follow_redirects=False) as response:
+        with client.stream("GET", url, timeout=20, follow_redirects=False) as response:
             response.raise_for_status()
             for block in response.iter_bytes(chunk_size=64 * 1024):
                 if buffer.tell() + len(block) > MAX_ARCHIVE_BYTES:
@@ -37,13 +50,16 @@ def github_archive_reader(client):
                 members = {}
                 for member in archive.infolist():
                     name = member.orig_filename
-                    if name.startswith(_ARCHIVE_PREFIX) and name.endswith(".json"):
+                    if name.startswith(prefix) and name.endswith(".json"):
                         members[name] = None if name in members else member
                 total = 0
 
-                def read(relative):
+                def read(relative, *, optional=False):
                     nonlocal total
-                    info = members.get(_ARCHIVE_PREFIX + relative)
+                    name = prefix + relative
+                    if optional and name not in members:
+                        return None
+                    info = members.get(name)
                     if info is None:
                         raise FQDBError(f"Missing or duplicate GitHub archive member: {relative}")
                     if S_ISLNK(info.external_attr >> 16) or info.compress_type not in (ZIP_STORED, ZIP_DEFLATED):
@@ -95,7 +111,7 @@ def _cached(path):
         return {}, None
 
 
-def _remote(root, relative, cache_dir, client):
+def _remote(root, relative, cache_dir, client, *, optional):
     if any(char in relative for char in ("%", "?", "#")):
         raise FQDBError("URL escapes, queries and fragments are forbidden in catalog object paths")
     url = urljoin(root + "/", relative)
@@ -108,6 +124,8 @@ def _remote(root, relative, cache_dir, client):
         headers["If-Modified-Since"] = saved["last-modified"]
     stream = httpx.stream if client is None else client.stream
     with stream("GET", url, timeout=20, follow_redirects=False, headers=headers) as response:
+        if optional and response.status_code == 404:
+            return None
         if response.status_code == 304 and cached_payload is not None:
             return cached_payload
         response.raise_for_status()
@@ -124,7 +142,7 @@ def _remote(root, relative, cache_dir, client):
         return bytes(data)
 
 
-def read_source(source, relative, *, cache_dir=None, client=None):
+def read_source(source, relative, *, cache_dir=None, client=None, optional=False):
     path = PurePosixPath(relative)
     if (
         not path.parts
@@ -137,10 +155,15 @@ def read_source(source, relative, *, cache_dir=None, client=None):
         raise FQDBError(f"Unsafe relative path: {relative}")
     root = source_root(source)
     if urlparse(root).scheme in ("http", "https"):
-        return _remote(root, relative, cache_dir, client)
+        return _remote(root, relative, cache_dir, client, optional=optional)
     target = safe_path(Path(root), relative)
-    with target.open("rb") as stream:
-        payload = stream.read(MAX_CATALOG + 1)
+    try:
+        with target.open("rb") as stream:
+            payload = stream.read(MAX_CATALOG + 1)
+    except FileNotFoundError:
+        if optional:
+            return None
+        raise
     if len(payload) > MAX_CATALOG:
         raise FQDBError("Catalog object exceeds size limit")
     return payload

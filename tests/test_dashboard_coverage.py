@@ -100,7 +100,7 @@ def test_coverage_api_reads_only_selected_scope_and_never_verifies_payload(data_
     root = owner.store.root
     scope = "xx/stock/financial/events"
     index = root / "catalog" / dataset_path(scope)
-    atomic_json(index, _index(scope, ["symbol", "date"], "symbol", "date"))
+    atomic_json(index, _index(scope, ["symbol", "date"], "symbol", "date") | {"kind": "event"})
     client = _open(owner)
     params = {"dataset": "xx/stock/financial", "frequency": "events"}
     endpoint = "/api/console/coverage"
@@ -232,6 +232,7 @@ def test_sparse_events_use_calendar_buckets_without_inventing_missing_days():
         "frequency": "quarterly",
         "name": "Quarterly statement",
         "time_column": "date",
+        "kind": "event",
     }
     packages = []
     for n in range(205):
@@ -260,13 +261,16 @@ def test_sparse_events_use_calendar_buckets_without_inventing_missing_days():
     assert result["days"][23]["state"] == "outside_range"
 
 
-@pytest.mark.parametrize("kind", ["market", "event"])
+@pytest.mark.parametrize("kind", [None, "market", "event"])
 def test_declared_scope_distinguishes_empty_unpublished_and_unprovided(kind):
     index = {
-        "kind": kind, "scope": "xx/stock/notices/daily", "dataset": "xx/stock/notices", "frequency": "daily",
+        "scope": "xx/stock/notices/daily", "dataset": "xx/stock/notices", "frequency": "daily",
+        "name": "财报公告", "time_column": "report date",
         "provided_range": {"start_date": "2024-02-04", "end_date": "2024-02-20"},
         "period_states": {"2024-02-05": "empty", "2024-02-07": "not_provided"},
     }
+    if kind is not None:
+        index["kind"] = kind
     store = Mock(root="/synthetic")
     store.dataset.return_value = None
     body = dataset_coverage(store, index, [], year=2024)

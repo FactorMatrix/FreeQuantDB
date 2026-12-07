@@ -12,7 +12,7 @@
 
 12 月 4 日的指数日包收录 5,309 条记录，另有部分指数的当日记录待补齐。
 
-安装支持 `daily_rows` 的 FQDB 后，可在看板点「更新磁力链接」，也可用命令行同步。官方入口固定，新包和修订共用这个地址。PyPI 0.1.2 可使用含原有 105 个包的固定快照。[0.1.2 目录快照](https://raw.githubusercontent.com/FactorMatrix/FreeQuantDB/f0b7c800a6267cea82bd042110b769f376ad4180/catalog/index.json)
+安装支持当前数据共享标准的 FQDB 后，可在看板点「更新磁力链接」，也可用命令行同步。新包和修订继续使用同一个官方地址。PyPI 0.1.2 可使用含原有 105 个包的固定快照。[0.1.2 目录快照](https://raw.githubusercontent.com/FactorMatrix/FreeQuantDB/f0b7c800a6267cea82bd042110b769f376ad4180/catalog/index.json)
 
 ```bash
 fqdb catalog refresh
@@ -30,6 +30,8 @@ fqdb download cn/future/base --frequency 1d --year 2026
 独立镜像沿用根索引和相对目录结构。用 `fqdb catalog add MIRROR_URL` 配置并同步镜像，或用 `fqdb catalog import /path/to/catalog` 导入本地说明。已同步的磁力在目录服务离线时仍可使用。
 
 发布自己的行情、财报或预估数据，可按指南创建包描述、导出目录并验证做种。[数据共享与发布指南](../docs/DATA_SHARING_STANDARD.md)
+
+维护目录显示名时，编辑与根索引同级的 [labels.json](labels.json)。新增市场、资产或频率时，在相应路径放置数据集索引和包描述，再更新根索引。只需要改显示名时，更新这份对照表即可。
 
 ```bash
 fqdb catalog check cn/stock/base/1d/2025/2025.parquet.json

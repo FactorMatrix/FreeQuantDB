@@ -8,7 +8,7 @@ from datetime import date
 from stat import S_ISREG
 
 from ..bt.torrents import MAX_METADATA, torrent_cache_path, validate_daily, verify_pieces
-from ..catalog.magnet import OFFICIAL_SOURCE, MagnetCatalog
+from ..catalog.magnet import MagnetCatalog, default_catalog_source
 from ..catalog.models import Entry
 from ..catalog.remote import source_root
 from ..storage.market import local_sparse_dates
@@ -95,7 +95,7 @@ def _scope_snapshot(snapshot, dataset, frequency, first, last):
             if blocked == (date.fromisoformat(end) - date.fromisoformat(start)).days + 1:
                 continue
         packages.append(item)
-    return packages, states, provided
+    return packages, descriptor, states, provided
 
 
 def _empty_plan_status(preview):
@@ -254,7 +254,7 @@ class Catalogs:
     def preview(
         self,
         dataset,
-        frequency,
+        frequency=None,
         start_date=None,
         end_date=None,
         year=None,
@@ -263,9 +263,12 @@ class Catalogs:
         granularity=None,
         allow_daily_fallback=False,
     ):
+        if dataset is None or frequency is None:
+            index = self.catalog.resolve_scope(dataset, frequency)
+            dataset, frequency = index["dataset"], index["frequency"]
         first, last = scope_bounds(start_date, end_date, year, month)
         snapshot = self.inspect()
-        candidates, period_states, provided = _scope_snapshot(snapshot, dataset, frequency, first, last)
+        candidates, descriptor, period_states, provided = _scope_snapshot(snapshot, dataset, frequency, first, last)
         preferred, expected, fallback = preferred_packages(
             candidates,
             granularity=granularity,
@@ -274,7 +277,7 @@ class Catalogs:
             allow_daily_fallback=allow_daily_fallback,
         )
         items = [self._item(item) for item in select_periods(preferred, first, last)]
-        schema = self.store.dataset(dataset, required=False)
+        schema = self.store.catalog_market_schema(descriptor)
         calendar = schema.calendars.get(frequency, []) if schema else []
         preview = {
             "dataset": dataset,
@@ -322,7 +325,7 @@ class Catalogs:
         dataset, frequency = body["dataset"], body["frequency"]
         identity = f"{dataset}/{frequency}"
         first, last = scope_bounds(*(body.get(key) for key in ("start_date", "end_date", "year", "month")))
-        candidates, _, _ = _scope_snapshot(refreshed, dataset, frequency, first, last)
+        candidates, descriptor, _, _ = _scope_snapshot(refreshed, dataset, frequency, first, last)
         packages = [p for p in candidates if p["magnet_status"] == "available"]
         observed = {p["path"]: p["info_hash"] for p in packages}
         previous = self.store.subscription_packages(identity)
@@ -345,12 +348,11 @@ class Catalogs:
         if not selected:
             return [], observed
 
-        matches = self._missing_subscription_packages(
-            dataset, frequency, selected, first, last, previous or {}
-        )
+        matches = self._missing_subscription_packages(descriptor, selected, first, last, previous or {})
         return [self._entry(package).validate(self.store.root) for package in matches], observed
 
-    def _missing_subscription_packages(self, dataset, frequency, selected, first, last, previous):
+    def _missing_subscription_packages(self, descriptor, selected, first, last, previous):
+        dataset, frequency = descriptor["dataset"], descriptor["frequency"]
         start = max(min(p["start_date"] for p in selected), first or "")
         end = min(max(p["end_date"] for p in selected), last or "9999-12-31")
         active = self.store.active(dataset, frequency, start, end)
@@ -367,10 +369,9 @@ class Catalogs:
             if inspect_file_stat(stat, entry, evidence)["file"] == "verified_cached":
                 verified.append((entry, evidence))
         ready = {entry.info_hash for entry, _ in verified}
-        schema = self.store.dataset(dataset, required=False)
-        if schema is None or frequency not in schema.frequencies:
-            # A catalog-only scope has no registered trading-day or instrument
-            # contract to establish equivalence between overlapping packages.
+        schema = self.store.catalog_market_schema(descriptor)
+        if schema is None:
+            # Generic scopes establish local coverage by exact package identity.
             return [package for package in selected if package["info_hash"] not in ready]
         calendar = sorted(set(schema.calendars.get(frequency) or ()))
         candidates = []
@@ -462,7 +463,7 @@ class Catalogs:
 
     def refresh(self, body):
         sources = self.config.read()["sources"]
-        source = body.get("source") or (sources[0] if sources else OFFICIAL_SOURCE)
+        source = body.get("source") or (sources[0] if sources else default_catalog_source())
         if not isinstance(source, str) or not source.strip():
             raise FQDBError("A catalog source address is required")
         try:
@@ -509,7 +510,7 @@ class Catalogs:
             raise FQDBError("make_default must be boolean")
         source = self._source_address(source)
         root = source_root(source)
-        saved = list(self.config.read()["sources"] or [OFFICIAL_SOURCE])
+        saved = list(self.config.read()["sources"] or [default_catalog_source()])
         duplicate = None
         for index, item in enumerate(saved):
             try:

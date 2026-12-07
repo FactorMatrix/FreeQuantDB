@@ -12,7 +12,7 @@ from fqdb.service.core import Owner
 from fqdb.util import FQDBError
 from gateway_helpers import loopback_config
 from test_contracts import DAYS, sample_frame, sample_schema
-from test_magnet_catalog import SCOPE, description, install_mirror
+from test_magnet_catalog import DATASET_BODY, SCOPE, description, install_mirror
 from test_sharing_standard import event_file, event_index
 
 
@@ -93,7 +93,8 @@ def test_bounded_selection_prefers_canonical_archives_and_honors_granularity(dat
 
 
 @pytest.mark.parametrize("sparse", [False, True])
-def test_retired_archive_proves_actual_local_dates_without_filling_gaps(data_root, sparse):
+@pytest.mark.parametrize("native_columns", [False, True])
+def test_retired_archive_proves_actual_local_dates_only_for_native_columns(data_root, sparse, native_columns):
     producer = Owner(loopback_config(data_root / "SYNTHETIC-publisher"))
     receiver = Owner(loopback_config(data_root / "SYNTHETIC-receiver"))
     schema = sample_schema()
@@ -118,12 +119,14 @@ def test_retired_archive_proves_actual_local_dates_without_filling_gaps(data_roo
 
         mirror = data_root / "SYNTHETIC-mirror"
         packages = {package_path(SCOPE, d.replace("-", "")): description(d, c) for d, c in zip(DAYS, "abc")}
-        install_mirror(mirror, packages)
+        index = DATASET_BODY | {"fields": list(schema.fields)} if native_columns else DATASET_BODY
+        receiver.catalogs.catalog.write_dataset(SCOPE, index)
+        install_mirror(mirror, packages, dataset=index)
         refreshed = receiver.catalogs.refresh({"source": str(mirror)})
         assert {p["period_kind"] for p in refreshed["packages"]} == {"day"}
         scope = SUBSCRIPTION | {"start_date": DAYS[0], "end_date": DAYS[2]}
         entries, _ = receiver.catalogs.subscription_candidates(scope, refreshed)
-        assert [e.trading_date for e in entries] == [DAYS[1]]
+        assert [e.trading_date for e in entries] == ([DAYS[1]] if native_columns else DAYS)
     finally:
         producer.close()
         receiver.close()

@@ -89,7 +89,8 @@ def prepare(root):
     )
     atomic_json(
         mirror / remote_index,
-        dataset("合成镜像行情", list(market_fields("1d")), "instrument", "trading_date"),
+        dataset("合成镜像行情", list(market_fields("1d")), "instrument", "trading_date")
+        | {"labels": {"market": "样本市场", "asset": "样本股票", "frequency": "样本日频"}},
     )
     atomic_json(
         mirror / remote_path,
@@ -350,8 +351,11 @@ def check_transfer_catalog_tree(page, task_id):
 
     expect(rows).to_have_count(3)
     assert tree.bounding_box()["x"] < transfer_list.bounding_box()["x"]
+    expect(tree.locator('[data-catalog-select="cn"]')).to_have_text("样本市场")
     select("cn")
     expect(rows).to_have_count(2)
+    expect(tree.locator('[data-catalog-select="cn/stock"]')).to_have_text("样本股票")
+    expect(tree.locator('[data-catalog-select="cn/etf"]')).to_have_text("etf")
     select("cn/stock")
     expect(rows).to_have_count(1)
     expect(stock).to_be_visible()
@@ -375,7 +379,7 @@ def check_transfer_catalog_tree(page, task_id):
     editor.get_by_role("button", name="关闭", exact=True).click()
     plan = page.locator("#download-dialog")
     etf.get_by_role("button", name="下载", exact=True).click()
-    expect(plan.locator("#download-scope")).to_contain_text("ETF")
+    expect(plan.locator("#download-scope")).to_have_text("cn / etf / base · 1d")
     plan.get_by_role("button", name="关闭", exact=True).click()
     page.set_viewport_size({"width": 1440, "height": 1000})
 
@@ -399,6 +403,7 @@ def check_query_catalog_tree(page):
     expect(tree).to_be_visible()
     expect(page.locator("#context")).to_be_hidden()
     expect(etf).to_have_attribute("aria-pressed", "true")
+    expect(etf).to_have_text("1d")
     expect(query.locator('[name="start"]')).to_have_value("2026-11-16")
     expect(query.locator('[name="end"]')).to_have_value("2026-11-16")
     assert tree.bounding_box()["x"] < scope.bounding_box()["x"]
@@ -418,6 +423,7 @@ def check_query_catalog_tree(page):
         expect(stock_branch).to_have_attribute("aria-expanded", "true")
         tree.locator('[data-catalog-toggle="cn/stock/base"]').click()
         expect(stock).to_be_visible()
+        expect(stock).to_have_text("样本日频")
         expect(etf).to_have_attribute("aria-pressed", "true")
         expect(page.locator("#query-table")).to_contain_text("510300.SH")
         assert page.url == initial_url and not requests

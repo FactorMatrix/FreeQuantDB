@@ -21,7 +21,6 @@ def _dataset_document(store, entry):
     instrument, time = schema.primary_key
     return {
         "schema_version": SCHEMA_VERSION,
-        "name": schema.id,
         "fields": list(schema.fields),
         "instrument_column": instrument,
         "time_column": time,

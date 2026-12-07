@@ -6,7 +6,7 @@ import time
 import uuid
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from ..catalog.magnet import OFFICIAL_SOURCE
+from ..catalog.magnet import default_catalog_source
 from ..util import FQDBError
 from .catalogs import scope_bounds
 
@@ -81,9 +81,10 @@ class Subscriptions:
         if type(body["enabled"]) is not bool or type(body["download"]) is not bool:
             raise FQDBError("Subscription enabled and download settings must be boolean")
         if body.get("dataset") is not None and not isinstance(body["dataset"], str):
-            raise FQDBError("A subscription dataset must be a registered dataset identifier")
+            raise FQDBError("A subscription requires a dataset identifier")
         if body.get("dataset"):
-            body["frequency"] = body.get("frequency") or "1d"
+            if body.get("frequency") is None:
+                body["frequency"] = self.owner.catalogs.catalog.resolve_scope(body["dataset"])["frequency"]
             scope_bounds(**{key: body[key] for key in _SCOPE_OPTIONS if key in body})
             if (
                 body.get("granularity") not in (None, "auto", "day", "month", "year")
@@ -166,7 +167,7 @@ class Subscriptions:
         next_wake = float("inf")
         due_by_source = {}
         sources = self.owner.config.read()["sources"]
-        default_source = sources[0] if sources else OFFICIAL_SOURCE
+        default_source = sources[0] if sources else default_catalog_source()
         for row in self.store.subscriptions():
             identity, body = row["id"], row["body"]
             if not body.get("enabled", True):

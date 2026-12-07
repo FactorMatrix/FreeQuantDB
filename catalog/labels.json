@@ -1,0 +1,18 @@
+{
+  "market": {
+    "cn": "中国"
+  },
+  "asset": {
+    "etf": "ETF",
+    "future": "期货",
+    "index": "指数",
+    "lof": "LOF",
+    "stock": "股票"
+  },
+  "data_type": {
+    "base": "基础行情"
+  },
+  "frequency": {
+    "1d": "日线"
+  }
+}

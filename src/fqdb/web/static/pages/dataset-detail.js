@@ -1,5 +1,5 @@
 import {
-  $, $$, bindPager, bytes, datasetLabel, datasetName, esc, human, metric, num, options, pager, pill, table,
+  $, $$, bindPager, bytes, categoryLabel, datasetLabel, datasetName, esc, metric, num, options, pager, pill, table,
 } from "../ui.js";
 import { bindPackages, packageColumns } from "../components/packages.js";
 import { buildCatalogTree } from "../components/catalog-tree.js";
@@ -14,11 +14,11 @@ function treeMarkup(ctx) {
       if (node.row) {
         const { dataset, frequency } = node.row;
         const match = selected.dataset === dataset && selected.frequency === frequency;
-        return `<button type="button" data-tree-frequency="${esc(frequency)}" data-dataset="${esc(dataset)}" aria-current="${match ? "page" : "false"}" class="${match ? "selected" : ""}">${esc(human(frequency))}</button>`;
+        return `<button type="button" data-tree-frequency="${esc(frequency)}" data-dataset="${esc(dataset)}" aria-current="${match ? "page" : "false"}" class="${match ? "selected" : ""}">${esc(node.label)}</button>`;
       }
       const open = selected.dataset === node.path || selected.dataset.startsWith(node.path + "/");
       return `<details data-tree-level="${node.level}" ${open ? "open" : ""}>
-        <summary>${esc(human(node.part))}</summary>
+        <summary>${esc(node.label)}</summary>
         <div class="catalog-branches">${render(node.children)}</div>
       </details>`;
     }).join("");
@@ -119,11 +119,13 @@ export async function detail(ctx) {
   if (!ctx.live()) return;
   const { schema, summary } = data;
   const tab = ctx.state.detailTab || "coverage";
-  $("#title").textContent = datasetLabel(summary);
+  const heading = datasetLabel(summary);
+  const categoryPath = datasetName(summary);
+  $("#title").textContent = heading;
   $("#view").innerHTML = `
     <div class="dataset-identity">
-      ${datasetName(summary.dataset) !== datasetLabel(summary) ? `<span>${esc(datasetName(summary.dataset))}</span>` : ""}
-      <span class="catalog-frequency">${esc(human(summary.frequency))}</span>
+      ${categoryPath !== heading ? `<span>${esc(categoryPath)}</span>` : ""}
+      <span class="catalog-frequency">${esc(categoryLabel(summary, "frequency"))}</span>
       <code class="catalog-code">${esc(summary.scope)}</code>${pill(summary.status, statusText(ctx, summary.status))}
       <button type="button" class="button button-small" id="detail-query">查询数据</button>
     </div>

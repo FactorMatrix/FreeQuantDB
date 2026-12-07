@@ -17,12 +17,12 @@ import pytest
 
 from fqdb.catalog import magnet
 from fqdb.catalog.magnet import OFFICIAL_SOURCE, MagnetCatalog, dataset_path, package_path
-from fqdb.catalog.remote import GITHUB_ARCHIVE_URL
 from fqdb.config import Config
 from fqdb.service.core import Owner
 from fqdb.util import FQDBError
 
 SCOPE = "cn/stock/base/1d"
+GITHUB_ARCHIVE_URL = "https://codeload.github.com/FactorMatrix/FreeQuantDB/zip/main"
 ANNUAL = package_path(SCOPE, "2005")
 MONTHLY = package_path(SCOPE, "202601")
 DAILY = package_path(SCOPE, "20261117")
@@ -108,7 +108,7 @@ def test_same_http_source_discovers_added_packages_and_offline_mirror(data_root)
     with http_mirror(root) as (address, requests):
         first = catalog.sync(address)
         assert set(first["added"]) == {DATASET, ANNUAL}
-        assert [path for path, _ in requests] == ["/index.json", "/" + DATASET, "/" + ANNUAL]
+        assert [path for path, _ in requests] == ["/index.json", "/labels.json", "/" + DATASET, "/" + ANNUAL]
         assert all(etag is None for _, etag in requests)
         requests.clear()
         monthly = description("2026-01-05", "b")
@@ -122,6 +122,84 @@ def test_same_http_source_discovers_added_packages_and_offline_mirror(data_root)
         catalog.sync(address)
     assert [row["period"] for row in catalog.scan()["packages"]] == ["2005", "202601", "20261117"]
     assert MagnetCatalog(data_root / "fresh-mirror-client").sync(root)["packages"][0]["info_hash"] == "a" * 40
+
+
+def test_catalog_labels_follow_their_source_and_disappear_when_removed(data_root):
+    first = install_mirror(data_root / "first", {ANNUAL: description(DAY, "a")},
+                           DATASET_BODY | {"labels": {"asset": "发布者定义品类"}})
+    write(first, "labels.json", {"market": {"cn": "甲市场", "unused": "未发布市场"},
+                                "asset": {"stock": "根目录默认品类"}, "frequency": {"1d": "每日"}})
+    second = data_root / "second"
+    other = "cn/custom/sample/events"
+    other_path = dataset_path(other)
+    write(second, other_path, DATASET_BODY)
+    write(second, "index.json", {"schema_version": 5, "datasets": [other_path], "packages": []})
+    write(second, "labels.json", {"market": {"cn": "乙市场"}})
+
+    catalog = MagnetCatalog(data_root / "reader")
+    with http_mirror(first) as (address, requests):
+        catalog.sync(address)
+        result = catalog.sync(second)
+        assert {row["scope"]: row["labels"] for row in result["datasets"]} == {
+            SCOPE: {"market": "甲市场", "asset": "发布者定义品类", "frequency": "每日"},
+            other: {"market": "乙市场"},
+        }
+        assert not (catalog.directory / "labels.json").exists()
+        assert (catalog.directory / ANNUAL).read_bytes() == (first / ANNUAL).read_bytes()
+        assert catalog.sync(address)["updated"] == []
+        assert any(path == "/labels.json" and etag for path, etag in requests)
+        (first / "labels.json").unlink()
+        assert catalog.sync(address)["updated"] == [DATASET]
+        assert catalog.dataset_descriptor(SCOPE)["labels"] == {"asset": "发布者定义品类"}
+        assert catalog.dataset_descriptor(other)["labels"] == {"market": "乙市场"}
+
+
+@pytest.mark.parametrize("root_index", [False, True])
+def test_local_directory_import_materializes_labels(data_root, root_index):
+    mirror = install_mirror(data_root / "checkout" / "catalog", {ANNUAL: description(DAY, "a")})
+    write(mirror, "labels.json", {"data_type": {"base": "基础记录"}})
+    if not root_index:
+        (mirror / "index.json").unlink()
+    catalog = MagnetCatalog(data_root / "reader")
+    imported = catalog.import_local(mirror / "index.json" if root_index else mirror.parent)
+    assert imported["imported"] == sorted([DATASET, ANNUAL])
+    assert catalog.dataset_descriptor(SCOPE)["labels"] == {"data_type": "基础记录"}
+    assert not (catalog.directory / "labels.json").exists()
+
+
+@pytest.mark.parametrize("invalid", [
+    b"{", b'{"market":{"cn":" "}}', b'{"asset":{"bad/code":"label"}}', b'{"market":{"cn":"A","cn":"B"}}',
+])
+def test_invalid_catalog_labels_reject_the_snapshot(data_root, invalid):
+    root = install_mirror(data_root / "mirror", {ANNUAL: description(DAY, "a")})
+    catalog = MagnetCatalog(data_root / "reader")
+    catalog.sync(root)
+    (root / "labels.json").write_bytes(invalid)
+    original = catalog.sync_state.read_bytes()
+    for refresh in (catalog.sync, catalog.import_local):
+        with pytest.raises(FQDBError, match="labels.json"):
+            refresh(root)
+    assert catalog.sync_state.read_bytes() == original
+    assert "labels" not in catalog.dataset_descriptor(SCOPE)
+
+
+def test_catalog_labels_http_failure_preserves_previous_snapshot(data_root, monkeypatch):
+    mirror = install_mirror(data_root / "mirror", {ANNUAL: description(DAY, "a")})
+    catalog = MagnetCatalog(data_root / "reader")
+    catalog.sync(mirror)
+    saved = catalog.sync_state.read_bytes()
+
+    def handle(request):
+        if request.url.path == "/index.json":
+            return httpx.Response(200, content=(mirror / "index.json").read_bytes())
+        assert request.url.path == "/labels.json"
+        return httpx.Response(503)
+
+    client = httpx.Client
+    monkeypatch.setattr(magnet.httpx, "Client", lambda: client(transport=httpx.MockTransport(handle)))
+    with pytest.raises(FQDBError, match=r"labels\.json.*503"):
+        catalog.sync("https://mirror.test/index.json")
+    assert catalog.sync_state.read_bytes() == saved
 
 
 def test_source_settings_and_testing_do_not_sync_catalog(data_root):
@@ -225,12 +303,15 @@ def test_manually_edited_and_deleted_objects_survive_mirror_updates(data_root):
     assert catalog.sync(root)["packages"][1]["period"] == "202601"
 
 
-def serve_official_snapshot(monkeypatch, files, *, raw_unavailable):
+def serve_github_snapshot(
+    monkeypatch, files, *, raw_unavailable, source=OFFICIAL_SOURCE,
+    archive_url=GITHUB_ARCHIVE_URL, prefix="FreeQuantDB-main/catalog/",
+):
     buffer = BytesIO()
     with ZipFile(buffer, "w") as archive:
         for path, payload in files.items():
-            archive.writestr("FreeQuantDB-main/catalog/" + path, payload)
-    raw_root = OFFICIAL_SOURCE.removesuffix("index.json")
+            archive.writestr(prefix + path, payload)
+    raw_root = source.removesuffix("index.json")
     requests = []
 
     def handle(request):
@@ -239,8 +320,9 @@ def serve_official_snapshot(monkeypatch, files, *, raw_unavailable):
         if url.startswith(raw_root):
             if raw_unavailable:
                 raise httpx.ConnectError("UNEXPECTED_EOF_WHILE_READING", request=request)
-            return httpx.Response(200, content=files[url.removeprefix(raw_root)])
-        assert url == GITHUB_ARCHIVE_URL
+            payload = files.get(url.removeprefix(raw_root))
+            return httpx.Response(404) if payload is None else httpx.Response(200, content=payload)
+        assert url == archive_url
         return httpx.Response(200, content=buffer.getvalue())
 
     client = httpx.Client
@@ -266,7 +348,7 @@ def test_official_refresh_updates_matching_descriptions_and_preserves_local_pack
     parquet.write_bytes(b"offline fixture; refresh must leave data untouched")
     source = install_mirror(data_root / "official", {ANNUAL: annual, DAILY: daily})
     files = {path: (source / path).read_bytes() for path in ("index.json", DATASET, ANNUAL, DAILY)}
-    requests = serve_official_snapshot(monkeypatch, files, raw_unavailable=raw_unavailable)
+    requests = serve_github_snapshot(monkeypatch, files, raw_unavailable=raw_unavailable)
 
     stamp = parquet.stat().st_mtime_ns
     result = catalog.sync(OFFICIAL_SOURCE)
@@ -283,6 +365,17 @@ def test_official_refresh_updates_matching_descriptions_and_preserves_local_pack
     assert catalog.sync(OFFICIAL_SOURCE)["updated"] == []
 
 
+@pytest.mark.parametrize("raw_unavailable", [False, True])
+def test_github_catalog_labels_are_available_with_both_transports(data_root, monkeypatch, raw_unavailable):
+    mirror = install_mirror(data_root / "mirror", {ANNUAL: description(DAY, "a")})
+    write(mirror, "labels.json", {"market": {"cn": "中文市场"}})
+    files = {path: (mirror / path).read_bytes() for path in ("index.json", "labels.json", DATASET, ANNUAL)}
+    serve_github_snapshot(monkeypatch, files, raw_unavailable=raw_unavailable)
+    result = MagnetCatalog(data_root / "reader").sync(OFFICIAL_SOURCE)
+    assert result["datasets"][0]["labels"] == {"market": "中文市场"}
+    assert result["packages"][0]["info_hash"] == "a" * 40
+
+
 def test_incomplete_official_archive_leaves_catalog_unchanged(data_root, monkeypatch):
     original = install_mirror(data_root / "mirror", {ANNUAL: description(DAY, "a")})
     catalog = MagnetCatalog(data_root / "client")
@@ -291,7 +384,7 @@ def test_incomplete_official_archive_leaves_catalog_unchanged(data_root, monkeyp
     saved_package = (catalog.directory / ANNUAL).read_bytes()
     supplied = install_mirror(data_root / "official", {ANNUAL: description(DAY, "b")})
     files = {path: (supplied / path).read_bytes() for path in ("index.json", DATASET)}
-    requests = serve_official_snapshot(monkeypatch, files, raw_unavailable=True)
+    requests = serve_github_snapshot(monkeypatch, files, raw_unavailable=True)
 
     with pytest.raises(FQDBError):
         catalog.sync(OFFICIAL_SOURCE)
@@ -300,6 +393,29 @@ def test_incomplete_official_archive_leaves_catalog_unchanged(data_root, monkeyp
     assert catalog.sync_state.read_bytes() == saved_records
     assert (catalog.directory / ANNUAL).read_bytes() == saved_package
     assert not catalog.journal.exists()
+
+
+def test_configured_github_default_can_use_archive_and_keeps_mirror_merge_rules(data_root, monkeypatch):
+    source = "https://raw.githubusercontent.com/another-publisher/open-data/stable/feeds/market/index.json"
+    archive_url = "https://codeload.github.com/another-publisher/open-data/zip/stable"
+    mirror = install_mirror(data_root / "mirror", {ANNUAL: description(DAY, "a")})
+    files = {path: (mirror / path).read_bytes() for path in ("index.json", DATASET, ANNUAL)}
+    requests = serve_github_snapshot(
+        monkeypatch, files, raw_unavailable=True, source=source, archive_url=archive_url,
+        prefix="open-data-stable/feeds/market/",
+    )
+    monkeypatch.setenv("FQDB_DEFAULT_CATALOG_SOURCE", " " + source + " ")
+    catalog = MagnetCatalog(data_root / "client")
+    local = DATASET_BODY | {"name": "Local display name"}
+    catalog.write_dataset(SCOPE, local)
+
+    assert catalog.test_source(source) == {"datasets": 1, "packages": 1, "transport": "github_archive"}
+    result = catalog.sync()
+
+    assert result["transport"] == "github_archive"
+    assert result["added"] == [ANNUAL]
+    assert json.loads((catalog.directory / DATASET).read_bytes()) == local
+    assert requests == [source, archive_url, source, archive_url]
 
 
 def test_failed_refresh_and_partial_disk_write_retain_last_success(data_root, monkeypatch):
@@ -382,3 +498,20 @@ def test_manifest_rejects_unsafe_paths_and_supports_other_markets(data_root):
     explicit = "us/etf/base/1d"
     catalog.write_publication(explicit, DATASET_BODY, "2005", package)
     assert catalog.scan()["packages"][0]["market"] == "us"
+
+
+@pytest.mark.parametrize("labels", [None, ["market"], {"unexpected": "label"}, {"market": " "}, {"asset": 2}])
+def test_dataset_descriptor_rejects_invalid_labels(data_root, labels):
+    catalog = MagnetCatalog(data_root)
+    with pytest.raises(FQDBError, match="Dataset labels"):
+        catalog.write_dataset(SCOPE, DATASET_BODY | {"labels": labels})
+
+
+def test_publication_preserves_declared_dataset_labels(data_root):
+    catalog = MagnetCatalog(data_root)
+    labels = {"market": "本地市场", "frequency": "每日记录"}
+    catalog.write_dataset(SCOPE, DATASET_BODY | {"name": "示例报价", "labels": labels})
+    publication = {key: value for key, value in DATASET_BODY.items() if key != "name"}
+    catalog.write_publication(SCOPE, publication, "2005", description(DAY, "a"))
+    descriptor = catalog.dataset_descriptor(SCOPE)
+    assert descriptor["name"] == "示例报价" and descriptor["labels"] == labels

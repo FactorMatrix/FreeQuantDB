@@ -173,7 +173,7 @@ export async function settings(ctx) {
     });
     function updateSchedule(result) {
       if (!ctx.live()) return;
-      subscription.update(result.subscriptions, result.settings.sources[0]);
+      subscription.update(result.subscriptions, result.settings.sources[0] ?? result.default_catalog_source);
       schedule.disabled = false;
       if (autoOpenSchedule) {
         autoOpenSchedule = false;

@@ -3,7 +3,7 @@ from datetime import date
 import calendar
 import re
 
-from ..schema.assets import MARKET_CONTRACTS, dataset_contract, dataset_parts
+from ..schema.assets import dataset_contract, dataset_parts
 from ..util import FQDBError, day, safe_path
 
 RICH_ENTRY_VERSION = 1
@@ -86,7 +86,6 @@ class Entry:
         kind = {4: "year", 6: "month", 8: "day"}.get(len(period) if isinstance(period, str) else None)
         first, last = period_bounds(kind, period)
         scope = scope_identity(f"{dataset}/{frequency}")
-        contract = MARKET_CONTRACTS.get(scope["market"])
         return cls(
             dataset=dataset,
             frequency=frequency,
@@ -96,7 +95,7 @@ class Entry:
             size=None,
             sha256=None,
             info_hash=magnet_hash(magnet),
-            timezone=contract.timezone if contract else None,
+            timezone=None,
             source=source,
             license=None,
             synthetic=synthetic,

@@ -4,7 +4,7 @@ import { mountSubscriptionDialog } from "../components/subscriptions.js";
 import { transferButtons, transferDialogs, updateSubscribeButton } from "../components/dataset-transfer.js";
 import { bindPackages } from "../components/packages.js";
 import { $, $$, esc, num, bytes, rate, label, table, options, pager, bindPager, empty,
-  datasetLabel, human, packageKind, packagePeriod, reasonText, tone } from "../ui.js";
+  categoryLabel, datasetLabel, packageKind, packagePeriod, reasonText, tone } from "../ui.js";
 
 const workingStates = ["queued", "preparing", "fetching_metadata", "validating", "downloading", "checking", "moving", "retry_wait"];
 const waitingStates = ["waiting_metadata_peers", "waiting_peers"];
@@ -175,7 +175,7 @@ export async function downloads(ctx) {
     subscriptionsRequest ||= ctx.api("settings").then((result) => {
       if (!ctx.live()) return;
       subscriptions = result.subscriptions;
-      subscription.update(subscriptions, result.settings.sources[0]);
+      subscription.update(subscriptions, result.settings.sources[0] ?? result.default_catalog_source);
       subscriptionsReady = true;
       drawRows();
     }).finally(() => { subscriptionsRequest = null; });
@@ -201,7 +201,7 @@ export async function downloads(ctx) {
     const savedScope = ctx.state.transferTreeScope || "";
     const activeScope = scopes.some((row) => matchesCatalogScope(row, savedScope)) ? savedScope : "";
     if (tasksReady && subscriptionsReady && activeScope !== savedScope) ctx.state.transferTreeScope = activeScope;
-    const snapshot = [...rows.keys()].join("\n");
+    const snapshot = JSON.stringify(scopes.map(({ key, labels }) => [key, labels]));
     if (treeSnapshot !== snapshot) {
       treeSnapshot = snapshot;
       layout.classList.toggle("catalog-filter-layout", rows.size > 0);
@@ -233,7 +233,7 @@ export async function downloads(ctx) {
       else list.insertBefore(el, next);
       $(".scope-name", el).textContent = datasetLabel(row);
       const frequency = $(".scope-frequency", el);
-      frequency.textContent = human(row.frequency);
+      frequency.textContent = categoryLabel(row, "frequency");
       frequency.title = row.key;
       updateSubscribeButton($("[data-subscribe]", el), row.subscription, subscriptionsReady);
       const total = row.total;

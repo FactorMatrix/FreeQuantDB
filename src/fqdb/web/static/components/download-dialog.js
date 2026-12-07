@@ -1,4 +1,4 @@
-import { $, $$, esc, num, bytes, human, datasetLabel, options, metric, pill, table, pager, bindPager } from "../ui.js";
+import { $, $$, esc, num, bytes, categoryLabel, datasetLabel, options, metric, pill, table, pager, bindPager } from "../ui.js";
 import { bindPackages, packageColumns } from "./packages.js";
 
 const modes = [["day", "单日"], ["month", "整月"], ["year", "整年"], ["range", "日期范围"]];
@@ -70,7 +70,7 @@ export function mountDownloadDialog(ctx, dialog, onDownload) {
     if (preset.year) end = `${String(preset.year).padStart(4, "0")}-${String(preset.month || 1).padStart(2, "0")}-01`;
     dialog.innerHTML = `<div class="drawer-top"><h2 id="download-title">下载数据</h2>
       <button class="button" id="close-download" type="button">关闭</button></div>
-      <div class="panel-body ops-planner"><h3 id="download-scope">${esc(datasetLabel(row))} · ${esc(human(row.frequency))}</h3>
+      <div class="panel-body ops-planner"><h3 id="download-scope">${esc(datasetLabel(row))} · ${esc(categoryLabel(row, "frequency"))}</h3>
       <div class="segmented" id="download-modes" aria-label="下载范围">${modes.map(([key, name]) =>
         `<button type="button" data-mode="${key}">${name}</button>`).join("")}</div>
       <form id="download-form"><div id="download-period" class="form-row"></div></form>

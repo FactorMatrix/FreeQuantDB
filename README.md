@@ -90,47 +90,9 @@ Compose 会发布磁力下载和做种使用的 TCP、UDP 端口，默认均为 
 fqdb subscribe cn/stock/base --frequency 1d --download
 ```
 
-## 五、数据列表
+## 五、数据目录
 
-按市场、产品和数据类型分类：`base` 为基础数据，`finance` 为财务数据。以下范围以已发布的磁力目录为准。
-
-### （一）中国市场 `cn`
-
-<table>
-<thead>
-<tr><th>产品</th><th>数据类型</th><th>数据集</th><th>频率</th><th>开始时间&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</th><th>结束时间&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</th><th>包含字段</th></tr>
-</thead>
-<tbody>
-<tr><td rowspan="4"><code>stock</code></td><td rowspan="2"><code>base</code></td><td><code>cn/stock/base</code></td><td>1d</td><td>2005-01-04</td><td>2026-12-04</td><td>开高低收、<br>成交量/额、<br>前收</td></tr>
-<tr><td><code>cn/stock/base</code></td><td>1min</td><td>—</td><td>—</td><td>—</td></tr>
-<tr><td><code>finance</code></td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
-<tr><td><code>dividend</code></td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
-<tr><td rowspan="2"><code>etf</code></td><td rowspan="2"><code>base</code></td><td><code>cn/etf/base</code></td><td>1d</td><td>2005-02-23</td><td>2026-12-04</td><td>开高低收、<br>成交量/额、<br>前收</td></tr>
-<tr><td><code>cn/etf/base</code></td><td>1min</td><td>—</td><td>—</td><td>—</td></tr>
-<tr><td><code>lof</code></td><td><code>base</code></td><td><code>cn/lof/base</code></td><td>1d</td><td>2005-01-04</td><td>2026-12-04</td><td>开高低收、<br>成交量/额、<br>前收</td></tr>
-<tr><td><code>index</code></td><td><code>base</code></td><td><code>cn/index/base</code></td><td>1d</td><td>2005-01-04</td><td>2026-12-04</td><td>开高低收、<br>成交量/额、<br>前收</td></tr>
-<tr><td rowspan="2"><code>future</code></td><td rowspan="2"><code>base</code></td><td><code>cn/future/base</code></td><td>1d</td><td>2005-01-04</td><td>2026-12-04</td><td>开高低收、<br>成交量/额、<br>前收、结算价、<br>前结算价、持仓量、<br>涨停价、跌停价</td></tr>
-<tr><td><code>cn/future/base</code></td><td>1min</td><td>—</td><td>—</td><td>—</td></tr>
-</tbody>
-</table>
-
-### （二）币安 `binance`
-
-| 产品 | 数据类型 | 数据集 | 频率 | 开始时间&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | 结束时间&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | 包含字段 |
-| --- | --- | --- | --- | --- | --- | --- |
-| `spot` | — | — | — | — | — | — |
-| `future` | — | — | — | — | — | — |
-| `option` | — | — | — | — | — | — |
-| `contract` | — | — | — | — | — | — |
-
-### （三）美国市场 `us`
-
-| 产品 | 数据类型 | 数据集 | 频率 | 开始时间&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | 结束时间&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | 包含字段 |
-| --- | --- | --- | --- | --- | --- | --- |
-| `stock` | — | — | — | — | — | — |
-| `index` | — | — | — | — | — | — |
-| `future` | — | — | — | — | — | — |
-| `option` | — | — | — | — | — | — |
+工作台根据已同步的数据源显示市场、资产、数据类型、频率和可下载日期。官方目录继续发布在仓库的 [catalog/](catalog/README.md)。在「设置 → 数据源」可以添加其他发布者的 HTTPS 地址或本地目录。
 
 ## 六、文档与许可
 

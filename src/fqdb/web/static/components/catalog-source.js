@@ -2,8 +2,6 @@ import { $, $$, esc, num } from "../ui.js";
 import { catalogError, catalogRefreshMessage } from "./catalog-refresh.js";
 import { waitJob } from "./jobs.js";
 
-const officialSource = "https://raw.githubusercontent.com/FactorMatrix/FreeQuantDB/main/catalog/index.json";
-
 function sourceRow(source, index, canRemove) {
   return `<article class="catalog-source-row" role="listitem" data-catalog-source="${esc(source)}">
     <div class="catalog-source-info">
@@ -53,7 +51,7 @@ export async function mountCatalogSource(ctx, panel, onSettings, initialSettings
       <label>数据源地址<input name="source" required spellcheck="false" placeholder="本地目录或 HTTP(S) 地址"></label>
       <button type="submit" class="button button-primary">添加数据源</button>
       <button type="button" class="button" id="catalog-source-cancel" hidden>取消编辑</button>
-      <button type="button" class="text-link" id="catalog-source-default">填入 GitHub 地址</button>
+      <button type="button" class="text-link" id="catalog-source-default">填入默认地址</button>
     </form>
     <p class="panel-note" id="catalog-source-form-status" role="status" hidden></p>
     <div id="catalog-source-list" role="list" aria-label="数据源列表"></div>
@@ -69,7 +67,7 @@ export async function mountCatalogSource(ctx, panel, onSettings, initialSettings
   const field = form.elements.source;
   const submit = $("[type=submit]", form);
   const cancel = $("#catalog-source-cancel", form);
-  const github = $("#catalog-source-default", form);
+  const fillDefault = $("#catalog-source-default", form);
   const formStatus = $("#catalog-source-form-status", panel);
   const feedback = new Map();
   const pending = new Set();
@@ -91,7 +89,7 @@ export async function mountCatalogSource(ctx, panel, onSettings, initialSettings
   }
 
   function syncControls() {
-    field.disabled = submit.disabled = cancel.disabled = github.disabled = configuring;
+    field.disabled = submit.disabled = cancel.disabled = fillDefault.disabled = configuring;
     for (const button of $$("[data-source-action]", list)) {
       const source = button.closest("[data-catalog-source]").dataset.catalogSource;
       const action = button.dataset.sourceAction;
@@ -101,7 +99,9 @@ export async function mountCatalogSource(ctx, panel, onSettings, initialSettings
 
   function draw() {
     const { sources, source_checks: checks } = settings.settings;
-    const configured = sources.length ? sources : [officialSource];
+    const fallback = settings.default_catalog_source;
+    const configured = sources.length ? sources : fallback ? [fallback] : [];
+    fillDefault.hidden = !fallback;
     list.innerHTML = configured.map((source, index) => sourceRow(source, index, sources.length > 0)).join("");
     for (const row of list.children) {
       const source = row.dataset.catalogSource;
@@ -157,7 +157,7 @@ export async function mountCatalogSource(ctx, panel, onSettings, initialSettings
       if (!refresh) {
         const result = await ctx.act("catalog_source_test", { source });
         if (ctx.live()) {
-          const reachable = result.transport === "github_archive" ? "原地址读取失败，GitHub 官方归档可用" : "链接正常";
+          const reachable = result.transport === "github_archive" ? "原地址读取失败，GitHub 仓库归档可用" : "链接正常";
           showResult(source, { message: `${reachable} · ${num(result.datasets)} 个数据集，${num(result.packages)} 个数据包` });
         }
         return;
@@ -194,8 +194,8 @@ export async function mountCatalogSource(ctx, panel, onSettings, initialSettings
     ctx.run(() => configure("catalog_source_save", args));
   };
   cancel.onclick = () => edit();
-  github.onclick = () => {
-    field.value = officialSource;
+  fillDefault.onclick = () => {
+    field.value = settings.default_catalog_source;
     field.focus();
   };
   list.onclick = (event) => {

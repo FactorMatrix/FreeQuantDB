@@ -25,20 +25,7 @@ def _number(value, minimum, maximum, field):
 
 
 def event_dataset(index):
-    if "kind" in index:
-        return index["kind"] == "event"
-    value = " ".join((index["scope"], index["name"], index["time_column"])).lower()
-    words = " ".join(re.findall(r"[a-z0-9]+", value))
-    return bool(
-        re.search(
-            r"\b(events?|finance|financials?|fundamentals?|earnings|announcements?|filings?|dividends?"
-            r"|balance ?sheets?|cash ?flows?|income statements?|report date|ann date)\b",
-            words,
-        )
-    ) or any(
-        word in value
-        for word in ("财务", "财报", "公告", "事件", "分红", "资产负债表", "利润表", "现金流量表")
-    )
+    return index.get("kind") == "event"
 
 
 def _state(counts):

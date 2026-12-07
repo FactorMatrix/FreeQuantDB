@@ -7,7 +7,6 @@ import json
 
 import pyarrow as pa
 
-from ...schema.assets import DEFAULT_DATASET
 from ...storage.descriptor_query import descriptor_schema, query_descriptor
 from ...storage.query import get_price
 from ...util import FQDBError, day
@@ -122,16 +121,6 @@ class CatalogViews:
             raise FQDBError(f"数据集目录中没有 {scope}")
         return found
 
-    def _market_schema(self, index):
-        schema = self.owner.store.dataset(index["dataset"], required=False)
-        frequency = index["frequency"]
-        if schema is None or frequency not in schema.frequencies or index.get("kind") == "event":
-            return None
-        specific = schema.for_frequency(frequency)
-        if specific.primary_key != [index["instrument_column"], index["time_column"]]:
-            return None
-        return specific if list(specific.fields) == index["fields"] else None
-
     def summary(self, runtime, include_runtime="true"):
         if include_runtime not in ("true", "false"):
             raise FQDBError("include_runtime must be true or false")
@@ -182,7 +171,7 @@ class CatalogViews:
         datasets, _, groups, _ = self._snapshot(scope=f"{dataset}/{frequency}")
         index = self._scope(datasets, dataset, frequency)
         packages = groups[index["scope"]]
-        market = self._market_schema(index)
+        market = self.owner.store.catalog_market_schema(index)
         symbols = set()
         if market is not None:
             types = market.fields
@@ -266,7 +255,7 @@ class CatalogViews:
         if found is None:
             raise FQDBError(f"当前目录中没有数据包 {catalog_path}")
         index = self._scope(datasets, found["dataset"], found["frequency"])
-        if self._market_schema(index) is not None:
+        if self.owner.store.catalog_market_schema(index) is not None:
             query_supported = found["local_status"] == "available" and found["version_status"] == "current"
         else:
             query_supported = descriptor_schema(self.owner.store, index, [found]) is not None
@@ -284,19 +273,25 @@ class CatalogViews:
         )
 
     def query(self, args, *, limit, offset, export):
-        dataset = args.get("dataset", DEFAULT_DATASET)
-        frequency = args.get("frequency", "1d")
-        scope = f"{dataset}/{frequency}"
-        index = self.owner.catalogs.catalog.dataset_descriptor(scope)
-        if index is None:
-            raise FQDBError(f"数据集目录中没有 {scope}")
-        if self._market_schema(index) is not None:
-            frame = get_price(self.owner.store, **args, limit=limit, offset=offset)
+        catalog = self.owner.catalogs.catalog
+        dataset, frequency = args.get("dataset"), args.get("frequency")
+        if dataset is None or frequency is None:
+            index = catalog.resolve_scope(dataset, frequency)
+            dataset, frequency = index["dataset"], index["frequency"]
+        else:
+            scope = f"{dataset}/{frequency}"
+            index = catalog.dataset_descriptor(scope)
+            if index is None:
+                raise FQDBError(f"数据集目录中没有 {scope}")
+        if self.owner.store.catalog_market_schema(index) is not None:
+            options = args | {"dataset": dataset, "frequency": frequency}
+            frame = get_price(self.owner.store, **options, limit=limit, offset=offset)
             if export:
                 return frame.to_csv(index=False)
             records = json.loads(frame.to_json(orient="records", date_format="iso"))
             metadata = frame.attrs
         else:
+            scope = index["scope"]
             datasets, _, packages, _ = self._snapshot(scope=scope, readonly=True)
             index = self._scope(datasets, dataset, frequency)
             options = {key: value for key, value in args.items() if key not in ("dataset", "frequency")}

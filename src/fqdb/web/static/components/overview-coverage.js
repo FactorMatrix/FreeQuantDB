@@ -1,4 +1,4 @@
-import { $, $$, datasetLabel, empty, esc, human, label, num } from "../ui.js";
+import { $, $$, categoryLabel, datasetLabel, empty, esc, label, num } from "../ui.js";
 import { matchesCatalogScope, mountCatalogTree } from "./catalog-tree.js";
 import { openPackage } from "./packages.js";
 
@@ -94,7 +94,7 @@ function progressCell(row, years, level, title) {
   const range = dates.join(" 至 ");
   const rangeMarkup = dates.map((date) => `<time datetime="${esc(date)}">${esc(date)}</time>`)
     .join('<span aria-hidden="true">–</span>');
-  const summary = [datasetLabel(row), human(row.frequency), title, range, status].filter(Boolean).join(" · ");
+  const summary = [datasetLabel(row), categoryLabel(row, "frequency"), title, range, status].filter(Boolean).join(" · ");
   return `<td><button type="button" class="coverage-progress-button${total ? "" : " is-empty"}"
     data-coverage-level="${level}" data-coverage-focus-year="${esc(latestRevisionYear || lastYear)}"
     ${revisions ? `data-revision-count="${revisions}"` : ""}
@@ -203,7 +203,7 @@ export function bindOverviewCoverage(ctx, root) {
   let current, trigger, sequence = 0;
 
   function rowLabel(row) {
-    return `${datasetLabel(row)} · ${human(row.frequency)}`;
+    return `${datasetLabel(row)} · ${categoryLabel(row, "frequency")}`;
   }
 
   function drawMatrix(scope) {
@@ -227,7 +227,7 @@ export function bindOverviewCoverage(ctx, root) {
             <button class="coverage-row-button" type="button" data-coverage-select="${esc(row.scope)}"
               aria-haspopup="dialog" aria-controls="coverage-details">
               <strong>${esc(datasetLabel(row))}</strong>
-              <span class="coverage-row-meta">${esc(human(row.frequency))}${row.latest_published ? ` · <span class="coverage-row-date">目录至 <time>${esc(row.latest_published)}</time></span>` : ""}</span>
+              <span class="coverage-row-meta">${esc(categoryLabel(row, "frequency"))}${row.latest_published ? ` · <span class="coverage-row-date">目录至 <time>${esc(row.latest_published)}</time></span>` : ""}</span>
             </button>
           </th>
           ${coverageLevels.map(([level, title]) => progressCell(row, years, level, title)).join("")}

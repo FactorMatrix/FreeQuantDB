@@ -92,12 +92,15 @@ def test_export_declarations_without_fake_packages_and_reject_conflicting_rows(t
 
 
 def test_catalog_query_accepts_independent_verified_parquet_and_respects_finer_dates(tmp_path):
-    scope = "synthetic/bond-like/observations/1m"
+    scope = "synthetic/bond-like/observations/observed"
     index_path = dataset_path(scope)
-    selected = {"dataset": "synthetic/bond-like/observations", "frequency": "1m"}
+    selected = {"dataset": "synthetic/bond-like/observations", "frequency": "observed"}
     index = {
         "schema_version": SCHEMA_VERSION,
         "name": "SYNTHETIC catalogue quotes",
+        "labels": {
+            "market": "合成市场", "asset": "样例品类", "data_type": "定期观测", "frequency": "分钟观测",
+        },
         "kind": "market",
         "fields": ["asset code", "observed at", "2", "decimal.value"],
         "instrument_column": "asset code",
@@ -144,12 +147,19 @@ def test_catalog_query_accepts_independent_verified_parquet_and_respects_finer_d
             destination.parent.mkdir(parents=True, exist_ok=True)
             copyfile(source, destination)
         assert reader.store.active() == []
+        selection = {"dataset": selected["dataset"]}
+        assert reader.dispatch("plan", selection)["frequency"] == selected["frequency"]
+        assert reader.dispatch("subscribe", selection | {"enabled": False})["id"] == scope
 
         with TestClient(create_app(reader, "test-catalog-query"), base_url="http://127.0.0.1",
                         headers={"Authorization": "Bearer test-catalog-query"}) as client:
             assert client.post("/api/action/gateway_open", json={}).status_code == 200
             schema_response = client.get("/api/console/dataset", params=selected)
             assert schema_response.status_code == 200, schema_response.text
+            assert schema_response.json()["summary"]["labels"] == index["labels"]
+            summary = client.get("/api/console/summary", params={"include_runtime": "false"})
+            assert summary.status_code == 200, summary.text
+            assert summary.json()["datasets"][0]["labels"] == index["labels"]
             schema = schema_response.json()["schema"]
             assert schema["query_supported"] and schema["time_filter_supported"] and schema["instrument_optional"]
             assert schema["field_order"] == index["fields"] and schema["timezone"] == "Asia/Tokyo"
@@ -171,6 +181,18 @@ def test_catalog_query_accepts_independent_verified_parquet_and_respects_finer_d
             }).json()["records"] == [{"2": None}]
             csv = client.post("/api/query", json=args | {"limit": 1, "export": True})
             assert csv.status_code == 200 and "9007199254740993" in csv.text
+            assert csv.headers["content-disposition"] == 'attachment; filename="data.csv"'
+            dates = {"start_date": "2025-03-04", "end_date": "2025-03-07", "limit": 1}
+            inferred = client.post("/api/query", json=dates)
+            assert inferred.status_code == 200 and inferred.json() == page
+            MagnetCatalog(reader.store.root).write_dataset(f"{selected['dataset']}/hourly", index)
+            ambiguous = client.post("/api/query", json=dates | {"dataset": selected["dataset"]})
+            assert ambiguous.status_code == 400 and "请选择数据集和频率" in ambiguous.json()["error"]
+            for action in ("plan", "subscribe"):
+                with pytest.raises(FQDBError, match="请选择数据集和频率"):
+                    reader.dispatch(action, selection)
+            inferred = client.post("/api/query", json=dates | {"frequency": selected["frequency"]})
+            assert inferred.status_code == 200 and inferred.json() == page
             relative, _, body = copies[1]
             atomic_json(reader.store.root / "catalog" / relative, body | {"sha256": "0" * 64})
             rejected = client.post("/api/query", json=args)
