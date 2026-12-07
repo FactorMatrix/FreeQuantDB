@@ -170,6 +170,7 @@ def check_empty_refresh(browser, root):
 def check_catalog_source(page, client, mirror):
     alternate = mirror.with_name("SYNTHETIC-alternate")
     missing = mirror.with_name("SYNTHETIC-missing-mirror")
+    original_missing = missing.with_name("SYNTHETIC-source-before-edit")
     scope = "xx/bond/alternate/daily"
     index = dataset_path(scope)
     descriptor = package_path(scope, "20261118")
@@ -178,11 +179,14 @@ def check_catalog_source(page, client, mirror):
     atomic_json(alternate / descriptor, package("2026-11-18", "2026-11-18", 1400, "magnet:?xt=urn:btih:" + "35" * 20))
 
     page.locator('.sidebar [data-page="downloads"]').click()
-    expect(page.get_by_role("textbox", name="数据源地址", exact=True)).to_have_count(0)
+    expect(page.get_by_role("textbox", name="磁力链接源地址", exact=True)).to_have_count(0)
     page.locator('.sidebar [data-page="settings"]').click()
     page.locator('[data-settings-tab="sources"]').click()
-    address = page.get_by_role("textbox", name="数据源地址", exact=True)
-    expect(address).to_be_visible()
+    add = page.get_by_role("button", name="添加来源", exact=True)
+    editor = page.locator("#catalog-source-editor")
+    address = editor.get_by_role("textbox", name="磁力链接源地址", exact=True)
+    save = editor.get_by_role("button", name="保存", exact=True)
+    cancel = editor.get_by_role("button", name="取消", exact=True)
 
     def row(source):
         return page.locator(f"[data-catalog-source={json.dumps(str(source))}]")
@@ -190,16 +194,51 @@ def check_catalog_source(page, client, mirror):
     def action(source, name):
         return row(source).locator(f'[data-source-action="{name}"]')
 
+    def menu(source):
+        return row(source).get_by_text("更多", exact=True)
+
     def task_states():
         return [(item["id"], item["status"]) for item in client.get("/api/status")["tasks"]]
 
     expect(row(mirror).locator(".catalog-source-default")).to_have_text("默认")
-    for source in (alternate, missing):
+    expect(editor).to_be_hidden()
+    expect(add).to_have_count(1)
+    expect(row(mirror).locator("[data-source-action]:visible")).to_have_count(1)
+    expect(menu(mirror)).to_be_visible()
+    add.click()
+    address.fill(str(missing))
+    cancel.click()
+    expect(editor).to_be_hidden()
+    assert client.config.read()["sources"] == [str(mirror)]
+    for source in (alternate, original_missing):
+        add.click()
+        expect(address).to_have_value("")
         address.fill(str(source))
         with page.expect_response("**/api/action/catalog_source_save") as saved:
-            page.get_by_role("button", name="添加数据源", exact=True).click()
+            save.click()
         assert saved.value.ok and saved.value.request.post_data_json["source"] == str(source)
+        expect(editor).to_be_hidden()
         expect(row(source)).to_be_visible()
+
+    menu(original_missing).click()
+    action(original_missing, "edit").click()
+    expect(address).to_have_value(str(original_missing))
+    address.fill(str(missing))
+    cancel.click()
+    expect(editor).to_be_hidden()
+    expect(row(original_missing)).to_be_visible()
+    assert client.config.read()["sources"] == [str(mirror), str(alternate), str(original_missing)]
+    menu(original_missing).click()
+    action(original_missing, "edit").click()
+    expect(address).to_have_value(str(original_missing))
+    address.fill(str(missing))
+    with page.expect_response("**/api/action/catalog_source_save") as saved:
+        save.click()
+    assert saved.value.ok
+    assert saved.value.request.post_data_json == {"source": str(missing), "previous": str(original_missing)}
+    expect(editor).to_be_hidden()
+    expect(row(original_missing)).to_have_count(0)
+    expect(row(missing)).to_be_visible()
     configured = [str(mirror), str(alternate), str(missing)]
     assert client.config.read()["sources"] == configured
     catalog = client.config.root / "catalog"
@@ -208,12 +247,16 @@ def check_catalog_source(page, client, mirror):
     tasks = task_states()
     assert not (catalog / index).exists()
 
+    expect(action(alternate, "test")).to_be_hidden()
+    menu(alternate).click()
     with page.expect_response("**/api/action/catalog_source_test") as tested:
         expect(action(alternate, "test")).to_have_text("测试链接")
         action(alternate, "test").click()
     assert tested.value.ok and tested.value.request.post_data_json == {"source": str(alternate)}
     assert tested.value.json()["datasets"] == tested.value.json()["packages"] == 1
     expect(row(alternate).locator("[data-source-result]")).to_have_text("链接正常 · 1 个数据集，1 个数据包")
+    expect(action(alternate, "test")).to_be_hidden()
+    menu(missing).click()
     with page.expect_response("**/api/action/catalog_source_test") as tested:
         action(missing, "test").click()
     assert not tested.value.ok and tested.value.request.post_data_json == {"source": str(missing)}
@@ -224,15 +267,16 @@ def check_catalog_source(page, client, mirror):
     assert task_states() == tasks
 
     with page.expect_response("**/api/action/job_submit") as submitted:
-        expect(action(alternate, "refresh")).to_have_text("刷新磁力链接")
-        action(alternate, "refresh").click()
+        refresh = row(alternate).get_by_role("button", name="刷新磁力链接", exact=True)
+        expect(refresh).to_have_text("刷新")
+        refresh.click()
     assert submitted.value.ok
     assert submitted.value.request.post_data_json == {"kind": "catalog_refresh", "args": {"source": str(alternate)}}
     expect(row(alternate).locator("[data-source-result]")).to_contain_text("目录已同步")
     assert (catalog / index).is_file() and original.read_bytes() == original_bytes
     assert client.config.read()["sources"] == configured and task_states() == tasks
 
-    row(alternate).get_by_text("管理", exact=True).click()
+    menu(alternate).click()
     with page.expect_response("**/api/action/catalog_source_save") as saved:
         action(alternate, "default").click()
     assert saved.value.ok
@@ -243,10 +287,18 @@ def check_catalog_source(page, client, mirror):
     expect(page.locator("[data-catalog-source]")).to_have_count(3)
     page.set_viewport_size({"width": 390, "height": 844})
     assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+    menu(alternate).click()
     for name in ("refresh", "test"):
+        expect(action(alternate, name)).to_be_visible()
         assert action(alternate, name).evaluate("e => e.getBoundingClientRect().right <= innerWidth")
+    menu(alternate).click()
+    add.click()
+    expect(address).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+    cancel.click()
+    expect(editor).to_be_hidden()
     page.set_viewport_size({"width": 1440, "height": 1000})
-    row(missing).get_by_text("管理", exact=True).click()
+    menu(missing).click()
     with page.expect_response("**/api/action/source_remove") as removed:
         action(missing, "remove").click()
     assert removed.value.ok

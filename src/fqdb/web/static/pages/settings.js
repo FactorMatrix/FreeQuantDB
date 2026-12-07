@@ -12,7 +12,7 @@ import { mountSubscriptionDialog } from "../components/subscriptions.js";
 
 const tabs = [
   ["transfer", "任务参数"],
-  ["sources", "数据源"],
+  ["sources", "磁力链接源"],
   ["nodes", "下载节点"],
   ["easytier", "EasyTier"],
   ["storage", "存储"],
@@ -46,10 +46,13 @@ export async function settings(ctx) {
         "",
       )}<div class="full action-row"><button class="button button-primary">保存设置</button></div></form></div></section>
     <section class="panel catalog-source" data-settings-section="sources" ${selected === "sources" ? "" : "hidden"} aria-labelledby="catalog-source-title">
-      <div class="panel-header"><h2 id="catalog-source-title">数据源</h2><div class="action-row">
+      <div class="panel-header"><h2 id="catalog-source-title">磁力链接源</h2><div class="action-row">
         <span class="panel-meta" id="catalog-source-status" role="status"></span>
-        <button class="text-link" id="catalog-schedule" type="button" disabled>定时同步目录</button></div></div>
+        <button class="button button-small button-primary" id="catalog-source-add" type="button" disabled>添加来源</button></div></div>
       <div class="panel-body"></div>
+      <div class="catalog-source-tools" hidden>
+        <button class="text-link" id="catalog-schedule" type="button" disabled>定时同步目录</button>
+      </div>
     </section>
     <section class="panel" data-settings-section="nodes" ${selected === "nodes" ? "" : "hidden"}>
       <div class="panel-header"><h2>下载节点</h2><span class="panel-meta">自动发现${cfg?.discovery ? "已开启" : "已关闭"}</span></div>

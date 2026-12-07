@@ -199,9 +199,11 @@ def check_browser(root):
                 page.goto(endpoint["url"] + "/?session=" + session["session_id"])
                 page.locator('.sidebar [data-page="settings"]').click()
                 page.locator('[data-settings-tab="sources"]').click()
-                page.get_by_role("textbox", name="数据源地址", exact=True).fill(str(mirror))
+                page.get_by_role("button", name="添加来源", exact=True).click()
+                editor = page.get_by_role("dialog", name="添加来源", exact=True)
+                editor.get_by_role("textbox", name="磁力链接源地址", exact=True).fill(str(mirror))
                 with page.expect_response("**/api/action/catalog_source_save") as added:
-                    page.get_by_role("button", name="添加数据源", exact=True).click()
+                    editor.get_by_role("button", name="保存", exact=True).click()
                 assert added.value.ok, added.value.text()
                 source = page.locator(f'[data-catalog-source="{mirror}"]')
                 source.get_by_role("button", name="刷新磁力链接", exact=True).click()

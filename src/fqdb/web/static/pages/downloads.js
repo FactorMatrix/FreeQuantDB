@@ -140,7 +140,7 @@ export async function downloads(ctx) {
       <section class="panel" aria-labelledby="transfer-list-title">
         <div class="panel-header"><h2 id="transfer-list-title">数据传输</h2>
           <div class="action-row"><span class="panel-meta" id="transfer-scope-count" aria-live="polite"></span>
-            <a class="text-link" href="#/settings?tab=sources">数据源设置</a></div></div>
+            <a class="text-link" href="#/settings?tab=sources">磁力链接源设置</a></div></div>
         <div id="transfer-datasets"></div>
       </section>
     </div>
@@ -222,7 +222,7 @@ export async function downloads(ctx) {
     }
     list.querySelector(":scope > .empty-state")?.remove();
     if (!rows.size) {
-      list.innerHTML = tasksReady ? empty("暂无可传输的数据", "设置数据源并同步目录后，可在这里订阅或下载。")
+      list.innerHTML = tasksReady ? empty("暂无可传输的数据", "设置磁力链接源并同步目录后，可在这里订阅或下载。")
         : empty(taskError ? "暂时无法读取传输记录" : "正在读取传输记录…");
       return;
     }
