@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import subprocess
 import tempfile
@@ -21,7 +22,7 @@ _MAX_PEERS = 32
 _ROUTE_REFRESH = 5
 
 
-def _route_endpoints(routes, subnet, local):
+def _route_endpoints(routes, subnet, local, joining_hostname=None):
     if not isinstance(routes, list):
         return ()
     ips = {}
@@ -32,11 +33,14 @@ def _route_endpoints(routes, subnet, local):
             address = IPv4Interface(route.get("ipv4", ""))
         except (ValueError, TypeError):
             continue
+        hostname = route.get("hostname")
+        if joining_hostname is not None and hostname == joining_hostname:
+            # A relay may briefly retain the route from our own DHCP process.
+            continue
         if address.ip == local:
             raise FQDBError("Public EasyTier address collision; stop and restart to obtain another address")
         if address.network != subnet or address.ip in (subnet.network_address, subnet.broadcast_address):
             continue
-        hostname = route.get("hostname")
         match = _ANNOUNCEMENT.fullmatch(hostname) if isinstance(hostname, str) else None
         if match and (port := int(match[1])) <= 65535:
             # Prefer closer paths, limit a public node to one advertised port.
@@ -55,6 +59,7 @@ class _Swarm:
         self.profile = profile
         self.subnet = subnet
         self.gid = gid
+        self.joining_hostname = f"fqdb-join-{secrets.token_hex(8)}"
         self.peer_file = state / "discovered.json"
         self.peers = ()
         self.next_refresh = 0
@@ -85,7 +90,7 @@ class _Swarm:
             routes = json.loads(result.stdout)
         except (OSError, ValueError, subprocess.SubprocessError):
             routes = []
-        peers = _route_endpoints(routes, self.subnet, IPv4Address(self.net.ip))
+        peers = _route_endpoints(routes, self.subnet, IPv4Address(self.net.ip), self.joining_hostname)
         if peers != self.peers:
             self.net.allow_peers(peers)
             staging = self.peer_file.with_suffix(".tmp")
@@ -111,5 +116,5 @@ def run_public(profile, subnet, user, binary):
                 check=True, timeout=5,
             )
             swarm = _Swarm(stack, net, binary, cli, state, profile, subnet, user.pw_gid)
-            core = _start_core(stack, net, binary, state, profile, subnet, dhcp=True, hostname="fqdb-joining")
+            core = _start_core(stack, net, binary, state, profile, subnet, dhcp=True, hostname=swarm.joining_hostname)
             _worker(net, profile, None, user, state, core, swarm=swarm)

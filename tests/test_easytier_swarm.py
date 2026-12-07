@@ -39,3 +39,9 @@ def test_public_peer_count_is_bounded_and_local_address_collision_stops_the_inst
     routes.append(_route("10.189.0.2/16", "other-host"))
     with pytest.raises(FQDBError, match="collision"):
         _route_endpoints(routes, SUBNET, LOCAL)
+
+
+def test_own_previous_dhcp_route_is_ignored_during_handover():
+    earlier = "fqdb-join-1234567890abcdef"
+    routes = [_route("10.189.0.2/16", earlier, path_len=2), _route("10.189.0.3/16")]
+    assert _route_endpoints(routes, SUBNET, LOCAL, earlier) == (("10.189.0.3", 35173),)
