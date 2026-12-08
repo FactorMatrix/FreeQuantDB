@@ -108,11 +108,10 @@ def check_daily_schedule(page, client, evidence):
     def saved_schedules():
         return {row["id"]: row["body"] for row in client.get("/api/status")["subscriptions"]}
 
+    page.locator('.sidebar [data-page="downloads"]').click()
     expect(daily.get_by_role("button", name="下载", exact=True)).to_be_visible()
-    expect(daily).to_contain_text("暂无下载任务")
-    page.locator('.sidebar [data-page="settings"]').click()
-    page.locator('[data-settings-tab="sources"]').click()
-    page.locator("#catalog-schedule").click()
+    expect(daily.locator("[data-tasks], [data-task], .scope-task-history")).to_have_count(0)
+    page.locator("#transfer-catalog-schedule").click()
     expect(dialog).to_be_visible()
     expect(scope).to_have_text("仅同步目录")
     expect(form.locator("#subscribe-source")).to_have_text(mirror)
@@ -124,7 +123,6 @@ def check_daily_schedule(page, client, evidence):
     catalog = saved_schedules()["catalog"]
     assert "dataset" not in catalog and catalog["download"] is False and catalog["interval"] == 3 * 3600
 
-    page.locator('.sidebar [data-page="downloads"]').click()
     daily.get_by_role("button", name="订阅", exact=True).click()
     expect(dialog).to_be_visible()
     expect(dialog).to_have_attribute("data-scope", daily_id)
@@ -157,6 +155,7 @@ def check_daily_schedule(page, client, evidence):
     submit.click()
     expect(dialog).to_be_hidden()
     expect(daily.locator("[data-subscribe]:not(.is-subscribed)")).to_have_text("订阅")
+    expect(daily).to_contain_text("2026-11-10")
     page.reload()
     daily.locator("[data-subscribe]").click()
     expect(at).to_have_value("08:45:22")
@@ -249,6 +248,8 @@ def main():
                 assert runtime_reads == []
                 if name == "ready":
                     page.screenshot(path=str(evidence / "transfer.png"), full_page=True)
+                expect(page.locator("#transfer-settings")).to_have_count(0)
+                page.locator('.sidebar [data-page="jobs"]').click()
                 sharing = page.locator("#transfer-settings > summary")
                 expect(sharing).to_contain_text("共享与限速")
                 sharing.click()

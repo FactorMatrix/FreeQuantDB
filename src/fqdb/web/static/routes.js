@@ -14,18 +14,7 @@ export const routes = {
     headingAction: "← 返回数据集",
   },
   query: { title: "查询", render: page("query") },
-  downloads: { title: "传输", render: page("downloads"), tab: "数据传输", catalogAction: true },
-  jobs: {
-    title: "后台作业",
-    render: page("jobs"),
-    parent: "downloads",
-    tab: "后台作业",
-  },
+  downloads: { title: "数据订阅", render: page("downloads"), catalogAction: true },
+  jobs: { title: "下载管理", render: page("jobs") },
   settings: { title: "设置", render: page("settings") },
 };
-
-export function sectionTabs(section) {
-  return Object.entries(routes).filter(
-    ([name, route]) => route.tab && (route.parent || name) === section,
-  );
-}

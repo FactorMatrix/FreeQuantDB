@@ -968,7 +968,7 @@ def main():
             groups = page.get_by_role("navigation", name="主导航").locator(".nav-group")
             expect(groups.locator(".nav-caption")).to_have_text(["数据", "管理"])
             expect(groups.nth(0).get_by_role("link")).to_have_text(["看板", "数据集", "查询"])
-            expect(groups.nth(1).get_by_role("link")).to_have_text(["传输", "设置"], use_inner_text=True)
+            expect(groups.nth(1).get_by_role("link")).to_have_text(["数据订阅", "下载管理", "设置"], use_inner_text=True)
             page.goto(url + "#/validation")
             expect(page.locator("#title")).to_have_text("看板")
             expect(page.locator('.sidebar [data-page="overview"]')).to_have_attribute("aria-current", "page")
@@ -978,19 +978,24 @@ def main():
                 expect(page.locator("#view")).not_to_contain_text("正在读取本地状态…")
                 if name == "downloads":
                     expect(page.locator("#source-form, #catalog-schedule")).to_have_count(0)
-                    tabs = page.locator("#section-nav")
-                    expect(tabs.get_by_role("link")).to_have_text(["数据传输", "后台作业"])
+                    expect(page.locator("#section-nav")).to_be_hidden()
                     expect(page.locator(".transfer-dataset-row")).to_have_count(0)
                     expect(page.locator("#download-dialog")).to_be_hidden()
-                    expect(page.locator("#transfer-settings")).to_be_visible()
+                    expect(page.locator("#transfer-settings")).to_have_count(0)
+                    expect(page.locator("#transfer-catalog-schedule")).to_be_visible()
                     expect(page.locator("#provider-state")).to_have_count(0)
                     page.goto(url + "#/schedules")
                     expect(page).to_have_url(url + "#/downloads")
                     expect(page.locator("#subscription-editor")).to_be_hidden()
                     expect(page.locator('.sidebar [data-page="downloads"]')).to_have_attribute("aria-current", "page")
-                    page.locator('#section-nav [data-page="jobs"]').click()
+                    page.locator('.sidebar [data-page="jobs"]').click()
+                    expect(page.locator("#download-queue")).to_be_visible()
+                    expect(page.locator("#transfer-settings")).to_be_visible()
+                    expect(page.locator('.sidebar [data-page="jobs"]')).to_have_attribute("aria-current", "page")
+                    expect(page.locator("#section-nav")).to_be_hidden()
+                    page.locator('a[href="#/jobs?tab=background"]').click()
                     expect(page.locator("#jobs-list")).to_be_visible()
-                    expect(page.locator('.sidebar [data-page="downloads"]')).to_have_attribute("aria-current", "page")
+                    expect(page.locator('.sidebar [data-page="jobs"]')).to_have_attribute("aria-current", "page")
             expect(page.locator('[data-settings-tab="sources"]')).to_be_visible()
             assert set(page.locator("[data-settings-tab]").all_text_contents()) == {
                 "任务参数", "下载节点", "磁力链接源", "EasyTier", "存储"
@@ -1049,7 +1054,7 @@ def main():
             page.locator('.sidebar [data-page="overview"]').click()
             page.screenshot(path=str(evidence / "gateway-open.png"), full_page=True)
             checks.append(
-                "Five navigation links open the workbench, with jobs in transfers and the legacy quality URL on the board."
+                "The workbench has separate subscription and download navigation, a background job tab, and the legacy quality URL."
             )
             page.reload()
             expect(page.locator("#connection")).to_contain_text("本地服务在线")

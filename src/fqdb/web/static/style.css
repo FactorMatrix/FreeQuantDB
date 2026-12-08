@@ -350,23 +350,6 @@ textarea:focus {
 #heading-actions:empty {
   display: none;
 }
-.section-nav {
-  display: flex;
-  gap: 24px;
-  border-bottom: 1px solid var(--line);
-  margin-bottom: 20px;
-}
-.section-nav a {
-  padding: 0 0 10px;
-  color: var(--muted);
-  font-size: 13px;
-  border-bottom: 2px solid transparent;
-}
-.section-nav a.active {
-  color: var(--blue);
-  border-color: var(--blue);
-  font-weight: 600;
-}
 .action-row {
   display: flex;
   gap: 8px;
@@ -1561,7 +1544,7 @@ pre {
   .sidebar nav {
     grid-column: 1 / -1;
     grid-row: 2;
-    grid-template-columns: 3fr 2fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
   }
   .nav-group {
@@ -1569,7 +1552,7 @@ pre {
     min-width: 0;
   }
   .nav-group + .nav-group {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: 1.15fr 1.15fr 0.7fr;
     border-top: 0;
     border-inline-start: 1px solid var(--line);
     padding: 0 0 0 8px;
@@ -1584,6 +1567,14 @@ pre {
     justify-content: center;
     gap: 4px;
     padding: 5px 2px;
+    font-size: 12px;
+  }
+  .sidebar nav .nav-count {
+    position: absolute;
+    inset-inline-end: 0;
+    top: 0;
+    padding-inline: 3px;
+    font-size: 9px;
   }
   .sidebar nav .ui-icon {
     display: none;

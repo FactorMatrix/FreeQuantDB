@@ -14,6 +14,101 @@
   padding: 0;
 }
 
+.download-manager-nav {
+  display: flex;
+  gap: 18px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.download-manager-nav a {
+  padding: 7px 2px;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  text-decoration: none;
+}
+.download-manager-nav a[aria-current] {
+  border-color: var(--blue);
+  color: var(--blue);
+  font-weight: 600;
+}
+#download-queue { container-type: inline-size; }
+.download-queue-tools,
+.download-queue-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.download-queue-tools {
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.download-queue-filters button[aria-pressed="true"] {
+  color: var(--blue);
+  border-color: var(--blue);
+  background: var(--blue-bg);
+}
+.download-queue-scope {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.download-queue-scope select { width: min(224px, 58vw); }
+.download-task-list { margin: 0; padding: 0; list-style: none; }
+.download-queue-columns,
+.download-task-row {
+  display: grid;
+  grid-template-columns: minmax(165px, 1.5fr) minmax(90px, 1fr) minmax(104px, 1fr) minmax(65px, .6fr) 110px;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 14px;
+}
+.download-queue-columns {
+  padding-block: 7px;
+  background: var(--subtle);
+  color: var(--muted);
+  font-size: 11px;
+}
+.download-queue-columns[hidden] { display: none; }
+.download-queue-columns > :last-child { text-align: right; }
+.download-task-row + .download-task-row { border-top: 1px solid var(--line); }
+.download-task-row small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.download-task-name {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 9px;
+}
+.download-task-name .ui-icon { flex: none; color: var(--blue); }
+.download-task-name .text-link { text-align: left; }
+.download-task-progress .progress-cell { grid-template-columns: minmax(0, 1fr) auto; }
+[data-task-status="complete"] .download-task-progress progress { accent-color: var(--good); }
+.download-task-actions { display: flex; justify-content: end; gap: 5px; }
+.download-task-actions .button { min-height: 30px; padding-inline: 8px; white-space: nowrap; }
+@container (max-width: 660px) {
+  .download-queue-columns { display: none; }
+  .download-task-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+    grid-template-areas: "name name" "state size" "progress actions";
+    gap: 6px 10px;
+  }
+  .download-task-name { grid-area: name; }
+  .download-task-state { grid-area: state; }
+  .download-task-size { grid-area: size; text-align: right; }
+  .download-task-progress { grid-area: progress; }
+  .download-task-actions { grid-area: actions; }
+}
+
 .ops-workspace {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(300px, 0.43fr);
@@ -257,28 +352,18 @@
   }
 }
 #transfer-datasets { container-type: inline-size; }
-.transfer-dataset-row + .transfer-dataset-row { border-top: 1px solid var(--line); }
-.scope-transfer-main {
-  display: grid;
-  grid-template-columns: minmax(10rem, 1.1fr) minmax(8rem, 1fr) auto auto;
-  grid-template-areas: "name progress history actions";
-  align-items: center;
-  gap: 8px 18px;
-  padding: 12px 16px;
-}
-.scope-transfer-identity { grid-area: name; min-width: 0; overflow-wrap: anywhere; }
-.scope-frequency, .scope-transfer-progress small {
+.scope-transfer-table { table-layout: fixed; white-space: normal; }
+.scope-transfer-table th:nth-child(2),
+.scope-transfer-table th:nth-child(3) { width: 22%; }
+.scope-transfer-table th:last-child { width: 9.5rem; text-align: right; }
+.scope-transfer-table tbody td { padding: 10px 12px; }
+.scope-transfer-identity { min-width: 0; overflow-wrap: anywhere; }
+.scope-meta {
   display: block;
   color: var(--muted);
   font-size: 11px;
   line-height: 1.5;
-}
-.scope-frequency { margin-top: 2px; }
-.scope-transfer-progress { grid-area: progress; min-width: 0; }
-.scope-transfer-progress .progress-cell { margin-bottom: 2px; }
-.scope-transfer-actions {
-  grid-area: actions;
-  justify-self: end;
+  margin-top: 2px;
 }
 .dataset-transfer-actions {
   display: flex;
@@ -294,34 +379,36 @@
 .dataset-transfer-actions .is-subscribed:hover {
   background: color-mix(in srgb, var(--good) 12%, var(--good-bg));
 }
-.scope-history-toggle { grid-area: history; justify-self: end; white-space: nowrap; }
-.scope-task-history {
-  padding: 10px 16px;
-  border-top: 1px solid var(--line);
-  background: var(--bg);
-  min-width: 0;
-}
-.scope-status-filter {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-.scope-status-filter select { width: auto; }
 #download-dialog { width: min(720px, 100%); }
 #download-scope, #subscription-scope { margin: 0 0 12px; overflow-wrap: anywhere; }
 #subscribe-source { overflow-wrap: anywhere; }
 #download-dialog .ops-download-preview { padding-inline: 16px; }
 #download-dialog #download-error { color: var(--bad); }
 @container (max-width: 570px) {
-  .scope-transfer-main {
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: "name actions" "progress history";
-    padding: 10px 12px;
-    gap: 6px 10px;
+  .scope-transfer-table:not([hidden]),
+  .scope-transfer-table tbody { display: block; }
+  .scope-transfer-table thead {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
+  .scope-transfer-table .transfer-dataset-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(116px, .75fr);
+    grid-template-areas: "name actions" "subscription progress";
+    align-items: center;
+    padding: 10px 12px;
+    gap: 8px 10px;
+  }
+  .transfer-dataset-row + .transfer-dataset-row { border-top: 1px solid var(--line); }
+  .scope-transfer-table tbody td { padding: 0; border-bottom: 0; }
+  .scope-transfer-identity { grid-area: name; }
+  .scope-subscription-start { grid-area: subscription; }
+  .scope-transfer-progress { grid-area: progress; }
+  .scope-transfer-actions { grid-area: actions; }
   .scope-transfer-actions .button { padding-inline: 8px; }
-  .scope-task-history { padding-inline: 8px; }
 }
 @media (max-width: 760px) {
   .dataset-transfer-actions .button { padding-inline: 8px; }

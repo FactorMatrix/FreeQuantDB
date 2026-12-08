@@ -34,3 +34,11 @@ def test_task_groups_separate_year_files_from_same_year_months_and_datasets():
     month = view.tasks(month="2025-01")
     assert {r["dataset"] for r in month["groups"]} == {"cn/etf/base", "cn/stock/base"}
     assert month["total"] == 2
+
+    for row, state in zip(rows, ("complete", "failed", "paused", "downloading"), strict=True):
+        row["status"] = state
+    active = view.tasks(status_group="active", limit=1)
+    assert active["total"] == 2
+    assert active["counts"] == {"paused": 1, "downloading": 1}
+    assert [row["id"] for row in active["items"]] == ["20250102"]
+    assert view.tasks(status="failed")["total"] == 1

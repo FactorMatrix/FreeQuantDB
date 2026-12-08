@@ -321,7 +321,7 @@ def check_catalog_source(page, client, mirror):
     dialog = page.locator("#download-dialog")
     expect(dialog).to_be_hidden()
     local = page.locator('.transfer-dataset-row[data-scope="xx/index/constituents/daily"]')
-    expect(local).to_contain_text("暂无下载任务")
+    expect(local.locator("[data-tasks], [data-task], .scope-task-history")).to_have_count(0)
     for width in (1440, 390):
         page.set_viewport_size({"width": width, "height": 844})
         assert local.evaluate("""row => {
@@ -394,7 +394,7 @@ def check_dataset_actions(page):
     expect(etf.locator("[data-subscribe]:not(.is-subscribed)")).to_have_text("订阅")
 
 
-def check_transfer_catalog_tree(page, task_id):
+def check_transfer_catalog_tree(page):
     tree = page.locator("#transfer-catalog-tree")
     transfer_list = page.locator("#transfer-datasets")
     rows = transfer_list.locator(".transfer-dataset-row")
@@ -407,6 +407,7 @@ def check_transfer_catalog_tree(page, task_id):
         expect(button).to_have_attribute("aria-pressed", "true")
 
     expect(rows).to_have_count(3)
+    expect(transfer_list.get_by_role("columnheader")).to_have_text(["数据集", "订阅起始", "下载状态", "操作"])
     assert tree.bounding_box()["x"] < transfer_list.bounding_box()["x"]
     expect(tree.locator('[data-catalog-select="cn"]')).to_have_text("样本市场")
     select("cn")
@@ -416,17 +417,15 @@ def check_transfer_catalog_tree(page, task_id):
     select("cn/stock")
     expect(rows).to_have_count(1)
     expect(stock).to_be_visible()
-    stock.locator("[data-tasks]").click()
-    history = stock.locator(".scope-task-history")
-    expect(history.locator(f'[data-task="{task_id}"]')).not_to_have_count(0)
+    expect(stock.get_by_role("progressbar", name="下载进度")).to_be_visible()
+    expect(stock.locator("[data-tasks], [data-task], .scope-task-history")).to_have_count(0)
 
     select("cn/etf")
     expect(rows).to_have_count(1)
-    expect(history).to_be_hidden()
     select("cn/etf/base")
     select("cn/etf/base/1d")
     expect(etf).to_be_visible()
-    expect(etf.locator("[data-tasks]")).to_be_hidden()
+    expect(etf.locator("[data-tasks], [data-task], .scope-task-history")).to_have_count(0)
     page.set_viewport_size({"width": 390, "height": 844})
     assert tree.bounding_box()["y"] < transfer_list.bounding_box()["y"]
     assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
@@ -449,6 +448,66 @@ def check_transfer_catalog_tree(page, task_id):
     expect(tree.locator('[data-catalog-select="cn/stock/base/1d"]')).to_have_attribute("aria-pressed", "true")
     select("")
     expect(rows).to_have_count(3)
+
+
+def check_download_management(page, client, task_id):
+    store = Store(client.config.root)
+    completed = next(entry for entry, _ in store.active("cn/etf/base", "1d"))
+    completed_id = store.enqueue(completed)
+    store.set_task(completed_id, status="complete", progress=1)
+
+    page.locator('.sidebar [data-page="jobs"]').click()
+    queue = page.locator("#download-queue")
+    expect(queue.locator("[data-task-id]")).to_have_count(2)
+    task = queue.locator(f'[data-task-id="{task_id}"]')
+    finished = queue.locator(f'[data-task-id="{completed_id}"]')
+    expect(task).to_contain_text("2026-10")
+    expect(task.get_by_role("progressbar", name="下载进度")).to_be_visible()
+    expect(finished).to_contain_text("100%")
+    expect(finished.locator("[data-operation]")).to_have_count(0)
+    scopes = queue.locator("#download-queue-scope")
+    scopes.select_option("cn/etf/base/1d")
+    expect(finished).to_be_visible()
+    expect(task).to_have_count(0)
+    scopes.select_option("")
+    expect(task).to_be_visible()
+
+    page.set_viewport_size({"width": 390, "height": 844})
+    expect(task.get_by_role("button", name="暂停", exact=True)).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+    page.set_viewport_size({"width": 1440, "height": 1000})
+
+    def select(state):
+        queue.locator(f'[data-download-filter="{state}"]').click()
+
+    def operation(name):
+        with page.expect_response("**/api/action/task") as changed:
+            task.locator(f'[data-task="{task_id}"][data-operation="{name}"]').click()
+        response = changed.value
+        assert response.ok, response.text()
+        assert response.request.post_data_json == {"id": task_id, "operation": name}
+        return response.json()["status"]
+
+    select("complete")
+    expect(finished).to_be_visible()
+    expect(task).to_have_count(0)
+    select("active")
+    expect(task).to_be_visible()
+    expect(finished).to_have_count(0)
+    assert operation("pause") == "paused"
+    expect(task.locator('[data-operation="resume"]')).to_be_visible()
+    assert operation("resume") == "queued"
+    expect(task.locator('[data-operation="cancel"]')).to_be_visible()
+    assert operation("cancel") == "cancelled"
+
+    select("cancelled")
+    expect(task.locator('[data-operation="retry"]')).to_be_visible()
+    assert operation("retry") == "queued"
+    select("active")
+    assert operation("cancel") == "cancelled"
+    expect(task).to_have_count(0)
+    assert store.task(completed_id)["status"] == "complete"
+    page.locator('.sidebar [data-page="downloads"]').click()
 
 
 def check_query_catalog_tree(page):
@@ -800,19 +859,8 @@ def main():
             expect(page.locator('.sidebar [data-page="datasets"]')).to_have_attribute("aria-current", "page")
             page.locator('.sidebar [data-page="downloads"]').click()
             page.reload()
-            check_transfer_catalog_tree(page, task_id)
-            stock_row = page.locator('.transfer-dataset-row[data-scope="cn/stock/base/1d"]')
-            etf_row = page.locator('.transfer-dataset-row[data-scope="cn/etf/base/1d"]')
-            expect(etf_row).to_contain_text("暂无下载任务")
-            stock_row.locator("[data-tasks]").click()
-            history = stock_row.locator(".scope-task-history")
-            task = history.locator(f'[data-task="{task_id}"][data-operation="pause"]')
-            with page.expect_response("**/api/action/task") as paused:
-                task.click()
-            assert paused.value.ok and paused.value.request.post_data_json == {"id": task_id, "operation": "pause"}
-            expect(history.locator('[data-operation="resume"]')).to_be_visible()
-            expect(etf_row).to_contain_text("暂无下载任务")
-            expect(etf_row.locator("[data-tasks]")).to_be_hidden()
+            check_transfer_catalog_tree(page)
+            check_download_management(page, client, task_id)
 
             (mirror / "index.json").rename(mirror / "broken-index.json")
             page.get_by_role("button", name="更新磁力链接").click()
@@ -855,8 +903,8 @@ def main():
         assert errors == [], errors
         print(
             "Chromium verified searchable catalog, mobile width, coverage filters, package audit, "
-            "missing magnet, per-source probe and refresh, subscriptions and downloads from datasets, "
-            "failure retention and local query and transfer filters via catalog tree."
+            "per-source probe and refresh, subscriptions, download setup, individual download controls, "
+            "failure retention, and query and subscription filters via the catalog tree."
         )
     finally:
         if client.endpoint():

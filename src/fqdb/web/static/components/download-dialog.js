@@ -135,8 +135,8 @@ export function mountDownloadDialog(ctx, dialog, onDownload) {
               const result = await ctx.act("sync", range);
               if (!ctx.live()) return;
               if (dialog.open && ticket === generation) dialog.close();
-              ctx.toast(result.task_ids.length ? `已安排 ${num(result.task_ids.length)} 个文件任务` : "已有数据已就绪，无需重复下载");
-              await onDownload();
+              ctx.toast(result.task_ids.length ? `已安排 ${num(result.task_ids.length)} 个数据包，请到「下载管理」查看。` : "已有数据已就绪，无需重复下载");
+              await onDownload?.();
             } catch (err) {
               if (dialog.open && ticket === generation) showError(err);
             } finally {

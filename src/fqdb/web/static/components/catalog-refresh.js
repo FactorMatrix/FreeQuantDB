@@ -49,7 +49,7 @@ export function bindCatalogRefresh(ctx, button = $("#refresh-magnets")) {
         const retained = ctx.summary.datasets.length ? "继续使用本地目录。" : "本地目录为空。";
         const detail = error.message.startsWith("Catalog index:")
           ? "读取或校验目录索引 index.json 时出错。"
-          : "可在「传输 → 后台作业」查看本次同步记录。";
+          : "可在「下载管理 → 后台作业」查看本次同步记录。";
         showResult(`同步失败。${catalogError(error.message)}${retained}`, detail);
       } else if (jobStatus === "paused" || jobStatus === "cancelled") {
         showResult(jobStatus === "paused" ? "目录同步已暂停。" : "目录同步已取消。");
@@ -57,8 +57,8 @@ export function bindCatalogRefresh(ctx, button = $("#refresh-magnets")) {
         const step = jobId ? "查询同步进度" : "提交同步作业";
         const detail = error.httpStatus ? `${step}时，网关返回 HTTP ${error.httpStatus}。` : `${step}时，暂未取得网关响应。`;
         showResult(jobId
-          ? "同步作业已提交，暂时无法读取进度。可在「传输 → 后台作业」查看。"
-          : "暂时无法确认同步作业是否提交。可在「传输 → 后台作业」查看。", detail);
+          ? "同步作业已提交，暂时无法读取进度。可在「下载管理 → 后台作业」查看。"
+          : "暂时无法确认同步作业是否提交。可在「下载管理 → 后台作业」查看。", detail);
       }
     } finally {
       button.disabled = false;

@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 
 from ...catalog.magnet import default_catalog_source
 from ...layout import runtime_path
+from ...util import FQDBError
 from .rows import page, task_row
 
 
@@ -73,7 +74,14 @@ class OperationViews:
             ]
         }
 
-    def tasks(self, dataset=None, frequency=None, status=None, month=None, offset=0, limit=50, *, exact_month=None):
+    def tasks(
+        self, dataset=None, frequency=None, status=None, month=None, offset=0, limit=50, *,
+        exact_month=None, status_group=None,
+    ):
+        finished = {"complete", "failed", "cancelled"}
+        if status_group not in (None, "", "active"):
+            raise FQDBError("无效的下载任务状态分类。")
+
         def period_key(row):
             if row["period_kind"] == "year":
                 return row["period"]
@@ -88,6 +96,7 @@ class OperationViews:
             if (not dataset or r["dataset"] == dataset)
             and (not frequency or r["frequency"] == frequency)
             and (not status or r["status"] == status)
+            and (status_group != "active" or r["status"] not in finished)
             and (not month or period_key(r).startswith(month))
             and (not exact_month or period_key(r) == exact_month)
         ]

@@ -7,7 +7,7 @@ import {
   empty,
 } from "./ui.js";
 import { bindCatalogRefresh } from "./components/catalog-refresh.js";
-import { routes, sectionTabs } from "./routes.js";
+import { routes } from "./routes.js";
 
 const state = {
   summary: null,
@@ -63,7 +63,6 @@ function gatewayEnded(shutdownState) {
   if (shutdownState) {
     if (shutdownDialog.open) shutdownDialog.close();
     $(".heading-tools").hidden = true;
-    $("#section-nav").hidden = true;
     $("#error").hidden = true;
     $("#catalog-refresh-result").hidden = true;
     $("#title").textContent = message;
@@ -370,15 +369,6 @@ async function render() {
       a.dataset.page === active ? "page" : "false",
     );
   });
-  const section = $("#section-nav");
-  const tabs = sectionTabs(active);
-  section.hidden = tabs.length === 0;
-  section.innerHTML = tabs
-    .map(
-      ([page, { tab }]) =>
-        `<a href="#/${page}" data-page="${page}" class="${page === state.page ? "active" : ""}" ${page === state.page ? 'aria-current="page"' : ""}>${tab}</a>`,
-    )
-    .join("");
   $("#title").textContent = route.title;
   $("#refresh-magnets").hidden = !route.catalogAction;
   $(".page-heading").classList.toggle(
