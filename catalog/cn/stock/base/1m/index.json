@@ -15,7 +15,7 @@
   "time_column": "datetime",
   "kind": "market",
   "provided_range": {
-    "start_date": "2023-01-03",
+    "start_date": "2000-01-04",
     "end_date": "2026-12-07"
   }
 }
