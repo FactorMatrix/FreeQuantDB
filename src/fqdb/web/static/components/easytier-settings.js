@@ -1,9 +1,9 @@
 import { $, $$, esc, num, options } from "../ui.js";
 
 const roles = [
-  ["join", "加入组网"],
-  ["create", "组建组网"],
-  ["manage", "管理组网"],
+  ["join", "加入节点"],
+  ["create", "创建节点"],
+  ["manage", "管理自建节点"],
 ];
 
 const authentication = {
@@ -150,18 +150,21 @@ export async function bindEasyTierSeed(ctx, panel, canManage) {
   if (ctx.live()) ctx.poll = refresh;
 }
 
-async function bindPublicJoin(ctx, panel) {
-  $(".panel-body", panel).innerHTML = `
-    <p class="panel-note">自动加入 FreeQuantDB 公开组网并发现做种节点。启用后继续从数据集下载。</p>
+async function bindPublicJoin(ctx, workspace) {
+  workspace.innerHTML = `
+    <div class="action-row">
+      <strong>FreeQuantDB 公开组网</strong>
+      <span id="easytier-join-state" class="panel-meta">读取中…</span>
+    </div>
     <p id="easytier-join-status" class="panel-note" role="status"></p>
     <p id="easytier-join-error" class="error-callout" role="alert" hidden></p>
     <div class="action-row">
-      <button class="button button-primary" id="easytier-join-toggle" type="button" disabled>加入组网</button>
+      <button class="button button-primary" id="easytier-join-toggle" type="button" disabled>加入公开组网</button>
     </div>`;
-  const status = $("#easytier-state", panel);
-  const details = $("#easytier-join-status", panel);
-  const error = $("#easytier-join-error", panel);
-  const button = $("#easytier-join-toggle", panel);
+  const status = $("#easytier-join-state", workspace);
+  const details = $("#easytier-join-status", workspace);
+  const error = $("#easytier-join-error", workspace);
+  const button = $("#easytier-join-toggle", workspace);
   let enabled = false;
   let pending = false;
   let request = 0;
@@ -171,10 +174,12 @@ async function bindPublicJoin(ctx, panel) {
     status.textContent = result.error ? "组网连接失败"
       : result.connected ? "已加入" : enabled ? "正在加入" : "未加入";
     details.textContent = result.connected ? `可用做种节点 ${num(result.peers)} 个`
-      : result.starting ? "首次加入时，程序会自动准备组网组件。" : "";
+      : result.starting ? "正在准备组网组件。" : "";
+    details.hidden = !details.textContent;
     error.textContent = result.error || "";
     error.hidden = !result.error;
-    button.textContent = enabled ? "退出组网" : "加入组网";
+    button.textContent = enabled ? "退出公开组网" : "加入公开组网";
+    button.classList.toggle("button-primary", !enabled);
     button.disabled = pending;
   }
 
@@ -201,8 +206,6 @@ async function bindPublicJoin(ctx, panel) {
 }
 
 export async function bindEasyTierSettings(ctx, panel, publicJoinOnly) {
-  if (publicJoinOnly) return bindPublicJoin(ctx, panel);
-
   const requested = ctx.routeParams.get("mode");
   const mode = roles.some(([key]) => key === requested) ? requested : "join";
   const joining = mode === "join";
@@ -227,6 +230,15 @@ export async function bindEasyTierSettings(ctx, panel, publicJoinOnly) {
     };
   });
   const workspace = $("#easytier-workspace", panel);
+  if (publicJoinOnly) {
+    if (joining) return bindPublicJoin(ctx, workspace);
+    workspace.innerHTML = `
+      <p class="panel-note">${creating ? "请在 Linux 主机的 fqdb 工作台创建组网节点。"
+        : "请在创建节点的 Linux 主机上管理自建节点。"}</p>
+      <a class="text-link" href="https://github.com/FactorMatrix/FreeQuantDB/blob/main/docs/EASYTIER.md"
+        target="_blank" rel="noopener">查看 EasyTier 配置说明</a>`;
+    return;
+  }
   if (mode === "manage" && !id) {
     const result = await ctx.act("easytier_network_list", {});
     if (ctx.live()) showNetworkList(ctx, workspace, result, navigate);

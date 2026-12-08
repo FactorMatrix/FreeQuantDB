@@ -37,6 +37,58 @@ def until(predicate, timeout=20):
     raise AssertionError("Synthetic gateway lifecycle transition timed out")
 
 
+def check_easytier_public_controls(page, url):
+    settings_api = "**/api/console/settings"
+    status_api = "**/api/action/easytier_public_status"
+    toggle_api = "**/api/action/easytier_public_set"
+    status = {"supported": True, "enabled": True, "starting": False, "connected": True, "peers": 1, "error": None}
+
+    def windows_settings(route):
+        response = route.fetch()
+        route.fulfill(response=response, json=response.json() | {"easytier_can_join_public": True})
+
+    def toggle_public(route):
+        assert route.request.post_data_json == {"enabled": False}
+        status.update(enabled=False, connected=False, peers=0)
+        route.fulfill(json=status)
+
+    page.route(settings_api, windows_settings)
+    page.route(status_api, lambda route: route.fulfill(json=status))
+    page.route(toggle_api, toggle_public)
+    try:
+        page.goto(url + "#/settings?tab=easytier")
+        panel = page.locator('[data-settings-section="easytier"]')
+        workspace = panel.locator("#easytier-workspace")
+        join = panel.get_by_role("button", name="加入节点", exact=True)
+        create = panel.get_by_role("button", name="创建节点", exact=True)
+        manage = panel.get_by_role("button", name="管理自建节点", exact=True)
+        toggle = workspace.locator("#easytier-join-toggle")
+        expect(panel.locator("[data-easytier-role]")).to_have_text(["加入节点", "创建节点", "管理自建节点"])
+        expect(join).to_have_attribute("aria-pressed", "true")
+        expect(toggle).to_have_text("退出公开组网")
+        expect(workspace.locator("#easytier-join-status")).to_have_text("可用做种节点 1 个")
+
+        for button in (create, manage):
+            button.click()
+            expect(button).to_have_attribute("aria-pressed", "true")
+            expect(workspace).to_contain_text("Linux")
+            expect(workspace.get_by_role("link").first).to_be_visible()
+            expect(workspace.locator("form")).to_have_count(0)
+            expect(toggle).to_have_count(0)
+
+        join.click()
+        expect(toggle).to_have_text("退出公开组网")
+        with page.expect_response(toggle_api) as changed:
+            toggle.click()
+        assert changed.value.ok
+        expect(toggle).to_have_text("加入公开组网")
+    finally:
+        for route in (settings_api, status_api, toggle_api):
+            page.unroute(route)
+    page.goto(url + "#/settings?tab=transfer")
+    expect(page.locator('[data-settings-section="transfer"]')).to_be_visible()
+
+
 def check_easytier_settings(page, evidence, public_manifest):
     from fqdb.easytier import _profile
 
@@ -48,9 +100,9 @@ def check_easytier_settings(page, evidence, public_manifest):
     form = page.locator("#easytier-form")
     address = form.locator('[name="virtual_ip"]')
     command = page.locator("#easytier-command")
-    join = page.get_by_role("button", name="加入组网", exact=True)
-    create = page.get_by_role("button", name="组建组网", exact=True)
-    manage = page.get_by_role("button", name="管理组网", exact=True)
+    join = page.get_by_role("button", name="加入节点", exact=True)
+    create = page.get_by_role("button", name="创建节点", exact=True)
+    manage = page.get_by_role("button", name="管理自建节点", exact=True)
     public_join = form.get_by_role("button", name="公开组网", exact=True)
     custom_join = form.get_by_role("button", name="自定义组网", exact=True)
     use_public = form.get_by_role("checkbox", name="使用公共备用节点", exact=True)
@@ -691,6 +743,8 @@ def main():
             expect(page.locator('[data-settings-section="transfer"]')).to_be_visible()
             expect(page.locator("#subscription-editor")).to_be_hidden()
             expect(page.locator("#register-form, #logs")).to_have_count(0)
+            check_easytier_public_controls(page, url)
+            checks.append("Windows public join retains the create and manage entries with host requirements.")
             if sys.platform == "linux":
                 check_easytier_settings(page, evidence, public_catalog.with_name("easytier.json"))
                 checks.append("EasyTier joins public and custom networks and manages separate local networks.")
