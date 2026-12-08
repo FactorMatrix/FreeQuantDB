@@ -143,8 +143,8 @@ class PeerSettings:
         return self._save_rules(rules)
 
     def settings(self, args):
-        if "easytier_public_enabled" in args:
-            raise FQDBError("Use the local gateway EasyTier controls to join or leave the public network")
+        if args.keys() & {"easytier_public_enabled", "easytier_profile_id"}:
+            raise FQDBError("Use the local gateway EasyTier controls to choose, join or leave a network")
         if self.owner.overlay_ip is not None and ("listen" in args or "discovery" in args):
             raise FQDBError("The isolated overlay worker owns its BT listener and discovery settings")
         if "listen" in args:
@@ -154,7 +154,7 @@ class PeerSettings:
         current = self.config.read()
         engine = self.owner._engine
         network_changed = any(key in args and args[key] != current[key] for key in ("listen", "discovery"))
-        if network_changed and engine is not None and engine.handles:
+        if network_changed and (self.owner.easytier_hosts.has_work() or (engine is not None and engine.handles)):
             raise FQDBError("Stop active BitTorrent work before changing listen or discovery")
         result = self.config.update(**args)
         if engine is not None:
@@ -167,6 +167,8 @@ class PeerSettings:
                 engine.discovery = result["discovery"]
                 listen = native_listen_interfaces(result["listen"], engine.discovery)
                 native["listen_interfaces"] = listen
+                if result["listen"] != current["listen"]:
+                    engine.loopback_tcp_port = None
                 native.update(discovery_settings(engine.discovery, listen))
             engine.session.apply_settings(native)
         self.apply_priority()

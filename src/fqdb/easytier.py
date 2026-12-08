@@ -56,19 +56,22 @@ def _credential_database(profile_path, instance_dir, worker_uid, *, directory=_C
     return path
 
 
-def _node(path, subnet):
-    data = json.loads(path.read_bytes())
+def _node_payload(data, network, local=None):
     if not isinstance(data, dict) or data.keys() != {"ip", "port"}:
         raise FQDBError("A peer file must contain only ip and port")
     address, port = ipaddress.IPv4Address(data["ip"]), data["port"]
     if (
-        address not in subnet.network
-        or address in (subnet.ip, subnet.network.network_address, subnet.network.broadcast_address)
+        address not in network
+        or address in (local, network.network_address, network.broadcast_address)
         or type(port) is not int
         or not 0 < port < 65536
     ):
         raise FQDBError("Peer must have another unicast overlay address and an actual TCP port")
     return {"ip": str(address), "port": port}
+
+
+def _node(path, subnet):
+    return _node_payload(json.loads(path.read_bytes()), subnet.network, subnet.ip)
 
 
 def _local_auth(profile, auth_field):

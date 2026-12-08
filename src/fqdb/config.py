@@ -4,6 +4,7 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import re
 import uuid
 
 from filelock import FileLock
@@ -26,6 +27,7 @@ DEFAULTS = {
     "retry_interval": 10,
     "peer_nodes": [],
     "easytier_public_enabled": False,
+    "easytier_profile_id": "public",
     "provider": False,
     "auto_seed": True,
     "provider_scopes": [],
@@ -278,6 +280,10 @@ class Config:
             raise FQDBError("auto_seed must be boolean")
         if "easytier_public_enabled" in values and type(values["easytier_public_enabled"]) is not bool:
             raise FQDBError("easytier_public_enabled must be boolean")
+        if "easytier_profile_id" in values:
+            profile_id = values["easytier_profile_id"]
+            if not isinstance(profile_id, str) or not re.fullmatch(r"public|[0-9a-f]{32}", profile_id):
+                raise FQDBError("EasyTier 组网配置编号无效。")
         if "peer_nodes" in values:
             from .bt.priority import canonical_ip
 

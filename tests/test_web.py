@@ -79,6 +79,68 @@ def test_public_easytier_join_requires_explicit_local_action(data_root, monkeypa
         owner.close()
 
 
+def test_windows_easytier_profiles_and_routes_are_local_only(data_root, monkeypatch):
+    owner = Owner(Config(data_root))
+    client_easytier = owner.public_easytier
+    monkeypatch.setattr(client_easytier, "supported", True)
+    monkeypatch.setattr(client_easytier, "_worker", lambda stop, *_: stop.wait(2))
+    credentials = data_root / "synthetic-auth.toml"
+    credentials.write_text('network_name = "synthetic-network"\nnetwork_secret = "synthetic-secret"\n')
+    credentials.chmod(0o600)
+    actions = {
+        "easytier_client_profiles": {},
+        "easytier_client_profile_get": {"id": "public"},
+        "easytier_client_profile_save": {
+            "name": "Synthetic network", "ipv4_subnet": "10.77.0.0/24",
+            "credentials": str(credentials), "bootstrap": ["tcp://example.invalid:11010"],
+        },
+        "easytier_client_profile_remove": {"id": "public"},
+        "easytier_public_status": {},
+        "easytier_public_set": {"enabled": True, "profile_id": "public"},
+        "easytier_host_status": {},
+        "easytier_host_start": {"id": "1" * 32},
+        "easytier_host_stop": {"id": "1" * 32},
+        "easytier_host_invite": {"id": "1" * 32},
+        "easytier_host_shared_auth": {"id": "1" * 32},
+        "easytier_host_credential_list": {"id": "1" * 32},
+        "easytier_host_credential_issue": {"id": "1" * 32, "ttl": 3600, "reusable": True},
+        "easytier_host_credential_revoke": {"id": "1" * 32, "credential_id": "0" * 20},
+    }
+    auth = {"Authorization": "Bearer test-token"}
+    try:
+        with (
+            TestClient(create_app(owner, "test-token"), base_url="http://127.0.0.1",
+                       client=("127.0.0.1", 50000)) as browser,
+            TestClient(create_app(owner, "test-token", require_gateway_session=True), base_url="http://127.0.0.1",
+                       client=("127.0.0.1", 50000), headers=auth) as container,
+        ):
+            for action, args in actions.items():
+                path = f"/api/action/{action}"
+                assert browser.post(path, json=args).status_code == 401
+                assert browser.post(path, json=args, headers=auth | {"X-Forwarded-For": "127.0.0.1"}).status_code == 404
+                assert container.post(path, json=args).status_code == 404
+
+            browser.headers.update(auth)
+
+            def post(action, args):
+                return browser.post(f"/api/action/{action}", json=args)
+
+            saved = post("easytier_client_profile_save", actions["easytier_client_profile_save"])
+            saved.raise_for_status()
+            profile_id = saved.json()["profile"]["id"]
+            assert "synthetic-secret" not in saved.text
+            started = post("easytier_public_set", {"enabled": True, "profile_id": profile_id})
+            assert started.json()["profile_id"] == profile_id
+            assert post("easytier_client_profile_remove", {"id": profile_id}).status_code == 400
+            assert post("settings", {"easytier_profile_id": "public"}).status_code == 400
+            post("easytier_public_set", {"enabled": False}).raise_for_status()
+            removed = post("easytier_client_profile_remove", {"id": profile_id})
+            assert [row["id"] for row in removed.json()["profiles"]] == ["public"]
+            assert post("easytier_public_status", {}).json()["profile_id"] == "public"
+    finally:
+        owner.close()
+
+
 def test_local_web_security_real_publish_query_and_settings(data_root):
     from test_contracts import sample_schema, prepare_inputs
 

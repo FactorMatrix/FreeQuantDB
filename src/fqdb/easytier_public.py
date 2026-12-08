@@ -84,10 +84,14 @@ def read_public_cache(directory):
     """Read the cache beside a profile. Missing or unreadable caches are unavailable."""
     path = Path(directory) / _CACHE_NAME
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        before = path.lstat()
+        if not stat.S_ISREG(before.st_mode) or getattr(before, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            return None
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+        fd = os.open(path, flags)
         with os.fdopen(fd, "rb") as stream:
             info = os.fstat(stream.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_CATALOG:
+            if not stat.S_ISREG(info.st_mode) or not os.path.samestat(before, info) or info.st_size > MAX_CATALOG:
                 return None
             payload = stream.read(MAX_CATALOG + 1)
         return _public_config(payload) if len(payload) <= MAX_CATALOG else None
@@ -109,11 +113,15 @@ def _fetch_public_config(source):
 def refresh_public_config(config, args):
     if args:
         raise FQDBError("刷新公共组网配置无需提交参数。")
-    if sys.platform != "linux":
-        raise FQDBError("EasyTier 隔离实例需要 Linux。")
+    if sys.platform not in ("linux", "win32"):
+        raise FQDBError("EasyTier 组网管理需要 Linux 或 Windows。")
     with config.pin():
         path = runtime_path(config.root, "config").with_name(_CACHE_NAME)
-        if path.parent.is_symlink():
+        directory = path.parent.lstat()
+        if (
+            not stat.S_ISDIR(directory.st_mode)
+            or getattr(directory, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        ):
             raise FQDBError("组网配置目录必须位于当前数据根目录。")
         with FileLock(path.with_suffix(".lock"), timeout=60):
             source = source_root(default_catalog_source())

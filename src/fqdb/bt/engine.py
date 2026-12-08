@@ -109,6 +109,7 @@ class Engine:
         )
         # No torrents have been added yet. Consume the startup alerts before any
         # polling thread can take the TCP bind confirmation.
+        self.loopback_tcp_port = None
         self._overlay_endpoint = None
         if overlay_ip is not None:
             try:
@@ -406,7 +407,13 @@ class Engine:
 
     def poll(self):
         for alert in self.session.pop_alerts():
-            if isinstance(alert, lt.dht_bootstrap_alert):
+            if isinstance(alert, (lt.listen_succeeded_alert, lt.listen_failed_alert)):
+                if alert.socket_type == lt.socket_type_t.tcp and alert.endpoint[0] in ("127.0.0.1", "0.0.0.0"):
+                    if isinstance(alert, lt.listen_succeeded_alert):
+                        self.loopback_tcp_port = alert.endpoint[1]
+                    elif alert.endpoint[1] == self.loopback_tcp_port:
+                        self.loopback_tcp_port = None
+            elif isinstance(alert, lt.dht_bootstrap_alert):
                 # Seeds restored before the DHT started can miss the first announcement.
                 due = time.monotonic() - DHT_IDLE_SEED_LOOKUP_SECONDS
                 self.dht_seed_last_lookup = dict.fromkeys(self.dht_seed_last_lookup, due)

@@ -1,4 +1,6 @@
 import { $, $$, esc, num, options } from "../ui.js";
+import { bindEasyTierConnection } from "./easytier-connection.js";
+import { bindEasyTierHost, showHostState } from "./easytier-host.js";
 
 const roles = [
   ["join", "加入节点"],
@@ -33,7 +35,7 @@ async function copyCommand(ctx, value, field) {
   }
 }
 
-function showNetworkList(ctx, root, result, navigate) {
+async function showNetworkList(ctx, root, result, navigate, canHost) {
   if (!result.supported) {
     root.textContent = "EasyTier 独立实例需要 Linux 网关主机。";
     return;
@@ -47,11 +49,13 @@ function showNetworkList(ctx, root, result, navigate) {
     ${[...networks.values()].map((network) => `
       <article class="catalog-source-row" role="listitem" data-easytier-network="${esc(network.id)}">
         <div class="catalog-source-address"><strong>${esc(network.name)}</strong>
-          <div class="panel-meta">${esc(authentication[network.auth_mode]?.label)}</div>
+          <div class="panel-meta">${esc(authentication[network.auth_mode]?.label)}
+            ${network.native && canHost ? ' · <span data-easytier-host-state>读取中…</span>' : ""}
+          </div>
         </div>
         <div class="catalog-source-actions">
           <button type="button" class="button button-small" data-easytier-edit>查看或编辑</button>
-          <button type="button" class="button button-small" data-easytier-copy ${network.command ? "" : "disabled"}>复制启动命令</button>
+          ${network.command ? '<button type="button" class="button button-small" data-easytier-copy>复制启动命令</button>' : ""}
         </div>
       </article>`).join("")}
   </div>`;
@@ -62,6 +66,23 @@ function showNetworkList(ctx, root, result, navigate) {
     if (button.hasAttribute("data-easytier-edit")) navigate("manage", network.id);
     else if (network.command) copyCommand(ctx, network.command);
   };
+  const summaries = $$("[data-easytier-host-state]", root);
+  if (!summaries.length) return;
+  const refresh = async () => {
+    try {
+      const { hosts } = await ctx.act("easytier_host_status");
+      if (!ctx.live()) return;
+      const statuses = new Map(hosts.map((host) => [host.id, host]));
+      for (const element of summaries) {
+        const id = element.closest("[data-easytier-network]").dataset.easytierNetwork;
+        showHostState(element, statuses.get(id) || { state: "stopped" });
+      }
+    } catch {
+      if (ctx.live()) summaries.forEach((element) => showHostState(element));
+    }
+  };
+  await refresh();
+  if (ctx.live()) ctx.poll = refresh;
 }
 
 export async function bindEasyTierSeed(ctx, panel, canManage) {
@@ -150,62 +171,7 @@ export async function bindEasyTierSeed(ctx, panel, canManage) {
   if (ctx.live()) ctx.poll = refresh;
 }
 
-async function bindPublicJoin(ctx, workspace) {
-  workspace.innerHTML = `
-    <div class="action-row">
-      <strong>FreeQuantDB 公开组网</strong>
-      <span id="easytier-join-state" class="panel-meta">读取中…</span>
-    </div>
-    <p id="easytier-join-status" class="panel-note" role="status"></p>
-    <p id="easytier-join-error" class="error-callout" role="alert" hidden></p>
-    <div class="action-row">
-      <button class="button button-primary" id="easytier-join-toggle" type="button" disabled>加入公开组网</button>
-    </div>`;
-  const status = $("#easytier-join-state", workspace);
-  const details = $("#easytier-join-status", workspace);
-  const error = $("#easytier-join-error", workspace);
-  const button = $("#easytier-join-toggle", workspace);
-  let enabled = false;
-  let pending = false;
-  let request = 0;
-
-  function update(result) {
-    enabled = result.enabled;
-    status.textContent = result.error ? "组网连接失败"
-      : result.connected ? "已加入" : enabled ? "正在加入" : "未加入";
-    details.textContent = result.connected ? `可用做种节点 ${num(result.peers)} 个`
-      : result.starting ? "正在准备组网组件。" : "";
-    details.hidden = !details.textContent;
-    error.textContent = result.error || "";
-    error.hidden = !result.error;
-    button.textContent = enabled ? "退出公开组网" : "加入公开组网";
-    button.classList.toggle("button-primary", !enabled);
-    button.disabled = pending;
-  }
-
-  async function refresh() {
-    const current = ++request;
-    const result = await ctx.act("easytier_public_status");
-    if (ctx.live() && request === current) update(result);
-  }
-
-  button.onclick = () => ctx.run(async () => {
-    if (pending) return;
-    pending = button.disabled = true;
-    const current = ++request;
-    try {
-      const result = await ctx.act("easytier_public_set", { enabled: !enabled });
-      if (ctx.live() && request === current) update(result);
-    } finally {
-      pending = false;
-      if (ctx.live()) button.disabled = false;
-    }
-  });
-  await refresh();
-  if (ctx.live()) ctx.poll = refresh;
-}
-
-export async function bindEasyTierSettings(ctx, panel, publicJoinOnly) {
+export async function bindEasyTierSettings(ctx, panel, { canJoin, canHost, canIsolate }) {
   const requested = ctx.routeParams.get("mode");
   const mode = roles.some(([key]) => key === requested) ? requested : "join";
   const joining = mode === "join";
@@ -213,8 +179,8 @@ export async function bindEasyTierSettings(ctx, panel, publicJoinOnly) {
   const id = mode === "manage" && ctx.routeParams.get("network");
   const draftKey = id ? `network:${id}` : mode;
   const drafts = ctx.state.easytierDrafts ??= {};
-  const navigate = (nextMode, network) => ctx.navigate("settings", {
-    tab: "easytier", mode: nextMode, ...(network ? { network } : {}),
+  const navigate = (nextMode, network, connection) => ctx.navigate("settings", {
+    tab: "easytier", mode: nextMode, ...(network ? { network } : {}), ...(connection ? { connection } : {}),
   });
   $(".panel-body", panel).innerHTML = `
       <div class="tabs easytier-modes" role="group" aria-label="EasyTier 组网方式">
@@ -226,27 +192,28 @@ export async function bindEasyTierSettings(ctx, panel, publicJoinOnly) {
   $$("[data-easytier-role]", panel).forEach((button) => {
     button.onclick = () => {
       const nextMode = button.dataset.easytierRole;
-      if (nextMode !== mode || id) navigate(nextMode);
+      if (nextMode !== mode || id || ctx.routeParams.has("connection")) navigate(nextMode);
     };
   });
   const workspace = $("#easytier-workspace", panel);
-  if (publicJoinOnly) {
-    if (joining) return bindPublicJoin(ctx, workspace);
-    workspace.innerHTML = `
-      <p class="panel-note">${creating ? "请在 Linux 主机的 fqdb 工作台创建组网节点。"
-        : "请在创建节点的 Linux 主机上管理自建节点。"}</p>
-      <a class="text-link" href="https://github.com/FactorMatrix/FreeQuantDB/blob/main/docs/EASYTIER.md"
-        target="_blank" rel="noopener">查看 EasyTier 配置说明</a>`;
-    return;
-  }
+  const isolatedJoin = joining && canIsolate && ctx.routeParams.get("connection") === "isolated";
+  if (joining && canJoin && !isolatedJoin) return bindEasyTierConnection(ctx, workspace, navigate, canIsolate);
   if (mode === "manage" && !id) {
     const result = await ctx.act("easytier_network_list", {});
-    if (ctx.live()) showNetworkList(ctx, workspace, result, navigate);
+    if (ctx.live()) await showNetworkList(ctx, workspace, result, navigate, canHost);
     return;
   }
 
+  const initialNetwork = id ? await ctx.act("easytier_network_get", { id }) : null;
+  if (!ctx.live()) return;
+  const native = creating ? canHost : initialNetwork?.native === true;
+  const credentialsField = `<label id="easytier-auth-file-row" data-easytier-custom>
+    ${native ? "本机认证文件路径" : "本机认证文件路径（权限 0600）"}
+    <input name="credentials" spellcheck="false" required></label>`;
   workspace.innerHTML = `
       ${id ? '<button class="text-link" type="button" id="easytier-back">返回网络列表</button>' : ""}
+      ${isolatedJoin ? '<button class="text-link" type="button" id="easytier-back">返回组网连接</button>' : ""}
+      ${id && native && canHost ? '<section class="easytier-host" id="easytier-host" aria-label="做种控制"></section>' : ""}
       <p id="easytier-notice" class="panel-note" hidden></p>
       <form id="easytier-form" class="form-grid" autocomplete="off">
         ${joining ? `
@@ -257,17 +224,31 @@ export async function bindEasyTierSettings(ctx, panel, publicJoinOnly) {
             </div>
             <p id="easytier-public-join-help" class="panel-note">自动获取入网配置和发现做种节点。保存后在网关主机的终端运行启动命令。</p>
           </div>` : ""}
-        ${joining ? "" : '<label>网络名称<input name="name" required></label>'}
+        ${joining ? "" : '<label>显示名称<input name="name" required></label>'}
         <div class="full" data-easytier-custom>
-          <label>认证方式<select name="auth_mode" aria-describedby="easytier-auth-help">${options(
-            Object.entries(authentication).map(([key, value]) => [key, value.label]), "shared_password"
-          )}</select></label>
+          ${creating ? `
+            <input name="auth_mode" type="hidden" value="shared_password">
+            <div class="tabs easytier-modes" role="group" aria-label="认证方式" aria-describedby="easytier-auth-help">
+              ${Object.entries(authentication).map(([key, value]) => `<button class="tab" type="button"
+                data-easytier-auth="${key}" aria-pressed="false">${value.label}</button>`).join("")}
+            </div>` : `
+            <label>认证方式<select name="auth_mode" aria-describedby="easytier-auth-help">${options(
+              Object.entries(authentication).map(([key, value]) => [key, value.label]), "shared_password"
+            )}</select></label>`}
           <p class="panel-note" id="easytier-auth-help"></p>
           <a class="text-link" id="easytier-auth-guide" href="https://github.com/FactorMatrix/FreeQuantDB/blob/main/docs/EASYTIER.md"
             target="_blank" rel="noopener" hidden>查看独立入网凭据命令</a>
         </div>
+        ${creating ? `
+          <div class="full form-grid" id="easytier-new-auth">
+            <label>EasyTier 网名（可选）<input id="easytier-network-name" spellcheck="false" placeholder="默认使用显示名称"></label>
+            <label id="easytier-network-password-row">共享密码（可选）<input id="easytier-network-password" type="password"
+              autocomplete="new-password" placeholder="留空自动生成"></label>
+          </div>
+          <label class="full check"><input id="easytier-use-auth-file" type="checkbox">使用已有认证文件</label>
+          ${credentialsField}` : ""}
         <label data-easytier-custom>虚拟 IPv4 地址与前缀<input name="virtual_ip" placeholder="10.77.0.${joining ? 2 : 1}/24" required></label>
-        <label>独立实例目录<input name="instance_dir" placeholder="/path/to/${joining ? "download" : "seed"}-instance" required></label>
+        ${native ? "" : `<label>独立实例目录<input name="instance_dir" placeholder="/path/to/${joining ? "download" : "seed"}-instance" required></label>`}
         <div class="full">
           <label data-easytier-custom>手填组网入口（每行一个）<textarea name="bootstrap" rows="4" placeholder="tcp://bootstrap.example:11010" spellcheck="false" required></textarea></label>
           <div class="action-row">
@@ -277,13 +258,17 @@ export async function bindEasyTierSettings(ctx, panel, publicJoinOnly) {
           <p id="easytier-public-status" class="panel-note" role="status"></p>
           <p id="easytier-public-error" class="error-callout" role="alert" hidden></p>
         </div>
-        <label data-easytier-custom>本机认证文件路径（权限 0600）<input name="credentials" placeholder="/path/to/auth.toml" required></label>
+        ${creating ? "" : credentialsField}
         ${joining ? '<label data-easytier-custom>对端节点文件<input name="peer_file" placeholder="/path/to/seed-node.json" required></label>' : ""}
-        <label>本地磁力目录快照（可选）<input name="catalog" placeholder="/path/to/catalog"></label>
+        ${native ? '<p class="panel-meta full">从当前数据目录提供已校验的数据包。</p>'
+          : '<label>本地磁力目录快照（可选）<input name="catalog" placeholder="/path/to/catalog"></label>'}
         ${joining ? `
           <label>下载包的目录内相对路径（可选）<input name="package" placeholder="market/asset/data_type/frequency/YYYY/YYYY.parquet.json"></label>
         ` : ""}
-        <div class="full action-row"><button id="easytier-save" class="button button-primary">${creating ? "保存新网络" : "保存配置"}</button></div>
+        <div class="full action-row">
+          <button id="easytier-save" class="button button-primary">${creating ? "保存新网络" : "保存配置"}</button>
+          ${id && native && canHost ? '<span class="panel-meta" id="easytier-host-save-note" hidden></span>' : ""}
+        </div>
       </form>
       <p class="panel-note" id="easytier-path-note" hidden>配置文件 <code id="easytier-path"></code>。相对路径以此文件所在目录为起点。</p>
       <div id="easytier-launch" hidden>
@@ -291,17 +276,23 @@ export async function bindEasyTierSettings(ctx, panel, publicJoinOnly) {
         <label>启动命令<textarea id="easytier-command" rows="2" readonly spellcheck="false"></textarea></label>
         <button class="button" id="easytier-copy" type="button">复制启动命令</button>
       </div>`;
-  if (id) $("#easytier-back", panel).onclick = () => navigate("manage");
+  if (id || isolatedJoin) $("#easytier-back", panel).onclick = () => navigate(mode);
   const form = $("#easytier-form", panel);
   const usePublic = form.elements.public_bootstrap;
   const refreshPublic = $("#easytier-refresh-public", panel);
   const publicStatus = $("#easytier-public-status", panel);
   const publicError = $("#easytier-public-error", panel);
   const save = $("#easytier-save", panel);
+  const authChoices = $$("[data-easytier-auth]", form);
+  const useAuthFile = $("#easytier-use-auth-file", form);
+  const generatedName = $("#easytier-network-name", form);
+  const password = $("#easytier-network-password", form);
+  const hostSaveNote = $("#easytier-host-save-note", form);
   let publicConfig = null;
   let publicJoin = joining;
   let supported = false;
   let operation = null;
+  let hostBlock = hostSaveNote ? "正在确认运行状态…" : "";
 
   const getProfile = () => id ? ctx.act("easytier_network_get", { id }) : ctx.act("easytier_profile_get", { role: "join" });
 
@@ -318,16 +309,43 @@ export async function bindEasyTierSettings(ctx, panel, publicJoinOnly) {
     }
     const joinHelp = $("#easytier-public-join-help", form);
     if (joinHelp) joinHelp.hidden = !publicJoin;
+    if (creating) {
+      const useExisting = useAuthFile.checked;
+      const shared = form.elements.auth_mode.value === "shared_password";
+      $("#easytier-new-auth", form).hidden = useExisting;
+      $("#easytier-network-password-row", form).hidden = !shared;
+      $("#easytier-auth-file-row", form).hidden = !useExisting;
+      form.elements.credentials.disabled = !supported || !useExisting;
+      for (const field of [useAuthFile, generatedName, password, ...authChoices]) {
+        field.disabled = !supported || Boolean(operation);
+      }
+      generatedName.disabled ||= useExisting;
+      password.disabled ||= useExisting || !shared;
+    }
     form.elements.bootstrap.required = !usePublic.checked;
-    save.disabled = !supported || Boolean(operation);
+    save.disabled = !supported || Boolean(operation || hostBlock);
+    if (hostSaveNote) {
+      hostSaveNote.hidden = !hostBlock;
+      hostSaveNote.textContent = hostBlock;
+    }
     refreshPublic.disabled = !supported || Boolean(operation);
   }
 
   function showAuthentication() {
     const mode = form.elements.auth_mode.value;
     const auth = authentication[mode] || authentication.shared_password;
-    $("#easytier-auth-help", panel).textContent = joining ? auth.join : auth.host;
-    $("#easytier-auth-guide", panel).hidden = joining || mode !== "credential";
+    for (const button of authChoices) {
+      const active = mode === button.dataset.easytierAuth;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-pressed", String(active));
+    }
+    const help = joining ? auth.join : auth.host;
+    $("#easytier-auth-help", panel).textContent = creating && !useAuthFile.checked
+      ? mode === "credential"
+        ? "保存时生成管理员认证文件。节点启动后可为成员发放独立凭据，并逐个撤销。"
+        : "成员使用相同的网名和密码加入。认证文件保存在本机。"
+      : help;
+    $("#easytier-auth-guide", panel).hidden = native || joining || mode !== "credential";
   }
 
   function showPublicConfig() {
@@ -344,7 +362,8 @@ export async function bindEasyTierSettings(ctx, panel, publicJoinOnly) {
 
   function showProfile(result) {
     const draft = drafts[draftKey];
-    const values = draft ?? result.profile ?? {};
+    const defaults = creating && native ? { virtual_ip: "10.77.0.1/24", public_bootstrap: true } : {};
+    const values = draft ?? result.profile ?? defaults;
     publicJoin = joining && (!draft && !result.profile || values.public_network === true);
     supported = result.supported;
     publicConfig = result.public_config ?? null;
@@ -354,6 +373,10 @@ export async function bindEasyTierSettings(ctx, panel, publicJoinOnly) {
       else if (field.name === "auth_mode") field.value = value ?? result.auth_mode ?? "shared_password";
       else field.value = Array.isArray(value) ? value.join("\n") : value ?? "";
       field.disabled = !supported;
+    }
+    if (creating) {
+      useAuthFile.checked = draft?.use_auth_file === true;
+      generatedName.value = draft?.network_name ?? "";
     }
     showPublicConfig();
     showAuthentication();
@@ -373,13 +396,26 @@ export async function bindEasyTierSettings(ctx, panel, publicJoinOnly) {
       ...Object.fromEntries($$("[name]", form).map((field) => [field.name, field.value])),
       public_network: publicJoin,
       public_bootstrap: usePublic.checked,
+      ...(creating ? { use_auth_file: useAuthFile.checked, network_name: generatedName.value } : {}),
     };
     $("#easytier-state", panel).textContent = "有未保存的更改";
     $("#easytier-launch", panel).hidden = true;
     showAuthentication();
     syncControls();
   }
-  form.oninput = rememberDraft;
+  form.oninput = (event) => {
+    if (event.target === password) return;
+    if (event.target === useAuthFile) password.value = "";
+    rememberDraft();
+  };
+  for (const button of authChoices) {
+    button.onclick = () => {
+      if (form.elements.auth_mode.value === button.dataset.easytierAuth) return;
+      form.elements.auth_mode.value = button.dataset.easytierAuth;
+      password.value = "";
+      rememberDraft();
+    };
+  }
   async function fetchPublicConfig() {
     publicError.hidden = true;
     publicStatus.textContent = "正在刷新公共节点…";
@@ -426,7 +462,7 @@ export async function bindEasyTierSettings(ctx, panel, publicJoinOnly) {
   }
   form.onsubmit = (event) => {
     event.preventDefault();
-    if (operation) return;
+    if (operation || hostBlock) return;
     const profile = {};
     const name = form.elements.name?.value.trim();
     if (!joining && !name) return;
@@ -436,20 +472,25 @@ export async function bindEasyTierSettings(ctx, panel, publicJoinOnly) {
     }
     if (publicJoin) profile.public_network = true;
     else if (usePublic.checked) profile.public_bootstrap = true;
+    const auth = creating && !useAuthFile.checked ? { network_name: generatedName.value.trim() || name } : null;
+    if (auth && !password.disabled && password.value.trim()) auth.network_secret = password.value;
     const draft = drafts[draftKey];
     ctx.run(async () => {
       operation = "save";
       syncControls();
       form.inert = true;
       try {
-        if (publicJoin && !publicConfig?.join_supported) {
+        const needsBootstrap = native && usePublic.checked && !profile.bootstrap?.length && !publicConfig?.bootstrap?.length;
+        if ((publicJoin && !publicConfig?.join_supported) || needsBootstrap) {
           try {
             await fetchPublicConfig();
             if (!ctx.live()) return;
-            if (!publicConfig?.join_supported) throw Error("目录未提供可用的公开入网配置。");
+            if (publicJoin ? !publicConfig?.join_supported : !publicConfig?.bootstrap?.length) {
+              throw Error(publicJoin ? "目录未提供可用的公开入网配置。" : "目录未提供公共节点，请填写自定义组网入口。");
+            }
           } catch (error) {
             if (ctx.live()) {
-              publicError.textContent = "暂时无法获取公开入网配置。" + error.message;
+              publicError.textContent = (publicJoin ? "暂时无法获取公开入网配置。" : "暂时无法获取公共节点。") + error.message;
               publicError.hidden = false;
             }
             return;
@@ -459,8 +500,9 @@ export async function bindEasyTierSettings(ctx, panel, publicJoinOnly) {
         }
         const result = joining
           ? await ctx.act("easytier_profile_save", { role: "join", profile })
-          : await ctx.act("easytier_network_save", { ...(id ? { id } : {}), name, profile });
+          : await ctx.act("easytier_network_save", { ...(id ? { id } : {}), name, profile, ...(auth ? { auth } : {}) });
         if (drafts[draftKey] === draft) delete drafts[draftKey];
+        if (password) password.value = "";
         if (!ctx.live()) return;
         if (creating) navigate("manage", result.id);
         else showProfile(result);
@@ -477,7 +519,13 @@ export async function bindEasyTierSettings(ctx, panel, publicJoinOnly) {
     return copyCommand(ctx, command.value, command);
   };
 
-  const result = await getProfile();
+  const result = initialNetwork ?? (creating && native ? { supported: true } : await getProfile());
   if (!ctx.live()) return;
   showProfile(creating ? { supported: result.supported, public_config: result.public_config } : result);
+  const host = $("#easytier-host", panel);
+  if (host) await bindEasyTierHost(ctx, host, id, result.auth_mode, (status) => {
+    const running = ["starting", "stopping", "online"].includes(status?.state);
+    hostBlock = running ? "停止做种后可保存修改。" : status ? "" : "等待确认运行状态。";
+    syncControls();
+  });
 }

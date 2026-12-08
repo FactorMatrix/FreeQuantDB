@@ -4,6 +4,7 @@ import asyncio
 import json
 from pathlib import Path
 import secrets
+import sys
 import threading
 
 from fastapi import FastAPI, Request
@@ -177,6 +178,8 @@ def create_app(owner, token, *, require_gateway_session=False):
                 result["easytier_can_join_public"] = (
                     result["easytier_can_manage"] and owner.public_easytier.status()["supported"]
                 )
+                result["easytier_can_host"] = result["easytier_can_manage"] and owner.easytier_hosts.supported
+                result["easytier_can_isolate"] = result["easytier_can_manage"] and sys.platform == "linux"
             if view == "layout":
                 desktop = {} if require_gateway_session else capabilities()
                 result.update(

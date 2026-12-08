@@ -37,56 +37,306 @@ def until(predicate, timeout=20):
     raise AssertionError("Synthetic gateway lifecycle transition timed out")
 
 
-def check_easytier_public_controls(page, url):
+def check_windows_easytier(page, url):
     settings_api = "**/api/console/settings"
     status_api = "**/api/action/easytier_public_status"
     toggle_api = "**/api/action/easytier_public_set"
-    status = {"supported": True, "enabled": True, "starting": False, "connected": True, "peers": 1, "error": None}
+    list_api = "**/api/action/easytier_client_profiles"
+    get_api = "**/api/action/easytier_client_profile_get"
+    save_api = "**/api/action/easytier_client_profile_save"
+    remove_api = "**/api/action/easytier_client_profile_remove"
+    public_route = {"ip": "10.77.0.2", "port": 31000, "hops": 1, "latency_ms": 12, "active": True}
+    private_route = {"ip": "10.78.0.3", "port": 31001, "hops": 2, "latency_ms": None, "active": False}
+    status = {
+        "supported": True, "enabled": True, "starting": False, "connected": True,
+        "error": None, "peers": 1, "profile_id": "public", "network_name": "synthetic-public",
+        "virtual_ip": "10.77.0.1", "updated_at": "2026-01-01T12:00:00Z", "seed_nodes": [public_route],
+    }
+    profiles = {
+        "public": {"id": "public", "name": "FreeQuantDB 公开组网"},
+        "backup": {"id": "backup", "name": "备用组网", "ipv4_subnet": "10.79.0.0/24", "auth_mode": "shared_password"},
+    }
+    values = {
+        "name": "自定义组网", "ipv4_subnet": "10.78.0.0/24", "auth_mode": "credential",
+        "credentials": "C:/synthetic/auth.toml", "bootstrap": ["tcp://bootstrap.example:11010"],
+        "virtual_ip": "10.78.0.2/24", "peer_file": "C:/synthetic/seed-node.json",
+    }
+    auth_toml = 'network_name = "synthetic-custom"\ncredential = "synthetic-imported-token"\n'
 
     def windows_settings(route):
         response = route.fetch()
         route.fulfill(response=response, json=response.json() | {"easytier_can_join_public": True})
 
     def toggle_public(route):
-        assert route.request.post_data_json == {"enabled": False}
-        status.update(enabled=False, connected=False, peers=0)
+        request = route.request.post_data_json
+        if request["enabled"]:
+            assert request["profile_id"] in ("custom", "public")
+            custom = request["profile_id"] == "custom"
+            status.update(
+                profile_id=request["profile_id"], connected=True, enabled=True, peers=1,
+                virtual_ip="10.78.0.2" if custom else "10.77.0.1",
+                seed_nodes=[private_route if custom else public_route],
+            )
+        else:
+            assert request == {"enabled": False}
+            status.update(enabled=False, connected=False, peers=0, virtual_ip=None, seed_nodes=[])
         route.fulfill(json=status)
 
-    page.route(settings_api, windows_settings)
-    page.route(status_api, lambda route: route.fulfill(json=status))
-    page.route(toggle_api, toggle_public)
+    def save_profile(route):
+        request = route.request.post_data_json
+        profile_id = request.pop("id", "custom")
+        assert profile_id == "custom"
+        if profile_id not in profiles:
+            assert request.pop("auth_toml") == auth_toml and "credentials" not in request
+            request["credentials"] = values["credentials"]
+            assert request == values
+        else:
+            assert request == values | {"name": "已重命名组网"}
+        profiles[profile_id] = request | {"id": profile_id}
+        route.fulfill(json={"profile": profiles[profile_id]})
+
+    def remove_profile(route):
+        assert route.request.post_data_json == {"id": "backup"}
+        profiles.pop("backup")
+        route.fulfill(json={"profiles": list(profiles.values())})
+
+    routes = {
+        settings_api: windows_settings,
+        status_api: lambda route: route.fulfill(json=status),
+        toggle_api: toggle_public,
+        list_api: lambda route: route.fulfill(json={"profiles": list(profiles.values())}),
+        get_api: lambda route: route.fulfill(json={"profile": profiles[route.request.post_data_json["id"]]}),
+        save_api: save_profile,
+        remove_api: remove_profile,
+    }
+    for pattern, handler in routes.items():
+        page.route(pattern, handler)
     try:
         page.goto(url + "#/settings?tab=easytier")
         panel = page.locator('[data-settings-section="easytier"]')
         workspace = panel.locator("#easytier-workspace")
         join = panel.get_by_role("button", name="加入节点", exact=True)
-        create = panel.get_by_role("button", name="创建节点", exact=True)
-        manage = panel.get_by_role("button", name="管理自建节点", exact=True)
+        create = workspace.get_by_role("button", name="新增连接配置", exact=True)
+        manage = workspace.get_by_role("button", name="管理连接配置", exact=True)
         toggle = workspace.locator("#easytier-join-toggle")
+        selected = workspace.locator("#easytier-connection-profile")
+        form = workspace.locator("#easytier-client-form")
+        connections = workspace.locator("#easytier-connections")
+        custom = workspace.locator('[data-easytier-client-profile="custom"]')
+        backup = workspace.locator('[data-easytier-client-profile="backup"]')
         expect(panel.locator("[data-easytier-role]")).to_have_text(["加入节点", "创建节点", "管理自建节点"])
         expect(join).to_have_attribute("aria-pressed", "true")
-        expect(toggle).to_have_text("退出公开组网")
+        expect(toggle).to_have_text("退出组网")
+        expect(selected).to_have_value("public")
         expect(workspace.locator("#easytier-join-status")).to_have_text("可用做种节点 1 个")
+        expect(workspace.locator("#easytier-connection-ip")).to_have_text("10.77.0.1")
+        expect(connections.locator("tbody td")).to_have_text(["10.77.0.2:31000", "直达 · 1 跳", "12 ms", "已连接"])
 
-        for button in (create, manage):
-            button.click()
-            expect(button).to_have_attribute("aria-pressed", "true")
-            expect(workspace).to_contain_text("Linux")
-            expect(workspace.get_by_role("link").first).to_be_visible()
-            expect(workspace.locator("form")).to_have_count(0)
-            expect(toggle).to_have_count(0)
+        create.click()
+        expect(join).to_have_attribute("aria-pressed", "true")
+        form.get_by_text("粘贴入网信息", exact=True).click()
+        form.locator("#easytier-client-invite").fill(json.dumps({
+            key: values[key] for key in ("name", "ipv4_subnet", "auth_mode", "bootstrap")
+        }))
+        form.get_by_role("button", name="填入组网参数").click()
+        form.get_by_text("高级设置", exact=True).click()
+        for name in ("virtual_ip", "peer_file"):
+            form.locator(f'[name="{name}"]').fill(values[name])
+        expect(form.locator("#easytier-client-auth")).to_contain_text("独立凭据 TOML")
+        file = form.get_by_label("入网认证文件", exact=True)
+        file.set_input_files({"name": "invalid.txt", "mimeType": "text/plain", "buffer": b"synthetic"})
+        assert not file.evaluate("element => element.checkValidity()")
+        form.get_by_role("button", name="清除已选文件").click()
+        file.set_input_files({"name": "member.toml", "mimeType": "text/plain", "buffer": auth_toml.encode()})
+        assert file.evaluate("element => element.checkValidity()")
+        form.get_by_role("button", name="创建连接配置").click()
+        expect(selected).to_have_value("custom")
+        assert "synthetic-imported-token" not in page.content()
+        expect(toggle).to_have_text("切换组网")
+        expect(workspace.locator("#easytier-connection-network")).to_have_text("FreeQuantDB 公开组网")
+        with page.expect_response(toggle_api) as switched:
+            toggle.click()
+        assert switched.value.request.post_data_json == {"enabled": True, "profile_id": "custom"}
+        expect(workspace.locator("#easytier-connection-network")).to_have_text("自定义组网")
+        expect(connections.locator("tbody td")).to_have_text(["10.78.0.3:31001", "中继 · 2 跳", "—", "未连接"])
 
-        join.click()
-        expect(toggle).to_have_text("退出公开组网")
+        manage.click()
+        expect(join).to_have_attribute("aria-pressed", "true")
+        expect(workspace.locator("[data-easytier-client-profile]")).to_have_count(3)
+        expect(custom.get_by_role("button", name="删除")).to_be_disabled()
+        custom.get_by_role("button", name="编辑").click()
+        expect(form.locator('[name="virtual_ip"]')).to_have_value("10.78.0.2/24")
+        form.locator('[name="name"]').fill("已重命名组网")
+        form.get_by_role("button", name="保存配置").click()
+        expect(custom).to_contain_text("已重命名组网")
+        page.once("dialog", lambda dialog: dialog.accept())
+        backup.get_by_role("button", name="删除").click()
+        expect(backup).to_have_count(0)
+        custom.get_by_role("button", name="选择组网").click()
+        expect(toggle).to_have_text("退出组网")
         with page.expect_response(toggle_api) as changed:
             toggle.click()
         assert changed.value.ok
-        expect(toggle).to_have_text("加入公开组网")
+        expect(toggle).to_have_text("加入组网")
     finally:
-        for route in (settings_api, status_api, toggle_api):
-            page.unroute(route)
+        for pattern in routes:
+            page.unroute(pattern)
     page.goto(url + "#/settings?tab=transfer")
     expect(page.locator('[data-settings-section="transfer"]')).to_be_visible()
+
+
+def check_easytier_native_host(page, url, public_manifest):
+    status_api = "**/api/action/easytier_host_status"
+    start_api = "**/api/action/easytier_host_start"
+    stop_api = "**/api/action/easytier_host_stop"
+    public_api = "**/api/action/easytier_public_refresh"
+    save_api = "**/api/action/easytier_network_save"
+    invite_api = "**/api/action/easytier_host_invite"
+    auth_api = "**/api/action/easytier_host_shared_auth"
+    list_api = "**/api/action/easytier_host_credential_list"
+    issue_api = "**/api/action/easytier_host_credential_issue"
+    revoke_api = "**/api/action/easytier_host_credential_revoke"
+    hosts = {}
+    independent = set()
+    credentials = []
+    password = secrets.token_urlsafe()
+    member_secret = "synthetic-member-token"
+    name = "合成原生组网"
+
+    def read_status(route):
+        request = route.request.post_data_json
+        if request.get("id"):
+            route.fulfill(json={"host": hosts[request["id"]]})
+        else:
+            route.fulfill(json={"hosts": list(hosts.values())})
+
+    def start(route):
+        host = hosts[route.request.post_data_json["id"]]
+        port = None if host["id"] in independent else 30999
+        host.update(state="online", virtual_ip="10.77.0.1", port=port, connected_peers=2)
+        route.fulfill(json={"host": host})
+
+    def stop(route):
+        host = hosts[route.request.post_data_json["id"]]
+        host.update(state="stopped", virtual_ip=None, port=None, connected_peers=None)
+        route.fulfill(json={"host": host})
+
+    def remember_network(route):
+        response = route.fetch()
+        assert response.ok, response.text()
+        network = response.json()
+        assert network["native"] is True and not network.get("command")
+        hosts[network["id"]] = {
+            "id": network["id"], "state": "stopped", "virtual_ip": None, "port": None, "connected_peers": None, "error": None,
+        }
+        if network["auth_mode"] == "credential":
+            independent.add(network["id"])
+        route.fulfill(response=response)
+
+    def issue(route):
+        request = route.request.post_data_json
+        assert request == {"id": request["id"], "ttl": 86400, "reusable": False}
+        assert hosts[request["id"]]["state"] == "online"
+        credential = {"id": "member-1", "expires_at": "2026-01-01T12:00:00Z", "reusable": False}
+        credentials.append(credential)
+        route.fulfill(json={"auth": {"network_name": "合成独立网络", "credential": member_secret}, "credential": credential})
+
+    def revoke(route):
+        assert route.request.post_data_json["credential_id"] == "member-1"
+        credentials.clear()
+        route.fulfill(json={"revoked": True})
+
+    atomic_json(public_manifest, {"schema_version": 1, "bootstrap": ["tcp://public.example:11010"]})
+    invitation = {
+        "name": name, "network_name": name, "bootstrap": ["tcp://public.example:11010"],
+        "ipv4_subnet": "10.77.0.0/24", "node": {"ip": "10.77.0.1", "port": 30999}, "auth_mode": "shared_password",
+    }
+    routes = {
+        status_api: read_status, start_api: start, stop_api: stop, save_api: remember_network,
+        invite_api: lambda route: route.fulfill(json=invitation),
+        auth_api: lambda route: route.fulfill(json={"auth": {"network_name": name, "network_secret": password}}),
+        list_api: lambda route: route.fulfill(json={"credentials": credentials}),
+        issue_api: issue, revoke_api: revoke,
+    }
+    for pattern, handler in routes.items():
+        page.route(pattern, handler)
+    try:
+        page.goto(url + "#/settings?tab=easytier&mode=create")
+        form = page.locator("#easytier-form")
+        expect(form.locator('[name="instance_dir"], [name="catalog"]')).to_have_count(0)
+        expect(form.locator('[name="virtual_ip"]')).to_have_value("10.77.0.1/24")
+        expect(form.get_by_role("checkbox", name="使用公共备用节点")).to_be_checked()
+        form.locator('[name="name"]').fill(name)
+        form.locator('#easytier-network-password').fill(password)
+        with page.expect_response(public_api) as refreshed, page.expect_response(save_api) as saved:
+            form.get_by_role("button", name="保存新网络").click()
+        assert refreshed.value.ok and saved.value.ok
+        result = saved.value.json()
+        assert saved.value.request.post_data_json == {
+            "name": name,
+            "profile": {"auth_mode": "shared_password", "virtual_ip": "10.77.0.1/24", "bootstrap": [], "public_bootstrap": True},
+            "auth": {"network_name": name, "network_secret": password},
+        }
+        assert password not in saved.value.text() and password not in Path(result["path"]).read_text()
+        status = page.locator("#easytier-host-state")
+        toggle = page.locator("#easytier-host-toggle")
+        expect(status).to_have_text("已停止")
+        expect(toggle).to_have_text("启动做种")
+        expect(page.locator("#easytier-command")).to_be_hidden()
+        toggle.click()
+        expect(status).to_have_text("做种中")
+        expect(form.get_by_role("button", name="保存配置")).to_be_disabled()
+        expect(page.locator("#easytier-host-address")).to_have_text("10.77.0.1:30999")
+        expect(page.locator("#easytier-host-peers")).to_have_text("2")
+        page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+        with page.expect_response(invite_api):
+            page.get_by_role("button", name="复制入网信息").click()
+        expect(page.locator("#toast")).to_have_text("入网信息已复制。")
+        assert json.loads(page.evaluate("navigator.clipboard.readText()")) == invitation
+        with page.expect_download() as shared_file:
+            page.get_by_role("button", name="下载共享认证文件").click()
+        assert tomllib.loads(shared_file.value.path().read_text()) == {"network_name": name, "network_secret": password}
+        assert password not in page.content()
+        page.locator("#easytier-back").click()
+        row = page.locator(f'[data-easytier-network="{result["id"]}"]')
+        expect(row.locator("[data-easytier-host-state]")).to_have_text("做种中")
+        row.get_by_role("button", name="查看或编辑").click()
+        expect(toggle).to_have_text("停止做种")
+        toggle.click()
+        expect(status).to_have_text("已停止")
+        expect(form.get_by_role("button", name="保存配置")).to_be_enabled()
+        expect(page.locator("#easytier-host-address")).to_have_text("—")
+        page.get_by_role("button", name="创建节点", exact=True).click()
+        expect(form.get_by_role("button", name="保存新网络")).to_be_visible()
+        form.locator('[name="name"]').fill("合成独立网络")
+        form.get_by_role("button", name="独立入网凭据", exact=True).click()
+        form.get_by_role("button", name="保存新网络").click()
+        expect(status).to_have_text("已停止")
+        toggle.click()
+        expect(status).to_have_text("组网在线")
+        expect(page.locator("#easytier-host-ip")).to_have_text("10.77.0.1")
+        expect(page.locator("#easytier-host-address")).to_have_text("—")
+        section = page.locator("#easytier-host-credentials")
+        section.get_by_text("独立入网凭据", exact=True).click()
+        expect(section.get_by_text("暂无已签发的凭据", exact=True)).to_be_visible()
+        with page.expect_download() as member_file:
+            section.get_by_role("button", name="签发并下载").click()
+        assert tomllib.loads(member_file.value.path().read_text()) == {"network_name": "合成独立网络", "credential": member_secret}
+        expect(section.get_by_text("member-1", exact=True)).to_be_visible()
+        assert member_secret not in page.content()
+        page.once("dialog", lambda dialog: dialog.accept())
+        section.get_by_role("button", name="撤销", exact=True).click()
+        expect(section.get_by_text("暂无已签发的凭据", exact=True)).to_be_visible()
+        toggle.click()
+        expect(section).to_be_hidden()
+        page.get_by_role("button", name="加入节点", exact=True).click()
+        page.get_by_role("button", name="独立实例设置", exact=True).click()
+        expect(form.get_by_role("textbox", name="独立实例目录")).to_be_visible()
+        page.get_by_role("button", name="返回组网连接", exact=True).click()
+        expect(page.locator("#easytier-connection-profile")).to_be_visible()
+    finally:
+        for pattern in routes:
+            page.unroute(pattern)
 
 
 def check_easytier_settings(page, evidence, public_manifest):
@@ -148,7 +398,11 @@ def check_easytier_settings(page, evidence, public_manifest):
     def fill(values):
         for name, value in values.items():
             if name == "auth_mode":
-                field(name).select_option(value)
+                auth_choice = form.locator(f'[data-easytier-auth="{value}"]')
+                if auth_choice.count():
+                    auth_choice.click()
+                else:
+                    field(name).select_option(value)
             else:
                 field(name).fill(value)
 
@@ -161,7 +415,7 @@ def check_easytier_settings(page, evidence, public_manifest):
             "join_supported": True,
         }
 
-    def save(values, *, name=None, identity=None, public=False):
+    def save(values, *, name=None, identity=None, public=False, generated_auth=None):
         action = "easytier_profile_save" if name is None else "easytier_network_save"
         with page.expect_response(f"**/api/action/{action}") as saved:
             page.locator("#easytier-save").click()
@@ -177,6 +431,8 @@ def check_easytier_settings(page, evidence, public_manifest):
             expected_request["name"] = name
         if identity:
             expected_request["id"] = identity
+        if generated_auth is not None:
+            expected_request["auth"] = generated_auth
         assert response.request.post_data_json == expected_request
         body = response.json()
         assert body["public_config"] == public_summary()
@@ -188,10 +444,20 @@ def check_easytier_settings(page, evidence, public_manifest):
             if identity:
                 assert body["id"] == identity
         contents = path.read_text()
+        if generated_auth is not None:
+            expected_profile["credentials"] = body["profile"]["credentials"]
+            auth_path = path.parent / expected_profile["credentials"]
+            assert auth_path.is_file() and auth_path.stat().st_mode & 0o777 == 0o600
+            credential = tomllib.loads(auth_path.read_text())
+            assert credential["network_name"] == generated_auth["network_name"]
+            generated_secret = credential["network_secret"]
+            assert generated_secret and generated_secret not in contents + response.text() + response.request.post_data
+        else:
+            auth_path = Path(values["credentials"])
         assert tomllib.loads(contents) == (expected_profile | ({"display_name": name} if name else {}))
         profile, ip = _profile(path)
         assert str(ip) == values["virtual_ip"]
-        assert profile["credentials"] == Path(values["credentials"])
+        assert profile["credentials"] == auth_path.resolve()
         assert profile["auth_mode"] == values["auth_mode"]
         assert profile["bootstrap"] == (
             expected_profile["bootstrap"] + (public_config["bootstrap"] if public else [])
@@ -264,6 +530,19 @@ def check_easytier_settings(page, evidence, public_manifest):
         create.click()
         expect(create).to_have_attribute("aria-pressed", "true")
         expect(field("auth_mode")).to_have_value("shared_password")
+        expect(form.get_by_role("button", name="共享网络密码", exact=True)).to_have_attribute("aria-pressed", "true")
+        expect(form.get_by_role("button", name="独立入网凭据", exact=True)).to_be_visible()
+        expect(field("credentials")).to_be_hidden()
+        password = form.locator("#easytier-network-password")
+        expect(password).to_be_visible()
+        password.fill("synthetic-unsubmitted-password")
+        manage.click()
+        expect(page.get_by_text("本机尚未组建网络。", exact=True)).to_be_visible()
+        create.click()
+        expect(password).to_have_value("")
+        form.get_by_role("checkbox", name="使用已有认证文件").check()
+        expect(password).to_be_hidden()
+        expect(field("credentials")).to_be_visible()
         expect(field("peer_file")).to_have_count(0)
         expect(field("package")).to_have_count(0)
         expect(command).to_be_hidden()
@@ -307,11 +586,17 @@ def check_easytier_settings(page, evidence, public_manifest):
             "virtual_ip": "10.72.42.3/24",
             "instance_dir": str(evidence / "credential instance"),
         }
+        del credential_values["credentials"]
         field("name").fill(credential_name)
         fill(credential_values)
+        expect(form.get_by_role("button", name="独立入网凭据", exact=True)).to_have_attribute("aria-pressed", "true")
+        expect(password).to_be_hidden()
+        expect(field("credentials")).to_be_hidden()
         expect(page.locator("#easytier-auth-help")).to_contain_text("逐个撤销")
         expect(page.locator("#easytier-auth-guide")).to_be_visible()
-        credential_net, credential_contents = save(credential_values, name=credential_name)
+        credential_net, credential_contents = save(
+            credential_values, name=credential_name, generated_auth={"network_name": credential_name}
+        )
         assert credential_net["id"] != shared["id"]
         assert Path(credential_net["path"]) != Path(shared["path"])
 
@@ -743,12 +1028,24 @@ def main():
             expect(page.locator('[data-settings-section="transfer"]')).to_be_visible()
             expect(page.locator("#subscription-editor")).to_be_hidden()
             expect(page.locator("#register-form, #logs")).to_have_count(0)
-            check_easytier_public_controls(page, url)
-            checks.append("Windows public join retains the create and manage entries with host requirements.")
+            check_windows_easytier(page, url)
+            checks.append("The join panel shows seed routes and supports creating, switching and managing separate connection profiles.")
             if sys.platform == "linux":
-                check_easytier_settings(page, evidence, public_catalog.with_name("easytier.json"))
+                def isolated_settings(route):
+                    response = route.fetch()
+                    route.fulfill(response=response, json=response.json() | {
+                        "easytier_can_join_public": False, "easytier_can_host": False,
+                    })
+
+                page.route(settings_api, isolated_settings)
+                try:
+                    check_easytier_settings(page, evidence, public_catalog.with_name("easytier.json"))
+                finally:
+                    page.unroute(settings_api)
                 checks.append("EasyTier joins public and custom networks and manages separate local networks.")
                 checks.append("EasyTier refreshes public nodes without changing manual nodes or saved profiles.")
+                check_easytier_native_host(page, url, public_catalog.with_name("easytier.json"))
+                checks.append("Native EasyTier creates and manages a host that uses verified data from the current root.")
             page.locator('.sidebar [data-page="overview"]').click()
             page.screenshot(path=str(evidence / "gateway-open.png"), full_page=True)
             checks.append(

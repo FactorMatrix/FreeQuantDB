@@ -1,10 +1,12 @@
 """The local EasyTier profile shared by the CLI launcher and the gateway editor."""
 
 import ipaddress
+from io import BytesIO
 import json
 import os
 from pathlib import Path
 import re
+from secrets import token_urlsafe
 import shlex
 import stat
 import sys
@@ -12,7 +14,10 @@ import tomllib
 from uuid import uuid4
 
 from .catalog.magnet_manifest import _package_identity
+from .catalog.remote import MAX_CATALOG
+from .easytier_host_storage import secure_host_directory
 from .easytier_public import public_summary, read_public_cache, validate_bootstrap
+from .easytier_windows_profiles import _is_reparse_point, _load_auth, _local_path, _read_regular
 from .layout import runtime_path
 from .util import FQDBError, atomic_bytes
 
@@ -59,13 +64,14 @@ def _configuration_error(profile, public_config):
     return None
 
 
-def _resolve_profile_paths(profile, directory):
+def _resolve_profile_paths(profile, directory, *, resolve=True):
     if "package" in profile:
         try:
             _package_identity(profile["package"])
         except (TypeError, ValueError):
             raise FQDBError("下载包需要填写目录中 .parquet.json 描述符的相对路径。") from None
-    return profile | {key: (directory / profile[key]).resolve() for key in _PATHS if key in profile}
+    paths = {key: directory / profile[key] for key in _PATHS if key in profile}
+    return profile | ({key: value.resolve() for key, value in paths.items()} if resolve else paths)
 
 
 def _validate_public_profile(profile, directory, public_config, *, require_bootstrap):
@@ -85,7 +91,7 @@ def _validate_public_profile(profile, directory, public_config, *, require_boots
     return result, None
 
 
-def _validate(profile, directory, *, public_config=None, require_bootstrap=True):
+def _validate(profile, directory, *, public_config=None, require_bootstrap=True, resolve_paths=True):
     required = {"virtual_ip", "credentials", "instance_dir"}
     if not isinstance(profile, dict):
         raise FQDBError("请提交一份组网配置。")
@@ -127,7 +133,9 @@ def _validate(profile, directory, *, public_config=None, require_bootstrap=True)
         raise FQDBError(error)
     if use_public and public_config and public_config["bootstrap"]:
         endpoints = validate_bootstrap(endpoints + public_config["bootstrap"])
-    result = _resolve_profile_paths(profile | {"bootstrap": endpoints, "auth_mode": auth_mode}, directory)
+    result = _resolve_profile_paths(
+        profile | {"bootstrap": endpoints, "auth_mode": auth_mode}, directory, resolve=resolve_paths,
+    )
     if result.get("peer_file") == result["credentials"]:
         raise FQDBError("节点文件和入网凭据文件需要分别保存。")
     return result, ip
@@ -173,18 +181,22 @@ def _response(path, profile=None, *, public_config=None, error=None):
 
 def _managed_directory(config):
     directory = runtime_path(config.root, "config").parent
-    if directory.is_symlink():
+    info = directory.lstat()
+    if not stat.S_ISDIR(info.st_mode) or _is_reparse_point(info):
         raise FQDBError("组网配置目录必须位于当前数据根目录。")
     return directory
 
 
-def _read_managed_profile(path):
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    with os.fdopen(fd, "rb") as f:
-        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-            raise FQDBError("组网配置需要使用常规文件。")
-        profile, name = _profile_document(f)
-    _validate(profile, path.parent, require_bootstrap=False)
+def _host_profile_defaults(profile, directory):
+    if isinstance(profile, dict) and "instance_dir" not in profile:
+        return profile | {"instance_dir": str(directory.parent)}
+    return profile
+
+
+def _read_managed_profile(path, *, named_host=False):
+    profile, name = _profile_document(BytesIO(_read_regular(path, MAX_CATALOG)))
+    settings = _host_profile_defaults(profile, path.parent) if named_host else profile
+    _validate(settings, path.parent, require_bootstrap=False, resolve_paths=sys.platform != "win32")
     return profile, name
 
 
@@ -265,7 +277,7 @@ def _read_network(directory, network_id):
     )
     for path in paths:
         try:
-            profile, name = _read_managed_profile(path)
+            profile, name = _read_managed_profile(path, named_host=network_id != "legacy")
         except (OSError, ValueError, RuntimeError):
             continue
         if not _role_error(profile, "host") and (name is not None or network_id == "legacy"):
@@ -275,13 +287,17 @@ def _read_network(directory, network_id):
 
 def _network_response(network_id, path, name, profile, public_config):
     result = _response(path, profile, public_config=public_config, error=_configuration_error(profile, public_config))
+    if "instance_dir" not in profile:
+        result.update(native=True, command=None)
+    if sys.platform == "win32":
+        result.update(supported=True, command=None)
     return result | {"id": network_id, "name": name, "auth_mode": profile.get("auth_mode", _AUTH_DEFAULT)}
 
 
 def gateway_networks(config, args):
     if args:
         raise FQDBError("读取本机组网列表无需提交参数。")
-    if sys.platform != "linux":
+    if sys.platform not in ("linux", "win32"):
         return {"networks": [], "supported": False}
     with config.pin():
         directory = _managed_directory(config)
@@ -298,15 +314,16 @@ def gateway_networks(config, args):
             except FQDBError:
                 continue
             result = _network_response(network_id, path, name, profile, public)
-            networks.append({key: result[key] for key in ("id", "name", "auth_mode", "path", "command")})
+            fields = ("id", "name", "auth_mode", "path", "command", "native")
+            networks.append({key: result[key] for key in fields if key in result})
         return {"networks": sorted(networks, key=lambda item: (item["name"].casefold(), item["id"])), "supported": True}
 
 
 def gateway_network(config, args):
     if args.keys() != {"id"}:
         raise FQDBError("请选择本机组网。")
-    if sys.platform != "linux":
-        raise FQDBError("EasyTier 隔离实例需要 Linux。")
+    if sys.platform not in ("linux", "win32"):
+        raise FQDBError("EasyTier 组网管理需要 Linux 或 Windows。")
     network_id = _network_id(args["id"])
     with config.pin():
         directory = _managed_directory(config)
@@ -314,14 +331,59 @@ def gateway_network(config, args):
         return _network_response(network_id, path, name, profile, read_public_cache(directory))
 
 
+def _host_auth_document(auth):
+    if (
+        not isinstance(auth, dict) or auth.keys() - {"network_name", "network_secret"}
+        or "network_name" not in auth
+        or not all(isinstance(value, str) and value.strip() and value.isprintable() for value in auth.values())
+    ):
+        raise FQDBError("请填写真实组网名称，网络密码可留空自动生成。")
+    values = {"network_name": auth["network_name"], "network_secret": auth.get("network_secret") or token_urlsafe(32)}
+    lines = (f"{key} = {json.dumps(value, ensure_ascii=False)}\n" for key, value in values.items())
+    return "".join(lines).encode("utf-8")
+
+
+def native_host_directory(config, network_id):
+    return secure_host_directory(config, _network_id(network_id))
+
+
+def load_native_host(config, network_id):
+    """Load private settings for the local native host process only."""
+    with config.pin():
+        directory = _managed_directory(config)
+        _, _, profile = _read_network(directory, _network_id(network_id))
+        settings, interface = _validate(
+            _host_profile_defaults(profile, directory), directory,
+            public_config=read_public_cache(directory), resolve_paths=os.name != "nt",
+        )
+        path = settings["credentials"]
+        if os.name == "nt":
+            path = Path(_local_path(os.path.abspath(path)))
+            if path.name == f"easytier-auth-{network_id}.toml":
+                private = native_host_directory(config, network_id)
+                if path.parent != private:
+                    raise FQDBError("组网凭据路径与当前网络不匹配。")
+        auth = _load_auth({"credentials": str(path), "auth_mode": "shared_password"})
+        config.check_available()
+        return auth | {
+            "auth_mode": settings["auth_mode"], "bootstrap": settings["bootstrap"],
+            "virtual_ip": str(interface), "ipv4_subnet": str(interface.network), "instance_dir": settings["instance_dir"],
+        }
+
+
 def save_gateway_network(config, args):
-    if args.keys() - {"id"} != {"name", "profile"}:
+    if args.keys() - {"id", "auth"} != {"name", "profile"}:
         raise FQDBError("请提交本机组网的显示名称和配置。")
-    if sys.platform != "linux":
-        raise FQDBError("EasyTier 隔离实例需要 Linux。")
+    if sys.platform not in ("linux", "win32"):
+        raise FQDBError("EasyTier 组网管理需要 Linux 或 Windows。")
     creating = "id" not in args
     network_id = uuid4().hex if creating else _network_id(args["id"])
     name, profile = _display_name(args["name"]), args["profile"]
+    auth = None
+    if "auth" in args:
+        if not creating or not isinstance(profile, dict) or "credentials" in profile:
+            raise FQDBError("仅在新建组网时可生成本机凭据，请选择生成凭据或使用现有凭据文件。")
+        auth = _host_auth_document(args["auth"])
     with config.pin():
         directory = _managed_directory(config)
         if isinstance(profile, dict) and (error := _role_error(profile, "host")):
@@ -331,6 +393,29 @@ def save_gateway_network(config, args):
         else:
             path, _, _ = _read_network(directory, network_id)
         public = read_public_cache(directory)
-        _validate(profile, directory, public_config=public)
-        _write_managed_profile(path, profile, name=name, immutable=creating)
+        auth_name = f"easytier-auth-{network_id}.toml"
+        settings = profile if auth is None else profile | {"credentials": auth_name}
+        _validate(
+            _host_profile_defaults(settings, directory) if network_id != "legacy" else settings,
+            directory, public_config=public, resolve_paths=sys.platform != "win32",
+        )
+        if auth is None:
+            _write_managed_profile(path, profile, name=name, immutable=creating)
+        else:
+            if os.name == "nt":
+                auth_path = native_host_directory(config, network_id) / auth_name
+                auth_name = str(auth_path)
+            else:
+                auth_path = directory / auth_name
+            profile = profile | {"credentials": auth_name}
+            config.check_available()
+            atomic_bytes(auth_path, auth, immutable=True)
+            try:
+                config.check_available()
+                _write_managed_profile(path, profile, name=name, immutable=True)
+            except BaseException:
+                # The profile may already have been committed before a write cleanup error.
+                if not path.exists():
+                    auth_path.unlink(missing_ok=True)
+                raise
         return _network_response(network_id, path, name, profile, public)

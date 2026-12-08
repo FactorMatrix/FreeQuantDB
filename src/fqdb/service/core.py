@@ -8,6 +8,7 @@ import time
 
 from ..bt.engine import Engine
 from ..config import Config, DataRootUnavailable
+from ..easytier_hosts import EasyTierHosts
 from ..easytier_windows import WindowsPublicEasyTier
 from ..publish.publisher import Publisher
 from ..schema.base import Dataset
@@ -51,6 +52,7 @@ class Owner:
         self.public_easytier = WindowsPublicEasyTier(self.config, supported=overlay_ip is None)
         self.transfers = Transfers(self)
         self.seeding = Seeding(self)
+        self.easytier_hosts = EasyTierHosts(self.config, self._easytier_seed_target, supported=overlay_ip is None)
         self.checks = Checks(self.store, self.lock, self.transfers.activate)
         self.publisher = Publisher(self.store, verify_seed=lambda entry: self.seeding.verify(entry))
         self.catalogs = Catalogs(self)
@@ -80,6 +82,20 @@ class Owner:
                 self._engine = Engine(self.config.root, self.config.read(), overlay_ip=self.overlay_ip)
                 self.peers.apply_priority()
             return self._engine
+
+    def _easytier_seed_target(self):
+        with self.lock:
+            engine = self._engine
+            if (
+                self.closing or not self.seeding.enabled or engine is None or not engine.loopback_tcp_port
+                or not engine.session.is_listening()
+            ):
+                return None
+            for identity in engine.uploads:
+                handle = engine.handles.get(identity)
+                if handle is not None and handle.is_valid() and handle.status().is_seeding:
+                    return "127.0.0.1", engine.loopback_tcp_port
+            return None
 
     def set_gateway(self, enabled):
         with self.lock:
@@ -133,6 +149,7 @@ class Owner:
             return (
                 self.background_active
                 or self.seeding.has_work()
+                or self.easytier_hosts.has_work()
                 or self.transfers.has_work()
                 or self.jobs.has_work()
                 or self.subscriptions.has_work()
@@ -142,6 +159,7 @@ class Owner:
         return bool(
             self.seeding.verifying_seeds
             or (self.seeding.enabled and not self.seeding.automatic)
+            or self.easytier_hosts.has_work()
             or self.transfers.has_work()
             or self.jobs.has_work(exclude=("subscription_check",))
         )
@@ -155,6 +173,7 @@ class Owner:
             self.closing = True
             self.seeding.deactivate()
         self.public_easytier.close()
+        self.easytier_hosts.close()
         # Active publication jobs still need native alerts while draining.
         self.jobs.close()
         self.peers.close()

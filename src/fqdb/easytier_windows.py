@@ -1,11 +1,15 @@
-"""The opt-in Windows EasyTier client for a regular FreeQuantDB worker."""
+"""The opt-in EasyTier client for a regular FreeQuantDB worker."""
 
 import asyncio
 from contextlib import contextmanager
+import errno
 from ipaddress import IPv4Address, IPv4Interface, IPv4Network
 import json
+import os
 import secrets
+import shutil
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -19,12 +23,15 @@ from .catalog.remote import source_root
 from .config import user_config_path
 from .easytier_public import _fetch_public_config
 from .easytier_swarm import _route_endpoints
-from .easytier_windows_runtime import ensure_runtime
-from .util import FQDBError
+from .easytier_windows_profiles import get_profile, load_profile
+from .easytier_windows_runtime import ensure_linux_runtime, ensure_runtime
+from .util import FQDBError, now
 
 _LOOPBACK = "127.0.0.1"
 _DISABLED_FORWARDS = ()
 _SETTING = "easytier_public_enabled"
+_PROFILE_SETTING = "easytier_profile_id"
+_PUBLIC_PROFILE = "public"
 _ROUTE_INTERVAL = 5
 _CONNECTION_LIMIT = 128
 
@@ -36,24 +43,55 @@ def _private_ports():
         return proxy.getsockname()[1], rpc.getsockname()[1]
 
 
-def _core_config(profile, subnet, hostname, proxy):
+def _core_config(profile, subnet, hostname, proxy, *, seed_port=None, credential_file=None):
     # The --socks5 CLI shortcut binds to every physical interface.
     def quote(value):
         return json.dumps(value, ensure_ascii=False)
 
+    address = (
+        ["dhcp = false", f"ipv4 = {quote(profile['virtual_ip'])}"]
+        if profile.get("virtual_ip") else [f"dhcp = {quote(str(subnet))}"]
+    )
+    if profile.get("auth_mode") == "credential" and seed_port is None and credential_file is None:
+        authentication = ["[secure_mode]", "enabled = true", f"local_private_key = {quote(profile['credential'])}"]
+    else:
+        authentication = [f"network_secret = {quote(profile['network_secret'])}"]
+        if profile.get("auth_mode") == "credential":
+            if credential_file is None:
+                raise FQDBError("独立入网凭据的组网主机需要专用凭据库。")
+            authentication.extend(["[secure_mode]", "enabled = true"])
+    inbound = []
+    if seed_port is not None:
+        if type(seed_port) is not int or not 1 <= seed_port <= 65535:
+            raise FQDBError("做种端口无效。")
+        address_ip = IPv4Interface(profile["virtual_ip"]).ip
+        seed_ip = quote(f"{address_ip}/32")
+        inbound = [
+            "[[acl.acl_v1.chains.rules]]", 'name = "fqdb-seed-tcp"',
+            "priority = 1000", "enabled = true", "action = 1", "protocol = 1",
+            f'source_ips = [{quote(str(subnet))}]', f"destination_ips = [{seed_ip}]",
+            f'ports = ["{seed_port}"]',
+        ]
+    allow_outbound = [
+        "[[acl.acl_v1.chains.rules]]", 'name = "fqdb-overlay-tcp"',
+        "priority = 1000", "enabled = true", "action = 1", "protocol = 1",
+        f"destination_ips = [{quote(str(subnet))}]", "stateful = true",
+    ] if seed_port is not None or proxy is not None else []
     return "\n".join([
         'instance_name = "fqdb"',
         f"hostname = {quote(hostname)}",
-        f"dhcp = {quote(str(subnet))}",
-        f'socks5_proxy = "socks5://{_LOOPBACK}:{proxy}"',
+        *address,
+        *([f'socks5_proxy = "socks5://{_LOOPBACK}:{proxy}"'] if proxy is not None else []),
+        *([f"credential_file = {quote(str(credential_file))}"] if credential_file is not None else []),
         "listeners = []",
         "[network_identity]",
         f"network_name = {quote(profile['network_name'])}",
-        f"network_secret = {quote(profile['network_secret'])}",
+        *authentication,
         *(f"[[peer]]\nuri = {quote(uri)}" for uri in profile["bootstrap"]),
         "[flags]",
         "no_tun = true",
         "private_mode = true",
+        "bind_device = false",
         "enable_exit_node = false",
         "enable_ipv6 = false",
         "disable_kcp_input = true",
@@ -66,19 +104,13 @@ def _core_config(profile, subnet, hostname, proxy):
         "chain_type = 1",
         "enabled = true",
         "default_action = 2",
+        *inbound,
         "[[acl.acl_v1.chains]]",
         'name = "fqdb-outbound"',
         "chain_type = 2",
         "enabled = true",
         "default_action = 2",
-        "[[acl.acl_v1.chains.rules]]",
-        'name = "fqdb-overlay-tcp"',
-        "priority = 1000",
-        "enabled = true",
-        "action = 1",
-        "protocol = 1",
-        f"destination_ips = [{quote(str(subnet))}]",
-        "stateful = true",
+        *allow_outbound,
         "[[acl.acl_v1.chains]]",
         'name = "fqdb-forward"',
         "chain_type = 3",
@@ -89,7 +121,7 @@ def _core_config(profile, subnet, hostname, proxy):
 
 
 @contextmanager
-def _run_core(binary, config, rpc, subnet):
+def _run_windows_core(args):
     from ctypes import WinDLL, WinError, byref, sizeof
     from ctypes.wintypes import BOOL, DWORD, HANDLE, LPVOID
 
@@ -115,13 +147,7 @@ def _run_core(binary, config, rpc, subnet):
         if not kernel.SetInformationJobObject(job, 9, byref(limits), sizeof(limits)):
             raise WinError()
         process = subprocess.Popen(
-            [
-                str(binary), "-c", str(config), "--no-listener",
-                "--rpc-portal", f"{_LOOPBACK}:{rpc}", "--rpc-portal-whitelist", f"{_LOOPBACK}/32",
-                "--disable-upnp", "true", "--disable-env-parsing", "--manual-routes", str(subnet),
-                "--console-log-level", "off", "--file-log-level", "off",
-            ],
-            cwd=binary.parent, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            args, cwd=Path(args[0]).parent, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             creationflags=subprocess.CREATE_NO_WINDOW,
         )
         # subprocess already holds a native process handle. Kill the child
@@ -137,15 +163,92 @@ def _run_core(binary, config, rpc, subnet):
             process.wait(timeout=5)
 
 
+_LINUX_CORE_START = """
+import ctypes, os, signal, sys
+prctl = ctypes.CDLL(None).prctl
+prctl.argtypes = (ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong)
+if prctl(1, signal.SIGKILL, 0, 0, 0) != 0 or os.getppid() != int(sys.argv[1]):
+    sys.exit(1)
+os.execv(sys.argv[2], sys.argv[2:])
+"""
+
+
+@contextmanager
+def _run_core(binary, config, rpc, subnet):
+    args = [
+        str(binary), "-c", str(config), "--no-listener",
+        "--rpc-portal", f"{_LOOPBACK}:{rpc}", "--rpc-portal-whitelist", f"{_LOOPBACK}/32",
+        "--disable-upnp", "true", "--disable-env-parsing", "--manual-routes", str(subnet),
+        "--console-log-level", "off", "--file-log-level", "off",
+    ]
+    if sys.platform == "win32":
+        with _run_windows_core(args) as process:
+            yield process
+        return
+    # The bridge port must not remain advertised if the supervisor disappears.
+    with subprocess.Popen(
+        [sys.executable, "-IS", "-c", _LINUX_CORE_START, str(os.getpid()), *args],
+        cwd=config.parent, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    ) as process:
+        try:
+            yield process
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=5)
+
+
+def _runtime_binaries():
+    cache = user_config_path().parent / "easytier-runtime"
+    if sys.platform == "win32":
+        return ensure_runtime(cache)
+
+    from .easytier import _CREDENTIAL_CORE_BUILD
+
+    binaries = []
+    try:
+        for name in ("easytier-core", "easytier-cli"):
+            found = shutil.which(name)
+            if found is None:
+                raise OSError("Binary missing")
+            binary = Path(found).resolve(strict=True)
+            # Linux clears a child-death signal when executing a privileged file.
+            if binary.stat().st_mode & (stat.S_ISUID | stat.S_ISGID):
+                raise OSError("Privileged runtime executable")
+            try:
+                if os.getxattr(binary, "security.capability"):
+                    raise FQDBError("请使用未授予额外权限的 EasyTier 官方运行文件。")
+            except OSError as exc:
+                if exc.errno not in (errno.ENODATA, errno.ENOTSUP):
+                    raise
+            result = subprocess.run(
+                [str(binary), "--version"], capture_output=True, timeout=5, check=True,
+            )
+            if result.stdout.strip() != f"{name} {_CREDENTIAL_CORE_BUILD}".encode():
+                raise OSError("Unsupported EasyTier version")
+            binaries.append(binary)
+    except (OSError, subprocess.SubprocessError):
+        return ensure_linux_runtime(cache)
+    return tuple(binaries)
+
+
+def _cli_json(binary, rpc, *args):
+    result = subprocess.run(
+        [str(binary), "-p", f"{_LOOPBACK}:{rpc}", "-o", "json", *args],
+        cwd=binary.parent, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        timeout=3, check=True, creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+    )
+    return json.loads(result.stdout)
+
+
 def _read_routes(binary, rpc):
     try:
-        result = subprocess.run(
-            [str(binary), "-p", f"{_LOOPBACK}:{rpc}", "-o", "json", "route"],
-            cwd=binary.parent,
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            timeout=3, check=True, creationflags=subprocess.CREATE_NO_WINDOW,
-        )
-        return json.loads(result.stdout)
+        return _cli_json(binary, rpc, "route")
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
 
@@ -166,6 +269,40 @@ def _local_address(routes, hostname, subnet):
     if address.network == subnet and address.ip not in (subnet.network_address, subnet.broadcast_address):
         return address.ip
     return None
+
+
+def _seed_nodes(routes, subnet, local, hostname, peer_endpoint):
+    """Summarize the same route snapshot used to permit local BT forwarding."""
+    detected = _route_endpoints(routes, subnet, local, hostname)
+    endpoints = (peer_endpoint,) if peer_endpoint is not None else detected
+    if not endpoints or not isinstance(routes, list):
+        return ()
+    requested = dict(endpoints)
+    nodes = {}
+    for route in routes:
+        if not isinstance(route, dict) or route.get("hostname") == hostname:
+            continue
+        hops = route.get("path_len")
+        if type(hops) is not int or not 1 <= hops <= 2**31 - 1:
+            continue
+        try:
+            address = IPv4Interface(route.get("ipv4", ""))
+        except (ValueError, TypeError):
+            continue
+        ip = str(address.ip)
+        port = requested.get(ip)
+        if port is None or address.network != subnet or address.ip in (local, subnet.network_address, subnet.broadcast_address):
+            continue
+        if peer_endpoint is None and route.get("hostname") != f"fqdb-bt-v1-{port}":
+            continue
+        if ip in nodes and nodes[ip]["hops"] <= hops:
+            continue
+        # The pinned CLI measures the next hop only. This is the end peer
+        # for a direct route, and a relay for a longer route.
+        measured = route.get("next_hop_lat")
+        latency = measured if hops == 1 and type(measured) in (float, int) and 0 < measured <= 60_000 else None
+        nodes[ip] = {"ip": ip, "port": port, "hops": hops, "latency_ms": latency}
+    return tuple(nodes[ip] for ip, _ in endpoints if ip in nodes)
 
 
 async def _socks_connect(reader, writer, endpoint):
@@ -201,6 +338,7 @@ class _Forwarders:
         self.proxy = proxy
         self.servers = {}
         self.clients = {}
+        self.active_clients = set()
 
     async def set_routes(self, endpoints):
         closing = []
@@ -232,10 +370,12 @@ class _Forwarders:
     async def _forward(self, reader, writer, endpoint):
         proxy_writer = None
         pipes = ()
+        client = asyncio.current_task()
         try:
             async with asyncio.timeout(12):
                 proxy_reader, proxy_writer = await asyncio.open_connection(_LOOPBACK, self.proxy)
                 await _socks_connect(proxy_reader, proxy_writer, endpoint)
+            self.active_clients.add(client)
             pipes = (
                 asyncio.create_task(_copy(reader, proxy_writer)),
                 asyncio.create_task(_copy(proxy_reader, writer)),
@@ -244,6 +384,7 @@ class _Forwarders:
         except (OSError, ValueError, asyncio.IncompleteReadError):
             return
         finally:
+            self.active_clients.discard(client)
             for pipe in pipes:
                 pipe.cancel()
             await asyncio.gather(*pipes, return_exceptions=True)
@@ -257,50 +398,79 @@ class WindowsPublicEasyTier:
 
     def __init__(self, config, *, supported=True):
         self.config = config
-        self.supported = supported and sys.platform == "win32"
+        self.supported = supported and sys.platform in ("linux", "win32")
         self.lock = threading.RLock()
-        self.enabled = self.starting = self.connected = False
+        self.enabled = self.starting = self.waiting = self.connected = False
+        self.profile_id = _PUBLIC_PROFILE
         self.error = None
         self.forwards = _DISABLED_FORWARDS
+        self.network_name = self.virtual_ip = self.updated_at = None
+        self.seed_nodes = ()
         self.stop = threading.Event()
+        self.pending = None
         self.thread = None
 
     def restore(self):
-        if self.supported and self.config.read().get(_SETTING) is True:
-            with self.lock:
-                self.enabled = True
-                self._start()
-
-    def _start(self):
-        if self.thread is not None and self.thread.is_alive() and not self.stop.is_set():
-            return
-        self.starting = True
-        self.error = None
-        self.stop = threading.Event()
-        self.thread = threading.Thread(
-            target=self._worker, args=(self.stop,), daemon=True, name="fqdb-easytier-windows",
-        )
-        self.thread.start()
-
-    def set_enabled(self, enabled):
         if not self.supported:
-            raise FQDBError("一键加入组网当前适用于 Windows 下载端。")
+            return
+        settings = self.config.read()
+        with self.lock:
+            self.profile_id = settings.get(_PROFILE_SETTING, _PUBLIC_PROFILE)
+            if settings.get(_SETTING) is True:
+                self.enabled = True
+                self._start(None)
+
+    def _start(self, profile):
+        self._disable()
+        self.starting = True
+        self.stop = threading.Event()
+        self.pending = (self.stop, self.profile_id, profile)
+        if self.thread is None or not self.thread.is_alive():
+            self.thread = threading.Thread(target=self._run_pending, daemon=True, name="fqdb-easytier-client")
+            self.thread.start()
+
+    def _run_pending(self):
+        while True:
+            with self.lock:
+                pending = self.pending
+                self.pending = None
+                if pending is None:
+                    self.thread = None
+                    return
+            if not pending[0].is_set():
+                # Wait for the previous core and its forwards to close before
+                # launching another. Repeated switches retain only the latest.
+                self._worker(*pending)
+
+    def set_enabled(self, enabled, profile_id=None):
+        if not self.supported:
+            raise FQDBError("本机加入组网适用于 Windows 和 Linux。")
         if type(enabled) is not bool:
             raise FQDBError("组网开关需要布尔值。")
         with self.lock:
-            self.config.update(**{_SETTING: enabled})
+            selected = self.profile_id if profile_id is None else profile_id
+            if enabled and self.enabled and profile_id is None and (self.starting or self.waiting or self.connected):
+                return self.status()
+            profile = load_profile(self.config, selected) if enabled and selected != _PUBLIC_PROFILE else None
+            if not enabled and profile_id is not None and selected != _PUBLIC_PROFILE:
+                get_profile(self.config, selected)
+            self.config.update(**{_SETTING: enabled, _PROFILE_SETTING: selected})
             self.enabled = enabled
+            self.profile_id = selected
             if enabled:
-                self._start()
+                self._start(profile)
             else:
                 self._disable()
             return self.status()
 
     def _disable(self):
         self.stop.set()
-        self.starting = self.connected = False
+        self.pending = None
+        self.starting = self.waiting = self.connected = False
         self.error = None
         self.forwards = _DISABLED_FORWARDS
+        self.network_name = self.virtual_ip = self.updated_at = None
+        self.seed_nodes = ()
 
     def close(self):
         with self.lock:
@@ -315,51 +485,69 @@ class WindowsPublicEasyTier:
                 "supported": self.supported,
                 "enabled": self.enabled,
                 "starting": self.starting,
+                "waiting": self.waiting,
                 "connected": self.connected,
                 "peers": len(self.forwards),
                 "error": self.error,
+                "profile_id": self.profile_id,
+                "network_name": self.network_name,
+                "virtual_ip": self.virtual_ip,
+                "seed_nodes": [dict(node) for node in self.seed_nodes],
+                "updated_at": self.updated_at,
             }
 
     def endpoints(self):
         with self.lock:
             return self.forwards
 
-    def _update(self, stop, *, connected=False, forwards=_DISABLED_FORWARDS, error=None, starting=False):
+    def _update(
+        self, stop, *, connected=False, forwards=_DISABLED_FORWARDS, error=None, starting=False, waiting=False,
+        network_name=None, virtual_ip=None, seed_nodes=(),
+    ):
         with self.lock:
             if self.stop is stop and not stop.is_set():
                 self.connected, self.forwards, self.error, self.starting = connected, forwards, error, starting
+                self.waiting = waiting
+                if network_name is not None:
+                    self.network_name = network_name
+                self.virtual_ip, self.seed_nodes = virtual_ip, seed_nodes
+                self.updated_at = now() if connected or waiting else None
 
-    def _worker(self, stop):
+    def _worker(self, stop, profile_id, profile):
         try:
-            try:
-                profile = _fetch_public_config(source_root(default_catalog_source()))
-            except (ValueError, OSError):
-                raise FQDBError("读取公开组网配置失败，请稍后重试。") from None
+            if profile_id == _PUBLIC_PROFILE:
+                try:
+                    profile = _fetch_public_config(source_root(default_catalog_source()))
+                except (ValueError, OSError):
+                    raise FQDBError("读取公开组网配置失败，请稍后重试。") from None
+            elif profile is None:
+                profile = load_profile(self.config, profile_id)
             if not profile.get("ipv4_subnet") or not profile.get("bootstrap"):
-                raise FQDBError("公开组网配置缺少网络地址或可用入口。")
+                raise FQDBError("组网配置缺少网络地址或可用入口。")
             if stop.is_set():
                 return
+            self._update(stop, starting=True, network_name=profile["network_name"])
             state = user_config_path().parent
             try:
-                core, cli = ensure_runtime(state / "easytier-runtime")
+                core, cli = _runtime_binaries()
             except (ValueError, OSError):
                 raise FQDBError("获取 EasyTier 组件失败，请检查网络后重试。") from None
             if stop.is_set():
                 return
             proxy, rpc = _private_ports()
             subnet = IPv4Network(profile["ipv4_subnet"])
-            hostname = f"fqdb-win-{secrets.token_hex(8)}"
+            hostname = f"fqdb-join-{secrets.token_hex(8)}"
             with tempfile.TemporaryDirectory(dir=state, prefix="easytier-") as directory:
                 config = Path(directory) / "core.toml"
                 config.write_text(_core_config(profile, subnet, hostname, proxy), encoding="utf-8")
                 with _run_core(core, config, rpc, subnet) as process:
-                    asyncio.run(self._discover(stop, process, cli, rpc, proxy, hostname, subnet))
+                    asyncio.run(self._discover(stop, process, cli, rpc, proxy, hostname, subnet, profile.get("peer_endpoint")))
         except FQDBError as exc:
             self._update(stop, error=str(exc))
         except (OSError, ValueError, subprocess.SubprocessError):
             self._update(stop, error="EasyTier 启动或连接失败，请重试。")
 
-    async def _discover(self, stop, process, cli, rpc, proxy, hostname, subnet):
+    async def _discover(self, stop, process, cli, rpc, proxy, hostname, subnet, peer_endpoint):
         forwards = _Forwarders(proxy)
         deadline = time.monotonic() + 40
         joined = False
@@ -386,17 +574,27 @@ class WindowsPublicEasyTier:
                                 writer.close()
                     except (OSError, asyncio.IncompleteReadError):
                         pass
-                if local is not None and listening:
-                    ends = _route_endpoints(routes, subnet, local, hostname)
+                ready = local is not None and listening
+                has_peer = ready and any(
+                    isinstance(row, dict) and row.get("hostname") != hostname
+                    and type(row.get("path_len")) is int and row["path_len"] > 0 for row in routes
+                )
+                if has_peer:
+                    nodes = _seed_nodes(routes, subnet, local, hostname, peer_endpoint)
+                    ends = tuple((node["ip"], node["port"]) for node in nodes)
                     ports = await forwards.set_routes(ends)
-                    self._update(stop, connected=True, forwards=ports)
+                    active = {endpoint for task, endpoint in forwards.clients.items() if task in forwards.active_clients}
+                    self._update(
+                        stop, connected=True, forwards=ports, virtual_ip=str(local),
+                        seed_nodes=tuple(node | {"active": endpoint in active} for endpoint, node in zip(ends, nodes)),
+                    )
                     joined = True
                 else:
                     await forwards.set_routes(())
-                    self._update(stop, starting=True)
-                    if not joined and time.monotonic() >= deadline:
-                        raise FQDBError("连接公开 EasyTier 网络超时，请稍后重试。")
-                seconds = _ROUTE_INTERVAL if joined else 1
+                    self._update(stop, waiting=ready, starting=not ready, virtual_ip=str(local) if ready else None)
+                    if not ready and not joined and time.monotonic() >= deadline:
+                        raise FQDBError("连接 EasyTier 网络超时，请稍后重试。")
+                seconds = _ROUTE_INTERVAL if ready or joined else 1
                 until = time.monotonic() + seconds
                 while not stop.is_set() and time.monotonic() < until:
                     await asyncio.sleep(0.2)

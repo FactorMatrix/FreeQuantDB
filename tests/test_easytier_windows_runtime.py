@@ -49,6 +49,28 @@ def test_runtime_verifies_caches_and_repairs_download(tmp_path, monkeypatch, off
     assert len(requests) == 2
 
 
+def test_linux_runtime_installs_verified_executables(tmp_path, monkeypatch):
+    members = {"easytier-core": b"synthetic core", "easytier-cli": b"synthetic cli"}
+    stream = BytesIO()
+    with ZipFile(stream, "w") as bundle:
+        for name, data in members.items():
+            bundle.writestr(f"easytier-linux-aarch64/{name}", data)
+    archive = stream.getvalue()
+    asset = sha256(archive).hexdigest(), {name: sha256(data).hexdigest() for name, data in members.items()}
+    monkeypatch.setattr(runtime.sys, "platform", "linux")
+    monkeypatch.setattr(runtime.platform, "machine", lambda: "aarch64")
+    monkeypatch.setitem(runtime.LINUX_ASSETS, "aarch64", asset)
+
+    def download(url, *, timeout):
+        assert url == f"{runtime.RELEASE}/easytier-linux-aarch64-{runtime.VERSION}.zip"
+        return BytesIO(archive)
+
+    monkeypatch.setattr(runtime, "urlopen", download)
+    for path in runtime.ensure_linux_runtime(tmp_path):
+        assert path.read_bytes() == members[path.name]
+        assert path.stat().st_mode & 0o100
+
+
 def test_runtime_retries_partial_download(tmp_path, monkeypatch, official_archive):
     archive, _ = official_archive
     delays = []
