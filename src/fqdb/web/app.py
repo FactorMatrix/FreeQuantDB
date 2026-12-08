@@ -25,6 +25,7 @@ from ..service.lifetime import Lifetime
 from ..util import FQDBError
 from .dashboard import Dashboard, UnknownView
 from .desktop import capabilities, choose_directory, open_directory
+from .easytier_admin import SeedAdmin, SeedAdminUnavailable, is_seed_admin
 from .storage import list_directory, switch_directory
 
 STATIC = Path(__file__).parent / "static"
@@ -40,6 +41,7 @@ def create_app(owner, token, *, require_gateway_session=False):
         owner.lifecycle_lock = threading.RLock()
         owner.lifecycle_stopping = False
     dashboard = Dashboard(owner)
+    seed_admin = SeedAdmin.configured() if require_gateway_session else None
 
     def gateway_cookie(request):
         # Cookies do not otherwise distinguish loopback ports of two owners.
@@ -51,16 +53,22 @@ def create_app(owner, token, *, require_gateway_session=False):
         )
         return secrets.compare_digest(supplied.encode(), token.encode())
 
+    def direct_peer(request):
+        if request.client is not None and not any(
+            name in {"forwarded", "via", "x-real-ip"} or name.startswith("x-forwarded-")
+            for name in request.headers
+        ):
+            return request.client.host
+        return None
+
     def local_management(request):
         return (
             not require_gateway_session
-            and request.client is not None
-            and request.client.host in {"127.0.0.1", "::1"}
-            and not any(
-                name in {"forwarded", "via", "x-real-ip"} or name.startswith("x-forwarded-")
-                for name in request.headers
-            )
+            and direct_peer(request) in {"127.0.0.1", "::1"}
         )
+
+    def seed_management(request):
+        return seed_admin is not None and seed_admin.allows(direct_peer(request))
 
     @app.middleware("http")
     async def local_access(request: Request, call_next):
@@ -68,8 +76,11 @@ def create_app(owner, token, *, require_gateway_session=False):
         root_path = request.scope.get("root_path", "").rstrip("/")
         if root_path and path.startswith(root_path + "/"):
             path = path[len(root_path):]
-        if path.startswith("/api/action/") and is_local_only(path.removeprefix("/api/action/").rstrip("/")):
-            if not local_management(request):
+        if path.startswith("/api/action/"):
+            action = path.removeprefix("/api/action/").rstrip("/")
+            if (is_local_only(action) and not local_management(request)) or (
+                is_seed_admin(action) and not seed_management(request)
+            ):
                 return JSONResponse({"detail": "Not Found"}, 404)
         host = request.url.hostname
         if host not in ("127.0.0.1", "localhost"):
@@ -162,6 +173,7 @@ def create_app(owner, token, *, require_gateway_session=False):
             result = dashboard.view(view, dict(request.query_params))
             if view == "settings":
                 result["easytier_can_manage"] = local_management(request)
+                result["easytier_can_manage_seed"] = seed_management(request)
                 result["easytier_can_join_public"] = (
                     result["easytier_can_manage"] and owner.public_easytier.status()["supported"]
                 )
@@ -220,11 +232,18 @@ def create_app(owner, token, *, require_gateway_session=False):
             return JSONResponse({"error": str(exc)}, 400)
 
     @app.post("/api/action/{action}")
-    def action(action: str, args: dict):
+    def action(action: str, args: dict, request: Request):
         if action == "shutdown":
             owner.shutdown()
             return {"status": "stopping"}
         try:
+            if is_seed_admin(action):
+                if not seed_management(request):
+                    return JSONResponse({"detail": "Not Found"}, 404)
+                try:
+                    return seed_admin.request(action, args)
+                except SeedAdminUnavailable as exc:
+                    return JSONResponse({"error": str(exc)}, 503)
             if action == "gateway_open":
                 return owner.lifetime.open(persistent=args.get("persistent", False))
             if action == "gateway_background_start":

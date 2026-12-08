@@ -6,7 +6,7 @@ import {
   table,
 } from "../ui.js";
 import { mountCatalogSource } from "../components/catalog-source.js";
-import { bindEasyTierSettings } from "../components/easytier-settings.js";
+import { bindEasyTierSeed, bindEasyTierSettings } from "../components/easytier-settings.js";
 import { bindStorageSettings } from "../components/storage-settings.js";
 import { mountSubscriptionDialog } from "../components/subscriptions.js";
 
@@ -189,8 +189,13 @@ export async function settings(ctx) {
     await bindStorageSettings(ctx, $('[data-settings-section="storage"]'))();
   } else if (selected === "easytier") {
     const panel = $('[data-settings-section="easytier"]');
-    if (r.easytier_can_manage === false) {
-      $(".panel-body", panel).textContent = "请在宿主机的本机工作台管理 EasyTier。";
+    if (r.easytier_can_manage_seed === true) {
+      await bindEasyTierSeed(ctx, panel, true);
+    } else if (r.easytier_can_manage === false) {
+      const { container } = await ctx.request("/api/health");
+      if (!ctx.live()) return;
+      if (container) await bindEasyTierSeed(ctx, panel, false);
+      else $(".panel-body", panel).textContent = "请在宿主机的本机工作台管理 EasyTier。";
     } else {
       await bindEasyTierSettings(ctx, panel, r.easytier_can_join_public === true);
     }

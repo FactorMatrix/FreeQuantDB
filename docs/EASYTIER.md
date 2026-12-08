@@ -81,6 +81,24 @@ sudo /absolute/path/to/venv/bin/fqdb easytier run --config "$PWD/public.toml" --
 
 容器只挂载转发脚本、Unix socket 和 EasyTier 运行文件。禁止发布宿主端口，并将容器的入网 ACL 设为拒绝转发、拒绝入站和仅允许实际分配的 BT/TCP 端口。实例通过公开组网路由发布该端口，下载者从 [GitHub 公开配置](../catalog/easytier.json) 直接加入并自动发现种源。
 
+公开入口和自建网络都使用同一套 fqdb。Linux 上可以在「管理 → 设置 → EasyTier → 组建组网」用共享密码或独立凭据建立多个网络。公开组网配置中的入口和网络参数可以由发布者维护。自建共享密码网络可以在自己的 Linux 容器部署中给做种桥指定 `--public-config /path/to/network.json`，该文件使用公开清单相同的结构，私人凭据由管理员本机保管。
+
+### 在 Docker 工作台启停做种
+
+部署方可以在宿主运行 `scripts/easytier_seed_control.py`，用 Unix stream socket 向工作台提供状态和启停。通过 `--service` 和 `--container` 选择自己运行的 Linux systemd 单元和 EasyTier 做种容器。操作范围由宿主部署配置决定。Docker 工作台只需增加下面三项。
+
+1. 创建一个只允许工作台 UID 连接的 Unix socket，并使用 systemd `Accept=yes` 和请求服务的 `StandardInput=socket`。
+2. 将 socket 所在目录只读挂到工作台容器，设置 `FQDB_EASYTIER_ADMIN_SOCKET` 为容器中的 socket 绝对路径。工作台会校验现有登录和请求来源。走宿主的 Docker 回环端口映射时，将 `FQDB_EASYTIER_ADMIN_PEER` 设为该容器网络的实际宿主网关地址。
+3. 宿主的逐请求服务运行下列命令，路径、UID、单元和容器名按自己的部署修改。控制 socket 和工作台管理端口仅用于本机访问。
+
+```ini
+[Service]
+StandardInput=socket
+ExecStart=/usr/bin/python3 -I -B /opt/fqdb/easytier_seed_control.py --client-uid 10001 --profile /opt/fqdb/network.json --service my-fqdb-seed.service --container my-fqdb-seed-1
+```
+
+只有收到工作台有效请求时，控制脚本才会启停指定的做种单元。其他安装的普通用户仍可使用本机工作台自建网络，也可以使用维护者发布的公开入口直接入网。
+
 ## 组建组网示例
 
 ```toml

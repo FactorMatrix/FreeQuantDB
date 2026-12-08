@@ -5,7 +5,7 @@ import tomllib
 
 import pytest
 
-from scripts import easytier_host_peer
+from scripts import easytier_host_peer, easytier_seed_control
 from scripts.easytier_seed_bridge import _Bridge, _native_config
 
 
@@ -34,6 +34,20 @@ def test_host_bridge_reads_only_the_active_local_bt_endpoint(tmp_path, monkeypat
             easytier_host_peer._read_bt_port(endpoint)
     else:
         assert easytier_host_peer._read_bt_port(endpoint) == expected
+
+
+@pytest.mark.parametrize(("enabled", "command"), [(True, "enable"), (False, "disable")])
+def test_seed_control_changes_only_the_designated_service(monkeypatch, enabled, command):
+    calls = []
+    service, container = "another-fqdb-seed.service", "another-fqdb-seed-1"
+    monkeypatch.setattr(easytier_seed_control, "_run", lambda *args: calls.append(args))
+    monkeypatch.setattr(easytier_seed_control, "_status", lambda *_: {"enabled": enabled})
+    request = {"action": "set", "enabled": enabled}
+    assert easytier_seed_control._operate(request, {}, service, container) == {"enabled": enabled}
+    assert calls == [("systemctl", "--no-block", command, "--now", service)]
+    with pytest.raises(ValueError, match="Invalid request"):
+        easytier_seed_control._operate(request | {"service": "other.service"}, {}, service, container)
+    assert len(calls) == 1
 
 
 def test_seed_advertises_and_admits_only_the_actual_tcp_port():

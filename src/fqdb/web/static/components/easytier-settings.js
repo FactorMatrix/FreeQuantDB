@@ -64,6 +64,92 @@ function showNetworkList(ctx, root, result, navigate) {
   };
 }
 
+export async function bindEasyTierSeed(ctx, panel, canManage) {
+  const status = $("#easytier-state", panel);
+  status.setAttribute("role", "status");
+  const body = $(".panel-body", panel);
+  if (!canManage) {
+    status.textContent = "未接入";
+    body.textContent = "当前容器未接入组网做种控制。";
+    return;
+  }
+
+  body.innerHTML = `
+    <div class="easytier-seed-row">
+      <dl class="easytier-seed-facts">
+        <div><dt>公开组网</dt><dd id="easytier-seed-network">—</dd></div>
+        <div id="easytier-seed-endpoint" hidden>
+          <dt>虚拟 BT 地址</dt><dd><code id="easytier-seed-address"></code></dd>
+        </div>
+      </dl>
+      <button class="button button-primary" id="easytier-seed-toggle" type="button" disabled>开启组网</button>
+    </div>
+    <p id="easytier-seed-error" class="callout error-callout easytier-seed-error" role="alert" hidden></p>`;
+  const network = $("#easytier-seed-network", panel);
+  const endpoint = $("#easytier-seed-endpoint", panel);
+  const address = $("#easytier-seed-address", panel);
+  const button = $("#easytier-seed-toggle", panel);
+  const errorOutput = $("#easytier-seed-error", panel);
+  let state = null;
+  let changing = false;
+  let revision = 0;
+
+  function showError(message) {
+    errorOutput.textContent = message || "";
+    errorOutput.hidden = !message;
+  }
+
+  function showState(next) {
+    state = next;
+    const { enabled, starting, ip, port, network_name, error } = next;
+    const live = enabled && typeof ip === "string" && ip && Number.isInteger(port) && port > 0 && port <= 65535;
+    status.textContent = error ? "运行异常"
+      : starting ? "正在切换…" : live ? "做种中" : enabled ? "已启用，等待连接" : "已关闭";
+    status.classList.toggle("easytier-seed-online", live && !error && !starting);
+    network.textContent = network_name || "—";
+    endpoint.hidden = !live;
+    address.textContent = live ? `${ip.includes(":") ? "[" + ip + "]" : ip}:${port}` : "";
+    button.textContent = enabled ? "关闭组网" : "开启组网";
+    button.classList.toggle("button-primary", !enabled);
+    button.disabled = changing || Boolean(starting);
+    showError(error);
+  }
+
+  async function request(action, args = {}) {
+    const current = ++revision;
+    try {
+      const next = await ctx.act(action, args);
+      if (ctx.live() && current === revision) showState(next);
+    } catch (exception) {
+      if (!ctx.live() || current !== revision) return;
+      status.textContent = "状态未确认";
+      status.classList.remove("easytier-seed-online");
+      endpoint.hidden = true;
+      showError(exception.message);
+    }
+  }
+
+  const refresh = () => request("easytier_seed_status");
+  button.onclick = () => ctx.run(async () => {
+    if (changing || !state || state.starting) return;
+    const enabled = !state.enabled;
+    changing = true;
+    button.disabled = true;
+    showError();
+    status.classList.remove("easytier-seed-online");
+    status.textContent = enabled ? "正在开启…" : "正在关闭…";
+    try {
+      await request("easytier_seed_set", { enabled });
+    } finally {
+      changing = false;
+      if (ctx.live()) button.disabled = Boolean(state.starting);
+    }
+  });
+  status.textContent = "读取中…";
+  await refresh();
+  if (ctx.live()) ctx.poll = refresh;
+}
+
 async function bindPublicJoin(ctx, panel) {
   $(".panel-body", panel).innerHTML = `
     <p class="panel-note">自动加入 FreeQuantDB 公开组网并发现做种节点。启用后继续从数据集下载。</p>
