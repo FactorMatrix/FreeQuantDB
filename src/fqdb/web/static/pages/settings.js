@@ -192,7 +192,7 @@ export async function settings(ctx) {
     if (r.easytier_can_manage === false) {
       $(".panel-body", panel).textContent = "请在宿主机的本机工作台管理 EasyTier。";
     } else {
-      await bindEasyTierSettings(ctx, panel);
+      await bindEasyTierSettings(ctx, panel, r.easytier_can_join_public === true);
     }
   } else if (selected === "nodes") {
     await nodes(cfg.peer_nodes);

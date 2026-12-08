@@ -25,6 +25,7 @@ DEFAULTS = {
     "max_retries": 2,
     "retry_interval": 10,
     "peer_nodes": [],
+    "easytier_public_enabled": False,
     "provider": False,
     "auto_seed": True,
     "provider_scopes": [],
@@ -275,6 +276,8 @@ class Config:
                 raise FQDBError(f"{key} must be a nonnegative integer")
         if "auto_seed" in values and type(values["auto_seed"]) is not bool:
             raise FQDBError("auto_seed must be boolean")
+        if "easytier_public_enabled" in values and type(values["easytier_public_enabled"]) is not bool:
+            raise FQDBError("easytier_public_enabled must be boolean")
         if "peer_nodes" in values:
             from .bt.priority import canonical_ip
 

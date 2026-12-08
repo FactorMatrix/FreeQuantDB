@@ -8,6 +8,7 @@ import time
 
 from ..bt.engine import Engine
 from ..config import Config, DataRootUnavailable
+from ..easytier_windows import WindowsPublicEasyTier
 from ..publish.publisher import Publisher
 from ..schema.base import Dataset
 from ..schema.registry import install_defaults
@@ -47,6 +48,7 @@ class Owner:
         self.thread = threading.Thread(target=self.run, name="fqdb-owner", daemon=True)
 
         self.peers = PeerSettings(self)
+        self.public_easytier = WindowsPublicEasyTier(self.config, supported=overlay_ip is None)
         self.transfers = Transfers(self)
         self.seeding = Seeding(self)
         self.checks = Checks(self.store, self.lock, self.transfers.activate)
@@ -146,11 +148,13 @@ class Owner:
 
     def start(self):
         self.thread.start()
+        self.public_easytier.restore()
 
     def close(self):
         with self.lock:
             self.closing = True
             self.seeding.deactivate()
+        self.public_easytier.close()
         # Active publication jobs still need native alerts while draining.
         self.jobs.close()
         self.peers.close()

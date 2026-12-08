@@ -190,9 +190,9 @@ class Transfers:
         }
         self.owner.peers.apply_upload_limit(cfg["upload_limit"])
         if time.monotonic() - self.last_peer_connect >= 1:
-            self.owner.engine.connect(
-                [(node["ip"], node["port"]) for node in cfg["peer_nodes"] if node["enabled"]]
-            )
+            endpoints = [(node["ip"], node["port"]) for node in cfg["peer_nodes"] if node["enabled"]]
+            endpoints.extend(self.owner.public_easytier.endpoints())
+            self.owner.engine.connect(endpoints)
             self.last_peer_connect = time.monotonic()
 
     def _start_ready(self, cfg):

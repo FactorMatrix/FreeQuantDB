@@ -207,6 +207,8 @@ def test_easytier_actions_reject_nonlocal_management(empty_data_root, monkeypatc
         "network_get": {"id": "0" * 32},
         "network_save": {"name": "SYNTHETIC", "profile": profile},
         "public_refresh": {},
+        "public_status": {},
+        "public_set": {"enabled": True},
     }
     try:
         with TestClient(
@@ -223,7 +225,9 @@ def test_easytier_actions_reject_nonlocal_management(empty_data_root, monkeypatc
                 client.headers.update(auth)
 
             settings = client.get("/api/console/settings")
-            assert settings.status_code == 200 and settings.json()["easytier_can_manage"] is False
+            assert settings.status_code == 200
+            assert settings.json()["easytier_can_manage"] is False
+            assert settings.json()["easytier_can_join_public"] is False
             for action, payload in actions.items():
                 assert client.post(f"/api/action/easytier_{action}", json=payload).status_code == 404
             malformed = client.post(

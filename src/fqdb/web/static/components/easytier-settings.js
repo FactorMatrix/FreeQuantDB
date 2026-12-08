@@ -64,7 +64,59 @@ function showNetworkList(ctx, root, result, navigate) {
   };
 }
 
-export async function bindEasyTierSettings(ctx, panel) {
+async function bindPublicJoin(ctx, panel) {
+  $(".panel-body", panel).innerHTML = `
+    <p class="panel-note">自动加入 FreeQuantDB 公开组网并发现做种节点。启用后继续从数据集下载。</p>
+    <p id="easytier-join-status" class="panel-note" role="status"></p>
+    <p id="easytier-join-error" class="error-callout" role="alert" hidden></p>
+    <div class="action-row">
+      <button class="button button-primary" id="easytier-join-toggle" type="button" disabled>加入组网</button>
+    </div>`;
+  const status = $("#easytier-state", panel);
+  const details = $("#easytier-join-status", panel);
+  const error = $("#easytier-join-error", panel);
+  const button = $("#easytier-join-toggle", panel);
+  let enabled = false;
+  let pending = false;
+  let request = 0;
+
+  function update(result) {
+    enabled = result.enabled;
+    status.textContent = result.error ? "组网连接失败"
+      : result.connected ? "已加入" : enabled ? "正在加入" : "未加入";
+    details.textContent = result.connected ? `可用做种节点 ${num(result.peers)} 个`
+      : result.starting ? "首次加入时，程序会自动准备组网组件。" : "";
+    error.textContent = result.error || "";
+    error.hidden = !result.error;
+    button.textContent = enabled ? "退出组网" : "加入组网";
+    button.disabled = pending;
+  }
+
+  async function refresh() {
+    const current = ++request;
+    const result = await ctx.act("easytier_public_status");
+    if (ctx.live() && request === current) update(result);
+  }
+
+  button.onclick = () => ctx.run(async () => {
+    if (pending) return;
+    pending = button.disabled = true;
+    const current = ++request;
+    try {
+      const result = await ctx.act("easytier_public_set", { enabled: !enabled });
+      if (ctx.live() && request === current) update(result);
+    } finally {
+      pending = false;
+      if (ctx.live()) button.disabled = false;
+    }
+  });
+  await refresh();
+  if (ctx.live()) ctx.poll = refresh;
+}
+
+export async function bindEasyTierSettings(ctx, panel, publicJoinOnly) {
+  if (publicJoinOnly) return bindPublicJoin(ctx, panel);
+
   const requested = ctx.routeParams.get("mode");
   const mode = roles.some(([key]) => key === requested) ? requested : "join";
   const joining = mode === "join";

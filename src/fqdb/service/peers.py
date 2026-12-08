@@ -143,6 +143,8 @@ class PeerSettings:
         return self._save_rules(rules)
 
     def settings(self, args):
+        if "easytier_public_enabled" in args:
+            raise FQDBError("Use the local gateway EasyTier controls to join or leave the public network")
         if self.owner.overlay_ip is not None and ("listen" in args or "discovery" in args):
             raise FQDBError("The isolated overlay worker owns its BT listener and discovery settings")
         if "listen" in args:

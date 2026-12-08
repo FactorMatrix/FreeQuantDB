@@ -24,6 +24,12 @@ class Action:
     local_only: bool = False
 
 
+def _set_public_easytier(owner, args):
+    if args.keys() != {"enabled"} or type(args["enabled"]) is not bool:
+        raise FQDBError("请选择是否加入 EasyTier 组网。")
+    return owner.public_easytier.set_enabled(args["enabled"])
+
+
 ACTIONS = {
     "background_activate": Action(lambda owner, args: owner.activate_background(**args), worker=True),
     "register": Action(lambda owner, args: owner.register(args), locked=True),
@@ -76,6 +82,8 @@ ACTIONS = {
         lambda owner, args: save_gateway_network(owner.config, args), locked=True, local_only=True,
     ),
     "easytier_public_refresh": Action(lambda owner, args: refresh_public_config(owner.config, args), local_only=True),
+    "easytier_public_status": Action(lambda owner, args: owner.public_easytier.status(), local_only=True),
+    "easytier_public_set": Action(_set_public_easytier, local_only=True),
     "settings": Action(lambda owner, args: owner.peers.settings(args), locked=True),
     "subscribe": Action(lambda owner, args: owner.subscriptions.subscribe(args), locked=True),
     "unsubscribe": Action(lambda owner, args: owner.subscriptions.unsubscribe(args["id"]), locked=True),

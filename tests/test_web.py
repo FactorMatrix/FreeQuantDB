@@ -34,6 +34,51 @@ def test_container_gateway_exchanges_each_link_for_one_browser_cookie(data_root)
         owner.close()
 
 
+def test_public_easytier_join_requires_explicit_local_action(data_root, monkeypatch):
+    owner = Owner(Config(data_root))
+    changes = []
+
+    def status():
+        enabled = changes[-1] if changes else False
+        return {
+            "supported": True,
+            "enabled": enabled,
+            "starting": False,
+            "connected": enabled,
+            "peers": int(enabled),
+            "error": None,
+        }
+
+    def set_enabled(enabled):
+        changes.append(enabled)
+        return status()
+
+    monkeypatch.setattr(owner.public_easytier, "status", status)
+    monkeypatch.setattr(owner.public_easytier, "set_enabled", set_enabled)
+    try:
+        with TestClient(
+            create_app(owner, "test-token"), base_url="http://127.0.0.1", client=("127.0.0.1", 50000),
+        ) as client:
+            toggle = "/api/action/easytier_public_set"
+            read = "/api/action/easytier_public_status"
+            assert client.post(toggle, json={"enabled": True}).status_code == 401
+            assert client.post(read, json={}).status_code == 401
+            client.headers["Authorization"] = "Bearer test-token"
+            client.post("/api/action/gateway_open", json={}).raise_for_status()
+            settings = client.get("/api/console/settings").json()
+            assert settings["easytier_can_join_public"] is True
+            assert client.post(read, json={}).json() == status()
+            for invalid in ({}, {"enabled": "true"}, {"enabled": True, "peer": "unmanaged.example"}):
+                assert client.post(toggle, json=invalid).status_code == 400
+            assert not changes
+            assert client.post(toggle, json={"enabled": True}).json()["connected"] is True
+            assert client.post(read, json={}).json()["peers"] == 1
+            assert client.post(toggle, json={"enabled": False}).json()["enabled"] is False
+            assert changes == [True, False]
+    finally:
+        owner.close()
+
+
 def test_local_web_security_real_publish_query_and_settings(data_root):
     from test_contracts import sample_schema, prepare_inputs
 

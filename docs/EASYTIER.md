@@ -1,8 +1,21 @@
-# EasyTier 组网下载（Linux，可选）
+# EasyTier 组网下载（可选）
 
-两台设备各运行一个前台实例。加入同一个 EasyTier 网络后，下载端通过 FreeQuantDB 的节点清单连接做种端。两端继续使用原目录、原磁力、libtorrent 元数据及分片校验。下载完成后保持进程在线，即可把下载端的节点文件交给下一位下载者接力。
+公开组网沿用原目录和原磁力，继续使用 libtorrent 接收元数据并校验分片。
 
-## 准备
+## Windows 一键加入
+
+```powershell
+pip install -U fqdb
+fqdb gateway
+```
+
+在本机工作台打开「管理 → 设置 → EasyTier」，点击「加入组网」。首次加入时，fqdb 会自动获取并校验 EasyTier 官方运行文件，读取公开组网配置，发现在线做种节点。随后按原来的方式下载数据集。退出组网时，fqdb 关闭组网进程和本机转发。
+
+组网是可选功能，默认关闭。Windows 端使用无 TUN 模式，相关控制和转发只使用本机回环地址。公开组网需要有 Linux 做种实例在线。Windows 制作入网凭据和组建私有网络仍使用下文的 Linux 入口。
+
+## Linux 实例准备
+
+两台 Linux 设备各运行一个前台实例。在自定义组网中，下载端通过 FreeQuantDB 的节点清单连接做种端。下载完成后保持进程在线，即可把下载端的节点文件交给下一位下载者接力。
 
 在两端安装带本功能的 fqdb、同版本的 `easytier-core` 和 `easytier-cli`，以及 iproute2、nftables、slirp4netns、util-linux、procps。自定义共享密码模式支持 EasyTier 2.6.4。公开自动加入及独立入网凭据使用 [EasyTier v2.7.1](https://github.com/EasyTier/EasyTier/releases/tag/v2.7.1) 验证。Linux 内核需要支持网络命名空间、TUN、nftables 和连接跟踪。启动进程需要创建网络命名空间的权限。运行 BT 的普通账户需要能访问 Python 环境、独立工作目录和本地目录清单。组网入口需要接受出站 IPv4 TCP 或 UDP。公共入口的转发权限、可用性和两端的 NAT 会影响连接路径。
 
