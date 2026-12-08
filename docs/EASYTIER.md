@@ -75,6 +75,12 @@ sudo /absolute/path/to/venv/bin/fqdb easytier run --config "$PWD/public.toml" --
 
 公开模式沿用独立网络命名空间。发现沿用 EasyTier 已有路由，虚拟网入口只放行当前 BT/TCP 端口，防火墙拒绝访问工作台、SSH、宿主机局域网和 EasyTier 管理口。
 
+## 现有生产做种服务接入公开组网
+
+已有独立运行的 fqdb 种源时，可以在 Linux 上通过 `scripts/easytier_host_peer.py` 和 `scripts/easytier_seed_bridge.py` 接入。宿主桥读取本机 fqdb 已验证的监听端口，在私有 Unix socket 上提供 BT 流。EasyTier 实例运行在单独的容器网络内，通过该 socket 复用已有的 BT 种源与数据目录。
+
+容器只挂载转发脚本、Unix socket 和 EasyTier 运行文件。禁止发布宿主端口，并将容器的入网 ACL 设为拒绝转发、拒绝入站和仅允许实际分配的 BT/TCP 端口。实例通过公开组网路由发布该端口，下载者从 [GitHub 公开配置](../catalog/easytier.json) 直接加入并自动发现种源。
+
 ## 组建组网示例
 
 ```toml
