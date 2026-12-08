@@ -1,0 +1,13 @@
+{
+  "start_date": "2026-12-08",
+  "end_date": "2026-12-08",
+  "rows": 5225,
+  "instruments": 5225,
+  "trading_days": 1,
+  "size_bytes": 177481,
+  "magnet": "magnet:?xt=urn:btih:fe2585e3eff573bb1b0eccfa299532201befe124&dn=20261208.parquet",
+  "sha256": "da6e6dc850d80f8e84df7cb3e7589cbefbc77df8648ae033524bfbb52151de62",
+  "daily_rows": {
+    "2026-12-08": 5225
+  }
+}

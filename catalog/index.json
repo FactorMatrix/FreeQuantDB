@@ -44,6 +44,8 @@
     "cn/etf/base/1d/2026/12/20261202.parquet.json",
     "cn/etf/base/1d/2026/12/20261203.parquet.json",
     "cn/etf/base/1d/2026/12/20261204.parquet.json",
+    "cn/etf/base/1d/2026/12/20261207.parquet.json",
+    "cn/etf/base/1d/2026/12/20261208.parquet.json",
     "cn/future/base/1d/2005/2005.parquet.json",
     "cn/future/base/1d/2006/2006.parquet.json",
     "cn/future/base/1d/2007/2007.parquet.json",
@@ -80,6 +82,8 @@
     "cn/future/base/1d/2026/12/20261202.parquet.json",
     "cn/future/base/1d/2026/12/20261203.parquet.json",
     "cn/future/base/1d/2026/12/20261204.parquet.json",
+    "cn/future/base/1d/2026/12/20261207.parquet.json",
+    "cn/future/base/1d/2026/12/20261208.parquet.json",
     "cn/index/base/1d/2005/2005.parquet.json",
     "cn/index/base/1d/2006/2006.parquet.json",
     "cn/index/base/1d/2007/2007.parquet.json",
@@ -116,6 +120,8 @@
     "cn/index/base/1d/2026/12/20261202.parquet.json",
     "cn/index/base/1d/2026/12/20261203.parquet.json",
     "cn/index/base/1d/2026/12/20261204.parquet.json",
+    "cn/index/base/1d/2026/12/20261207.parquet.json",
+    "cn/index/base/1d/2026/12/20261208.parquet.json",
     "cn/lof/base/1d/2005/2005.parquet.json",
     "cn/lof/base/1d/2006/2006.parquet.json",
     "cn/lof/base/1d/2007/2007.parquet.json",
@@ -152,6 +158,8 @@
     "cn/lof/base/1d/2026/12/20261202.parquet.json",
     "cn/lof/base/1d/2026/12/20261203.parquet.json",
     "cn/lof/base/1d/2026/12/20261204.parquet.json",
+    "cn/lof/base/1d/2026/12/20261207.parquet.json",
+    "cn/lof/base/1d/2026/12/20261208.parquet.json",
     "cn/stock/base/1d/2005/2005.parquet.json",
     "cn/stock/base/1d/2006/2006.parquet.json",
     "cn/stock/base/1d/2007/2007.parquet.json",
@@ -187,6 +195,8 @@
     "cn/stock/base/1d/2026/12/20261201.parquet.json",
     "cn/stock/base/1d/2026/12/20261202.parquet.json",
     "cn/stock/base/1d/2026/12/20261203.parquet.json",
-    "cn/stock/base/1d/2026/12/20261204.parquet.json"
+    "cn/stock/base/1d/2026/12/20261204.parquet.json",
+    "cn/stock/base/1d/2026/12/20261207.parquet.json",
+    "cn/stock/base/1d/2026/12/20261208.parquet.json"
   ]
 }
