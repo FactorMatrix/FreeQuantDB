@@ -267,7 +267,7 @@ export function bindOverviewCoverage(ctx, root) {
     const yearRevisions = result.years.find((row) => row.period === result.year)?.revision_paths;
     const today = result.today || ctx.summary.today || "";
     const previousMonth = $("#coverage-day-context", view)?.textContent;
-    const scroll = ["year", "month"].map((level) => $(`.coverage-periods-${level}`, view)?.scrollLeft);
+    const previousMonthScroll = $(".coverage-periods-month", view)?.scrollLeft || 0;
     view.innerHTML = `
       ${monthRevisions?.length ? revisionActions(monthRevisions, monthScope) : revisionActions(yearRevisions, yearScope)}
       <div class="coverage-stages">
@@ -281,15 +281,13 @@ export function bindOverviewCoverage(ctx, root) {
     $$('[data-coverage-revision]', view).forEach((button) => {
       button.onclick = () => ctx.run(() => openPackage(ctx, button.dataset.coverageRevision));
     });
-    for (const [index, level] of ["year", "month"].entries()) {
-      const list = $(`.coverage-periods-${level}`, view);
-      list.scrollLeft = (level === "year" || previousMonth?.startsWith(yearScope)) ? scroll[index] || 0 : 0;
-      const selected = $("[aria-pressed=true]", list);
-      if (selected) {
-        const visible = list.getBoundingClientRect();
-        const tile = selected.getBoundingClientRect();
-        list.scrollLeft += Math.min(0, tile.left - visible.left) + Math.max(0, tile.right - visible.right);
-      }
+    const months = $(".coverage-periods-month", view);
+    months.scrollLeft = previousMonth?.startsWith(yearScope) ? previousMonthScroll : 0;
+    const selectedMonth = $("[aria-pressed=true]", months);
+    if (selectedMonth) {
+      const visible = months.getBoundingClientRect();
+      const tile = selectedMonth.getBoundingClientRect();
+      months.scrollLeft += Math.min(0, tile.left - visible.left) + Math.max(0, tile.right - visible.right);
     }
     $$("[data-coverage-year], [data-coverage-month]", view).forEach((button) => {
       const period = button.dataset.coverageYear || button.dataset.coverageMonth;

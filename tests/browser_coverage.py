@@ -451,6 +451,14 @@ def check_record_counts(page, root, *, touch=False):
     expect(details).to_be_hidden()
 
 
+def check_year_layout(details):
+    years = details.locator(".coverage-periods-year")
+    assert years.evaluate("rail => rail.scrollWidth <= rail.clientWidth + 1")
+    return years.locator("[data-coverage-year]").evaluate_all(
+        "buttons => new Set(buttons.map(button => button.getBoundingClientRect().top)).size"
+    )
+
+
 def check_calendar_stages(details, *, touch=False):
     stages = details.locator("section[data-coverage-stage]")
     expect(stages).to_have_count(3)
@@ -470,12 +478,12 @@ def check_calendar_stages(details, *, touch=False):
             return first.top >= heading.getBoundingClientRect().bottom - 1;
         }""")
     year, month, day = (stages.nth(index) for index in range(3))
-    for stage in (year, month):
-        bounds = stage.locator("button").evaluate_all("""buttons => buttons.map(button => {
-            const r = button.getBoundingClientRect(); return [r.top, r.left, r.right];
-        })""")
-        assert all(abs(b[0] - bounds[0][0]) < 2 for b in bounds)
-        assert all(a[2] <= b[1] + 1 for a, b in zip(bounds, bounds[1:]))
+    assert check_year_layout(details) >= 1
+    bounds = month.locator("button").evaluate_all("""buttons => buttons.map(button => {
+        const r = button.getBoundingClientRect(); return [r.top, r.left, r.right];
+    })""")
+    assert all(abs(b[0] - bounds[0][0]) < 2 for b in bounds)
+    assert all(a[2] <= b[1] + 1 for a, b in zip(bounds, bounds[1:]))
     weekdays = day.locator(".coverage-weekday")
     assert [label.strip().removeprefix("星期").removeprefix("周") for label in weekdays.all_text_contents()] in (
         list("一二三四五六日"), list("一二三四五六天"),
@@ -592,6 +600,8 @@ def check_boards(page, root):
     expect_progress(declared, "—", "—", "—")
     scope_button(declared).click()
     expect_years(2001)
+    desktop_year_rows = check_year_layout(details_panel)
+    assert desktop_year_rows >= 2
     tile("year", "2001").click()
     tile("month", "200105").click()
     expect(tile("day", "20010504")).to_have_attribute("data-source-status", "not_provided")
@@ -739,6 +749,7 @@ def check_boards(page, root):
     expect(matrix.locator("tr[data-coverage-row]")).to_have_count(5)
     scope_button(calendar).click()
     expect_years(2003)
+    assert check_year_layout(details_panel) > desktop_year_rows
     tile("year", "2003").click()
     tile("month", "200305").click()
     expect_day(tile("day", "20030514"), "ready", 1)

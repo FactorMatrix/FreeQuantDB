@@ -315,7 +315,11 @@
   gap: 3px;
   margin: 5px 6px;
 }
-.coverage-periods-year, .coverage-periods-month {
+.coverage-periods-year {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 65px), 1fr));
+  padding: 2px;
+}
+.coverage-periods-month {
   grid-auto-flow: column;
   grid-auto-columns: minmax(max(65px, calc((100% - 33px) / 12)), max-content);
   overflow-x: auto;
@@ -324,7 +328,7 @@
   scrollbar-color: var(--muted) var(--subtle);
   padding: 2px;
 }
-.coverage-periods-year .coverage-period, .coverage-periods-month .coverage-period {
+.coverage-periods-month .coverage-period {
   max-width: 102px;
 }
 .coverage-periods-day {
