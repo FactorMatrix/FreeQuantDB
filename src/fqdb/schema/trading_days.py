@@ -11,7 +11,7 @@ def encode_minute_day_groups(groups):
     return json.dumps(sorted(groups.items()), separators=(",", ":")).encode()
 
 
-def minute_day_groups(parquet, first, last):
+def minute_day_groups(parquet, first="0001-01-01", last="9999-12-31"):
     """Return a complete partition of physical row groups, or None if unindexed."""
     metadata = parquet.metadata
     raw = (metadata.metadata or {}).get(MINUTE_DAY_INDEX)

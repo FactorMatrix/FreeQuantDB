@@ -5,7 +5,8 @@
     "cn/future/base/1d/index.json",
     "cn/index/base/1d/index.json",
     "cn/lof/base/1d/index.json",
-    "cn/stock/base/1d/index.json"
+    "cn/stock/base/1d/index.json",
+    "cn/stock/base/1m/index.json"
   ],
   "packages": [
     "cn/etf/base/1d/2005/2005.parquet.json",
@@ -197,6 +198,25 @@
     "cn/stock/base/1d/2026/12/20261203.parquet.json",
     "cn/stock/base/1d/2026/12/20261204.parquet.json",
     "cn/stock/base/1d/2026/12/20261207.parquet.json",
-    "cn/stock/base/1d/2026/12/20261208.parquet.json"
+    "cn/stock/base/1d/2026/12/20261208.parquet.json",
+    "cn/stock/base/1m/2023/2023.parquet.json",
+    "cn/stock/base/1m/2024/2024.parquet.json",
+    "cn/stock/base/1m/2025/2025.parquet.json",
+    "cn/stock/base/1m/2026/01/202601.parquet.json",
+    "cn/stock/base/1m/2026/02/202602.parquet.json",
+    "cn/stock/base/1m/2026/03/202603.parquet.json",
+    "cn/stock/base/1m/2026/04/202604.parquet.json",
+    "cn/stock/base/1m/2026/05/202605.parquet.json",
+    "cn/stock/base/1m/2026/06/202606.parquet.json",
+    "cn/stock/base/1m/2026/07/202607.parquet.json",
+    "cn/stock/base/1m/2026/08/202608.parquet.json",
+    "cn/stock/base/1m/2026/09/202609.parquet.json",
+    "cn/stock/base/1m/2026/10/202610.parquet.json",
+    "cn/stock/base/1m/2026/11/202611.parquet.json",
+    "cn/stock/base/1m/2026/12/20261201.parquet.json",
+    "cn/stock/base/1m/2026/12/20261202.parquet.json",
+    "cn/stock/base/1m/2026/12/20261203.parquet.json",
+    "cn/stock/base/1m/2026/12/20261204.parquet.json",
+    "cn/stock/base/1m/2026/12/20261207.parquet.json"
   ]
 }

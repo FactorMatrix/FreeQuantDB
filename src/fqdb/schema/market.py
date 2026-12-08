@@ -18,7 +18,7 @@ FUTURES_DAILY_FIELDS = {
     **DAILY_FIELDS,
     **dict.fromkeys(("settlement", "prev_settlement", "open_interest", "limit_up", "limit_down"), "float64"),
 }
-MINUTE_FIELDS = {"instrument": "string", "trading_time": "timestamp", **dict.fromkeys(VALUES, "float64")}
+MINUTE_FIELDS = {"instrument": "string", "datetime": "timestamp", **dict.fromkeys(VALUES, "float64")}
 
 
 def market_fields(frequency, *, asset="stock"):
@@ -30,7 +30,7 @@ def market_fields(frequency, *, asset="stock"):
 
 
 def market_primary_key(frequency):
-    return ["instrument", "trading_date" if frequency == "1d" else "trading_time"]
+    return ["instrument", "trading_date" if frequency == "1d" else "datetime"]
 
 
 def validate_instrument(value, asset, *, market=DEFAULT_MARKET):

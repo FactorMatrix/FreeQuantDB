@@ -165,8 +165,8 @@ def _market_errors(frame, schema, trading_date, trading_dates, check_units):
         failures.append(
             f"source trading dates outside declared calendar: {sorted(set(dates) - set(declared))}"
         )
-    time_column = "trading_time" if frequency == "1m" else None
-    if time_column and dates:
+    if frequency == "1m" and dates:
+        time_column = schema.primary_key[1]
         grouped = pd.Series(dates, index=frame.index)
         for date_value in sorted(set(dates)):
             windows = schema.sessions.get(date_value)

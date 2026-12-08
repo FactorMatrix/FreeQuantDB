@@ -1,0 +1,21 @@
+{
+  "schema_version": 5,
+  "name": "cn/stock/base",
+  "fields": [
+    "instrument",
+    "datetime",
+    "open",
+    "high",
+    "low",
+    "close",
+    "volume",
+    "amount"
+  ],
+  "instrument_column": "instrument",
+  "time_column": "datetime",
+  "kind": "market",
+  "provided_range": {
+    "start_date": "2023-01-03",
+    "end_date": "2026-12-07"
+  }
+}

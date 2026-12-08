@@ -158,7 +158,7 @@ def raw_parquet(root, *, frequency="1d", confirmed=True):
     schema.units_confirmed = confirmed
     store.register(schema)
     frame = market_frame(schema.asset, frequency, days=["2026-11-13"])
-    frame = frame.sort_values(["instrument", "trading_date" if frequency == "1d" else "trading_time"])
+    frame = frame.sort_values(["instrument", "trading_date" if frequency == "1d" else "datetime"])
     path = root / "data" / schema.id / frequency / "2026/11/20261113.parquet"
     path.parent.mkdir(parents=True, exist_ok=True)
     pq.write_table(

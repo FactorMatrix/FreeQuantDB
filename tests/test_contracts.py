@@ -96,7 +96,7 @@ def test_coverage_calendar_symbols_unknown_and_night_session(data_root):
     assert all(r["status"] == "pending_instrument_metadata" for r in unknown["instruments"])
     night = sample_frame("future", [DAYS[1]], frequency="1m", night=True)
     good = validate(night, sample_schema("future"), DAYS[1], frequency="1m")
-    assert str(good.trading_time.iloc[0].date()) == DAYS[0]
+    assert str(good.datetime.iloc[0].date()) == DAYS[0]
 
 
 def test_quality_errors_and_unsupported_contract_are_explicit(data_root):
@@ -127,7 +127,7 @@ def test_session_windows_and_nonfinite_values(data_root):
     schema.sessions = {DAYS[1]: [{"start": DAYS[0] + "T21:00:00+08:00", "end": DAYS[0] + "T23:00:00+08:00"}]}
     night = sample_frame("future", [DAYS[1]], frequency="1m", night=True)
     assert len(validate(night, schema, DAYS[1], frequency="1m")) == 2
-    night["trading_time"] = pd.Timestamp(DAYS[1] + " 03:00", tz="Asia/Shanghai")
+    night["datetime"] = pd.Timestamp(DAYS[1] + " 03:00", tz="Asia/Shanghai")
     with pytest.raises(FQDBError, match="outside declared sessions"):
         validate(night, schema, DAYS[1], frequency="1m")
     broken = sample_frame()
@@ -145,7 +145,7 @@ def test_future_night_partition_offline_price_query(data_root):
     assert result["entries"][0]["trading_date"] == DAYS[1]
     prices = get_price(store, FUTURE[0], DAYS[1], DAYS[1], dataset=schema.id, frequency="1m")
     assert prices.columns.tolist() == list(schema.fields_for("1m")) and len(prices) == 1
-    assert str(prices.trading_time.iloc[0].date()) == DAYS[0]
+    assert str(prices.datetime.iloc[0].date()) == DAYS[0]
 
 
 def test_query_distinguishes_missing_symbol_and_legal_absence(data_root):

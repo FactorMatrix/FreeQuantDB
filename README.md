@@ -85,7 +85,7 @@ fqdb subscribe cn/stock/base --frequency 1d --download
 </thead>
 <tbody>
 <tr><td rowspan="4"><code>stock</code></td><td rowspan="2"><code>base</code></td><td><code>cn/stock/base</code></td><td>1d</td><td>2005-01-04</td><td>2026-12-08</td><td>开高低收、<br>成交量/额、<br>前收</td></tr>
-<tr><td><code>cn/stock/base</code></td><td>1min</td><td>—</td><td>—</td><td>—</td></tr>
+<tr><td><code>cn/stock/base</code></td><td>1min</td><td>2023-01-03</td><td>2026-12-07</td><td>分钟时间、开高低收、<br>成交量/额</td></tr>
 <tr><td><code>finance</code></td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
 <tr><td><code>dividend</code></td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
 <tr><td rowspan="2"><code>etf</code></td><td rowspan="2"><code>base</code></td><td><code>cn/etf/base</code></td><td>1d</td><td>2005-02-23</td><td>2026-12-08</td><td>开高低收、<br>成交量/额、<br>前收</td></tr>

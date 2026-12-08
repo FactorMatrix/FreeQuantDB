@@ -36,6 +36,20 @@ def parquet_days(parquet, start=None, end=None):
     return groups
 
 
+def _validate_physical_order(parquet, columns):
+    previous = None
+    for batch in parquet.iter_batches(batch_size=65536, columns=columns):
+        keys = list(batch.to_pandas()[columns].itertuples(index=False, name=None))
+        if (
+            keys != sorted(keys)
+            or any(a == b for a, b in zip(keys, keys[1:]))
+            or (keys and previous is not None and keys[0] <= previous)
+        ):
+            raise FQDBError("Physical market primary keys must be globally sorted and unique")
+        if keys:
+            previous = keys[-1]
+
+
 def _validate_parquet(path, entry, schema):
     from ..schema.market import arrow_schema
 
@@ -58,24 +72,15 @@ def _validate_parquet(path, entry, schema):
         flattened = [g for indexes in groups.values() for g in indexes]
         if set(groups) != set(entry.days) or sorted(flattened) != list(range(parquet.num_row_groups)):
             raise FQDBError("Trading-day index must cover each row group exactly once")
-    # Date-major daily files allow one group to hold the whole day's market.
-    # Minute files retain instrument/time ordering, including overnight bars.
-    physical_keys = ["trading_date", "instrument"] if entry.frequency == "1d" else specific.primary_key
-    previous = None
-    for batch in parquet.iter_batches(batch_size=65536, columns=physical_keys):
-        keys = list(batch.to_pandas()[physical_keys].itertuples(index=False, name=None))
-        if (
-            keys != sorted(keys)
-            or any(a == b for a, b in zip(keys, keys[1:]))
-            or (keys and previous is not None and keys[0] <= previous)
-        ):
-            raise FQDBError("Physical market primary keys must be globally sorted and unique")
-        if keys:
-            previous = keys[-1]
+    indexed_minute = entry.sparse and entry.frequency == "1m"
+    if not indexed_minute:
+        order = ["trading_date", "instrument"] if entry.frequency == "1d" else specific.primary_key
+        _validate_physical_order(parquet, order)
     rows = 0
+    previous_times = None
     from ..schema.digest import logical_digest
 
-    for d, indexes in groups.items():
+    for d, indexes in sorted(groups.items()):
         # One trading day bounds memory even for a multi-year client catalogue.
         raw = parquet.read_row_groups(indexes)
         if entry.sparse and entry.frequency == "1d":
@@ -95,6 +100,14 @@ def _validate_parquet(path, entry, schema):
             data[specific.primary_key].itertuples(index=False, name=None)
         ):
             raise FQDBError("Physical market primary keys are not sorted within a trading day")
+        if indexed_minute:
+            # Row groups can be ordered by trading day. A symbol's time ranges must still be disjoint.
+            bounds = data.groupby("instrument", sort=False)[specific.primary_key[1]].agg(["first", "last"])
+            if previous_times is not None and bounds["first"].le(previous_times.reindex(bounds.index)).any():
+                raise FQDBError("Duplicate or conflicting trading-day primary keys in minute Parquet")
+            previous_times = (
+                bounds["last"] if previous_times is None else bounds["last"].combine_first(previous_times)
+            )
         if not entry.sparse and logical_digest(data, specific) != entry.daily_sources[d]:
             raise FQDBError("Trading-day row-group index or source digest contradicts physical content")
         rows += len(data)

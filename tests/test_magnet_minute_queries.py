@@ -3,6 +3,7 @@
 from pathlib import Path
 import shutil
 
+import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
@@ -12,9 +13,11 @@ from fqdb.catalog.magnet import MagnetCatalog
 from fqdb.catalog.models import Entry
 from fqdb.config import Config
 from fqdb.demo import market_frame, market_schema
+from fqdb.publish.describe import describe_public_package
 from fqdb.publish.publisher import Publisher
+from fqdb.schema.market import arrow_schema
 from fqdb.schema.registry import base_dataset
-from fqdb.schema.trading_days import MINUTE_DAY_INDEX, minute_day_groups
+from fqdb.schema.trading_days import MINUTE_DAY_INDEX, encode_minute_day_groups, minute_day_groups
 from fqdb.storage.metadata import Store
 from fqdb.storage.query import MissingDataError, get_price
 from fqdb.util import atomic_bytes
@@ -58,10 +61,10 @@ def test_downloaded_minute_package_uses_official_session_dates_from_footer(data_
         assert "trading_date" not in parquet.schema_arrow.names
     entry = _activate(receiver, path)
     assert entry.info_hash == source.info_hash and entry.sparse and not entry.days
-    first = get_price(receiver, SYMBOL, DAYS[0], DAYS[0], "1m", ["trading_time"], dataset=DATASET)
-    assert len(first) == 1 and first.trading_time.iloc[0].date().isoformat() == "2026-11-12"
+    first = get_price(receiver, SYMBOL, DAYS[0], DAYS[0], "1m", ["datetime"], dataset=DATASET)
+    assert len(first) == 1 and first.datetime.iloc[0].date().isoformat() == "2026-11-12"
     assert first.attrs["selected_sources"] == {DAYS[0]: entry.info_hash}
-    all_dates = fqdb.load(DATASET, frequency="1m", fields=["trading_time"], data_dir=receiver.root)
+    all_dates = fqdb.load(DATASET, frequency="1m", fields=["datetime"], data_dir=receiver.root)
     assert set(all_dates.attrs["selected_sources"]) == set(DAYS)
 
     catalog = MagnetCatalog(receiver.root)
@@ -84,6 +87,44 @@ def test_downloaded_minute_package_uses_official_session_dates_from_footer(data_
         observed_days={entry.info_hash: audit["trading_days"]},
     )
     assert [row["actual"] for row in report["instruments"]] == [1, 1]
+
+
+def test_date_grouped_minute_parquet_preserves_source_days_in_description_and_queries(data_root):
+    store = _receiver(data_root)
+    symbols = ["I2701.DCE", SYMBOL]
+    schema = market_schema("future", DAYS, symbols=symbols, frequency="1m")
+    store.register(schema)
+    physical = arrow_schema(schema)
+    path = data_root / "SYNTHETIC-minute.parquet"
+    groups = {trading_day: [index] for index, trading_day in enumerate(DAYS)}
+    with pq.ParquetWriter(path, physical) as writer:
+        for trading_day in DAYS:
+            frame = market_frame("future", "1m", [trading_day], symbols=symbols, night=True)
+            writer.write_table(pa.Table.from_pandas(frame, schema=physical, preserve_index=False))
+        writer.add_key_value_metadata({MINUTE_DAY_INDEX: encode_minute_day_groups(groups)})
+
+    scope = DATASET + "/1m"
+    MagnetCatalog(data_root).write_dataset(
+        scope,
+        {
+            "schema_version": 5,
+            "name": "Synthetic grouped minute data",
+            "fields": physical.names,
+            "instrument_column": "instrument",
+            "time_column": "datetime",
+        },
+    )
+    descriptor = describe_public_package(store, scope + "/2026/11/202611.parquet.json", path)["package"]
+    assert descriptor["daily_rows"] == dict.fromkeys(DAYS, len(symbols))
+    entry = store.active()[0][0]
+    assert inspect_file(data_root, entry, schema)["quality"] == "verified"
+    frame = get_price(store, symbols, DAYS[0], DAYS[-1], "1m", ["datetime"], dataset=DATASET)
+    assert len(frame) == 4
+    assert frame.datetime.dt.date.astype(str).tolist() == ["2026-11-12", "2026-11-16"] * 2
+
+    # The same canonical Parquet also carries sufficient source-day proof as a publication input.
+    imported = Publisher(store).publish(DATASET, "1m", path)
+    assert [item["trading_date"] for item in imported["entries"]] == DAYS
 
 
 @pytest.mark.parametrize("metadata", [None, b'[["2026-11-13",[1]]]'])

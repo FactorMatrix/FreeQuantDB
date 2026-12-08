@@ -69,7 +69,7 @@ def test_all_market_assets_exact_types_and_day_month_year(data_root, asset, dail
     assert monthly["fallback_required"] is False
     if frequency == "1m" and asset == "future":
         actual = pq.read_table(data_root / month.file).to_pandas()
-        assert actual.trading_time.iloc[0].date().isoformat() == "2026-11-12"
+        assert actual.datetime.iloc[0].date().isoformat() == "2026-11-12"
         assert "trading_date" not in actual and "prev_close" not in actual
     # Re-running an unchanged publication leaves every content identity alone.
     before = (data_root / month.file).stat().st_mtime_ns

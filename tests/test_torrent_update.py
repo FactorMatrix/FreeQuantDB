@@ -181,7 +181,7 @@ def test_cross_day_minute_duplicate_primary_key_is_rejected_before_publication(d
     second = market_frame("future", "1m", [days[1]], symbols=symbols, night=True)
     # Two separately valid source partitions claim the same minute PK belongs
     # to different trading days. Per-day validation alone cannot detect this.
-    second["trading_time"] = first.trading_time
+    second["datetime"] = first.datetime
     source = data_root / ".state/imports/SYNTHETIC-cross-day-duplicate.parquet"
     with pq.ParquetWriter(source, arrow_schema(schema, "1m")) as writer:
         for data in (first, second):
@@ -216,8 +216,8 @@ def test_interleaving_source_trading_day_ranges_are_rejected(data_root):
     store.register(schema)
     first = market_frame("future", "1m", [days[0]], symbols=symbols, n=2, night=True)
     second = market_frame("future", "1m", [days[1]], symbols=symbols, n=2, night=True)
-    first.loc[1, "trading_time"] = first.loc[0, "trading_time"] + pd.Timedelta(minutes=2)
-    second["trading_time"] = first.trading_time + pd.Timedelta(minutes=1)
+    first.loc[1, "datetime"] = first.loc[0, "datetime"] + pd.Timedelta(minutes=2)
+    second["datetime"] = first.datetime + pd.Timedelta(minutes=1)
     source = data_root / ".state/imports/SYNTHETIC-interleaved-trading-days.parquet"
     with pq.ParquetWriter(source, arrow_schema(schema, "1m")) as writer:
         for data in (first, second):

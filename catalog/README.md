@@ -12,11 +12,14 @@
 
 12 月 8 日的指数日包收录 3,504 条记录。12 月 7 日有记录的指数中，有 2,272 支缺少 12 月 8 日的记录。12 月 4 日的指数日包仍为 5,309 条记录。
 
+股票分钟线覆盖 2023-01-03 至 2026-12-07，共 19 个 Parquet 包。2023 至 2025 年为年包，2026 年 1 至 11 月为月包，12 月已发布交易日为日包。[分钟线索引](cn/stock/base/1m/index.json) · [最新日包](cn/stock/base/1m/2026/12/20261207.parquet.json)
+
 安装支持当前数据共享标准的 FQDB 后，可在看板点「更新磁力链接」，也可用命令行同步。新包和修订继续使用同一个官方地址。PyPI 0.1.2 可使用含原有 105 个包的固定快照。[0.1.2 目录快照](https://raw.githubusercontent.com/FactorMatrix/FreeQuantDB/f0b7c800a6267cea82bd042110b769f376ad4180/catalog/index.json)
 
 ```bash
 fqdb catalog refresh
 fqdb download cn/stock/base --frequency 1d --year 2026
+fqdb download cn/stock/base --frequency 1m --start-date 2026-12-07 --end-date 2026-12-07
 fqdb download cn/etf/base --frequency 1d --year 2026
 fqdb download cn/lof/base --frequency 1d --year 2026
 fqdb download cn/index/base --frequency 1d --year 2026

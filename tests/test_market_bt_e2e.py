@@ -153,7 +153,7 @@ def test_six_formats_independent_day_month_year_bt_and_offline_queries(data_root
             end=days[-1],
             data_dir=period_receiver.config.root,
         )
-        assert len(night) == 1 and str(night.trading_time.iloc[0].date()) == "2026-11-16"
+        assert len(night) == 1 and str(night.datetime.iloc[0].date()) == "2026-11-16"
         assert "trading_date" not in night and "prev_close" not in night
         assert set(night.attrs["selected_sources"]) == {days[-1]}
         overlap = load(
@@ -164,7 +164,7 @@ def test_six_formats_independent_day_month_year_bt_and_offline_queries(data_root
             end=days[-1],
             data_dir=period_receiver.config.root,
         )
-        assert len(overlap) == 2 and not overlap.duplicated(["instrument", "trading_time"]).any()
+        assert len(overlap) == 2 and not overlap.duplicated(["instrument", "datetime"]).any()
         assert not any(client.endpoint() for client in clients)
     finally:
         for client in clients:

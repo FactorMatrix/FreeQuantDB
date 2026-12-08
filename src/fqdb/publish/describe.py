@@ -14,8 +14,9 @@ from ..bt.torrents import create_metadata, make_magnet, torrent_cache_path, vali
 from ..catalog.magnet import MagnetCatalog, dataset_path, package_path, parse_dataset, parse_package
 from ..catalog.magnet_manifest import json_object
 from ..catalog.models import Entry
-from ..catalog.verification import validate_parquet_schema
+from ..catalog.verification import uses_market_minute_index, validate_parquet_schema
 from ..layout import runtime_path
+from ..schema.trading_days import minute_day_groups
 from ..util import FQDBError, atomic_bytes, atomic_json, safe_path, sha256
 from .catalog import _publication_receipt, daily_rows
 from .coverage import check_published_dates
@@ -24,17 +25,29 @@ from .coverage import check_published_dates
 def _package_statistics(path, index):
     instrument_name, time_name = index["instrument_column"], index["time_column"]
     instruments, counts = set(), Counter()
+    native_minute = uses_market_minute_index(index)
     with pq.ParquetFile(path) as parquet:
         validate_parquet_schema(parquet.schema_arrow, index)
         rows = parquet.metadata.num_rows
+        if native_minute:
+            groups = minute_day_groups(parquet)
+            if groups is None:
+                raise FQDBError("Minute Parquet requires a trading-day row-group index")
+            counts.update(
+                {
+                    trading_day: sum(parquet.metadata.row_group(group).num_rows for group in indexes)
+                    for trading_day, indexes in groups.items()
+                }
+            )
         for batch in parquet.iter_batches(columns=[instrument_name, time_name]):
             symbols = batch.column(instrument_name)
             moments = batch.column(time_name)
             if symbols.null_count or moments.null_count:
                 raise FQDBError("Instrument and time fields must not contain nulls")
             instruments.update(symbols.unique().to_pylist())
-            for item in pc.value_counts(pc.cast(moments, pa.date32())).to_pylist():
-                counts[item["values"].isoformat()] += item["counts"]
+            if not native_minute:
+                for item in pc.value_counts(pc.cast(moments, pa.date32())).to_pylist():
+                    counts[item["values"].isoformat()] += item["counts"]
     if not counts or "" in instruments:
         raise FQDBError("Use a period state for empty data, and nonempty identifiers for published rows")
     check_published_dates(counts, index)

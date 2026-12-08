@@ -68,7 +68,7 @@ def market_frame(
                     stamp = pd.Timestamp(d + " 09:31", tz=timezone)
                     if night:
                         stamp = pd.Timestamp(d + " 21:01", tz=timezone) - pd.Timedelta(days=1)
-                    record["trading_time"] = stamp + pd.Timedelta(minutes=minute)
+                    record["datetime"] = stamp + pd.Timedelta(minutes=minute)
                 record.update(
                     {
                         "open": price,

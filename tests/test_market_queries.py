@@ -67,7 +67,7 @@ def test_period_only_future_minute_uses_index_for_night_session(data_root):
     entry = Entry(**result["entries"][0])
     selected = load(schema.id, frequency="1m", data_dir=data_root, start=days[0], end=days[0])
     assert len(selected) == len(entry.symbols) * 2
-    assert selected.trading_time.dt.date.astype(str).unique().tolist() == ["2026-11-16"]
+    assert selected.datetime.dt.date.astype(str).unique().tolist() == ["2026-11-16"]
     assert selected.attrs["selected_sources"] == {days[0]: entry.info_hash}
     narrowed = load(
         schema.id,
@@ -78,7 +78,7 @@ def test_period_only_future_minute_uses_index_for_night_session(data_root):
         start_time="2026-11-16T21:02:00+08:00",
         end_time="2026-11-16T21:02:00+08:00",
     )
-    assert len(narrowed) == len(entry.symbols) and narrowed.trading_time.dt.minute.eq(2).all()
+    assert len(narrowed) == len(entry.symbols) and narrowed.datetime.dt.minute.eq(2).all()
 
 
 def test_conflicting_period_versions_do_not_silently_merge(data_root):
@@ -127,7 +127,7 @@ def test_separate_day_files_with_conflicting_minute_keys_fail_even_paged(data_ro
     store.register(schema)
     first = market_frame("future", "1m", days=[days[0]], symbols=["RB2701.SHFE"], night=True)
     second = market_frame("future", "1m", days=[days[1]], symbols=["RB2701.SHFE"], night=True)
-    second["trading_time"] = first.trading_time.tolist()
+    second["datetime"] = first.datetime.tolist()
     Publisher(store).publish(schema.id, "1m", first)
     Publisher(store).publish(schema.id, "1m", second)
     for limit in (None, 1):

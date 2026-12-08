@@ -43,7 +43,7 @@ def validate_parquet_schema(schema, dataset):
         raise FQDBError("The time column must contain dates or timestamps with a time zone")
 
 
-def _uses_market_minute_index(dataset):
+def uses_market_minute_index(dataset):
     if dataset["frequency"] != "1m" or dataset.get("kind") == "event":
         return False
     try:
@@ -60,7 +60,7 @@ def _uses_market_minute_index(dataset):
 def _coverage(reader, dataset, package):
     instrument, time = dataset["instrument_column"], dataset["time_column"]
     symbols, dates = set(), set()
-    native_index = _uses_market_minute_index(dataset)
+    native_index = uses_market_minute_index(dataset)
     if native_index:
         bounds = period_bounds(package["period_kind"], package["period"])
         assigned = minute_day_groups(reader, *bounds)

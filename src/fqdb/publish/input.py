@@ -6,6 +6,7 @@ import pandas as pd
 import pyarrow.parquet as pq
 
 from ..catalog.models import period_bounds
+from ..schema.trading_days import minute_day_groups
 from ..util import FQDBError
 from ..validation.quality import validate
 
@@ -105,12 +106,14 @@ def _parquet_days(source, schema, frequency, proof, period):
             position += count
         if position != len(proof):
             raise FQDBError("Trading-day proof length does not match Parquet rows")
-    elif period and len(period) == 8:
-        groups = {period_bounds("day", period)[0]: list(range(parquet.num_row_groups))}
     else:
-        raise FQDBError(
-            "Minute Parquet requires reliable external trading-day row-group index; natural dates are not inferred"
-        )
+        groups = minute_day_groups(parquet)
+        if groups is None:
+            if not period or len(period) != 8:
+                raise FQDBError(
+                    "Minute Parquet requires a trading-day row-group index or explicit source dates"
+                )
+            groups = {period_bounds("day", period)[0]: list(range(parquet.num_row_groups))}
     for d, indices in sorted(groups.items()):
         chunks = []
         for i in indices:

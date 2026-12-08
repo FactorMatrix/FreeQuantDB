@@ -57,7 +57,7 @@ def test_exact_market_columns_physical_types_and_compression(data_root, asset, f
         if asset == "future":
             assert all(physical.field(column).type == pa.float64() for column in FUTURES_EXTRA_COLUMNS)
     else:
-        assert physical.field("trading_time").type == pa.timestamp("us", tz="Asia/Shanghai")
+        assert physical.field("datetime").type == pa.timestamp("us", tz="Asia/Shanghai")
         assert "prev_close" not in physical.names and "trading_date" not in physical.names
     actual = pq.read_table(target).to_pandas()
     assert actual.columns.tolist() == list(expected)
@@ -72,7 +72,7 @@ def test_current_contract_roundtrip_frequency_selection(asset):
     assert roundtrip.id == f"cn/{asset}/base" and roundtrip.format_version == 2
     assert list(roundtrip.for_frequency("1d").fields) == list(market_fields("1d", asset=asset))
     assert list(roundtrip.for_frequency("1m").fields) == list(MINUTE_FIELDS)
-    assert roundtrip.for_frequency("1m").primary_key == ["instrument", "trading_time"]
+    assert roundtrip.for_frequency("1m").primary_key == ["instrument", "datetime"]
     assert "prev_close" not in roundtrip.fields_for("1m")
 
 
@@ -286,7 +286,7 @@ def test_minute_without_daily_fields_and_explicit_night_trading_date():
     raw = market_frame("future", "1m", days=["2026-11-17"], night=True)
     result = validate(raw, schema, trading_date="2026-11-17")
     assert "prev_close" not in result and "trading_date" not in result
-    assert result.trading_time.dt.date.eq(date(2026, 11, 16)).all()
+    assert result.datetime.dt.date.eq(date(2026, 11, 16)).all()
     assert result.attrs["trading_dates"] == ["2026-11-17"] * len(result)
     untrusted = raw.copy()
     untrusted.attrs.clear()
@@ -299,7 +299,7 @@ def test_minute_without_daily_fields_and_explicit_night_trading_date():
 def test_external_day_index_stays_aligned_after_sorting_and_identical_deduplication():
     schema = market_schema("future", frequency="1m")
     raw = market_frame("future", "1m", n=2, night=True)
-    expected = dict(zip(zip(raw.instrument, raw.trading_time), raw.attrs["trading_dates"]))
+    expected = dict(zip(zip(raw.instrument, raw.datetime), raw.attrs["trading_dates"]))
     duplicate = pd.concat([raw, raw.iloc[:1]], ignore_index=True)
     duplicate.attrs["trading_dates"] = raw.attrs["trading_dates"] + raw.attrs["trading_dates"][:1]
     reverse = duplicate.iloc[::-1].reset_index(drop=True)
@@ -307,7 +307,7 @@ def test_external_day_index_stays_aligned_after_sorting_and_identical_deduplicat
     normalized = validate(reverse, schema)
     assert len(normalized) == len(raw)
     assert normalized.attrs["trading_dates"] == [
-        expected[key] for key in zip(normalized.instrument, normalized.trading_time)
+        expected[key] for key in zip(normalized.instrument, normalized.datetime)
     ]
     assert list(normalized.columns) == list(MINUTE_FIELDS)
 
@@ -342,11 +342,11 @@ def test_reject_naive_minute_timestamps_and_submicrosecond_truncation():
     schema = market_schema(frequency="1m")
     raw = market_frame(frequency="1m")
     naive = raw.copy()
-    naive.trading_time = naive.trading_time.dt.tz_localize(None)
+    naive.datetime = naive.datetime.dt.tz_localize(None)
     with pytest.raises(FQDBError, match="timezone is required"):
         validate(naive, schema)
     precise = raw.copy()
-    precise.trading_time = precise.trading_time + pd.Timedelta(nanoseconds=1)
+    precise.datetime = precise.datetime + pd.Timedelta(nanoseconds=1)
     with pytest.raises(FQDBError, match="sub-microsecond"):
         validate(precise, schema)
 

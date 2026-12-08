@@ -24,9 +24,11 @@ data/cn/stock/base/1d/2005/2005.parquet
 | --- | --- |
 | 日线通用 | `instrument`、`trading_date`、`open`、`high`、`low`、`close`、`volume`、`amount`、`prev_close` |
 | 期货日线新增 | `settlement`、`prev_settlement`、`open_interest`、`limit_up`、`limit_down` |
-| 分钟 | `instrument`、`trading_time`、`open`、`high`、`low`、`close`、`volume`、`amount` |
+| 分钟 | `instrument`、`datetime`、`open`、`high`、`low`、`close`、`volume`、`amount` |
 
-`instrument` 是字符串，`trading_date` 是日期，`trading_time` 含时区，量价字段是双精度数值。SDK 按本地数据离线查询。缺少可信交易日证据时，跨夜记录的所属交易日显示为待核对。
+`instrument` 是字符串，`trading_date` 是日期，`datetime` 含时区，量价字段是双精度数值。SDK 按本地数据离线查询。分钟包通过 Parquet 文件中的行组索引记录交易日归属，交易日内按 `instrument` 和 `datetime` 排序。缺少可信交易日证据时，所属交易日显示为待核对。
+
+股票分钟的 `instrument` 与股票日线采用相同的命名规则，例如 `000001.SZ` 与 `600000.SH`。分钟包只包含已有的分钟记录，停牌时已有的 K 线保留原值。
 
 期货 `instrument` 包含合约代码和交易所后缀。大商所 `L`、`PP` 和 `V` 的月均价合约保留代码中的 `F`，例如 `L2602F.DCE`。[期货日线字段口径](../catalog/cn/future/base/1d/README.md)
 

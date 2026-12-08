@@ -254,9 +254,9 @@ def get_market_price(
                     last_key[symbol] = values.iloc[-1]
             if frequency == "1m":
                 if bounds[0] is not None:
-                    data = data[data.trading_time >= bounds[0]]
+                    data = data[data[schema.primary_key[1]] >= bounds[0]]
                 if bounds[1] is not None:
-                    data = data[data.trading_time <= bounds[1]]
+                    data = data[data[schema.primary_key[1]] <= bounds[1]]
             if limit is not None:
                 skip = min(len(data), max(0, offset - seen))
                 seen += len(data)
