@@ -23,6 +23,7 @@ from ..publish.paths import (
 
 _VERIFICATION_COLUMN = "CASE WHEN b.hash IS NULL THEN 'full' ELSE 'bt' END AS verification"
 _REVISION_ORDER = "ABS(version),version DESC"
+FINISHED_TASK_STATES = frozenset({"complete", "failed", "cancelled"})
 
 
 class Store:
@@ -46,7 +47,9 @@ class Store:
             CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY,body TEXT NOT NULL,status TEXT,
                 reason TEXT,progress REAL DEFAULT 0,attempts INTEGER DEFAULT 0,
                 updated_at TEXT,next_retry REAL DEFAULT 0,metrics TEXT DEFAULT '{}');
+            CREATE TABLE IF NOT EXISTS hidden_task_history(id TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS reports(id INTEGER PRIMARY KEY,created_at TEXT,body TEXT);
+            CREATE TABLE IF NOT EXISTS local_removals(id TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS verified_versions(hash TEXT PRIMARY KEY,
                 verified_at TEXT,mtime_ns INTEGER,size INTEGER);
             CREATE TABLE IF NOT EXISTS bt_verified_versions(hash TEXT PRIMARY KEY);
@@ -62,6 +65,11 @@ class Store:
         with FileLock(runtime_path(self.root, "state") / "market-publish.lock", timeout=30):
             for path in commits.glob("*.json"):
                 body = json.loads(path.read_text())
+                if body.get("kind") == "local_delete":
+                    from .local_delete import recover_local_deletion
+
+                    recover_local_deletion(self, path, body)
+                    continue
                 candidate = Entry(**body["new"]).validate(self.root)
                 with self.db() as c:
                     active = c.execute(
@@ -523,6 +531,7 @@ class Store:
                     "updated_at=? WHERE id=?",
                     (now(), identity),
                 )
+                c.execute("DELETE FROM hidden_task_history WHERE id=?", (identity,))
         return identity
 
     def enqueue_subscription(self, entries, subscription_id):
@@ -566,10 +575,14 @@ class Store:
     def _task_record(row):
         return dict(row) | {"body": json.loads(row["body"]), "metrics": json.loads(row["metrics"])}
 
-    def tasks(self, *, newest_first=False):
+    def tasks(self, *, newest_first=False, visible_only=False):
         direction = "DESC" if newest_first else "ASC"
+        where = (
+            " WHERE NOT EXISTS (SELECT 1 FROM hidden_task_history WHERE id=tasks.id)"
+            if visible_only else ""
+        )
         with self.db() as c:
-            rows = c.execute(f"SELECT * FROM tasks ORDER BY updated_at {direction},id").fetchall()
+            rows = c.execute(f"SELECT * FROM tasks{where} ORDER BY updated_at {direction},id").fetchall()
         return [self._task_record(row) for row in rows]
 
     def task(self, id):
@@ -588,6 +601,29 @@ class Store:
                 "UPDATE tasks SET " + ",".join(f"{k}=?" for k in values) + " WHERE id=?",
                 (*values.values(), id),
             )
+            if "status" in values and values["status"] not in FINISHED_TASK_STATES:
+                c.execute("DELETE FROM hidden_task_history WHERE id=?", (id,))
+
+    def remove_task_history(self, id):
+        if not isinstance(id, str) or not id:
+            raise FQDBError("缺少下载任务编号。")
+        with self.db() as c:
+            c.execute("BEGIN IMMEDIATE")
+            task = c.execute("SELECT status FROM tasks WHERE id=?", (id,)).fetchone()
+            if task is None:
+                raise FQDBError("找不到下载任务。")
+            if task["status"] not in FINISHED_TASK_STATES:
+                raise FQDBError("只能删除已结束的下载记录。")
+            return {"removed": c.execute("INSERT OR IGNORE INTO hidden_task_history VALUES(?)", (id,)).rowcount}
+
+    def clear_task_history(self):
+        """Hide finished rows while retaining task decisions for scheduled downloads."""
+        with self.db() as c:
+            removed = c.execute(
+                "INSERT OR IGNORE INTO hidden_task_history SELECT id FROM tasks WHERE status IN (?,?,?)",
+                tuple(FINISHED_TASK_STATES),
+            ).rowcount
+        return {"removed": removed}
 
     def report(self, body):
         with self.db() as c:

@@ -20,6 +20,7 @@ from .adapters import UpstreamSources
 from .catalogs import Catalogs
 from .checks import Checks
 from .jobs import Jobs
+from .local_data import LocalData
 from .peers import PeerSettings
 from .seeding import Seeding
 from .subscriptions import Subscriptions
@@ -56,6 +57,7 @@ class Owner:
         self.checks = Checks(self.store, self.lock, self.transfers.activate)
         self.publisher = Publisher(self.store, verify_seed=lambda entry: self.seeding.verify(entry))
         self.catalogs = Catalogs(self)
+        self.local_data = LocalData(self)
         self.upstream = UpstreamSources(self)
         self.public_jobs = {
             "check": lambda args, progress: self.checks.check(**args, progress=progress),

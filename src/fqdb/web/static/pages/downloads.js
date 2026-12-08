@@ -1,14 +1,11 @@
 import { matchesCatalogScope, mountCatalogTree } from "../components/catalog-tree.js";
+import { mountDeleteLocalDialog } from "../components/delete-local-dialog.js";
 import { mountDownloadDialog } from "../components/download-dialog.js";
 import { mountSubscriptionDialog } from "../components/subscriptions.js";
 import { transferButtons, transferDialogs, updateSubscribeButton } from "../components/dataset-transfer.js";
-import { $, esc, num, empty, categoryLabel, datasetLabel, label, shortTime } from "../ui.js";
+import { $, esc, num, empty, categoryLabel, datasetLabel, shortTime } from "../ui.js";
 
 const keyOf = ({ dataset, frequency }) => `${dataset}/${frequency}`;
-const transferStates = [
-  "downloading", "fetching_metadata", "preparing", "checking", "validating", "moving", "queued",
-  "retry_wait", "waiting_metadata_peers", "waiting_peers", "paused", "failed", "cancelled", "complete",
-];
 
 function scopeRows(datasets, subscriptions) {
   const rows = new Map(datasets.map((row) => {
@@ -26,24 +23,6 @@ function scopeRows(datasets, subscriptions) {
   return rows;
 }
 
-function scopeProgress(groups) {
-  const progress = new Map();
-  for (const group of groups) {
-    const key = keyOf(group);
-    const total = progress.get(key) || { count: 0, byCount: 0, size: 0, bySize: 0, counts: {}, sized: true };
-    total.count += group.total;
-    total.byCount += group.progress * group.total;
-    total.sized &&= group.size != null;
-    const weight = Math.max(group.size || 0, 1);
-    total.size += weight;
-    total.bySize += group.progress * weight;
-    for (const [state, count] of Object.entries(group.counts))
-      total.counts[state] = (total.counts[state] || 0) + count;
-    progress.set(key, total);
-  }
-  return progress;
-}
-
 function subscriptionStart(subscription) {
   if (!subscription) return '<span class="muted">未订阅</span>';
   const { body, next_run: next } = subscription;
@@ -55,16 +34,14 @@ function subscriptionStart(subscription) {
   return `<span>${esc(start)}</span>${note ? `<small class="scope-meta">${esc(note)}</small>` : ""}`;
 }
 
-function transferProgress(total, ready, error) {
-  if (!total?.count) return `<span class="muted">${error ? "进度暂不可用" : ready ? "暂无下载任务" : "正在读取进度…"}</span>`;
-  const ratio = Math.max(0, Math.min(1, total.sized ? total.bySize / total.size : total.byCount / total.count));
-  const state = transferStates.find((key) => total.counts[key]);
-  const done = total.counts.complete || 0;
-  const detail = state === "complete" || total.count === 1 ? label(state)
-    : `${label(state)} · ${num(done)} / ${num(total.count)} 项完成`;
-  const note = error ? `${detail} · 等待刷新` : detail;
-  return `<div class="progress-cell"><progress max="1" value="${ratio}" aria-label="下载进度"></progress>
-    <span>${Math.round(ratio * 100)}%</span></div><small class="scope-meta">${esc(note)}</small>`;
+function localCoverage(ranges) {
+  if (!ranges.length) return '<span class="muted">无本地数据</span>';
+  const [first, ...rest] = ranges.map(({ start_date, end_date }) =>
+    esc(start_date === end_date ? start_date : `${start_date} 至 ${end_date}`),
+  );
+  return `<span>${first}</span>${rest.length ? `<details class="scope-local-ranges">
+    <summary>另有 ${num(rest.length)} 段</summary><ul>${rest.map((range) => `<li>${range}</li>`).join("")}</ul>
+    </details>` : ""}`;
 }
 
 export async function downloads(ctx) {
@@ -88,14 +65,15 @@ export async function downloads(ctx) {
         <div id="transfer-datasets">
           <table class="scope-transfer-table">
             <thead><tr><th scope="col">数据集</th><th scope="col">订阅起始</th>
-              <th scope="col">下载状态</th><th scope="col">操作</th></tr></thead>
+              <th scope="col">已有数据范围</th><th scope="col">操作</th></tr></thead>
             <tbody></tbody>
           </table>
           <div id="transfer-empty"></div>
         </div>
       </section>
     </div>
-    ${transferDialogs}`;
+    ${transferDialogs}
+    <dialog id="delete-local-dialog" class="drawer" aria-labelledby="delete-local-title"></dialog>`;
 
   const list = $("#transfer-datasets");
   const table = $("table", list);
@@ -110,12 +88,11 @@ export async function downloads(ctx) {
   let treeSnapshot;
   let subscriptions = [];
   let subscriptionsReady = false;
+  let canDeleteLocal = false;
   let subscriptionsRequest;
-  let progress = new Map();
-  let progressReady = false;
-  let progressError = false;
-  let progressRequest;
-  const download = mountDownloadDialog(ctx, $("#download-dialog"), refreshProgress);
+  const download = mountDownloadDialog(ctx, $("#download-dialog"));
+  const deleteLocal = mountDeleteLocalDialog(ctx, $("#delete-local-dialog"),
+    () => Promise.all([refreshLocalData(), refreshSubscriptions()]));
   const subscription = mountSubscriptionDialog(ctx, $("#subscription-editor"), async () => {
     if (subscriptionsRequest) await subscriptionsRequest.catch(() => {});
     await refreshSubscriptions();
@@ -125,6 +102,7 @@ export async function downloads(ctx) {
     subscriptionsRequest ||= ctx.api("settings").then((result) => {
       if (!ctx.live()) return;
       subscriptions = result.subscriptions;
+      canDeleteLocal = result.local_data_can_delete === true;
       subscription.update(subscriptions, result.settings.sources[0] ?? result.default_catalog_source);
       subscriptionsReady = true;
       schedule.disabled = false;
@@ -133,20 +111,9 @@ export async function downloads(ctx) {
     return subscriptionsRequest;
   }
 
-  function refreshProgress() {
-    progressRequest ||= ctx.api("tasks", { limit: 1 }).then((result) => {
-      if (!ctx.live()) return;
-      progress = scopeProgress(result.groups);
-      progressReady = true;
-      progressError = false;
-      drawRows();
-    }).catch(() => {
-      if (ctx.live()) {
-        progressError = true;
-        drawRows();
-      }
-    }).finally(() => { progressRequest = null; });
-    return progressRequest;
+  async function refreshLocalData() {
+    await ctx.reloadSummary();
+    if (ctx.live()) drawRows();
   }
 
   function createRow(row) {
@@ -156,8 +123,10 @@ export async function downloads(ctx) {
     el.innerHTML = `
       <td class="scope-transfer-identity"><strong class="scope-name"></strong><small class="scope-meta scope-frequency"></small></td>
       <td class="scope-subscription-start"></td>
-      <td class="scope-transfer-progress"></td>
-      <td class="scope-transfer-actions">${transferButtons}</td>`;
+      <td class="scope-transfer-coverage"></td>
+      <td class="scope-transfer-actions">${transferButtons}
+        <button type="button" class="button" data-delete-local aria-haspopup="dialog"
+          aria-controls="delete-local-dialog" hidden>删除本地数据</button></td>`;
     elements.set(row.key, el);
     return el;
   }
@@ -202,25 +171,33 @@ export async function downloads(ctx) {
       frequency.textContent = categoryLabel(row, "frequency");
       frequency.title = row.key;
       updateSubscribeButton($("[data-subscribe]", el), row.subscription, subscriptionsReady);
+      $("[data-delete-local]", el).hidden = !canDeleteLocal;
       $(".scope-subscription-start", el).innerHTML = subscriptionsReady
         ? subscriptionStart(row.subscription) : '<span class="muted">正在读取订阅…</span>';
-      $(".scope-transfer-progress", el).innerHTML = transferProgress(progress.get(row.key), progressReady, progressError);
+      const coverage = $(".scope-transfer-coverage", el);
+      const ranges = row.local_ranges ?? [];
+      const rangeSnapshot = JSON.stringify(ranges);
+      if (coverage.dataset.ranges !== rangeSnapshot) {
+        coverage.innerHTML = localCoverage(ranges);
+        coverage.dataset.ranges = rangeSnapshot;
+      }
     }
   }
 
   list.onclick = (event) => {
-    const button = event.target.closest("[data-subscribe], [data-download]");
+    const button = event.target.closest("[data-subscribe], [data-download], [data-delete-local]");
     if (!button) return;
     const row = rows.get(button.closest("[data-scope]").dataset.scope);
     if (!row) return;
     if (button.hasAttribute("data-subscribe")) subscription.open(row, button);
-    else download(row, {}, button);
+    else if (button.hasAttribute("data-download")) download(row, {}, button);
+    else deleteLocal(row, button);
   };
   schedule.onclick = () => subscription.open(null, schedule);
   drawRows();
   ctx.run(refreshSubscriptions);
-  ctx.run(refreshProgress);
+  if (ctx.routeChanged) ctx.run(refreshLocalData);
   if (presetKey && elements.has(presetKey))
     download(rows.get(presetKey), preset, $("[data-download]", elements.get(presetKey)));
-  ctx.poll = () => Promise.all([refreshSubscriptions(), refreshProgress()]);
+  ctx.poll = refreshSubscriptions;
 }

@@ -174,6 +174,7 @@ def create_app(owner, token, *, require_gateway_session=False):
             result = dashboard.view(view, dict(request.query_params))
             if view == "settings":
                 result["easytier_can_manage"] = local_management(request)
+                result["local_data_can_delete"] = result["easytier_can_manage"]
                 result["easytier_can_manage_seed"] = seed_management(request)
                 result["easytier_can_join_public"] = (
                     result["easytier_can_manage"] and owner.public_easytier.status()["supported"]

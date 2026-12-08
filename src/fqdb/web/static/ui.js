@@ -168,6 +168,10 @@ export function datasetOptions(rows, selected) {
     .join("");
 }
 const reasons = {
+  local_data_deleted: [
+    "本地数据已删除",
+    "需要时可从数据订阅重新下载。",
+  ],
   manual_resume_required: [
     "等待手动恢复",
     "此任务尚未在本次运行中激活，可点击恢复继续下载。",

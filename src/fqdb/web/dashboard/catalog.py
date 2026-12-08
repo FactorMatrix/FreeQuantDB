@@ -2,6 +2,7 @@
 
 from collections import Counter, defaultdict
 import csv
+from datetime import date
 from io import StringIO
 import json
 
@@ -38,6 +39,17 @@ def _edge(packages, name, function):
     return function((p[name] for p in packages if p.get(name)), default=None)
 
 
+def _local_ranges(packages):
+    intervals = sorted(package["local_range"] for package in packages if package.get("local_range"))
+    ranges = []
+    for start, end in intervals:
+        if ranges and date.fromisoformat(start).toordinal() <= date.fromisoformat(ranges[-1]["end_date"]).toordinal() + 1:
+            ranges[-1]["end_date"] = max(ranges[-1]["end_date"], end)
+        else:
+            ranges.append({"start_date": start, "end_date": end})
+    return ranges
+
+
 def _scope_stats(dataset, packages):
     local = [p for p in packages if p["local_status"] in ("available", "invalid", "new_version")]
     counts = Counter(p["status"] for p in packages)
@@ -56,6 +68,7 @@ def _scope_stats(dataset, packages):
     return dataset | {
         "published": len(packages),
         "local": len(local),
+        "local_ranges": _local_ranges(packages),
         "bytes": sum((p.get("observed") or {}).get("size_bytes") or 0 for p in local),
         "published_rows": published_rows,
         "published_instruments": (
@@ -153,13 +166,30 @@ class CatalogViews:
 
     def _snapshot(self, *, catalog_path=None, scope=None, readonly=False):
         catalog = self.owner.catalogs.inspect(catalog_path=catalog_path, scope=scope, readonly=readonly)
+        previous_hashes = {
+            package["local_hash"] for package in catalog["packages"]
+            if package["local_status"] == "new_version" and package.get("local_hash")
+        }
+        earlier = self.owner.store.entries_by_hash(previous_hashes) if previous_hashes else {}
         groups = defaultdict(list)
         packages = []
         for package in catalog["packages"]:
             task = package.get("task")
+            observed = package.get("observed") or {}
+            local_range = None
+            if package["local_status"] == "available":
+                start = observed.get("start_date") or package.get("start_date")
+                end = observed.get("end_date") or package.get("end_date")
+                if start and end:
+                    local_range = (start, end)
+            elif package["local_status"] == "new_version" and observed.get("size_bytes"):
+                active = earlier.get(package.get("local_hash"))
+                if active:
+                    local_range = (active.start, active.end)
             row = package | {
                 "status": _package_status(package, task),
                 "task": task_row(task) if task else None,
+                "local_range": local_range,
             }
             groups[row["scope"]].append(row)
             packages.append(row)
@@ -177,7 +207,10 @@ class CatalogViews:
         if include_runtime not in ("true", "false"):
             raise FQDBError("include_runtime must be true or false")
         datasets, packages, groups, issues = self._snapshot()
-        tasks = [self.owner.transfers.task_state(task) for task in self.owner.store.tasks(newest_first=True)]
+        tasks = [
+            self.owner.transfers.task_state(task)
+            for task in self.owner.store.tasks(newest_first=True, visible_only=True)
+        ]
         rows = []
         for dataset in datasets:
             scoped = groups[dataset["scope"]]

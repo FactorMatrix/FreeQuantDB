@@ -28,15 +28,20 @@ const filters = [
   ["failed", "失败"],
   ["cancelled", "已取消"],
 ];
+const finishedStates = new Set(["complete", "failed", "cancelled"]);
 const queueLimit = 20;
 const scopeKey = (row) => [row.dataset, row.frequency].filter(Boolean).join("/");
 const scopeLabel = (row) => row.market ? `${datasetLabel(row)} · ${categoryLabel(row, "frequency")}` : scopeKey(row);
 const taskLabel = (state) => ({ waiting_metadata_peers: "等待种子节点", waiting_peers: "等待数据节点" })[state] || label(state);
 
 function taskActions(task) {
-  if (task.status === "complete") return '<span class="muted">—</span>';
-  const operations = ["failed", "cancelled"].includes(task.status) ? [["retry", "重试"]]
-    : [[task.status === "paused" ? "resume" : "pause", task.status === "paused" ? "继续" : "暂停"], ["cancel", "取消"]];
+  const operations = [];
+  if (finishedStates.has(task.status)) {
+    if (task.status !== "complete") operations.push(["retry", "重试"]);
+    operations.push(["remove-history", "删除记录"]);
+  } else {
+    operations.push(task.status === "paused" ? ["resume", "继续"] : ["pause", "暂停"], ["cancel", "取消"]);
+  }
   return operations.map(([operation, title]) =>
     `<button type="button" class="button button-small" data-task="${esc(task.id)}" data-operation="${operation}">${title}</button>`,
   ).join("");
@@ -97,7 +102,10 @@ async function downloadQueue(ctx, panel) {
   const pending = new Set();
   panel.innerHTML = `
     <section id="download-queue" class="panel" aria-labelledby="download-list-title">
-      <div class="panel-header"><h2 id="download-list-title">下载任务</h2><a class="text-link" href="#/downloads">发起下载</a></div>
+      <div class="panel-header"><h2 id="download-list-title">下载任务</h2><div class="action-row">
+        <button type="button" class="button button-small" id="clear-download-history">清空已结束记录</button>
+        <a class="text-link" href="#/downloads">发起下载</a>
+      </div></div>
       <div class="download-queue-tools">
         <div class="download-queue-filters" role="group" aria-label="下载状态">
           ${filters.map(([key, title]) => `<button type="button" class="button button-small" data-download-filter="${key}" aria-pressed="${key === filter}">${title}</button>`).join("")}
@@ -124,6 +132,7 @@ async function downloadQueue(ctx, panel) {
   const source = $("#download-queue-scope", panel);
   const headings = $(".download-queue-columns", panel);
   const blank = $("#download-queue-empty", panel);
+  const clearHistory = $("#clear-download-history", panel);
 
   async function paint() {
     const generation = ++request;
@@ -196,20 +205,40 @@ async function downloadQueue(ctx, panel) {
     offset = 0;
     refreshSection();
   };
+  clearHistory.onclick = () => {
+    if (!window.confirm("清空所有已结束的下载记录？")) return;
+    clearHistory.disabled = true;
+    ctx.run(async () => {
+      try {
+        const result = await ctx.act("task_history_clear", {});
+        if (ctx.live()) {
+          await Promise.all([paint(), ctx.reloadSummary()]);
+          ctx.toast(result.removed ? `已清除 ${result.removed} 条下载记录` : "没有可清除的下载记录");
+        }
+      } finally {
+        clearHistory.disabled = false;
+      }
+    });
+  };
   list.onclick = (event) => {
     const target = event.target.closest("[data-task], [data-package]");
     if (!target) return;
     if (target.dataset.package) return openPackage(ctx, target.dataset.package);
     const { task: identity, operation } = target.dataset;
-    if (pending.has(identity)) return;
+    const removeHistory = operation === "remove-history";
+    if (pending.has(identity) || (removeHistory && !window.confirm("删除这条下载记录？"))) return;
     const hadFocus = document.activeElement === target;
     pending.add(identity);
     ++request;
     $$("[data-operation]", elements.get(identity)).forEach((button) => { button.disabled = true; });
     ctx.run(async () => {
       try {
-        await ctx.act("task", { id: identity, operation });
-        if (ctx.live()) await paint();
+        if (removeHistory) await ctx.act("task_history_remove", { id: identity });
+        else await ctx.act("task", { id: identity, operation });
+        if (ctx.live()) {
+          if (removeHistory) await Promise.all([paint(), ctx.reloadSummary()]);
+          else await paint();
+        }
       } finally {
         pending.delete(identity);
         const row = elements.get(identity);
@@ -217,6 +246,8 @@ async function downloadQueue(ctx, panel) {
           const buttons = $$("[data-operation]", row);
           buttons.forEach((button) => { button.disabled = false; });
           if (hadFocus && document.activeElement === document.body) buttons[0]?.focus({ preventScroll: true });
+        } else if (removeHistory && hadFocus && ctx.live() && document.activeElement === document.body) {
+          clearHistory.focus({ preventScroll: true });
         }
       }
     });

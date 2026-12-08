@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 
 from ...catalog.magnet import default_catalog_source
 from ...layout import runtime_path
+from ...storage.metadata import FINISHED_TASK_STATES
 from ...util import FQDBError
 from .rows import page, task_row
 
@@ -78,7 +79,6 @@ class OperationViews:
         self, dataset=None, frequency=None, status=None, month=None, offset=0, limit=50, *,
         exact_month=None, status_group=None,
     ):
-        finished = {"complete", "failed", "cancelled"}
         if status_group not in (None, "", "active"):
             raise FQDBError("无效的下载任务状态分类。")
 
@@ -88,7 +88,8 @@ class OperationViews:
             return row["date"][:7] if row["date"] else "—"
 
         rows = [
-            task_row(self.owner.transfers.task_state(task)) for task in self.store.tasks(newest_first=True)
+            task_row(self.owner.transfers.task_state(task))
+            for task in self.store.tasks(newest_first=True, visible_only=True)
         ]
         rows = [
             r
@@ -96,7 +97,7 @@ class OperationViews:
             if (not dataset or r["dataset"] == dataset)
             and (not frequency or r["frequency"] == frequency)
             and (not status or r["status"] == status)
-            and (status_group != "active" or r["status"] not in finished)
+            and (status_group != "active" or r["status"] not in FINISHED_TASK_STATES)
             and (not month or period_key(r).startswith(month))
             and (not exact_month or period_key(r) == exact_month)
         ]

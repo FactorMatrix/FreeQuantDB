@@ -59,7 +59,7 @@ export function mountSubscriptionDialog(ctx, dialog, onChange) {
         <div class="action-row">
           <button class="button button-primary" id="subscribe-submit" type="submit"></button>
           <button class="button" id="subscribe-toggle" type="button" hidden></button>
-          <button class="button" id="subscribe-delete" type="button" hidden>删除</button>
+          <button class="button" id="subscribe-delete" type="button" hidden>删除订阅</button>
         </div>
       </form>
     </div>`;
@@ -98,6 +98,7 @@ export function mountSubscriptionDialog(ctx, dialog, onChange) {
     $("#subscribe-submit", form).textContent = row ? "保存修改" : scope ? "保存订阅" : "保存定时同步";
     toggle.hidden = remove.hidden = !row;
     toggle.textContent = body.enabled === false ? "启用" : "停用";
+    remove.textContent = scope ? "删除订阅" : "删除定时任务";
     const status = $("#subscribe-status", form);
     status.hidden = !row;
     status.textContent = lastCheck(row);

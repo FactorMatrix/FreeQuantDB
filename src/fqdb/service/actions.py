@@ -178,6 +178,10 @@ ACTIONS = {
         locked=True,
         worker=lambda args: args.get("operation") in {"resume", "retry"},
     ),
+    "task_history_remove": Action(lambda owner, args: owner.store.remove_task_history(**args), locked=True),
+    "task_history_clear": Action(lambda owner, args: owner.store.clear_task_history(**args), locked=True),
+    "local_delete_preview": Action(lambda owner, args: owner.local_data.preview(**args), local_only=True),
+    "local_delete": Action(lambda owner, args: owner.local_data.delete(**args), local_only=True),
     "easytier_profile_get": Action(lambda owner, args: gateway_profile(owner.config, args), locked=True, local_only=True),
     "easytier_profile_save": Action(
         lambda owner, args: save_gateway_profile(owner.config, args), locked=True, local_only=True,

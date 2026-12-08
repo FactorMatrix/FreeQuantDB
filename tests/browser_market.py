@@ -23,6 +23,7 @@ os.environ["FQDB_AUTOSTART"] = "0"
 
 from fqdb.catalog.magnet_manifest import SCHEMA_VERSION, dataset_path, package_path
 from fqdb.demo import market_frame, market_schema
+from fqdb.publish.paths import immutable_file
 from fqdb.publish.publisher import Publisher
 from fqdb.schema.market import market_fields
 from fqdb.service.client import Client
@@ -407,7 +408,7 @@ def check_transfer_catalog_tree(page):
         expect(button).to_have_attribute("aria-pressed", "true")
 
     expect(rows).to_have_count(3)
-    expect(transfer_list.get_by_role("columnheader")).to_have_text(["数据集", "订阅起始", "下载状态", "操作"])
+    expect(transfer_list.get_by_role("columnheader")).to_have_text(["数据集", "订阅起始", "已有数据范围", "操作"])
     assert tree.bounding_box()["x"] < transfer_list.bounding_box()["x"]
     expect(tree.locator('[data-catalog-select="cn"]')).to_have_text("样本市场")
     select("cn")
@@ -417,7 +418,7 @@ def check_transfer_catalog_tree(page):
     select("cn/stock")
     expect(rows).to_have_count(1)
     expect(stock).to_be_visible()
-    expect(stock.get_by_role("progressbar", name="下载进度")).to_be_visible()
+    expect(stock.locator(".scope-transfer-coverage")).to_have_text("无本地数据")
     expect(stock.locator("[data-tasks], [data-task], .scope-task-history")).to_have_count(0)
 
     select("cn/etf")
@@ -425,6 +426,7 @@ def check_transfer_catalog_tree(page):
     select("cn/etf/base")
     select("cn/etf/base/1d")
     expect(etf).to_be_visible()
+    expect(etf.locator(".scope-transfer-coverage")).to_contain_text("2026-11-16 至 2026-11-17")
     expect(etf.locator("[data-tasks], [data-task], .scope-task-history")).to_have_count(0)
     page.set_viewport_size({"width": 390, "height": 844})
     assert tree.bounding_box()["y"] < transfer_list.bounding_box()["y"]
@@ -450,6 +452,48 @@ def check_transfer_catalog_tree(page):
     expect(rows).to_have_count(3)
 
 
+def check_delete_local_data(page, client, other_catalog_path):
+    root = client.config.root
+    first, second = [entry for entry, _ in Store(root).active("cn/etf/base", "1d")]
+    catalog = root / "catalog" / package_path("cn/etf/base/1d", first.period)
+    local_file = root / first.file
+    other_file = root / "data" / other_catalog_path.removesuffix(".json")
+    before_catalog = catalog.read_bytes()
+    other_bytes = other_file.read_bytes()
+    page.locator('.sidebar [data-page="downloads"]').click()
+    row = page.locator('#transfer-datasets [data-scope="cn/etf/base/1d"]')
+    trigger = row.get_by_role("button", name="删除本地数据", exact=True)
+    dialog = page.locator("#delete-local-dialog")
+    confirm = dialog.locator("#delete-local-confirm")
+    with page.expect_response("**/api/action/local_delete_preview") as shown:
+        trigger.click()
+    assert shown.value.ok
+    expect(dialog).to_be_visible()
+    expect(confirm).to_be_disabled()
+    expect(dialog.locator('input[name="package"]')).to_have_count(2)
+    dialog.locator("#delete-local-close").click()
+    expect(dialog).to_be_hidden()
+    assert local_file.is_file() and immutable_file(root, first).is_file()
+
+    with page.expect_response("**/api/action/local_delete_preview") as reopened:
+        trigger.click()
+    assert reopened.value.ok
+    entries = reopened.value.json()["items"]
+    selected = next(i for i, item in enumerate(entries) if item["period"] == first.period)
+    dialog.locator('input[name="package"]').nth(selected).check()
+    expect(confirm).to_be_enabled()
+    with page.expect_response("**/api/action/local_delete") as removed:
+        confirm.click()
+    assert removed.value.ok and removed.value.json()["deleted"] == 1
+    expect(dialog).to_be_hidden()
+    coverage = row.locator(".scope-transfer-coverage")
+    expect(coverage).to_contain_text(second.trading_date)
+    expect(coverage).not_to_contain_text(first.trading_date)
+    assert not local_file.exists() and not immutable_file(root, first).exists()
+    assert (root / second.file).is_file() and other_file.read_bytes() == other_bytes
+    assert catalog.read_bytes() == before_catalog
+
+
 def check_download_management(page, client, task_id):
     store = Store(client.config.root)
     completed = next(entry for entry, _ in store.active("cn/etf/base", "1d"))
@@ -464,7 +508,8 @@ def check_download_management(page, client, task_id):
     expect(task).to_contain_text("2026-10")
     expect(task.get_by_role("progressbar", name="下载进度")).to_be_visible()
     expect(finished).to_contain_text("100%")
-    expect(finished.locator("[data-operation]")).to_have_count(0)
+    expect(finished.locator("[data-operation]")).to_have_count(1)
+    expect(finished.get_by_role("button", name="删除记录", exact=True)).to_be_visible()
     scopes = queue.locator("#download-queue-scope")
     scopes.select_option("cn/etf/base/1d")
     expect(finished).to_be_visible()
@@ -506,7 +551,23 @@ def check_download_management(page, client, task_id):
     select("active")
     assert operation("cancel") == "cancelled"
     expect(task).to_have_count(0)
+
+    select("all")
+    page.once("dialog", lambda dialog: dialog.accept())
+    with page.expect_response("**/api/action/task_history_remove") as removed:
+        finished.get_by_role("button", name="删除记录", exact=True).click()
+    assert removed.value.ok and removed.value.json()["removed"] == 1
+    expect(finished).to_have_count(0)
+    expect(task).to_be_visible()
     assert store.task(completed_id)["status"] == "complete"
+    assert (store.root / completed.file).is_file()
+
+    page.once("dialog", lambda dialog: dialog.accept())
+    with page.expect_response("**/api/action/task_history_clear") as cleared:
+        queue.get_by_role("button", name="清空已结束记录", exact=True).click()
+    assert cleared.value.ok and cleared.value.json()["removed"] == 1
+    expect(task).to_have_count(0)
+    assert store.task(task_id)["status"] == "cancelled"
     page.locator('.sidebar [data-page="downloads"]').click()
 
 
@@ -896,6 +957,7 @@ def main():
             check_query_catalog_tree(page)
             (mirror / "broken-index.json").rename(mirror / "index.json")
             check_catalog_source(page, client, mirror)
+            check_delete_local_data(page, client, local_path)
             page.locator("#exit-gateway").click()
             page.locator("#confirm-shutdown").click()
             expect(page.locator("#connection")).to_contain_text("后台服务已关闭")
@@ -903,8 +965,8 @@ def main():
         assert errors == [], errors
         print(
             "Chromium verified searchable catalog, mobile width, coverage filters, package audit, "
-            "per-source probe and refresh, subscriptions, download setup, individual download controls, "
-            "failure retention, and query and subscription filters via the catalog tree."
+            "per-source probe and refresh, subscriptions, local package deletion, download setup, controls, "
+            "history removal, failure retention, and query and subscription filters via the catalog tree."
         )
     finally:
         if client.endpoint():
