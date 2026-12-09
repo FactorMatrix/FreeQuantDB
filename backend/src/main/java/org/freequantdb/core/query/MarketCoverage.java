@@ -31,7 +31,7 @@ public class MarketCoverage implements ManagementDomain {
         };
     }
 
-    record Entry(String period, String hash, Set<String> days, boolean sparse, boolean observed) {}
+    record Entry(String period, String hash, List<String> days, boolean sparse, boolean observed) {}
 
     record Audit(
             String start,

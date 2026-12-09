@@ -10,6 +10,52 @@ import java.util.*;
 
 class QueryContractTest {
     @Test
+    void auditsPreserveDeclaredDayOrderAndResolveLongRevisionNumbers() {
+        var days = List.of("2025-01-03", "2025-01-02");
+        var entry = new MarketCoverage.Entry("202501", "a", days, false, true);
+        var audit =
+                (Map<?, ?>)
+                        MarketCoverage.coverage(
+                                new MarketCoverage.Audit(
+                                        null,
+                                        null,
+                                        List.of(entry),
+                                        List.of(entry),
+                                        new TreeSet<>(days)));
+        assertEquals(days, new ArrayList<>(((Map<?, ?>) audit.get("sources")).keySet()));
+        var low =
+                new LocalSources.Source(
+                        "a",
+                        "202501",
+                        false,
+                        4L,
+                        days.get(1),
+                        days.get(0),
+                        true,
+                        days,
+                        days,
+                        Map.of());
+        var high =
+                new LocalSources.Source(
+                        "b",
+                        "202501",
+                        false,
+                        (long) Integer.MAX_VALUE + 1,
+                        days.get(1),
+                        days.get(0),
+                        true,
+                        days,
+                        days,
+                        Map.of());
+        var sources =
+                (Map<?, ?>)
+                        LocalSources.choose(
+                                new LocalSources.Query(
+                                        days, Map.of(), Map.of(), List.of(low, high)));
+        assertEquals(Map.of(days.get(0), "b", days.get(1), "b"), sources.get("chosen"));
+    }
+
+    @Test
     void projectsKeysOnceAndPreservesRequestedOrder() {
         var service = new QuerySelection();
         var args =

@@ -32,9 +32,29 @@ from fqdb.backend.services.sdk_download import range_plan
 from fqdb.util import FQDBError, atomic_bytes
 from fqdb.validation.files import validate_parquet
 from fqdb.validation.quality import validate
+from fqdb.validation import quality
 from fqdb.web.app import create_app
 
 FUTURES_EXTRA_COLUMNS = ("settlement", "prev_settlement", "open_interest", "limit_up", "limit_down")
+
+
+def test_native_quality_plugins_run_in_declared_order(monkeypatch):
+    called = []
+
+    def checker(name):
+        def check(frame):
+            called.append(name)
+            return [name + "-1", name + "-2"]
+        return check
+
+    for name in ("first", "last"):
+        monkeypatch.setitem(quality.RULES, name, checker(name))
+    schema = replace(market_schema(frequency="1d"), rules=["first", "unknown", "last"])
+    frame = quality.normalize(market_frame(), schema)
+    assert quality.errors(frame, schema) == [
+        "first-1", "first-2", "quality plugin unavailable: unknown", "last-1", "last-2"
+    ]
+    assert called == ["first", "last"]
 
 
 @pytest.mark.parametrize("asset", ["stock", "etf", "lof", "future"])

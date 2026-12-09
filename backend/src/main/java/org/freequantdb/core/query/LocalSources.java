@@ -14,7 +14,7 @@ public class LocalSources implements ManagementDomain {
             String hash,
             String period,
             boolean sparse,
-            int version,
+            long version,
             String start,
             String end,
             boolean indexed,
@@ -56,7 +56,7 @@ public class LocalSources implements ManagementDomain {
         var order =
                 Comparator.<Source>comparingInt(s -> -s.period().length())
                         .thenComparing(Source::sparse)
-                        .thenComparing(Comparator.comparingInt(Source::version).reversed());
+                        .thenComparing(Comparator.comparingLong(Source::version).reversed());
         var chosen = new LinkedHashMap<String, String>();
         var missing = new ArrayList<String>();
         var stale = new ArrayList<String>();

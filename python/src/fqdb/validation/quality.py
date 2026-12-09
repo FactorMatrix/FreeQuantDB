@@ -150,15 +150,17 @@ def _market_errors(frame, schema, trading_date, trading_dates, check_units):
         "calendar": schema.calendars.get(frequency) or [], "windows": windows,
         "rules": schema.rules, "plugins": list(RULES),
     })
-    # Run native, caller-supplied checks on the original frame. Insert their findings in declared rule order.
     failures = result["errors"]
-    for extension in reversed(result["plugins"]):
-        position = extension["position"]
-        failures[position:position] = RULES[extension["name"]](frame)
     values = frame.instrument.dropna()
     wrong = invalid_symbols(values.unique(), schema.asset, schema.market)
-    if wrong:
-        diagnostics = [f"row {index}: {wrong[value]}" for index, value in values[values.isin(wrong)].items()]
-        position = result["symbolPosition"]
-        failures[position:position] = diagnostics
+    diagnostics = [f"row {index}: {wrong[value]}" for index, value in values[values.isin(wrong)].items()] if wrong else []
+    position = result["symbolPosition"]
+    failures[position:position] = diagnostics
+    # Caller-supplied checks receive the original native frame in the order declared by the schema.
+    inserted = len(diagnostics)
+    for extension in result["plugins"]:
+        findings = list(RULES[extension["name"]](frame))
+        position = extension["position"] + inserted
+        failures[position:position] = findings
+        inserted += len(findings)
     return failures
