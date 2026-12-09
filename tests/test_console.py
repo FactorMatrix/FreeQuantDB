@@ -190,6 +190,23 @@ def test_summary_can_omit_native_status(console_client, monkeypatch):
     assert client.get("/api/console/summary", params={"include_runtime": "invalid"}).status_code == 400
 
 
+def test_catalog_views_read_without_the_catalog_write_lock(console_client, monkeypatch):
+    client, owner = console_client
+    catalog = owner.catalogs.catalog
+
+    def reject_lock():
+        pytest.fail("Dashboard reads must not acquire the catalog write lock")
+
+    monkeypatch.setattr(catalog, "_locked", reject_lock)
+    assert console(client, "summary")["totals"]["local_files"] == 2
+    assert console(client, "dataset")["schema"]["query_supported"]
+    packages = console(client, "browse")["items"]
+    assert len(packages) == 2
+    response = client.get("/api/console/package", params={"catalog_path": packages[0]["path"]})
+    assert response.status_code == 200
+    assert response.json()["version_status"] == "current"
+
+
 def test_catalog_views_only_inspect_the_selected_scope_or_package(console_client, monkeypatch):
     from fqdb.catalog import magnet
 

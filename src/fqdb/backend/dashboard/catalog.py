@@ -145,8 +145,8 @@ class CatalogViews:
     def __init__(self, owner):
         self.owner = owner
 
-    def _snapshot(self, *, catalog_path=None, scope=None, readonly=False):
-        catalog = self.owner.catalogs.inspect(catalog_path=catalog_path, scope=scope, readonly=readonly)
+    def _snapshot(self, *, catalog_path=None, scope=None):
+        catalog = self.owner.catalogs.inspect(catalog_path=catalog_path, scope=scope, readonly=True)
         previous_hashes = {
             package["local_hash"] for package in catalog["packages"]
             if package["local_status"] == "new_version" and package.get("local_hash")
@@ -273,7 +273,7 @@ class CatalogViews:
         }
 
     def instruments(self, dataset, frequency):
-        datasets, _, groups, _ = self._snapshot(scope=f"{dataset}/{frequency}", readonly=True)
+        datasets, _, groups, _ = self._snapshot(scope=f"{dataset}/{frequency}")
         index = self._scope(datasets, dataset, frequency)
         packages = [package for package in groups[index["scope"]] if query_candidate(package)]
         store = self.owner.store
@@ -294,7 +294,7 @@ class CatalogViews:
         return {"symbols": sorted(symbols)}
 
     def coverage(self, dataset, frequency, first_year=None, last_year=None, year=None, month=None):
-        datasets, rows, _, _ = self._snapshot(scope=f"{dataset}/{frequency}", readonly=True)
+        datasets, rows, _, _ = self._snapshot(scope=f"{dataset}/{frequency}")
         index = self._scope(datasets, dataset, frequency)
         return dataset_coverage(self.owner.store, index, rows, first_year, last_year, year, month)
 
@@ -384,7 +384,7 @@ class CatalogViews:
             metadata = frame.attrs
         else:
             scope = index["scope"]
-            datasets, _, packages, _ = self._snapshot(scope=scope, readonly=True)
+            datasets, _, packages, _ = self._snapshot(scope=scope)
             index = self._scope(datasets, dataset, frequency)
             options = {key: value for key, value in args.items() if key not in ("dataset", "frequency")}
             records, metadata, fields = query_descriptor(
