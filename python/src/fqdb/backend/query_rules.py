@@ -44,9 +44,9 @@ def page_bounds(limit, offset):
 
 
 @lru_cache(maxsize=32)
-def contract_form(frequency, asset, supports_limits, limits):
+def contract_form(frequency, asset, limits):
     return manage("query.contract", {
-        "frequency": frequency, "asset": asset, "supportsLimits": supports_limits, "limits": limits,
+        "frequency": frequency, "asset": asset, "limits": limits,
     })
 
 
@@ -87,3 +87,32 @@ def canonical_shape(schema, current, contract, timezone, variants):
         "meaning": schema.timestamp_meaning, "dateRule": schema.trading_date_rule,
     }))
     return dict(result["fields"]), {k: dict(v) for k, v in result["perFrequency"].items()}
+
+
+@lru_cache(maxsize=32)
+def market_keys(frequency):
+    return tuple(manage("query.marketKeys", {"frequency": frequency}))
+
+
+@lru_cache(maxsize=32)
+def probe_price_index(frequency, declared, asset):
+    return manage("query.probePriceIndex", {"frequency": frequency, "declared": declared, "asset": asset})
+
+
+def requested_price_fields(auto, fields, factos):
+    names = factos if factos is not None else fields
+    return manage("query.priceFields", {"auto": auto, "names": _wire_names([names] if isinstance(names, str) else names)})
+
+
+@lru_cache(maxsize=256)
+def catalog_shape(kind, frequency, declared, adapt, keys, published, current, basic=(), limits=()):
+    return manage("query.catalogShape", {
+        "kind": kind, "frequency": frequency, "declared": declared, "adapt": adapt, "keys": keys,
+        "expectedKeys": market_keys(frequency), "published": published, "current": current,
+        "basic": basic, "limits": limits,
+    })
+
+
+@lru_cache(maxsize=16)
+def market_kind(kind):
+    return manage("query.marketKind", {"kind": kind})

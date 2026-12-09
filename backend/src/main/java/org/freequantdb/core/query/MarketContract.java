@@ -35,10 +35,40 @@ public class MarketContract implements ManagementDomain {
     }
 
     public Set<String> operations() {
-        return Set.of("quality.schema");
+        return Set.of(
+                "quality.schema",
+                "query.catalogShape",
+                "query.priceFields",
+                "query.marketKeys",
+                "query.probePriceIndex",
+                "query.marketKind");
     }
 
     public Object handle(String operation, Map<String, Object> args) {
+        switch (operation) {
+            case "query.marketKind":
+                return marketKind((String) args.get("kind"));
+            case "query.marketKeys":
+                return List.of(
+                        "instrument",
+                        "1d".equals(args.get("frequency")) ? "trading_date" : "datetime");
+            case "query.probePriceIndex":
+                return "1d".equals(args.get("frequency"))
+                        && Boolean.TRUE.equals(args.get("declared"))
+                        && supportsLimits((String) args.get("asset"));
+            case "query.priceFields":
+                {
+                    Object names = args.get("names");
+                    return Boolean.TRUE.equals(args.get("auto"))
+                            && names instanceof List<?> list
+                            && list.stream()
+                                    .anyMatch(n -> "limit_up".equals(n) || "limit_down".equals(n));
+                }
+            case "query.catalogShape":
+                return catalogShape(mapper.convertValue(args, Catalog.class));
+            default:
+                break;
+        }
         var s = mapper.convertValue(args, Shape.class);
         if (!s.marketTimezone().equals(s.timezone()))
             throw new IllegalArgumentException(
@@ -83,6 +113,38 @@ public class MarketContract implements ManagementDomain {
             throw new IllegalArgumentException(
                     "Timestamp semantics and reliable trading-date basis must be declared");
         return Map.of("fields", fields, "perFrequency", per);
+    }
+
+    record Catalog(
+            String kind,
+            String frequency,
+            boolean declared,
+            boolean adapt,
+            List<String> keys,
+            List<String> expectedKeys,
+            List<String> published,
+            List<String> current,
+            List<String> basic,
+            List<String> limits) {}
+
+    static boolean supportsLimits(String asset) {
+        return Set.of("stock", "etf", "lof").contains(asset);
+    }
+
+    private static boolean marketKind(String kind) {
+        return !"event".equals(kind);
+    }
+
+    static String catalogShape(Catalog c) {
+        if (!c.declared()
+                || !marketKind(c.kind())
+                || (c.keys() != null && !c.keys().equals(c.expectedKeys()))) return "descriptor";
+        if (c.published().equals(c.current())) return "current";
+        if (c.adapt() && "1d".equals(c.frequency())) {
+            if (c.published().equals(c.basic())) return "basic";
+            if (c.published().equals(c.limits())) return "limits";
+        }
+        return "descriptor";
     }
 
     private static Map<String, String> canonical(

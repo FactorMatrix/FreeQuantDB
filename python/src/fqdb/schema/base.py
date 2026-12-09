@@ -92,22 +92,24 @@ class Dataset:
             frequency_fields=self.frequency_fields | {self._current_frequency(): self.fields},
         )
 
-    def with_catalog_fields(self, frequency, fields):
-        """Select a native contract that matches the scope's published fields."""
+    def with_catalog_fields(self, frequency, fields, *, kind=None, keys=None, adapt=True):
+        """Resolve a catalog schema for native reads, publication reconstruction or a descriptor query."""
+        from fqdb.backend.query_rules import catalog_shape
         from .market import market_fields
 
-        if list(self.fields_for(frequency)) == fields:
-            return self
-        if frequency != "1d":
+        declared = frequency in self.frequencies
+        current = tuple(self.fields_for(frequency)) if declared else ()
+        basic = market_fields("1d", asset=self.asset)
+        limits = market_fields("1d", asset=self.asset, price_limits=True)
+        selected = catalog_shape(kind, frequency, declared, adapt, tuple(keys) if keys is not None else None,
+                                 tuple(fields), current, tuple(basic), tuple(limits))
+        if selected == "descriptor":
             return None
-        for variant in (False, True):
-            daily = market_fields(frequency, asset=self.asset, price_limits=variant)
-            if list(daily) == fields:
-                return replace(
-                    self, fields=daily if self._current_frequency() == frequency else self.fields,
-                    frequency_fields=self.frequency_fields | {frequency: daily},
-                )
-        return None
+        if selected == "current":
+            return self
+        daily = limits if selected == "limits" else basic
+        return replace(self, fields=daily if self._current_frequency() == frequency else self.fields,
+                       frequency_fields=self.frequency_fields | {frequency: daily})
 
     def to_dict(self):
         result = asdict(self)

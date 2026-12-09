@@ -51,7 +51,8 @@ public class QuerySelection implements ManagementDomain {
                             case "1d" ->
                                     "future".equals(args.get("asset"))
                                             ? "futures"
-                                            : (Boolean.TRUE.equals(args.get("supportsLimits"))
+                                            : (MarketContract.supportsLimits(
+                                                                    (String) args.get("asset"))
                                                             && Boolean.TRUE.equals(
                                                                     args.get("limits"))
                                                     ? "limits"

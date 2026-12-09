@@ -28,7 +28,7 @@ FORMER_MINUTE_FIELDS = {"instrument": "string", "trading_time": "timestamp", **d
 def market_fields(frequency, *, asset="stock", price_limits=False):
     from fqdb.backend.query_rules import contract_form
 
-    form = contract_form(frequency, asset, asset in OPTIONAL_PRICE_LIMIT_ASSETS, bool(price_limits))
+    form = contract_form(frequency, asset, bool(price_limits))
     if form == "limits":
         return DAILY_FIELDS | PRICE_LIMIT_FIELDS
     return dict({"daily": DAILY_FIELDS, "minute": MINUTE_FIELDS, "futures": FUTURES_DAILY_FIELDS}[form])
@@ -43,7 +43,9 @@ def declared_market_fields(frequency, asset, fields):
 
 
 def market_primary_key(frequency):
-    return ["instrument", "trading_date" if frequency == "1d" else "datetime"]
+    from fqdb.backend.query_rules import market_keys
+
+    return list(market_keys(frequency))
 
 
 def validate_instrument(value, asset, *, market=DEFAULT_MARKET):

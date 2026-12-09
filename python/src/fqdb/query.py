@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from math import isfinite
 
-from fqdb.backend.query_rules import check_dates, instruments_filter
+from fqdb.backend.query_rules import check_dates, instruments_filter, requested_price_fields
 from fqdb.backend.repositories.market import (
     get_market_price, published_market_schema, validate_market_query,
 )
@@ -16,7 +16,7 @@ from fqdb.catalog.magnet_manifest import scope_identity
 from fqdb.config import Config
 from fqdb.layout import runtime_path
 from fqdb.schema.assets import MARKET_CONTRACTS
-from fqdb.schema.market import PRICE_LIMIT_FIELDS, market_fields
+from fqdb.schema.market import market_fields
 from fqdb.schema.registry import base_dataset
 from fqdb.service.client import Client
 from fqdb.util import FQDBError, atomic_json, day
@@ -140,10 +140,7 @@ def load(
         raise FQDBError(f"No market query contract for {dataset}")
     descriptor = published_market_schema(store, registered, frequency)
     preflight = descriptor
-    names = [factos] if isinstance(factos, str) else (factos if factos is not None else fields)
-    if auto_download and isinstance(names, (list, tuple)) and any(
-        isinstance(field, str) and field in PRICE_LIMIT_FIELDS for field in names
-    ):
+    if requested_price_fields(auto_download, fields, factos):
         candidate = market_fields(frequency, asset=descriptor.asset, price_limits=True)
         preflight = descriptor.with_catalog_fields(frequency, list(candidate)) or descriptor
     validate_market_query(preflight, frequency, instruments, fields, adjust, start_time, end_time, factos=factos)

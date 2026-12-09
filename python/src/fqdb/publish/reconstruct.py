@@ -106,8 +106,8 @@ def reconstruct_rollup(store, package, path):
         market, asset, _ = dataset_parts(entry.dataset)
         schema = base_dataset(asset, market=market)
     index = MagnetCatalog(store.root).dataset_descriptor(f"{entry.dataset}/{entry.frequency}")
-    if index and index.get("kind") != "event":
-        schema = schema.with_catalog_fields(entry.frequency, index["fields"]) or schema
+    if index:
+        schema = schema.with_catalog_fields(entry.frequency, index["fields"], kind=index.get("kind")) or schema
     schema = schema.for_frequency(entry.frequency)
     path.parent.mkdir(parents=True, exist_ok=True)
     try:

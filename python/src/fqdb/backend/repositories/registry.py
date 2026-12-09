@@ -2,6 +2,7 @@
 
 import json
 
+from fqdb.backend.query_rules import market_kind
 from fqdb.catalog.magnet import MagnetCatalog
 from fqdb.schema.base import Dataset
 from fqdb.schema.market import FORMER_MINUTE_FIELDS, MINUTE_FIELDS
@@ -53,16 +54,15 @@ class RegistryRepository(Database):
 
     def catalog_market_schema(self, index):
         """Return a native market schema only when the catalog declares compatible columns."""
-        if not index or index.get("kind") == "event":
+        if not index or not market_kind(index.get("kind")):
             return None
         schema = self.dataset(index["dataset"], required=False)
+        if schema is None:
+            return None
         frequency = index["frequency"]
-        if schema is None or frequency not in schema.frequencies:
-            return None
-        schema = schema.for_frequency(frequency)
-        if schema.primary_key != [index["instrument_column"], index["time_column"]]:
-            return None
-        return schema if list(schema.fields) == index["fields"] else None
+        compatible = schema.with_catalog_fields(frequency, index["fields"], kind=index.get("kind"),
+                                                keys=[index["instrument_column"], index["time_column"]], adapt=False)
+        return compatible.for_frequency(frequency) if compatible else None
 
     def datasets(self):
         with self.db() as c:

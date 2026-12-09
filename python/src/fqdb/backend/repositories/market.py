@@ -12,13 +12,13 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
-from fqdb.backend.query_rules import check_dates, selection
+from fqdb.backend.query_rules import check_dates, probe_price_index, selection
 from fqdb.backend.spring import manage
 from fqdb.catalog.magnet import MagnetCatalog
 from fqdb.planning.planner import package_dates
 from fqdb.schema.digest import readable_contract_hashes
 from fqdb.publish.paths import resolve_file
-from fqdb.schema.market import OPTIONAL_PRICE_LIMIT_ASSETS, arrow_schema, market_primary_key
+from fqdb.schema.market import arrow_schema
 from fqdb.schema.trading_days import minute_day_groups
 from fqdb.util import FQDBError, day
 from fqdb.validation.files import parquet_days
@@ -206,14 +206,11 @@ def validate_market_query(descriptor, frequency, instruments, fields, adjust_typ
 
 def published_market_schema(store, descriptor, frequency):
     """Resolve the declared native shape for this scope, if present."""
-    if frequency != "1d" or frequency not in descriptor.frequencies or descriptor.asset not in OPTIONAL_PRICE_LIMIT_ASSETS:
-        return descriptor
-    index = MagnetCatalog(store.root).dataset_descriptor(f"{descriptor.id}/{frequency}")
-    if (
-        index and index.get("kind") != "event"
-        and market_primary_key(frequency) == [index["instrument_column"], index["time_column"]]
-    ):
-        return descriptor.with_catalog_fields(frequency, index["fields"]) or descriptor
+    if probe_price_index(frequency, frequency in descriptor.frequencies, descriptor.asset):
+        index = MagnetCatalog(store.root).dataset_descriptor(f"{descriptor.id}/{frequency}")
+        if index:
+            return descriptor.with_catalog_fields(frequency, index["fields"], kind=index.get("kind"),
+                                                  keys=[index["instrument_column"], index["time_column"]]) or descriptor
     return descriptor
 
 
