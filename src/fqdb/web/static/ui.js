@@ -53,7 +53,7 @@ export function packagePeriod(entry) {
 export const labels = {
   local: "本地就绪",
   verified: "已确认",
-  missing: "本地缺失",
+  missing: "可下载",
   source_unpublished: "源端未发布",
   anomaly: "异常",
   pending: "待确认",
@@ -170,7 +170,7 @@ export function datasetOptions(rows, selected) {
 const reasons = {
   local_data_deleted: [
     "本地数据已删除",
-    "需要时可从数据订阅重新下载。",
+    "需要时可在「数据集」重新下载。",
   ],
   manual_resume_required: [
     "等待手动恢复",
@@ -197,8 +197,8 @@ const reasons = {
     "检查结果未启用，确认文件稳定后重新校验。",
   ],
   published_but_local_missing: [
-    "可信目录已发布，本地文件缺失",
-    "可从清单对应种子下载或修复。",
+    "已发布的数据包尚未保存到本机",
+    "在「数据集」查看对应的数据包。",
   ],
   size_mismatch: [
     "本地文件大小与清单不符",

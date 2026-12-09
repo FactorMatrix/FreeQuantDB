@@ -3,6 +3,7 @@ import {
 } from "../ui.js";
 import { bindPackages, packageColumns } from "../components/packages.js";
 import { buildCatalogTree } from "../components/catalog-tree.js";
+import { mountDownloadDialog } from "../components/download-dialog.js";
 
 const statusKeys = ["local", "missing", "revision", "downloading", "no_peers", "anomaly", "pending"];
 const statusText = (ctx, status) => status === "no_peers" ? "等待节点" : ctx.label(status);
@@ -99,14 +100,14 @@ async function distribution(ctx, target, summary) {
     ctx.state.catalogOffset = 0;
     ctx.render();
   };
-  $("#catalog-range-download", target).onclick = () => {
-    ctx.state.downloadPreset = {
-      ...ctx.selection(),
-      ...(year ? { year: Number(year) } : {}),
-      ...(month ? { month: Number(month) } : {}),
-    };
-    ctx.navigate("downloads");
-  };
+  const download = mountDownloadDialog(ctx, $("#download-dialog"), async () => {
+    await ctx.reloadSummary();
+    if (ctx.live()) await ctx.render();
+  });
+  $("#catalog-range-download", target).onclick = (event) => download(summary, {
+    ...(year ? { year: Number(year) } : {}),
+    ...(month ? { month: Number(month) } : {}),
+  }, event.currentTarget);
   bindPager("catalog", browsing, (offset) => {
     ctx.state.catalogOffset = offset;
     ctx.render();
@@ -131,8 +132,8 @@ export async function detail(ctx) {
     </div>
     <section class="metric-grid metrics-four catalog-detail-metrics" aria-label="数据集关键指标">
       ${metric(`${num(summary.local)} / ${num(summary.published)}`, "本地 / 目录数据包")}
-      ${metric(summary.latest_local || "—", "本地最晚记录")}
-      ${metric(summary.latest_published || "—", "目录覆盖至")}
+      ${metric(summary.latest_local || "—", "本地最新记录")}
+      ${metric(summary.latest_magnet || "—", "磁力数据最新记录")}
       ${metric(bytes(summary.bytes), "本地体积")}
     </section>
     <section class="panel dataset-workbench">
@@ -140,7 +141,8 @@ export async function detail(ctx) {
         ["coverage", "数据目录"], ["fields", "字段"],
       ].map(([id, title]) => `<button class="tab ${tab === id ? "active" : ""}" data-detail-tab="${id}" role="tab" aria-selected="${tab === id}">${title}</button>`).join("")}</div>
       <div id="detail-body" class="tab-body"></div>
-    </section>`;
+    </section>
+    <dialog id="download-dialog" class="drawer" aria-labelledby="download-title"></dialog>`;
   $("#detail-query").onclick = () => ctx.navigate("query", ctx.selection());
   $$("[data-detail-tab]").forEach((button) =>
     (button.onclick = () => ctx.navigate("detail", { tab: button.dataset.detailTab })),

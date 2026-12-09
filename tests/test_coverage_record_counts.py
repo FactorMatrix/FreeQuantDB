@@ -91,9 +91,9 @@ def test_calendar_sums_published_daily_counts_without_reading_parquet_rows(data_
         assert body["months"][2]["rows"] == 7
         assert [d["rows"] for d in body["days"][:4]] == [6, 1, 0, None]
         assert [d["calendar_status"] for d in body["days"][:4]] == [
-            "not_downloaded", "ready", "no_increment", "unknown",
+            "unknown", "ready", "no_increment", "unknown",
         ]
-        assert body["days"][0]["package_status"] == "missing"
+        assert body["days"][0]["package_status"] == "pending"
     finally:
         client.close()
         owner.close()

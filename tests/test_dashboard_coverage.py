@@ -127,9 +127,9 @@ def test_coverage_api_reads_only_selected_scope_and_never_verifies_payload(data_
             "2026",
             scope,
         )
-        assert body["years"][-1]["counts"] == {"local": 1, "missing": 2}
+        assert body["years"][-1]["counts"] == {"local": 1, "pending": 2}
         assert body["years"][-1]["kinds"] == {"year": 1, "month": 1, "day": 1}
-        assert body["months"][10]["counts"] == {"local": 1, "missing": 1}
+        assert body["months"][10]["counts"] == {"local": 1, "pending": 1}
         assert body["months"][3] == {"period": "202604", "state": "bundled", "counts": {}, "rows": None}
         assert body["days"][17] == {
             "period": period,

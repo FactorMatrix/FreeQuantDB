@@ -124,7 +124,7 @@ def prepare_periods(root):
 
 def expect_day(tile, status, rows=None):
     labels = {"ready": "就绪", "downloading": "下载中", "no_increment": "无增量",
-              "unknown": "未知", "not_downloaded": "未下载", "revision": "需替换"}
+              "unknown": "未知", "not_downloaded": "可下载", "revision": "需替换"}
     expect(tile).to_have_attribute("data-calendar-status", status)
     expect(tile.locator(".coverage-period-state")).to_have_text(labels[status])
     records = tile.locator(".coverage-period-records")
@@ -413,7 +413,7 @@ def check_record_counts(page, root, *, touch=False):
 
     activate(trigger)
     details = page.locator("#coverage-details:modal")
-    expect(details.locator(".coverage-key")).to_have_text(["就绪", "下载中", "无增量", "未知", "未下载", "需替换"])
+    expect(details.locator(".coverage-key")).to_have_text(["就绪", "下载中", "无增量", "未知", "可下载", "需替换"])
 
     def tile(kind, period):
         return details.locator(f'button[data-coverage-{kind}="{period}"]')

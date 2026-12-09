@@ -179,7 +179,7 @@ def check_catalog_source(page, client, mirror):
     atomic_json(alternate / index, dataset("合成第二数据源", ["symbol", "date", "value"], "symbol", "date"))
     atomic_json(alternate / descriptor, package("2026-11-18", "2026-11-18", 1400, "magnet:?xt=urn:btih:" + "35" * 20))
 
-    page.locator('.sidebar [data-page="downloads"]').click()
+    page.locator('.sidebar [data-page="datasets"]').click()
     expect(page.get_by_role("textbox", name="磁力链接源地址", exact=True)).to_have_count(0)
     page.locator('.sidebar [data-page="settings"]').click()
     page.locator('[data-settings-tab="sources"]').click()
@@ -310,8 +310,8 @@ def check_catalog_source(page, client, mirror):
     assert removed.value.ok
     expect(row(missing)).to_have_count(0)
     assert client.config.read()["sources"] == [str(alternate), str(mirror)]
-    page.locator('.sidebar [data-page="downloads"]').click()
-    rows = page.locator(".transfer-dataset-row")
+    page.locator('.sidebar [data-page="datasets"]').click()
+    rows = page.locator("#dataset-table tr[data-scope]")
     expect(rows).to_have_count(4)
     assert set(rows.evaluate_all("rows => rows.map(row => row.dataset.scope)")) == {
         "cn/stock/base/1d", "cn/etf/base/1d", "xx/index/constituents/daily", scope,
@@ -321,16 +321,19 @@ def check_catalog_source(page, client, mirror):
         expect(row.locator("[data-download]")).to_have_text("下载")
     dialog = page.locator("#download-dialog")
     expect(dialog).to_be_hidden()
-    local = page.locator('.transfer-dataset-row[data-scope="xx/index/constituents/daily"]')
+    local = page.locator('#dataset-table tr[data-scope="xx/index/constituents/daily"]')
     expect(local.locator("[data-tasks], [data-task], .scope-task-history")).to_have_count(0)
+    expect(local.locator("[data-delete-local]")).to_be_visible()
     for width in (1440, 390):
         page.set_viewport_size({"width": width, "height": 844})
         assert local.evaluate("""row => {
             const rect = selector => row.querySelector(selector).getBoundingClientRect();
-            const name = rect('.scope-transfer-identity');
+            const name = rect('[data-open-dataset]');
+            const remove = rect('[data-delete-local]');
             const subscribe = rect('[data-subscribe]');
             const download = rect('[data-download]');
-            return name.right <= subscribe.left && subscribe.right <= download.left && download.right <= innerWidth;
+            return name.right <= remove.left && remove.right <= subscribe.left &&
+                subscribe.right <= download.left && download.right <= innerWidth;
         }""")
     assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
     local.locator("[data-download]").click()
@@ -384,32 +387,32 @@ def check_dataset_actions(page):
     expect(editor).to_be_hidden()
     expect(etf.locator("[data-subscribe].is-subscribed")).to_have_text("已订阅")
 
-    page.locator('.sidebar [data-page="downloads"]').click()
-    transfer = page.locator(f'.transfer-dataset-row[data-scope="{dataset_scope}"]')
-    transfer.locator("[data-subscribe].is-subscribed").click()
+    expect(etf.locator(".scope-subscription-start")).to_contain_text("跟进新发布")
+    etf.locator("[data-subscribe].is-subscribed").click()
     editor.get_by_role("button", name="停用", exact=True).click()
     expect(editor.get_by_role("button", name="启用", exact=True)).to_be_visible()
     editor.get_by_role("button", name="关闭", exact=True).click()
-    expect(transfer.locator("[data-subscribe]:not(.is-subscribed)")).to_have_text("订阅")
-    page.locator('.sidebar [data-page="datasets"]').click()
     expect(etf.locator("[data-subscribe]:not(.is-subscribed)")).to_have_text("订阅")
+    expect(etf.locator(".scope-subscription-start")).to_contain_text("已停用")
 
 
-def check_transfer_catalog_tree(page):
-    tree = page.locator("#transfer-catalog-tree")
-    transfer_list = page.locator("#transfer-datasets")
-    rows = transfer_list.locator(".transfer-dataset-row")
-    stock = transfer_list.locator('[data-scope="cn/stock/base/1d"]')
-    etf = transfer_list.locator('[data-scope="cn/etf/base/1d"]')
+def check_dataset_management_tree(page):
+    tree = page.locator("#dataset-tree")
+    table = page.locator("#dataset-table")
+    rows = table.locator("tr[data-scope]")
+    stock = table.locator('[data-scope="cn/stock/base/1d"]')
+    etf = table.locator('[data-scope="cn/etf/base/1d"]')
 
     def select(path):
         button = tree.locator(f'[data-catalog-select="{path}"]')
         button.click()
         expect(button).to_have_attribute("aria-pressed", "true")
 
+    page.locator('[data-dataset-status=""]').click()
     expect(rows).to_have_count(3)
-    expect(transfer_list.get_by_role("columnheader")).to_have_text(["数据集", "订阅起始", "已有数据范围", "操作"])
-    assert tree.bounding_box()["x"] < transfer_list.bounding_box()["x"]
+    for name in ("本地最新记录", "磁力数据最新记录", "订阅情况"):
+        expect(table.get_by_role("columnheader", name=name, exact=True)).to_be_visible()
+    assert tree.bounding_box()["x"] < table.bounding_box()["x"]
     expect(tree.locator('[data-catalog-select="cn"]')).to_have_text("样本市场")
     select("cn")
     expect(rows).to_have_count(2)
@@ -418,7 +421,8 @@ def check_transfer_catalog_tree(page):
     select("cn/stock")
     expect(rows).to_have_count(1)
     expect(stock).to_be_visible()
-    expect(stock.locator(".scope-transfer-coverage")).to_have_text("无本地数据")
+    expect(stock.locator(".scope-transfer-coverage")).to_have_text("—")
+    expect(stock).to_contain_text("2026-10-08")
     expect(stock.locator("[data-tasks], [data-task], .scope-task-history")).to_have_count(0)
 
     select("cn/etf")
@@ -429,7 +433,7 @@ def check_transfer_catalog_tree(page):
     expect(etf.locator(".scope-transfer-coverage")).to_contain_text("2026-11-16 至 2026-11-17")
     expect(etf.locator("[data-tasks], [data-task], .scope-task-history")).to_have_count(0)
     page.set_viewport_size({"width": 390, "height": 844})
-    assert tree.bounding_box()["y"] < transfer_list.bounding_box()["y"]
+    assert tree.bounding_box()["y"] < table.bounding_box()["y"]
     assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
     editor = page.locator("#subscription-editor")
     etf.get_by_role("button", name="订阅", exact=True).click()
@@ -441,15 +445,20 @@ def check_transfer_catalog_tree(page):
     plan.get_by_role("button", name="关闭", exact=True).click()
     page.set_viewport_size({"width": 1440, "height": 1000})
 
-    page.locator('.sidebar [data-page="datasets"]').click()
-    page.locator('[data-open-dataset="cn/stock/base"]').click()
-    page.get_by_role("button", name="预览下载").click()
-    expect(plan.locator("#download-scope")).to_contain_text("合成镜像行情")
-    plan.get_by_role("button", name="关闭", exact=True).click()
-    expect(stock).to_be_visible()
-    expect(tree.locator('[data-catalog-select="cn/stock/base/1d"]')).to_have_attribute("aria-pressed", "true")
     select("")
     expect(rows).to_have_count(3)
+    page.locator('[data-open-dataset="cn/stock/base"]').click()
+    page.locator("#catalog-year").select_option("2026")
+    page.get_by_role("button", name="10 月", exact=True).click()
+    opener = page.locator("#catalog-range-download")
+    route = page.url
+    opener.click()
+    expect(plan.locator("#download-scope")).to_contain_text("合成镜像行情")
+    expect(plan.locator('[name="year"]')).to_have_value("2026")
+    expect(plan.locator('[name="month"]')).to_have_value("10")
+    expect(page).to_have_url(route)
+    plan.get_by_role("button", name="关闭", exact=True).click()
+    expect(opener).to_be_focused()
 
 
 def check_delete_local_data(page, client, other_catalog_path):
@@ -460,9 +469,11 @@ def check_delete_local_data(page, client, other_catalog_path):
     other_file = root / "data" / other_catalog_path.removesuffix(".json")
     before_catalog = catalog.read_bytes()
     other_bytes = other_file.read_bytes()
-    page.locator('.sidebar [data-page="downloads"]').click()
-    row = page.locator('#transfer-datasets [data-scope="cn/etf/base/1d"]')
+    page.locator('.sidebar [data-page="datasets"]').click()
+    row = page.locator('#dataset-table tr[data-scope="cn/etf/base/1d"]')
     trigger = row.get_by_role("button", name="删除本地数据", exact=True)
+    expect(trigger).to_have_text("删除")
+    expect(row.locator("[data-delete-local], [data-subscribe], [data-download]").first).to_have_text("删除")
     dialog = page.locator("#delete-local-dialog")
     confirm = dialog.locator("#delete-local-confirm")
     with page.expect_response("**/api/action/local_delete_preview") as shown:
@@ -500,7 +511,8 @@ def check_download_management(page, client, task_id):
     completed_id = store.enqueue(completed)
     store.set_task(completed_id, status="complete", progress=1)
 
-    page.locator('.sidebar [data-page="jobs"]').click()
+    page.locator('.sidebar [data-page="overview"]').click()
+    page.get_by_role("button", name="查看任务 →").click()
     queue = page.locator("#download-queue")
     expect(queue.locator("[data-task-id]")).to_have_count(2)
     task = queue.locator(f'[data-task-id="{task_id}"]')
@@ -568,7 +580,8 @@ def check_download_management(page, client, task_id):
     assert cleared.value.ok and cleared.value.json()["removed"] == 1
     expect(task).to_have_count(0)
     assert store.task(task_id)["status"] == "cancelled"
-    page.locator('.sidebar [data-page="downloads"]').click()
+    queue.get_by_role("link", name="发起下载", exact=True).click()
+    expect(page.locator('.sidebar [data-page="datasets"]')).to_have_attribute("aria-current", "page")
 
 
 def check_query_catalog_tree(page):
@@ -869,7 +882,7 @@ def main():
             page.get_by_role("button", name="刷新本地").click()
             page.locator('.sidebar [data-page="overview"]').click()
             expect(page.locator("#overview-datasets")).to_contain_text("合成镜像行情")
-            expect(attention.get_by_role("button", name="本地缺失 1", exact=True)).to_be_visible()
+            expect(attention.get_by_role("button", name="可下载 1", exact=True)).to_be_visible()
             expect(attention.get_by_text("覆盖待核对", exact=False)).to_have_count(0)
             with refresh_failure(page, "job_status", 400) as calls:
                 page.get_by_role("button", name="更新磁力链接").click()
@@ -887,9 +900,10 @@ def main():
             expect(coverage_dialog.locator("#coverage-detail-total")).to_contain_text(re.compile(r"0\s*/\s*1"))
             coverage_dialog.get_by_role("button", name="关闭", exact=True).click()
             expect(stock_name).to_be_focused()
-            attention.get_by_role("button", name="本地缺失 1", exact=True).click()
+            attention.get_by_role("button", name="可下载 1", exact=True).click()
             expect(page.locator('.sidebar [data-page="datasets"]')).to_have_attribute("aria-current", "page")
             expect(page.locator('[data-dataset-status="missing"]')).to_have_attribute("aria-pressed", "true")
+            expect(page.locator('[data-dataset-status="missing"]')).to_contain_text("可下载")
             expect(page.locator("#dataset-count")).to_have_text("1 个数据范围")
             page.locator('[data-dataset-status=""]').click()
             expect(page.locator("#dataset-count")).to_have_text("3 个数据范围")
@@ -918,9 +932,8 @@ def main():
             assert task_id == "22" * 20
             expect(dialog).to_be_hidden()
             expect(page.locator('.sidebar [data-page="datasets"]')).to_have_attribute("aria-current", "page")
-            page.locator('.sidebar [data-page="downloads"]').click()
             page.reload()
-            check_transfer_catalog_tree(page)
+            check_dataset_management_tree(page)
             check_download_management(page, client, task_id)
 
             (mirror / "index.json").rename(mirror / "broken-index.json")

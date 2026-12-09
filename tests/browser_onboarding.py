@@ -12,7 +12,7 @@ from playwright.sync_api import expect, sync_playwright
 os.environ["FQDB_AUTOSTART"] = "0"
 
 from fqdb.bt.torrents import info_hash, torrent_cache_path
-from fqdb.catalog.magnet_manifest import SCHEMA_VERSION
+from fqdb.catalog.magnet_manifest import SCHEMA_VERSION, dataset_path
 from fqdb.catalog.models import Entry
 from fqdb.demo import market_frame, market_schema
 from fqdb.publish.paths import immutable_file
@@ -101,17 +101,16 @@ def check_daily_schedule(page, client, evidence):
     toggle = dialog.locator("#subscribe-toggle")
     download = form.locator('[name="download"]')
     daily_id, minute_id = "cn/stock/base/1d", "cn/stock/base/1m"
-    daily = page.locator(f'.transfer-dataset-row[data-scope="{daily_id}"]')
-    minute = page.locator(f'.transfer-dataset-row[data-scope="{minute_id}"]')
+    daily = page.locator(f'#dataset-table tr[data-scope="{daily_id}"]')
+    minute = page.locator(f'#dataset-table tr[data-scope="{minute_id}"]')
     mirror = client.config.read()["sources"][0]
 
     def saved_schedules():
         return {row["id"]: row["body"] for row in client.get("/api/status")["subscriptions"]}
 
-    page.locator('.sidebar [data-page="downloads"]').click()
-    expect(daily.get_by_role("button", name="下载", exact=True)).to_be_visible()
-    expect(daily.locator("[data-tasks], [data-task], .scope-task-history")).to_have_count(0)
-    page.locator("#transfer-catalog-schedule").click()
+    page.locator('.sidebar [data-page="settings"]').click()
+    page.locator('[data-settings-tab="sources"]').click()
+    page.locator("#catalog-schedule").click()
     expect(dialog).to_be_visible()
     expect(scope).to_have_text("仅同步目录")
     expect(form.locator("#subscribe-source")).to_have_text(mirror)
@@ -123,10 +122,13 @@ def check_daily_schedule(page, client, evidence):
     catalog = saved_schedules()["catalog"]
     assert "dataset" not in catalog and catalog["download"] is False and catalog["interval"] == 3 * 3600
 
+    page.locator('.sidebar [data-page="datasets"]').click()
+    expect(daily.get_by_role("button", name="下载", exact=True)).to_be_visible()
+    expect(daily.locator("[data-tasks], [data-task], .scope-task-history")).to_have_count(0)
     daily.get_by_role("button", name="订阅", exact=True).click()
     expect(dialog).to_be_visible()
     expect(dialog).to_have_attribute("data-scope", daily_id)
-    expect(scope).to_contain_text(daily.locator(".scope-name").inner_text())
+    expect(scope).to_contain_text(daily.locator("[data-open-dataset]").inner_text())
     expect(form.locator('select[name="dataset"], select[name="frequency"]')).to_have_count(0)
     expect(form.locator("#subscribe-source-label")).to_have_text("当前数据源")
     expect(submit).to_have_text("保存订阅")
@@ -155,7 +157,7 @@ def check_daily_schedule(page, client, evidence):
     submit.click()
     expect(dialog).to_be_hidden()
     expect(daily.locator("[data-subscribe]:not(.is-subscribed)")).to_have_text("订阅")
-    expect(daily).to_contain_text("2026-11-10")
+    expect(daily.locator(".scope-subscription-start")).to_contain_text("2026-11-10")
     page.reload()
     daily.locator("[data-subscribe]").click()
     expect(at).to_have_value("08:45:22")
@@ -202,6 +204,27 @@ def check_daily_schedule(page, client, evidence):
     assert set(remaining) == {daily_id, "catalog"}
     assert remaining[daily_id]["at"] == "08:45:22" and remaining["catalog"]["interval"] == 3 * 3600
 
+    # A saved subscription can outlive the catalog scope and still be removable.
+    orphan = "xx/stock/missing/daily"
+    orphan_catalog = client.config.root / "catalog" / dataset_path(orphan)
+    atomic_json(orphan_catalog, {
+        "schema_version": SCHEMA_VERSION, "name": "合成旧目录",
+        "fields": ["symbol", "date"], "instrument_column": "symbol", "time_column": "date",
+    })
+    client.call("subscribe", {
+        "dataset": "xx/stock/missing", "frequency": "daily", "enabled": False, "download": False,
+    })
+    orphan_catalog.unlink()
+    page.reload()
+    old_scope = page.locator(f'#dataset-table tr[data-scope="{orphan}"]')
+    expect(old_scope.locator(".scope-subscription-start")).to_contain_text("已停用")
+    expect(old_scope.locator("[data-open-dataset]")).to_have_count(0)
+    old_scope.get_by_role("button", name="订阅", exact=True).click()
+    expect(dialog).to_have_attribute("data-scope", orphan)
+    dialog.locator("#subscribe-delete").click()
+    expect(old_scope).to_have_count(0)
+    assert set(saved_schedules()) == {daily_id, "catalog"}
+
 
 def main():
     parser = argparse.ArgumentParser()
@@ -242,12 +265,12 @@ def main():
                     ),
                 )
                 endpoint, session = client.open_gateway()
-                page.goto(endpoint["url"] + "/?session=" + session["session_id"] + "#/downloads")
+                page.goto(endpoint["url"] + "/?session=" + session["session_id"] + "#/datasets")
                 expect(page.locator("#catalog-schedule")).to_have_count(0)
                 expect(page.locator("#provider-state")).to_have_count(0)
                 assert runtime_reads == []
                 if name == "ready":
-                    page.screenshot(path=str(evidence / "transfer.png"), full_page=True)
+                    page.screenshot(path=str(evidence / "datasets.png"), full_page=True)
                 expect(page.locator("#transfer-settings")).to_have_count(0)
                 page.locator('.sidebar [data-page="jobs"]').click()
                 sharing = page.locator("#transfer-settings > summary")

@@ -351,13 +351,6 @@
     gap: 12px;
   }
 }
-#transfer-datasets { container-type: inline-size; }
-.scope-transfer-table { table-layout: fixed; white-space: normal; }
-.scope-transfer-table th:nth-child(2),
-.scope-transfer-table th:nth-child(3) { width: 22%; }
-.scope-transfer-table th:last-child { width: 14rem; text-align: right; }
-.scope-transfer-table tbody td { padding: 10px 12px; }
-.scope-transfer-identity { min-width: 0; overflow-wrap: anywhere; }
 .scope-meta {
   display: block;
   color: var(--muted);
@@ -379,9 +372,6 @@
 .dataset-transfer-actions .is-subscribed:hover {
   background: color-mix(in srgb, var(--good) 12%, var(--good-bg));
 }
-.scope-transfer-actions { text-align: right; }
-.scope-transfer-actions .dataset-transfer-actions { display: inline-flex; vertical-align: middle; }
-.scope-transfer-actions [data-delete-local] { margin-inline-start: 3px; }
 .scope-local-ranges { margin-top: 3px; }
 .scope-local-ranges summary { cursor: pointer; color: var(--blue); }
 .scope-local-ranges ul { margin: 4px 0; padding-inline-start: 1.25em; }
@@ -394,33 +384,6 @@
 #subscribe-source { overflow-wrap: anywhere; }
 #download-dialog .ops-download-preview { padding-inline: 16px; }
 #download-dialog #download-error { color: var(--bad); }
-@container (max-width: 620px) {
-  .scope-transfer-table:not([hidden]),
-  .scope-transfer-table tbody { display: block; }
-  .scope-transfer-table thead {
-    position: absolute;
-    inline-size: 1px;
-    block-size: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
-  .scope-transfer-table .transfer-dataset-row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(116px, .75fr);
-    grid-template-areas: "name actions" "subscription coverage";
-    align-items: center;
-    padding: 10px 12px;
-    gap: 8px 10px;
-  }
-  .transfer-dataset-row + .transfer-dataset-row { border-top: 1px solid var(--line); }
-  .scope-transfer-table tbody td { padding: 0; border-bottom: 0; }
-  .scope-transfer-identity { grid-area: name; }
-  .scope-subscription-start { grid-area: subscription; }
-  .scope-transfer-coverage { grid-area: coverage; }
-  .scope-transfer-actions { grid-area: actions; }
-  .scope-transfer-actions .button { padding-inline: 8px; }
-  .scope-transfer-actions [data-delete-local] { margin-block-start: 4px; }
-}
 @media (max-width: 760px) {
   .dataset-transfer-actions .button { padding-inline: 8px; }
 }

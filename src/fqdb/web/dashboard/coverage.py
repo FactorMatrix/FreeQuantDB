@@ -107,7 +107,8 @@ def _day_result(package, rows, declaration, fallback):
     if rows is not None:
         if status == "local":
             return "observed", rows, "covered", status, "ready"
-        return "listed", rows, "covered", status, transfer or "not_downloaded"
+        availability = "not_downloaded" if status in ("missing", "no_peers") else "unknown"
+        return "listed", rows, "covered", status, transfer or availability
     state = declaration or fallback
     source = state if state in ("unpublished", "not_provided") else "unknown"
     return state, None, source, None, "unknown"

@@ -222,11 +222,11 @@
 }
 
 #dataset-table {
-  min-width: 650px;
+  min-width: 860px;
 }
 
 #dataset-table th:first-child {
-  width: 32%;
+  width: 23%;
 }
 
 #dataset-table td {

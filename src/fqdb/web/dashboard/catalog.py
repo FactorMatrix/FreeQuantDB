@@ -32,6 +32,8 @@ def _package_status(package, task):
         return "revision"
     if task and "no_available_peers" in (task["reason"] or "") and package["version_status"] != "current":
         return "no_peers"
+    if package["local_status"] == "missing" and package["magnet_status"] != "available":
+        return "pending"
     return {"available": "local", "missing": "missing"}.get(package["local_status"], "pending")
 
 
@@ -64,11 +66,12 @@ def _scope_stats(dataset, packages):
         if separate and all(p.get("rows") is not None for p in packages)
         else None
     )
-    valid = [p for p in packages if p["local_status"] == "available"]
+    magnets = [p for p in packages if p["magnet_status"] == "available"]
+    ranges = _local_ranges(packages)
     return dataset | {
         "published": len(packages),
         "local": len(local),
-        "local_ranges": _local_ranges(packages),
+        "local_ranges": ranges,
         "bytes": sum((p.get("observed") or {}).get("size_bytes") or 0 for p in local),
         "published_rows": published_rows,
         "published_instruments": (
@@ -77,10 +80,8 @@ def _scope_stats(dataset, packages):
         "start_date": _edge(packages, "start_date", min),
         "end_date": _edge(packages, "end_date", max),
         "latest_published": _edge(packages, "end_date", max),
-        "latest_local": max(
-            (p["observed"]["end_date"] for p in valid if (p.get("observed") or {}).get("end_date")),
-            default=None,
-        ),
+        "latest_magnet": _edge(magnets, "end_date", max),
+        "latest_local": ranges[-1]["end_date"] if ranges else None,
         "status": next(
             (
                 status
@@ -91,7 +92,7 @@ def _scope_stats(dataset, packages):
         ),
         "counts": dict(counts),
         "period_counts": dict(counts_by_period),
-        "downloadable": sum(p["magnet_status"] == "available" for p in packages),
+        "downloadable": len(magnets),
         "coverage_pending": sum(
             p["local_status"] == "available" and p.get("coverage_status") not in ("verified", "available")
             for p in packages

@@ -1,14 +1,15 @@
 import { bindDatasetLinks } from "../components/datasets.js";
 import { matchesCatalogScope, mountCatalogTree } from "../components/catalog-tree.js";
 import { transferButtons, transferDialogs, updateSubscribeButton } from "../components/dataset-transfer.js";
+import { mountDeleteLocalDialog } from "../components/delete-local-dialog.js";
 import { mountDownloadDialog } from "../components/download-dialog.js";
 import { mountSubscriptionDialog } from "../components/subscriptions.js";
-import { $, $$, bindPager, bytes, categoryLabel, categoryOptions, datasetLabel, datasetName, esc, label, num, options, pager, pill } from "../ui.js";
+import { $, $$, bindPager, bytes, categoryLabel, categoryOptions, datasetLabel, datasetName, esc, label, num, options, pager, pill, shortTime } from "../ui.js";
 
 const statuses = [
   ["", "全部"],
   ["local", "本地就绪"],
-  ["missing", "本地缺失"],
+  ["missing", label("missing")],
   ["revision", label("revision")],
   ["anomaly", "异常"],
   ["downloading", "下载中"],
@@ -20,21 +21,62 @@ const columns = [
   ["frequency", "频率"],
   ["", "状态"],
   ["local", "本地 / 目录包"],
-  ["latest_local", "本地最晚记录"],
+  ["latest_local", "本地最新记录"],
+  ["latest_magnet", "磁力数据最新记录"],
   ["bytes", "本地体积"],
+  ["", "订阅情况"],
 ];
 const pageSize = 30;
 const matchesStatus = (row, key) => row.status === key || row.counts[key] > 0;
 
+function scopeRows(catalog, subscriptions) {
+  const rows = new Map(catalog.map((row) => [row.scope, row]));
+  for (const { id, body: { dataset, frequency } } of subscriptions) {
+    if (!dataset || !frequency || rows.has(id)) continue;
+    const [market, asset, data_type] = dataset.split("/");
+    rows.set(id, {
+      dataset, frequency, market, asset, data_type, scope: id, subscriptionOnly: true,
+      status: "pending", counts: {}, published: 0, local: 0, bytes: 0, local_ranges: [],
+    });
+  }
+  return rows;
+}
+
+function subscriptionStatus(subscription) {
+  if (!subscription) return '<span class="muted">未订阅</span>';
+  const { body, next_run: next } = subscription;
+  const start = body.start_date || (body.year
+    ? `${body.year}${body.month ? "-" + String(body.month).padStart(2, "0") : ""}`
+    : "跟进新发布");
+  const note = body.enabled === false ? "已停用"
+    : body.running_job ? "正在检查" : next > 0 ? `下次检查 ${shortTime(next * 1000)}` : "";
+  return `<span>${esc(start)}</span>${note ? `<small class="scope-meta">${esc(note)}</small>` : ""}`;
+}
+
+function localRanges(ranges) {
+  if (!ranges.length) return "";
+  const labels = ranges.map(({ start_date, end_date }) =>
+    esc(start_date === end_date ? start_date : `${start_date} 至 ${end_date}`),
+  );
+  return `<details class="scope-local-ranges">
+    <summary>已有数据范围</summary><ul>${labels.map((range) => `<li>${range}</li>`).join("")}</ul>
+  </details>`;
+}
+
 function datasetRows(rows) {
   return rows.map((row) => `
     <tr data-scope="${esc(row.scope)}">
-      <td><button type="button" class="text-link catalog-dataset-name" data-open-dataset="${esc(row.dataset)}" data-frequency="${esc(row.frequency)}">${esc(datasetLabel(row))}</button><span class="cell-sub catalog-code">${esc(row.dataset)}</span></td>
+      <td>${row.subscriptionOnly
+        ? `<strong class="catalog-dataset-name">${esc(datasetLabel(row))}</strong>`
+        : `<button type="button" class="text-link catalog-dataset-name" data-open-dataset="${esc(row.dataset)}" data-frequency="${esc(row.frequency)}">${esc(datasetLabel(row))}</button>`}
+        <span class="cell-sub catalog-code">${esc(row.dataset)}</span></td>
       <td class="catalog-frequency">${esc(categoryLabel(row, "frequency"))}</td>
       <td>${pill(row.status, row.status === "no_peers" ? "等待节点" : undefined)}</td>
       <td><div class="catalog-row-coverage">${row.published > 0 ? `<progress max="${row.published}" value="${row.local}" aria-label="本地数据包占目录数据包"></progress>` : ""}<span>${num(row.local)} / ${num(row.published)}</span></div></td>
-      <td class="catalog-date">${esc(row.latest_local || "—")}${row.latest_published ? `<span class="cell-sub">目录至 ${esc(row.latest_published)}</span>` : ""}</td>
+      <td class="catalog-date scope-transfer-coverage">${esc(row.latest_local || "—")}${localRanges(row.local_ranges)}</td>
+      <td class="catalog-date">${esc(row.latest_magnet || "—")}</td>
       <td class="numeric">${bytes(row.bytes)}</td>
+      <td class="scope-subscription-start"></td>
       <td class="catalog-transfer-cell">${transferButtons}</td>
     </tr>`).join("");
 }
@@ -55,8 +97,10 @@ function compare(a, b, { sort, direction }) {
 }
 
 export async function datasets(ctx) {
-  const rows = ctx.summary.datasets;
-  const byScope = new Map(rows.map((row) => [row.scope, row]));
+  const settings = await ctx.api("settings");
+  if (!ctx.live()) return;
+  const byScope = scopeRows(ctx.summary.datasets, settings.subscriptions);
+  const rows = [...byScope.values()];
   const filters = (ctx.state.datasetFilters ||= {
     treeScope: "",
     search: "",
@@ -117,46 +161,50 @@ export async function datasets(ctx) {
   const list = $("#dataset-list", view);
   const downloadDialog = $("#download-dialog", view);
   const subscriptionDialog = $("#subscription-editor", view);
-  const download = mountDownloadDialog(ctx, downloadDialog, async () => {
+  const deleteDialog = $("#delete-local-dialog", view);
+  async function refreshData() {
     await ctx.reloadSummary();
     if (ctx.live()) await ctx.render();
-  });
+  }
+  const download = mountDownloadDialog(ctx, downloadDialog, refreshData);
+  const deleteLocal = mountDeleteLocalDialog(ctx, deleteDialog, refreshData);
   const subscription = mountSubscriptionDialog(ctx, subscriptionDialog, refreshSubscriptions);
-  let subscriptions;
-  let settingsRequest;
-  let settingsGeneration = 0;
+  let subscriptions = new Map();
+  let canDeleteLocal;
 
-  function paintSubscriptionButtons() {
-    for (const button of $$("[data-subscribe]", list)) {
-      const scope = button.closest("[data-scope]").dataset.scope;
-      updateSubscribeButton(button, subscriptions?.get(scope));
+  function paintActions() {
+    for (const element of $$("[data-scope]", list)) {
+      const scope = element.dataset.scope;
+      const plan = subscriptions.get(scope);
+      updateSubscribeButton($("[data-subscribe]", element), plan);
+      $(".scope-subscription-start", element).innerHTML = subscriptionStatus(plan);
+      $("[data-delete-local]", element).hidden = !canDeleteLocal;
+      $("[data-download]", element).disabled = Boolean(byScope.get(scope).subscriptionOnly);
     }
   }
 
-  async function refreshSubscriptions() {
-    const generation = ++settingsGeneration;
-    const result = await ctx.api("settings");
-    if (!ctx.live() || generation !== settingsGeneration) return;
+  function readSubscriptions(result) {
     subscriptions = new Map(result.subscriptions.map((row) => [row.id, row]));
+    canDeleteLocal = result.local_data_can_delete === true;
     subscription.update(result.subscriptions, result.settings.sources[0] ?? result.default_catalog_source);
-    paintSubscriptionButtons();
   }
 
-  function loadSubscriptions() {
-    settingsRequest ||= refreshSubscriptions().finally(() => { settingsRequest = null; });
-    return settingsRequest;
+  async function refreshSubscriptions() {
+    const result = await ctx.api("settings");
+    if (!ctx.live()) return;
+    readSubscriptions(result);
+    if (rows.some((row) => row.subscriptionOnly && !subscriptions.has(row.scope))) await ctx.render();
+    else paintActions();
   }
 
+  readSubscriptions(settings);
   list.onclick = (event) => {
-    const button = event.target.closest("[data-subscribe], [data-download]");
-    if (!button) return;
+    const button = event.target.closest("[data-delete-local], [data-subscribe], [data-download]");
+    if (!button || button.disabled || downloadDialog.open || subscriptionDialog.open || deleteDialog.open) return;
     const row = byScope.get(button.closest("[data-scope]").dataset.scope);
     if (button.hasAttribute("data-download")) download(row, {}, button);
-    else ctx.run(async () => {
-      if (!subscriptions) await loadSubscriptions();
-      if (ctx.live() && button.isConnected && !downloadDialog.open && !subscriptionDialog.open)
-        subscription.open(row, button);
-    });
+    else if (button.hasAttribute("data-subscribe")) subscription.open(row, button);
+    else if (canDeleteLocal) deleteLocal({ ...row, subscription: subscriptions.get(row.scope) }, button);
   };
 
   function paint() {
@@ -192,7 +240,7 @@ export async function datasets(ctx) {
       filters.offset = offset;
       paint();
     });
-    paintSubscriptionButtons();
+    paintActions();
     bindDatasetLinks(ctx, list);
   }
   function filter(key, value) {
@@ -231,5 +279,4 @@ export async function datasets(ctx) {
     };
   });
   paint();
-  if (rows.length) ctx.run(loadSubscriptions);
 }

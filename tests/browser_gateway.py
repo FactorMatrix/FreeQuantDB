@@ -968,27 +968,24 @@ def main():
             groups = page.get_by_role("navigation", name="主导航").locator(".nav-group")
             expect(groups.locator(".nav-caption")).to_have_text(["数据", "管理"])
             expect(groups.nth(0).get_by_role("link")).to_have_text(["看板", "数据集", "查询"])
-            expect(groups.nth(1).get_by_role("link")).to_have_text(["数据订阅", "下载管理", "设置"], use_inner_text=True)
+            expect(groups.nth(1).get_by_role("link")).to_have_text(["下载管理", "设置"], use_inner_text=True)
             page.goto(url + "#/validation")
             expect(page.locator("#title")).to_have_text("看板")
             expect(page.locator('.sidebar [data-page="overview"]')).to_have_attribute("aria-current", "page")
-            for name in ("overview", "datasets", "query", "downloads", "settings"):
+            for retired in ("downloads", "schedules"):
+                page.goto(url + f"#/{retired}")
+                expect(page.locator("#title")).to_have_text("看板")
+                expect(page.locator('.sidebar [data-page="overview"]')).to_have_attribute("aria-current", "page")
+            for name in ("overview", "datasets", "query", "jobs", "settings"):
                 page.locator(f'.sidebar [data-page="{name}"]').click()
                 expect(page.locator("#view")).not_to_contain_text("当前页面尚未加载完成")
                 expect(page.locator("#view")).not_to_contain_text("正在读取本地状态…")
-                if name == "downloads":
-                    expect(page.locator("#source-form, #catalog-schedule")).to_have_count(0)
-                    expect(page.locator("#section-nav")).to_be_hidden()
-                    expect(page.locator(".transfer-dataset-row")).to_have_count(0)
+                if name == "datasets":
+                    expect(page.locator("#source-form, #catalog-schedule, #transfer-settings")).to_have_count(0)
                     expect(page.locator("#download-dialog")).to_be_hidden()
-                    expect(page.locator("#transfer-settings")).to_have_count(0)
-                    expect(page.locator("#transfer-catalog-schedule")).to_be_visible()
-                    expect(page.locator("#provider-state")).to_have_count(0)
-                    page.goto(url + "#/schedules")
-                    expect(page).to_have_url(url + "#/downloads")
                     expect(page.locator("#subscription-editor")).to_be_hidden()
-                    expect(page.locator('.sidebar [data-page="downloads"]')).to_have_attribute("aria-current", "page")
-                    page.locator('.sidebar [data-page="jobs"]').click()
+                    expect(page.locator("#provider-state")).to_have_count(0)
+                elif name == "jobs":
                     expect(page.locator("#download-queue")).to_be_visible()
                     expect(page.locator("#transfer-settings")).to_be_visible()
                     expect(page.locator('.sidebar [data-page="jobs"]')).to_have_attribute("aria-current", "page")
@@ -1024,8 +1021,7 @@ def main():
             page.unroute(settings_api)
             page.get_by_role("button", name="重新读取").click()
             expect(add_source).to_be_enabled()
-            page.goto(url + "#/downloads?tab=catalog-schedule")
-            expect(page).to_have_url(re.compile(r"#/settings\?tab=sources"))
+            page.get_by_role("button", name="定时同步目录", exact=True).click()
             expect(page.locator("#subscribe-form")).to_be_visible()
             page.keyboard.press("Escape")
             expect(page.locator("#subscription-editor")).to_be_hidden()
@@ -1054,7 +1050,8 @@ def main():
             page.locator('.sidebar [data-page="overview"]').click()
             page.screenshot(path=str(evidence / "gateway-open.png"), full_page=True)
             checks.append(
-                "The workbench has separate subscription and download navigation, a background job tab, and the legacy quality URL."
+                "The workbench keeps subscription controls on datasets, a separate download queue and background job tab, "
+                "and the legacy quality URL."
             )
             page.reload()
             expect(page.locator("#connection")).to_contain_text("本地服务在线")

@@ -14,7 +14,6 @@ export const routes = {
     headingAction: "← 返回数据集",
   },
   query: { title: "查询", render: page("query") },
-  downloads: { title: "数据订阅", render: page("downloads"), catalogAction: true },
   jobs: { title: "下载管理", render: page("jobs") },
   settings: { title: "设置", render: page("settings") },
 };

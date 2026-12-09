@@ -94,7 +94,8 @@ async function downloadQueue(ctx, panel) {
   const requested = { dataset: ctx.routeParams.get("dataset"), frequency: ctx.routeParams.get("frequency") };
   let scope = requested.dataset ? scopeKey(requested) : "";
   if (scope && !scopes.has(scope)) scopes.set(scope, requested);
-  let filter = "all";
+  const requestedStatus = ctx.routeParams.get("status");
+  let filter = filters.some(([key]) => key === requestedStatus) ? requestedStatus : "all";
   let offset = 0;
   let request = 0;
   let loading = 0;
@@ -104,7 +105,7 @@ async function downloadQueue(ctx, panel) {
     <section id="download-queue" class="panel" aria-labelledby="download-list-title">
       <div class="panel-header"><h2 id="download-list-title">下载任务</h2><div class="action-row">
         <button type="button" class="button button-small" id="clear-download-history">清空已结束记录</button>
-        <a class="text-link" href="#/downloads">发起下载</a>
+        <a class="text-link" href="#/datasets">发起下载</a>
       </div></div>
       <div class="download-queue-tools">
         <div class="download-queue-filters" role="group" aria-label="下载状态">

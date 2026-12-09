@@ -206,6 +206,7 @@ def test_catalog_views_offline_and_manual_file_evidence(data_root, monkeypatch):
             "daily",
         )
         assert scope["local"] == 1 and scope["published_rows"] == 1
+        assert scope["latest_local"] == DATE and scope["latest_magnet"] is None
         assert scope["years"] == {"2026": {"local": 1}}
         assert scope["published_instruments"] == 1
         assert summary["totals"]["bytes"] == actual.stat().st_size
@@ -264,12 +265,19 @@ def test_package_waiting_for_peers_and_failed_refresh_keep_same_catalog(data_roo
         atomic_json(catalog / available, _description(first=MON, magnet=magnet))
         broken = package_path(CN, "20261118")
         atomic_json(catalog / broken, _description(magnet="not-a-magnet"))
+        unlinked = package_path(CN, "20261201")
+        atomic_json(catalog / unlinked, _description(first="2026-12-01") | {"end_date": "2026-12-01"})
 
         def package(path):
             return client.get("/api/console/package", params={"catalog_path": path}).json()
 
         assert package(available)["status"] == "missing"
         assert package(broken)["magnet_status"] == "invalid" and package(broken)["status"] == "anomaly"
+        assert package(unlinked)["status"] == "pending"
+        overview = client.get("/api/console/summary?include_runtime=false").json()
+        scope = overview["datasets"][0]
+        assert scope["latest_magnet"] == DATE and scope["latest_published"] == "2026-12-01"
+        assert overview["totals"]["missing"] == 1
         args = {"dataset": "cn/stock/base", "frequency": "1d", "year": 2026, "month": 11}
         preview = client.post("/api/console/plan", json=args).json()
         assert preview["total"] == 1 and preview["to_download"] == 1

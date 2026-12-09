@@ -1,4 +1,4 @@
-import { $, $$, bytes, esc, num, packageKind, packagePeriod, pill, table, empty } from "../ui.js";
+import { $, $$, bytes, esc, label, num, packageKind, packagePeriod, pill, table, empty } from "../ui.js";
 
 const values = {
   start_date: ["开始日期", (value) => value],
@@ -17,7 +17,7 @@ const magnetLabels = {
 };
 const localLabels = {
   available: "本地已有",
-  missing: "本地缺失",
+  missing: "无本地文件",
   invalid: "文件异常",
   new_version: "本地有旧版本",
 };
@@ -74,7 +74,7 @@ export const packageColumns = [
   { title: "标的", render: (r) => formatValue("instruments", r.instruments), n: true },
   { title: "大小", render: (r) => formatValue("size_bytes", r.size_bytes), n: true },
   {
-    title: "本地状态",
+    title: "状态",
     render: (r) => `${pill(r.status, r.status === "no_peers" ? "等待节点" : undefined)}<span class="cell-sub">${esc(magnetLabels[r.magnet_status] || magnetLabels.invalid)}</span>`,
   },
   {
@@ -133,7 +133,8 @@ export async function openPackage(ctx, path) {
       ${data.magnet_status === "available" ? `<details class="advanced package-magnet"><summary><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#magnet"/></svg> 磁力链接</summary><label>磁力链接<input readonly value="${esc(data.magnet)}"></label></details>` : ""}
       <dl class="facts">${[
         ["磁力状态", magnetLabels[data.magnet_status]],
-        ["本地文件", localLabels[data.local_status]],
+        ["本地文件", data.local_status === "missing" && data.magnet_status === "available"
+          ? label("missing") : localLabels[data.local_status]],
         ["版本", data.version_status === "new_version" ? "有新版本" : data.version_status === "current" ? "当前版本" : "—"],
         ["目录路径", "catalog/" + data.path],
         ["数据路径", data.file || data.data_file],

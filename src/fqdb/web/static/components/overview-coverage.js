@@ -18,7 +18,7 @@ const calendarLabels = {
   no_increment: "无增量",
   revision: label("revision"),
   unknown: "未知",
-  not_downloaded: "未下载",
+  not_downloaded: label("missing"),
 };
 export const coverageLegend = [
   ["ready", "is-local"],
@@ -38,6 +38,7 @@ const daySourceLabels = {
 const downloadDetails = {
   no_peers: "暂无可用节点",
   anomaly: "文件异常",
+  pending: "暂无有效磁力链接",
 };
 const coverageLevels = [["year", "年", "往年"], ["month", "月", "本年"], ["day", "日", "本月"]];
 const nativeKinds = { year: "年包", month: "月包", day: "日包" };

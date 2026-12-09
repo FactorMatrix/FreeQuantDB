@@ -23,9 +23,9 @@ export async function overview(ctx) {
     ["anomaly", issue_count, "目录异常", ""],
     ["anomaly", totals.anomaly, "文件异常", "datasets"],
     ["revision", totals.revision, label("revision"), "datasets"],
-    ["missing", totals.missing, "本地缺失", "datasets"],
-    ["no_peers", totals.no_peers, "等待节点", "downloads"],
-    ["failed", task_counts.failed, "下载失败", "downloads"],
+    ["missing", totals.missing, label("missing"), "datasets"],
+    ["no_peers", totals.no_peers, "等待节点", "datasets"],
+    ["failed", task_counts.failed, "下载失败", "jobs"],
   ].filter(([, count]) => count > 0);
 
   const view = $("#view");
@@ -72,7 +72,7 @@ export async function overview(ctx) {
             ${latest_task.updated_at ? `<time datetime="${esc(latest_task.updated_at)}">${esc(shortTime(latest_task.updated_at))}</time>` : ""}
           ` : '<span class="muted">暂无下载记录</span>'}
         </div>
-        <button class="text-link" data-go="downloads" type="button">查看任务 →</button>
+        <button class="text-link" data-go="jobs" type="button">查看任务 →</button>
     </section>
     ${alerts.length ? `
       <section class="overview-attention" aria-labelledby="overview-attention-heading">
@@ -104,7 +104,8 @@ export async function overview(ctx) {
   bindDatasetLinks(ctx, area);
   $$("[data-go]", view).forEach((button) => (button.onclick = () => {
     const { go, status } = button.dataset;
-    if (go) ctx.navigate(go, go === "datasets" && status ? { status } : {});
+      if (go === "jobs") ctx.navigate(go, { dataset: "", frequency: "", status });
+      else if (go) ctx.navigate(go, status ? { status } : {});
     else $("#overview-issues h2", view)?.focus();
   }));
   bindOverviewCoverage(ctx, $("#overview-coverage", view));
