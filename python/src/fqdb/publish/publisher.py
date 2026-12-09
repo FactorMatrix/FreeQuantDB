@@ -1,6 +1,5 @@
 """Publish and aggregate market packages for a single local store."""
 
-from collections import defaultdict
 from dataclasses import replace
 from pathlib import Path
 import shutil
@@ -9,6 +8,7 @@ import tempfile
 from filelock import FileLock
 import pyarrow as pa
 
+from ..backend.spring import manage
 from ..bt.torrents import create_metadata, make_magnet, torrent_cache_path, validate_daily, verify_pieces
 from ..catalog.magnet_manifest import ROLLUP_FORMAT, ROLLUP_PIECE_SIZE, ROLLUP_PYARROW
 from ..catalog.models import Entry, market_relative, period_bounds
@@ -16,7 +16,7 @@ from ..layout import runtime_path
 from ..schema.digest import contract_hash
 from ..util import FQDBError, atomic_bytes, now, sha256
 from .catalog import _rollup_receipt, write_publication
-from .coverage import check_period_dates, confirm_coverage, declared_coverage
+from .coverage import calendar_evidence, confirm_coverage, declared_coverage
 from .input import frames_by_day
 from .paths import immutable_file, install_snapshot
 from .reconstruct import frames_from_inputs
@@ -142,10 +142,6 @@ class Publisher:
             for entry, cache in self.store.active(schema.id, schema.active_frequency, first, last)
         }
         fingerprint = contract_hash(original)
-        grouped = defaultdict(dict)
-        for entry in entries:
-            grouped[entry.period[:6]][entry.period] = entry
-
         def verified(entry):
             evidence = active.get(entry.info_hash)
             if not evidence or entry.sparse or entry.schema_hash != fingerprint:
@@ -162,39 +158,26 @@ class Publisher:
                 return False
 
         descriptor = declared_coverage(self.store.root, original, schema.active_frequency)
-        sources = []
-        for period, children in sorted(grouped.items()):
-            month = children.get(period)
-            days = [entry for key, entry in sorted(children.items()) if key != period]
-            if month is not None and verified(month):
-                fresh = all(
-                    not entry.sparse
-                    and month.daily_sources.get(entry.trading_date) == entry.daily_sources[entry.trading_date]
-                    for entry in days
-                )
-                if fresh and (month.complete or _rollup_receipt(self.store, month).get("sealed")):
-                    try:
-                        check_period_dates(
-                            original,
-                            schema.active_frequency,
-                            month.days,
-                            *period_bounds("month", period),
-                            descriptor,
-                        )
-                    except FQDBError:
-                        pass  # The declared calendar or publication states changed since this month was sealed.
-                    else:
-                        sources.append(month)
-                        continue
-            if month and (month.sparse or set(month.days) - {entry.trading_date for entry in days}):
-                raise FQDBError(f"Verified daily inputs cannot replace the known monthly package: {period}")
-            for entry in days:
-                if not verified(entry):
-                    raise FQDBError(f"Daily file is missing, changed, or stale: {entry.trading_date}")
-            sources.extend(days)
-        if not sources:
-            raise FQDBError("No verified market files available for aggregation")
-        return sources
+        candidates = {entry.info_hash: entry for entry in entries}
+        facts = []
+        for entry in entries:
+            item = {
+                "id": entry.info_hash, "period": entry.period, "date": entry.trading_date, "sparse": entry.sparse,
+                "days": entry.days, "daily_sources": entry.daily_sources,
+            }
+            facts.append(item)
+        evidence = calendar_evidence(original, schema.active_frequency, descriptor) | {
+            "entries": facts, "verified": {}, "sealed": {},
+        }
+        while True:
+            plan = manage("publication.sources", evidence)
+            if not plan["verify"] and not plan["receipts"]:
+                return [candidates[identity] for identity in plan["sources"]]
+            for identity in plan["verify"]:
+                evidence["verified"][identity] = verified(candidates[identity])
+            for identity in plan["receipts"]:
+                entry = candidates[identity]
+                evidence["sealed"][identity] = bool(entry.complete or _rollup_receipt(self.store, entry).get("sealed"))
 
     def _write_package(
         self,
@@ -222,16 +205,14 @@ class Publisher:
             content = ParquetSpool(schema).write(path, frames, progress)
             days = tuple(sorted(content.groups))
             day_counts = {d: sum(counts.values()) for d, counts in content.counts.items()}
-            if expected_digests is not None and expected_digests != content.digests:
-                raise FQDBError("Rollup source digest differs from the trusted trading-day index")
             digest = sha256(path)
             key = schema.id, frequency, f"{kind}:{period}" if kind != "day" else days[0]
             with self._publication_lock():
+                matching_sources = True
                 if source_heads is not None:
                     first, last = period_bounds(kind, period)
                     heads = self._source_entries(schema, kind, first, last)
-                    if {entry.info_hash for entry in heads} != source_heads:
-                        raise FQDBError("A rollup input was published or revised during aggregation")
+                    matching_sources = {entry.info_hash for entry in heads} == source_heads
                 as_of = confirm_coverage(
                     original,
                     frequency,
@@ -245,14 +226,21 @@ class Publisher:
                 )
                 previous = self.store.revisions(key)
                 latest = previous[-1] if previous else None
-                if latest and latest.sha256 == digest and latest.daily_sources == content.digests:
+                revision = manage("publication.revision", {
+                    "matching_sources": matching_sources,
+                    "matching_digests": expected_digests is None or expected_digests == content.digests,
+                    "same_bytes": bool(latest and latest.sha256 == digest),
+                    "same_day_index": bool(latest and latest.daily_sources == content.digests),
+                    "requested": int(version or 1), "current": latest.version if latest else 0,
+                })
+                if revision["reuse"]:
                     return self._adopt_existing(latest, path, rollup=rollup, sealed=complete, day_counts=day_counts)
                 identity, payload = create_metadata(path, piece_size=ROLLUP_PIECE_SIZE)
                 entry = Entry(
                     dataset=schema.id,
                     frequency=frequency,
                     trading_date=days[0],
-                    version=max(int(version or 1), (latest.version if latest else 0) + 1),
+                    version=revision["version"],
                     file=relative,
                     size=path.stat().st_size,
                     sha256=digest,

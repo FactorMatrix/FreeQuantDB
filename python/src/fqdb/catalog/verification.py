@@ -8,6 +8,7 @@ from stat import S_ISREG
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from ..backend.spring import manage
 from ..util import FQDBError, atomic_json, safe_path
 from .magnet_manifest import PACKAGE_STATS
 from .models import period_bounds
@@ -16,7 +17,6 @@ from ..schema.market import market_fields, market_primary_key
 from ..schema.trading_days import minute_day_groups
 
 _LIGHT = ("size_bytes", "fields", "rows")
-_COVERAGE = ("instruments", "trading_days", "start_date", "end_date")
 
 
 class _ChangedDuringInspection(FQDBError):
@@ -139,10 +139,10 @@ def _evidence(path, dataset, package, fingerprint, deep):
     return {"fingerprint": fingerprint, "observed": observed, "coverage_error": coverage_error}
 
 
-def inspect_package(root, cache_dir, dataset, package, *, deep=False, readonly=False, include_file_stat=False):
+def _observe(root, cache_dir, dataset, package, *, deep=False, readonly=False, include_file_stat=False):
     relative = package["file"]
     expected = {field: package[field] for field in PACKAGE_STATS} | {"fields": dataset["fields"]}
-    result = {"expected": expected, "observed": {}, "issues": [], "coverage_status": "pending"}
+    result = {"expected": expected, "observed": {}}
     try:
         cache = cache_dir / (hashlib.sha256(relative.encode()).hexdigest() + ".json")
         for attempt in range(2):
@@ -150,7 +150,7 @@ def inspect_package(root, cache_dir, dataset, package, *, deep=False, readonly=F
             try:
                 stat = path.stat()
             except (FileNotFoundError, NotADirectoryError):
-                return result | {"local_status": "missing", "observed": {}}
+                return result | {"_read": "missing", "observed": {}}
             if not S_ISREG(stat.st_mode):
                 raise FQDBError("Data path is not a regular Parquet file")
             fingerprint = _fingerprint(stat, dataset)
@@ -173,36 +173,30 @@ def inspect_package(root, cache_dir, dataset, package, *, deep=False, readonly=F
                     pass  # Verification remains usable with a read-only evidence cache.
             break
     except (pa.ArrowException, OSError, ValueError) as exc:
-        return result | {
-            "local_status": "invalid",
-            "issues": [
-                problem(relative, "parquet", str(exc), expected=expected, observed=result["observed"])
-            ],
-        }
-    observed = evidence["observed"]
-    light = [
-        problem(
-            relative, field, f"Parquet {field} differs", expected=expected[field], observed=observed[field]
-        )
-        for field in _LIGHT
-        if expected[field] != observed[field]
-    ]
-    coverage = [
-        problem(
-            relative, field, f"Parquet {field} differs", expected=expected[field], observed=observed[field]
-        )
-        for field in _COVERAGE
-        if field in observed and expected[field] != observed[field]
-    ]
-    status = "mismatch" if coverage else "verified" if "trading_days" in observed else "pending"
-    if evidence["coverage_error"]:
-        coverage.append(problem(relative, "coverage", evidence["coverage_error"]))
-        status = "error"
+        return result | {"_read": "invalid", "_read_error": str(exc)}
     if include_file_stat:
         result["_file_stat"] = (stat.st_size, stat.st_mtime_ns)
-    return result | {
-        "local_status": "invalid" if light or coverage else "available",
-        "coverage_status": status,
-        "issues": light + coverage,
-        "observed": observed,
-    }
+    return result | {"observed": evidence["observed"], "_read": "observed", "_read_error": evidence["coverage_error"]}
+
+
+def classify_observations(packages):
+    facts = []
+    for p in packages:
+        row = {"read": p["_read"], "path": p["file"], "descriptor": p["path"], "magnet_error": p.get("magnet_error")}
+        if p["_read"] != "missing":
+            row.update(expected=p["expected"], observed=p["observed"], error=p.get("_read_error"))
+        facts.append(row)
+    decisions = manage("catalog.verify", {"packages": facts}) if facts else []
+    for package, decision in zip(packages, decisions, strict=True):
+        package.pop("_read", None)
+        package.pop("_read_error", None)
+        package.update(decision)
+
+
+def inspect_package(root, cache_dir, dataset, package, *, deep=False, readonly=False, include_file_stat=False, native_only=False):
+    observed = _observe(root, cache_dir, dataset, package, deep=deep, readonly=readonly, include_file_stat=include_file_stat)
+    if not native_only:
+        row = package | observed
+        classify_observations([row])
+        return {k: v for k, v in row.items() if k not in package or k in observed}
+    return observed

@@ -93,6 +93,47 @@ def test_readonly_discovery_lists_each_directory_once_and_preserves_errors(data_
     assert len(directories) == len(set(directories))
 
 
+def test_scope_can_finish_before_full_discovery_and_both_share_filesystem_reads(data_root, monkeypatch):
+    catalog = MagnetCatalog(data_root)
+    install_mirror(catalog.directory, {ANNUAL: description(DAY, "a")})
+    full_started, resume = threading.Event(), threading.Event()
+    directories, descriptors, full = [], [], []
+    original_scandir, original_descriptor, original_input = magnet.os.scandir, magnet._descriptor, magnet.package_input
+
+    def scandir(path):
+        directories.append(Path(path))
+        if path == catalog.directory:
+            full_started.set()
+            assert resume.wait(5)
+        return original_scandir(path)
+
+    def descriptor(path, *args, **kwargs):
+        descriptors.append(path)
+        return original_descriptor(path, *args, **kwargs)
+
+    def package_input(path, *args, **kwargs):
+        descriptors.append(path)
+        return original_input(path, *args, **kwargs)
+
+    monkeypatch.setattr(magnet, "package_input", package_input)
+    monkeypatch.setattr(magnet.os, "scandir", scandir)
+    monkeypatch.setattr(magnet, "_descriptor", descriptor)
+    worker = threading.Thread(target=lambda: full.append(catalog.scan(readonly=True)))
+    worker.start()
+    try:
+        assert full_started.wait(5)
+        scoped = catalog.scan(readonly=True, scope=SCOPE)
+    finally:
+        resume.set()
+        worker.join(5)
+    assert full == [scoped]
+    assert len(directories) == len(set(directories))
+    assert descriptors.count(DATASET) == descriptors.count(ANNUAL) == 1
+    assert catalog.scan(readonly=True, scope=SCOPE) == scoped
+    assert directories.count(catalog.directory / SCOPE) == 2
+    assert descriptors.count(DATASET) == descriptors.count(ANNUAL) == 2
+
+
 def test_readonly_scan_overlaps_light_reads_and_checks_transaction_after_workers(data_root, monkeypatch):
     catalog = MagnetCatalog(data_root)
     paths = [package_path(SCOPE, f"202601{day:02}") for day in range(1, 13)]

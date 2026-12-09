@@ -10,7 +10,6 @@ from fqdb.catalog.calendar import published_days
 from fqdb.catalog.magnet import MagnetCatalog, default_catalog_source
 from fqdb.catalog.models import Entry
 from fqdb.catalog.remote import source_root
-from fqdb.catalog.verification import problem
 from fqdb.backend.repositories.market import local_sparse_dates
 from fqdb.util import FQDBError, now, safe_path, sha256
 from fqdb.validation.coverage import dates
@@ -116,31 +115,28 @@ class Catalogs:
         active = self.store.active_file_evidence(
             (selected["dataset"], selected["frequency"]) if selected else None
         )
+        versions = []
         for package in scanned["packages"]:
             file_stat = package.pop("_file_stat", None)
             previous = active.get(package["file"])
             identity = package.get("info_hash")
-            package["local_hash"] = previous[0] if previous else None
             package["task"] = tasks.get(identity)
-            package["version_status"] = "unknown"
-            if not previous or not identity:
-                continue
-            matches_active = (
-                bool(package["observed"].get("rows")) and file_stat == previous[1:]
-                if readonly else self._matches_active_file(package, previous)
-            )
-            if matches_active:
-                if previous[0] != identity:
-                    package["local_status"] = "new_version"
-                    package["version_status"] = "new_version"
-                elif package["local_status"] == "available":
-                    package["version_status"] = "current"
-            elif previous[0] != identity and package["local_status"] == "available":
-                package["local_status"] = "invalid"
-                package["issues"].append(problem(
-                    package["file"], "unverified_version", "The changed local file has no verified package identity.",
-                    expected=identity,
-                ))
+            same = False
+            if previous and identity:
+                same = (
+                    bool(package["observed"].get("rows")) and file_stat == previous[1:]
+                    if readonly else self._matches_active_file(package, previous)
+                )
+            versions.append({
+                "file": package["file"], "local_hash": previous[0] if previous else None, "info_hash": identity,
+                "local_status": package["local_status"], "same_file": same,
+            })
+        for offset in range(0, len(versions), 256):
+            decisions = manage("catalog.versions", {"packages": versions[offset:offset + 256]})
+            for package, decision in zip(scanned["packages"][offset:offset + 256], decisions, strict=True):
+                if issue := decision.pop("issue", None):
+                    package["issues"].append(issue)
+                package.update(decision)
         return scanned
 
     def _package(self, path, *, deep=False):

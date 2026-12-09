@@ -4,6 +4,7 @@ from base64 import b64decode, b64encode
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from functools import partial
+from itertools import groupby
 import hashlib
 import json
 import os
@@ -14,20 +15,22 @@ from time import monotonic
 from filelock import FileLock
 import httpx
 
+from ..backend.spring import manage
 from ..util import FQDBError, atomic_bytes, atomic_json, safe_path
 from .magnet_manifest import (
     SCHEMA_VERSION,
     dataset_path,
     json_object,
     package_path,
+    package_input,
+    validate_packages,
     parse_catalog_labels,
     parse_dataset,
     parse_package,
     parse_root,
 )
 from .remote import MAX_CATALOG, github_archive_location, github_archive_reader, read_source, source_root
-from .models import period_bounds
-from .verification import inspect_package, problem
+from .verification import classify_observations, inspect_package, problem
 
 __all__ = [
     "MagnetCatalog",
@@ -103,18 +106,25 @@ def _descriptor(path, payload, *, remote=False, strict_magnet=True):
         raise FQDBError(f"{path}: {exc}") from exc
 
 
-def _outside_published_range(path, payload, remote):
-    if not path.endswith(".parquet.json"):
-        return False
-    parent = remote.get(dataset_path("/".join(path.split("/")[:4])))
-    bounds = json_object(parent).get("provided_range") if parent is not None else None
-    if not bounds:
-        return False
-    try:
-        package = _descriptor(path, payload, strict_magnet=False)
-    except FQDBError:
-        return False
-    return package["end_date"] < bounds["start_date"] or package["start_date"] > bounds["end_date"]
+def _package_evidence(path, data, *, remote=False, strict=False):
+    if len(data) > MAX_CATALOG:
+        raise FQDBError("Catalog descriptor exceeds the supported size")
+    return package_input(path, json_object(data), required=remote, strict=strict)
+
+
+def _package_descriptors(files, *, remote=False):
+    inputs = []
+    for path, data in files:
+        try:
+            inputs.append(_package_evidence(path, data, remote=remote))
+        except (TypeError, ValueError) as error:
+            raise FQDBError(f"{path}: {error}") from error
+    packages = []
+    for item, (package, error) in zip(inputs, validate_packages(inputs), strict=True):
+        if error is not None:
+            raise FQDBError(f"{item['path']}: {error}")
+        packages.append(package)
+    return packages
 
 
 def _fetch_labels(fetch):
@@ -128,14 +138,10 @@ def _fetch_labels(fetch):
 
 
 def _with_catalog_labels(payload, dataset, defaults):
-    inline = dataset.get("labels", {})
-    inherited = {
-        dimension: defaults[dimension][dataset[dimension]] for dimension in sorted(defaults)
-        if dimension not in inline and dataset[dimension] in defaults[dimension]
-    }
-    if not inherited:
+    labels = manage("catalog.labels", {"index": dataset, "defaults": defaults})
+    if not labels:
         return payload
-    updated = _encode(json_object(payload) | {"labels": inherited | inline})
+    updated = _encode(json_object(payload) | {"labels": labels})
     if len(updated) > MAX_CATALOG:
         raise FQDBError(f"{dataset['path']}: Catalog descriptor with labels exceeds the supported size")
     return updated
@@ -172,23 +178,26 @@ class _EvidenceReads:
                 if self.users == 0 or (full and self.generation is reads):
                     self.generation = None
 
-    def read(self, reads, key, load):
+    def reserve(self, reads, key):
+        if reads is None:
+            return Future(), True
         with self.lock:
-            result = reads.get(key)
-            first = result is None
-            if first:
-                result = reads[key] = Future()
+            if key in reads:
+                return reads[key], False
+            future = reads[key] = Future()
+            return future, True
+
+    def get(self, reads, key, load):
+        if reads is None:
+            return load()
+        result, first = self.reserve(reads, key)
         if first:
             try:
                 result.set_result(load())
             except BaseException as error:
                 result.set_exception(error)
                 raise
-        package, issues = result.result()
-        if package is not None:
-            # Catalogs.inspect decorates each observation with local version and task state.
-            package = package | {"issues": list(package["issues"])}
-        return package, list(issues)
+        return result.result()
 
 
 class MagnetCatalog:
@@ -253,17 +262,17 @@ class MagnetCatalog:
         directory = self.directory / scope if scope else self.directory
         return sorted(path.relative_to(self.directory).as_posix() for path in directory.rglob(pattern))
 
-    def _descriptor_paths(self):
-        indexes, packages = [], []
-        pending = [self.directory]
-        while pending:
-            directory = pending.pop()
+    def _descriptor_paths(self, *, scope=None, shared=None, stamp=None, parallel=True):
+        start = self.directory / scope if scope else self.directory
+
+        def list_directory(directory):
             parent = directory.relative_to(self.directory)
+            children, indexes, packages = [], [], []
             try:
                 with os.scandir(directory) as entries:
                     for entry in entries:
                         if entry.is_dir(follow_symlinks=False):
-                            pending.append(directory / entry.name)
+                            children.append(directory / entry.name)
                         match = os.path.normcase(entry.name)
                         if match == "index.json":
                             if not entry.is_symlink() or (directory / entry.name).exists():
@@ -271,13 +280,27 @@ class MagnetCatalog:
                         elif match.endswith(".parquet.json"):
                             packages.append((parent / entry.name).as_posix())
             except PermissionError:
-                continue
+                pass
             except (FileNotFoundError, NotADirectoryError):
-                if directory != self.directory:
+                if directory != start:
                     raise
+            return children, indexes, packages
+
+        def discover(directory):
+            return self._evidence_reads.get(shared, ("directory", stamp, directory), lambda: list_directory(directory))
+
+        indexes, packages = [], []
+        pending = [start]
+        while pending:
+            children = []
+            for directories, index_paths, package_paths in _read_in_order(discover, pending, parallel=parallel):
+                children.extend(directories)
+                indexes.extend(index_paths)
+                packages.extend(package_paths)
+            pending = children
         return sorted(indexes), sorted(packages)
 
-    def _scan_datasets(self, paths, *, parallel=False):
+    def _scan_datasets(self, paths, *, parallel=False, shared=None, stamp=None):
         issues = []
         datasets = {}
 
@@ -287,7 +310,10 @@ class MagnetCatalog:
             except (OSError, FQDBError) as exc:
                 return None, problem(relative, "dataset_descriptor", str(exc))
 
-        for dataset, issue in _read_in_order(read, [p for p in paths if p != "index.json"], parallel=parallel):
+        def descriptor(relative):
+            return self._evidence_reads.get(shared, ("index", stamp, relative), lambda: read(relative))
+
+        for dataset, issue in _read_in_order(descriptor, [p for p in paths if p != "index.json"], parallel=parallel):
             if issue is not None:
                 issues.append(issue)
             else:
@@ -301,47 +327,78 @@ class MagnetCatalog:
                 raise FQDBError("Expected a Parquet package descriptor path")
             scope = "/".join(path.split("/")[:4])
         parallel = readonly and not deep
-        if readonly and scope is None:
-            index_paths, package_paths = self._descriptor_paths()
-            datasets, issues = self._scan_datasets(index_paths, parallel=parallel)
+        if readonly and path is None:
+            scoped_index = dataset_path(scope) if scope is not None else None
+            index_paths, package_paths = self._descriptor_paths(scope=scope, shared=shared, stamp=stamp, parallel=parallel)
+            datasets, issues = self._scan_datasets(
+                [scoped_index] if scoped_index else index_paths, parallel=parallel, shared=shared, stamp=stamp,
+            )
         else:
             index_paths = [dataset_path(scope)] if scope is not None else self._paths("index.json")
             datasets, issues = self._scan_datasets(index_paths)
             package_paths = [path] if path is not None else self._paths("*.parquet.json", scope)
 
-        def read(relative):
-            scope = "/".join(relative.split("/")[:4])
-            if scope not in datasets:
+        def read_input(relative):
+            if "/".join(relative.split("/")[:4]) not in datasets:
                 return None, ()
             try:
-                package = _descriptor(relative, self._path(relative).read_bytes(), strict_magnet=False)
-            except (OSError, FQDBError) as exc:
+                data = self._path(relative).read_bytes()
+                return _package_evidence(relative, data), ()
+            except (OSError, FQDBError, ValueError) as exc:
                 return None, [problem(relative, "package_descriptor", str(exc))]
-            package.update(
-                inspect_package(
-                    self.root,
-                    self.state / "inspections",
-                    datasets[scope],
-                    package,
-                    deep=deep or relative in changed,
-                    readonly=readonly,
-                    include_file_stat=include_file_stat,
-                )
-            )
-            if package["magnet_error"]:
-                package["issues"].append(problem(relative, "magnet", package["magnet_error"]))
-            return package, package["issues"]
 
-        def read_evidence(relative):
-            if shared is None:
-                return read(relative)
-            return self._evidence_reads.read(shared, (stamp, relative, include_file_stat), lambda: read(relative))
+        def inspect(package):
+            observed = inspect_package(
+                self.root, self.state / "inspections", datasets[package["scope"]], package, native_only=True,
+                deep=deep or package["path"] in changed, readonly=readonly, include_file_stat=include_file_stat,
+            )
+            return package | observed
+
+        def inspected(result):
+            package, problems = result
+            if package is None:
+                return None, problems
+            key = ("inspection", stamp, package["path"], include_file_stat)
+            return self._evidence_reads.get(shared, key, lambda: inspect(package)).copy(), ()
+
+        def read_batch(paths):
+            tickets, owned = [], {}
+            for relative in paths:
+                ticket, first = self._evidence_reads.reserve(shared, ("manifest", stamp, relative))
+                tickets.append(ticket)
+                if first:
+                    owned[relative] = ticket
+            try:
+                inputs = []
+                for relative, (item, problems) in zip(owned, _read_in_order(read_input, list(owned), parallel=parallel)):
+                    if item is None:
+                        owned[relative].set_result((None, problems))
+                    else:
+                        inputs.append(item)
+                for item, (package, error) in zip(inputs, validate_packages(inputs), strict=True):
+                    relative = item["path"]
+                    problems = [problem(relative, "package_descriptor", f"{relative}: {error}")] if error else []
+                    owned[relative].set_result((package, problems))
+            except BaseException as error:
+                for ticket in owned.values():
+                    if not ticket.done():
+                        ticket.set_exception(error)
+                raise
+            return [ticket.result() for ticket in tickets]
 
         packages = []
-        for package, problems in _read_in_order(read_evidence, package_paths, parallel=parallel):
-            issues.extend(problems)
-            if package is not None:
-                packages.append(package)
+        for _, scoped_paths in groupby(package_paths, key=lambda p: tuple(p.split("/")[:4])):
+            paths = list(scoped_paths)
+            for offset in range(0, len(paths), 128):
+                descriptors = read_batch(paths[offset:offset + 128])
+                observations = list(_read_in_order(inspected, descriptors, parallel=parallel))
+                classify_observations([p for p, _ in observations if p is not None])
+                for package, problems in observations:
+                    if package is None:
+                        issues.extend(problems)
+                    else:
+                        issues.extend(package["issues"])
+                        packages.append(package)
         return {"datasets": list(datasets.values()), "packages": packages, "issues": issues, "errors": issues}
 
     def _read_stamp(self):
@@ -388,35 +445,24 @@ class MagnetCatalog:
         payload = _read(self._path(index_path))
         index = None if payload is None else _descriptor(index_path, payload)
         packages = []
-        low = start.replace("-", "") if start else None
-        high = end.replace("-", "") if end else None
         latest = None
         if index is not None:
-            # A dataset without explicit bounds may need a declaration outside the request to locate its latest date.
-            latest = (index.get("provided_range") or {}).get("end_date") or max(index.get("period_states", {}), default="")
-            target = max(start or "", end or "")
-            outside = []
-            for path in self._paths("*.parquet.json", scope):
-                period = Path(path).name.removesuffix(".parquet.json")
-                if (low and period < low[:len(period)]) or (high and period > high[:len(period)]):
-                    if latest < target and not index.get("provided_range"):
-                        kind = {4: "year", 6: "month", 8: "day"}.get(len(period))
-                        outside.append((period_bounds(kind, period)[1], path))
-                    continue
-                payload = _read(self._path(path))
-                if payload is None:
-                    continue
-                package = _descriptor(path, payload, strict_magnet=False)
-                packages.append(package)
+            plan = manage("catalog.range", {
+                "index": index, "start": start, "end": end, "paths": self._paths("*.parquet.json", scope),
+            })
+            latest = plan["latest"]
+            for offset in range(0, len(plan["paths"]), 128):
+                batch = ((path, _read(self._path(path))) for path in plan["paths"][offset:offset + 128])
+                packages.extend(_package_descriptors((path, raw) for path, raw in batch if raw is not None))
+            for package in packages:
                 latest = max(latest, max(package["daily_rows"]))
-            for possible_end, path in sorted(outside, reverse=True):
-                if latest >= target or possible_end <= latest:
+            for possible_end, path in plan["outside"]:
+                if latest >= plan["target"] or possible_end <= latest:
                     break
                 payload = _read(self._path(path))
-                if payload is None:
-                    continue
-                package = _descriptor(path, payload, strict_magnet=False)
-                latest = max(latest, max(package["daily_rows"]))
+                if payload is not None:
+                    package = _descriptor(path, payload, strict_magnet=False)
+                    latest = max(latest, max(package["daily_rows"]))
         if before != self._read_stamp():
             raise FQDBError("磁力目录正在更新，请稍后刷新。")
         return index, packages, latest or None
@@ -445,16 +491,12 @@ class MagnetCatalog:
 
     def resolve_scope(self, dataset=None, frequency=None):
         """Infer omitted scope fields only when the catalog identifies a single dataset."""
-        matching = [
-            item for item in self.dataset_descriptors()
-            if (dataset is None or item["dataset"] == dataset)
-            and (frequency is None or item["frequency"] == frequency)
-        ]
-        if not matching:
-            raise FQDBError("当前目录没有符合条件的数据集，请指定数据集和频率。")
-        if len(matching) > 1:
-            raise FQDBError("目录有多个匹配的数据集，请选择数据集和频率。")
-        return matching[0]
+        indexes = {item["scope"]: item for item in self.dataset_descriptors()}
+        selected = manage("catalog.resolve", {
+            "indexes": [{k: i[k] for k in ("scope", "dataset", "frequency")} for i in indexes.values()],
+            "dataset": dataset, "frequency": frequency,
+        })
+        return indexes[selected]
 
     def package_descriptor(self, path):
         """Read one visible package without inspecting Parquet or updating catalog state."""
@@ -506,18 +548,17 @@ class MagnetCatalog:
         index = cls._fetch_index(fetch)
         labels = _fetch_labels(fetch)
         payloads = {}
-        identities = set()
-        for path in index["datasets"] + index["packages"]:
+        for path in index["datasets"]:
             payload = fetch(path)
             descriptor = _descriptor(path, payload, remote=True)
-            if path.endswith("/index.json"):
-                payload = _with_catalog_labels(payload, descriptor, labels)
-            identity = descriptor.get("info_hash")
-            if identity is not None:
-                if identity in identities:
-                    raise FQDBError(f"Multiple package paths use one magnet identity: {path}")
-                identities.add(identity)
-            payloads[path] = payload
+            payloads[path] = _with_catalog_labels(payload, descriptor, labels)
+        identities = []
+        for offset in range(0, len(index["packages"]), 128):
+            batch = [(path, fetch(path)) for path in index["packages"][offset:offset + 128]]
+            packages = _package_descriptors(batch, remote=True)
+            identities.extend({"path": p["path"], "id": p["info_hash"]} for p in packages)
+            payloads.update(batch)
+        manage("catalog.identities", {"packages": identities})
         return payloads
 
     def test_source(self, source):
@@ -534,43 +575,38 @@ class MagnetCatalog:
         return json_object(content)["files"] if content is not None else {}
 
     def _sync_changes(self, remote, records, *, source, official):
-        changes, added, updated, removed = {}, [], [], []
         available = {path: _read(self._path(path)) for path in records.keys() | remote.keys()}
-        for path, record in records.items():
-            record["hidden"] = available[path] is None
-        for path, payload in remote.items():
-            current = available[path]
-            record = records.get(path)
-            if record and record["hidden"]:
-                continue
-            if not path.endswith("/index.json"):
-                parent = dataset_path("/".join(path.split("/")[:4]))
-                if records.get(parent, {}).get("hidden"):
-                    continue
-            if not official and current is not None and (record is None or _digest(current) != record["digest"]):
-                records.setdefault(path, {"digest": None, "hidden": False})
-                continue
-            if current != payload:
-                changes[path] = payload
-                (added if current is None else updated).append(path)
-            owner = record.get("source") if record and current == payload else None
-            records[path] = {"digest": _digest(payload), "hidden": False, "source": owner or source}
-        candidates = {
-            path for path in records.keys() - remote.keys()
-            if records[path].get("source") == source
-            and available[path] is not None and _digest(available[path]) == records[path]["digest"]
-        }
+        plan = manage("catalog.merge", {
+            "source": source, "official": official, "records": records,
+            "current": {path: _digest(data) for path, data in available.items()},
+            "remote": {path: _digest(data) for path, data in remote.items()},
+        })
+        candidates = plan["candidates"]
+        evidence = []
         for path in candidates:
-            if official and not _outside_published_range(path, available[path], remote):
-                continue
-            if path.endswith("/index.json") and any(
-                child not in candidates for child in self._paths("*.parquet.json", path.removesuffix("/index.json"))
-            ):
-                continue
-            changes[path] = None
-            removed.append(path)
+            row = {"path": path}
+            if path.endswith("/index.json"):
+                row["children"] = self._paths("*.parquet.json", path.removesuffix("/index.json"))
+            elif official:
+                parent = remote.get(dataset_path("/".join(path.split("/")[:4])))
+                if parent is not None and (bounds := json_object(parent).get("provided_range")):
+                    try:
+                        package = _descriptor(path, available[path], strict_magnet=False)
+                    except FQDBError:
+                        pass
+                    else:
+                        row.update(bounds=bounds, published={k: package[k] for k in ("start_date", "end_date")})
+            evidence.append(row)
+        removed = manage("catalog.retire", {
+            "official": official, "candidates": candidates, "evidence": evidence,
+        }) if candidates else []
+        records.clear()
+        records.update(plan["records"])
+        for path in removed:
             del records[path]
-        return changes, {"added": sorted(added), "updated": sorted(updated), "removed": sorted(removed)}
+        changes = {p: remote[p] for p in plan["added"] + plan["updated"]}
+        changes.update(dict.fromkeys(removed))
+        return changes, {"added": plan["added"], "updated": plan["updated"], "removed": removed}
 
     def sync(self, source=None):
         """Apply a validated snapshot using official or mirror merge rules."""

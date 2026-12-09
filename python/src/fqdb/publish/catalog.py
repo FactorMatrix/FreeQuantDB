@@ -1,18 +1,17 @@
 """Write local package descriptions and export a magnet-only catalog mirror."""
 
-from datetime import date
 from pathlib import Path
-import calendar
 
 import pyarrow.parquet as pq
 
+from ..backend.spring import manage
 from ..bt.torrents import make_magnet, torrent_cache_path, validate_daily
 from ..catalog.magnet import SCHEMA_VERSION, MagnetCatalog, dataset_path, package_path, parse_dataset, parse_package
 from ..catalog.magnet_manifest import json_object, validate_rollup
 from ..catalog.models import period_bounds
 from ..layout import runtime_path
-from ..util import FQDBError, atomic_json, day, safe_path, sha256
-from .coverage import check_period_dates, check_published_dates, declared_coverage, empty_dates, period_dates
+from ..util import FQDBError, atomic_json, safe_path, sha256
+from .coverage import calendar_evidence, check_period_dates, check_published_dates, declared_coverage
 from .paths import resolve_file
 
 
@@ -55,13 +54,10 @@ def _rollup_receipt(store, entry):
 
 def daily_rows(counts, first, last, index, calendar=(), *, through=None, approved_empty=()):
     """Attach confirmed empty dates without filling gaps in the observed rows."""
-    positive = {d: n for d, n in counts.items() if n > 0}
-    check_published_dates(positive, index)
-    dates = period_dates(first, last, index)
-    if positive.keys() - dates:
-        raise FQDBError("Published rows conflict with the declared date coverage")
-    empty = empty_dates(dates, index, calendar, through=through) | dates.intersection(approved_empty)
-    return dict(sorted((dict.fromkeys(empty, 0) | positive).items()))
+    return manage("publication.counts", {
+        "counts": counts, "first": first, "last": last, "index": index, "calendar": list(calendar),
+        "through": through, "approved_empty": list(approved_empty),
+    })
 
 
 def _published_counts(store, entry, counts, sealed, previously_sealed):
@@ -82,24 +78,14 @@ def _published_counts(store, entry, counts, sealed, previously_sealed):
                 d: sum(footer.row_group(i).num_rows for i in groups) for d, groups in entry.day_groups.items()
             }
     first, last = period_bounds(entry.period_kind, entry.period)
-    if sealed or entry.complete or previously_sealed or previous.get("sealed"):
-        try:
-            check_period_dates(
-                schema, entry.frequency, entry.days, first, last, index, approved_empty=approved_empty,
-            )
-        except FQDBError:
-            if sealed:
-                raise
-        else:
-            sealed = True
-    result = daily_rows(
-        counts, first, last, index, schema.calendars.get(entry.frequency, ()),
-        through=None if sealed else entry.end, approved_empty=approved_empty,
-    )
-    record = {"daily_rows": result, "sealed": sealed}
+    record = manage("publication.receipt", calendar_evidence(schema, entry.frequency, index) | {
+        "requested": sealed, "previous": bool(entry.complete or previously_sealed or previous.get("sealed")),
+        "days": entry.days, "counts": counts, "first": first, "last": last, "end": entry.end,
+        "approved_empty": list(approved_empty),
+    })
     if previous != record:
         atomic_json(path, record)
-    return result
+    return record["daily_rows"]
 
 
 def _confirmed_zeros(counts):
@@ -123,38 +109,18 @@ def write_publication(store, entry, *, rollup=None, sealed=False, day_counts=Non
 
 
 def _scope_dates(year, month, start_date, end_date):
-    first = day(start_date) if start_date else None
-    last = day(end_date) if end_date else None
-    if month is not None and not 1 <= int(month) <= 12:
-        raise FQDBError("month must be between 1 and 12")
-    if year is not None:
-        year = int(year)
-        first_month, last_month = int(month or 1), int(month or 12)
-        year_start = date(year, first_month, 1).isoformat()
-        year_end = date(year, last_month, calendar.monthrange(year, last_month)[1]).isoformat()
-        first = max(first or year_start, year_start)
-        last = min(last or year_end, year_end)
-    if first and last and first > last:
-        raise FQDBError("start_date must not exceed end_date")
-    return first, last
+    bounds = manage("publication.bounds", {
+        "year": year, "month": month, "start_date": start_date, "end_date": end_date,
+    })
+    return bounds["first"], bounds["last"]
 
 
 def _without_archived_children(entries, recipes):
-    hidden = set()
-    for entry in sorted(entries, key=lambda item: len(item.period)):
-        recipe = recipes.get(entry.info_hash, {})
-        if entry.info_hash in hidden or not recipe.get("sealed"):
-            continue
-        pending = [item["info_hash"] for item in recipe["rollup"]["inputs"]]
-        while pending:
-            identity = pending.pop()
-            if identity in hidden:
-                continue
-            hidden.add(identity)
-            child = recipes.get(identity, {})
-            if child:
-                pending.extend(item["info_hash"] for item in child["rollup"]["inputs"])
-    return (entry for entry in entries if entry.info_hash not in hidden)
+    selected = manage("publication.visible", {
+        "entries": [{"id": e.info_hash, "period": e.period} for e in entries], "recipes": recipes,
+    })
+    by_hash = {e.info_hash: e for e in entries}
+    return (by_hash[identity] for identity in selected)
 
 
 def export_public_catalog(
@@ -282,14 +248,13 @@ def export_public_catalog(
         entries.append(entry)
         documents[entry.info_hash] = (package_relative, dataset_relative, expected)
 
-    indexes = {path: index for path, index in datasets.items() if index.get("period_states") or index.get("provided_range")}
-    packages = {}
+    packages, referenced = {}, set()
     for entry in _without_archived_children(entries, recipes):
         package_relative, dataset_relative, expected = documents[entry.info_hash]
-        indexes[dataset_relative] = datasets[dataset_relative]
+        referenced.add(dataset_relative)
         packages[package_relative] = expected
-    if not indexes:
-        raise FQDBError("No verified local publications match the requested catalog scope")
+    selected = manage("publication.documents", {"indexes": datasets, "referenced": sorted(referenced)})
+    indexes = {path: datasets[path] for path in selected}
     body = {"schema_version": SCHEMA_VERSION, "datasets": sorted(indexes), "packages": sorted(packages)}
     files = dict(sorted((indexes | packages).items())) | {"index.json": body}
     if not dry_run:

@@ -1,0 +1,144 @@
+package org.freequantdb.core.catalog;
+
+import static org.freequantdb.core.catalog.CatalogManifest.require;
+
+import org.freequantdb.core.management.ManagementDomain;
+import org.springframework.stereotype.Service;
+
+import java.util.*;
+import java.util.regex.Pattern;
+
+/** Validate local native publication records before accepting their file and torrent identity. */
+@Service
+public class EntryContract implements ManagementDomain {
+    private static final Pattern HEX64 = Pattern.compile("[0-9a-f]{64}");
+    private static final Pattern HEX40 = Pattern.compile("[0-9a-f]{40}");
+
+    public Set<String> operations() {
+        return Set.of("manifest.entry");
+    }
+
+    private static boolean integer(Object o) {
+        return o instanceof Integer || o instanceof Long || o instanceof java.math.BigInteger;
+    }
+
+    private static boolean positive(Object o) {
+        return integer(o) && new java.math.BigInteger(o.toString()).signum() > 0;
+    }
+
+    private static boolean hex(Pattern regex, Object raw) {
+        return raw instanceof String s && regex.matcher(s).matches();
+    }
+
+    private static boolean empty(Object o) {
+        return o == null
+                || "".equals(o)
+                || o instanceof List<?> l && l.isEmpty()
+                || o instanceof Map<?, ?> m && m.isEmpty()
+                || Boolean.FALSE.equals(o);
+    }
+
+    public Object handle(String op, Map<String, Object> p) {
+        var range = CatalogManifest.bounds(p.get("period"));
+        require(range.kind().equals(p.get("period_kind")), "Invalid market package period");
+        boolean sparse = Integer.valueOf(2).equals(p.get("schema_version"));
+        if (!sparse)
+            require(
+                    Boolean.TRUE.equals(p.get("supported")),
+                    "Unsupported market package frequency for "
+                            + p.get("dataset")
+                            + ": "
+                            + p.get("frequency"));
+        String expected =
+                "data/"
+                        + CatalogManifest.filePath(
+                                (String) p.get("dataset") + "/" + p.get("frequency"),
+                                p.get("period"));
+        require(
+                expected.equals(p.get("file")) && positive(p.get("version")),
+                "Invalid immutable file identity or manifest version");
+        require(
+                p.get("published_version") == null
+                        || !sparse && positive(p.get("published_version")),
+                "Invalid source catalog revision");
+        if (Integer.valueOf(1).equals(p.get("schema_version"))) rich(p, range);
+        else if (sparse) sparse(p, range);
+        else throw new IllegalArgumentException("Unsupported manifest entry version");
+        var asOf = p.get("as_of");
+        var asDate = empty(asOf) ? null : CatalogManifest.date(asOf);
+        require(
+                p.get("complete") instanceof Boolean
+                        && (empty(asOf)
+                                || asDate != null
+                                        && asDate.toString().compareTo((String) p.get("start_date"))
+                                                >= 0
+                                        && !asDate.isAfter(range.end())),
+                "Invalid market package completion metadata");
+        require(
+                "v1".equals(p.get("torrent_format")) && hex(HEX40, p.get("info_hash")),
+                "Unsupported torrent format/hash");
+        return true;
+    }
+
+    private static void sparse(Map<String, Object> p, CatalogManifest.Period range) {
+        var start = range.start().toString();
+        var end = range.end().toString();
+        require(
+                start.equals(p.get("trading_date"))
+                        && start.equals(p.get("start_date"))
+                        && end.equals(p.get("end_date")),
+                "Magnet package dates must match its nominal period");
+        for (String key : List.of("sha256", "rows", "symbols"))
+            require(p.get(key) == null, "Invalid magnet package metadata");
+        for (String key :
+                List.of(
+                        "trading_days",
+                        "day_groups",
+                        "daily_sources",
+                        "schema_hash",
+                        "complete",
+                        "as_of")) require(empty(p.get(key)), "Invalid magnet package metadata");
+        require(
+                Boolean.TRUE.equals(p.get("has_magnet"))
+                        && (p.get("size") == null || positive(p.get("size"))),
+                "Invalid magnet package metadata");
+    }
+
+    private static void rich(Map<String, Object> p, CatalogManifest.Period range) {
+        var days = (List<?>) p.get("trading_days");
+        var sorted = new TreeSet<String>();
+        for (Object day : days) {
+            require(
+                    CatalogManifest.date(day) != null,
+                    "Invalid market package trading-day coverage");
+            sorted.add((String) day);
+        }
+        require(
+                !days.isEmpty()
+                        && new ArrayList<>(sorted).equals(days)
+                        && sorted.first().equals(p.get("start_date"))
+                        && sorted.first().equals(p.get("trading_date"))
+                        && sorted.last().equals(p.get("end_date"))
+                        && sorted.first().compareTo(range.start().toString()) >= 0
+                        && sorted.last().compareTo(range.end().toString()) <= 0,
+                "Invalid market package trading-day coverage");
+        var groups = CatalogPresentation.object(p, "day_groups");
+        var digests = CatalogPresentation.object(p, "daily_sources");
+        var reason = "Invalid file-bound trading-day row-group index or source digest";
+        require(
+                groups.keySet().equals(sorted)
+                        && digests.keySet().equals(sorted)
+                        && digests.values().stream().allMatch(d -> hex(HEX64, d)),
+                reason);
+        var ids = new HashSet<Integer>();
+        for (Object raw : groups.values()) {
+            require(raw instanceof List<?> values && !values.isEmpty(), reason);
+            for (Object o : (List<?>) raw)
+                require(o instanceof Integer n && n >= 0 && ids.add(n), reason);
+        }
+        for (int i = 0; i < ids.size(); i++) require(ids.contains(i), reason);
+        require(positive(p.get("size")), "Invalid immutable file identity or manifest version");
+        require(hex(HEX64, p.get("sha256")), "Invalid SHA-256");
+        require(Boolean.TRUE.equals(p.get("provenance")), "Missing provenance");
+    }
+}

@@ -53,24 +53,20 @@ def _fresh(path, snapshot, entry, evidence):
         return False
     before = path.stat()
     original = snapshot.stat()
-    return (
-        before.st_size == original.st_size == evidence["size"] == entry.size
-        and before.st_mtime_ns == original.st_mtime_ns == evidence["mtime_ns"]
-    )
+    return manage("provider.fresh", {
+        "visible": [before.st_size, before.st_mtime_ns], "snapshot": [original.st_size, original.st_mtime_ns],
+        "recorded": [evidence["size"], evidence["mtime_ns"]], "size_matches": before.st_size == entry.size,
+    })
 
 
 def _prepare_rich(store, entry, path, fresh, verify_seed):
     schema = store.dataset(entry.dataset)
-    if not schema.units_confirmed:
-        raise FQDBError("pending_units")
-    if (
-        entry.timezone != schema.timezone
-        or entry.source != schema.source
-        or entry.license != schema.license
-        or entry.synthetic != schema.synthetic
-        or (entry.schema_hash and entry.schema_hash not in readable_contract_hashes(schema, entry.frequency))
-    ):
-        raise FQDBError("data_invalid: manifest provenance differs from the dataset description")
+    manage("provider.provenance", {
+        "units": schema.units_confirmed, "timezone": entry.timezone == schema.timezone,
+        "source": entry.source == schema.source, "license": entry.license == schema.license,
+        "synthetic": entry.synthetic == schema.synthetic,
+        "schema": not entry.schema_hash or entry.schema_hash in readable_contract_hashes(schema, entry.frequency),
+    })
     before = path.stat()
     if not fresh:
         if before.st_size != entry.size or sha256(path) != entry.sha256:
@@ -110,13 +106,14 @@ def prepare(store, verify_seed, settings, *, cancelled):
     if not settings["seed_old_versions"]:
         candidates.update({e.info_hash: e for e, _ in store.active()})
     incoming = []
-    for package in catalog["packages"]:
+    discover = manage("provider.discover", {
+        "known": list(candidates), "scopes": settings["provider_scopes"],
+        "packages": [{"id": p["info_hash"], "scope": p["scope"]} for p in catalog["packages"]],
+    })
+    for position in discover:
         if cancelled():
             break
-        if not package["info_hash"] or package["info_hash"] in candidates:
-            continue
-        if settings["provider_scopes"] and package["scope"] not in settings["provider_scopes"]:
-            continue
+        package = catalog["packages"][position]
         if not safe_path(root, package["file"]).is_file():
             continue
         try:
@@ -145,7 +142,7 @@ def prepare(store, verify_seed, settings, *, cancelled):
             continue
         checked += 1
         task = store.task(entry.info_hash)
-        if task and task["status"] not in ("complete", "failed", "cancelled", "paused"):
+        if task and not manage("provider.task", {"status": task["status"]}):
             issue("active_download", entry=entry)
             continue
         path = resolve_file(root, entry)
@@ -171,13 +168,7 @@ def prepare(store, verify_seed, settings, *, cancelled):
             prepared += int(rebuilt)
         except Exception as exc:
             reason = str(exc).split(":", 1)[0]
-            if reason not in {
-                "pending_units",
-                "missing_torrent_metadata",
-                "invalid_torrent_metadata",
-                "file_changed_during_check",
-            }:
-                reason = "data_invalid"
+            reason = manage("provider.issue", {"code": reason})
             issue(reason, entry=entry, detail=str(exc))
     local = {e.info_hash for e, _ in store.active()}
     outcome = manage("seeding.prepared", {
