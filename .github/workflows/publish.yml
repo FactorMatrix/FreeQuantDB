@@ -29,7 +29,15 @@ jobs:
             # A manually published release starts its own release-event workflow.
             [[ "$owner" == "github-actions[bot]" ]] || exit 0
           else
-            gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes
+            ref=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq '.object | [.type, .sha] | @tsv')
+            read -r type object <<< "$ref"
+            if [[ "$type" == "tag" ]]; then
+              notes="$RUNNER_TEMP/fqdb-release-notes.md"
+              gh api "repos/$GH_REPO/git/tags/$object" --jq '.message' > "$notes"
+              gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$notes"
+            else
+              gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes
+            fi
           fi
           # A release created with GITHUB_TOKEN does not start a release-event workflow.
           echo "publish=true" >> "$GITHUB_OUTPUT"

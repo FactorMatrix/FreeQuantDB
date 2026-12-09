@@ -98,9 +98,6 @@
   --cell-pending: #636366;
   --cell-revision: #8066be;
 }
-:root[data-theme="dark"] .brand-mark {
-  filter: saturate(.45);
-}
 :root[data-theme="dark"] .sidebar nav a.active {
   box-shadow: inset 3px 0 var(--accent-border);
 }
@@ -1683,7 +1680,7 @@ dialog::backdrop {
     min-width: 0;
   }
   .nav-group + .nav-group {
-    grid-template-columns: 1.15fr 1.15fr 0.7fr;
+    grid-template-columns: 1fr auto 1fr;
     border-top: 0;
     border-inline-start: 1px solid var(--line);
     padding: 0 0 0 8px;

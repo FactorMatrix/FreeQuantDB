@@ -37,6 +37,43 @@ def until(predicate, timeout=20):
     raise AssertionError("Synthetic gateway lifecycle transition timed out")
 
 
+def check_forum_brand_and_feedback(page, management):
+    forum = "https://factormatrix.club/"
+    logo = page.get_by_role("link", name="FreeQuantDB", exact=True).locator("img")
+    expect(logo).to_be_visible()
+    assert logo.evaluate("img => img.complete && img.naturalWidth === 180")
+    favicon = page.locator('link[rel="icon"]')
+    expect(favicon).to_have_attribute("type", "image/png")
+    response = page.request.get(favicon.evaluate("link => link.href"))
+    assert response.ok and response.headers["content-type"] == "image/png"
+    feedback = management.get_by_role("link", name="意见反馈", exact=True)
+    expect(feedback).to_have_attribute("href", forum)
+    viewport = page.viewport_size
+    for width in (390, 320):
+        page.set_viewport_size({"width": width, "height": 844})
+        assert management.get_by_role("link").evaluate_all("""links => links.every((link, index) => {
+            const box = link.getBoundingClientRect();
+            const label = document.createRange();
+            label.selectNodeContents([...link.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim()));
+            const text = label.getBoundingClientRect();
+            return box.left <= text.left && text.right <= box.right && box.right <= innerWidth
+                && (index === 0 || links[index - 1].getBoundingClientRect().right <= box.left);
+        })"""), f"Management links must fit at {width}px"
+    page.set_viewport_size(viewport)
+    selected = page.url
+    page.context.route(forum, lambda route: route.fulfill(status=200, content_type="text/html", body="<title>Forum</title>"))
+    try:
+        with page.expect_popup() as opened:
+            feedback.click()
+        popup = opened.value
+        expect(popup).to_have_url(forum)
+        assert popup.evaluate("window.opener === null")
+        popup.close()
+        expect(page).to_have_url(selected)
+    finally:
+        page.context.unroute(forum)
+
+
 def check_windows_easytier(page, url):
     settings_api = "**/api/console/settings"
     status_api = "**/api/action/easytier_public_status"
@@ -968,7 +1005,8 @@ def main():
             groups = page.get_by_role("navigation", name="主导航").locator(".nav-group")
             expect(groups.locator(".nav-caption")).to_have_text(["数据", "管理"])
             expect(groups.nth(0).get_by_role("link")).to_have_text(["看板", "数据集", "查询"])
-            expect(groups.nth(1).get_by_role("link")).to_have_text(["下载管理", "设置"], use_inner_text=True)
+            expect(groups.nth(1).get_by_role("link")).to_have_text(["下载管理", "设置", "意见反馈"], use_inner_text=True)
+            check_forum_brand_and_feedback(page, groups.nth(1))
             page.goto(url + "#/validation")
             expect(page.locator("#title")).to_have_text("看板")
             expect(page.locator('.sidebar [data-page="overview"]')).to_have_attribute("aria-current", "page")
