@@ -6,6 +6,7 @@ import org.springframework.stereotype.Service;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -22,7 +23,8 @@ public class SeedingManagement implements ManagementDomain {
     @Override
     public Set<String> operations() {
         return Set.of("seeding.history", "seeding.select", "seeding.classify", "seeding.restore",
-                "seeding.prepared", "seeding.state", "seeding.stop");
+                "seeding.prepared", "seeding.state", "seeding.stop", "seeding.setup", "seeding.auto",
+                "seeding.validate_scope", "seeding.native_state");
     }
 
     @Override
@@ -35,6 +37,10 @@ public class SeedingManagement implements ManagementDomain {
             case "seeding.prepared" -> prepared(mapper.convertValue(args, Prepared.class));
             case "seeding.state" -> state(mapper.convertValue(args, State.class));
             case "seeding.stop" -> stop(mapper.convertValue(args, Stop.class));
+            case "seeding.setup" -> setup(args);
+            case "seeding.auto" -> auto(args);
+            case "seeding.validate_scope" -> validateScope(args);
+            case "seeding.native_state" -> nativeState(args);
             default -> throw new IllegalArgumentException("Unknown seeding operation");
         };
     }
@@ -42,6 +48,100 @@ public class SeedingManagement implements ManagementDomain {
     private record History(Set<String> active, Set<String> verified, Set<String> uploading, boolean keepOld) {}
 
     private record Stop(boolean scoped, boolean ownsSession, boolean automaticActivated) {}
+
+    private static boolean auto(Map<String, Object> args) {
+        return Boolean.TRUE.equals(args.get("auto_seed")) && !Boolean.TRUE.equals(args.get("enabled"))
+                && !"preparing".equals(args.get("state"));
+    }
+
+    private static boolean validateScope(Map<String, Object> args) {
+        if (!Boolean.TRUE.equals(args.get("registered")) && !Boolean.TRUE.equals(args.get("sparse"))) {
+            throw new IllegalArgumentException("No verified local BT package for provider scope: " + args.get("scope"));
+        }
+        return true;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> setup(Map<String, Object> args) {
+        Map<String, Object> options = (Map<String, Object>) args.get("options");
+        if (Boolean.TRUE.equals(options.get("auto"))) {
+            if (options.size() != 1) {
+                throw new IllegalArgumentException("Automatic seeding uses the saved provider settings");
+            }
+            return Map.of("automatic", true);
+        }
+        Map<String, Object> current = (Map<String, Object>) args.get("current");
+        Object scopes = options.getOrDefault("datasets", current.get("provider_scopes"));
+        if (!(scopes instanceof List<?> names) || names.stream().anyMatch(scope -> !(scope instanceof String))) {
+            throw new IllegalArgumentException("Provider datasets must be a list of market/asset/data_type/frequency names");
+        }
+        Object pid = options.get("parent_pid");
+        if (pid != null && (!integer(pid) || ((Number) pid).doubleValue() <= 0)) {
+            throw new IllegalArgumentException("Provider parent_pid must be a positive process ID");
+        }
+        Object upload = options.getOrDefault("upload_limit", current.get("upload_limit"));
+        if (!integer(upload) || ((Number) upload).doubleValue() < 0) {
+            throw new IllegalArgumentException("upload_limit must be a nonnegative integer");
+        }
+        Object retain = options.getOrDefault("seed_old_versions", current.get("seed_old_versions"));
+        if (!(retain instanceof Boolean)) {
+            throw new IllegalArgumentException("seed_old_versions must be boolean");
+        }
+        Map<String, Object> dates = new HashMap<>();
+        dates.put("start_date", options.getOrDefault("start_date", current.get("provider_start")));
+        dates.put("end_date", options.getOrDefault("end_date", current.get("provider_end")));
+        ScopeBounds.Bounds range;
+        try {
+            range = ScopeBounds.resolve(dates);
+        } catch (IllegalArgumentException error) {
+            if ("start_date must not exceed end_date".equals(error.getMessage())) {
+                throw new IllegalArgumentException("Provider start_date must not exceed end_date");
+            }
+            throw error;
+        }
+        Map<String, Object> settings = new LinkedHashMap<>();
+        settings.put("provider_scopes", scopes);
+        settings.put("provider_start", range.first());
+        settings.put("provider_end", range.last());
+        settings.put("upload_limit", upload);
+        settings.put("seed_old_versions", retain);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("automatic", false);
+        result.put("settings", settings);
+        result.put("parent_pid", pid);
+        return result;
+    }
+
+    private static boolean integer(Object value) {
+        return value instanceof Integer || value instanceof Long || value instanceof java.math.BigInteger;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> nativeState(Map<String, Object> args) {
+        Map<String, Object> result = new LinkedHashMap<>((Map<String, Object>) args.get("state"));
+        Number eligible = (Number) args.get("eligible");
+        if (Boolean.TRUE.equals(args.get("enabled"))) {
+            if (eligible == null) {
+                result.put("status", "checking");
+                result.put("message", "正在检查本地数据，请稍候。");
+                result.put("eligible", null);
+                return result;
+            }
+            Map<String, Object> observed = (Map<String, Object>) args.get("observed");
+            List<Map<String, Object>> issues = (List<Map<String, Object>>) args.get("issues");
+            Set<String> reasons = new HashSet<>();
+            for (Map<String, Object> issue : issues) reasons.add((String) issue.get("reason"));
+            State nativeStatus = new State(eligible.intValue(),
+                    Boolean.TRUE.equals(observed.get("uploading")), Boolean.TRUE.equals(observed.get("connected")),
+                    Boolean.TRUE.equals(observed.get("seeding")), reasons);
+            result.putAll(state(nativeStatus));
+        } else if (!(Boolean.TRUE.equals(args.get("auto_activated")) && "stopped".equals(result.get("status")))) {
+            return result;
+        }
+        result.put("eligible", eligible);
+        result.put("issues", args.get("issues"));
+        return result;
+    }
 
     private static String stop(Stop input) {
         if (!input.scoped()) return "disable_auto";

@@ -1,10 +1,17 @@
 """BT endpoint settings and rules for allocating native upload bandwidth."""
 
+from functools import lru_cache
+
 from fqdb.backend.spring import manage
 from fqdb.bt.engine import discovery_settings
 from fqdb.bt.listen import native_listen_interfaces, normalize_listen
 from fqdb.bt.priority import PriorityManager, canonical_ip
 from fqdb.util import FQDBError
+
+
+@lru_cache(maxsize=16)
+def _upload_policy(receiving, seed_limit):
+    return manage("peers.upload_limit", {"receiving": receiving, "seed_limit": seed_limit})
 
 
 class PeerSettings:
@@ -16,7 +23,7 @@ class PeerSettings:
 
     def apply_upload_limit(self, seed_limit):
         """Apply the session-wide upload cap when the transfer mode changes."""
-        effective_limit = 0 if self.owner.transfers.receiving else seed_limit
+        effective_limit = _upload_policy(self.owner.transfers.receiving, seed_limit)["effective_upload_limit"]
         if effective_limit != self._applied_upload_limit:
             self.owner.engine.session.apply_settings({"upload_rate_limit": effective_limit})
             self._applied_upload_limit = effective_limit
@@ -25,10 +32,8 @@ class PeerSettings:
         effective_limit = self._applied_upload_limit
         if effective_limit is None:
             effective_limit = self.config.read()["upload_limit"]
-        return {
-            "effective_upload_limit": effective_limit,
-            "upload_limit_mode": "downloading" if self.owner.transfers.receiving else "seeding",
-        }
+        policy = _upload_policy(self.owner.transfers.receiving, effective_limit)
+        return policy | {"effective_upload_limit": effective_limit}
 
     @property
     def priority(self):
@@ -43,30 +48,9 @@ class PeerSettings:
         if self.owner._engine is not None and self.owner._engine.session is not None:
             return self.priority.status(self.owner._engine.handles)
         cfg = self.config.read()
-        return {
-            "rules": [
-                rule
-                | {
-                    "state": "inactive",
-                    "reason": "native_session_not_running",
-                    "effective": False,
-                    "connected": False,
-                    "connections": 0,
-                    "pending_reconnect": False,
-                    "upload_rate": None,
-                    "uploaded": None,
-                }
-                for rule in cfg.get("priority_rules", [])
-            ],
-            "global_upload_limit": cfg["upload_limit"],
-            "effective": False,
-            "reason": "native_session_not_running",
-            "connections": [],
-            "pending_reconnect": [],
-            "rule_limit": 256,
-            "peer_classes_used": 0,
-            "statistics_scope": "current_live_connections",
-        }
+        return manage("peers.priority_view", {
+            "active": False, "rules": cfg.get("priority_rules", []), "global_upload_limit": cfg["upload_limit"],
+        })
 
     def apply_priority(self):
         if self.owner._engine is None:
@@ -80,25 +64,10 @@ class PeerSettings:
     def save_nodes(self, nodes):
         return {"nodes": self.config.update(peer_nodes=nodes)["peer_nodes"]}
 
-    @staticmethod
-    def _endpoint(ip, port):
-        port = int(port)
-        if not 0 < port < 65536:
-            raise FQDBError("Peer port must be 1..65535")
-        return canonical_ip(ip), port
-
-    @staticmethod
-    def _enabled(value):
-        if not isinstance(value, bool):
-            raise FQDBError("enabled must be boolean")
-        return value
-
     def _change_node(self, action, ip, port, **fields):
-        ip, port = self._endpoint(ip, port)
-        if "enabled" in fields:
-            fields["enabled"] = self._enabled(fields["enabled"])
+        endpoint = manage("peers.endpoint", {"ip": canonical_ip(ip), "port": int(port), **fields})
         nodes = manage("network.nodes", {
-            "current": self.nodes(), "action": action, "item": {"ip": ip, "port": port, **fields},
+            "current": self.nodes(), "action": action, "item": endpoint,
         })
         return self.save_nodes(nodes)
 
@@ -125,29 +94,26 @@ class PeerSettings:
             raise FQDBError(
                 "Automatic reconnect is not performed; rules apply to new connections, reconnect explicitly"
             )
-        rule = PriorityManager.validate_rule(ip, level, self._enabled(enabled), note)
+        rule = PriorityManager.validate_rule(ip, level, enabled, note)
         return self._change_rule("set", rule)
 
     def remove_priority(self, ip):
         return self._change_rule("remove", {"ip": canonical_ip(ip)})
 
     def enable_priority(self, ip, enabled):
-        return self._change_rule("enable", {"ip": canonical_ip(ip), "enabled": self._enabled(enabled)})
+        endpoint = manage("peers.endpoint", {"ip": canonical_ip(ip), "enabled": enabled})
+        return self._change_rule("enable", endpoint)
 
     def settings(self, args):
-        if args.keys() & {"easytier_public_enabled", "easytier_profile_id"}:
-            raise FQDBError("Use the local gateway EasyTier controls to choose, join or leave a network")
-        if self.owner.overlay_ip is not None and ("listen" in args or "discovery" in args):
-            raise FQDBError("The isolated overlay worker owns its BT listener and discovery settings")
         if "listen" in args:
             args["listen"] = normalize_listen(args["listen"])
-        if "discovery" in args and type(args["discovery"]) is not bool:
-            raise FQDBError("Discovery must be boolean")
         current = self.config.read()
         engine = self.owner._engine
-        network_changed = any(key in args and args[key] != current[key] for key in ("listen", "discovery"))
-        if network_changed and (self.owner.easytier_hosts.has_work() or (engine is not None and engine.handles)):
-            raise FQDBError("Stop active BitTorrent work before changing listen or discovery")
+        plan = manage("peers.settings", {
+            "updates": args, "current": {key: current[key] for key in ("listen", "discovery")},
+            "overlay": self.owner.overlay_ip is not None,
+            "active": self.owner.easytier_hosts.has_work() or bool(engine is not None and engine.handles),
+        })
         result = self.config.update(**args)
         if engine is not None:
             self.apply_upload_limit(result["upload_limit"])
@@ -155,11 +121,11 @@ class PeerSettings:
                 "download_rate_limit": result["download_limit"],
                 "connections_limit": result["connections_limit"],
             }
-            if network_changed:
+            if plan["network_changed"]:
                 engine.discovery = result["discovery"]
                 listen = native_listen_interfaces(result["listen"], engine.discovery)
                 native["listen_interfaces"] = listen
-                if result["listen"] != current["listen"]:
+                if plan["listen_changed"]:
                     engine.loopback_tcp_port = None
                 native.update(discovery_settings(engine.discovery, listen))
             engine.session.apply_settings(native)

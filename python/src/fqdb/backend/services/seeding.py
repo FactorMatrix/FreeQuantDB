@@ -8,6 +8,7 @@ import time
 import libtorrent as lt
 
 from fqdb.backend.spring import manage
+from fqdb.backend.transfer_policy import transfer_rules
 from fqdb.bt.listen import normalize_listen
 from fqdb.bt.torrents import torrent_cache_path, validate_daily
 from fqdb.publish.paths import resolve_file
@@ -56,7 +57,9 @@ class Seeding:
     def start_auto(self):
         with self.lock:
             self.auto_activated = True
-            if self.enabled or self.state["status"] == "preparing" or not self.config.read()["auto_seed"]:
+            if not manage("seeding.auto", {
+                "enabled": self.enabled, "state": self.state["status"], "auto_seed": self.config.read()["auto_seed"],
+            }):
                 return
             self.enabled = self.automatic = True
             self._candidates = None
@@ -97,7 +100,7 @@ class Seeding:
         # Keep the owner polling native alerts while hashing runs in libtorrent.
         with self.lock:
             task = self.store.task(entry.info_hash)
-            if task and task["status"] not in ("complete", "failed", "cancelled", "paused"):
+            if task and task["status"] not in (*transfer_rules()["finished"], "paused"):
                 raise FQDBError("Pause or cancel the active download before publishing the same content")
             # A cached native handle may still have open descriptors for damaged
             # bytes. Local publication must hash the newly validated snapshot.
@@ -228,83 +231,48 @@ class Seeding:
         return ready, issues
 
     def status(self):
-        result = dict(self.state)
         candidates = self._candidates
-        if self.enabled:
-            if candidates is None:
-                return result | {
-                    "status": "checking",
-                    "message": "正在检查本地数据，请稍候。",
-                    "eligible": None,
-                }
-            states = (
-                [
-                    h.status()
-                    for identity, h in self.owner._engine.handles.items()
-                    if identity in candidates and h.is_valid() and identity not in self.owner._engine.moves
-                ]
-                if self.owner._engine is not None
-                else []
-            )
-            seeding = [s for s in states if s.is_seeding]
-            eligible = len(candidates)
-            state = manage("seeding.state", {
-                "eligible": eligible, "uploading": any(s.upload_rate > 0 for s in seeding),
-                "connected": any(s.num_peers > 0 for s in seeding), "seeding": bool(seeding),
-                "reasons": sorted({issue["reason"] for issue in self.issues}),
-            })
-            result.update(**state, eligible=eligible, issues=self.issues)
-        elif self.auto_activated and result["status"] == "stopped":
-            result.update(eligible=len(candidates) if candidates is not None else None, issues=self.issues)
-        return result
+        engine = self.owner._engine
+        states = [
+            h.status() for identity, h in engine.handles.items()
+            if identity in candidates and h.is_valid() and identity not in engine.moves
+        ] if self.enabled and candidates is not None and engine is not None else []
+        seeding = [state for state in states if state.is_seeding]
+        return manage("seeding.native_state", {
+            "state": self.state, "issues": self.issues, "enabled": self.enabled, "auto_activated": self.auto_activated,
+            "eligible": len(candidates) if candidates is not None else None,
+            "observed": {
+                "uploading": any(state.upload_rate > 0 for state in seeding),
+                "connected": any(state.num_peers > 0 for state in seeding), "seeding": bool(seeding),
+            },
+        })
 
     def start(self, args):
         from .provision import prepare
         from fqdb.catalog.magnet_manifest import scope_identity
-        from fqdb.util import day
 
-        if args.get("auto") is True:
-            if args.keys() != {"auto"}:
-                raise FQDBError("Automatic seeding uses the saved provider settings")
+        cfg = self.config.read()
+        plan = manage("seeding.setup", {"options": args, "current": {
+            key: cfg[key] for key in ("provider_scopes", "provider_start", "provider_end", "upload_limit", "seed_old_versions")
+        }})
+        if plan["automatic"]:
             with self.lock:
                 self.config.update(auto_seed=True)
                 self.start_auto()
                 return self.owner.status()
 
-        cfg = self.config.read()
-        scopes = args.get("datasets", cfg["provider_scopes"])
-        if not isinstance(scopes, list) or any(not isinstance(s, str) for s in scopes):
-            raise FQDBError("Provider datasets must be a list of market/asset/data_type/frequency names")
+        settings = cfg | plan["settings"]
+        scopes = settings["provider_scopes"]
         for scope in scopes:
             identity = scope_identity(scope)
             dataset, frequency = identity["dataset"], identity["frequency"]
             schema = self.store.dataset(dataset, required=False)
-            if schema and frequency in schema.frequencies:
-                continue
-            if not any(entry.sparse for entry, _ in self.store.active(dataset, frequency)):
-                raise FQDBError(f"No verified local BT package for provider scope: {scope}")
-        parent_pid = args.get("parent_pid")
-        if parent_pid is not None and (type(parent_pid) is not int or parent_pid <= 0):
-            raise FQDBError("Provider parent_pid must be a positive process ID")
-        limit = args.get("upload_limit", cfg["upload_limit"])
-        if type(limit) is not int or limit < 0:
-            raise FQDBError("upload_limit must be a nonnegative integer")
-        start = args.get("start_date", cfg["provider_start"])
-        end = args.get("end_date", cfg["provider_end"])
-        start, end = day(start) if start else None, day(end) if end else None
-        if start and end and start > end:
-            raise FQDBError("Provider start_date must not exceed end_date")
-        historical = args.get("seed_old_versions", cfg["seed_old_versions"])
-        if type(historical) is not bool:
-            raise FQDBError("seed_old_versions must be boolean")
+            registered = bool(schema and frequency in schema.frequencies)
+            sparse = not registered and any(entry.sparse for entry, _ in self.store.active(dataset, frequency))
+            manage("seeding.validate_scope", {"registered": registered, "sparse": sparse, "scope": scope})
+        parent_pid = plan["parent_pid"]
+        limit = settings["upload_limit"]
         listen = normalize_listen(args["listen"]) if "listen" in args else None
-        settings = cfg | {
-            "provider_scopes": scopes,
-            "provider_start": start,
-            "provider_end": end,
-            "upload_limit": limit,
-            "seed_old_versions": historical,
-        }
         with self.lock:
             if listen is not None:
                 self.owner.peers.settings({"listen": listen})
@@ -359,14 +327,7 @@ class Seeding:
                         }
                         raise FQDBError(f"Could not bind BT listen address {listen}")
                 self.state = prepared
-                self.config.update(
-                    provider=bool(prepared["eligible"]),
-                    provider_scopes=scopes,
-                    provider_start=start,
-                    provider_end=end,
-                    upload_limit=limit,
-                    seed_old_versions=historical,
-                )
+                self.config.update(provider=bool(prepared["eligible"]), **plan["settings"])
                 if prepared["eligible"]:
                     if parent_pid is None:
                         self.config.update(auto_seed=True)

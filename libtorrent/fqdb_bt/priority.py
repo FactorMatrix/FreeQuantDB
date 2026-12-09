@@ -10,12 +10,12 @@ get_peer_class/set_peer_class as dicts and does not expose per-peer class IDs.
 
 from __future__ import annotations
 
-from collections import defaultdict
 from ipaddress import ip_address
 from typing import Iterable
 
 import libtorrent as lt
 
+from fqdb.backend.spring import manage
 from ..util import FQDBError
 
 MAX_RULES = 256
@@ -34,30 +34,17 @@ def canonical_ip(value: str) -> str:
 
 
 def validate_rule(ip: str, level: str = "high", enabled: bool = True, note: str = "") -> dict:
-    ip = canonical_ip(ip)
-    if level not in ("normal", "high"):
-        raise FQDBError("Priority level must be 'normal' or 'high'")
-    if not isinstance(enabled, bool):
-        raise FQDBError("Priority enabled must be a boolean")
-    if not isinstance(note, str) or len(note) > 240:
-        raise FQDBError("Priority note must be a string of at most 240 characters")
-    return {"ip": ip, "level": level, "enabled": enabled, "note": note}
+    return manage("peers.priority_rule", {"ip": canonical_ip(ip), "level": level, "enabled": enabled, "note": note})
 
 
 def normalize_rules(rules: Iterable[dict]) -> list[dict]:
-    if not isinstance(rules, (list, tuple)) or len(rules) > MAX_RULES:
+    if not isinstance(rules, (list, tuple)):
         raise FQDBError(f"At most {MAX_RULES} IP priority rules are supported")
-    result = []
-    seen = set()
-    for rule in rules:
-        if not isinstance(rule, dict) or "ip" not in rule or set(rule) - {"ip", "level", "enabled", "note"}:
-            raise FQDBError("Invalid IP priority rule fields")
-        candidate = validate_rule(**rule)
-        if candidate["ip"] in seen:
-            raise FQDBError("Duplicate IP priority rule")
-        seen.add(candidate["ip"])
-        result.append(candidate)
-    return sorted(result, key=lambda r: (ip_address(r["ip"]).version, int(ip_address(r["ip"]))))
+    canonical = [
+        rule | {"ip": canonical_ip(rule["ip"])} if isinstance(rule, dict) and "ip" in rule else rule
+        for rule in rules
+    ]
+    return manage("peers.priority_rules", {"rules": canonical})
 
 
 class PriorityManager:
@@ -76,6 +63,7 @@ class PriorityManager:
         self.rules: list[dict] = []
         self.requested_upload_limit = upload_limit
         self._assignments: dict[tuple, str] = {}
+        self._levels = {}
         self._high_class = int(session.create_peer_class("fqdb-high-upload"))
         if self._high_class >= 32:
             session.delete_peer_class(self._high_class)
@@ -87,7 +75,7 @@ class PriorityManager:
         info["download_limit"] = 0
         self.session.set_peer_class(self._high_class, info)
         self._filter = None
-        self.apply(normalized, upload_limit=upload_limit)
+        self._apply(normalized, upload_limit)
 
     @property
     def class_id(self):
@@ -102,7 +90,7 @@ class PriorityManager:
         return normalize_rules(rules)
 
     def _level(self, ip):
-        return next((r["level"] for r in self.rules if r["enabled"] and r["ip"] == ip), "normal")
+        return self._levels.get(ip, "normal")
 
     def _peers(self, handles=None):
         if handles is None:
@@ -134,12 +122,16 @@ class PriorityManager:
         normalized = normalize_rules(rules)
         if upload_limit is not None and (type(upload_limit) is not int or upload_limit < 0):
             raise FQDBError("Global upload limit must be a nonnegative integer")
-        previous = {r["ip"]: r["level"] for r in self.rules if r["enabled"]}
+        return self._apply(normalized, upload_limit)
+
+    def _apply(self, normalized, upload_limit):
+        previous = self._levels
         # Observe current assignments before changing the filter. Native filter
         # updates do not retroactively reclassify these connections.
         for key, ip, _ in self._peers():
             self._assignments.setdefault(key, self._level(ip))
         self.rules = normalized
+        self._levels = manage("peers.priority_levels", {"rules": self.rules})
         if upload_limit is not None:
             self.requested_upload_limit = upload_limit
         mapping = lt.ip_filter()
@@ -166,66 +158,28 @@ class PriorityManager:
         # class of another still-connected torrent while filtering the view.
         live = {key for key, _, _ in (self._peers() if handles is not None else peers)}
         self._assignments = {key: level for key, level in self._assignments.items() if key in live}
-        grouped = defaultdict(list)
         connections = []
         for key, ip, peer in peers:
             assigned = self._assignments.setdefault(key, self._level(ip))
-            item = {
+            connections.append({
                 "ip": ip,
                 "endpoint": list(peer.ip),
                 "assigned_level": assigned,
-                "desired_level": self._level(ip),
-                "pending_reconnect": assigned != self._level(ip),
                 "upload_rate": int(peer.payload_up_speed),
                 "uploaded": int(peer.total_upload),
-            }
-            grouped[ip].append(item)
-            connections.append(item)
+            })
         native = self.session.get_settings()
         upload_limit = int(native.get("upload_rate_limit", 0))
         local_bypass = bool(native.get("ignore_limits_on_local_network", False))
-        result = []
+        rules = []
         for rule in self.rules:
-            observed = grouped.get(rule["ip"], [])
-            pending = any(p["pending_reconnect"] for p in observed)
             local_exception = local_bypass and (
                 ip_address(rule["ip"]).is_private or ip_address(rule["ip"]).is_loopback
             )
-            if not rule["enabled"]:
-                state, reason = (
-                    ("pending_reconnect", "existing_connection_keeps_previous_class")
-                    if pending
-                    else ("disabled", "rule_disabled")
-                )
-            elif rule["level"] == "normal":
-                state, reason = (
-                    ("pending_reconnect", "existing_connection_keeps_previous_class")
-                    if pending
-                    else ("normal", "normal_priority")
-                )
-            elif upload_limit <= 0:
-                state, reason = "waiting_rate_limit", "global_upload_limit_disabled"
-            elif local_exception:
-                state, reason = "local_limit_exception", "local_network_limit_exception_enabled"
-            elif pending:
-                state, reason = "pending_reconnect", "existing_connection_keeps_previous_class"
-            elif not observed:
-                state, reason = "waiting_connection", "target_not_connected"
-            else:
-                state, reason = "active", "native_peer_class_for_new_connection"
-            result.append(
+            rules.append(
                 rule
                 | {
-                    "state": state,
-                    "reason": reason,
-                    "effective": state == "active",
-                    "connected": bool(observed),
-                    "connections": len(observed),
-                    "pending_reconnect": pending,
-                    "upload_rate": sum(p["upload_rate"] for p in observed) if observed else None,
-                    "uploaded": sum(p["uploaded"] for p in observed) if observed else None,
-                    "statistics_scope": "current_live_connections",
-                    "lifetime_uploaded": None,
+                    "local_exception": local_exception,
                     "class_id": self._high_class
                     if rule["level"] == "high"
                     else int(self.session.global_peer_class_id),
@@ -235,18 +189,14 @@ class PriorityManager:
                     else self.session.get_peer_class(self.session.global_peer_class_id)["upload_priority"],
                 }
             )
-        return {
-            "rules": result,
-            "global_upload_limit": upload_limit,
+        projection = manage("peers.priority_view", {
+            "active": True, "rules": rules, "connections": connections, "global_upload_limit": upload_limit,
+        })
+        return projection | {
             "high_class_id": self._high_class,
             "high_upload_priority": int(self.session.get_peer_class(self._high_class)["upload_priority"]),
             "normal_upload_priority": int(
                 self.session.get_peer_class(self.session.global_peer_class_id)["upload_priority"]
             ),
-            "pending_reconnect": [p for p in connections if p["pending_reconnect"]],
-            "connections": connections,
-            "rule_limit": MAX_RULES,
-            "peer_classes_used": 1,
-            "statistics_scope": "current_live_connections",
             "note": "Relative native scheduling only under rate limiting; no guaranteed speed or ratio. IP is not identity.",
         }
