@@ -4,8 +4,8 @@
   "rows": 22841,
   "instruments": 103,
   "trading_days": 238,
-  "size_bytes": 1602969,
-  "magnet": "magnet:?xt=urn:btih:f0b2c9621e7a1cfd1727625cb7a19ce0a9a85300&dn=2013.parquet",
+  "size_bytes": 2001084,
+  "magnet": "magnet:?xt=urn:btih:7f12921edc319d500fbad59796646891b92a2403&dn=2013.parquet",
   "daily_rows": {
     "2013-01-01": 0,
     "2013-01-02": 0,
@@ -372,5 +372,6 @@
     "2013-12-29": 0,
     "2013-12-30": 103,
     "2013-12-31": 103
-  }
+  },
+  "sha256": "e0b7e649602e86c5c470932de8193b2ff8aca5e77872d1da00addbe0d9879d66"
 }

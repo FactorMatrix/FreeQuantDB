@@ -4,9 +4,9 @@
   "rows": 5224,
   "instruments": 5224,
   "trading_days": 1,
-  "size_bytes": 176307,
-  "magnet": "magnet:?xt=urn:btih:edca4b680d8fe622a0833ef4181c3730ac3b6503&dn=20261204.parquet",
-  "sha256": "6a0af29eeb6edac5900a3dcf1f26f868494ec00af9285970ee1554fbd04da3dd",
+  "size_bytes": 210569,
+  "magnet": "magnet:?xt=urn:btih:c665f7f1f0a17630f14bc97845859ea7393872b2&dn=20261204.parquet",
+  "sha256": "c993476141e24f58f474fe529acdb8c03d9f7cd39bc9b188bc0097a613655660",
   "daily_rows": {
     "2026-12-04": 5224
   }

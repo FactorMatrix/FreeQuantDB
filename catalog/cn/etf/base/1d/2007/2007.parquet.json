@@ -4,8 +4,8 @@
   "rows": 1200,
   "instruments": 5,
   "trading_days": 242,
-  "size_bytes": 536328,
-  "magnet": "magnet:?xt=urn:btih:151bde418f5a18b18a198e6d3cca275d7b27addf&dn=2007.parquet",
+  "size_bytes": 661170,
+  "magnet": "magnet:?xt=urn:btih:3f6611464244da784627d236731d7226505494bb&dn=2007.parquet",
   "daily_rows": {
     "2007-01-01": 0,
     "2007-01-02": 0,
@@ -372,5 +372,6 @@
     "2007-12-29": 0,
     "2007-12-30": 0,
     "2007-12-31": 0
-  }
+  },
+  "sha256": "51706da2f6c4e9f5aebbd038f7aa0f8a247c4048f3779b3f229e7f386e336ef7"
 }

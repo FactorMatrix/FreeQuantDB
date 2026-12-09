@@ -4,8 +4,8 @@
   "rows": 1149461,
   "instruments": 4949,
   "trading_days": 242,
-  "size_bytes": 38914690,
-  "magnet": "magnet:?xt=urn:btih:0cf95566b1088f4ffd04697ecc79d220fc94e46b&dn=2022.parquet",
+  "size_bytes": 46494271,
+  "magnet": "magnet:?xt=urn:btih:b175436b20ccb0667520d5eba01bced65a54546b&dn=2022.parquet",
   "daily_rows": {
     "2022-01-01": 0,
     "2022-01-02": 0,
@@ -372,5 +372,6 @@
     "2022-12-29": 4903,
     "2022-12-30": 4906,
     "2022-12-31": 0
-  }
+  },
+  "sha256": "722258c9b9f917f413286a6c34eecdada11734f189b9357c34660ab28099ed16"
 }

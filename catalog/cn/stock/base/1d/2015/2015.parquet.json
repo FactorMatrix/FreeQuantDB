@@ -4,8 +4,8 @@
   "rows": 666154,
   "instruments": 2819,
   "trading_days": 244,
-  "size_bytes": 22615964,
-  "magnet": "magnet:?xt=urn:btih:273c1fcf01094bd1d43a3a2f8b609a2d1aaa025d&dn=2015.parquet",
+  "size_bytes": 27031360,
+  "magnet": "magnet:?xt=urn:btih:d1e72d3192f2daeb6bb88a4c5d6e46694a1aa6f7&dn=2015.parquet",
   "daily_rows": {
     "2015-01-01": 0,
     "2015-01-02": 0,
@@ -372,5 +372,6 @@
     "2015-12-29": 2805,
     "2015-12-30": 2805,
     "2015-12-31": 2812
-  }
+  },
+  "sha256": "6f2daec7d4da265154547b69fd754c50647d8863c6f61aca9f0f61973b301f27"
 }

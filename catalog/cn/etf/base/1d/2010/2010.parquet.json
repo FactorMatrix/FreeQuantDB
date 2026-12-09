@@ -4,8 +4,8 @@
   "rows": 2606,
   "instruments": 15,
   "trading_days": 242,
-  "size_bytes": 629329,
-  "magnet": "magnet:?xt=urn:btih:c5f788fb1d0135430fadb36821c03d07dbd61245&dn=2010.parquet",
+  "size_bytes": 779287,
+  "magnet": "magnet:?xt=urn:btih:3e3f760c18c69c411c1473a3d3d2ed22000ad131&dn=2010.parquet",
   "daily_rows": {
     "2010-01-01": 0,
     "2010-01-02": 0,
@@ -372,5 +372,6 @@
     "2010-12-29": 15,
     "2010-12-30": 15,
     "2010-12-31": 15
-  }
+  },
+  "sha256": "1a2f52c787429a2c1b132561cbf14a3b7c6571e1e5f69c82f18c878319ace589"
 }
