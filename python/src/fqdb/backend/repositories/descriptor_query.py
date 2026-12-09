@@ -1,7 +1,7 @@
 """Offline reads for public catalog scopes without a built-in market contract."""
 
 from base64 import b64encode
-from collections import defaultdict
+from functools import lru_cache
 from contextlib import contextmanager
 from datetime import date, time
 from decimal import Decimal
@@ -14,7 +14,8 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
-from fqdb.catalog.calendar import published_days
+from fqdb.backend.query_rules import check_dates, selection
+from fqdb.backend.spring import manage
 from fqdb.catalog.models import Entry
 from fqdb.catalog.verification import validate_parquet_schema
 from fqdb.publish.paths import resolve_file
@@ -24,9 +25,12 @@ from .query import MissingDataError
 
 def query_candidate(package):
     """A verified transfer or a canonical local copy with a verifying digest."""
-    return package["local_status"] == "available" and (
-        package["version_status"] == "current" or (not package["local_hash"] and bool(package.get("sha256")))
-    )
+    return _candidate(package["local_status"], package["version_status"], bool(package["local_hash"]), bool(package.get("sha256")))
+
+
+@lru_cache(maxsize=32)
+def _candidate(status, version, local_hash, digest):
+    return manage("query.candidate", {"local": status, "version": version, "localHash": local_hash, "sha": digest})
 
 
 def descriptor_schema(store, index, packages):
@@ -99,23 +103,11 @@ def package_instruments(store, index, package, *, known_symbols=None):
 def _query_packages(index, packages, first, last):
     bounds = index.get("provided_range", {})
     first, last = max(first, bounds.get("start_date", first)), min(last, bounds.get("end_date", last))
-    owners = published_days(packages, first, last)
-    groups = defaultdict(list)
-    selected = {}
-    for value, (package, count) in sorted(owners.items()):
-        if count:
-            groups[package["period"]].append(date.fromisoformat(value))
-            selected[package["period"]] = package
-    return [(selected[period], days) for period, days in groups.items()]
-
-
-def _time_bounds(start_time, end_time):
-    bounds = [pd.Timestamp(value) if value else None for value in (start_time, end_time)]
-    if any(bound is not None and bound.tzinfo is None for bound in bounds):
-        raise FQDBError("Time filters must carry an explicit timezone")
-    if all(bound is not None for bound in bounds) and bounds[0] > bounds[1]:
-        raise FQDBError("Start time must not exceed end time")
-    return bounds
+    chosen = manage("query.external", {
+        "start": first, "end": last,
+        "packages": [{"period": p["period"], "rows": p["daily_rows"]} for p in packages],
+    })
+    return [(packages[item["position"]], [date.fromisoformat(d) for d in item["days"]]) for item in chosen]
 
 
 def _matching_batches(parquet, index, columns, days, instruments, bounds):
@@ -159,20 +151,13 @@ def query_descriptor(
     store, index, packages, *, instruments=None, start_date=None, end_date=None, fields=None,
     adjust_type="none", allow_partial=False, limit=100, offset=0, start_time=None, end_time=None,
 ):
-    if adjust_type != "none":
-        raise FQDBError("Catalog queries read the published values without adjustment")
     first, last = day(start_date), day(end_date)
-    if first > last:
-        raise FQDBError("Start date must not exceed end date")
-    selected = index["fields"] if fields is None else fields
-    if (not isinstance(selected, list) or not selected or any(not isinstance(field, str) for field in selected)
-            or len(set(selected)) != len(selected) or set(selected) - set(index["fields"])):
-        raise FQDBError(f"Invalid query fields; allowed={index['fields']}")
-    instruments = [instruments] if isinstance(instruments, str) else instruments or []
-    if not isinstance(instruments, list) or any(not isinstance(value, str) or not value for value in instruments):
-        raise FQDBError("Instruments must be nonempty strings")
-
-    bounds = _time_bounds(start_time, end_time)
+    check_dates(first, last)
+    bounds = [pd.Timestamp(value) if value else None for value in (start_time, end_time)]
+    plan = selection(index["fields"], [index["instrument_column"], index["time_column"]], index["frequency"],
+                     instruments, fields, adjust_type, bounds)
+    posted = plan["instruments"]
+    selected = plan["fields"]
     chosen = _query_packages(index, packages, first, last)
     unavailable = [package["period"] for package, _ in chosen if not query_candidate(package)]
     if unavailable and not allow_partial:
@@ -184,7 +169,7 @@ def query_descriptor(
         if not query_candidate(package):
             continue
         with _open_package(store, index, package) as parquet:
-            for batch in _matching_batches(parquet, index, columns, days, instruments, bounds):
+            for batch in _matching_batches(parquet, index, columns, days, posted, bounds):
                 skip = min(skipped, batch.num_rows)
                 skipped -= skip
                 take = min(remaining, batch.num_rows - skip)

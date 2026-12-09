@@ -47,33 +47,17 @@ class Dataset:
                 day(d)
 
     def _validate_market(self):
-        from .market import declared_market_fields, market_primary_key
+        from fqdb.backend.query_rules import canonical_shape
+        from .market import market_fields
 
         contract = dataset_contract(self.id)
-        timezone = market_contract(self.market).timezone
-        if self.timezone != timezone:
-            raise FQDBError(f"Market dataset {self.id} requires timezone {timezone}")
-        if any(f not in contract.frequencies for f in self.frequencies):
-            raise FQDBError(f"Market dataset {self.id} supports frequencies {', '.join(contract.frequencies)}")
-        current = self._current_frequency()
-        if current not in self.frequencies:
-            raise FQDBError("Concrete schema frequency is not declared")
-        asset = self.asset
-        expected = declared_market_fields(current, asset, self.fields)
-        if expected is None:
-            raise FQDBError(f"Market {current} schema fields, order and types must match the strict contract")
-        self.fields = expected
-        if self.primary_key != market_primary_key(current):
-            raise FQDBError("Market primary key must contain instrument and the declared time column")
-        for frequency, fields in self.frequency_fields.items():
-            expected = declared_market_fields(frequency, asset, fields) if frequency in self.frequencies else None
-            if expected is None or (frequency == current and expected != self.fields):
-                raise FQDBError(f"Invalid frequency-specific market contract: {frequency}")
-            self.frequency_fields[frequency] = expected
-        if not isinstance(self.units_confirmed, bool):
-            raise FQDBError("units_confirmed must be a boolean declaration")
-        if not self.timestamp_meaning.strip() or not self.trading_date_rule.strip():
-            raise FQDBError("Timestamp semantics and reliable trading-date basis must be declared")
+        variants = {
+            f: [market_fields(f, asset=self.asset, price_limits=limits) for limits in (False, True)]
+            for f in contract.frequencies
+        }
+        self.fields, self.frequency_fields = canonical_shape(
+            self, self._current_frequency(), contract, market_contract(self.market).timezone, variants,
+        )
 
     @property
     def market(self):

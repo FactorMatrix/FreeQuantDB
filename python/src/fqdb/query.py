@@ -5,17 +5,18 @@ from __future__ import annotations
 import json
 from math import isfinite
 
+from fqdb.backend.query_rules import check_dates, instruments_filter
 from fqdb.backend.repositories.market import (
-    get_market_price, normalize_instruments, published_market_schema, validate_market_query,
+    get_market_price, published_market_schema, validate_market_query,
 )
 from fqdb.backend.repositories.metadata import Store
 from fqdb.backend.repositories.query import MissingDataError
-from fqdb.backend.services.sdk_download import plan_status, range_plan
+from fqdb.backend.services.sdk_download import plan_status, range_plan, read_policy
 from fqdb.catalog.magnet_manifest import scope_identity
 from fqdb.config import Config
 from fqdb.layout import runtime_path
 from fqdb.schema.assets import MARKET_CONTRACTS
-from fqdb.schema.market import PRICE_LIMIT_FIELDS, market_fields, market_primary_key
+from fqdb.schema.market import PRICE_LIMIT_FIELDS, market_fields
 from fqdb.schema.registry import base_dataset
 from fqdb.service.client import Client
 from fqdb.util import FQDBError, atomic_json, day
@@ -67,8 +68,7 @@ def _request(store, dataset, start, end, timeout):
     scope = scope_identity(dataset)
     first = day(start) if start is not None else None
     last = day(end) if end is not None else None
-    if first and last and first > last:
-        raise FQDBError("start must not exceed end")
+    check_dates(first, last)
     if timeout is not None and (
         type(timeout) not in (int, float) or not isfinite(timeout) or timeout < 0
     ):
@@ -109,13 +109,14 @@ def download(dataset, start=None, end=None, *, instruments=None, data_dir=None, 
     request = _request(store, dataset, start, end, timeout)
     schema = _market_descriptor(store, request["dataset"])
     if schema is None:
-        normalize_instruments(instruments)
+        instruments_filter(instruments)
     else:
         validate_market_query(schema, request["frequency"], instruments, None, "none", None, None)
     plan = range_plan(store, **request)
-    if plan["needs_catalog"] or plan["needs_latest"] or plan["missing_packages"]:
+    policy = read_policy(plan)
+    if policy["fetch"]:
         return _fetch(store, request, timeout, background=background)
-    return {"status": plan_status(plan), "task_ids": [], "plan": plan}
+    return {"status": policy["status"], "task_ids": [], "plan": plan}
 
 
 def load(
@@ -138,22 +139,17 @@ def load(
     if registered is None:
         raise FQDBError(f"No market query contract for {dataset}")
     descriptor = published_market_schema(store, registered, frequency)
-    if factos is not None:
-        if fields is not None:
-            raise FQDBError("Specify either factos or fields")
-        names = [factos] if isinstance(factos, str) else factos
-        if not isinstance(names, (list, tuple)) or any(not isinstance(name, str) for name in names):
-            raise FQDBError("factos must be a field name or a list of field names")
-        fields = list(dict.fromkeys([*market_primary_key(frequency), *names]))
     preflight = descriptor
-    if auto_download and isinstance(fields, (list, tuple)) and any(
-        isinstance(field, str) and field in PRICE_LIMIT_FIELDS for field in fields
+    names = [factos] if isinstance(factos, str) else (factos if factos is not None else fields)
+    if auto_download and isinstance(names, (list, tuple)) and any(
+        isinstance(field, str) and field in PRICE_LIMIT_FIELDS for field in names
     ):
         candidate = market_fields(frequency, asset=descriptor.asset, price_limits=True)
         preflight = descriptor.with_catalog_fields(frequency, list(candidate)) or descriptor
-    validate_market_query(preflight, frequency, instruments, fields, adjust, start_time, end_time)
+    validate_market_query(preflight, frequency, instruments, fields, adjust, start_time, end_time, factos=factos)
     plan = range_plan(store, **request)
-    if auto_download and (plan["needs_catalog"] or plan["needs_latest"] or plan["missing_packages"]):
+    policy = read_policy(plan, allow_partial)
+    if auto_download and policy["fetch"]:
         transfer = _fetch(store, request, timeout, require_complete=not allow_partial)
         if transfer["status"] in ("timeout", "failed"):
             failures = [
@@ -165,26 +161,16 @@ def load(
         # A transfer may finish while another process refreshes the catalog or changes the local copy.
         plan = range_plan(store, **request) if transfer["task_ids"] else transfer["plan"]
         descriptor = published_market_schema(store, registered, frequency)
+        policy = read_policy(plan, allow_partial)
     if preflight != descriptor:
-        validate_market_query(descriptor, frequency, instruments, fields, adjust, start_time, end_time)
-    if plan["unavailable_days"] and not allow_partial:
-        days = plan["unavailable_days"]
-        raise MissingDataError(f"No available data for {len(days)} date(s), including {', '.join(days[:5])}")
-    if plan["needs_catalog"] and not allow_partial:
-        raise MissingDataError(f"Local coverage cannot establish the requested range for {dataset}/{frequency}")
-    if not plan["data_days"] and not plan["empty"]:
-        raise MissingDataError(f"No verified or published data for {dataset}/{frequency} in the requested range")
-    if plan["missing_packages"] and not allow_partial:
-        raise MissingDataError(f"Missing verified local packages for {dataset}/{frequency}")
-    published_days = None
-    if plan["catalog_known"] or plan["empty"]:
-        unavailable = set(plan["unavailable_days"])
-        published_days = [d for d in plan["data_days"] if d not in unavailable]
+        validate_market_query(descriptor, frequency, instruments, fields, adjust, start_time, end_time, factos=factos)
+    if policy["error"]:
+        raise MissingDataError(policy["error"])
     frame = get_market_price(
         store, dataset, instruments, plan["start"], plan["end"], frequency=frequency, fields=fields,
         start_time=start_time, end_time=end_time, adjust_type=adjust, allow_partial=allow_partial,
-        all_instruments=instruments is None, descriptor=descriptor,
-        published_days=published_days,
+        all_instruments=instruments is None, descriptor=descriptor, factos=factos,
+        published_days=policy["days"],
         source_hashes=plan["source_hashes"] if plan["catalog_known"] else None,
     )
     if plan["unavailable_days"]:

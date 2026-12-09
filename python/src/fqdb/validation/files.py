@@ -1,4 +1,7 @@
 from datetime import date
+from functools import lru_cache
+
+from fqdb.backend.spring import manage
 
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
@@ -128,31 +131,19 @@ def validate_parquet(path, entry, schema):
     return _validate_parquet(path, entry, schema)[0]
 
 
+@lru_cache(maxsize=32)
+def _stat_verdict(present, size_matches, fresh, full):
+    return manage("quality.stat", {"present": present, "sizeMatches": size_matches, "fresh": fresh, "full": full})
+
+
 def inspect_file_stat(stat, entry, cached=None):
-    """Report file presence and verification freshness from a single stat."""
-    result = {
-        "file": "missing",
-        "format": "pending",
-        "quality": "pending",
-        "bt_pieces": "pending",
-        "reason": [],
-    }
-    if stat is None:
-        result["reason"].append("published_but_local_missing")
-        return result
-    expected_size = entry.size if entry.size is not None else (cached or {}).get("size")
-    if expected_size is not None and stat.st_size != expected_size:
-        result.update(file="damaged", reason=["size_mismatch"])
-        return result
-    fresh = cached and stat.st_mtime_ns == cached["mtime_ns"] and stat.st_size == cached["size"]
-    full = fresh and cached.get("verification", "full") == "full"
-    result.update(
-        file="verified_cached" if fresh else "recheck_required",
-        format="verified_cached" if full else "pending",
-        quality="verified_cached" if full else "pending",
-        bt_pieces="verified_cached" if fresh and not full else "pending",
-    )
-    return result
+    """Only changes of the observed stat evidence need a distinct inspection decision."""
+    expected = entry.size if entry.size is not None else (cached or {}).get("size")
+    exists = stat is not None
+    fresh = bool(exists and cached and stat.st_mtime_ns == cached["mtime_ns"] and stat.st_size == cached["size"])
+    verdict = _stat_verdict(exists, bool(exists and (expected is None or stat.st_size == expected)),
+                            fresh, bool(fresh and cached.get("verification", "full") == "full"))
+    return verdict | {"reason": list(verdict["reason"])}
 
 
 def inspect_file(root, entry, schema, deep=True, cached=None):
@@ -161,56 +152,42 @@ def inspect_file(root, entry, schema, deep=True, cached=None):
         stat = path.stat()
     except FileNotFoundError:
         stat = None
-    result = inspect_file_stat(stat, entry, None if deep else cached)
-    if not deep or result["file"] in ("missing", "damaged"):
-        return result
-    result["sha256"] = "not_provided"
+    baseline = inspect_file_stat(stat, entry, None if deep else cached)
+    if not deep or baseline["file"] in ("missing", "damaged"):
+        return baseline
     if entry.sparse:
-        result["observed_size"] = stat.st_size
-        result["observed_mtime_ns"] = stat.st_mtime_ns
-    if entry.sha256 is not None:
-        if sha256(path) != entry.sha256:
-            result.update(file="damaged", sha256="damaged", reason=["sha256_mismatch"])
-            return result
-        result.update(file="verified", sha256="verified", integrity="sha256")
+        baseline.update(observed_size=stat.st_size, observed_mtime_ns=stat.st_mtime_ns)
+    digest = None if entry.sha256 is None else sha256(path) == entry.sha256
+    pieces = "metadata_not_cached"
+    if digest is not False:
+        try:
+            metadata = torrent_cache_path(root, entry)
+            if metadata.exists():
+                ti = validate_daily(metadata.read_bytes(), entry, root)
+                pieces = "verified" if stat.st_size == ti.total_size() and verify_pieces(ti, path) else "damaged"
+        except Exception as exc:
+            pieces = f"torrent_invalid: {exc}"
+    evidence = {"baseline": baseline, "digestMatch": digest, "pieces": pieces, "sparse": entry.sparse,
+                "units": schema.units_confirmed, "attempted": False, "rows": None, "contentError": None}
+    decision = manage("quality.deep", evidence)
+    if not decision["inspect"]:
+        return decision["result"]
+    evidence["attempted"] = True
+    days = []
     try:
-        metadata = torrent_cache_path(root, entry)
-        if not metadata.exists():
-            result["reason"].append("metadata_not_cached")
-        else:
-            ti = validate_daily(metadata.read_bytes(), entry, root)
-            result["bt_pieces"] = (
-                "verified" if stat.st_size == ti.total_size() and verify_pieces(ti, path) else "damaged"
-            )
-            if result["bt_pieces"] != "verified":
-                result["reason"].append("piece_hash_mismatch")
-                if entry.sha256 is None:
-                    result["file"] = "damaged"
-            elif entry.sha256 is None:
-                result.update(file="verified", integrity="bt_pieces")
+        evidence["rows"], days = _validate_parquet(path, entry, schema)
     except Exception as exc:
-        result["reason"].append(f"torrent_invalid: {exc}")
-    if entry.sparse and result["bt_pieces"] != "verified":
-        return result
-    try:
-        rows, days = _validate_parquet(path, entry, schema)
-        result["format"] = "verified"
-        if rows is None:
-            result["reason"].append("pending_trading_day_index")
-            return result
-        result["quality"] = "verified"
-        if entry.sparse and not schema.units_confirmed:
-            result["quality"] = "pending"
-            result["reason"].append("pending_units")
-        result["rows"] = rows
-        if entry.sparse:
-            result["trading_days"] = days
-    except Exception as exc:
-        result["format"] = "invalid"
-        result["quality"] = "invalid"
-        result["reason"].append(f"source_content_invalid: {exc}")
+        evidence["contentError"] = str(exc)
+    result = manage("quality.deep", evidence)["result"]
+    if entry.sparse and "rows" in result:
+        result["trading_days"] = days
     return result
 
 
+@lru_cache(maxsize=64)
+def _passed(file, format_status, quality, bt):
+    return manage("quality.passed", {"file": file, "format": format_status, "quality": quality, "bt_pieces": bt})
+
+
 def passed(result):
-    return all(result[k] == "verified" for k in ("file", "format", "quality", "bt_pieces"))
+    return _passed(result["file"], result["format"], result["quality"], result["bt_pieces"])

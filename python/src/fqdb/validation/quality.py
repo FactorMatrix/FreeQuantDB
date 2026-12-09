@@ -106,85 +106,59 @@ def _normalize_market(frame, schema, trading_date, trading_dates):
 
 
 def _market_errors(frame, schema, trading_date, trading_dates, check_units):
-    from ..schema.market import validate_instrument
+    from fqdb.backend.query_rules import invalid_symbols
+    from fqdb.backend.spring import manage
 
-    failures = []
-    asset, market = schema.asset, schema.market
-    contract = asset_contract(asset, market=market)
+    contract = asset_contract(schema.asset, market=schema.market)
     frequency = schema.active_frequency or ("1d" if "trading_date" in schema.fields else "1m")
-    if frame.empty:
-        failures.append("empty market package")
-    for column in schema.fields:
-        if column not in contract.nullable_fields and frame[column].isna().any():
-            failures.append(f"missing required market field: {column}")
-    if frame.duplicated(schema.primary_key).any():
-        failures.append("duplicate primary key")
-    for index, instrument in frame.instrument.items():
-        if pd.isna(instrument):
-            continue
-        try:
-            validate_instrument(instrument, asset, market=market)
-        except FQDBError as exc:
-            failures.append(f"row {index}: {exc}")
-    if check_units and not schema.units_confirmed:
-        failures.append("units are not confirmed; declare verified volume and amount units before publishing")
-    if schema.units.get("volume") not in contract.volume_units:
-        failures.append(f"unknown or incompatible volume unit for {asset}: {schema.units.get('volume')!r}")
-    amount_units = contract.amount_units or market_contract(market).amount_units
-    if schema.units.get("amount") not in amount_units:
-        failures.append(f"unknown amount unit: {schema.units.get('amount')!r}")
-    if schema.units.get("price") not in contract.price_units:
-        failures.append(f"unknown or incompatible price unit for {asset}: {schema.units.get('price')!r}")
     numeric = [name for name, dtype in schema.fields.items() if dtype == "float64"]
-    for column in numeric:
-        if not np.isfinite(frame[column].dropna()).all():
-            failures.append(f"nonfinite value: {column}")
-    for column in contract.positive_fields:
-        if (frame[column].dropna() <= 0).any():
-            failures.append(f"nonpositive {column}")
-    if (
-        (frame.high < frame[["open", "close", "low"]].max(axis=1))
-        | (frame.low > frame[["open", "close", "high"]].min(axis=1))
-    ).any():
-        failures.append("invalid OHLC range")
-    for column in ("volume", "amount", "open_interest"):
-        if column in schema.fields and (frame[column].dropna() < 0).any():
-            failures.append(f"negative {column}")
+    minima = frame[numeric].min(skipna=True)
     dates = _source_dates(frame, schema, trading_date, trading_dates)
-    if dates is None:
-        failures.append(
-            "missing reliable trading_dates metadata for minute records; never infer night-session dates"
-        )
-        dates = []
-    if "trading_date" in frame and dates != frame.trading_date.astype(str).tolist():
-        failures.append("daily trading_date conflicts with source trading-date metadata")
-    if trading_date and any(value != day(trading_date) for value in dates):
-        failures.append("wrong trading_date partition (night sessions require reliable source trading_date)")
-    declared = schema.calendars.get(frequency)
-    if declared and set(dates) - set(declared):
-        failures.append(
-            f"source trading dates outside declared calendar: {sorted(set(dates) - set(declared))}"
-        )
-    if frequency == "1m" and dates:
-        time_column = schema.primary_key[1]
+    distinct_dates = sorted(set(dates or ()))
+    windows = []
+    if frequency == "1m" and dates and schema.sessions:
         grouped = pd.Series(dates, index=frame.index)
-        for date_value in sorted(set(dates)):
-            windows = schema.sessions.get(date_value)
-            if windows:
-                group = frame.loc[grouped.eq(date_value)]
-                within = pd.Series(False, index=group.index)
-                for window in windows:
-                    begin, end = pd.Timestamp(window["start"]), pd.Timestamp(window["end"])
-                    if begin.tzinfo is None or end.tzinfo is None:
-                        failures.append(f"declared sessions lack timezone: {date_value}")
-                        continue
-                    within |= group[time_column].between(begin, end, inclusive="both")
-                if not within.all():
-                    failures.append(f"records outside declared sessions: {date_value}")
-    for name in schema.rules:
-        if name not in ("ohlc", "nonnegative"):
-            if name not in RULES:
-                failures.append(f"quality plugin unavailable: {name}")
-            else:
-                failures.extend(RULES[name](frame))
+        for trading_day in distinct_dates:
+            sessions = schema.sessions.get(trading_day)
+            if not sessions:
+                continue
+            group = frame.loc[grouped.eq(trading_day), schema.primary_key[1]]
+            within = pd.Series(False, index=group.index)
+            naive = 0
+            for item in sessions:
+                begin, end = pd.Timestamp(item["start"]), pd.Timestamp(item["end"])
+                if begin.tzinfo is None or end.tzinfo is None:
+                    naive += 1
+                else:
+                    within |= group.between(begin, end, inclusive="both")
+            windows.append({"day": trading_day, "naive": naive, "outside": not bool(within.all())})
+
+    result = manage("quality.market", {
+        "asset": schema.asset, "frequency": frequency, "empty": frame.empty,
+        "nulls": [col for col in schema.fields if frame[col].hasnans], "nullable": contract.nullable_fields,
+        "duplicates": bool(frame.duplicated(schema.primary_key).any()), "checkUnits": bool(check_units),
+        "confirmed": schema.units_confirmed, "units": schema.units, "volumeUnits": contract.volume_units,
+        "amountUnits": contract.amount_units or market_contract(schema.market).amount_units, "priceUnits": contract.price_units,
+        "nonfinite": [col for col in numeric if not np.isfinite(frame[col].dropna()).all()],
+        "negative": minima[minima.lt(0)].index.tolist(), "nonpositive": minima[minima.le(0)].index.tolist(),
+        "positiveFields": contract.positive_fields,
+        "ohlc": not bool(((frame.high < frame[["open", "close", "low"]].max(axis=1))
+                          | (frame.low > frame[["open", "close", "high"]].min(axis=1))).any()),
+        "sourceDates": dates is not None,
+        "dailyConflict": "trading_date" in frame and (dates or []) != frame.trading_date.astype(str).tolist(),
+        "partition": day(trading_date) if trading_date else None, "dates": distinct_dates,
+        "calendar": schema.calendars.get(frequency) or [], "windows": windows,
+        "rules": schema.rules, "plugins": list(RULES),
+    })
+    # Run native, caller-supplied checks on the original frame. Insert their findings in declared rule order.
+    failures = result["errors"]
+    for extension in reversed(result["plugins"]):
+        position = extension["position"]
+        failures[position:position] = RULES[extension["name"]](frame)
+    values = frame.instrument.dropna()
+    wrong = invalid_symbols(values.unique(), schema.asset, schema.market)
+    if wrong:
+        diagnostics = [f"row {index}: {wrong[value]}" for index, value in values[values.isin(wrong)].items()]
+        position = result["symbolPosition"]
+        failures[position:position] = diagnostics
     return failures

@@ -5,7 +5,7 @@ from __future__ import annotations
 import pyarrow as pa
 
 from ..util import FQDBError
-from .assets import DEFAULT_MARKET, PRICE_LIMIT_COLUMNS, asset_contract
+from .assets import DEFAULT_MARKET, PRICE_LIMIT_COLUMNS
 
 VALUES = ("open", "high", "low", "close", "volume", "amount")
 DAILY_FIELDS = {
@@ -26,16 +26,12 @@ FORMER_MINUTE_FIELDS = {"instrument": "string", "trading_time": "timestamp", **d
 
 
 def market_fields(frequency, *, asset="stock", price_limits=False):
-    if frequency == "1d":
-        if asset == "future":
-            return dict(FUTURES_DAILY_FIELDS)
-        if price_limits and asset in OPTIONAL_PRICE_LIMIT_ASSETS:
-            return DAILY_FIELDS | PRICE_LIMIT_FIELDS
-        return dict(DAILY_FIELDS)
-    if frequency == "1m":
-        return dict(MINUTE_FIELDS)
-    raise FQDBError(f"Market format supports 1d or 1m, not {frequency!r}")
+    from fqdb.backend.query_rules import contract_form
 
+    form = contract_form(frequency, asset, asset in OPTIONAL_PRICE_LIMIT_ASSETS, bool(price_limits))
+    if form == "limits":
+        return DAILY_FIELDS | PRICE_LIMIT_FIELDS
+    return dict({"daily": DAILY_FIELDS, "minute": MINUTE_FIELDS, "futures": FUTURES_DAILY_FIELDS}[form])
 
 def declared_market_fields(frequency, asset, fields):
     """Validate a declared shape and restore its canonical physical order."""
@@ -52,10 +48,13 @@ def market_primary_key(frequency):
 
 def validate_instrument(value, asset, *, market=DEFAULT_MARKET):
     """Validate an identifier with its declared venue or index namespace."""
+    from fqdb.backend.query_rules import invalid_symbols
+
     if not isinstance(value, str):
         raise FQDBError(f"instrument must be a string, including leading zeroes: {value!r}")
-    if not asset_contract(asset, market=market).accepts_symbol(value):
-        raise FQDBError(f"Invalid {asset} instrument code or suffix: {value!r}")
+    errors = invalid_symbols([value], asset, market)
+    if errors:
+        raise FQDBError(next(iter(errors.values())))
     return value
 
 

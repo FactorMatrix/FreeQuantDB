@@ -1,8 +1,8 @@
 """Audits and repair plans for immutable market packages."""
 
-import json
 import time
 
+from fqdb.backend.spring import manage
 from fqdb.catalog.magnet import MagnetCatalog
 from fqdb.catalog.models import Entry
 from fqdb.planning.planner import plan
@@ -30,26 +30,17 @@ class Checks:
         local = self.store.active(dataset, frequency, start, end)
         coverage_entries = entries
         latest = {e.key: e for e in entries}
-        selected = {latest.get(e.key, e).info_hash: latest.get(e.key, e) for e, _ in local}
-        covered = {d for e in selected.values() if not self.store.aggregate_stale(e) for d in e.days}
-        wanted = {d for e in entries for d in e.days if (not start or d >= start) and (not end or d <= end)}
-        preferred = scope.get("granularity") or (
-            "month" if scope.get("month") else "year" if scope.get("year") else "day"
-        )
-        for d in sorted(wanted - covered):
-            if d in covered:
-                continue
-            choices = [e for e in entries if d in e.days and not self.store.aggregate_stale(e)]
-            choices.sort(
-                key=lambda e: (
-                    e.period_kind != preferred,
-                    {"day": 0, "month": 1, "year": 2}[e.period_kind],
-                )
-            )
-            if choices:
-                entry = choices[0]
-                selected[entry.info_hash] = entry
-                covered.update(entry.days)
+        local_latest = [latest.get(e.key, e) for e, _ in local]
+        by_hash = {e.info_hash: e for e in [*entries, *local_latest]}
+        def facts(e):
+            return {"hash": e.info_hash, "period": e.period, "days": list(e.days), "stale": self.store.aggregate_stale(e)}
+        facts_by_hash = {h: facts(e) for h, e in by_hash.items()}
+        targets = manage("quality.targets", {
+            "from": start, "to": end, "preferred": scope.get("granularity") or (
+                "month" if scope.get("month") else "year" if scope.get("year") else "day"),
+            "choices": [facts_by_hash[e.info_hash] for e in entries], "selected": [facts_by_hash[e.info_hash] for e in local_latest],
+        })
+        selected = {h: by_hash[h] for h in targets}
         if any(entry.sparse for entry in entries):
             preview = plan(
                 self.store,
@@ -114,56 +105,39 @@ class Checks:
                 },
             ),
             "elapsed_seconds": time.perf_counter() - begin,
-            "summary": {
-                "published": len(entries),
-                "file_verified": sum(r["file"] in ("verified", "verified_cached") for r in rows),
-                "anomalies": sum(
-                    r["file"] == "damaged"
-                    or r["format"] == "invalid"
-                    or r["quality"] == "invalid"
-                    or r["bt_pieces"] == "damaged"
-                    for r in rows
-                ),
-            },
         }
+        result["summary"] = self._report(rows)["summary"]
         result["id"] = self.store.report(result)
         return result
 
     def repair(self, report, dry_run=True):
-        items = [
-            r["entry"]
-            for r in report["files"]
-            if r["file"] not in ("verified", "verified_cached") and r["format"] != "invalid"
-        ]
-        blocked = [r for r in report["files"] if r["format"] == "invalid"]
+        rows = report["files"]
+        cov = report["coverage"]
+        plan = self._report(rows, cov)
+        items = [rows[i]["entry"] for i in plan["items"]]
         result = {
-            "items": items,
-            "bytes": None if any(e["size"] is None for e in items) else sum(e["size"] for e in items),
-            "unrepairable_source_content": blocked,
-            "source_record_gaps": [
-                r
-                for r in report["coverage"].get("instruments", [])
-                if r["status"] in ("source_record_gap", "metadata_conflict")
-            ],
-            "stale_packages": [
-                r["entry"] for r in report["files"] if "aggregate_source_revision" in r["reason"]
-            ],
-            "source_unpublished": [
-                d for d in report["coverage"]["days"] if d["status"] == "source_unpublished"
-            ],
-            "pending_metadata": report["coverage"]["status"] != "known",
+            "items": items, "bytes": plan["bytes"], "unrepairable_source_content": [rows[i] for i in plan["blocked"]],
+            "source_record_gaps": [cov["instruments"][i] for i in plan["gaps"]],
+            "stale_packages": [rows[i]["entry"] for i in plan["stale"]],
+            "source_unpublished": [cov["days"][i] for i in plan["unpublished"]], "pending_metadata": plan["pending"],
             "task_ids": [],
         }
         if not dry_run:
-            for item in items:
-                e = Entry(**item)
-                if e not in self.store.entries(latest=False):
-                    # JSON converts tuples to lists: compare manifest identities separately.
-                    if not any(
-                        json.loads(json.dumps(x.to_dict())) == json.loads(json.dumps(e.to_dict()))
-                        for x in self.store.entries(latest=False)
-                    ):
-                        raise FQDBError("Repair entry is not trusted")
-                result["task_ids"].append(self.store.enqueue(e, force=True))
+            trusted = self.store.entries_by_hash(e["info_hash"] for e in items)
+            identities = manage("repair.authorize", {
+                "rows": items, "trusted": {identity: entry.to_dict() for identity, entry in trusted.items()},
+            })
+            result["task_ids"] = [self.store.enqueue(trusted[identity], force=True) for identity in identities]
             self.activate_downloads(result["task_ids"])
         return result
+
+
+    @staticmethod
+    def _report(rows, coverage=None):
+        coverage = coverage or {}
+        return manage("quality.report", {
+            "files": [{"file": r["file"], "format": r["format"], "quality": r.get("quality"), "bt": r.get("bt_pieces"),
+                       "reasons": r["reason"], "size": r["entry"]["size"]} for r in rows],
+            "records": [r["status"] for r in coverage.get("instruments", [])],
+            "dates": [d["status"] for d in coverage.get("days", [])], "coverage": coverage.get("status"),
+        })

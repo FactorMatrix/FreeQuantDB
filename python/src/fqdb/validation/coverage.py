@@ -2,6 +2,8 @@ from datetime import date, timedelta
 
 import pyarrow.parquet as pq
 
+from fqdb.backend.spring import manage
+
 from ..publish.paths import resolve_file
 from ..schema.trading_days import minute_day_groups
 
@@ -16,60 +18,32 @@ def coverage(
     schema, frequency, entries, local, start=None, end=None, root=None, deep=False, observed_days=None
 ):
     observations = observed_days or {}
-    sparse = {e.period: e for e in entries if e.sparse}
-    published = {
-        d: e
-        for e in sorted(entries, key=lambda x: {"day": 2, "month": 1, "year": 0}[x.period_kind])
-        for d in (e.days or observations.get(e.info_hash, []))
-    }
-    available = {
-        d: e
-        for e, _ in sorted(local, key=lambda item: {"day": 2, "month": 1, "year": 0}[item[0].period_kind])
-        for d in (e.days or observations.get(e.info_hash, []))
-    }
-    calendar = schema.calendars.get(frequency)
-    start = start or (min(published) if published else None)
-    end = end or (max(published) if published else None)
-    # Calendar is only authoritative within its declared min/max range.
-    known = (
-        calendar is not None
-        and start
-        and end
-        and calendar
-        and start >= min(calendar)
-        and end <= max(calendar)
-    )
-    expected = set(d for d in (calendar or []) if (not start or d >= start) and (not end or d <= end))
-    rows = []
-    for d in dates(start, end) if start and end else sorted(published):
-        period = d.replace("-", "")
-        possible = [sparse[period[:n]] for n in (4, 6, 8) if period[:n] in sparse]
-        if known and d not in expected:
-            status = "closed"
-        elif d in published:
-            status = "local" if d in available else "published_but_local_missing"
-        elif possible:
-            status = (
-                "source_record_gap"
-                if known and all(e.info_hash in observations for e in possible)
-                else "pending_trading_dates"
-            )
-        elif known:
-            status = "source_unpublished"
-        else:
-            status = "pending_calendar"
-        rows.append({"date": d, "status": status})
-    symbols = []
+    def facts(entry):
+        return {"period": entry.period, "hash": entry.info_hash, "days": list(entry.days or observations.get(entry.info_hash, [])),
+                "sparse": entry.sparse, "observed": entry.info_hash in observations}
+
+    result = manage("quality.coverage", {
+        "start": start, "end": end, "calendar": schema.calendars.get(frequency) or [],
+        "published": [facts(entry) for entry in entries], "local": [facts(entry) for entry, _ in local],
+    })
+    local_by_hash = {e.info_hash: e for e, _ in local}
+    symbols, pending = [], []
     minute_indexes = {}
-    published = {d: e for d, e in published.items() if (not start or d >= start) and (not end or d <= end)}
-    for d, entry in published.items():
+    def flush():
+        if pending:
+            symbols.extend(manage("quality.records", {"rows": pending}))
+            pending.clear()
+
+    for d, identity in result.pop("sources").items():
         meta = schema.instruments.get(d)
         if not meta:
-            symbols.append({"date": d, "status": "pending_instrument_metadata"})
+            pending.append({"date": d})
+            if len(pending) >= 1024:
+                flush()
             continue
         counts = None
-        if deep and d in available and root:
-            local_entry = available[d]
+        if deep and identity is not None and root:
+            local_entry = local_by_hash[identity]
             path = resolve_file(root, local_entry)
             try:
                 name = "instrument"
@@ -92,34 +66,9 @@ def coverage(
             except Exception:
                 pass
         for symbol, spec in meta.items():
-            status = spec.get("status", "unknown")
-            actual = int(counts.get(symbol, 0)) if counts is not None else None
-            expected_rows = spec.get("expected_rows")
-            result = (
-                "legal_no_data"
-                if status in ("suspended", "not_listed", "expired")
-                else "pending_record_metadata"
-            )
-            if status == "trading" and expected_rows is not None and actual is not None:
-                result = "verified" if actual == expected_rows else "source_record_gap"
-            if result == "legal_no_data" and actual:
-                result = "metadata_conflict"
-            symbols.append(
-                {
-                    "date": d,
-                    "symbol": symbol,
-                    "status": result,
-                    "actual": actual,
-                    "expected": expected_rows,
-                    "basis": spec,
-                }
-            )
-    numerator = len(expected & set(available)) if known else None
-    return {
-        "status": "known" if known else "pending_calendar",
-        "numerator": numerator,
-        "denominator": len(expected) if known else None,
-        "basis": "explicit dataset calendar (bounded range)" if known else "待确认：缺少范围内可信交易日历",
-        "days": rows,
-        "instruments": symbols,
-    }
+            pending.append({"date": d, "symbol": symbol, "spec": spec,
+                            "actual": int(counts.get(symbol, 0)) if counts is not None else None})
+            if len(pending) >= 1024:
+                flush()
+    flush()
+    return result | {"instruments": symbols}

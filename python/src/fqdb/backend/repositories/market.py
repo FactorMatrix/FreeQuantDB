@@ -12,11 +12,13 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
+from fqdb.backend.query_rules import check_dates, selection
+from fqdb.backend.spring import manage
 from fqdb.catalog.magnet import MagnetCatalog
 from fqdb.planning.planner import package_dates
 from fqdb.schema.digest import readable_contract_hashes
 from fqdb.publish.paths import resolve_file
-from fqdb.schema.market import OPTIONAL_PRICE_LIMIT_ASSETS, arrow_schema, market_primary_key, validate_instrument
+from fqdb.schema.market import OPTIONAL_PRICE_LIMIT_ASSETS, arrow_schema, market_primary_key
 from fqdb.schema.trading_days import minute_day_groups
 from fqdb.util import FQDBError, day
 from fqdb.validation.files import parquet_days
@@ -191,42 +193,15 @@ def _all_instrument_page(chosen, sparse_groups, physical, frequency, selected, b
     return page()
 
 
-def normalize_instruments(instruments):
-    """Use None for all rows, or accept an exact code or nonempty list of codes."""
-    if instruments is None:
-        return []
-    ids = [instruments] if isinstance(instruments, str) else instruments
-    if not isinstance(ids, (list, tuple)) or not ids or any(not isinstance(i, str) or not i for i in ids):
-        raise FQDBError("instruments must be a code or a nonempty list of codes")
-    return list(dict.fromkeys(ids))
-
-
-def validate_market_query(descriptor, frequency, instruments, fields, adjust_type, start_time, end_time):
-    """Validate a market selection before looking up or transferring any packages."""
-    if adjust_type != "none":
-        raise FQDBError("Only unadjusted market data is available (adjust_type='none')")
+def validate_market_query(descriptor, frequency, instruments, fields, adjust_type, start_time, end_time, *, factos=None):
+    """Convert native timestamps and apply the query contract before opening files or starting a transfer."""
     schema = descriptor.for_frequency(frequency)
-    ids = normalize_instruments(instruments)
-    for identity in ids:
-        validate_instrument(identity, descriptor.asset, market=descriptor.market)
-    selected = list(schema.fields) if fields is None else fields
-    if (not isinstance(selected, (list, tuple)) or not selected
-            or any(not isinstance(field, str) or field not in schema.fields for field in selected)
-            or len(set(selected)) != len(selected)):
-        raise FQDBError(f"Unavailable or duplicate fields: {selected}; allowed={list(schema.fields)}")
-    if frequency == "1d" and any(v is not None for v in (start_time, end_time)):
-        raise FQDBError("Time filters apply only to minute data")
-    bounds = []
-    for value in (start_time, end_time):
-        stamp = pd.Timestamp(value) if value is not None else None
-        if stamp is not None:
-            if pd.isna(stamp) or stamp.tz is None:
-                raise FQDBError("Minute time filters must carry an explicit timezone")
-            stamp = stamp.tz_convert(schema.timezone)
-        bounds.append(stamp)
-    if all(v is not None for v in bounds) and bounds[0] > bounds[1]:
-        raise FQDBError("Start time must not exceed end time")
-    return schema, ids, list(selected), bounds
+    bounds = [pd.Timestamp(value) if value is not None else None for value in (start_time, end_time)]
+    plan = selection(schema.fields, schema.primary_key, frequency, instruments, fields, adjust_type, bounds,
+                     factos=factos, asset=descriptor.asset, market=descriptor.market)
+    return schema, plan["instruments"], plan["fields"], [
+        stamp.tz_convert(schema.timezone) if stamp is not None else None for stamp in bounds
+    ]
 
 
 def published_market_schema(store, descriptor, frequency):
@@ -261,14 +236,14 @@ def get_market_price(
     published_days=None,
     source_hashes=None,
     descriptor=None,
+    factos=None,
 ):
     start, end = day(start_date), day(end_date)
-    if start > end:
-        raise FQDBError("Start trading date must not exceed end trading date")
+    check_dates(start, end)
     if descriptor is None:
         descriptor = published_market_schema(store, store.dataset(dataset), frequency)
     schema, ids, selected, bounds = validate_market_query(
-        descriptor, frequency, instruments if not all_instruments else None, fields, adjust_type, start_time, end_time,
+        descriptor, frequency, instruments if not all_instruments else None, fields, adjust_type, start_time, end_time, factos=factos,
     )
     if not ids and not all_instruments:
         raise FQDBError("At least one instrument is required")
@@ -326,54 +301,36 @@ def get_market_price(
         declared = {d for e in published for d in e.days if start <= d <= end}
         observed = {d for groups in sparse_groups.values() for d in groups}
         wanted = sorted(expected | declared | observed)
-    daily_versions = {d: e for e in published if e.period_kind == "day" for d in e.days}
-    chosen, missing, stale = {}, [], []
-    by_day = {}
+    records = []
+    entries_by_hash = {}
     expected_hashes = None
     for entry, _ in active:
         identity = entry.info_hash
-        if identity not in active_files:
-            continue
-        available = sparse_groups[identity] if entry.sparse else entry.days
-        for d in available:
-            if not start <= d <= end or (selected_days is not None and d not in selected_days):
-                continue
-            if entry.schema_hash:
-                if expected_hashes is None:
-                    expected_hashes = readable_contract_hashes(descriptor, frequency)
-                if entry.schema_hash not in expected_hashes:
-                    raise FQDBError("Dataset contract changed; stored content cannot be silently reinterpreted")
-            by_day.setdefault(d, []).append((entry, active_files[identity]))
-    for d in wanted:
-        candidates = by_day.get(d, [])
-        pinned = source_hashes.get(d)
-        # Public sparse files are selected by exact BT identity. Rich local publications
-        # have additional source digests; retain their conflict and correction checks.
-        if not pinned or any(e.info_hash == pinned and not e.sparse for e, _ in candidates):
-            daily = daily_versions.get(d)
-            if daily and daily.daily_sources.get(d):
-                required = daily.daily_sources[d]
-                candidates = [(e, p) for e, p in candidates if e.daily_sources.get(d) == required]
-            digests = {e.daily_sources[d] for e, _ in candidates if e.daily_sources.get(d)}
-            if len(digests) > 1:
-                raise MissingDataError(f"Conflicting content versions for trading day {d}; rebuild affected packages")
-        if pinned:
-            candidates = [(e, path) for e, path in candidates if e.info_hash == pinned]
-        if not candidates:
-            had_local = any(
-                d in e.days or (e.sparse and e.info_hash not in sparse_groups and e.start <= d <= e.end)
-                for e, _ in active
-            )
-            (stale if had_local else missing).append(d)
-            continue
-        candidates.sort(
-            key=lambda item: (
-                {"day": 0, "month": 1, "year": 2}[item[0].period_kind],
-                item[0].sparse,
-                -item[0].version,
-            )
-        )
-        chosen[d] = candidates[0]
+        entries_by_hash[identity] = entry
+        ready = sparse_groups.get(identity, ()) if entry.sparse else entry.days
+        days = []
+        if identity in active_files:
+            days = [d for d in ready if start <= d <= end and (selected_days is None or d in selected_days)]
+        if days and entry.schema_hash:
+            if expected_hashes is None:
+                expected_hashes = readable_contract_hashes(descriptor, frequency)
+            if entry.schema_hash not in expected_hashes:
+                raise FQDBError("Dataset contract changed; stored content cannot be silently reinterpreted")
+        records.append({
+            "hash": identity, "period": entry.period, "sparse": entry.sparse, "version": entry.version,
+            "start": entry.start, "end": entry.end, "indexed": identity in sparse_groups,
+            "available": days, "declared": [d for d in entry.days if start <= d <= end],
+            "digests": {d: entry.daily_sources[d] for d in days if d in entry.daily_sources},
+        })
+    sources = manage("query.sources", {
+        "days": wanted, "pins": source_hashes, "sources": records,
+        "daily": {d: e.daily_sources.get(d) for e in published if e.period_kind == "day" for d in e.days
+                  if start <= d <= end},
+    })
+    if "conflict" in sources:
+        raise MissingDataError(f"Conflicting content versions for trading day {sources['conflict']}; rebuild affected packages")
+    chosen = {d: (entries_by_hash[h], active_files[h]) for d, h in sources["chosen"].items()}
+    missing, stale = sources["missing"], sources["stale"]
     unavailable = []
     if published_days is None and (not calendar or not (min(calendar) <= start and end <= max(calendar))):
         covered = set(chosen)
@@ -384,22 +341,28 @@ def get_market_price(
             e.period for e in published
             if e.sparse and e.info_hash not in sparse_groups and package_dates(e, start, end) - covered
         ]
-    if unindexed and (not chosen or (unavailable or missing or stale) and not allow_partial):
-        raise MissingDataError(f"Minute packages {unindexed} have no explicit trading-day row-group index")
-    if unavailable and not allow_partial:
-        raise MissingPackageError(
-            f"Missing/unverified packages={unavailable}; fetch the nominal periods explicitly"
-        )
-    if (missing or stale) and not allow_partial:
-        raise MissingPackageError(f"Missing={missing}, stale/unverified={stale}; run sync/check explicitly")
-    if not chosen:
-        raise MissingPackageError("No verified local market data in range")
+    readiness = manage("query.readiness", {
+        "partial": allow_partial, "chosen": len(chosen), "unindexed": unindexed,
+        "unavailable": unavailable, "missing": missing, "stale": stale,
+    })
+    if readiness:
+        error = MissingDataError if readiness["type"] == "data" else MissingPackageError
+        raise error(readiness["error"])
     if all_instruments and limit is not None:
         result, has_more = _all_instrument_page(
             chosen, sparse_groups, physical, frequency, selected, bounds, limit, offset,
         )
         record_metadata = {"record_audit": "not_run"}
     else:
+        audit_rows = []
+        def flush_records():
+            if audit_rows:
+                findings = manage("query.records", {"rows": audit_rows})
+                legal.extend(findings["legal"])
+                gaps.extend(findings["gaps"])
+                unconfirmed.extend(findings["uncertain"])
+                audit_rows.clear()
+
         frames, last_key = [], {}
         gaps, legal, unconfirmed = [], [], []
         observed_symbols = set()
@@ -460,18 +423,11 @@ def get_market_price(
                 if ids:
                     observed_symbols.update(counts)
                 for symbol in declarations if all_instruments else ids:
-                    spec = declarations.get(symbol)
-                    actual = counts[symbol]
-                    if spec and spec.get("status") in ("suspended", "not_listed", "expired"):
-                        legal.append({"date": d, "instrument": symbol, "basis": spec})
-                        if actual:
-                            gaps.append({"date": d, "instrument": symbol, "reason": "metadata_conflict"})
-                    elif spec and spec.get("expected_rows") is not None and actual != spec["expected_rows"]:
-                        gaps.append(
-                            {"date": d, "instrument": symbol, "actual": actual, "expected": spec["expected_rows"]}
-                        )
-                    elif entry.sparse and not actual:
-                        unconfirmed.append({"date": d, "instrument": symbol})
+                    audit_rows.append({"date": d, "symbol": symbol, "spec": declarations.get(symbol),
+                                       "actual": counts[symbol], "sparse": entry.sparse})
+                    if len(audit_rows) >= 2048:
+                        flush_records()
+        flush_records()
         legal_days = Counter(item["instrument"] for item in legal)
         absent = [s for s in ids if s not in observed_symbols and legal_days[s] != len(chosen)]
         if (gaps or absent) and not allow_partial:
