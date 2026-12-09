@@ -1,6 +1,7 @@
 **
 !pyproject.toml
 !setup.py
+!scripts/verify_java.sh
 !backend/pom.xml
 !backend/runtime-modules.txt
 !backend/src/**/*.java
