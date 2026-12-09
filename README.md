@@ -43,9 +43,12 @@ df = fqdb.load(
     start="2005-01-04",
     end="2026-01-04",
     instruments="000001.SZ",
+    factos=["close", "volume"],
 )
 print(df.head())
 ```
+
+这个例子返回 `instrument`、`datetime`、`close`、`volume` 四列，日线的时间列是 `trading_date`。省略 `factos` 返回全部字段。也可以写 `factos="close"` 选一个字段，或写 `factos=[]` 只取标的和时间。
 
 也可以用 `download` 单独把一段日线下载到本地，留待以后查询。
 
@@ -57,7 +60,7 @@ fqdb.download("cn/stock/base", start="2005-01-04", end="2026-01-04")
 
 日期包含首尾两天。省略 `end` 时会检查该数据集的磁力目录源，取该频率最新的已发布日期。离线读取时以本地目录为准。`instruments` 留空表示全部标的，可传单个代码，也可传列表，例如 `["000001.SZ", "600000.SH"]`。BT 按完整数据包传输，`load` 从包内筛选标的。多年分钟线的整包下载量可能较大，全市场查询可分段读取以控制 DataFrame 的内存占用。已有文件可用 `auto_download=False` 离线读取。
 
-如果已安装的版本提示不支持 `instruments`，在装有 Git 的终端运行 `python -m pip install --force-reinstall --no-deps "git+https://github.com/FactorMatrix/FreeQuantDB.git@main"`，即可使用主分支的 Python 接口。
+如果已安装的版本提示不支持 `instruments` 或 `factos`，在装有 Git 的终端运行 `python -m pip install --force-reinstall --no-deps "git+https://github.com/FactorMatrix/FreeQuantDB.git@main"`，即可使用主分支的 Python 接口。
 
 ### （三）Docker 部署
 

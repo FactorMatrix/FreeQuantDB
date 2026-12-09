@@ -13,6 +13,7 @@ from fqdb.catalog.magnet_manifest import scope_identity
 from fqdb.config import Config
 from fqdb.layout import runtime_path
 from fqdb.schema.assets import MARKET_CONTRACTS
+from fqdb.schema.market import market_primary_key
 from fqdb.schema.registry import base_dataset
 from fqdb.service.client import Client
 from fqdb.util import FQDBError, atomic_json, day
@@ -115,13 +116,15 @@ def download(dataset, start=None, end=None, *, instruments=None, data_dir=None, 
 
 
 def load(
-    dataset, start=None, end=None, *, instruments=None, fields=None, data_dir=None,
+    dataset, start=None, end=None, *, instruments=None, factos=None, fields=None, data_dir=None,
     adjust="none", allow_partial=False, start_time=None, end_time=None, auto_download=True, timeout=None,
 ):
     """Read market data for an inclusive date range, fetching missing packages as needed.
 
     The path can include its frequency (e.g. cn/stock/base/1m). Omit instruments
-    for all rows, or supply one code or a list. auto_download=False reads offline.
+    for all rows, or supply one code or a list. Omit factos for all columns, or
+    pass a field name or list to keep those fields after the instrument and time
+    columns. fields requests an exact projection. auto_download=False reads offline.
     """
     if type(auto_download) is not bool or type(allow_partial) is not bool:
         raise FQDBError("auto_download and allow_partial must be booleans")
@@ -131,6 +134,13 @@ def load(
     descriptor = _market_descriptor(store, dataset)
     if descriptor is None:
         raise FQDBError(f"No market query contract for {dataset}")
+    if factos is not None:
+        if fields is not None:
+            raise FQDBError("Specify either factos or fields")
+        names = [factos] if isinstance(factos, str) else factos
+        if not isinstance(names, (list, tuple)) or any(not isinstance(name, str) for name in names):
+            raise FQDBError("factos must be a field name or a list of field names")
+        fields = list(dict.fromkeys([*market_primary_key(frequency), *names]))
     validate_market_query(descriptor, frequency, instruments, fields, adjust, start_time, end_time)
     plan = range_plan(store, **request)
     if auto_download and (plan["needs_catalog"] or plan["needs_latest"] or plan["missing_packages"]):

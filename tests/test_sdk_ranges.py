@@ -43,13 +43,15 @@ def test_load_fetches_only_uncached_dates_and_requested_frequency(data_root, mon
         assert not list((reader.config.root / "catalog").rglob("*.parquet.json"))
 
         single = fqdb.load(
-            minute, start=dates[1], end=dates[1], instruments=instruments[0], data_dir=reader.config.root, timeout=45,
+            minute, start=dates[1], end=dates[1], instruments=instruments[0], factos="volume",
+            data_dir=reader.config.root, timeout=45,
         )
         assert not Store(default_root).tasks()
         assert not list((default_root / "catalog").rglob("*.parquet.json"))
         fqdb.init(reader.config.root)
         assert single.instrument.tolist() == [instruments[0]]
         assert single.datetime.dt.date.astype(str).tolist() == [dates[1]]
+        assert single.columns.tolist() == ["instrument", "datetime", "volume"]
         tasks = reader_store.tasks()
         assert len(tasks) == 1 and tasks[0]["id"] == entries["1m"][dates[1]]
         assert tasks[0]["status"] == "complete" and tasks[0]["metrics"]["downloaded"] > 0
@@ -73,6 +75,7 @@ def test_load_fetches_only_uncached_dates_and_requested_frequency(data_root, mon
         monkeypatch.setattr(MagnetCatalog, "sync", unexpected_transfer)
         all_minutes = fqdb.load(minute, start=dates[1], end=dates[-1])
         assert len(all_minutes) == 6 and set(all_minutes.instrument) == set(instruments)
+        assert all_minutes.columns.tolist() == list(schema.fields_for("1m"))
         all_daily = fqdb.load(schema.id, start=dates[-1], end=dates[-1])
         assert len(all_daily) == 3 and set(all_daily.instrument) == set(instruments)
         offline_latest = fqdb.load(schema.id, start=dates[-1], auto_download=False)
@@ -85,6 +88,46 @@ def test_load_fetches_only_uncached_dates_and_requested_frequency(data_root, mon
         for client in (source, reader):
             if client.endpoint():
                 shutdown(client)
+
+
+@pytest.mark.parametrize(("frequency", "time_key"), [("1d", "trading_date"), ("1m", "datetime")])
+def test_load_factos_keeps_keys_and_requested_column_order(data_root, frequency, time_key):
+    date = "2005-01-04"
+    store = Store(data_root)
+    schema = market_schema(days=[date], frequency=frequency)
+    store.register(schema)
+    Publisher(store).publish(schema.id, frequency, market_frame(days=[date], frequency=frequency))
+    scope = f"{schema.id}/{frequency}"
+    options = {"start": date, "end": date, "data_dir": data_root, "auto_download": False}
+    full = fqdb.load(scope, **options)
+    assert not full.empty and full.columns.tolist() == list(schema.fields_for(frequency))
+    keys = ["instrument", time_key]
+    for factos, expected in [
+        ("close", [*keys, "close"]),
+        (["volume", time_key, "close", "instrument", "volume"], [*keys, "volume", "close"]),
+        ([], keys),
+    ]:
+        selected = fqdb.load(scope, factos=factos, **options)
+        assert selected.equals(full[expected])
+    assert fqdb.load(scope, fields=["close", "instrument"], **options).equals(full[["close", "instrument"]])
+
+
+@pytest.mark.parametrize("selection", [
+    {"factos": ""},
+    {"factos": ["volume", ""]},
+    {"factos": ["volume", 42]},
+    {"factos": 42},
+    {"factos": "prev_close"},  # Daily-only field.
+    {"factos": [], "fields": ["open"]},
+])
+def test_invalid_factos_fails_before_download(data_root, monkeypatch, selection):
+    def unexpected(*args, **kwargs):
+        pytest.fail("Invalid field selection reached catalog sync or the download service")
+
+    monkeypatch.setattr(Client, "call", unexpected)
+    monkeypatch.setattr(MagnetCatalog, "sync", unexpected)
+    with pytest.raises(ValueError):
+        fqdb.load("cn/stock/base/1m", start="2005-01-04", end="2005-01-04", data_dir=data_root, **selection)
 
 
 @pytest.mark.parametrize("operation", [fqdb.load, fqdb.download])
