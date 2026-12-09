@@ -3,6 +3,7 @@
 import asyncio
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from functools import lru_cache
 from ipaddress import IPv4Interface, IPv4Network
 import re
 import socket
@@ -16,11 +17,16 @@ from pathlib import Path
 
 from .profile import load_native_host, native_host_directory
 from .windows import (
-    _LOOPBACK, _cli_json, _copy, _core_config, _local_address, _private_ports,
+    _LOOPBACK, _cli_json, _copy, _core_config, _private_ports,
     _read_routes, _run_core, _runtime_binaries,
 )
 from fqdb.backend.spring import manage
 from fqdb.util import FQDBError
+
+
+@lru_cache(maxsize=64, typed=True)
+def _check_target(host, port):
+    manage("overlay.loopback_target", {"host": host, "port": port})
 
 
 def _target_address(target):
@@ -28,8 +34,7 @@ def _target_address(target):
     if endpoint is None:
         return None
     host, port = endpoint
-    if host != _LOOPBACK or type(port) is not int or not 1 <= port <= 65535:
-        raise FQDBError("做种只允许连接当前 fqdb 的本机回环 TCP 端口。")
+    _check_target(host, port)
     return host, port
 
 
@@ -259,20 +264,23 @@ class EasyTierHosts:
             if (port is not None) != await bridge.ready():
                 return  # Rebuild the isolated core with or without its single BT ingress rule.
             routes = await asyncio.to_thread(_read_routes, cli, rpc)
-            ready = _local_address(routes, hostname, subnet) == address
-            if ready:
+            observation = await asyncio.to_thread(manage, "overlay.host_state", {
+                "routes": routes, "hostname": hostname, "subnet": str(subnet), "expected": str(address),
+                "expired": loop.time() >= deadline,
+            })
+            if host.stop.is_set():
+                return
+            if observation["state"] == "online":
                 bridge.accepting = port is not None
-                peers = sum(isinstance(row, dict) and type(row.get("path_len")) is int and row["path_len"] > 0
-                            for row in routes)
                 control = (cli, rpc, process) if profile["auth_mode"] == "credential" else None
-                self._update(host, "online", ip=str(address), port=port, peers=peers, control=control)
+                self._update(host, "online", ip=str(address), port=port, peers=observation["peers"], control=control)
                 deadline = loop.time() + 45
             else:
                 await bridge.pause()
                 self._update(host, "starting")
-                if loop.time() >= deadline:
-                    raise FQDBError("无法确认 EasyTier 本机路由，请检查配置后重试。")
-            until = loop.time() + (5 if ready else 1)
+                if observation.get("error"):
+                    raise FQDBError(observation["error"])
+            until = loop.time() + observation["interval"]
             while not host.stop.is_set() and loop.time() < until:
                 await asyncio.sleep(0.2)
 

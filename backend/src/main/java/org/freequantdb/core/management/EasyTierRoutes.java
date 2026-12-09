@@ -24,7 +24,8 @@ public class EasyTierRoutes implements ManagementDomain {
 
     @Override
     public Set<String> operations() {
-        return Set.of("overlay.identity", "overlay.endpoints", "overlay.seeds", "overlay.state");
+        return Set.of("overlay.identity", "overlay.endpoints", "overlay.seeds", "overlay.state",
+                "overlay.host_state", "overlay.loopback_target", "overlay.peer_file");
     }
 
     @Override
@@ -34,6 +35,9 @@ public class EasyTierRoutes implements ManagementDomain {
             case "overlay.endpoints" -> endpoints(args).stream().map(p -> List.of(p.ip(), p.port())).toList();
             case "overlay.seeds" -> seeds(args);
             case "overlay.state" -> state(args);
+            case "overlay.host_state" -> hostState(args);
+            case "overlay.loopback_target" -> loopbackTarget(args);
+            case "overlay.peer_file" -> peerFile(args);
             default -> throw new IllegalArgumentException("Unknown EasyTier routing operation");
         };
     }
@@ -210,5 +214,51 @@ public class EasyTierRoutes implements ManagementDomain {
         result.put("virtual_ip", ready ? args.get("local") : null);
         result.put("interval", ready || joined ? args.get("route_interval") : 1);
         return result;
+    }
+
+    private static Map<String, Object> hostState(Map<String, Object> args) {
+        Map<String, Object> facts = identity(args);
+        boolean ready = facts.get("local") != null && Objects.equals(facts.get("local"), args.get("expected"));
+        if (!ready) {
+            if (Boolean.TRUE.equals(args.get("expired"))) {
+                return Map.of("state", "starting", "interval", 1, "error", "无法确认 EasyTier 本机路由，请检查配置后重试。");
+            }
+            return Map.of("state", "starting", "interval", 1);
+        }
+        long peers = observed(args).stream()
+                .filter(row -> row instanceof Map<?, ?> route && hops(route.get("path_len")) > 0).count();
+        return Map.of("state", "online", "interval", 5, "peers", peers);
+    }
+
+    private static boolean validPort(Object value) {
+        long port = hops(value);
+        return port > 0 && port <= 65535;
+    }
+
+    private static boolean loopbackTarget(Map<String, Object> args) {
+        if (!"127.0.0.1".equals(args.get("host")) || !validPort(args.get("port"))) {
+            throw new IllegalArgumentException("做种只允许连接当前 fqdb 的本机回环 TCP 端口。");
+        }
+        return true;
+    }
+
+    private static Map<String, Object> peerFile(Map<String, Object> args) {
+        if (!(args.get("data") instanceof Map<?, ?> peer) || !peer.keySet().equals(Set.of("ip", "port"))) {
+            throw new IllegalArgumentException("A peer file must contain only ip and port");
+        }
+        Address subnet = address(args.get("subnet"));
+        Address local = address(args.get("local"));
+        Object raw = peer.get("ip");
+        Address parsed = raw instanceof String text && !text.contains("/") ? address(text) : null;
+        if (raw instanceof Integer || raw instanceof Long) {
+            long number = ((Number) raw).longValue();
+            if (number >= 0 && number <= IPV4) parsed = new Address(number, 32);
+        }
+        if (subnet == null || parsed == null || parsed.prefix() != 32 || parsed.ip() == subnet.network()
+                || parsed.ip() == subnet.broadcast() || (parsed.ip() & subnet.mask()) != subnet.network()
+                || (local != null && parsed.ip() == local.ip()) || !validPort(peer.get("port"))) {
+            throw new IllegalArgumentException("Peer must have another unicast overlay address and an actual TCP port");
+        }
+        return Map.of("ip", parsed.host(), "port", peer.get("port"));
     }
 }

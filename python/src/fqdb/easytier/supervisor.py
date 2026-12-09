@@ -20,6 +20,7 @@ from filelock import FileLock, Timeout
 
 from . import _CREDENTIAL_CORE_BUILD
 from .profile import load_profile as _profile
+from fqdb.backend.spring import manage
 from fqdb.util import FQDBError, atomic_json
 
 _CREDENTIAL_DATABASES = Path("/var/lib/fqdb-easytier")
@@ -56,17 +57,9 @@ def _credential_database(profile_path, instance_dir, worker_uid, *, directory=_C
 
 
 def _node_payload(data, network, local=None):
-    if not isinstance(data, dict) or data.keys() != {"ip", "port"}:
-        raise FQDBError("A peer file must contain only ip and port")
-    address, port = ipaddress.IPv4Address(data["ip"]), data["port"]
-    if (
-        address not in network
-        or address in (local, network.network_address, network.broadcast_address)
-        or type(port) is not int
-        or not 0 < port < 65536
-    ):
-        raise FQDBError("Peer must have another unicast overlay address and an actual TCP port")
-    return {"ip": str(address), "port": port}
+    return manage("overlay.peer_file", {
+        "data": data, "subnet": str(network), "local": str(local) if local is not None else None,
+    })
 
 
 def _node(path, subnet):
