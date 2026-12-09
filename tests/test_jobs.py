@@ -1,8 +1,9 @@
+import json
 import time
 
 from fqdb.config import Config
-from fqdb.service.jobs import Jobs
-from fqdb.storage.metadata import Store
+from fqdb.backend.services.jobs import Jobs
+from fqdb.backend.repositories.metadata import Store
 
 
 def wait_until(fn, timeout=10):
@@ -44,3 +45,36 @@ def test_persistent_bounded_jobs_progress_failure_and_restart(data_root):
         assert len(restarted.list()) == 2
     finally:
         restarted.close()
+
+
+def test_recent_jobs_read_one_snapshot_and_apply_owner_state(data_root):
+    checks = []
+
+    def check_root():
+        checks.append(True)
+
+    store = Store(Config(data_root).ensure().root, check_available=check_root)
+    jobs = Jobs(store, lambda *_: {})
+    try:
+        with store.db() as connection:
+            for i in range(52):
+                identity = f"synthetic-{i:02d}"
+                stamp = f"2026-01-01T00:00:{i:02d}Z"
+                connection.execute(
+                    "INSERT INTO service_jobs VALUES(?,?,?,?,0,NULL,?,NULL,?,?)",
+                    (
+                        identity, "check", json.dumps({"index": i}), "running" if i % 2 else "complete",
+                        None if i % 2 else json.dumps({"value": i}), stamp, stamp,
+                    ),
+                )
+        jobs.authorized.add("synthetic-51")
+        expected = [jobs.get(f"synthetic-{i:02d}") for i in range(51, 1, -1)]
+        checks.clear()
+        recent = jobs.list()
+        assert len(checks) == 1
+        assert recent == expected
+        assert recent[0]["status"] == "running"
+        assert recent[1]["result"] == {"value": 50}
+        assert recent[2]["status"] == "paused" and recent[2]["detail"] == "manual_resume_required"
+    finally:
+        jobs.close()

@@ -12,7 +12,7 @@ from fqdb.bt.engine import discovery_settings
 from fqdb.bt.listen import native_listen_interfaces, normalize_listen
 from fqdb.config import Config
 from fqdb.service.client import Client
-from fqdb.service.core import Owner
+from fqdb.backend.services.core import Owner
 from fqdb.util import FQDBError, sha256
 from magnet_helpers import mirror
 from test_contracts import setup_store
@@ -51,7 +51,7 @@ def test_native_listeners_preserve_bind_scope(address, discovery, expected):
 
 def test_idle_worker_rebinds_wildcard_when_discovery_changes(data_root, monkeypatch):
     monkeypatch.setattr(
-        "fqdb.service.peers.discovery_settings", lambda _, listen: discovery_settings(False, listen)
+        "fqdb.backend.services.peers.discovery_settings", lambda _, listen: discovery_settings(False, listen)
     )
     config = Config(data_root)
     config.update(listen="0.0.0.0:0", discovery=False)

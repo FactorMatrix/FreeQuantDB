@@ -8,8 +8,8 @@ import time
 import pytest
 
 from fqdb.config import Config
-from fqdb.service.jobs import Jobs
-from fqdb.storage.metadata import Store
+from fqdb.backend.services.jobs import Jobs
+from fqdb.backend.repositories.metadata import Store
 from fqdb.util import FQDBError
 from test_contracts import sample_frame
 
@@ -120,7 +120,7 @@ def test_stopping_queue_rejects_new_work_while_finishing_existing_job(data_root)
 
 def test_owner_close_keeps_native_polling_until_publish_verification_finishes(data_root, monkeypatch):
     from test_contracts import sample_schema
-    from fqdb.service.core import Owner
+    from fqdb.backend.services.core import Owner
 
     owner = Owner(Config(data_root))
     schema = sample_schema(days=["2026-11-12"])

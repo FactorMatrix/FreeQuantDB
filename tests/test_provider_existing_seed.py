@@ -11,7 +11,7 @@ from fqdb.config import Config
 from fqdb.demo import market_frame, market_schema
 from fqdb.layout import runtime_path
 from fqdb.schema.market import arrow_schema
-from fqdb.service.core import Owner
+from fqdb.backend.services.core import Owner
 
 
 DAY = "2026-11-17"

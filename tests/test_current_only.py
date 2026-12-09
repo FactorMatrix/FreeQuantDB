@@ -11,8 +11,8 @@ from fqdb.config import Config
 from fqdb.layout import runtime_path
 from fqdb.schema.base import Dataset
 from fqdb.schema.registry import base_dataset
-from fqdb.storage.metadata import Store
-from fqdb.storage.query import get_price
+from fqdb.backend.repositories.metadata import Store
+from fqdb.backend.repositories.query import get_price
 from fqdb.util import FQDBError
 
 
@@ -105,7 +105,7 @@ def test_default_root_does_not_guess_a_retired_host_location(data_root, monkeypa
 
 def test_local_publish_does_not_steal_an_active_download(data_root):
     from fqdb.demo import market_frame, market_schema
-    from fqdb.service.core import Owner
+    from fqdb.backend.services.core import Owner
 
     owner = Owner(Config(data_root))
     try:

@@ -14,7 +14,7 @@ from fqdb.publish.catalog import export_public_catalog
 from fqdb.publish.publisher import Publisher
 from fqdb.publish.paths import immutable_file, resolve_file
 from fqdb.schema.market import arrow_schema
-from fqdb.storage.metadata import Store
+from fqdb.backend.repositories.metadata import Store
 from fqdb.planning.planner import plan
 
 

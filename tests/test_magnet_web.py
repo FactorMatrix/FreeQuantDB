@@ -8,7 +8,7 @@ import pyarrow.parquet as pq
 
 from fqdb.catalog.magnet_manifest import SCHEMA_VERSION, dataset_path, package_path
 from fqdb.catalog.models import Entry
-from fqdb.service.core import Owner
+from fqdb.backend.services.core import Owner
 from fqdb.util import atomic_json
 from fqdb.web.app import create_app
 from gateway_helpers import loopback_config

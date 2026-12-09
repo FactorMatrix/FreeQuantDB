@@ -11,7 +11,7 @@ from fqdb.catalog.magnet_manifest import package_path
 from fqdb.demo import market_frame, market_schema
 from fqdb.publish.publisher import Publisher
 from fqdb.schema.registry import base_dataset
-from fqdb.service.core import Owner
+from fqdb.backend.services.core import Owner
 from fqdb.util import sha256
 from gateway_helpers import loopback_config
 from test_magnet_minute_queries import DATASET, SYMBOL, _activate, _published

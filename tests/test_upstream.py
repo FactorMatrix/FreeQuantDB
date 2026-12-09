@@ -8,8 +8,8 @@ from fqdb.config import Config
 from test_contracts import sample_schema
 from fqdb.catalog.magnet import MagnetCatalog
 from fqdb.publish.publisher import Publisher
-from fqdb.storage.metadata import Store
-from fqdb.storage.query import get_price
+from fqdb.backend.repositories.metadata import Store
+from fqdb.backend.repositories.query import get_price
 from fqdb.util import FQDBError, install_immutable
 
 

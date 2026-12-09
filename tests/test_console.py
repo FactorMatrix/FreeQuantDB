@@ -8,7 +8,7 @@ import pytest
 from fqdb.catalog.magnet_manifest import dataset_path, json_object, package_path
 from fqdb.config import Config
 from fqdb.publish.paths import immutable_file
-from fqdb.service.core import Owner
+from fqdb.backend.services.core import Owner
 from fqdb.util import atomic_json
 from fqdb.web.app import create_app
 from test_contracts import prepare_inputs, sample_frame, sample_schema
@@ -49,7 +49,7 @@ def console(client, view, **params):
 
 def test_publishing_exposes_only_written_catalog_and_query_schema(console_client, monkeypatch):
     client, owner = console_client
-    monkeypatch.setattr("fqdb.web.dashboard.catalog.service_date", lambda: date(2026, 11, 14))
+    monkeypatch.setattr("fqdb.backend.dashboard.catalog.service_date", lambda: date(2026, 11, 14))
     summary = console(client, "summary")
     assert summary["totals"]["registered"] == 1
     assert summary["totals"]["published_datasets"] == 1

@@ -16,7 +16,7 @@ import pytest
 from fqdb.bt.torrents import torrent_cache_path
 from fqdb.publish.catalog import export_public_catalog
 from fqdb.service.client import Client
-from fqdb.storage.metadata import Store
+from fqdb.backend.repositories.metadata import Store
 from gateway_helpers import loopback_config
 from magnet_helpers import mirror
 from test_contracts import DAYS, setup_store

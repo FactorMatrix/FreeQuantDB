@@ -16,11 +16,11 @@ import fqdb
 from fqdb.catalog.models import Entry
 from fqdb.catalog.magnet import MagnetCatalog
 from fqdb.config import Config
-from fqdb.service import core
+from fqdb.backend.services import core
 from fqdb.service.client import Client
-from fqdb.service.jobs import Jobs
-from fqdb.service.lifetime import Lifetime
-from fqdb.storage.metadata import Store
+from fqdb.backend.services.jobs import Jobs
+from fqdb.backend.services.lifetime import Lifetime
+from fqdb.backend.repositories.metadata import Store
 from gateway_helpers import gateway_session, loopback_config
 from magnet_helpers import mirror
 from test_contracts import setup_store
@@ -110,7 +110,7 @@ def test_persisted_provider_setting_does_not_activate_new_owner(data_root, monke
 
 def test_browser_lease_expires_without_the_terminal_extending_it(data_root, monkeypatch):
     clock = [100.0]
-    monkeypatch.setattr("fqdb.service.lifetime.time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr("fqdb.backend.services.lifetime.time", SimpleNamespace(monotonic=lambda: clock[0]))
     owner = core.Owner(Config(data_root))
     try:
         lifetime = Lifetime(owner)

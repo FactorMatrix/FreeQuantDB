@@ -7,9 +7,9 @@ from fqdb.bt.torrents import torrent_cache_path
 from fqdb.publish.paths import immutable_file
 from test_contracts import sample_frame, sample_schema
 from fqdb.publish.publisher import Publisher
-from fqdb.service.core import Owner
-from fqdb.storage.metadata import Store
-from fqdb.storage.query import get_price
+from fqdb.backend.services.core import Owner
+from fqdb.backend.repositories.metadata import Store
+from fqdb.backend.repositories.query import get_price
 
 
 def until(predicate):

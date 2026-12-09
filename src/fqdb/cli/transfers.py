@@ -3,7 +3,7 @@
 from functools import partial
 
 from .. import jobs
-from ..service.subscriptions import DEFAULT_INTERVAL
+from fqdb.backend.services.subscriptions import DEFAULT_INTERVAL
 
 
 def _scope_args(parser, *, subscription=False):

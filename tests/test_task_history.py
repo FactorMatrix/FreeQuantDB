@@ -2,8 +2,8 @@ from fastapi.testclient import TestClient
 import pytest
 
 from fqdb.catalog.models import Entry
-from fqdb.service.core import Owner
-from fqdb.storage.metadata import Store
+from fqdb.backend.services.core import Owner
+from fqdb.backend.repositories.metadata import Store
 from fqdb.web.app import create_app
 from gateway_helpers import loopback_config
 from test_magnet_web import _open

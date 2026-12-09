@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from fqdb import easytier_profile as profiles
+from fqdb.easytier import profile as profiles
 from fqdb.config import Config
 from fqdb.util import FQDBError
 

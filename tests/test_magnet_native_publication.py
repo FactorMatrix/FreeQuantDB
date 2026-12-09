@@ -26,7 +26,7 @@ from fqdb.layout import runtime_path
 from fqdb.publish.catalog import export_public_catalog
 from fqdb.publish.paths import immutable_file
 from fqdb.publish.publisher import Publisher, import_native_publication
-from fqdb.storage.metadata import Store
+from fqdb.backend.repositories.metadata import Store
 from fqdb.util import FQDBError
 
 

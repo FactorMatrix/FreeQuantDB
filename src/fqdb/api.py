@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from .config import Config
 from .service.client import Client
-from .service.subscriptions import DEFAULT_INTERVAL
+from .backend.services.subscriptions import DEFAULT_INTERVAL
 from .startup import autostart_enabled, select_client
-from .storage.metadata import Store
-from .storage.query import get_price as query_price
+from .backend.repositories.metadata import Store
+from .backend.repositories.query import get_price as query_price
 
 
 def init(data_dir=None):

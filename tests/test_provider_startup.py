@@ -18,10 +18,10 @@ from fqdb.config import Config
 from fqdb.demo import market_frame, market_schema
 from fqdb.publish.paths import immutable_file
 from fqdb.schema.market import arrow_schema
-from fqdb.service.core import Owner
-from fqdb.service import provision
+from fqdb.backend.services.core import Owner
+from fqdb.backend.services import provision
 from fqdb.service.client import Client
-from fqdb.storage.metadata import Store
+from fqdb.backend.repositories.metadata import Store
 from gateway_helpers import loopback_config
 from test_contracts import setup_store
 
@@ -37,7 +37,7 @@ def wait_for(predicate, timeout=15):
 
 def test_empty_provider_is_truthful_and_never_allocates_native(data_root, monkeypatch):
     owner = Owner(Config(data_root))
-    monkeypatch.setattr("fqdb.service.core.Engine", lambda *_: pytest.fail("No data must not create BT"))
+    monkeypatch.setattr("fqdb.backend.services.core.Engine", lambda *_: pytest.fail("No data must not create BT"))
     try:
         result = owner.dispatch("provider_start", {})
         assert result["provider"] is False

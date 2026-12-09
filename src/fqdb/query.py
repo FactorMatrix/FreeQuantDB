@@ -6,9 +6,9 @@ from .layout import runtime_path
 
 import json
 from fqdb.config import Config
-from fqdb.storage.market import get_market_price, local_sparse_dates
-from fqdb.storage.metadata import Store
-from fqdb.storage.query import MissingDataError, get_price
+from fqdb.backend.repositories.market import get_market_price, local_sparse_dates
+from fqdb.backend.repositories.metadata import Store
+from fqdb.backend.repositories.query import MissingDataError, get_price
 from fqdb.util import FQDBError, atomic_json, day
 
 

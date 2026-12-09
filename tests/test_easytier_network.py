@@ -6,8 +6,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from fqdb import easytier_network as network
-from fqdb.easytier_reaper import _remove_directory
+from fqdb.easytier import network
+from fqdb.easytier.reaper import _remove_directory
 from fqdb.util import FQDBError
 
 

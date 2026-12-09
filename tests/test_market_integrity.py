@@ -8,8 +8,8 @@ from fqdb.catalog.models import Entry
 from fqdb.config import Config
 from fqdb.demo import market_frame, market_schema
 from fqdb.publish.publisher import Publisher
-from fqdb.service.core import Owner
-from fqdb.storage.metadata import Store
+from fqdb.backend.services.core import Owner
+from fqdb.backend.repositories.metadata import Store
 from fqdb.util import FQDBError
 from fqdb.validation.files import validate_parquet
 

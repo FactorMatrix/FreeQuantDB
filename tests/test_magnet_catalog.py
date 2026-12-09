@@ -18,7 +18,7 @@ import pytest
 from fqdb.catalog import magnet
 from fqdb.catalog.magnet import OFFICIAL_SOURCE, MagnetCatalog, dataset_path, package_path
 from fqdb.config import Config
-from fqdb.service.core import Owner
+from fqdb.backend.services.core import Owner
 from fqdb.util import FQDBError
 
 SCOPE = "cn/stock/base/1d"

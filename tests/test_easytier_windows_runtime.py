@@ -4,7 +4,7 @@ from zipfile import ZipFile
 
 import pytest
 
-from fqdb import easytier_windows_runtime as runtime
+from fqdb.easytier import windows_runtime as runtime
 from fqdb.util import FQDBError
 
 

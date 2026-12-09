@@ -6,8 +6,8 @@ import tomllib
 
 import pytest
 
-from fqdb.easytier_hosts import EasyTierHosts, _Bridge, _target_address
-from fqdb.easytier_windows import _core_config
+from fqdb.easytier.hosts import EasyTierHosts, _Bridge, _target_address
+from fqdb.easytier.windows import _core_config
 from fqdb.util import FQDBError
 
 

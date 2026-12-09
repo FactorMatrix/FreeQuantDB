@@ -14,10 +14,10 @@ from fastapi.testclient import TestClient
 
 from fqdb.config import Config
 from fqdb.catalog.magnet import OFFICIAL_SOURCE, MagnetCatalog
-from fqdb.easytier import _core_config, _node, _profile
-from fqdb.easytier_public import _public_config
-from fqdb.easytier_worker import initialize
-from fqdb.service.core import Owner
+from fqdb.easytier.supervisor import _core_config, _node, _profile
+from fqdb.easytier.public import _public_config
+from fqdb.easytier.worker import initialize
+from fqdb.backend.services.core import Owner
 from fqdb.util import FQDBError
 from fqdb.web.app import create_app
 from test_magnet_catalog import serve_github_snapshot

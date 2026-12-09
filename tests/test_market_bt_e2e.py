@@ -14,7 +14,7 @@ from fqdb.demo import market_frame, market_schema
 from fqdb.query import load
 from fqdb.schema.market import arrow_schema, market_fields
 from fqdb.service.client import Client
-from fqdb.storage.metadata import Store
+from fqdb.backend.repositories.metadata import Store
 from fqdb.util import sha256
 from gateway_helpers import loopback_config
 from magnet_helpers import mirror

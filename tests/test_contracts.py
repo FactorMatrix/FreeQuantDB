@@ -8,8 +8,8 @@ from fqdb.demo import market_frame, market_schema
 from fqdb.publish.publisher import Publisher
 from fqdb.publish.paths import immutable_file
 from fqdb.schema.base import Dataset
-from fqdb.storage.metadata import Store
-from fqdb.storage.query import MissingDataError, get_price
+from fqdb.backend.repositories.metadata import Store
+from fqdb.backend.repositories.query import MissingDataError, get_price
 from fqdb.util import FQDBError, safe_path
 from fqdb.validation.coverage import coverage
 from fqdb.validation.files import inspect_file, passed

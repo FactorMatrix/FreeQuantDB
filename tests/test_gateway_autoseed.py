@@ -12,8 +12,8 @@ from fqdb.bt.torrents import torrent_cache_path
 from fqdb.layout import runtime_path
 from fqdb.publish.paths import immutable_file
 from fqdb.service.client import Client
-from fqdb.service.core import Owner
-from fqdb.storage.metadata import Store
+from fqdb.backend.services.core import Owner
+from fqdb.backend.repositories.metadata import Store
 from gateway_helpers import gateway_session, loopback_config
 from magnet_helpers import mirror
 from test_contracts import setup_store

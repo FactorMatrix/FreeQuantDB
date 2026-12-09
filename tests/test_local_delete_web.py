@@ -8,9 +8,9 @@ from fqdb.catalog.magnet_manifest import package_path
 from fqdb.config import Config
 from fqdb.publish.paths import immutable_file, immutable_metadata
 from fqdb.publish.publisher import Publisher
-from fqdb.service.core import Owner
-from fqdb.storage import local_delete
-from fqdb.storage.metadata import Store
+from fqdb.backend.services.core import Owner
+from fqdb.backend.repositories import local_delete
+from fqdb.backend.repositories.metadata import Store
 from fqdb.web.app import create_app
 from test_contracts import DAYS, sample_frame, setup_store
 

@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from fqdb.publish.catalog import export_public_catalog
-from fqdb.storage.metadata import Store
+from fqdb.backend.repositories.metadata import Store
 
 
 def mirror(root):

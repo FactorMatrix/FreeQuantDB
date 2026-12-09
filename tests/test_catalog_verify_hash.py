@@ -7,7 +7,7 @@ import pytest
 from fqdb.bt.torrents import torrent_cache_path
 from fqdb.catalog.magnet import package_path
 from fqdb.config import Config
-from fqdb.service.core import Owner
+from fqdb.backend.services.core import Owner
 from fqdb.util import FQDBError, sha256
 from test_contracts import setup_store
 
@@ -105,6 +105,6 @@ def test_concurrent_replacement_requires_recheck(publication, monkeypatch, chang
             package.write_text(json.dumps(data))
         return digest
 
-    monkeypatch.setattr("fqdb.service.catalogs.sha256", replace_after_hash)
+    monkeypatch.setattr("fqdb.backend.services.catalogs.sha256", replace_after_hash)
     with pytest.raises(FQDBError, match="重新校验"):
         check(owner, descriptor)

@@ -10,7 +10,7 @@ import pytest
 from fqdb.bt.engine import Engine
 from fqdb.bt.torrents import torrent_cache_path
 from fqdb.catalog.models import Entry
-from fqdb.service.core import Owner
+from fqdb.backend.services.core import Owner
 from fqdb.util import sha256
 from gateway_helpers import loopback_config
 from test_magnet_metadata import _native_fixture, _until

@@ -17,7 +17,7 @@ from fqdb.catalog.magnet_manifest import dataset_path, package_path
 from fqdb.demo import market_frame, market_schema
 from fqdb.publish.publisher import Publisher
 from fqdb.service.client import Client
-from fqdb.storage.metadata import Store
+from fqdb.backend.repositories.metadata import Store
 from fqdb.util import atomic_json, sha256
 from gateway_helpers import loopback_config
 from magnet_helpers import mirror

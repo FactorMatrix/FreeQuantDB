@@ -16,12 +16,12 @@ import time
 from filelock import FileLock, Timeout
 import uvicorn
 
-from ..config import Config, DataRootUnavailable
-from ..layout import runtime_path
-from ..util import atomic_json
-from ..web.app import create_app
-from .core import Owner
-from .lifetime import Lifetime
+from fqdb.config import Config, DataRootUnavailable
+from fqdb.layout import runtime_path
+from fqdb.util import atomic_json
+from fqdb.backend.controllers.app import create_app
+from fqdb.backend.services.core import Owner
+from fqdb.backend.services.lifetime import Lifetime
 
 
 IDLE_SECONDS = 3.0

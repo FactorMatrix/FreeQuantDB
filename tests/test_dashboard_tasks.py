@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 
-from fqdb.web.dashboard.operations import OperationViews
+from fqdb.backend.dashboard.operations import OperationViews
 
 
 def test_task_groups_separate_year_files_from_same_year_months_and_datasets():

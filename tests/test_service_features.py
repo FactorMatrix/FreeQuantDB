@@ -13,10 +13,10 @@ import fqdb
 from fqdb import api
 from fqdb.config import Config
 from fqdb.publish.catalog import export_public_catalog
-from fqdb.service import checks, core
+from fqdb.backend.services import checks, core
 from fqdb.service.client import Client
-from fqdb.service.subscriptions import DEFAULT_INTERVAL, next_run
-from fqdb.service.jobs import Jobs
+from fqdb.backend.services.subscriptions import DEFAULT_INTERVAL, next_run
+from fqdb.backend.services.jobs import Jobs
 from fqdb.web.app import create_app
 from magnet_helpers import mirror
 from test_contracts import setup_store

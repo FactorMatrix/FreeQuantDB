@@ -7,9 +7,9 @@ import tomllib
 
 import pytest
 
-from fqdb import easytier_windows as windows
+from fqdb.easytier import windows
 from fqdb.config import Config
-from fqdb.service.core import Owner
+from fqdb.backend.services.core import Owner
 from fqdb.util import FQDBError
 
 

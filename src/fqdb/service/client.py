@@ -17,7 +17,7 @@ from filelock import FileLock, Timeout
 from ..config import Config
 from ..layout import runtime_path
 from ..util import FQDBError
-from .actions import starts_worker
+from fqdb.backend.services.actions import starts_worker
 
 
 class _WorkerStopping(FQDBError):
@@ -145,7 +145,7 @@ class Client:
                 time.sleep(0.1)
         owner = None
         try:
-            from .core import Owner
+            from fqdb.backend.services.core import Owner
 
             owner = Owner(self.config)
             yield None, owner
@@ -282,7 +282,7 @@ class Client:
                     f.seek(max(0, log.stat().st_size - 32000))
                     return {"text": f.read().decode(errors="replace")}
             if route.path.startswith("/api/console/"):
-                from ..web.dashboard import Dashboard
+                from fqdb.backend.dashboard import Dashboard
 
                 view = route.path.removeprefix("/api/console/")
                 return Dashboard(owner).view(view, dict(parse_qsl(route.query)))

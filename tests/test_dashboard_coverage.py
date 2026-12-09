@@ -6,9 +6,9 @@ import pyarrow.parquet as pq
 import pytest
 
 from fqdb.catalog.magnet_manifest import dataset_path, package_path
-from fqdb.service.core import Owner
+from fqdb.backend.services.core import Owner
 from fqdb.util import atomic_json
-from fqdb.web.dashboard.coverage import coverage_timeline, dataset_coverage
+from fqdb.backend.dashboard.coverage import coverage_timeline, dataset_coverage
 from gateway_helpers import loopback_config
 from test_magnet_web import _description, _index, _open
 
@@ -135,7 +135,7 @@ def test_timeline_promotes_closed_periods_only_with_a_complete_archive():
 
 
 def test_coverage_api_reads_only_selected_scope_and_never_verifies_payload(data_root, monkeypatch):
-    monkeypatch.setattr("fqdb.web.dashboard.coverage.service_date", lambda: date(2026, 12, 5))
+    monkeypatch.setattr("fqdb.backend.dashboard.coverage.service_date", lambda: date(2026, 12, 5))
     owner = Owner(loopback_config(data_root / "client"))
     root = owner.store.root
     scope = "xx/stock/financial/events"

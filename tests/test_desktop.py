@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from fqdb.util import FQDBError
-from fqdb.web import desktop
+from fqdb.backend import desktop
 
 
 def test_headless_linux_never_launches_desktop(monkeypatch, empty_data_root):

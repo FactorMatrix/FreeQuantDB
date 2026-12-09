@@ -11,7 +11,7 @@ from fqdb.catalog.models import Entry
 from fqdb.demo import market_frame, market_schema
 from fqdb.publish.publisher import Publisher
 from fqdb.schema.market import arrow_schema
-from fqdb.service.core import Owner
+from fqdb.backend.services.core import Owner
 from fqdb.util import atomic_bytes
 from gateway_helpers import loopback_config
 from test_magnet_web import _index, _open

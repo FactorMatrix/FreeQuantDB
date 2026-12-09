@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from fqdb import easytier_windows_profiles as profiles
+from fqdb.easytier import windows_profiles as profiles
 from fqdb.config import Config
 from fqdb.util import FQDBError
 

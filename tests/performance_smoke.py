@@ -15,8 +15,8 @@ os.environ["FQDB_AUTOSTART"] = "0"
 from fqdb.config import Config
 from test_contracts import sample_frame, sample_schema
 from fqdb.publish.publisher import Publisher
-from fqdb.storage.metadata import Store
-from fqdb.storage.query import get_price
+from fqdb.backend.repositories.metadata import Store
+from fqdb.backend.repositories.query import get_price
 
 
 def main():

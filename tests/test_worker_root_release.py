@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from fqdb.config import Config
 from fqdb.service.client import Client
-from fqdb.service.core import Owner
+from fqdb.backend.services.core import Owner
 from fqdb.web.app import create_app
 from test_contracts import setup_store
 from test_gateway_autosync import share_ready

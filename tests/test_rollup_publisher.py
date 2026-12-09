@@ -12,7 +12,7 @@ from fqdb.demo import market_frame, market_schema
 from fqdb.publish.catalog import export_public_catalog
 from fqdb.publish.publisher import Publisher
 from fqdb.publish.reconstruct import reconstruct_rollup
-from fqdb.storage.metadata import Store
+from fqdb.backend.repositories.metadata import Store
 from fqdb.util import FQDBError, sha256
 
 

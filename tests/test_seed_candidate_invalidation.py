@@ -6,7 +6,7 @@ import time
 from fqdb.bt.torrents import torrent_cache_path
 from fqdb.layout import runtime_path
 from fqdb.publish.paths import immutable_file
-from fqdb.service.core import Owner
+from fqdb.backend.services.core import Owner
 from gateway_helpers import loopback_config
 from test_contracts import setup_store
 

@@ -12,10 +12,10 @@ from fqdb.catalog.magnet import SCHEMA_VERSION, MagnetCatalog, dataset_path, pac
 from fqdb.config import Config
 from fqdb.publish.catalog import export_public_catalog
 from fqdb.schema.trading_days import MINUTE_DAY_INDEX
-from fqdb.service.core import Owner
+from fqdb.backend.services.core import Owner
 from fqdb.util import FQDBError, atomic_json, sha256
 from fqdb.web.app import create_app
-from fqdb.web.dashboard.catalog import CatalogViews
+from fqdb.backend.dashboard.catalog import CatalogViews
 
 
 SCOPE = "xx/stock/forecast/1d"

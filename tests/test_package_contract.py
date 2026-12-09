@@ -38,10 +38,15 @@ def test_only_fqdb_is_shipped_and_installed(data_root):
         timeout=60,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+    static = source / "src/fqdb/frontend/static"
+    static_files = {p.relative_to(source / "src").as_posix() for p in static.rglob("*") if p.is_file()}
+    assert "fqdb/frontend/static/index.html" in static_files
     source_distributions = list(distribution.glob("fqdb-*.tar.gz"))
     assert len(source_distributions) == 1
     with tarfile.open(source_distributions[0]) as archive:
-        assert not any("/tools/" in name for name in archive.getnames())
+        names = archive.getnames()
+        assert not any("/tools/" in name for name in names)
+        assert static_files <= {name.partition("/src/")[2] for name in names}
     wheels = list(distribution.glob("fqdb-*.whl"))
     assert len(wheels) == 1
     with zipfile.ZipFile(wheels[0]) as archive:
@@ -51,9 +56,10 @@ def test_only_fqdb_is_shipped_and_installed(data_root):
         assert "fqdb/catalog/__init__.py" in names and "fqdb/catalog/models.py" in names
         assert "fqdb/web/__init__.py" in names and "fqdb/web/app.py" in names
         assert "fqdb/api.py" in names and "fqdb/service/daemon.py" in names
-        static = source / "src/fqdb/web/static"
-        static_files = {p.relative_to(source / "src").as_posix() for p in static.rglob("*") if p.is_file()}
         assert static_files <= set(names)
+        assert not any(name.startswith("fqdb/web/static/") for name in names)
+        for name in static_files:
+            assert archive.read(name) == (source / "src" / name).read_bytes()
         metadata = next(name for name in names if name.endswith(".dist-info/METADATA"))
         assert "\nName: fqdb\n" in archive.read(metadata).decode()
         assert "\nRequires-Python: >=3.11\n" in archive.read(metadata).decode()

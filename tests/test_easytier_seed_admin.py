@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from fqdb.config import Config
-from fqdb.service.core import Owner
+from fqdb.backend.services.core import Owner
 from fqdb.web.app import create_app
 
 

@@ -33,7 +33,7 @@ py-modules = ["_fqdb_cli"]
 where = ["src"]
 
 [tool.setuptools.package-data]
-fqdb = ["web/static/*", "web/static/pages/*.js", "web/static/components/*.js"]
+fqdb = ["frontend/static/*", "frontend/static/pages/*.js", "frontend/static/components/*.js"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -340,7 +340,7 @@ def check_easytier_native_host(page, url, public_manifest):
 
 
 def check_easytier_settings(page, evidence, public_manifest):
-    from fqdb.easytier import _profile
+    from fqdb.easytier.supervisor import _profile
 
     tab = page.locator('[data-settings-tab="easytier"]')
     with page.expect_response("**/api/action/easytier_profile_get") as loaded:

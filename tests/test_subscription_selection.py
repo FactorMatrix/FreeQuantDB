@@ -8,7 +8,7 @@ from fqdb.catalog.models import Entry
 from fqdb.publish.catalog import export_public_catalog
 from fqdb.publish.paths import immutable_file
 from fqdb.publish.publisher import Publisher, import_native_publication
-from fqdb.service.core import Owner
+from fqdb.backend.services.core import Owner
 from fqdb.util import FQDBError
 from gateway_helpers import loopback_config
 from test_contracts import DAYS, sample_frame, sample_schema

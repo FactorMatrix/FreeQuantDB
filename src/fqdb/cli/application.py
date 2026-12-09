@@ -51,7 +51,7 @@ class CommandLine:
                 if root.data_dir is not None:
                     raise ValueError("Use the EasyTier instance directory in its local profile")
                 if args["operation"] == "init":
-                    from ..easytier_worker import initialize
+                    from fqdb.easytier.worker import initialize
 
                     print(initialize(args["directory"]))
                 else:

@@ -1,0 +1,135 @@
+"""Transfer queue, visible task history and audit reports."""
+
+import json
+
+from fqdb.catalog.models import Entry
+from fqdb.util import FQDBError, now
+from .database import Database
+from .entries import write_entry
+
+FINISHED_TASK_STATES = frozenset({"complete", "failed", "cancelled"})
+
+
+class TaskRepository(Database):
+    def enqueue(self, entry, force=False, kind="day"):
+        body = {"kind": kind, "entry": entry.to_dict() if isinstance(entry, Entry) else entry}
+        identity = entry.info_hash if isinstance(entry, Entry) else entry["info_hash"]
+        with self.db() as c:
+            c.execute(
+                "INSERT OR IGNORE INTO tasks(id,body,status,updated_at) VALUES(?,?,'queued',?)",
+                (identity, json.dumps(body), now()),
+            )
+            if force:
+                c.execute(
+                    "UPDATE tasks SET status='queued',reason=NULL,progress=0,attempts=0,next_retry=0,"
+                    "updated_at=? WHERE id=?",
+                    (now(), identity),
+                )
+                c.execute("DELETE FROM hidden_task_history WHERE id=?", (identity,))
+        return identity
+
+    def enqueue_subscription(self, entries, subscription_id):
+        """Create only unseen tasks, preserving every existing task decision."""
+        if not entries:
+            return []
+        inserted = []
+        with self.db() as c:
+            c.execute("BEGIN IMMEDIATE")
+            for entry in entries:
+                identity = entry.info_hash
+                if c.execute("SELECT 1 FROM tasks WHERE id=?", (identity,)).fetchone():
+                    continue
+                entry = write_entry(c, entry)
+                body = {
+                    "kind": "day",
+                    "entry": entry.to_dict(),
+                    "origin": "subscription",
+                    "subscription_id": subscription_id,
+                }
+                c.execute(
+                    "INSERT INTO tasks(id,body,status,updated_at) VALUES(?,?,'queued',?)",
+                    (identity, json.dumps(body), now()),
+                )
+                inserted.append(identity)
+        return inserted
+
+    def subscription_tasks(self, subscription_id, statuses):
+        placeholders = ",".join("?" for _ in statuses)
+        with self.db() as c:
+            return [
+                self._task_record(row)
+                for row in c.execute(
+                    f"SELECT * FROM tasks WHERE status IN ({placeholders}) "
+                    "AND json_extract(body,'$.subscription_id')=?",
+                    (*statuses, subscription_id),
+                )
+            ]
+
+    @staticmethod
+    def _task_record(row):
+        return dict(row) | {"body": json.loads(row["body"]), "metrics": json.loads(row["metrics"])}
+
+    def tasks(self, *, newest_first=False, visible_only=False, status=None):
+        direction = "DESC" if newest_first else "ASC"
+        conditions = []
+        if status is not None:
+            conditions.append("status=?")
+        if visible_only:
+            conditions.append("NOT EXISTS (SELECT 1 FROM hidden_task_history WHERE id=tasks.id)")
+        where = " WHERE " + " AND ".join(conditions) if conditions else ""
+        args = () if status is None else (status,)
+        with self.db() as c:
+            rows = c.execute(f"SELECT * FROM tasks{where} ORDER BY updated_at {direction},id", args).fetchall()
+        return [self._task_record(row) for row in rows]
+
+    def task(self, id):
+        with self.db() as c:
+            row = c.execute("SELECT * FROM tasks WHERE id=?", (id,)).fetchone()
+        return self._task_record(row) if row is not None else None
+
+    def set_task(self, id, **values):
+        if not values.keys() <= {"status", "reason", "progress", "attempts", "next_retry", "metrics"}:
+            raise FQDBError("Invalid task update")
+        values["updated_at"] = now()
+        if "metrics" in values:
+            values["metrics"] = json.dumps(values["metrics"])
+        with self.db() as c:
+            c.execute(
+                "UPDATE tasks SET " + ",".join(f"{k}=?" for k in values) + " WHERE id=?",
+                (*values.values(), id),
+            )
+            if "status" in values and values["status"] not in FINISHED_TASK_STATES:
+                c.execute("DELETE FROM hidden_task_history WHERE id=?", (id,))
+
+    def remove_task_history(self, id):
+        if not isinstance(id, str) or not id:
+            raise FQDBError("缺少下载任务编号。")
+        with self.db() as c:
+            c.execute("BEGIN IMMEDIATE")
+            task = c.execute("SELECT status FROM tasks WHERE id=?", (id,)).fetchone()
+            if task is None:
+                raise FQDBError("找不到下载任务。")
+            if task["status"] not in FINISHED_TASK_STATES:
+                raise FQDBError("只能删除已结束的下载记录。")
+            return {"removed": c.execute("INSERT OR IGNORE INTO hidden_task_history VALUES(?)", (id,)).rowcount}
+
+    def clear_task_history(self):
+        """Hide finished rows while retaining task decisions for scheduled downloads."""
+        with self.db() as c:
+            removed = c.execute(
+                "INSERT OR IGNORE INTO hidden_task_history SELECT id FROM tasks WHERE status IN (?,?,?)",
+                tuple(FINISHED_TASK_STATES),
+            ).rowcount
+        return {"removed": removed}
+
+    def report(self, body):
+        with self.db() as c:
+            cur = c.execute("INSERT INTO reports(created_at,body) VALUES(?,?)", (now(), json.dumps(body)))
+            return cur.lastrowid
+
+    def reports(self):
+        with self.db() as c:
+            return [
+                dict(r) | {"body": json.loads(r["body"])}
+                for r in c.execute("SELECT * FROM reports ORDER BY id DESC LIMIT 50")
+            ]

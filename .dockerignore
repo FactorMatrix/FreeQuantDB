@@ -5,9 +5,9 @@
 !LICENSE
 !src/_fqdb_cli.py
 !src/fqdb/**/*.py
-!src/fqdb/web/static/**/*.js
-!src/fqdb/web/static/*.html
-!src/fqdb/web/static/*.css
-!src/fqdb/web/static/*.svg
-!src/fqdb/web/static/*.woff2
-!src/fqdb/web/static/console-han-OFL.txt
+!src/fqdb/frontend/static/**/*.js
+!src/fqdb/frontend/static/*.html
+!src/fqdb/frontend/static/*.css
+!src/fqdb/frontend/static/*.svg
+!src/fqdb/frontend/static/*.woff2
+!src/fqdb/frontend/static/console-han-OFL.txt

@@ -21,9 +21,9 @@ from fqdb.query import load
 from fqdb.schema import Dataset, arrow_schema, base_dataset, market_fields, validate_instrument
 from fqdb.schema.assets import AssetContract, MARKET_CONTRACTS, MarketContract
 from fqdb.schema.market import DAILY_FIELDS, MINUTE_FIELDS
-from fqdb.service.core import Owner
-from fqdb.storage.metadata import Store
-from fqdb.storage.query import get_price
+from fqdb.backend.services.core import Owner
+from fqdb.backend.repositories.metadata import Store
+from fqdb.backend.repositories.query import get_price
 from fqdb.util import FQDBError
 from fqdb.validation.files import validate_parquet
 from fqdb.validation.quality import validate

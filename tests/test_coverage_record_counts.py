@@ -6,10 +6,10 @@ import pyarrow.parquet as pq
 import pytest
 
 from fqdb.catalog.magnet_manifest import package_path
-from fqdb.service.core import Owner
+from fqdb.backend.services.core import Owner
 from fqdb.validation.coverage import dates
-from fqdb.web.dashboard.catalog import _package_status
-from fqdb.web.dashboard.coverage import dataset_coverage
+from fqdb.backend.dashboard.catalog import _package_status
+from fqdb.backend.dashboard.coverage import dataset_coverage
 from gateway_helpers import loopback_config
 from test_magnet_web import _index, _open
 
@@ -51,7 +51,7 @@ def summary(store, packages, month=2, index=INDEX):
 
 
 def test_calendar_sums_published_daily_counts_without_reading_parquet_rows(data_root, monkeypatch):
-    monkeypatch.setattr("fqdb.web.dashboard.catalog.service_date", lambda: date(2026, 1, 1))
+    monkeypatch.setattr("fqdb.backend.dashboard.catalog.service_date", lambda: date(2026, 1, 1))
     owner = Owner(loopback_config(data_root))
     catalog = owner.catalogs.catalog
     scope = INDEX["scope"]
@@ -247,7 +247,7 @@ def test_complete_archive_requires_every_day_in_the_provided_range():
     assert (months[1]["rows"], months[1]["archive_status"], months[1]["archive_rows"]) == (7, "ready", 6)
 
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr("fqdb.web.dashboard.coverage.service_date", lambda: date(2025, 2, 5))
+        patch.setattr("fqdb.backend.dashboard.coverage.service_date", lambda: date(2025, 2, 5))
         year, months, _ = summary(store, [coarse], index=index)
         assert months[0]["complete"]
         assert months[1]["missing_days"] == 0 and not months[1]["complete"]
@@ -280,7 +280,7 @@ def test_market_calendar_without_source_claim_does_not_assert_zero_records():
 
 
 def test_default_calendar_follows_today_and_future_requests_are_clamped(monkeypatch):
-    monkeypatch.setattr("fqdb.web.dashboard.coverage.service_date", lambda: date(2026, 2, 5))
+    monkeypatch.setattr("fqdb.backend.dashboard.coverage.service_date", lambda: date(2026, 2, 5))
     store = Mock(root="/synthetic")
     store.dataset.return_value = None
     index = {key: value for key, value in INDEX.items() if key != "provided_range"}

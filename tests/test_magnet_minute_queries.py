@@ -18,8 +18,8 @@ from fqdb.publish.publisher import Publisher
 from fqdb.schema.market import arrow_schema
 from fqdb.schema.registry import base_dataset
 from fqdb.schema.trading_days import MINUTE_DAY_INDEX, encode_minute_day_groups, minute_day_groups
-from fqdb.storage.metadata import Store
-from fqdb.storage.query import MissingDataError, get_price
+from fqdb.backend.repositories.metadata import Store
+from fqdb.backend.repositories.query import MissingDataError, get_price
 from fqdb.util import atomic_bytes
 from fqdb.validation.coverage import coverage
 from fqdb.validation.files import inspect_file

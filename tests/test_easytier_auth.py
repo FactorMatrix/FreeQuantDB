@@ -9,7 +9,7 @@ import tomllib
 
 import pytest
 
-from fqdb.easytier import _core_config, _credential_database, _require_credential_support
+from fqdb.easytier.supervisor import _core_config, _credential_database, _require_credential_support
 from fqdb.util import FQDBError
 
 
@@ -110,7 +110,7 @@ def test_only_the_verified_official_build_enables_credentials(monkeypatch, outpu
         assert argv == [binary, "--version"]
         return SimpleNamespace(returncode=0, stdout=output)
 
-    monkeypatch.setattr("fqdb.easytier.subprocess.run", version)
+    monkeypatch.setattr("fqdb.easytier.supervisor.subprocess.run", version)
     if accepted:
         _require_credential_support(binary)
     else:

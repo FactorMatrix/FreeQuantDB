@@ -1,32 +1,44 @@
-# FQDB 当前架构
+# FreeQuantDB 代码架构
 
-股票、ETF、期货共用固定的日线和分钟格式。见 [行情说明](MARKET_DATA.md)。
+FreeQuantDB 交付一个 Python 包 `fqdb`。浏览器加载前端静态文件，通过同源 HTTP 请求访问 Python 后端。SDK 和 CLI 调用同一套业务服务。Docker Compose 仅启动一个 `fqdb` 容器，由数据根的 worker 同时提供工作台、API 和 BT 后台。[业务规则](BUSINESS_RULES.md) · [Docker 启动配置](../compose.yaml)
 
-## 从哪里改
+## 代码放在哪里
 
-下列路径以 `src/fqdb/` 为起点。
+以 `src/fqdb/` 为起点。后台按控制器、业务服务和存储职责分层，行情、发布和传输等能力按业务划分。
 
-| 功能 | 入口与职责 |
-| --- | --- |
-| CLI | `cli/application.py` 的 `CommandLine` 注册参数、选择数据根并执行命令。各命令的参数与处理函数放在 `cli/local.py`、`transfers.py`、`sharing.py` 或 `catalogs.py`。 |
-| SDK 和目录 | `api.py` 和公开模块提供 Python 接口，`config.py` 统一解析显式参数、进程选择、环境变量、保存设置和默认目录。 |
-| 服务动作 | `service/actions.py` 同时声明处理函数、并发锁与 worker 启动条件。CLI、SDK 与网页经同一套动作调用业务代码。 |
-| 任务与 BT | `service/core.py` 的 `Owner` 管理每个数据根的生命周期与锁。`Transfers`、`Seeding` 和 `Checks` 分别负责下载、做种和校验。`service/jobs.py` 管理有限作业，`bt/` 管理原生会话和种子。 |
-| 磁力目录 | `catalog/magnet.py` 扫描磁盘和同步目录。`magnet_manifest.py` 校验路径与说明，`verification.py` 核对本地 Parquet。`service/catalogs.py` 生成计划，并在用户下载时登记 BT 任务。 |
-| 节点和订阅 | `service/peers.py` 管理节点连接和优先级，`subscriptions.py` 管理活跃会话内的目录刷新。 |
-| 行情契约 | `schema/assets.py` 集中声明资产代码、交易所、单位和时区。`schema/market.py` 定义物理列，`schema/digest.py` 负责契约指纹和逐日内容摘要。 |
-| 发布 | `publish/publisher.py` 的 `Publisher` 管理符合规范的包和内容修订。`coverage.py` 核对声明的交易日和标的覆盖。 |
-| 本地读写 | `storage/metadata.py` 管理 SQLite 数据包、任务和活动版本，`storage/market.py` 选择一致的交易日内容并查询，`validation/` 校验文件、分片和数据质量。 |
-| 看板 | `web/dashboard/catalog.py` 将磁盘目录投影为概览、数据集和包详情，`operations.py` 提供任务和运行视图。刷新和下载控件在 `web/static/components/`。 |
+| 层次 | 维护入口 | 职责 |
+| --- | --- | --- |
+| 前端 | [frontend/static](../src/fqdb/frontend/static/) | `routes.js` 注册页面，`pages/` 组织页面，`components/` 承载交互，CSS、字体和图标随 Python 包交付。 |
+| Python 和 CLI 入口 | [api.py](../src/fqdb/api.py)、[cli](../src/fqdb/cli/)、[web](../src/fqdb/web/) | `import fqdb` 的公开接口、`fqdb` 命令和 `fqdb.web.run` 从这里进入。`startup.py` 处理数据根选择与后台激活。 |
+| HTTP 控制器 | [backend/controllers](../src/fqdb/backend/controllers/) | `app.py` 装配 FastAPI 与静态目录。`access.py` 校验访问权限和数据根。`gateway.py` 管理网页会话，`console.py` 接收视图和查询请求，`actions.py` 处理操作请求。 |
+| 看板读取 | [backend/dashboard](../src/fqdb/backend/dashboard/) | `Dashboard` 注册视图。`catalog.py` 汇总数据集、包和本地查询结果，`coverage.py` 计算逐日状态与封档覆盖，`operations.py` 提供任务和运行状态。 |
+| 业务服务 | [backend/services](../src/fqdb/backend/services/) | `core.py` 中的 `Owner` 为每个数据根装配服务。`actions.py` 声明动作、加锁和 worker 要求。`catalogs.py` 选包，`transfers.py` 运行下载，`seeding.py` 管理做种，`checks.py` 检查与修复，`subscriptions.py` 和 `jobs.py` 调度订阅与作业。 |
+| 存储访问 | [backend/repositories](../src/fqdb/backend/repositories/) | `metadata.py` 提供按数据根使用的 `Store`。`database.py` 管理 SQLite 连接与建表，`registry.py` 管理数据集和订阅，`entries.py` 读写包版本，`snapshots.py` 管理活动文件与切换恢复。`tasks.py` 和 `jobs.py` 分别保存传输任务及后台作业。`market.py` 和 `descriptor_query.py` 读取 Parquet。 |
+| 目录、契约与发布 | [catalog](../src/fqdb/catalog/)、[schema](../src/fqdb/schema/)、[publish](../src/fqdb/publish/)、[validation](../src/fqdb/validation/) | 解析和核对公开目录，定义字段、交易日与标的契约，生成包、描述和归档，复检本机文件。`planning/` 按范围选择包。 |
+| 传输和系统接口 | [bt](../src/fqdb/bt/)、[easytier](../src/fqdb/easytier/)、[adapters](../src/fqdb/adapters/) | `bt/` 调用 libtorrent 的原生接口，`easytier/` 处理可选组网，`adapters/` 提供标准化输入接口。 |
 
-新增命令时，在所属 CLI 模块中一起注册参数和处理函数。新增服务动作时，在 `service/actions.py` 明确是否需要启动 worker，以及是否需要持有运行锁。新增看板页时，在 `web/static/routes.js` 注册页面，共享读接口通过 `Dashboard` 注册。资产扩展从 `AssetContract` 开始，并同步验证目录、查询和质量规则。
+## 跟踪一次请求
 
-## 运行边界
+| 操作 | 经过的模块 | 落点 |
+| --- | --- | --- |
+| 在看板点开某一天 | 覆盖组件 → `GET /api/console/coverage` → `Dashboard` → `CatalogViews` | 目录提供逐日条数，本机文件和传输任务提供覆盖状态。 |
+| 预览并下载数据包 | 控制器预览、动作请求 → `Catalogs` → `Transfers` → libtorrent | 计划可先查看。执行下载后，在暂存区校验文件，再通过 `Store` 启用相应版本。SDK 和 CLI 也使用服务动作。 |
+| 按标的查询 | `POST /api/query` → `CatalogViews.query` → 行情或自定义 Parquet 查询 | 按数据集、频率、日期和字段读取本机文件，返回一页记录或本页 CSV。SDK 的 `fqdb.load` 从同一数据根直接读取行情。 |
+| 发布一份标准行情 | CLI 或 `fqdb.jobs` 作业 → `Owner.publish` → `Publisher` | 校验契约和交易日，生成文件与原生 BT 元数据，登记版本。导出目录和向网络提供文件各有单独操作。 |
 
-离线查询直接读取 SQLite 和 Parquet。有限管理操作复用已运行的 worker，或在持有数据根锁的本地上下文完成。每个数据根只允许一个后台 worker 持有 BT 会话。运行 Gateway 会恢复可用的本地种子，页面关闭或 `Ctrl+C` 只释放管理会话。活跃下载和做种可独立运行，空闲时 worker 自动退出。显式启动的前台做种仍随调用进程退出。
+## 运行与持久化
 
-## 当前数据根
+[service/daemon.py](../src/fqdb/service/daemon.py) 负责启动 worker、装配 HTTP 应用和释放数据根锁，`service/client.py` 供 SDK 和 CLI 连接当前数据根。Docker 入口 `python -m fqdb.service.daemon --container` 启动一个常驻 worker。浏览器通过 Gateway 获取访问会话，FastAPI 在同一端口提供页面和 API。BT 使用自己的监听端口，原生会话按需建立。[Dockerfile](../Dockerfile)
 
-`catalog/` 存放数据集索引和包说明，`data/` 存放对应的 Parquet。`.state/` 存放同步记录、核对缓存、任务、BT 元数据及内容修订历史。
+独立安装的 EasyTier 种源桥通过固定的 Python 导入入口读取公开配置和节点地址，桥脚本与工作台可以分别升级。
 
-修订保留原字节与种子，已有下载和做种可继续使用原 info-hash。后台用保存的原种子元数据、续传状态与本地文件恢复任务。用户改动或删除文件时会显示异常，恢复做种不会主动下载覆盖这些文件。
+本机每个数据根同一时间只有一个 worker 持有运行锁。`Client` 复用已有 worker，部分有限操作也可在获得数据根锁后就地执行。服务运行锁保护共享的任务与原生会话，存储锁协调发布和文件切换。关闭网页释放管理会话，后台按下载、共享和订阅状态继续工作。显式启动的前台做种随调用进程退出。[工作台与后台](DASHBOARD.md)
+
+公开 `catalog/` 保存索引和包说明，`data/` 按相对路径保存 Parquet。数据根的 `.state/` 保存 SQLite 元数据、验证与续传证据、修订历史、暂存文件和日志。修改磁力目录时应核对已有包的内容身份，切换数据根时应核对记录的存储身份。[数据共享标准](DATA_SHARING_STANDARD.md)
+
+## 扩展入口
+
+- **增加操作**。先在所属业务服务实现规则，再在服务动作表声明是否需要 worker、运行锁及本机权限。按需接入控制器或 CLI，复用相同的服务方法。
+- **增加看板读接口**。在 `backend/dashboard/` 生成响应并注册视图。前端使用现有同源接口读取结果。纯展示变更在 `frontend/static/` 处理。
+- **增加存储能力**。在负责该记录的仓储中定义查询与事务。多个记录必须同步生效时，共用同一事务。新的持久化规则同时验证重启恢复和并发读写。
+- **增加数据契约**。通用数据按数据集索引声明标的列、时间列和字段。新增内置行情类型时同时核对 `schema/`、发布、离线查询和质量检查，使用合成数据验收。[行情契约](MARKET_DATA.md)

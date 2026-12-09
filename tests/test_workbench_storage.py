@@ -4,10 +4,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from fqdb.config import Config, default_data_root, saved_root
-from fqdb.service.core import Owner
+from fqdb.backend.services.core import Owner
 from fqdb.util import FQDBError
 from fqdb.web.app import create_app
-from fqdb.web.storage import switch_directory
+from fqdb.backend.services.storage import switch_directory
 
 
 def test_directory_selection_persists_only_after_destination_is_ready(tmp_path, monkeypatch):
@@ -20,7 +20,7 @@ def test_directory_selection_persists_only_after_destination_is_ready(tmp_path, 
     def fail_to_open(_self):
         raise FQDBError("Synthetic destination failed to start")
 
-    monkeypatch.setattr("fqdb.web.storage.Client.open_gateway", fail_to_open)
+    monkeypatch.setattr("fqdb.backend.services.storage.Client.open_gateway", fail_to_open)
     with pytest.raises(FQDBError, match="destination failed"):
         switch_directory(owner, str(target))
     assert saved_root() == source.root

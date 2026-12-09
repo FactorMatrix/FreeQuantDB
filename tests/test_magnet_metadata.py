@@ -18,7 +18,7 @@ from fqdb.bt.torrents import create_metadata, torrent_cache_path
 from fqdb.catalog.magnet import MagnetCatalog, package_path
 from fqdb.catalog.models import Entry
 from fqdb.service.client import Client
-from fqdb.storage.metadata import Store
+from fqdb.backend.repositories.metadata import Store
 from fqdb.util import FQDBError, safe_path, sha256
 from gateway_helpers import loopback_config
 

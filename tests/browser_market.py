@@ -29,7 +29,7 @@ from fqdb.publish.publisher import Publisher
 from fqdb.schema.market import market_fields
 from fqdb.service.client import Client
 from gateway_helpers import loopback_config
-from fqdb.storage.metadata import Store
+from fqdb.backend.repositories.metadata import Store
 from fqdb.util import atomic_json
 
 

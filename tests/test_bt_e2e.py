@@ -15,8 +15,8 @@ from fqdb.publish.catalog import write_publication
 from fqdb.schema.digest import logical_digest
 from fqdb.publish.paths import immutable_file
 from fqdb.service.client import Client
-from fqdb.storage.metadata import Store
-from fqdb.storage.query import get_price
+from fqdb.backend.repositories.metadata import Store
+from fqdb.backend.repositories.query import get_price
 from fqdb.util import atomic_bytes, sha256
 from gateway_helpers import loopback_config
 from magnet_helpers import mirror
@@ -259,7 +259,7 @@ def test_public_catalog_download_activates_native_bytes_without_a_second_scan(no
     from fqdb.bt import torrents
     from fqdb.publish.catalog import export_public_catalog
     from fqdb.publish import paths
-    from fqdb.service.core import Owner
+    from fqdb.backend.services.core import Owner
     from fqdb.validation import files
 
     producer, _, _ = nodes

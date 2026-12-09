@@ -10,8 +10,8 @@ from fqdb.config import Config
 from fqdb.demo import market_frame, market_schema
 from fqdb.publish.publisher import Publisher
 from fqdb.query import load
-from fqdb.storage.metadata import Store
-from fqdb.storage.query import MissingDataError, get_price
+from fqdb.backend.repositories.metadata import Store
+from fqdb.backend.repositories.query import MissingDataError, get_price
 from fqdb.util import FQDBError
 
 
@@ -104,7 +104,7 @@ def test_corrupt_unverified_or_invalid_index_has_explicit_failure(data_root, mon
             period="2026",
         )["entries"][0]
     )
-    from fqdb.storage.market import get_market_price
+    from fqdb.backend.repositories.market import get_market_price
 
     old_active = store.active
     monkeypatch.setattr(
