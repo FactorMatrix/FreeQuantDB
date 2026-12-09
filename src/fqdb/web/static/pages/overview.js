@@ -103,12 +103,13 @@ export async function overview(ctx) {
         ${datasets.length ? '<aside id="coverage-catalog-tree" aria-label="按数据目录筛选覆盖"></aside>' : ""}
         <div class="coverage-matrix-content">
           <div id="coverage-matrix-wrap" class="coverage-matrix-wrap" role="region" aria-label="各数据集的年月日覆盖" tabindex="0"></div>
-          <div class="coverage-footer coverage-matrix-footer" role="group" aria-label="覆盖状态图例">${coverageLegend}</div>
+          <div class="coverage-footer coverage-matrix-footer" role="group" aria-label="覆盖状态图例">${coverageLegend()}</div>
         </div>
       </div>
       <dialog id="coverage-details" class="coverage-details" aria-labelledby="coverage-selected-name">
         <div class="panel-header">
           <h2 id="coverage-selected-name" tabindex="-1"></h2>
+          <div class="coverage-icon-legend" role="group" aria-label="覆盖状态图例">${coverageLegend({ iconsOnly: true })}</div>
           <button id="coverage-close-details" class="button" type="button">关闭</button>
         </div>
         <div class="coverage-details-body">

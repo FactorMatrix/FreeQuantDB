@@ -3,13 +3,16 @@ import { matchesCatalogScope, mountCatalogTree } from "./catalog-tree.js";
 import { coverageStatusLabels, openPackage } from "./packages.js";
 
 const revisionLabel = label("revision");
-const legend = (items) => items.map(([text, mark]) =>
-  `<span class="coverage-key"><i class="coverage-mark is-${mark}" aria-hidden="true"></i>${esc(text)}</span>`,
-).join("");
-export const coverageLegend = legend([
-  [coverageStatusLabels.ready, "local"], [coverageStatusLabels.missing, "missing"],
-  [coverageStatusLabels.empty, "empty"], [coverageStatusLabels.no_data, "no-data"],
-]);
+export function coverageLegend({ iconsOnly = false } = {}) {
+  return [["ready", "local"], ["missing", "missing"], ["empty", "empty"], ["no_data", "no-data"]]
+    .map(([status, mark]) => {
+      const text = esc(coverageStatusLabels[status]);
+      const icon = `<i class="coverage-mark is-${mark}" aria-hidden="true"></i>`;
+      return iconsOnly
+        ? `<span class="coverage-key" role="img" aria-label="${text}" title="${text}">${icon}</span>`
+        : `<span class="coverage-key">${icon}${text}</span>`;
+    }).join("");
+}
 const coverageLevels = [["year", "年", "往年"], ["month", "月", "本年"], ["day", "日", "本月"]];
 const nativeKinds = { year: "年包", month: "月包", day: "日包" };
 const count = (counts) => Object.values(counts).reduce((total, value) => total + value, 0);
@@ -86,17 +89,17 @@ function periodButton(row, level, focus, today) {
   const recordCount = level === "day" ? rows : row.archive_rows;
   const records = state === "ready" || state === "missing" ? `${num(recordCount)} 条` : "";
   const status = coverageStatusLabels[state];
-  const detail = [date, records, status].filter(Boolean).join(" · ");
+  const summary = records ? `${date} · ${records}` : date;
+  const detail = status ? `${summary} · ${status}` : summary;
   return `<button class="coverage-period" type="button" data-coverage-${level}="${esc(period)}"
     data-data-status="${esc(data)}" ${download ? `data-download-status="${esc(download)}"` : ""}
     ${state ? `data-coverage-status="${esc(state)}"` : ""}
-    ${level === "day" ? "" : `data-complete="${row.complete}"`}
+    ${level === "day" ? `data-coverage-summary="${esc(summary)}"` : `data-complete="${row.complete}"`}
     ${row.revision_paths?.length ? "data-needs-overwrite" : ""}
     ${date === today ? 'aria-current="date"' : ""}
     aria-pressed="${focus === period}" aria-label="${esc(detail)}" title="${esc(detail)}">
     <strong>${dateText}</strong>
     ${records ? `<span class="coverage-period-records">${esc(records).replaceAll(",", ",<wbr>")}</span>` : ""}
-    ${status ? `<span class="coverage-period-state">${esc(status)}</span>` : ""}
   </button>`;
 }
 
@@ -118,8 +121,7 @@ function panel(level, title, rows, focus, context, today) {
     <span class="coverage-stage-context" id="${contextId}">${esc(context)}</span>
     ${coverage ? `<span class="coverage-stage-context" data-coverage-completeness>${coverage}</span>` : ""}</div>
     <div class="coverage-periods coverage-periods-${level}">${weekdays}${tiles.join("")}</div>
-    ${level === "day" ? `<p id="coverage-day-detail" class="panel-note" aria-live="polite"></p>
-      <div class="coverage-footer" role="group" aria-label="日期状态图例">${coverageLegend}</div>` : ""}
+    ${level === "day" ? '<p id="coverage-day-detail" class="panel-note" aria-live="polite"></p>' : ""}
   </section>`;
 }
 
@@ -258,16 +260,17 @@ export function bindOverviewCoverage(ctx, root) {
       const selector = `[data-coverage-${month ? "month" : "year"}="${period}"]`;
       button.onclick = () => ctx.run(() => load({ year: period.slice(0, 4), month }, selector, !month && button.hasAttribute("data-needs-overwrite")));
     });
+    const dayDetail = $("#coverage-day-detail", view);
     $$("[data-coverage-day]", view).forEach((button) => {
       button.onclick = () => {
         const day = result.days.find((item) => item.period === button.dataset.coverageDay);
         for (const item of $$("[data-coverage-day]", view)) item.setAttribute("aria-pressed", String(item === button));
-        $("#coverage-day-detail", view).textContent = button.getAttribute("aria-label");
+        dayDetail.textContent = button.dataset.coverageSummary;
         if (day.path) ctx.run(() => openPackage(ctx, day.path, { coverage: true }));
       };
     });
     const selectedDay = $("[data-coverage-day][aria-pressed=true]", view);
-    if (focus.day && selectedDay) $("#coverage-day-detail", view).textContent = selectedDay.getAttribute("aria-label");
+    if (focus.day && selectedDay) dayDetail.textContent = selectedDay.dataset.coverageSummary;
     $("#coverage-open-dataset", view).onclick = () => {
       ctx.state.year = result.year;
       ctx.state.month = null;

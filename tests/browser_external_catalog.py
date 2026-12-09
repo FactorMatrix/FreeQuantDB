@@ -103,17 +103,19 @@ def verify_coverage(page, scope, download):
     expect(received).to_have_attribute("data-data-status", "data")
     expect(received).to_have_attribute("data-download-status", download)
     expect(received.locator(".coverage-period-records")).to_have_text("2 条")
-    expect(received.locator(".coverage-period-state")).to_have_text(
-        {"missing": "未下载", "ready": "就绪"}[download]
-    )
+    state = {"missing": "未下载", "ready": "就绪"}[download]
+    expect(received).to_have_attribute("aria-label", f"2025-03-03 · 2 条 · {state}")
+    expect(received).not_to_contain_text(state)
     if scope == EVENT:
         empty = details.locator('[data-coverage-day="20250304"]')
         expect(empty).to_have_attribute("data-data-status", "empty")
-        expect(empty.locator(".coverage-period-state")).to_have_text("无增量")
+        expect(empty).to_have_attribute("aria-label", "2025-03-04 · 无增量")
+        expect(empty).not_to_contain_text("无增量")
         assert empty.get_attribute("data-download-status") is None
     absent = details.locator('[data-coverage-day="20250305"]')
     expect(absent).to_have_attribute("data-data-status", "no_data")
-    expect(absent.locator(".coverage-period-state")).to_have_text("无数据")
+    expect(absent).to_have_attribute("aria-label", "2025-03-05 · 无数据")
+    expect(absent).not_to_contain_text("无数据")
     assert absent.get_attribute("data-download-status") is None
     page.locator("#coverage-close-details").click()
 

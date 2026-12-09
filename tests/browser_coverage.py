@@ -160,7 +160,7 @@ def expect_tile(tile, state, rows=None, *, download=None):
     download_labels = {"ready": "就绪", "missing": "未下载"}
     expect(tile).to_have_attribute("data-data-status", state)
     status = download_labels[download] if state == "data" else data_labels[state]
-    expect(tile.locator(".coverage-period-state")).to_have_text([status])
+    expect(tile).not_to_contain_text(status)
     expect(tile.locator(".coverage-period-download")).to_have_count(0)
     records = tile.locator(".coverage-period-records")
     parts = [tile.get_attribute(f"data-coverage-{kind}") for kind in ("year", "month", "day")]
@@ -181,17 +181,16 @@ def expect_tile(tile, state, rows=None, *, download=None):
 
 
 def expect_archive(tile, status=None, rows=None):
-    state = tile.locator(".coverage-period-state")
     records = tile.locator(".coverage-period-records")
     if status is None:
         expect(tile).to_be_visible()
         assert tile.get_attribute("data-coverage-status") is None
-        expect(state).to_have_count(0)
         expect(records).to_have_count(0)
         return
     labels = {"ready": "就绪", "missing": "未下载", "empty": "无增量", "no_data": "无数据"}
     expect(tile).to_have_attribute("data-coverage-status", status)
-    expect(state).to_have_text([labels[status]])
+    expect(tile).to_have_attribute("aria-label", re.compile(f" · {labels[status]}$"))
+    expect(tile).not_to_contain_text(labels[status])
     if rows is None:
         expect(records).to_have_count(0)
     else:
@@ -369,7 +368,7 @@ def check_coverage_palette(details, tiles, bars=None):
                     assert background == surface, (theme, state, background, surface)
                 else:
                     assert background not in (solid, surface), (theme, state, background)
-                for text in tile.locator("strong, .coverage-period-records, .coverage-period-state").all():
+                for text in tile.locator("strong, .coverage-period-records").all():
                     foreground = coverage_color(text, "color")
                     assert foreground[3] == 255 and contrast_ratio(background, foreground) >= 4.5, (
                         theme, state, text.inner_text(), background, foreground,
@@ -712,7 +711,15 @@ def check_record_counts(page, root, *, touch=False):
 
     activate(trigger)
     details = page.locator("#coverage-details:modal")
-    expect(details.locator(".coverage-key")).to_have_text(["就绪", "未下载", "无增量", "无数据"])
+    header = details.locator(":scope > .panel-header")
+    legend = header.get_by_role("group", name="覆盖状态图例")
+    expect(legend.get_by_role("img")).to_have_count(4)
+    expect(legend).to_have_text("")
+    for status in ("就绪", "未下载", "无增量", "无数据"):
+        expect(legend.get_by_role("img", name=status, exact=True)).to_have_attribute("title", status)
+    legend_box = legend.bounding_box()
+    close_box = header.get_by_role("button", name="关闭", exact=True).bounding_box()
+    assert legend_box["x"] + legend_box["width"] <= close_box["x"]
 
     def tile(kind, period):
         return details.locator(f'button[data-coverage-{kind}="{period}"]')
@@ -986,13 +993,13 @@ def check_boards(page, root):
     tile("year", "2025").click()
     expect(tile("year", "2025")).to_have_attribute("aria-pressed", "true")
     expect(tile("year", "2026")).to_have_attribute("aria-pressed", "false")
-    expect(tile("month", "202501").locator(".coverage-period-state")).to_have_text("无数据")
+    expect_archive(tile("month", "202501"), "no_data")
     tile("year", "2026").click()
     expect(tile("year", "2026")).to_have_attribute("aria-pressed", "true")
     expect(page.locator("#coverage-detail-total")).to_contain_text(re.compile(r"3\s*/\s*4"))
     expect_archive(tile("month", "202611"))
     expect(tile("month", "202611")).to_have_attribute("data-complete", "false")
-    expect(tile("month", "202609").locator(".coverage-period-state")).to_have_text("无数据")
+    expect_archive(tile("month", "202609"), "no_data")
     tile("month", "202611").click()
     expect(details_panel.locator('[data-coverage-stage="month"] [data-coverage-completeness]')).to_have_text("缺 27 天")
     expect_tile(tile("day", "20261118"), "data", 3, download="ready")
@@ -1013,7 +1020,7 @@ def check_boards(page, root):
     expect(package_detail).to_be_hidden()
     expect(page.locator("#coverage-details:modal")).to_be_visible()
     tile("day", "20261120").click()
-    expect(page.locator("#coverage-day-detail")).to_have_text("2026-11-20 · 无数据")
+    expect(page.locator("#coverage-day-detail")).to_have_text("2026-11-20")
     expect(page.locator("#package-detail")).to_be_hidden()
     page.screenshot(path=str(root / "mixed-year.png"))
     tile("month", "202602").click()
@@ -1044,7 +1051,7 @@ def check_boards(page, root):
     expect_tile(tile("day", "20240415"), "data", 1, download="ready")
     tile("year", "2025").click()
     expect(tile("year", "2025")).to_have_attribute("aria-pressed", "true")
-    expect(tile("month", "202501").locator(".coverage-period-state")).to_have_text("无数据")
+    expect_archive(tile("month", "202501"), "no_data")
     close_details(scope_button(events))
     calendar_days.click()
     expect_years(2003)

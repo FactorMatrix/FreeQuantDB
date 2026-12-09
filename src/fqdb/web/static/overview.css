@@ -289,7 +289,7 @@
 }
 .coverage-details > .panel-header {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   flex: none;
   align-items: center;
   gap: 12px;
@@ -446,10 +446,6 @@
   border: 1px solid var(--line);
   background: var(--coverage-surface);
 }
-.coverage-period-state {
-  color: var(--muted);
-  font-size: 11px;
-}
 .coverage-period-records {
   color: var(--fg);
   font-size: 11px;
@@ -494,6 +490,15 @@
   flex: none;
   width: 8px;
   height: 8px;
+}
+.coverage-icon-legend {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.coverage-icon-legend .coverage-mark {
+  width: 10px;
+  height: 10px;
 }
 .coverage-footer .text-link {
   margin-inline-start: auto;
@@ -558,7 +563,7 @@
     font-size: 11px;
     line-height: 1.2;
   }
-  .coverage-periods-day :is(.coverage-period-records, .coverage-period-state, .coverage-weekday) {
+  .coverage-periods-day :is(.coverage-period-records, .coverage-weekday) {
     font-size: 10px;
   }
   .coverage-details {
@@ -567,7 +572,7 @@
     max-width: none;
     max-height: calc(100dvh - 16px);
   }
-  .coverage-details > .panel-header { padding: 10px 12px; }
+  .coverage-details > .panel-header { gap: 8px; padding: 10px 12px; }
   .coverage-matrix {
     --name-width: 37%;
     --cell-padding: 2px;
