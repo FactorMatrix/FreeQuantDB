@@ -214,15 +214,15 @@ def check_timeline_caption(band):
     }""")
 
     def tick(period):
-        parts = [period[:4]] + [str(int(part)) for part in (period[4:6], period[6:]) if part]
-        return ".".join(parts)
+        return ".".join(part for part in (period[:4], period[4:6], period[6:]) if part)
 
     first, last = visible[0], visible[-1]
     label = tick(first) if first == last else f"{tick(first)} -> {tick(last)}"
     expect(caption).to_have_text(label, use_inner_text=True)
     expect(strip).to_have_css("column-gap", "2px")
-    width = caption.page.viewport_size["width"]
-    expect(caption.locator("time").first).to_have_css("font-size", "10px" if width <= 600 else "12px")
+    compact = caption.page.viewport_size["width"] <= 600
+    font_size = 10 if compact else 12
+    expect(caption.locator("time").first).to_have_css("font-size", f"{font_size}px")
     arrow = caption.locator(".coverage-range-arrow")
     if first == last:
         expect(arrow).to_be_hidden()
@@ -232,7 +232,8 @@ def check_timeline_caption(band):
             const style = getComputedStyle(arrow);
             return [parseFloat(style.marginInlineStart), parseFloat(style.marginInlineEnd)];
         }""")
-        assert margins[0] == margins[1] and margins[0] >= 3, margins
+        expected_margin = font_size * (0.6 if compact else 1.05)
+        assert all(abs(margin - expected_margin) < 0.1 for margin in margins), margins
         assert arrow.evaluate("""arrow => {
             const range = document.createRange();
             range.selectNodeContents(arrow);
@@ -284,22 +285,30 @@ def check_group_buttons(row, details):
 
 def check_single_tick_caption(page, row, scope):
     endpoint = "**/api/console/summary?**"
+    ticks = {"month": ("202602", "2026-02", "2026.02"), "day": ("20260203", "2026-02-03", "2026.02.03")}
 
     def single_tick(route):
         result = route.fetch()
         summary = result.json()
         dataset = next(item for item in summary["datasets"] if item["scope"] == scope)
-        dataset["coverage_timeline"]["day"] = dataset["coverage_timeline"]["day"][-1:]
+        for level, (period, _, _) in ticks.items():
+            dataset["coverage_timeline"][level] = [{"period": period, "status": "ready"}]
         route.fulfill(response=result, json=summary)
 
     page.route(endpoint, single_tick, times=1)
     page.get_by_role("button", name="刷新本地", exact=True).click()
-    band = row.locator('[data-coverage-level="day"]')
-    expect(band.locator("button[data-coverage-period]")).to_have_count(1)
-    expect(band.locator(".coverage-timeline-range time:visible")).to_have_count(1)
-    check_timeline_caption(band)
+    for level, (period, date_value, display) in ticks.items():
+        band = row.locator(f'[data-coverage-level="{level}"]')
+        cells = band.locator("button[data-coverage-period]")
+        expect(cells).to_have_count(1)
+        expect(cells).to_have_attribute("data-coverage-period", period)
+        time = band.locator(".coverage-timeline-range time:visible")
+        expect(time).to_have_count(1)
+        expect(time).to_have_attribute("datetime", date_value)
+        expect(time).to_have_text(display, use_inner_text=True)
+        check_timeline_caption(band)
     page.get_by_role("button", name="刷新本地", exact=True).click()
-    expect(band.locator("button[data-coverage-period]")).to_have_count(date.today().day)
+    expect(row.locator('[data-coverage-level="day"] button[data-coverage-period]')).to_have_count(date.today().day)
 
 
 def coverage_color(element, property_name="background-color", *, pseudo=None):

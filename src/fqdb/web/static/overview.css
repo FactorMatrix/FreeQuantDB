@@ -263,7 +263,7 @@
 }
 .coverage-range-arrow {
   display: inline-block;
-  margin-inline: .55em;
+  margin-inline: 1.05em;
   white-space: nowrap;
 }
 .coverage-details {
@@ -580,7 +580,7 @@
   .coverage-matrix .coverage-row-meta { font-size: 10px; }
   .coverage-timeline-group { padding-inline: 2px; }
   .coverage-timeline-range { font-size: 10px; white-space: normal; }
-  .coverage-range-arrow { margin-inline: .3em; }
+  .coverage-range-arrow { margin-inline: .6em; }
 }
 @media (max-width: 360px) {
   .coverage-matrix {

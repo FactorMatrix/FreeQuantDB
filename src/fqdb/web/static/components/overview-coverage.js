@@ -23,7 +23,7 @@ function coverageYears(row, currentYear) {
 }
 
 function timelineTick(period) {
-  return [period.slice(0, 4), period.slice(4, 6), period.slice(6)].filter(Boolean).map(Number).join(".");
+  return periodDate(period).replaceAll("-", ".");
 }
 
 function syncTimelineRange(strip) {
