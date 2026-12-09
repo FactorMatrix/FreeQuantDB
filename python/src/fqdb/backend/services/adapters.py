@@ -6,8 +6,9 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from fqdb.adapters import FetchRequest, adapter, describe_adapters
+from fqdb.backend.spring import manage
 from fqdb.layout import runtime_path
-from fqdb.util import FQDBError, day
+from fqdb.util import day
 
 
 class UpstreamSources:
@@ -25,25 +26,19 @@ class UpstreamSources:
         return {"available": describe_adapters(), "sources": rows}
 
     def fetch(self, args, progress=None):
-        source = next(
-            (r for r in self.config.read().get("source_adapters", []) if r["id"] == args["source"]), None
-        )
-        if source is None:
-            raise FQDBError("Unknown upstream source")
+        source = manage("source.lookup", {"current": self.config.read().get("source_adapters", []), "id": args["source"]})
         schema = self.store.dataset(args["dataset"])
-        if args["frequency"] not in schema.frequencies:
-            raise FQDBError("Unsupported source frequency")
-        if int(args.get("version", 1)) < 1:
-            raise FQDBError("Version must be positive")
-        request = FetchRequest(
-            args["dataset"],
-            args["frequency"],
-            day(args["start_date"]),
-            day(args["end_date"]),
-            tuple(args.get("symbols", [])),
-        )
         provider = adapter(source["adapter"], source.get("settings", {}))
-        if args.get("dry_run", True):
+        plan = manage("source.request", {
+            "dataset": args["dataset"], "frequency": args["frequency"], "frequencies": list(schema.frequencies),
+            "start_date": args["start_date"], "end_date": args["end_date"], "symbols": list(args.get("symbols", [])),
+            "version": int(args.get("version", 1)), "dry_run": bool(args.get("dry_run", True)),
+            "real": provider.real_network, "authorized": args.get("authorize_real"),
+            "calendar": list(schema.calendars.get(args["frequency"], [])),
+        })
+        values = plan["request"]
+        request = FetchRequest(**(values | {"symbols": tuple(values["symbols"])}))
+        if plan["dry_run"]:
             return {
                 "dry_run": True,
                 "source": source["id"],
@@ -52,40 +47,30 @@ class UpstreamSources:
                 "network_performed": False,
                 "external_publication": False,
             }
-        if provider.real_network and not args.get("authorize_real"):
-            raise FQDBError("Real upstream access needs explicit authorize_real for this scoped request")
-        version = int(args.get("version", 1))
-        expected = [
-            d
-            for d in schema.calendars.get(request.frequency, [])
-            if request.start_date <= d <= request.end_date
-        ]
         data = provider.fetch(request, schema.for_frequency(request.frequency))
         if progress:
             progress(1, 3, "upstream records fetched; checking explicit source dates")
+        verification = {
+            "expected": plan["expected"], "start_date": request.start_date, "end_date": request.end_date,
+            "symbols": request.symbols, "empty": data.empty,
+        }
         if data.empty:
             return {
                 "published": [],
-                "source_unavailable": expected or [request.start_date, request.end_date],
+                "source_unavailable": manage("source.verify", verification),
                 "source": source["id"],
                 "external_publication": False,
             }
-        source_days = data.attrs.get("trading_dates") if request.frequency == "1m" else None
-        if source_days is not None:
-            if len(source_days) != len(data):
-                raise FQDBError("Source trading-date metadata must match every minute record")
-            source_days = [day(d) for d in source_days]
-        elif "trading_date" in data:
-            source_days = data.trading_date.astype(str).tolist()
-        else:
-            raise FQDBError("Adapter did not provide reliable external trading dates")
-        actual_dates = set(source_days)
-        if any(d < request.start_date or d > request.end_date for d in actual_dates):
-            raise FQDBError("Adapter returned trading dates outside the authorized request")
-        identity_column = "instrument"
-        if request.symbols and set(data[identity_column]) - set(request.symbols):
-            raise FQDBError("Adapter returned symbols outside the authorized request")
-        unavailable = sorted(set(expected) - actual_dates)
+        supplied_dates = data.attrs.get("trading_dates") if request.frequency == "1m" else None
+        date_mode = manage("source.rows", {
+            "frequency": request.frequency, "external_count": len(supplied_dates) if supplied_dates is not None else None,
+            "has_trading_date": "trading_date" in data, "rows": len(data),
+        })
+        source_days = [day(d) for d in supplied_dates] if date_mode == "external" else data.trading_date.astype(str).tolist()
+        unavailable = manage("source.verify", verification | {
+            "actual_dates": sorted(set(source_days)),
+            "actual_symbols": data["instrument"].drop_duplicates().tolist() if request.symbols else [],
+        })
         directory = runtime_path(self.store.root, "staging")
         path = directory / ("upstream-" + str(time.time_ns()) + ".parquet")
         from fqdb.schema.market import arrow_schema
@@ -102,7 +87,7 @@ class UpstreamSources:
                     request.dataset,
                     request.frequency,
                     path,
-                    version,
+                    plan["version"],
                     progress=progress,
                     **({"trading_dates": source_days} if request.frequency == "1m" else {}),
                 )
@@ -119,27 +104,19 @@ class UpstreamSources:
         }
 
     def configure(self, args):
-        identity = str(args["id"])
-        if not identity or len(identity) > 100:
-            raise FQDBError("Adapter id must be 1..100 characters")
         settings = args.get("settings", {})
-        forbidden = {
-            k
-            for k in settings
-            if any(s in k.lower() for s in ("password", "secret", "token", "credential", "username"))
-            and not k.endswith("_env")
-        }
-        if forbidden:
-            raise FQDBError("Configure credential environment-variable names, never credential values")
+        identity = manage("source.configure_fields", {"id": str(args["id"]), "settings_keys": list(settings)})
         provider = adapter(args["adapter"], settings)
-        if provider.real_network and settings.get("allow_real_fetch") and not args.get("authorize_real"):
-            raise FQDBError("Enabling a real upstream requires explicit authorize_real=True")
         item = {"id": identity, "adapter": args["adapter"], "settings": settings}
-        rows = [r for r in self.config.read().get("source_adapters", []) if r["id"] != identity] + [item]
+        rows = manage("source.configure", {
+            "current": self.config.read().get("source_adapters", []), "item": item,
+            "real": provider.real_network, "allow_real": bool(settings.get("allow_real_fetch")),
+            "authorized": args.get("authorize_real"),
+        })
         self.config.update(source_adapters=rows)
         return {"source": item, "availability": provider.availability()}
 
     def fetch_action(self, args):
-        if args.get("background") and not args.get("dry_run", True):
+        if manage("source.action", {"background": bool(args.get("background")), "dry_run": bool(args.get("dry_run", True))}):
             return self.owner.jobs.submit("source_fetch", args | {"background": False})
         return self.fetch(args)

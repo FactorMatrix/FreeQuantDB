@@ -5,6 +5,7 @@ import json
 import pandas as pd
 import pyarrow.parquet as pq
 
+from fqdb.backend.spring import manage
 from ..util import FQDBError, day
 from .base import source_path
 
@@ -66,14 +67,14 @@ class Synthetic:
         }
 
     def fetch(self, request, schema):
-        if not schema.synthetic or "synthetic" not in schema.source.lower():
-            raise FQDBError("Synthetic adapter requires a synthetic dataset descriptor and provenance")
-        days = [d for d in self.settings.get("days", []) if request.start_date <= d <= request.end_date]
+        specification = manage("source.synthetic", {
+            "synthetic": schema.synthetic, "source": schema.source, "days": self.settings.get("days", []),
+            "start_date": request.start_date, "end_date": request.end_date,
+            "requested": request.symbols, "symbols": self.settings.get("symbols", []),
+        })
         from ..demo import market_frame
 
-        symbols = request.symbols or tuple(self.settings.get("symbols", []))
-        if not symbols:
-            raise FQDBError("Synthetic market input requires explicit example instruments")
+        days, symbols = specification["days"], specification["symbols"]
         if not days:
             result = pd.DataFrame(columns=list(schema.fields_for(request.frequency)))
             result.attrs["trading_dates"] = []
