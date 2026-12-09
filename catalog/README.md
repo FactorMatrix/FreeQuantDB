@@ -1,25 +1,25 @@
 # 数据下载目录
 
-公开目录包含 A 股、ETF、LOF、指数和国内期货的 190 个日线包。各数据集均有 2005 至 2025 年的年包、2026 年 1 至 11 月的月包和 12 月 1 至 4 日及 7、8 日的日包。更新磁力目录后可按数据集和日期范围下载。[根索引](index.json)
+公开目录包含 A 股、ETF、LOF、指数和国内期货的 195 个日线包。各数据集均有 2005 至 2025 年的年包、2026 年 1 至 11 月的月包和 12 月 1 至 4 日及 7 至 9 日的日包。更新磁力目录后可按数据集和日期范围下载。[根索引](index.json)
 
 | 日线数据集 | 覆盖范围 | 包数 | 记录数 | 最新日包 |
 | --- | --- | ---: | ---: | --- |
-| [A 股](cn/stock/base/1d/README.md) | 2005-01-04 至 2026-12-08 | 38 | 16,539,600 | [2026-12-08](cn/stock/base/1d/2026/12/20261208.parquet.json) |
-| [ETF](cn/etf/base/1d/README.md) | 2005-02-23 至 2026-12-08 | 38 | 1,706,950 | [2026-12-08](cn/etf/base/1d/2026/12/20261208.parquet.json) |
-| [LOF](cn/lof/base/1d/README.md) | 2005-01-04 至 2026-12-08 | 38 | 1,029,481 | [2026-12-08](cn/lof/base/1d/2026/12/20261208.parquet.json) |
-| [指数](cn/index/base/1d/README.md) | 2005-01-04 至 2026-12-08 | 38 | 24,293,899 | [2026-12-08](cn/index/base/1d/2026/12/20261208.parquet.json) |
-| [国内期货](cn/future/base/1d/README.md) | 2005-01-04 至 2026-12-08 | 38 | 2,326,112 | [2026-12-08](cn/future/base/1d/2026/12/20261208.parquet.json) |
+| [A 股](cn/stock/base/1d/README.md) | 2005-01-04 至 2026-12-09 | 39 | 16,544,825 | [2026-12-09](cn/stock/base/1d/2026/12/20261209.parquet.json) |
+| [ETF](cn/etf/base/1d/README.md) | 2005-02-23 至 2026-12-09 | 39 | 1,708,696 | [2026-12-09](cn/etf/base/1d/2026/12/20261209.parquet.json) |
+| [LOF](cn/lof/base/1d/README.md) | 2005-01-04 至 2026-12-09 | 39 | 1,029,854 | [2026-12-09](cn/lof/base/1d/2026/12/20261209.parquet.json) |
+| [指数](cn/index/base/1d/README.md) | 2005-01-04 至 2026-12-09 | 39 | 24,300,144 | [2026-12-09](cn/index/base/1d/2026/12/20261209.parquet.json) |
+| [国内期货](cn/future/base/1d/README.md) | 2005-01-04 至 2026-12-09 | 39 | 2,326,966 | [2026-12-09](cn/future/base/1d/2026/12/20261209.parquet.json) |
 
-12 月 8 日的指数日包收录 3,504 条记录。12 月 7 日有记录的指数中，有 2,272 支缺少 12 月 8 日的记录。12 月 4 日的指数日包仍为 5,309 条记录。
+12 月 9 日的指数日包收录 3,504 条记录。12 月 4 日和 8 日的指数日包已分别补至 5,778 条和 5,776 条。
 
-股票分钟线自 2005 年开始提供，记录日期为 2005-01-04 至 2026-12-07，共 37 个 Parquet 包，约 39.68 亿条记录。2005 至 2025 年为年包，2026 年 1 至 11 月为月包，12 月已发布交易日为日包。[分钟线索引](cn/stock/base/1m/index.json) · [最新日包](cn/stock/base/1m/2026/12/20261207.parquet.json)
+股票分钟线自 2005 年开始提供，记录日期为 2005-01-04 至 2026-12-09，共 39 个 Parquet 包，约 39.70 亿条记录。2005 至 2025 年为年包，2026 年 1 至 11 月为月包，12 月已发布交易日为日包。[分钟线索引](cn/stock/base/1m/index.json) · [最新日包](cn/stock/base/1m/2026/12/20261209.parquet.json)
 
 安装支持当前数据共享标准的 FQDB 后，可在看板点「更新磁力链接」，也可用命令行同步。新包和修订继续使用同一个官方地址。PyPI 0.1.2 可使用含原有 105 个包的固定快照。[0.1.2 目录快照](https://raw.githubusercontent.com/FactorMatrix/FreeQuantDB/f0b7c800a6267cea82bd042110b769f376ad4180/catalog/index.json)
 
 ```bash
 fqdb catalog refresh
 fqdb download cn/stock/base --frequency 1d --year 2026
-fqdb download cn/stock/base --frequency 1m --start-date 2026-12-07 --end-date 2026-12-07
+fqdb download cn/stock/base --frequency 1m --start-date 2026-12-09 --end-date 2026-12-09
 fqdb download cn/etf/base --frequency 1d --year 2026
 fqdb download cn/lof/base --frequency 1d --year 2026
 fqdb download cn/index/base --frequency 1d --year 2026
