@@ -69,6 +69,7 @@ def test_overview_counts_latest_daily_magnet_entries(data_root):
             "invalid": {},
             "waiting": {},
             "unpublished": {"period_states": {DATE: "unpublished"}},
+            "not-provided": {"period_states": {DATE: "not_provided"}},
             "closed": {"period_states": {DATE: "non_session"}},
             "empty": {"kind": "event", "period_states": {DATE: "empty"}},
             "outside": {"provided_range": {"start_date": MON, "end_date": "2026-11-17"}},
@@ -82,9 +83,15 @@ def test_overview_counts_latest_daily_magnet_entries(data_root):
         def package(asset, period, body):
             atomic_json(catalog / package_path(f"venue/{asset}/records/regular", period), body)
 
+        def missing(*updated):
+            return [f"venue/{asset}/records/regular" for asset in sorted(set(scopes) - set(updated))]
+
         magnet = "magnet:?xt=urn:btih:" + "a" * 40
         package("older-archive", "2026", _description(first=MON, magnet=magnet) | {"end_date": "2026-11-30"})
-        assert summary() == {"date": DATE, "available": 0, "no_increment": 2, "expected": 3}
+        assert summary() == {
+            "date": DATE, "available": 0, "no_increment": 2, "expected": len(scopes),
+            "missing_scopes": missing("closed", "empty"),
+        }
         package("ready", "20261118", _description(magnet=magnet))
         package("no-magnet", "20261118", _description())
         package("invalid", "20261118", _description(magnet="invalid"))
@@ -92,9 +99,22 @@ def test_overview_counts_latest_daily_magnet_entries(data_root):
             package(asset, "20261117", _description(first="2026-11-17", magnet=magnet) | {"end_date": "2026-11-17"})
         package("archive", "202611", _description(first=MON, magnet=magnet))
 
-        assert summary() == {"date": DATE, "available": 1, "no_increment": 2, "expected": 7}
+        today = {
+            "date": DATE, "available": 1, "no_increment": 2, "expected": len(scopes),
+            "missing_scopes": missing("ready", "closed", "empty"),
+        }
+        assert summary() == today
         package("waiting", "20261119", _description(first="2026-11-19") | {"end_date": "2026-11-19"})
-        assert summary() == {"date": "2026-11-19", "available": 0, "no_increment": 0, "expected": 7}
+        package("invalid", "20261120", _description(first="2026-11-20", magnet="invalid") | {"end_date": "2026-11-20"})
+        assert summary() == today
+        package(
+            "waiting", "20261119",
+            _description(first="2026-11-19", magnet="magnet:?xt=urn:btih:" + "b" * 40) | {"end_date": "2026-11-19"},
+        )
+        assert summary() == {
+            "date": "2026-11-19", "available": 1, "no_increment": 0, "expected": len(scopes),
+            "missing_scopes": missing("waiting"),
+        }
     finally:
         owner.close()
 
@@ -121,19 +141,25 @@ def test_overview_latest_daily_publication_includes_weekend_states(data_root):
         atomic_json(catalog / dataset_path(events), events_index | {
             "period_states": {"2026-11-23": "unpublished"},
         })
-        assert summary() == {"date": sunday, "available": 0, "no_increment": 1, "expected": 1}
+        assert summary() == {
+            "date": sunday, "available": 0, "no_increment": 1, "expected": 2, "missing_scopes": [events],
+        }
 
         recorded = catalog / package_path(events, "20261122")
         atomic_json(recorded, _description(first=sunday, magnet="magnet:?xt=urn:btih:" + "a" * 40) | {
             "end_date": sunday,
         })
-        assert summary() == {"date": sunday, "available": 1, "no_increment": 1, "expected": 2}
+        assert summary() == {
+            "date": sunday, "available": 1, "no_increment": 1, "expected": 2, "missing_scopes": [],
+        }
 
         recorded.unlink()
         atomic_json(catalog / dataset_path(events), events_index | {
             "period_states": {sunday: "empty", "2026-11-23": "unpublished"},
         })
-        assert summary() == {"date": sunday, "available": 0, "no_increment": 2, "expected": 2}
+        assert summary() == {
+            "date": sunday, "available": 0, "no_increment": 2, "expected": 2, "missing_scopes": [],
+        }
     finally:
         owner.close()
 

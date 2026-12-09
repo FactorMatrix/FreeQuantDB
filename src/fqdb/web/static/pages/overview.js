@@ -1,6 +1,6 @@
 import { datasetCols, bindDatasetLinks } from "../components/datasets.js";
 import { bindOverviewCoverage, coverageLegend } from "../components/overview-coverage.js";
-import { $, $$, bytes, esc, label, metric, num, packagePeriod, pill, shortTime, table } from "../ui.js";
+import { $, $$, bytes, categoryLabel, esc, label, metric, num, packagePeriod, pill, shortTime, table } from "../ui.js";
 
 const idleTaskStates = new Set(["complete", "cancelled", "failed", "paused"]);
 const previewLength = 8;
@@ -10,9 +10,15 @@ export async function overview(ctx) {
   const active = Object.entries(task_counts)
     .filter(([status]) => !idleTaskStates.has(status))
     .reduce((sum, [, count]) => sum + count, 0);
-  const dailyProgress = !daily ? "暂无日更新" : daily.no_increment
-    ? `已更新 ${num(daily.available + daily.no_increment)} / ${num(daily.expected)} · 无增量 ${num(daily.no_increment)}`
-    : `已录入 ${num(daily.available)} / ${num(daily.expected)}`;
+  const missingScopes = daily?.missing_scopes || [];
+  const missingDataset = missingScopes.length === 1 && datasets.find((row) => row.scope === missingScopes[0]);
+  const missingName = missingDataset
+    ? `（${categoryLabel(missingDataset, "asset")} · ${categoryLabel(missingDataset, "frequency")}）` : "";
+  const dailyProgress = daily ? [
+    `${daily.no_increment ? "已更新" : "已录入"} ${num(daily.available + daily.no_increment)} / ${num(daily.expected)}`,
+    daily.no_increment && `无增量 ${num(daily.no_increment)}`,
+    missingScopes.length && `缺 ${num(missingScopes.length)}${missingName}`,
+  ].filter(Boolean).join(" · ") : "暂无日更新";
   const alerts = [
     ["anomaly", issue_count, "目录异常", ""],
     ["anomaly", totals.anomaly, "文件异常", "datasets"],

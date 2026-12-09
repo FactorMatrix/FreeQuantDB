@@ -109,54 +109,34 @@ def _period_months(package):
     return {f"{number:02}" for number in range(int(first[5:7]), int(last[5:7]) + 1)}
 
 
-def _within_provided_range(dataset, date):
-    bounds = dataset.get("provided_range")
-    return not bounds or bounds["start_date"] <= date <= bounds["end_date"]
-
-
-def _latest_daily_magnets(datasets, packages, groups):
-    daily = [package for package in packages if package["period_kind"] == "day"]
+def _latest_daily_magnets(datasets, packages):
+    daily = [
+        package for package in packages
+        if package["period_kind"] == "day" and package["magnet_status"] == "available"
+    ]
     latest_package = max((package["end_date"] for package in daily), default="")
     latest_no_increment = max(
         (
             date for dataset in datasets for date, state in dataset.get("period_states", {}).items()
-            if state in _NO_INCREMENT and _within_provided_range(dataset, date)
+            if state in _NO_INCREMENT
         ),
         default="",
     )
     latest = max(latest_package, latest_no_increment)
     if not latest:
         return None
-    on_date = {package["scope"]: package for package in daily if package["end_date"] == latest}
-    daily_scopes = {package["scope"] for package in daily}
-    expected = len(on_date)
-    no_increment = 0
-    for dataset in datasets:
-        scope = dataset["scope"]
-        if scope in on_date:
-            continue
-        state = dataset.get("period_states", {}).get(latest)
-        if state == "not_provided" or not _within_provided_range(dataset, latest):
-            continue
-        if state in _NO_INCREMENT:
-            expected += 1
-            no_increment += 1
-            continue
-        if scope not in daily_scopes and state != "unpublished" and not dataset.get("provided_range"):
-            continue
-        if any(
-            package["period_kind"] != "day"
-            and package["magnet_status"] == "available"
-            and package["start_date"] <= latest <= package["end_date"]
-            for package in groups.get(scope, ())
-        ):
-            continue
-        expected += 1
+    available = {package["scope"] for package in daily if package["end_date"] == latest}
+    no_increment = {
+        dataset["scope"] for dataset in datasets
+        if dataset["scope"] not in available and dataset.get("period_states", {}).get(latest) in _NO_INCREMENT
+    }
+    updated = available | no_increment
     return {
         "date": latest,
-        "available": sum(package["magnet_status"] == "available" for package in on_date.values()),
-        "no_increment": no_increment,
-        "expected": expected,
+        "available": len(available),
+        "no_increment": len(no_increment),
+        "expected": len(datasets),
+        "missing_scopes": sorted(dataset["scope"] for dataset in datasets if dataset["scope"] not in updated),
     }
 
 
@@ -229,7 +209,7 @@ class CatalogViews:
         issues = [issue for issue in issues if issue["code"] in ("dataset_descriptor", "package_descriptor")]
         result = {
             "today": service_date().isoformat(),
-            "latest_daily_magnets": _latest_daily_magnets(datasets, packages, groups),
+            "latest_daily_magnets": _latest_daily_magnets(datasets, packages),
             "totals": {
                 "registered": len(rows),
                 "published_datasets": sum(r["published"] > 0 for r in rows),
