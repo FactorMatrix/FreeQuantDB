@@ -14,7 +14,6 @@ from filelock import FileLock, Timeout
 
 from fqdb.catalog.remote import MAX_CATALOG
 from .host_storage import host_directory_path, secure_host_directory
-from .public import validate_bootstrap
 from fqdb.backend.spring import manage
 from fqdb.layout import runtime_path
 from fqdb.util import FQDBError, atomic_bytes
@@ -23,9 +22,6 @@ from fqdb.util import FQDBError, atomic_bytes
 _ID = re.compile(r"[0-9a-f]{32}")
 _IMPORTED_AUTH = re.compile(r"auth-[0-9a-f]{32}\.toml")
 _PUBLIC = {"id": "public", "name": "FreeQuantDB 公开组网"}
-_REQUIRED = {"name", "credentials", "bootstrap", "ipv4_subnet"}
-_OPTIONAL = {"auth_mode", "virtual_ip", "peer_file"}
-_AUTH_FIELDS = {"shared_password": "network_secret", "credential": "credential"}
 _FILE_LIMIT = 65536
 
 
@@ -108,40 +104,11 @@ def _local_path(value):
     return str(path)
 
 
-def _subnet(value):
-    return IPv4Network(manage("network.subnet", {"value": value, "shared": False}))
-
-
 def _normalize(document):
-    if not isinstance(document, dict) or not _REQUIRED <= document.keys() or document.keys() - _REQUIRED - _OPTIONAL:
-        raise FQDBError("请填写连接名称、IPv4 子网、组网入口和本机凭据文件。")
-    name = document["name"]
-    if not _text(name):
-        raise FQDBError("请填写单行连接名称。")
-    mode = document.get("auth_mode", "shared_password")
-    if not isinstance(mode, str) or mode not in _AUTH_FIELDS:
-        raise FQDBError("请选择共享网络密码或独立入网凭据。")
-    subnet = _subnet(document["ipv4_subnet"])
-    profile = {
-        "name": name.strip(),
-        "credentials": _local_path(document["credentials"]),
-        "bootstrap": validate_bootstrap(document["bootstrap"]),
-        "ipv4_subnet": str(subnet),
-        "auth_mode": mode,
-    }
-    address = document.get("virtual_ip")
-    if address not in (None, ""):
-        if not isinstance(address, str) or "/" not in address:
-            raise FQDBError("请填写带子网前缀的虚拟 IPv4 地址。")
-        try:
-            interface = IPv4Interface(address)
-        except (TypeError, ValueError):
-            raise FQDBError("请填写带子网前缀的虚拟 IPv4 地址。") from None
-        if interface.network != subnet or interface.ip in (subnet.network_address, subnet.broadcast_address):
-            raise FQDBError("虚拟地址必须是该子网中的主机地址，并使用相同前缀。")
-        profile["virtual_ip"] = str(interface)
-    if document.get("peer_file") not in (None, ""):
-        peer_file = _local_path(document["peer_file"])
+    profile = manage("network.client_form", {"profile": document})
+    profile["credentials"] = _local_path(profile["credentials"])
+    if "peer_file" in profile:
+        peer_file = _local_path(profile["peer_file"])
         if Path(peer_file) == Path(profile["credentials"]):
             raise FQDBError("节点文件和入网凭据文件需要分别保存。")
         profile["peer_file"] = peer_file
@@ -282,15 +249,11 @@ def remove_profile(config, identity):
 
 
 def _parse_auth(payload, mode):
-    if not isinstance(mode, str) or mode not in _AUTH_FIELDS:
-        raise FQDBError("请选择共享网络密码或独立入网凭据。")
-    field = _AUTH_FIELDS[mode]
     try:
         auth = tomllib.loads(payload.decode("utf-8-sig"))
     except ValueError:
         raise FQDBError("无法读取本机凭据，请检查文件路径、权限和 TOML 格式。") from None
-    if auth.keys() != {"network_name", field} or not all(_text(value) for value in auth.values()):
-        raise FQDBError(f"凭据文件必须包含 network_name 和 {field}。")
+    manage("network.credentials", {"mode": mode, "fields": list(auth), "validText": all(_text(v) for v in auth.values())})
     return auth
 
 

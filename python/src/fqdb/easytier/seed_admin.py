@@ -8,13 +8,13 @@ import socket
 import stat
 import time
 
+from fqdb.backend.spring import manage
 from fqdb.util import FQDBError
 
 
 _ACTIONS = {"easytier_seed_status": "status", "easytier_seed_set": "set"}
 _RESPONSE_LIMIT = 4096
 _TIMEOUT_SECONDS = 10
-_STATUS_FIELDS = {"enabled", "network_name", "ip", "port", "error"}
 _UNAVAILABLE = "做种控制服务暂不可用，请稍后重试。"
 
 
@@ -27,40 +27,18 @@ def is_seed_admin(action):
 
 
 def _status(response):
-    if not isinstance(response, dict) or response.keys() != {"ok", "status"} or response["ok"] is not True:
-        raise SeedAdminUnavailable(_UNAVAILABLE)
-    state = response["status"]
-    if (
-        not isinstance(state, dict)
-        or not _STATUS_FIELDS <= state.keys()
-        or state.keys() - (_STATUS_FIELDS | {"starting"})
-        or type(state["enabled"]) is not bool
-        or type(state.get("starting", False)) is not bool
-    ):
-        raise SeedAdminUnavailable(_UNAVAILABLE)
-    network = state["network_name"]
-    ip, port = state["ip"], state["port"]
-    if network is not None and not (
-        isinstance(network, str) and 0 < len(network) <= 128 and network.isprintable()
-    ):
-        raise SeedAdminUnavailable(_UNAVAILABLE)
-    if ip is not None or port is not None:
-        if not isinstance(ip, str) or type(port) is not int or not 0 < port <= 65535:
-            raise SeedAdminUnavailable(_UNAVAILABLE)
-        try:
-            address = IPv4Address(ip)
-        except ValueError:
-            raise SeedAdminUnavailable(_UNAVAILABLE) from None
-        if not address.is_private or address.is_loopback or address.is_unspecified:
-            raise SeedAdminUnavailable(_UNAVAILABLE)
-    if state["error"] is not None and not isinstance(state["error"], str):
-        raise SeedAdminUnavailable(_UNAVAILABLE)
-    # The root controller may know host paths or details unnecessary in the
-    # browser. Expose a fixed message even if its failure strings change.
-    return state | {
-        "starting": state.get("starting", False),
-        "error": "无法确认做种服务状态，请检查本机组网服务。" if state["error"] else None,
-    }
+    state = response.get("status") if isinstance(response, dict) else None
+    address = state.get("ip") if isinstance(state, dict) else None
+    try:
+        ip = IPv4Address(address) if isinstance(address, str) else None
+    except ValueError:
+        ip = None
+    try:
+        return manage("network.seed_status", {
+            "response": response, "privateEndpoint": bool(ip and ip.is_private and not ip.is_loopback and not ip.is_unspecified),
+        })
+    except FQDBError:
+        raise SeedAdminUnavailable(_UNAVAILABLE) from None
 
 
 class SeedAdmin:

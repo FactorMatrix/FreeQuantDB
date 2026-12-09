@@ -107,9 +107,8 @@ def _host_invite(owner, args):
 
 def _host_shared_auth(owner, args):
     profile = load_native_host(owner.config, _client_profile_id(args))
-    if profile["auth_mode"] != "shared_password":
-        raise FQDBError("请为成员发放独立入网凭据。")
-    return {"auth": {key: profile[key] for key in ("network_name", "network_secret")}}
+    fields = manage("network.auth_fields", {"mode": profile["auth_mode"]})
+    return {"auth": {key: profile[key] for key in fields}}
 
 
 def _issue_host_credential(owner, args):

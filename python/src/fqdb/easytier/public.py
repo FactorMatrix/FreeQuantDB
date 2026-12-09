@@ -29,11 +29,7 @@ def _public_config(payload):
 
 
 def public_summary(config):
-    if config is None:
-        return None
-    keys = ("schema_version", "bootstrap", "network_name", "ipv4_subnet")
-    summary = {key: config[key] for key in keys if key in config}
-    return summary | {"join_supported": bool(config.get("ipv4_subnet") and config["bootstrap"])}
+    return manage("network.public_summary", {"config": config})
 
 
 def read_public_cache(directory):

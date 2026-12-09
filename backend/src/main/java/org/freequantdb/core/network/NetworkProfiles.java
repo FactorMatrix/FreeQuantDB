@@ -21,7 +21,8 @@ public class NetworkProfiles implements ManagementDomain {
 
     public Set<String> operations() { return Set.of("network.bootstrap", "network.public_config", "network.profile_form",
             "network.role", "network.role_error", "network.configuration_error", "network.subnet",
-            "network.virtual_ip", "network.profile_change", "network.credential_request"); }
+            "network.virtual_ip", "network.profile_change", "network.credential_request", "network.client_form",
+            "network.public_summary", "network.auth_fields", "network.credentials", "network.seed_status"); }
 
     public Object handle(String op, Map<String, Object> a) {
         return switch (op) {
@@ -33,6 +34,11 @@ public class NetworkProfiles implements ManagementDomain {
             case "network.configuration_error" -> configurationError(a);
             case "network.subnet" -> subnet(a.get("value"), Boolean.TRUE.equals(a.get("shared")));
             case "network.virtual_ip" -> interfaceAddress(a.get("value"));
+            case "network.client_form" -> clientForm(a.get("profile"));
+            case "network.credentials" -> credentials(a);
+            case "network.seed_status" -> seedStatus(a);
+            case "network.auth_fields" -> authFields(a);
+            case "network.public_summary" -> publicSummary(a.get("config"));
             case "network.profile_change" -> change(a);
             case "network.credential_request" -> credential(a);
             default -> throw new IllegalArgumentException("Unknown network profile operation");
@@ -151,6 +157,83 @@ public class NetworkProfiles implements ManagementDomain {
             }
         }
         return p.getOrDefault("auth_mode", "shared_password");
+    }
+
+    private static Object clientForm(Object value) {
+        var required = Set.of("name", "credentials", "bootstrap", "ipv4_subnet");
+        if (!(value instanceof Map<?, ?> p) || !p.keySet().containsAll(required) ||
+                !Set.of("name", "credentials", "bootstrap", "ipv4_subnet", "auth_mode", "virtual_ip", "peer_file").containsAll(p.keySet())) {
+            throw new IllegalArgumentException("请填写连接名称、IPv4 子网、组网入口和本机凭据文件。");
+        }
+        if (!text(p.get("name"))) throw new IllegalArgumentException("请填写单行连接名称。");
+        Object mode = p.containsKey("auth_mode") ? p.get("auth_mode") : "shared_password";
+        if (!"shared_password".equals(mode) && !"credential".equals(mode))
+            throw new IllegalArgumentException("请选择共享网络密码或独立入网凭据。");
+        Object network = subnet(p.get("ipv4_subnet"), false);
+        var out = new LinkedHashMap<String, Object>();
+        out.put("name", ((String) p.get("name")).strip());
+        out.put("auth_mode", mode);
+        out.put("ipv4_subnet", network);
+        out.put("credentials", p.get("credentials"));
+        out.put("bootstrap", endpoints(p.get("bootstrap"), false));
+        Object address = p.get("virtual_ip");
+        if (address != null && !"".equals(address)) {
+            var host = cidr(address, "请填写带子网前缀的虚拟 IPv4 地址。", false);
+            var net = cidr(network, "请填写有效 IPv4 子网。", false);
+            if (host.prefix() != net.prefix() || host.first() != net.first() || host.address() == host.first() ||
+                    host.address() == host.last()) throw new IllegalArgumentException("虚拟地址必须是该子网中的主机地址，并使用相同前缀。");
+            out.put("virtual_ip", address);
+        }
+        if (p.get("peer_file") != null && !"".equals(p.get("peer_file"))) out.put("peer_file", p.get("peer_file"));
+        return out;
+    }
+
+    private static Object publicSummary(Object value) {
+        if (value == null) return null;
+        var p = map(value);
+        var out = new LinkedHashMap<String, Object>();
+        for (String key : List.of("schema_version", "bootstrap", "network_name", "ipv4_subnet"))
+            if (p.containsKey(key)) out.put(key, p.get(key));
+        out.put("join_supported", text(p.get("ipv4_subnet")) && p.get("bootstrap") instanceof List<?> nodes && !nodes.isEmpty());
+        return out;
+    }
+
+    private static Object authFields(Map<String, Object> a) {
+        if (!"shared_password".equals(a.get("mode"))) throw new IllegalArgumentException("请为成员发放独立入网凭据。");
+        return List.of("network_name", "network_secret");
+    }
+
+    private static Object credentials(Map<String, Object> a) {
+        Object mode = a.get("mode");
+        if (!"shared_password".equals(mode) && !"credential".equals(mode))
+            throw new IllegalArgumentException("请选择共享网络密码或独立入网凭据。");
+        String required = "credential".equals(mode) ? "credential" : "network_secret";
+        if (!(a.get("fields") instanceof List<?> fields) || !new HashSet<>(fields).equals(Set.of("network_name", required))
+                || !Boolean.TRUE.equals(a.get("validText"))) throw new IllegalArgumentException("凭据文件必须包含 network_name 和 " + required + "。");
+        return true;
+    }
+
+    private static Object seedStatus(Map<String, Object> a) {
+        String unavailable = "做种控制服务暂不可用，请稍后重试。";
+        var fields = Set.of("enabled", "network_name", "ip", "port", "error");
+        if (!(a.get("response") instanceof Map<?, ?> reply) || !reply.keySet().equals(Set.of("ok", "status")) ||
+                !Boolean.TRUE.equals(reply.get("ok")) || !(reply.get("status") instanceof Map<?, ?> state) ||
+                !state.keySet().containsAll(fields) || state.size() != fields.size() + (state.containsKey("starting") ? 1 : 0) ||
+                !(state.get("enabled") instanceof Boolean) || state.containsKey("starting") && !(state.get("starting") instanceof Boolean))
+            throw new IllegalArgumentException(unavailable);
+        if (state.get("network_name") != null && (!(state.get("network_name") instanceof String network) ||
+                network.isEmpty() || network.codePointCount(0, network.length()) > 128 || !text("x" + network))) throw new IllegalArgumentException(unavailable);
+        if (state.get("ip") != null || state.get("port") != null) {
+            if (!Boolean.TRUE.equals(a.get("privateEndpoint")) || !(state.get("port") instanceof Integer port) || port < 1 || port > 65535)
+                throw new IllegalArgumentException(unavailable);
+        }
+        Object message = state.get("error");
+        if (message != null && !(message instanceof String)) throw new IllegalArgumentException(unavailable);
+        var view = new LinkedHashMap<String, Object>();
+        for (String key : fields) view.put(key, state.get(key));
+        view.put("starting", Boolean.TRUE.equals(state.get("starting")));
+        view.put("error", message == null || message.equals("") ? null : "无法确认做种服务状态，请检查本机组网服务。");
+        return view;
     }
 
     private static Object role(Map<String, Object> a) {
