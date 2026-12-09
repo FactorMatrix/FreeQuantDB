@@ -4,6 +4,10 @@
 .overview-metrics .metric-card {
   padding: 15px 18px;
 }
+.overview-metrics {
+  background: linear-gradient(130deg, var(--card) 20%, var(--subtle));
+  border-radius: 8px;
+}
 .overview-metrics .metric-card strong {
   font-size: 24px;
   font-variant-numeric: tabular-nums;
@@ -24,14 +28,12 @@
   border: 1px solid var(--border);
   border-radius: 6px;
   color: var(--fg);
-  background: var(--card);
+  background: var(--raised);
+  box-shadow: var(--overlay-shadow);
 }
 .daily-missing-details[open] {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
-}
-.daily-missing-details::backdrop {
-  background: rgb(0 0 0 / 40%);
 }
 .daily-missing-details .panel-header p {
   margin: 4px 0 0;
@@ -81,7 +83,7 @@
   --coverage-blue: #0088ff;
   --coverage-gray: #aeaeb2;
   --coverage-gray-border: #8e8e93;
-  --coverage-surface: #f2f2f7;
+  --coverage-surface: var(--subtle);
 }
 @media (prefers-color-scheme: dark) {
   .overview-coverage {
@@ -89,7 +91,6 @@
     --coverage-green-border: var(--coverage-green);
     --coverage-blue: #0091ff;
     --coverage-gray: #636366;
-    --coverage-surface: #1c1c1e;
   }
 }
 .coverage-timeline-cell[data-coverage-status="ready"],
@@ -132,7 +133,7 @@
   isolation: isolate;
 }
 .coverage-matrix-wrap:focus-visible {
-  outline: 2px solid var(--blue);
+  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 .coverage-matrix {
@@ -197,7 +198,7 @@
   font-weight: 600;
 }
 .coverage-row-button:hover strong, .coverage-row-button:focus-visible strong {
-  color: var(--blue);
+  color: var(--accent);
 }
 .coverage-row-meta {
   color: var(--muted);
@@ -217,7 +218,7 @@
   cursor: pointer;
 }
 .coverage-timeline-group:hover, .coverage-timeline-group:focus-within {
-  border-color: var(--blue);
+  border-color: var(--accent);
 }
 .coverage-timeline {
   position: relative;
@@ -257,7 +258,7 @@
   line-height: 1.4;
 }
 .coverage-timeline-range:hover, .coverage-timeline-range:focus-visible {
-  color: var(--blue);
+  color: var(--accent);
 }
 .coverage-timeline-range time {
   white-space: nowrap;
@@ -278,9 +279,9 @@
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: var(--card);
+  background: var(--raised);
   color: var(--fg);
-  box-shadow: 0 12px 42px #17223826;
+  box-shadow: var(--overlay-shadow);
 }
 .coverage-details[open] {
   display: flex;
@@ -313,9 +314,6 @@
   flex-wrap: wrap;
   gap: 4px 16px;
   padding: 8px 16px;
-}
-.coverage-details::backdrop {
-  background: #17223855;
 }
 .coverage-latest, .coverage-status {
   margin: 0;
@@ -467,11 +465,11 @@
   content: "";
 }
 .coverage-period[aria-pressed="true"] {
-  border-color: var(--blue);
-  box-shadow: inset 0 0 0 1px var(--blue);
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 .coverage-period:hover {
-  border-color: var(--blue);
+  border-color: var(--accent);
 }
 .coverage-mark {
   display: inline-block;
@@ -536,11 +534,12 @@
   border-radius: 4px;
   background: transparent;
   color: var(--muted);
+  background: var(--subtle);
   font-size: 12px;
 }
 .overview-alert:hover {
   background: var(--hover);
-  color: var(--blue);
+  color: var(--accent);
 }
 @media (max-width: 600px) {
   .overview-metrics .metric-card { padding: 12px; }

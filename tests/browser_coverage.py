@@ -330,7 +330,7 @@ def check_coverage_palette(details, tiles, bars=None):
     page = details.page
     for theme, palette in colors.items():
         page.emulate_media(color_scheme=theme)
-        surface = coverage_color(details)
+        surface = coverage_color(details.locator('[data-coverage-stage="day"]'))
         for state, key in keys.items():
             overview = page.locator(f".coverage-matrix-footer .coverage-mark.is-{key}")
             dialog = details.locator(f".coverage-key .coverage-mark.is-{key}")

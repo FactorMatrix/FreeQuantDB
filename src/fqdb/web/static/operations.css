@@ -27,8 +27,8 @@
   text-decoration: none;
 }
 .download-manager-nav a[aria-current] {
-  border-color: var(--blue);
-  color: var(--blue);
+  border-color: var(--accent);
+  color: var(--accent);
   font-weight: 600;
 }
 #download-queue { container-type: inline-size; }
@@ -46,9 +46,9 @@
   border-bottom: 1px solid var(--line);
 }
 .download-queue-filters button[aria-pressed="true"] {
-  color: var(--blue);
-  border-color: var(--blue);
-  background: var(--blue-bg);
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-bg);
 }
 .download-queue-scope {
   display: flex;
@@ -89,10 +89,10 @@
   min-width: 0;
   gap: 9px;
 }
-.download-task-name .ui-icon { flex: none; color: var(--blue); }
+.download-task-name .ui-icon { flex: none; color: var(--accent); }
 .download-task-name .text-link { text-align: left; }
 .download-task-progress .progress-cell { grid-template-columns: minmax(0, 1fr) auto; }
-[data-task-status="complete"] .download-task-progress progress { accent-color: var(--good); }
+[data-task-status="complete"] .download-task-progress progress { --progress-fill: var(--good); }
 .download-task-actions { display: flex; justify-content: end; gap: 5px; }
 .download-task-actions .button { min-height: 30px; padding-inline: 8px; white-space: nowrap; }
 @container (max-width: 660px) {
@@ -201,10 +201,10 @@
   padding: 20px;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: var(--card);
+  background: var(--raised);
   color: var(--fg);
+  box-shadow: var(--overlay-shadow);
 }
-#catalog-source-editor::backdrop { background: #17223855; }
 #catalog-source-editor form { display: grid; gap: 14px; }
 #catalog-source-editor label { display: grid; gap: 5px; }
 #catalog-source-editor input { width: 100%; }
@@ -363,7 +363,7 @@
   background: color-mix(in srgb, var(--good) 12%, var(--good-bg));
 }
 .scope-local-ranges { margin-top: 3px; }
-.scope-local-ranges summary { cursor: pointer; color: var(--blue); }
+.scope-local-ranges summary { cursor: pointer; color: var(--accent); }
 .scope-local-ranges ul { margin: 4px 0; padding-inline-start: 1.25em; }
 .delete-local-list { max-height: 55dvh; overflow: auto; }
 .delete-local-list th:first-child { width: 48px; }

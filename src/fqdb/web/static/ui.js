@@ -100,6 +100,7 @@ export const tone = (value) =>
           )
         ? "warn"
         : [
+              "missing",
               "preparing",
               "validating",
               "running",
