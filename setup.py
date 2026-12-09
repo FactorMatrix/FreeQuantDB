@@ -42,6 +42,7 @@ def copy_core(package_root):
 def link_runtime(destination):
     if destination.exists():
         shutil.rmtree(destination)
+    modules = (ROOT / "backend/runtime-modules.txt").read_text().strip()
     supplied = os.environ.get("FQDB_BUILD_JAVA_RUNTIME")
     if supplied:
         # A container build can reuse an already linked runtime for its target architecture.
@@ -55,7 +56,7 @@ def link_runtime(destination):
             raise RuntimeError("Building a platform wheel requires JDK 17 with jlink.")
         subprocess.run([
             str(jlink), "--module-path", str(Path(jlink).resolve().parents[1] / "jmods"),
-            "--add-modules", (ROOT / "backend/runtime-modules.txt").read_text().strip(),
+            "--add-modules", modules,
             "--strip-debug", "--no-header-files", "--no-man-pages", "--compress=2", "--output", str(destination),
         ], check=True)
     if sys.platform == "linux":
@@ -71,6 +72,10 @@ def link_runtime(destination):
         rf"(?m)^\s*os\.arch\s*=\s*{re.escape(expected_arch)}\s*$", settings
     ):
         raise RuntimeError(f"The platform wheel requires Java 17 for {machine}.")
+    installed = subprocess.check_output([executable, "--list-modules"], text=True)
+    missing = set(modules.split(",")) - {line.split("@", 1)[0] for line in installed.splitlines()}
+    if missing:
+        raise RuntimeError(f"The platform runtime lacks required modules: {', '.join(sorted(missing))}")
 
 
 class BuildPy(build_py):
