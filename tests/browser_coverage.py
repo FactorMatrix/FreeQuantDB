@@ -99,6 +99,8 @@ def prepare_periods(root):
         {"2024": ["2024-04-15", "2024-10-21"], "20260318": ["2026-03-18"], "20261103": ["2026-11-03"]},
         kind="event",
     )
+    events_index = config.root / "catalog" / dataset_path("xx/stock/finance/events")
+    atomic_json(events_index, json.loads(events_index.read_bytes()) | {"labels": {"frequency": "事件更新"}})
     add_sparse_scope(
         "xx/market/calendar/daily", "合成日历", "date",
         {f"202405{n:02}": [f"2024-05-{n:02}"] for n in range(1, 19)}
@@ -762,6 +764,109 @@ def check_boards(page, root):
     close_details(scope_button(calendar))
 
 
+def check_daily_missing(page):
+    card = page.locator(".metric-card").filter(has_text="最新日磁力链接")
+    trigger = card.locator("#daily-missing-toggle")
+    dialog = page.locator("#daily-missing-details")
+    rows = dialog.locator("#daily-missing-list li[data-scope]")
+    events = "xx/stock/finance/events"
+    event_name = "合成财报事件"
+    expect(card).to_contain_text("已录入 1 / 5")
+    expect(card).not_to_contain_text(event_name)
+    expect(trigger).to_have_text("缺 4")
+    expect(trigger).to_have_attribute("aria-controls", "daily-missing-details")
+    expect(dialog).to_be_hidden()
+    trigger.press("Enter")
+    expect(dialog).to_be_visible()
+    expect(rows).to_have_count(4)
+    event = rows.filter(has_text=event_name)
+    expect(event).to_contain_text("事件更新")
+    page.keyboard.press("Escape")
+    expect(dialog).to_be_hidden()
+    expect(trigger).to_be_focused()
+
+    missing = [events]
+
+    def respond(route):
+        response = route.fetch()
+        summary = response.json()
+        summary["latest_daily_magnets"].update(available=5 - len(missing), missing_scopes=missing)
+        route.fulfill(response=response, json=summary)
+
+    summary_url = "**/api/console/summary?**"
+    refresh = page.get_by_role("button", name="刷新本地", exact=True)
+    page.route(summary_url, respond)
+    try:
+        refresh.click()
+        expect(card).to_contain_text("已录入 4 / 5")
+        expect(card).not_to_contain_text(event_name)
+        expect(trigger).to_have_text("缺 1")
+        trigger.click()
+        expect(rows).to_have_count(1)
+        expect(rows.first).to_have_attribute("data-scope", events)
+        expect(dialog.locator("#daily-missing-search")).to_have_count(0)
+        dialog.get_by_role("button", name="关闭", exact=True).click()
+        expect(trigger).to_be_focused()
+
+        missing.clear()
+        refresh.click()
+        expect(card).to_contain_text("已录入 5 / 5")
+        expect(trigger).to_have_count(0)
+    finally:
+        page.unroute(summary_url, respond)
+    refresh.click()
+    expect(trigger).to_have_text("缺 4")
+
+
+def check_daily_missing_batch(page):
+    card = page.locator(".metric-card").filter(has_text="最新日磁力链接")
+    trigger = card.locator("#daily-missing-toggle")
+    dialog = page.locator("#daily-missing-details")
+    rows = dialog.locator("#daily-missing-list li[data-scope]")
+
+    def respond(route):
+        response = route.fetch()
+        summary = response.json()
+        template = next(row for row in summary["datasets"] if row["scope"] == "xx/stock/finance/events")
+        scopes = []
+        for n in range(1, 36):
+            dataset = f"xx/synthetic/source-{n:02}"
+            scope = f"{dataset}/events"
+            scopes.append(scope)
+            summary["datasets"].append(template | {
+                "scope": scope, "dataset": dataset, "asset": "synthetic", "data_type": f"source-{n:02}",
+                "name": f"合成缺项数据库 {n:02}",
+            })
+        summary["latest_daily_magnets"].update(available=5, expected=40, missing_scopes=scopes)
+        summary["totals"]["registered"] = 40
+        route.fulfill(response=response, json=summary)
+
+    summary_url = "**/api/console/summary?**"
+    refresh = page.get_by_role("button", name="刷新本地", exact=True)
+    page.route(summary_url, respond)
+    try:
+        refresh.click()
+        expect(card).to_contain_text("已录入 5 / 40")
+        expect(trigger).to_have_text("缺 35")
+        expect(dialog).to_be_hidden()
+        trigger.tap()
+        expect(rows).to_have_count(30)
+        pager = dialog.locator("#daily-missing-pager")
+        pager.get_by_role("button", name="下一页", exact=True).tap()
+        expect(rows).to_have_count(5)
+        expect(rows.last).to_contain_text("合成缺项数据库 35")
+        dialog.locator("#daily-missing-search").fill("数据库 17")
+        expect(rows).to_have_count(1)
+        expect(rows.first).to_contain_text("合成缺项数据库 17")
+        assert dialog.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+        dialog.get_by_role("button", name="关闭", exact=True).tap()
+        expect(dialog).to_be_hidden()
+    finally:
+        page.unroute(summary_url, respond)
+    refresh.click()
+    expect(trigger).to_have_text("缺 4")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-dir", required=True, type=Path)
@@ -780,6 +885,7 @@ def main():
             page.on("pageerror", lambda exc: errors.append(str(exc)))
             try:
                 page.goto(addr)
+                check_daily_missing(page)
                 check_explicit_close(page)
                 page.set_viewport_size({"width": 1440, "height": 1100})
                 check_dialog_size(page)
@@ -788,6 +894,7 @@ def main():
                 touch_page = browser.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
                 touch_page.on("pageerror", lambda exc: errors.append(str(exc)))
                 touch_page.goto(addr)
+                check_daily_missing_batch(touch_page)
                 check_dialog_size(touch_page, touch=True)
                 check_touch(touch_page, root)
                 touch_page.set_viewport_size({"width": 390, "height": 460})

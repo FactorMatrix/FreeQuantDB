@@ -1,9 +1,68 @@
 import { datasetCols, bindDatasetLinks } from "../components/datasets.js";
 import { bindOverviewCoverage, coverageLegend } from "../components/overview-coverage.js";
-import { $, $$, bytes, categoryLabel, esc, metric, num, packagePeriod, pill, shortTime, table } from "../ui.js";
+import { $, $$, bindPager, bytes, categoryLabel, datasetLabel, esc, metric, num, packagePeriod, pager, pill, shortTime, table } from "../ui.js";
 
 const idleTaskStates = new Set(["complete", "cancelled", "failed", "paused"]);
 const previewLength = 8;
+const missingPageSize = 30;
+
+function dailyMetric(daily, missing) {
+  const note = daily ? dailyProgress(daily) : "暂无日更新";
+  if (!missing) return metric(daily?.date || "—", "最新日磁力链接", note);
+  return `<article class="metric-card">
+    <span>最新日磁力链接</span><strong>${esc(daily.date)}</strong>
+    <small>${esc(note)} · <button type="button" class="text-link daily-missing-toggle"
+      id="daily-missing-toggle" aria-haspopup="dialog" aria-controls="daily-missing-details">缺 ${num(missing)}</button></small>
+  </article>`;
+}
+
+function dailyProgress(daily) {
+  const progress = `${daily.no_increment ? "已更新" : "已录入"} ${num(daily.available + daily.no_increment)} / ${num(daily.expected)}`;
+  return daily.no_increment ? `${progress} · 无增量 ${num(daily.no_increment)}` : progress;
+}
+
+function bindDailyMissing(view, datasets, scopes) {
+  if (!scopes.length) return;
+  const toggle = $("#daily-missing-toggle", view);
+  const dialog = $("#daily-missing-details", view);
+  const search = $("#daily-missing-search", dialog);
+  const list = $("#daily-missing-list", dialog);
+  const empty = $("#daily-missing-empty", dialog);
+  const navigation = $("#daily-missing-pager", dialog);
+  let entries;
+
+  function render(offset = 0) {
+    const query = search?.value.trim().toLowerCase() || "";
+    const matched = query ? entries.filter((entry) => entry.search.includes(query)) : entries;
+    list.innerHTML = matched.slice(offset, offset + missingPageSize).map(({ scope, name, frequency }) =>
+      `<li data-scope="${esc(scope)}"><span>${esc(name)}</span>${frequency ? `<small>${esc(frequency)}</small>` : ""}</li>`,
+    ).join("");
+    list.scrollTop = 0;
+    empty.hidden = matched.length > 0;
+    navigation.innerHTML = matched.length > missingPageSize
+      ? pager({ total: matched.length, offset, limit: missingPageSize }, "daily-missing")
+      : "";
+    bindPager("daily-missing", { total: matched.length, offset, limit: missingPageSize }, render);
+  }
+
+  toggle.onclick = () => {
+    if (!entries) {
+      const byScope = new Map(datasets.map((row) => [row.scope, row]));
+      entries = scopes.map((scope) => {
+        const row = byScope.get(scope);
+        const name = row ? datasetLabel(row) : scope;
+        const frequency = row ? categoryLabel(row, "frequency") : "";
+        return { scope, name, frequency, search: `${name} ${frequency} ${scope}`.toLowerCase() };
+      });
+    }
+    if (search) search.value = "";
+    render();
+    dialog.showModal();
+  };
+  if (search) search.oninput = () => render();
+  $("#daily-missing-close", dialog).onclick = () => dialog.close();
+  dialog.onclose = () => toggle.focus();
+}
 
 export async function overview(ctx) {
   const { total: failedDownloads } = await ctx.api("tasks", { status: "failed", limit: 1 });
@@ -13,22 +72,28 @@ export async function overview(ctx) {
     .filter(([status]) => !idleTaskStates.has(status))
     .reduce((sum, [, count]) => sum + count, 0);
   const missingScopes = daily?.missing_scopes || [];
-  const missingDataset = missingScopes.length === 1 && datasets.find((row) => row.scope === missingScopes[0]);
-  const missingName = missingDataset
-    ? `（${categoryLabel(missingDataset, "asset")} · ${categoryLabel(missingDataset, "frequency")}）` : "";
-  const dailyProgress = daily ? [
-    `${daily.no_increment ? "已更新" : "已录入"} ${num(daily.available + daily.no_increment)} / ${num(daily.expected)}`,
-    daily.no_increment && `无增量 ${num(daily.no_increment)}`,
-    missingScopes.length && `缺 ${num(missingScopes.length)}${missingName}`,
-  ].filter(Boolean).join(" · ") : "暂无日更新";
   const view = $("#view");
   view.innerHTML = `
     <section class="metric-grid metrics-four overview-metrics" id="stats" aria-label="目录与下载指标">
       ${metric(num(totals.registered), "目录数据集", `${num(totals.published)} 个数据包`)}
       ${metric(bytes(totals.bytes), "本地存储", `${num(totals.local_files)} 个文件`)}
-      ${metric(daily?.date || "—", "最新日磁力链接", dailyProgress)}
+      ${dailyMetric(daily, missingScopes.length)}
       ${metric(num(active), "活动下载")}
     </section>
+    ${missingScopes.length ? `
+      <dialog id="daily-missing-details" class="daily-missing-details" aria-labelledby="daily-missing-title">
+        <div class="panel-header">
+          <div><h2 id="daily-missing-title">日更新缺项</h2><p class="panel-meta"><time datetime="${esc(daily.date)}">${esc(daily.date)}</time> · ${num(missingScopes.length)} 个数据范围</p></div>
+          <button type="button" id="daily-missing-close" class="button">关闭</button>
+        </div>
+        <div class="daily-missing-body">
+          ${missingScopes.length > 1 ? '<input type="search" id="daily-missing-search" aria-label="筛选缺项" placeholder="搜索数据集或频率" autocomplete="off" autofocus>' : ""}
+          <ul id="daily-missing-list" aria-label="缺项数据集"></ul>
+          <p id="daily-missing-empty" class="muted" hidden>没有匹配的缺项</p>
+          <div id="daily-missing-pager"></div>
+        </div>
+      </dialog>
+    ` : ""}
     <section class="panel overview-coverage" id="overview-coverage" aria-labelledby="overview-coverage-heading">
       <div class="panel-header">
         <h2 id="overview-coverage-heading">数据包覆盖</h2>
@@ -92,6 +157,7 @@ export async function overview(ctx) {
   const area = $("#overview-table", view);
   area.innerHTML = table(datasetCols, datasets.slice(0, previewLength), "本地目录暂无数据集。", "overview-datasets");
   bindDatasetLinks(ctx, area);
+  bindDailyMissing(view, datasets, missingScopes);
   $$("[data-go]", view).forEach((button) => (button.onclick = () => {
     const { go, status } = button.dataset;
     if (go === "jobs") ctx.navigate(go, { dataset: "", frequency: "", status });
