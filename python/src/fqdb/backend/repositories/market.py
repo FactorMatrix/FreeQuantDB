@@ -20,7 +20,7 @@ from fqdb.schema.digest import readable_contract_hashes
 from fqdb.publish.paths import resolve_file
 from fqdb.schema.market import arrow_schema
 from fqdb.schema.trading_days import minute_day_groups
-from fqdb.util import FQDBError, day
+from fqdb.util import FQDBError, day, safe_path
 from fqdb.validation.files import parquet_days
 from .query import MissingDataError, MissingPackageError
 
@@ -55,17 +55,25 @@ def _sparse_groups(parquet, entry, frequency, first, last, *, ordered_mixed_grou
     )
 
 
-def local_sparse_dates(store, descriptor, frequency, active):
+def local_sparse_package_dates(store, descriptor, frequency, active, first=None, last=None):
+    """Read footer or row-group dates only for sparse files requested by the planner."""
     physical = arrow_schema(descriptor.for_frequency(frequency))
-    observed = set()
+    observed = {}
     for entry, evidence in active:
-        if not entry.sparse:
-            continue
         path = resolve_file(store.root, entry, immutable=True)
-        if _unchanged(resolve_file(store.root, entry), evidence) and _unchanged(path, evidence):
+        dates = {}
+        visible = safe_path(store.root, entry.file)
+        if _unchanged(visible, evidence) and _unchanged(path, evidence):
             with _market_parquet(path, physical) as parquet:
-                observed.update(_sparse_groups(parquet, entry, frequency, entry.start, entry.end) or {})
+                dates = _sparse_groups(parquet, entry, frequency, first or entry.start, last or entry.end) or {}
+            if _unchanged(visible, evidence) and _unchanged(path, evidence):
+                observed[entry.info_hash] = sorted(dates)
     return observed
+
+
+def local_sparse_dates(store, descriptor, frequency, active):
+    dates = local_sparse_package_dates(store, descriptor, frequency, ((e, s) for e, s in active if e.sparse))
+    return set().union(*dates.values()) if dates else set()
 
 
 def _verify_row_groups(parquet, groups, entry, trading_day):

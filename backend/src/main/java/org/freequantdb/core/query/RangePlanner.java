@@ -32,6 +32,7 @@ public class RangePlanner implements ManagementDomain {
             Set<String> empty,
             List<Package> packages,
             Map<String, Set<String>> verified,
+            Map<String, String> trusted,
             Map<String, String> aliases,
             List<Release> releases) {}
 
@@ -70,6 +71,12 @@ public class RangePlanner implements ManagementDomain {
                 && within(end, days.first(), days.last());
     }
 
+    static boolean past(String start, String end, String upper, String latest) {
+        String bound = upper == null ? latest : upper;
+        return start != null && (bound == null || start.compareTo(bound) > 0)
+                || end != null && (bound == null || end.compareTo(bound) > 0);
+    }
+
     static Map<String, Object> plan(Range in) {
         String start = in.start(), end = in.end();
         var owners = new TreeMap<String, Owner>();
@@ -87,23 +94,32 @@ public class RangePlanner implements ManagementDomain {
             }
         }
         var empty = between(in.empty(), start, end);
-        var observed = new TreeSet<String>();
-        in.verified().values().forEach(observed::addAll);
+        var local = new HashMap<String, Set<String>>(in.verified());
         var registered = new TreeSet<String>();
         var releases = new HashMap<String, Release>();
         for (var r : in.releases()) {
             releases.put(r.hash(), r);
             registered.addAll(between(r.days(), start, end));
         }
+        for (var source : in.trusted().entrySet()) {
+            var release = releases.get(source.getKey());
+            Set<String> days;
+            if (source.getValue().equals("declared")) days = between(release.days(), start, end);
+            else {
+                days = new TreeSet<>();
+                for (var row : packages.get(release.period()).rows().entrySet())
+                    if (row.getValue() > 0 && within(row.getKey(), start, end))
+                        days.add(row.getKey());
+            }
+            local.put(source.getKey(), days);
+        }
+        var observed = new TreeSet<String>();
+        local.values().forEach(observed::addAll);
         var known = new TreeSet<>(owners.keySet());
         known.addAll(empty);
         known.addAll(observed);
         known.addAll(registered);
-        String publishedEnd = in.upper() != null ? in.upper() : in.latest();
-        boolean past =
-                (start != null && (publishedEnd == null || start.compareTo(publishedEnd) > 0))
-                        || (end != null
-                                && (publishedEnd == null || end.compareTo(publishedEnd) > 0));
+        boolean past = past(start, end, in.upper(), in.latest());
         boolean needsLatest = end == null && in.source();
         if (start == null) {
             start = in.lower() != null ? in.lower() : known.isEmpty() ? null : known.first();
@@ -152,15 +168,7 @@ public class RangePlanner implements ManagementDomain {
         }
         var sources = new TreeMap<String, String>();
         var selected =
-                select(
-                        owners,
-                        packages,
-                        byHash,
-                        releases,
-                        in.verified(),
-                        in.aliases(),
-                        sources,
-                        gaps);
+                select(owners, packages, byHash, releases, local, in.aliases(), sources, gaps);
         boolean bounded = start != null && end != null && start.compareTo(end) <= 0;
         boolean calendarRange = containsRange(calendar, start, end);
         boolean fullyEmpty =

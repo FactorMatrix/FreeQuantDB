@@ -2,45 +2,61 @@
 
 from fqdb.backend.spring import manage
 
-from fqdb.backend.repositories.market import local_sparse_dates
+from fqdb.backend.repositories.market import local_sparse_package_dates
 from fqdb.catalog.magnet import MagnetCatalog
 from fqdb.publish.paths import immutable_file
 from fqdb.util import FQDBError, safe_path, sha256
-from fqdb.validation.files import inspect_file_stat
 from .catalogs import scope_bounds
 
 
-def _verified_dates(store, active, latest, packages, schema, frequency, first, last):
-    """A nominal year or month alone is never evidence of a local trading day."""
-    result = {}
-    local_hashes = {}
-    for entry, evidence in active:
-        if latest.get(entry.key, entry).info_hash != entry.info_hash or store.aggregate_stale(entry):
-            continue
-        public = packages.get(entry.period)
-        if public and public["info_hash"] and public["info_hash"] != entry.info_hash:
-            continue
-        paths = (safe_path(store.root, entry.file), immutable_file(store.root, entry))
-        try:
-            if any(inspect_file_stat(p.stat(), entry, evidence)["file"] != "verified_cached" for p in paths):
+def _stamp(path):
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return None
+    return {"size": stat.st_size, "mtime": stat.st_mtime_ns}
+
+
+def _verified_dates(store, active, probes, packages, schema, dataset, frequency, start, end):
+    files = list(probes["stat"])
+    if probes["archives"]:
+        history = store.day_revision_facts(dataset, frequency, probes["spans"])
+        archives = [active[h][0] for h in probes["archives"]]
+        files.extend(manage("query.currentArchives", {
+            "children": history,
+            "archives": [{"hash": e.info_hash, "period": e.period, "sources": e.daily_sources} for e in archives],
+        }))
+    records = {}
+    for h in files:
+        entry, evidence = active[h]
+        public = packages.get(entry.period) or {}
+        records[h] = {
+            "hash": h, "period": entry.period, "sparse": entry.sparse, "expected": entry.size,
+            "cached": {"size": evidence["size"], "mtime": evidence["mtime_ns"]},
+            "visible": _stamp(safe_path(store.root, entry.file)), "immutable": _stamp(immutable_file(store.root, entry)),
+            "published": public.get("info_hash") or None, "sha": entry.sha256 or None, "expectedSha": public.get("sha256") or None,
+        }
+    policy = manage("query.probeDates", {"schema": schema is not None, "files": list(records.values())})
+    if policy["checksum"]:
+        checked = []
+        for h in policy["checksum"]:
+            entry = active[h][0]
+            immutable = immutable_file(store.root, entry)
+            try:
+                digest = sha256(immutable)
+            except FileNotFoundError:
                 continue
-        except FileNotFoundError:
-            continue
-        if public and not public["info_hash"] and public.get("sha256"):
-            digest = entry.sha256 or sha256(paths[1])
-            if digest == public["sha256"]:
-                local_hashes[entry.period] = entry.info_hash
-        if not entry.sparse:
-            days = entry.days
-        elif public and entry.info_hash in (public["info_hash"], local_hashes.get(entry.period)):
-            # These verified bytes are the exact release described by daily_rows.
-            days = (d for d, rows in public["daily_rows"].items() if rows > 0)
-        elif schema is not None:
-            days = local_sparse_dates(store, schema, frequency, [(entry, evidence)])
-        else:
-            continue
-        result[entry.info_hash] = {d for d in days if first <= d <= last}
-    return result, local_hashes
+            checked.append(records[h] | {"sha": digest, "immutable": _stamp(immutable),
+                                         "visible": _stamp(safe_path(store.root, entry.file))})
+        followup = manage("query.probeDates", {"schema": schema is not None, "files": checked})
+        policy["parquet"].extend(followup["parquet"])
+        policy["aliases"].update(followup["aliases"])
+        policy["trusted"].update(followup["trusted"])
+    observed = {}
+    if policy["parquet"]:
+        observed = local_sparse_package_dates(store, schema, frequency,
+                                              [active[h] for h in policy["parquet"]], start, end)
+    return observed, policy["aliases"], policy["trusted"]
 
 
 def range_plan(store, dataset, frequency, start=None, end=None):
@@ -53,14 +69,21 @@ def range_plan(store, dataset, frequency, start=None, end=None):
     schema = store.catalog_market_schema(index) if index else store.dataset(dataset, required=False)
     active = store.active(dataset, frequency, start, end)
     entries = store.entries(dataset, frequency, start, end)
-    latest = {entry.key: entry for entry in entries}
+    latest = {entry.key: entry.info_hash for entry in entries}
     first, last = start or "0001-01-01", end or "9999-12-31"
     bounds = (index or {}).get("provided_range", {})
-    published_end = bounds.get("end_date") or latest_date
     calendar = (schema.calendars.get(frequency) or []) if schema else []
-    past_latest = max(start or "", end or "") > (published_end or "")
-    source = catalog.dataset_source(scope) if index and (end is None or past_latest or (calendar and not bounds)) else None
-    local, aliases = _verified_dates(store, active, latest, by_period, schema, frequency, first, last)
+    probes = manage("query.probes", {
+        "start": start, "end": end, "latest": latest_date, "upper": bounds.get("end_date"),
+        "index": index is not None, "calendar": bool(calendar), "bounded": bool(bounds),
+        "candidates": [{"hash": e.info_hash, "period": e.period, "kind": e.period_kind, "sparse": e.sparse,
+                        "latest": latest.get(e.key),
+                        "published": (by_period.get(e.period) or {}).get("info_hash") or None}
+                       for e, _ in active],
+    })
+    source = catalog.dataset_source(scope) if probes["source"] else None
+    local, aliases, trusted = _verified_dates(store, {e.info_hash: (e, v) for e, v in active},
+                                             probes, by_period, schema, dataset, frequency, start, end)
     releases = {e.info_hash: e for e in entries}
     releases.update({e.info_hash: e for e, _ in active if e.info_hash not in releases})
     plan = manage("query.range", {
@@ -72,7 +95,7 @@ def range_plan(store, dataset, frequency, start=None, end=None):
              "inputs": {i["period"]: i["info_hash"] for i in (p.get("rollup") or {}).get("inputs", [])}}
             for p in descriptors
         ],
-        "verified": {h: sorted(days) for h, days in local.items()}, "aliases": aliases,
+        "verified": local, "aliases": aliases, "trusted": trusted,
         "releases": [{"hash": h, "period": e.period, "days": [d for d in e.days if first <= d <= last],
                       "digests": {d: v for d, v in e.daily_sources.items() if first <= d <= last}}
                      for h, e in releases.items()],

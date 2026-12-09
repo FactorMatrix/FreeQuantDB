@@ -46,7 +46,7 @@ public final class InventoryRevisions implements ManagementDomain {
         };
     }
 
-    private static int compare(long a, long b) {
+    public static int compare(long a, long b) {
         int versions = Long.compare(Math.abs(a), Math.abs(b));
         return versions != 0 ? versions : Boolean.compare(a < 0, b < 0);
     }
@@ -175,16 +175,24 @@ public final class InventoryRevisions implements ManagementDomain {
         return selected.stream().map(Row::index).toList();
     }
 
+    public static boolean needsChildDigests(String kind, boolean sparse) {
+        return !sparse && !"day".equals(kind);
+    }
+
+    public static boolean changed(Map<?, ?> sources, Object day, Object digest) {
+        return !sources.containsKey(day) || !Objects.equals(sources.get(day), digest);
+    }
+
     private static boolean stale(Map<String, Object> a) {
-        if (Boolean.TRUE.equals(a.get("sparse")) || "day".equals(a.get("kind"))) return false;
+        if (!needsChildDigests((String) a.get("kind"), Boolean.TRUE.equals(a.get("sparse"))))
+            return false;
         if (Boolean.TRUE.equals(a.get("needs_children"))) return true;
         var sources = object(a, "sources");
         for (var entry : objects(a, "children")) {
             if (!"day".equals(entry.get("kind")) || Boolean.TRUE.equals(entry.get("sparse")))
                 continue;
             Object date = entry.get("day");
-            if (!sources.containsKey(date)
-                    || !Objects.equals(sources.get(date), entry.get("digest"))) return true;
+            if (changed(sources, date, entry.get("digest"))) return true;
         }
         return false;
     }

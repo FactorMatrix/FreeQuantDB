@@ -167,9 +167,9 @@ public class CatalogManifest implements ManagementDomain {
         }
     }
 
-    record Period(String kind, LocalDate start, LocalDate end) {}
+    public record Period(String kind, LocalDate start, LocalDate end) {}
 
-    static Period bounds(Object raw) {
+    public static Period bounds(Object raw) {
         require(matches(PERIOD, raw), "Invalid market package period");
         String p = (String) raw;
         try {

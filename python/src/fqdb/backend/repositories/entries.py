@@ -150,6 +150,21 @@ class EntryRepository(Database):
                 (*entry.key, entry.info_hash, now(), stat.st_mtime_ns, stat.st_size),
             )
 
+    def day_revision_facts(self, dataset, frequency, spans):
+        """Read day partitions and their source digest for all requested archive spans in one query."""
+        with self.db() as db:
+            rows = db.execute(
+                """SELECT e.day, e.version AS slot,
+                          json_extract(e.body, '$.schema_version') AS schema_version,
+                          json_extract(e.body, '$.daily_sources."' || e.day || '"') AS digest
+                   FROM json_each(?) AS span CROSS JOIN entries AS e
+                   WHERE e.dataset=? AND e.frequency=?
+                     AND e.day BETWEEN json_extract(span.value,'$[0]') AND json_extract(span.value,'$[1]')""",
+                (json.dumps(spans), dataset, frequency),
+            )
+            return [{"day": row["day"], "slot": row["slot"], "sparse": row["schema_version"] == MAGNET_ENTRY_VERSION,
+                     "digest": row["digest"]} for row in rows]
+
     def aggregate_stale(self, entry):
         if not _checks_children(entry.period_kind, entry.sparse):
             return False
