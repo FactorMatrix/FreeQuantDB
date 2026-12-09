@@ -1,16 +1,21 @@
 import csv
+from datetime import datetime
 from io import StringIO
+import json
 from pathlib import Path
+import shutil
 
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
 from fqdb.bt.torrents import create_metadata, torrent_cache_path
+from fqdb.catalog.magnet import MagnetCatalog
 from fqdb.catalog.models import Entry
 from fqdb.demo import market_frame, market_schema
 from fqdb.publish.publisher import Publisher
-from fqdb.schema.market import arrow_schema
+from fqdb.schema.market import arrow_schema, market_fields
+from fqdb.backend.repositories.metadata import Store
 from fqdb.backend.services.core import Owner
 from fqdb.util import atomic_bytes
 from gateway_helpers import loopback_config
@@ -97,6 +102,93 @@ def test_blank_minute_request_applies_timezone_bounds_across_pages_and_csv(query
     export = request(client, **options, offset=1, export=True)
     assert export.headers["content-disposition"] == 'attachment; filename="data.csv"'
     assert list(csv.reader(StringIO(export.text))) == [["close", "instrument"], ["10.501", SYMBOLS[1]]]
+
+
+def _prepare_legacy_stock_reader(data_root):
+    days = ["2026-11-13", "2026-11-17"]
+    daily_fields = market_fields("1d", price_limits=True)
+    schema = market_schema(days=days, symbols=SYMBOLS).with_catalog_fields("1d", list(daily_fields))
+    producer = Store(loopback_config(data_root / "SYNTHETIC-producer").root)
+    producer.register(schema)
+    config = loopback_config(data_root / "SYNTHETIC-legacy-reader")
+    receiver = Store(config.root)
+    payloads = {
+        "1d": market_frame(days=days, symbols=SYMBOLS).assign(limit_up=11.0, limit_down=9.0),
+        "1m": market_frame(frequency="1m", days=days, symbols=SYMBOLS),
+    }
+    for frequency, frame in payloads.items():
+        result = Publisher(producer).publish(DATASET, frequency, frame, granularity="month", period="202611")
+        source = Entry(**result["entries"][0])
+        incoming = receiver.root / ".state/staging" / frequency / Path(source.file).name
+        incoming.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(producer.root / source.file, incoming)
+        identity, metadata = create_metadata(incoming)
+        assert identity == source.info_hash
+        entry = receiver.add_magnet(Entry.from_magnet(DATASET, frequency, "202611", "magnet:?xt=urn:btih:" + identity))
+        atomic_bytes(torrent_cache_path(receiver.root, entry), metadata)
+        assert receiver.activate_bt(entry, incoming, incoming.stat().st_size).sparse
+    MagnetCatalog(receiver.root).import_local(producer.root / "catalog")
+
+    # The receiver already has current packages and a customized legacy registry before startup.
+    old_body = schema.to_dict()
+    old_body["frequency_fields"]["1m"] = {
+        "trading_time" if key == "datetime" else key: value for key, value in schema.fields_for("1m").items()
+    }
+    with receiver.db() as database:
+        database.execute("INSERT INTO datasets VALUES (?, ?)", (DATASET, json.dumps(old_body)))
+    return config, schema, days[-1]
+
+
+def test_workbench_reads_current_minute_packages_with_a_customized_legacy_registry(data_root):
+    config, schema, day = _prepare_legacy_stock_reader(data_root)
+    owner = Owner(config)
+    client = _open(owner)
+    try:
+        scope = {"dataset": DATASET, "frequency": "1m"}
+        dataset = client.get("/api/console/dataset", params=scope)
+        assert dataset.status_code == 200, dataset.text
+        details = dataset.json()
+        assert details["summary"]["latest_local"] == day
+        assert details["schema"]["query_supported"] and details["schema"]["time_filter_supported"]
+        assert details["schema"]["timezone"] == "Asia/Shanghai"
+        assert details["schema"]["time_column"] == "datetime"
+        assert details["schema"]["field_order"] == list(schema.fields_for("1m"))
+        instruments = client.get("/api/console/instruments", params=scope)
+        assert instruments.status_code == 200, instruments.text
+        assert instruments.json()["symbols"] == SYMBOLS
+
+        fields = ["instrument", "datetime", "close"]
+        options = {"frequency": "1m", "start_date": day, "end_date": day, "fields": fields, "limit": 1}
+        first = request(client, **options, instruments=[]).json()
+        assert first["next_offset"] == 1
+        last = request(client, **options, instruments=[], offset=first["next_offset"]).json()
+        assert last["next_offset"] is None
+        selected = request(client, **options, instruments=[SYMBOLS[1]]).json()
+        assert selected["records"] == last["records"]
+        expected = datetime.fromisoformat(f"{day}T09:31:00+08:00")
+        for result, instrument in zip((first, last), SYMBOLS):
+            [record] = result["records"]
+            assert list(record) == fields and record["instrument"] == instrument and record["close"] == 10.5
+            assert datetime.fromisoformat(record["datetime"]) == expected
+
+        exported = request(client, **options, instruments=[], offset=1, export=True)
+        header, row = list(csv.reader(StringIO(exported.text)))
+        assert header == fields and row[0] == SYMBOLS[1] and row[2] == "10.5"
+        assert datetime.fromisoformat(row[1]) == expected
+
+        daily = client.get("/api/console/dataset", params={"dataset": DATASET, "frequency": "1d"})
+        assert daily.status_code == 200, daily.text
+        assert daily.json()["schema"]["time_column"] == "trading_date"
+        assert daily.json()["schema"]["field_order"] == list(schema.fields_for("1d"))
+        report = request(client, start_date=day, end_date=day, instruments=[SYMBOLS[1]], fields=["limit_up"])
+        assert report.json()["records"] == [{"limit_up": 11.0}]
+        persisted = owner.store.dataset(DATASET)
+        assert (persisted.source, persisted.license, persisted.calendars, persisted.instruments) == (
+            schema.source, schema.license, schema.calendars, schema.instruments,
+        )
+    finally:
+        client.close()
+        owner.close()
 
 
 def test_blank_sparse_daily_request_filters_mixed_groups_before_applying_offset(query_client):

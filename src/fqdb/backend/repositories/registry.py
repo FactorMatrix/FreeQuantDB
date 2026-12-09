@@ -4,8 +4,19 @@ import json
 
 from fqdb.catalog.magnet import MagnetCatalog
 from fqdb.schema.base import Dataset
+from fqdb.schema.market import FORMER_MINUTE_FIELDS, MINUTE_FIELDS
 from fqdb.util import FQDBError
 from .database import Database
+
+
+def _registered_fields(body):
+    """Interpret the former built-in minute declaration without changing the saved user metadata."""
+    per_frequency = body.get("frequency_fields", {})
+    if per_frequency.get("1m") == FORMER_MINUTE_FIELDS:
+        body["frequency_fields"] = per_frequency | {"1m": dict(MINUTE_FIELDS)}
+    if body["fields"] == FORMER_MINUTE_FIELDS and body["primary_key"] == ["instrument", "trading_time"]:
+        body.update(fields=dict(MINUTE_FIELDS), primary_key=["instrument", "datetime"])
+    return body
 
 
 class RegistryRepository(Database):
@@ -36,7 +47,7 @@ class RegistryRepository(Database):
         with self.db() as c:
             row = c.execute("SELECT body FROM datasets WHERE id=?", (id,)).fetchone()
         if row:
-            return Dataset(**json.loads(row[0]))
+            return Dataset(**_registered_fields(json.loads(row[0])))
         if required:
             raise FQDBError(f"Unregistered dataset: {id}")
 
@@ -55,7 +66,7 @@ class RegistryRepository(Database):
 
     def datasets(self):
         with self.db() as c:
-            return [json.loads(r[0]) for r in c.execute("SELECT body FROM datasets ORDER BY id")]
+            return [_registered_fields(json.loads(r[0])) for r in c.execute("SELECT body FROM datasets ORDER BY id")]
 
     def subscribe(self, body, *, next_run=0, reset_selection=False):
         dataset = body.get("dataset")

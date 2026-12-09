@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from datetime import date
+import hashlib
 import json
 import re
 
@@ -22,6 +23,7 @@ from fqdb.publish.publisher import Publisher
 from fqdb.query import dataset_schema, load
 from fqdb.schema import Dataset, arrow_schema, base_dataset, market_fields, validate_instrument
 from fqdb.schema.assets import AssetContract, MARKET_CONTRACTS, MarketContract
+from fqdb.schema.digest import readable_contract_hashes
 from fqdb.schema.market import DAILY_FIELDS, MINUTE_FIELDS
 from fqdb.backend.services.core import Owner
 from fqdb.backend.repositories.metadata import Store
@@ -77,6 +79,43 @@ def test_current_contract_roundtrip_frequency_selection(asset):
     assert list(roundtrip.for_frequency("1m").fields) == list(MINUTE_FIELDS)
     assert roundtrip.for_frequency("1m").primary_key == ["instrument", "datetime"]
     assert "prev_close" not in roundtrip.fields_for("1m")
+
+
+def test_historical_daily_digest_remains_bound_to_unchanged_daily_contract(data_root):
+    day, symbol = "2025-01-02", "TST2501.DCE"
+    store = Store(data_root)
+    original = market_schema("future", days=[day], symbols=[symbol])
+    store.register(original)
+    frame = market_frame("future", "1d", days=[day], symbols=[symbol])
+    entry = Publisher(store).publish(original.id, "1d", frame)["entries"][0]
+    saved = original.to_dict()
+    minute = saved["frequency_fields"]["1m"]
+    minute["trading_time"] = minute.pop("datetime")
+    signed = {k: v for k, v in saved.items() if k not in ("calendars", "instruments", "sessions")}
+    old_hash = hashlib.sha256(json.dumps(signed, sort_keys=True).encode()).hexdigest()
+    with store.db() as c:
+        c.execute("UPDATE datasets SET body=? WHERE id=?", (json.dumps(saved), original.id))
+        c.execute("UPDATE entries SET body=json_set(body,'$.schema_hash',?) WHERE hash=?", (old_hash, entry["info_hash"]))
+
+    selected = store.dataset(original.id)
+    assert old_hash not in readable_contract_hashes(selected, "1m")
+    daily = get_price(store, symbol, day, day, dataset=original.id, fields=["close"])
+    assert list(daily.close) == list(frame.close)
+    store.register(replace(selected, timestamp_meaning="changed timestamp semantics"))
+    with pytest.raises(FQDBError, match="contract changed"):
+        get_price(store, symbol, day, day, dataset=original.id, fields=["close"])
+
+
+def test_unrecognized_minute_declaration_is_still_rejected(data_root):
+    store = Store(data_root)
+    saved = base_dataset("stock").to_dict()
+    minute = saved["frequency_fields"]["1m"]
+    minute["trading_time"] = minute.pop("datetime")
+    minute["close"] = "string"
+    with store.db() as c:
+        c.execute("INSERT INTO datasets VALUES(?,?)", (saved["id"], json.dumps(saved)))
+    with pytest.raises(FQDBError, match="Invalid frequency-specific market contract: 1m"):
+        store.dataset(saved["id"])
 
 
 @pytest.mark.parametrize("custom", [False, True])

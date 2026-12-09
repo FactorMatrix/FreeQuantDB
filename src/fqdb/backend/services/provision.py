@@ -6,7 +6,7 @@ from fqdb.bt.torrents import create_metadata, torrent_cache_path, validate_daily
 from fqdb.catalog.magnet import MagnetCatalog
 from fqdb.catalog.models import Entry
 from fqdb.publish.paths import current_hash, resolve_file
-from fqdb.schema.digest import contract_hash
+from fqdb.schema.digest import readable_contract_hashes
 from fqdb.util import FQDBError, atomic_bytes, safe_path, sha256
 from fqdb.validation.files import validate_parquet
 
@@ -61,7 +61,7 @@ def _prepare_rich(store, entry, path, fresh, verify_seed):
         or entry.source != schema.source
         or entry.license != schema.license
         or entry.synthetic != schema.synthetic
-        or (entry.schema_hash and entry.schema_hash != contract_hash(schema))
+        or (entry.schema_hash and entry.schema_hash not in readable_contract_hashes(schema, entry.frequency))
     ):
         raise FQDBError("data_invalid: manifest provenance differs from the dataset description")
     before = path.stat()

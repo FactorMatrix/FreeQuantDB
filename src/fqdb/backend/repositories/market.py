@@ -14,7 +14,7 @@ import pyarrow.parquet as pq
 
 from fqdb.catalog.magnet import MagnetCatalog
 from fqdb.planning.planner import package_dates
-from fqdb.schema.digest import contract_hash
+from fqdb.schema.digest import readable_contract_hashes
 from fqdb.publish.paths import resolve_file
 from fqdb.schema.market import OPTIONAL_PRICE_LIMIT_ASSETS, arrow_schema, market_primary_key, validate_instrument
 from fqdb.schema.trading_days import minute_day_groups
@@ -329,7 +329,7 @@ def get_market_price(
     daily_versions = {d: e for e in published if e.period_kind == "day" for d in e.days}
     chosen, missing, stale = {}, [], []
     by_day = {}
-    expected_hash = contract_hash(descriptor)
+    expected_hashes = None
     for entry, _ in active:
         identity = entry.info_hash
         if identity not in active_files:
@@ -338,8 +338,11 @@ def get_market_price(
         for d in available:
             if not start <= d <= end or (selected_days is not None and d not in selected_days):
                 continue
-            if entry.schema_hash and entry.schema_hash != expected_hash:
-                raise FQDBError("Dataset contract changed; stored content cannot be silently reinterpreted")
+            if entry.schema_hash:
+                if expected_hashes is None:
+                    expected_hashes = readable_contract_hashes(descriptor, frequency)
+                if entry.schema_hash not in expected_hashes:
+                    raise FQDBError("Dataset contract changed; stored content cannot be silently reinterpreted")
             by_day.setdefault(d, []).append((entry, active_files[identity]))
     for d in wanted:
         candidates = by_day.get(d, [])

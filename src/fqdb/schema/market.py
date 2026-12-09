@@ -22,6 +22,7 @@ FUTURES_DAILY_FIELDS = {
     **PRICE_LIMIT_FIELDS,
 }
 MINUTE_FIELDS = {"instrument": "string", "datetime": "timestamp", **dict.fromkeys(VALUES, "float64")}
+FORMER_MINUTE_FIELDS = {"instrument": "string", "trading_time": "timestamp", **dict.fromkeys(VALUES, "float64")}
 
 
 def market_fields(frequency, *, asset="stock", price_limits=False):
