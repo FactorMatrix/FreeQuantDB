@@ -3,16 +3,10 @@ import { matchesCatalogScope, mountCatalogTree } from "./catalog-tree.js";
 import { coverageStatusLabels, openPackage } from "./packages.js";
 
 const revisionLabel = label("revision");
-export function coverageLegend({ iconsOnly = false } = {}) {
-  return [["ready", "local"], ["missing", "missing"], ["empty", "empty"], ["no_data", "no-data"]]
-    .map(([status, mark]) => {
-      const text = esc(coverageStatusLabels[status]);
-      const icon = `<i class="coverage-mark is-${mark}" aria-hidden="true"></i>`;
-      return iconsOnly
-        ? `<span class="coverage-key" role="img" aria-label="${text}" title="${text}">${icon}</span>`
-        : `<span class="coverage-key">${icon}${text}</span>`;
-    }).join("");
-}
+export const coverageLegend = [["ready", "local"], ["missing", "missing"], ["empty", "empty"], ["no_data", "no-data"]]
+  .map(([status, mark]) => `<span class="coverage-key">
+    <i class="coverage-mark is-${mark}" aria-hidden="true"></i>${esc(coverageStatusLabels[status])}
+  </span>`).join("");
 const coverageLevels = [["year", "年", "往年"], ["month", "月", "本年"], ["day", "日", "本月"]];
 const nativeKinds = { year: "年包", month: "月包", day: "日包" };
 const count = (counts) => Object.values(counts).reduce((total, value) => total + value, 0);

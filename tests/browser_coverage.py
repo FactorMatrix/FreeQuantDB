@@ -713,10 +713,9 @@ def check_record_counts(page, root, *, touch=False):
     details = page.locator("#coverage-details:modal")
     header = details.locator(":scope > .panel-header")
     legend = header.get_by_role("group", name="覆盖状态图例")
-    expect(legend.get_by_role("img")).to_have_count(4)
-    expect(legend).to_have_text("")
-    for status in ("就绪", "未下载", "无增量", "无数据"):
-        expect(legend.get_by_role("img", name=status, exact=True)).to_have_attribute("title", status)
+    expect(legend.locator(".coverage-key")).to_have_text(["就绪", "未下载", "无增量", "无数据"])
+    for mark in ("local", "missing", "empty", "no-data"):
+        expect(legend.locator(f".coverage-mark.is-{mark}")).to_be_visible()
     legend_box = legend.bounding_box()
     close_box = header.get_by_role("button", name="关闭", exact=True).bounding_box()
     assert legend_box["x"] + legend_box["width"] <= close_box["x"]

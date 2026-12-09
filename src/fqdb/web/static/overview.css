@@ -489,12 +489,13 @@
   width: 8px;
   height: 8px;
 }
-.coverage-icon-legend {
+.coverage-header-legend {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  white-space: nowrap;
 }
-.coverage-icon-legend .coverage-mark {
+.coverage-header-legend .coverage-mark {
   width: 10px;
   height: 10px;
 }
@@ -571,6 +572,11 @@
     max-height: calc(100dvh - 16px);
   }
   .coverage-details > .panel-header { gap: 8px; padding: 10px 12px; }
+  .coverage-header-legend {
+    display: grid;
+    grid-template-columns: repeat(2, max-content);
+    gap: 2px 8px;
+  }
   .coverage-matrix {
     --name-width: 37%;
     --cell-padding: 2px;
