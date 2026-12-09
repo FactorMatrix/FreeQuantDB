@@ -79,16 +79,14 @@
 .overview-coverage {
   /* Apple Human Interface Guidelines system colors. */
   --coverage-green: #34c759;
-  --coverage-green-border: #008932;
   --coverage-blue: #0088ff;
   --coverage-revision: #e28a18;
   --coverage-gray: #aeaeb2;
-  --coverage-gray-border: #8e8e93;
+  --coverage-no-data-dot: #8e8e93;
   --coverage-surface: var(--subtle);
 }
 :root[data-theme="dark"] .overview-coverage {
   --coverage-green: #30d158;
-  --coverage-green-border: var(--coverage-green);
   --coverage-blue: var(--info-fill);
   --coverage-revision: #c7924f;
   --coverage-gray: #636366;
@@ -97,36 +95,35 @@
 .coverage-period[data-coverage-status="ready"],
 .coverage-mark.is-local {
   --coverage-status-fill: var(--coverage-green);
-  --coverage-status-border: var(--coverage-green-border);
 }
 .coverage-timeline-cell:is([data-coverage-status="missing"], [data-coverage-status="downloading"]),
 .coverage-period:is([data-coverage-status="missing"], [data-coverage-status="downloading"]),
 .coverage-mark:is(.is-missing, .is-downloading) {
   --coverage-status-fill: var(--coverage-blue);
-  --coverage-status-border: var(--coverage-blue);
 }
 .coverage-timeline-cell[data-coverage-status="revision"],
 .coverage-period[data-coverage-status="revision"],
 .coverage-mark.is-revision {
   --coverage-status-fill: var(--coverage-revision);
-  --coverage-status-border: var(--coverage-revision);
 }
 .coverage-timeline-cell[data-coverage-status="empty"],
 .coverage-period[data-coverage-status="empty"],
 .coverage-mark.is-empty {
   --coverage-status-fill: var(--coverage-gray);
-  --coverage-status-border: var(--coverage-gray-border);
 }
 .coverage-timeline-cell[data-coverage-status="no_data"],
 .coverage-period[data-coverage-status="no_data"],
 .coverage-mark.is-no-data {
   --coverage-status-fill: var(--card);
-  --coverage-status-border: var(--coverage-gray-border);
-  --coverage-status-outline: dashed;
 }
 .coverage-timeline-cell, .coverage-mark, .coverage-period > strong::before {
-  border: 1px var(--coverage-status-outline, solid) var(--coverage-status-border);
   background: var(--coverage-status-fill);
+}
+.coverage-timeline-cell[data-coverage-status="no_data"],
+.coverage-period[data-coverage-status="no_data"] > strong::before,
+.coverage-mark.is-no-data {
+  background-image: radial-gradient(circle, var(--coverage-no-data-dot) 0.75px, transparent 1px);
+  background-size: 3px 3px;
 }
 .coverage-timeline-cell[data-coverage-status="downloading"],
 .coverage-period[data-coverage-status="downloading"] > strong::before,
@@ -248,11 +245,10 @@
   border-radius: 2px;
 }
 .coverage-timeline-cell:not([data-coverage-status]) {
-  border-color: transparent;
   background: transparent;
 }
 .coverage-timeline-cell:hover, .coverage-timeline-cell:focus-visible {
-  outline: 1px solid var(--fg);
+  outline: 1px solid var(--accent);
   outline-offset: 1px;
 }
 .coverage-timeline-range {
@@ -441,7 +437,7 @@
   min-width: 0;
   min-height: 40px;
   padding: 3px 4px;
-  border: 1px var(--coverage-status-outline, solid) color-mix(in srgb, var(--coverage-status-border) 36%, var(--card));
+  border: 1px solid transparent;
   border-radius: 4px;
   background: color-mix(in srgb, var(--coverage-status-fill) 14%, var(--card));
   color: var(--fg);
@@ -463,8 +459,8 @@
 }
 .coverage-period[data-coverage-status] > strong::before {
   display: inline-block;
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
   margin-inline-end: 4px;
   border-radius: 2px;
   vertical-align: .12em;

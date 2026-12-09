@@ -347,7 +347,10 @@ def contrast_ratio(first, second):
 
 
 def check_coverage_palette(details, tiles, bars=None):
-    keys = {"ready": "local", "missing": "missing", "revision": "revision", "empty": "empty", "no_data": "no-data"}
+    keys = {
+        "ready": "local", "missing": "missing", "downloading": "downloading", "revision": "revision",
+        "empty": "empty", "no_data": "no-data",
+    }
     colors = {
         "light": {"ready": "34c759", "missing": "0088ff", "revision": "e28a18", "empty": "aeaeb2"},
         "dark": {"ready": "30d158", "missing": "668fb8", "revision": "c7924f", "empty": "636366"},
@@ -365,22 +368,30 @@ def check_coverage_palette(details, tiles, bars=None):
             marker = tile.locator("strong") if tile is not None else None
             solid = coverage_color(overview)
             assert coverage_color(dialog) == solid, (theme, state)
-            if state == "no_data":
-                for item in (overview, dialog, bar, tile):
+            for item in (overview, dialog, bar):
+                if item is not None:
+                    expect(item).to_have_css("border-top-width", "0px")
+            if marker is not None:
+                assert marker.evaluate("el => getComputedStyle(el, '::before').borderTopWidth") == "0px"
+            if state != "no_data":
+                fill = "missing" if state == "downloading" else state
+                assert solid == [*bytes.fromhex(palette[fill]), 255], (theme, state, solid)
+            if bar is not None:
+                assert coverage_color(bar) == solid, (theme, state)
+            if marker is not None:
+                assert coverage_color(marker, pseudo="::before") == solid, (theme, state)
+            if state in ("no_data", "downloading"):
+                pattern = "radial-gradient" if state == "no_data" else "repeating-linear-gradient"
+                for item in (overview, dialog, bar):
                     if item is not None:
-                        expect(item).to_have_css("border-top-style", "dashed")
-                assert coverage_color(overview, "border-top-color") == [142, 142, 147, 255], theme
+                        expect(item).to_have_css("background-image", re.compile(pattern))
                 if marker is not None:
-                    assert marker.evaluate("el => getComputedStyle(el, '::before').borderTopStyle") == "dashed"
-            else:
-                assert solid == [*bytes.fromhex(palette[state]), 255], (theme, state, solid)
-                if bar is not None:
-                    assert coverage_color(bar) == solid, (theme, state)
-                if marker is not None:
-                    assert coverage_color(marker, pseudo="::before") == solid, (theme, state)
+                    assert pattern in marker.evaluate("el => getComputedStyle(el, '::before').backgroundImage")
             if tile is not None:
                 background = coverage_color(tile)
                 assert background[3] == 255, (theme, state, background)
+                if not tile.evaluate("el => el.matches(':hover, [aria-pressed=true]')"):
+                    assert coverage_color(tile, "border-top-color")[3] == 0
                 if state == "no_data":
                     assert background == surface, (theme, state, background, surface)
                 else:
@@ -544,7 +555,11 @@ def check_live_coverage_download(page):
     try:
         bar = timeline_cell(page.locator(f'[data-coverage-row="{scope}"]'), "year", "2025")
         expect(bar).to_have_attribute("data-coverage-status", "missing")
-        bar.click()
+        bar.press("Tab")
+        bar.focus()
+        expect(bar).to_have_css("outline-style", "solid")
+        expect(bar).to_have_css("outline-width", "1px")
+        bar.press("Enter")
         details = page.locator("#coverage-details:modal")
         year = details.locator('[data-coverage-year="2025"]')
         month = details.locator('[data-coverage-month="202501"]')
@@ -563,6 +578,7 @@ def check_live_coverage_download(page):
         assert "repeating-linear-gradient" in day.locator("strong").evaluate(
             "el => getComputedStyle(el, '::before').backgroundImage"
         )
+        check_coverage_palette(details, {"downloading": day}, {"downloading": bar})
 
         status = "ready"
         expect(bar).to_have_attribute("data-coverage-status", "ready", timeout=15000)
@@ -879,6 +895,11 @@ def check_record_counts(page, root, *, touch=False):
     expect_tile(tile("day", "20240208"), "data", 1, download="ready")
     empty = tile("day", "20240207")
     expect_tile(empty, "empty")
+    if not touch:
+        empty.press("Tab")
+        empty.focus()
+        expect(empty).to_have_css("outline-style", "solid")
+        expect(empty).to_have_css("outline-width", "2px")
     check_coverage_palette(details, {
         "ready": tile("day", "20240206"), "empty": empty, "no_data": tile("day", "20240210"),
     })
