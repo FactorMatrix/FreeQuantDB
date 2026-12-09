@@ -226,7 +226,12 @@
 }
 
 #dataset-table th:first-child {
-  width: 23%;
+  width: 19%;
+}
+
+#dataset-table th,
+#dataset-table td {
+  padding-inline: 8px;
 }
 
 #dataset-table td {
@@ -235,9 +240,6 @@
 }
 
 #dataset-table .catalog-transfer-cell {
-  position: sticky;
-  inset-inline-end: 0;
-  z-index: 1;
   width: 1%;
   text-align: end;
   background: var(--card);
@@ -246,9 +248,16 @@
 
 #dataset-table th.catalog-transfer-cell { background: var(--bg); }
 #dataset-table tr:hover td.catalog-transfer-cell { background: var(--subtle); }
+#dataset-table .catalog-transfer-cell .button { padding-inline: 9px; }
+#dataset-table .scope-subscription-start { white-space: normal; }
 
 @media (max-width: 760px) {
   #dataset-table th:first-child { width: min(49vw, 224px); }
+  #dataset-table .catalog-transfer-cell {
+    position: sticky;
+    inset-inline-end: 0;
+    z-index: 1;
+  }
 }
 
 #dataset-table th[aria-sort="ascending"] .sort-button,
@@ -298,7 +307,7 @@
 .catalog-row-coverage progress {
   appearance: none;
   display: block;
-  width: 52px;
+  width: 42px;
   height: 5px;
   border: 0;
   border-radius: 4px;

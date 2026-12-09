@@ -324,6 +324,12 @@ def check_catalog_source(page, client, mirror):
     local = page.locator('#dataset-table tr[data-scope="xx/index/constituents/daily"]')
     expect(local.locator("[data-tasks], [data-task], .scope-task-history")).to_have_count(0)
     expect(local.locator("[data-delete-local]")).to_be_visible()
+    assert local.evaluate("""row => {
+        const viewport = row.closest('.table-scroll').getBoundingClientRect();
+        const subscription = row.querySelector('.scope-subscription-start').getBoundingClientRect();
+        const actions = row.querySelector('.catalog-transfer-cell').getBoundingClientRect();
+        return subscription.right <= actions.left + 1 && actions.right <= viewport.right + 1;
+    }"""), "Desktop subscription and operation columns should fit side by side"
     for width in (1440, 390):
         page.set_viewport_size({"width": width, "height": 844})
         assert local.evaluate("""row => {
