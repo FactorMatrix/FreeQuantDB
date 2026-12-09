@@ -103,8 +103,9 @@ def test_runtime_rejects_untrusted_archive(
     if archive_limit is not None:
         monkeypatch.setattr(runtime, "MAX_ARCHIVE", archive_limit)
 
+    runtime_dir = tmp_path / "runtime"
     with pytest.raises(FQDBError, match=message):
-        runtime.ensure_runtime(tmp_path)
+        runtime.ensure_runtime(runtime_dir)
 
-    assert not list(tmp_path.glob("*/easytier-core.exe"))
-    assert not any(path.is_dir() for path in tmp_path.iterdir())
+    assert not list(runtime_dir.glob("*/easytier-core.exe"))
+    assert not any(path.is_dir() for path in runtime_dir.iterdir())
