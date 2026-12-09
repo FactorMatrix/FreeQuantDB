@@ -12,6 +12,7 @@ import pytest
 from fqdb.bt.engine import Engine
 from fqdb.bt.torrents import torrent_cache_path
 from fqdb.catalog.models import Entry
+from fqdb.backend.services import transfers as transfer_service
 from fqdb.backend.services.core import Owner
 from fqdb.util import sha256
 from gateway_helpers import loopback_config
@@ -95,6 +96,50 @@ def test_scheduler_reads_only_authorized_candidates_and_opens_bodies_in_start_or
         assert not transfers.has_work()
         transfers._start_ready({"max_active": 3})
         assert statements == []
+    finally:
+        owner.close()
+
+
+def test_full_native_queue_only_replans_when_observation_or_retry_deadline_changes(data_root, monkeypatch):
+    owner = Owner(loopback_config(data_root))
+    try:
+        active = {"id": "active", "status": "checking", "next_retry": 0}
+        waiting = {"id": "due", "status": "retry_wait", "next_retry": 5}
+        queued = [{"id": str(i), "status": "queued", "next_retry": 0} for i in range(9_998)]
+        rows = [active, waiting, *queued]
+        calls, requeued = [], []
+        timestamp = 1
+        manage = transfer_service.manage
+
+        def plan(operation, arguments):
+            calls.append((operation, arguments["timestamp"], len(arguments["rows"])))
+            return manage(operation, arguments)
+
+        def set_task(identity, **fields):
+            assert identity == waiting["id"]
+            requeued.append(identity)
+            waiting.update(fields)
+
+        monkeypatch.setattr(transfer_service, "manage", plan)
+        monkeypatch.setattr(transfer_service, "time", SimpleNamespace(time=lambda: timestamp))
+        monkeypatch.setattr(owner.store, "scheduled_tasks", lambda *args: rows)
+        monkeypatch.setattr(owner.store, "set_task", set_task)
+        with monkeypatch.context() as native:
+            native.setattr(owner, "_engine", SimpleNamespace(metadata_pending=set()))
+            owner.transfers._start_ready({"max_active": 1})
+            for timestamp in (2, 3, 4):
+                owner.transfers._start_ready({"max_active": 1})
+            assert calls == [("downloads.queue", 1, 10_000)]
+            assert requeued == []
+            timestamp = 5
+            owner.transfers._start_ready({"max_active": 1})
+            assert requeued == ["due"]
+            assert calls[-1] == ("downloads.queue", 5, 10_000)
+            timestamp = 6
+            owner.transfers._start_ready({"max_active": 1})
+            timestamp = 7
+            owner.transfers._start_ready({"max_active": 1})
+            assert [call[1] for call in calls] == [1, 5, 6]
     finally:
         owner.close()
 

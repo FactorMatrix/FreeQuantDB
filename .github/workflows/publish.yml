@@ -1,4 +1,4 @@
-name: Publish to PyPI
+name: Publish wheels and container images
 
 on:
   push:
@@ -7,97 +7,198 @@ on:
     types: [published]
 
 permissions: {}
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
-  release-tag:
-    if: github.event_name == 'push' && github.event.created && !github.event.deleted
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
+  build:
+    if: github.event_name == 'release' || (github.event.created && !github.event.deleted)
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     permissions:
-      contents: write
-    outputs:
-      publish: ${{ steps.release.outputs.publish }}
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-24.04, arch: x86_64}
+          - {runner: ubuntu-24.04-arm, arch: aarch64}
+          - {runner: windows-2025, arch: win_amd64}
+    defaults:
+      run:
+        shell: bash
     steps:
-      - name: Create the GitHub release for a new version tag
-        id: release
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - name: Verify release tag and build wheels
+        env:
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          python -m pip install build twine packaging
+          python - <<'PY'
+          import os, tomllib
+          from packaging.version import Version
+          from xml.etree import ElementTree
+          project = tomllib.loads(open('pyproject.toml', encoding='utf-8').read())['project']
+          version = project['version']
+          assert project['name'] == 'fqdb' and os.environ['GITHUB_REF_NAME'] == f'v{version}'
+          assert ElementTree.parse('backend/pom.xml').getroot().findtext('{*}version') == version
+          if os.environ['GITHUB_EVENT_NAME'] == 'release':
+              assert (os.environ['PRERELEASE'] == 'true') == Version(version).is_prerelease
+          PY
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          mvn --batch-mode --no-transfer-progress -f backend/pom.xml verify
+          python -m build --wheel -o raw
+          mkdir -p dist
+      - name: Check manylinux ABI and repair native libraries
+        if: runner.os == 'Linux'
+        run: |
+          python -m pip install auditwheel patchelf
+          python -m auditwheel repair --exclude libjvm.so --plat manylinux_2_28_${{ matrix.arch }} --wheel-dir dist raw/*.whl
+      - name: Collect Windows wheel
+        if: runner.os == 'Windows'
+        run: cp raw/*.whl dist/
+      - name: Build the source distribution
+        if: matrix.arch == 'x86_64'
+        run: python -m build --sdist -o dist
+      - name: Verify installation without a host Java runtime
+        run: |
+          python -m twine check --strict dist/*
+          python -m pip install --only-binary=:all: dist/*.whl
+          python -m pip check
+          python scripts/check_bundled_runtime.py
+          python scripts/check_python_install.py --data-dir "$RUNNER_TEMP/fqdb-release-test"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: dist-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  images:
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - {runner: ubuntu-24.04, arch: amd64}
+          - {runner: ubuntu-24.04-arm, arch: arm64}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Test native image and stage it by immutable digest
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
         run: |
-          if owner=$(gh release view "$TAG" --json author,isDraft --jq 'if .isDraft then "draft" else .author.login end'); then
-            # A manually published release starts its own release-event workflow.
-            [[ "$owner" == "github-actions[bot]" ]] || exit 0
-          else
-            ref=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq '.object | [.type, .sha] | @tsv')
-            read -r type object <<< "$ref"
-            if [[ "$type" == "tag" ]]; then
-              notes="$RUNNER_TEMP/fqdb-release-notes.md"
-              gh api "repos/$GH_REPO/git/tags/$object" --jq '.message' > "$notes"
-              gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$notes"
-            else
-              gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes
-            fi
-          fi
-          # A release created with GITHUB_TOKEN does not start a release-event workflow.
-          echo "publish=true" >> "$GITHUB_OUTPUT"
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx create --driver docker-container --use
+          docker buildx build --platform linux/${{ matrix.arch }} --load -t fqdb-release .
+          docker run --rm -i --network none fqdb-release python - < scripts/check_bundled_runtime.py
+          docker buildx build --platform linux/${{ matrix.arch }} --metadata-file image.json \
+            --output "type=image,name=$image,push-by-digest=true,name-canonical=true,push=true" .
+          jq -er '."containerimage.digest"' image.json > digest-${{ matrix.arch }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: image-${{ matrix.arch }}
+          path: digest-${{ matrix.arch }}
 
-  build:
-    needs: release-tag
-    if: >-
-      !cancelled() && (github.event_name == 'release' || needs.release-tag.outputs.publish == 'true')
+  publish:
+    needs: [build, images]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
-      contents: read
+      id-token: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+          pattern: dist-*
+          merge-multiple: true
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          python-version: '3.11'
-      - name: Verify release tag
+          pattern: image-*
+          merge-multiple: true
+          path: images
+      - name: Confirm complete release artifacts
         run: |
+          test "$(find dist -name '*.whl' | wc -l)" -eq 3
+          test "$(find dist -name '*.tar.gz' | wc -l)" -eq 1
+          test -s images/digest-amd64 && test -s images/digest-arm64
           python - <<'PY'
-          import os
-          import tomllib
-
-          with open('pyproject.toml', 'rb') as file:
-              project = tomllib.load(file)['project']
-          expected = f"v{project['version']}"
-          if project['name'] != 'fqdb' or os.environ['GITHUB_REF_NAME'] != expected:
-              raise SystemExit(f"Expected a release tagged {expected} for fqdb")
+          import hashlib, json, os
+          from pathlib import Path
+          from urllib.error import HTTPError
+          from urllib.request import urlopen
+          version = os.environ["GITHUB_REF_NAME"].removeprefix("v")
+          try:
+              with urlopen(f"https://pypi.org/pypi/fqdb/{version}/json", timeout=20) as response:
+                  published = json.load(response)["urls"]
+          except HTTPError as exc:
+              if exc.code != 404:
+                  raise
+              published = []
+          for item in published:
+              artifact = Path("dist") / item["filename"]
+              if not artifact.is_file() or hashlib.sha256(artifact.read_bytes()).hexdigest() != item["digests"]["sha256"]:
+                  raise SystemExit(f"Public artifact differs from this build: {artifact.name}")
           PY
-      - name: Build and check distributions
-        run: |
-          python -m pip install 'build>=1.2,<2' 'twine>=6,<8'
-          python -m build
-          python -m twine check --strict dist/*
-      - name: Verify installed wheel
-        run: |
-          python -m pip install --only-binary=:all: dist/fqdb-*.whl
-          python -m pip check
-          python scripts/check_python_install.py --data-dir "$RUNNER_TEMP/fqdb-release-test"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1
         with:
-          name: pypi-distributions
-          path: |
-            dist/fqdb-*.whl
-            dist/fqdb-*.tar.gz
-          if-no-files-found: error
-
-  publish:
-    needs: build
-    if: "!cancelled() && needs.build.result == 'success'"
+          skip-existing: true
+  release:
+    needs: publish
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      id-token: write
+      contents: write
+      packages: write
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: pypi-distributions
-          path: dist
-      - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+          pattern: image-*
+          merge-multiple: true
+          path: images
+      - name: Publish the multi-platform tag and GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          version="${GITHUB_REF_NAME#v}"
+          tags=(--tag "$image:$version")
+          release=()
+          if [[ "$version" =~ ^[0-9]+(\.[0-9]+)+$ ]]; then
+            tags+=(--tag "$image:latest")
+          else
+            release+=(--prerelease --latest=false)
+          fi
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx imagetools create "${tags[@]}" \
+            "$image@$(cat images/digest-amd64)" "$image@$(cat images/digest-arm64)"
+          docker buildx imagetools inspect "$image:$version"
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            ref=$(gh api "repos/$GH_REPO/git/ref/tags/$GITHUB_REF_NAME" --jq '.object | [.type, .sha] | @tsv')
+            read -r type object <<< "$ref"
+            if [[ "$type" == "tag" ]]; then
+              gh api "repos/$GH_REPO/git/tags/$object" --jq '.message' > "$RUNNER_TEMP/release-notes.md"
+              release+=(--notes-file "$RUNNER_TEMP/release-notes.md")
+            else
+              release+=(--generate-notes)
+            fi
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" "${release[@]}"
+          fi

@@ -3,6 +3,7 @@ from ipaddress import IPv4Network
 from pathlib import Path
 import threading
 import tomllib
+from unittest.mock import Mock
 
 import pytest
 
@@ -85,6 +86,19 @@ def test_seed_bridge_cannot_forward_to_other_interfaces_or_a_changed_target():
                 assert not handler.accepting and not handler.clients
 
     asyncio.run(asyncio.wait_for(exercise(), 5))
+
+
+def test_pause_closes_a_connection_cancelled_before_forward_starts():
+    async def exercise():
+        handler = _Bridge(lambda: None, threading.Event())
+        handler.accepting = True
+        writer = Mock()
+        handler.accept(None, writer)
+        await handler.pause()
+        assert not handler.clients
+        writer.close.assert_called_once_with()
+
+    asyncio.run(exercise())
 
 
 def test_credential_listing_and_revocation_never_repeat_a_device_secret(monkeypatch):

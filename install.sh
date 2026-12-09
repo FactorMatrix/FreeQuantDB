@@ -35,30 +35,25 @@ main() {
     trap 'exit 130' INT
     trap 'exit 143' TERM
 
-    checkout="$source_dir"
     if [[ ! -e "$source_dir" ]]; then
         work_dir="$(mktemp -d "$install_dir/.install.XXXXXX")"
-        archive_url="https://github.com/FactorMatrix/FreeQuantDB/archive/refs/heads/main.tar.gz"
-        curl -fsSL "$archive_url" -o "$work_dir/source.tar.gz"
-        tar -xzf "$work_dir/source.tar.gz" -C "$work_dir"
-        checkout="$work_dir/FreeQuantDB-main"
+        curl -fsSL 'https://raw.githubusercontent.com/FactorMatrix/FreeQuantDB/v0.2.0rc1/compose.yaml' \
+            -o "$work_dir/compose.yaml"
+        mkdir -p -- "$source_dir"
+        mv -- "$work_dir/compose.yaml" "$source_dir/compose.yaml"
     fi
-    if [[ ! -f "$checkout/compose.yaml" || ! -f "$checkout/Dockerfile" ]]; then
-        printf '项目文件缺少 Compose 配置或 Dockerfile。请检查 %s。\n' "$source_dir" >&2
+    if [[ ! -f "$source_dir/compose.yaml" ]]; then
+        printf '安装目录缺少 Compose 配置。请检查 %s。\n' "$source_dir" >&2
         return 1
-    fi
-    if [[ "$checkout" != "$source_dir" ]]; then
-        mv -- "$checkout" "$source_dir"
     fi
 
     project_name="${COMPOSE_PROJECT_NAME:-fqdb-docker}"
-    export FQDB_IMAGE="${FQDB_IMAGE:-$project_name:local}"
     compose=(docker compose -p "$project_name")
     if [[ -f "$install_dir/.env" ]]; then
         compose+=(--env-file "$install_dir/.env")
     fi
     compose+=(-f "$source_dir/compose.yaml")
-    "${compose[@]}" up -d --build --wait
+    "${compose[@]}" up -d --pull missing --no-build --wait
     printf 'FreeQuantDB 已启动。请打开下方的管理地址。\n'
     "${compose[@]}" exec -T fqdb fqdb gateway --url-only </dev/null
 }

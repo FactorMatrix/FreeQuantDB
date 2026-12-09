@@ -17,6 +17,9 @@ def timeline_package(period, daily_rows, *, local="available", magnet="available
     return {
         "period": period,
         "daily_rows": daily_rows,
+        "period_kind": {4: "year", 6: "month", 8: "day"}[len(period)],
+        "end_date": max(daily_rows),
+        "path": f"{period}.parquet.json",
         "start_date": min(day for day, rows in daily_rows.items() if rows),
         "local_status": local,
         "magnet_status": magnet,

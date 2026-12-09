@@ -1,0 +1,113 @@
+"""Build the Java core from a checkout and ship it in both Python distributions."""
+
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import subprocess
+import sys
+
+from setuptools import Distribution, find_packages, setup
+from setuptools.command.bdist_wheel import bdist_wheel
+from setuptools.command.build_py import build_py
+from setuptools.command.sdist import sdist
+
+
+ROOT = Path(__file__).resolve().parent
+PACKAGE_JAR = Path("fqdb/_jvm/fqdb-core.jar")
+
+
+def copy_core(package_root):
+    jar = ROOT / "python/src" / PACKAGE_JAR
+    if not jar.is_file():
+        maven = shutil.which("mvn")
+        if not maven:
+            raise RuntimeError(
+                "Building a FreeQuantDB checkout requires Maven and JDK 17. "
+                "Source distributions include the core JAR. Wheels also include the Java runtime."
+            )
+        subprocess.run(
+            [maven, "--batch-mode", "--no-transfer-progress", "-DskipTests", "package"],
+            cwd=ROOT / "backend",
+            check=True,
+        )
+        jar = ROOT / "backend/target/fqdb-core.jar"
+    destination = Path(package_root) / PACKAGE_JAR
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if not destination.exists() or not destination.samefile(jar):
+        shutil.copyfile(jar, destination)
+
+
+def link_runtime(destination):
+    if destination.exists():
+        shutil.rmtree(destination)
+    supplied = os.environ.get("FQDB_BUILD_JAVA_RUNTIME")
+    if supplied:
+        # A container build can reuse an already linked runtime for its target architecture.
+        runtime = Path(supplied)
+        shutil.copytree(runtime, destination)
+    else:
+        jlink_name = "jlink.exe" if os.name == "nt" else "jlink"
+        home = os.environ.get("JAVA_HOME")
+        jlink = Path(home, "bin", jlink_name) if home else shutil.which(jlink_name)
+        if not jlink or not Path(jlink).is_file():
+            raise RuntimeError("Building a platform wheel requires JDK 17 with jlink.")
+        subprocess.run([
+            str(jlink), "--module-path", str(Path(jlink).resolve().parents[1] / "jmods"),
+            "--add-modules", (ROOT / "backend/runtime-modules.txt").read_text().strip(),
+            "--strip-debug", "--no-header-files", "--no-man-pages", "--compress=2", "--output", str(destination),
+        ], check=True)
+    if sys.platform == "linux":
+        # Jackson uses java.beans from java.desktop. Our headless subprocess never opens X11 or ALSA.
+        for library in ("libawt_xawt.so", "libjsound.so", "libjawt.so", "libsplashscreen.so"):
+            (destination / "lib" / library).unlink(missing_ok=True)
+    executable = destination / "bin" / ("java.exe" if os.name == "nt" else "java")
+    settings = subprocess.run([executable, "-XshowSettings:properties", "-version"],
+                              capture_output=True, text=True, errors="replace", check=True).stderr
+    machine = platform.machine().lower()
+    expected_arch = {"x86_64": "amd64", "arm64": "aarch64"}.get(machine, machine)
+    if not re.search(r"(?m)^\s*java\.specification\.version\s*=\s*17\s*$", settings) or not re.search(
+        rf"(?m)^\s*os\.arch\s*=\s*{re.escape(expected_arch)}\s*$", settings
+    ):
+        raise RuntimeError(f"The platform wheel requires Java 17 for {machine}.")
+
+
+class BuildPy(build_py):
+    def run(self):
+        super().run()
+        assets = ROOT / "frontend"
+        for source in assets.rglob("*"):
+            if source.suffix in {".html", ".css", ".js", ".png", ".svg", ".woff2", ".txt"} and source.is_file():
+                destination = Path(self.build_lib) / "fqdb/frontend/static" / source.relative_to(assets)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, destination)
+        copy_core(self.build_lib)
+        if not self.editable_mode:
+            link_runtime((Path(self.build_lib) / PACKAGE_JAR).parent / "runtime")
+
+
+class PlatformDistribution(Distribution):
+    def has_ext_modules(self):
+        # The JRE is OS/architecture specific; the Python API has no CPython ABI dependency.
+        return True
+
+
+class PlatformWheel(bdist_wheel):
+    def get_tag(self):
+        _, _, platform = super().get_tag()
+        return "py3", "none", platform
+
+
+class SourceDistribution(sdist):
+    def make_release_tree(self, base_dir, files):
+        super().make_release_tree(base_dir, files)
+        copy_core(Path(base_dir) / "python/src")
+
+
+setup(
+    packages=[*find_packages("python/src"), "fqdb.bt"],
+    package_dir={"": "python/src", "fqdb.bt": "libtorrent/fqdb_bt"},
+    distclass=PlatformDistribution,
+    cmdclass={"build_py": BuildPy, "bdist_wheel": PlatformWheel, "sdist": SourceDistribution},
+)

@@ -101,6 +101,14 @@ def test_daily_schedule_uses_requested_timezone_and_dst():
     before = datetime(2026, 3, 8, 5, 0, tzinfo=timezone.utc).timestamp()
     skipped = next_run({"at": "02:30", "timezone": "America/New_York"}, before)
     assert datetime.fromtimestamp(skipped, timezone.utc).isoformat() == "2026-03-08T07:30:00+00:00"
+    # The repeated 01:30 in autumn may schedule only the first fold.
+    local = {"at": "T013000", "timezone": "America/New_York"}
+    before_fold = datetime(2026, 11, 1, 5, 0, tzinfo=timezone.utc)
+    after_first = datetime(2026, 11, 1, 6, 0, tzinfo=timezone.utc)
+    first = next_run(local, before_fold.timestamp())
+    next_day = next_run(local, after_first.timestamp())
+    assert datetime.fromtimestamp(first, timezone.utc).isoformat() == "2026-11-01T05:30:00+00:00"
+    assert datetime.fromtimestamp(next_day, timezone.utc).isoformat() == "2026-11-02T06:30:00+00:00"
 
 
 def test_async_check_and_direct_check_leave_status_available(data_root, monkeypatch):

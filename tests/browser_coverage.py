@@ -748,6 +748,82 @@ def check_explicit_close(page):
     expect(trigger).to_be_focused()
 
 
+def check_loading_retry_and_stale_response(page):
+    endpoint = "**/api/console/coverage?**"
+    stocks = page.locator('[data-coverage-select="cn/stock/base/1d"]')
+    calendar = page.locator('[data-coverage-row="xx/market/calendar/daily"]')
+    calendar_year = timeline_cell(calendar, "year", "2025")
+    details = page.locator("#coverage-details:modal")
+    status = details.locator("#coverage-status")
+    view = details.locator("#coverage-view")
+    close = details.get_by_role("button", name="关闭", exact=True)
+    held = []
+
+    def intercept(route):
+        held.append(route)
+
+    def waiting():
+        expect(status).to_have_text("正在读取覆盖…")
+        expect(view).to_have_attribute("aria-busy", "true")
+        expect(close).to_be_visible()
+
+    page.route(endpoint, intercept)
+    try:
+        with page.expect_request(endpoint):
+            stocks.click()
+        waiting()
+        expect(details.locator("#coverage-selected-name")).to_be_focused()
+        close.click()
+        expect(stocks).to_be_focused()
+        stocks.click()
+        waiting()
+        assert len(held) == 1, "Reopening a loading range should share its request."
+
+        close.click()
+        with page.expect_request(endpoint):
+            calendar_year.click()
+        waiting()
+        assert len(held) == 2
+        with page.expect_response(endpoint):
+            held[1].continue_()
+        year = details.locator('[data-coverage-year="2025"]')
+        january = details.locator('[data-coverage-month="202501"]')
+        expect(january).to_have_attribute("aria-pressed", "true")
+        expect(status).to_be_hidden()
+        original_year = year.element_handle()
+        with page.expect_response(endpoint) as stale:
+            held[0].continue_()
+        stale.value.finished()
+        expect(details.locator("#coverage-selected-name")).to_contain_text("合成日历")
+        expect(january).to_have_attribute("aria-pressed", "true")
+
+        february = details.locator('[data-coverage-month="202502"]')
+        with page.expect_request(endpoint) as original:
+            february.click()
+        waiting()
+        close.focus()
+        with page.expect_response(endpoint):
+            held[2].fulfill(status=503, json={"error": "合成覆盖读取失败"})
+        expect(status).to_contain_text("合成覆盖读取失败")
+        expect(close).to_be_focused()
+        expect(january).to_have_attribute("aria-pressed", "true")
+        expect(view).not_to_have_attribute("aria-busy", "true")
+        with page.expect_request(endpoint) as repeated:
+            status.get_by_role("button", name="重试", exact=True).click()
+        waiting()
+        assert repeated.value.url == original.value.url and len(held) == 4
+        with page.expect_response(endpoint):
+            held[3].continue_()
+        expect(february).to_have_attribute("aria-pressed", "true")
+        expect(february).to_be_focused()
+        expect(status).to_be_hidden()
+        assert year.evaluate("(element, before) => element === before", original_year)
+        close.click()
+        expect(calendar_year).to_be_focused()
+    finally:
+        page.unroute(endpoint, intercept)
+
+
 def check_dialog_size(page, *, touch=False, short=False):
     def activate(button):
         if touch:
@@ -1389,8 +1465,10 @@ def main():
             page.on("pageerror", lambda exc: errors.append(str(exc)))
             try:
                 page.goto(addr)
+                expect(page.locator("#fqdb-workbench")).to_have_attribute("data-vue-version", "3.5.13")
                 check_daily_missing(page)
                 check_explicit_close(page)
+                check_loading_retry_and_stale_response(page)
                 page.set_viewport_size({"width": 1440, "height": 1100})
                 check_dialog_size(page)
                 page.set_viewport_size({"width": 1366, "height": 900})

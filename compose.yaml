@@ -1,8 +1,6 @@
 services:
   fqdb:
-    image: ${FQDB_IMAGE:-freequantdb:local}
-    build: .
-    pull_policy: build
+    image: ${FQDB_IMAGE:-ghcr.io/factormatrix/freequantdb:0.2.0rc1}
     restart: unless-stopped
     stop_grace_period: 45s
     environment:

@@ -1,0 +1,42 @@
+"""Verify an installed wheel's offline core and browser assets without a host JRE."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+
+os.environ["FQDB_AUTOSTART"] = "0"
+
+from fqdb.backend.spring import _command
+from fqdb.bt import engine
+from fqdb.frontend import STATIC_DIR
+
+
+def main():
+    os.environ.pop("JAVA_HOME", None)
+    os.environ["PATH"] = ""
+    command = _command()
+    jar = Path(command[-1])
+    runtime = jar.parent / "runtime" / "bin" / ("java.exe" if os.name == "nt" else "java")
+    assert jar.is_file() and runtime.samefile(command[0])
+    for name in ("brand.png", "favicon.png"):
+        assert (STATIC_DIR / name).read_bytes().startswith(b"\x89PNG\r\n\x1a\n"), name
+    for name in ("vue.runtime.esm-browser.prod.js", "VUE-LICENSE.txt"):
+        assert (STATIC_DIR / "vendor" / name).stat().st_size > 0, name
+    assert callable(engine.lt.session)
+    requests = {
+        "-1": {"generation": "SYNTHETIC-install", "today": "2025-01-02"},
+        "2": {"kind": "management", "operation": "seeding.history",
+              "args": {"active": [], "verified": [], "uploading": [], "keepOld": False}},
+    }
+    messages = "".join(f"{key}\t{json.dumps(value)}\n" for key, value in requests.items())
+    response = subprocess.run(command, input=messages, text=True, capture_output=True, timeout=30, check=True)
+    replies = dict(line.split("\t", 1) for line in response.stdout.splitlines())
+    assert {key: json.loads(value) for key, value in replies.items()} == {
+        "-1": {"result": {"needs_snapshot": True}}, "2": {"result": []}
+    }, response
+    print(f"Bundled runtime and workbench verified from {jar.parent.parent}.")
+
+
+if __name__ == "__main__":
+    main()

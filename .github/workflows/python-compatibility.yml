@@ -10,6 +10,49 @@ permissions:
   contents: read
 
 jobs:
+  packaged-core:
+    name: Installed Java core / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        os: [windows-2025, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        if: runner.os == 'Windows'
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        if: runner.os == 'Windows'
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - name: Install Windows wheel and bundled Java runtime
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          python -m pip install build
+          python -m build --wheel
+          wheel=(dist/fqdb-*.whl)
+          python -m pip install "${wheel[0]}"
+      - name: Build ARM64 container
+        if: runner.os == 'Linux'
+        run: docker build -t fqdb-core-test .
+      - name: Start installed core and exchange a request offline
+        shell: bash
+        env:
+          FQDB_AUTOSTART: '0'
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            docker run --rm -i --network none fqdb-core-test python - < scripts/check_bundled_runtime.py
+          else
+            python scripts/check_bundled_runtime.py
+          fi
+
   installed-wheel:
     name: CPython ${{ matrix.python }} / Linux
     runs-on: ubuntu-24.04
@@ -46,6 +89,14 @@ jobs:
           } >> "$GITHUB_ENV"
       - name: Prepare build tools
         run: python -m pip install --upgrade pip setuptools wheel build
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - name: Test Java core
+        if: matrix.python == '3.11'
+        run: mvn --batch-mode --no-transfer-progress -f backend/pom.xml verify
       - name: Prepare native compiler dependencies
         if: matrix.native == 'source'
         run: |
@@ -71,7 +122,7 @@ jobs:
           --data-dir "$RUNNER_TEMP/fqdb-install-check"
           --report "$RUNNER_TEMP/fqdb-evidence/installed-wheel.json"
       - name: Compile package and tools with this interpreter
-        run: python -m compileall -q src/fqdb scripts
+        run: python -m compileall -q python/src libtorrent/fqdb_bt scripts
       - name: Run synthetic native and application regression
         run: >-
           python -m pytest -q

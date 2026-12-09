@@ -8,13 +8,15 @@ source .venvs/FQDB/bin/activate
 python -m pip install '.[dev]'
 ```
 
+从源码打包需 JDK 17 和 Maven 3.6.3 或更高版本。开发时运行 `mvn -f backend/pom.xml verify` 构建工作台内核。面向 Windows x86-64、Linux x86-64 和 Linux ARM64 的 wheel 包含 Spring Boot JAR、精简的 Java 17 运行环境和已经构建的网页。pip 按操作系统和架构选择 wheel，首次启动可离线运行。源码包用于开发者自行构建。Docker 镜像也包含运行环境。
+
 Python 包依赖 libtorrent、PyArrow 和 Pandas 等组件。缺少 libtorrent 绑定时，可通过 `scripts/build_libtorrent.py` 构建。[官方绑定文档](https://libtorrent.org/python_binding.html)
 
 使用仓库外的独立目录运行合成数据测试。
 
 ```bash
 FQDB_TEST_DATA_ROOT=/path/to/fqdb-tests python -m pytest -q
-python -m ruff check src tests examples scripts
+python -m ruff check python libtorrent tests examples scripts
 ```
 
 安装 wheel 后，可以用 `python scripts/check_python_install.py -d /path/to/fqdb-install-check` 验证已安装的 SDK、CLI 和网页。测试目录须为空或尚未创建。

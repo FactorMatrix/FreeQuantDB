@@ -1,0 +1,404 @@
+package org.freequantdb.core.coverage;
+
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+import org.springframework.stereotype.Service;
+
+/** Coverage and download state for the years, months and days in one dataset dialog. */
+@Service
+public class CoverageService {
+    private static final List<String> DOWNLOAD_PRIORITY = List.of("downloading", "revision", "missing", "ready");
+    private static final String YEAR_RANGE_ERROR = "年份范围应为连续的 1 至 100 年。";
+
+    public Map<String, Object> calculate(Map<String, Object> index, List<Map<String, Object>> packages,
+            String dataDir, LocalDate today, Integer firstYear, Integer lastYear, Integer year, Integer month) {
+        return prepare(index, packages, dataDir, today).calculate(firstYear, lastYear, year, month);
+    }
+
+    /** Reuse this instance for all dialog windows on the same snapshot, dataset and service date. */
+    public Prepared prepare(Map<String, Object> index, List<Map<String, Object>> packages,
+            String dataDir, LocalDate today) {
+        return new Prepared(index, packages, dataDir, today);
+    }
+
+    public static final class Prepared {
+        private final String dataDir;
+        private final LocalDate today;
+        private final Object scope;
+        private final boolean eventDataset;
+        private final Coverage coverage;
+        private final Map<String, Integer> declaredMonths = new HashMap<>();
+        private final String firstDeclaredYear;
+        private final String lastDeclaredYear;
+        private final String latestLocal;
+        private final String latestPackage;
+
+        private Prepared(Map<String, Object> index, List<Map<String, Object>> packages,
+                String dataDir, LocalDate today) {
+            this.dataDir = dataDir;
+            this.today = today;
+            scope = index.get("scope");
+            eventDataset = "event".equals(index.get("kind"));
+            Map<String, String> states = fields(index, "period_states");
+            Map<String, String> provided = fields(index, "provided_range");
+            String cutoff = today.toString();
+            String start = provided.getOrDefault("start_date", "0001-01-01");
+            String end = earlier(cutoff, provided.get("end_date"));
+            coverage = new Coverage(Map.copyOf(states), start, end, cutoff);
+            String earliest = null;
+            String latest = null;
+            String local = null;
+            String published = null;
+            List<String> dates = new ArrayList<>(states.keySet());
+            dates.addAll(provided.values());
+            for (String date : dates) {
+                earliest = earlier(earliest, date);
+                latest = later(latest, date);
+                declaredMonths.merge(date.substring(0, 4), monthOf(date), Integer::max);
+            }
+            for (Map<String, Object> p : packages) {
+                String from = (String) p.get("start_date");
+                String until = (String) p.get("end_date");
+                String period = (String) p.get("period");
+                earliest = earlier(earliest, from);
+                published = later(published, until);
+                declaredMonths.merge(period.substring(0, 4), monthOf(until), Integer::max);
+                String download = downloadStatus(p);
+                if ("ready".equals(download)) {
+                    Map<String, String> observed = fields(p, "observed");
+                    String actualEnd = observed.get("end_date");
+                    local = later(local, actualEnd == null || actualEnd.isEmpty() ? until : actualEnd);
+                }
+                coverage.addPackage(p, period, download, from.compareTo(cutoff) <= 0);
+            }
+            latest = later(latest, published);
+            firstDeclaredYear = earliest == null ? null : earliest.substring(0, 4);
+            lastDeclaredYear = latest == null ? null : latest.substring(0, 4);
+            latestLocal = local;
+            latestPackage = published;
+        }
+
+        public Map<String, Object> calculate(Integer firstYear, Integer lastYear, Integer year, Integer month) {
+            validate(firstYear, 9999, "起始年份");
+            validate(lastYear, 9999, "结束年份");
+            validate(year, 9999, "选中年份");
+            validate(month, 12, "选中月份");
+            if (firstYear != null && lastYear != null && firstYear > lastYear) {
+                throw new IllegalArgumentException(YEAR_RANGE_ERROR);
+            }
+            int current = today.getYear();
+            int last = lastYear == null ? current : Math.min(lastYear, current);
+            int first = firstYear == null ? Math.max(1, last - 9) : Math.min(firstYear, current);
+            if (last - first >= 100) {
+                throw new IllegalArgumentException(YEAR_RANGE_ERROR);
+            }
+            int focus = year == null ? last : Math.min(year, current);
+            if (focus < first || focus > last) {
+                throw new IllegalArgumentException("选中年份应在显示范围内。");
+            }
+
+            String focusYear = yearText(focus);
+            int lastMonth = focus == current ? today.getMonthValue() : 12;
+            int defaultMonth = focus == current ? lastMonth : declaredMonths.getOrDefault(focusYear, 1);
+            int selectedMonth = month == null ? defaultMonth : Math.min(month, lastMonth);
+            YearMonth selected = YearMonth.of(focus, selectedMonth);
+            List<Map<String, Object>> years = new ArrayList<>();
+            List<Map<String, Object>> months = new ArrayList<>();
+            List<Map<String, Object>> days = new ArrayList<>();
+            for (int n = first; n <= last; n++) {
+                years.add(coverage.year(n).detail());
+            }
+            for (int n = 1; n <= lastMonth; n++) {
+                YearMonth ym = YearMonth.of(focus, n);
+                months.add(coverage.month(ym).detail());
+            }
+            int dayLimit = selected.equals(YearMonth.from(today)) ? today.getDayOfMonth() : selected.lengthOfMonth();
+            for (int n = 1; n <= dayLimit; n++) {
+                LocalDate date = selected.atDay(n);
+                days.add(coverage.day(date.toString()).asResult(date.format(DateTimeFormatter.BASIC_ISO_DATE)));
+            }
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("today", today.toString());
+            result.put("data_dir", dataDir);
+            result.put("scope", scope);
+            result.put("event_dataset", eventDataset);
+            result.put("first_year", firstDeclaredYear);
+            result.put("last_year", lastDeclaredYear);
+            result.put("window_start", yearText(first));
+            result.put("window_end", yearText(last));
+            result.put("year", focusYear);
+            result.put("month", selected.toString().substring(5));
+            result.put("latest_local", latestLocal);
+            result.put("latest_published", latestPackage);
+            result.put("years", years);
+            result.put("months", months);
+            result.put("days", days);
+            return result;
+        }
+
+        public Map<String, Object> timeline() {
+            int current = today.getYear();
+            int first = firstDeclaredYear == null ? current : Math.max(current - 99, Integer.parseInt(firstDeclaredYear));
+            List<Map<String, Object>> years = new ArrayList<>();
+            for (int y = first; y < current; y++) {
+                years.add(coverage.year(y).tile());
+            }
+            List<Map<String, Object>> months = new ArrayList<>();
+            for (int m = 1; m < today.getMonthValue(); m++) {
+                months.add(coverage.month(YearMonth.of(current, m)).tile());
+            }
+            List<Map<String, Object>> days = new ArrayList<>();
+            for (int n = 1; n <= today.getDayOfMonth(); n++) {
+                LocalDate day = today.withDayOfMonth(n);
+                boolean inRange = !day.isBefore(coverage.start) && !day.isAfter(coverage.end);
+                String state = inRange ? coverage.day(day.toString()).status() : "no_data";
+                days.add(tile(day.format(DateTimeFormatter.BASIC_ISO_DATE), state, "revision".equals(state)));
+            }
+            return Map.of("year", years, "month", months, "day", days);
+        }
+    }
+
+    private static void validate(Integer n, int max, String label) {
+        if (n != null && (n < 1 || n > max)) {
+            throw new IllegalArgumentException("无效的" + label + "。");
+        }
+    }
+
+    private static String yearText(int year) {
+        return LocalDate.of(year, 1, 1).toString().substring(0, 4);
+    }
+
+    private static int monthOf(String isoDate) {
+        return Integer.parseInt(isoDate, 5, 7, 10);
+    }
+
+    private static String earlier(String a, String b) {
+        return b == null || (a != null && a.compareTo(b) <= 0) ? a : b;
+    }
+
+    private static String later(String a, String b) {
+        return b == null || (a != null && a.compareTo(b) >= 0) ? a : b;
+    }
+
+    @SuppressWarnings("unchecked") // Dataset declarations and package inspection rows are JSON objects.
+    private static <T> Map<String, T> fields(Map<String, Object> row, String name) {
+        return row.get(name) == null ? Map.of() : (Map<String, T>) row.get(name);
+    }
+
+    private static String downloadStatus(Map<String, Object> row) {
+        if ("available".equals(row.get("local_status"))) return "ready";
+        if (!"available".equals(row.get("magnet_status"))) return null;
+        if ("downloading".equals(fields(row, "task").get("status"))) return "downloading";
+        return "new_version".equals(row.get("local_status")) ? "revision" : "missing";
+    }
+
+    private record Day(int specificity, Long rows, String download, String path) {
+        static final Day EMPTY = new Day(0, 0L, null, null);
+        static final Day UNKNOWN = new Day(0, null, null, null);
+
+        String status() {
+            return rows == null ? "no_data" : rows == 0 ? "empty" : download == null ? "no_data" : download;
+        }
+
+        Map<String, Object> asResult(String period) {
+            String state = status();
+            boolean hasData = !"empty".equals(state) && !"no_data".equals(state);
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("period", period);
+            row.put("rows", "no_data".equals(state) ? null : rows);
+            row.put("data_status", hasData ? "data" : state);
+            row.put("download_status", hasData ? download : null);
+            if (hasData) row.put("path", path);
+            return row;
+        }
+    }
+
+    private record Archive(String status, long rows) {}
+
+    private static Map<String, Object> tile(String period, String status, boolean revision) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("period", period);
+        result.put("status", status);
+        if (revision) result.put("revision", true);
+        return result;
+    }
+
+    private record Bucket(Map<String, Object> detail, boolean containsRevision) {
+        Map<String, Object> tile() {
+            String status = (String) detail.get("archive_status");
+            boolean revision = "revision".equals(status) || (status == null && containsRevision);
+            return CoverageService.tile((String) detail.get("period"), status, revision);
+        }
+    }
+
+    /** Request-local declarations. Native month archives take precedence over a month's share of a year archive. */
+    private static final class Coverage {
+        private final Map<String, String> states;
+        private final LocalDate start;
+        private final LocalDate end;
+        private final String first;
+        private final String last;
+        private final String cutoff;
+        private final Map<String, Day> records = new HashMap<>();
+        private final Map<String, Map<String, Integer>> counts = new HashMap<>();
+        private final Map<String, Map<String, Integer>> kinds = new HashMap<>();
+        private final Map<String, List<String>> revisions = new HashMap<>();
+        private final Map<String, Archive> nativeArchives = new HashMap<>();
+        private final Map<String, Archive> monthsInYears = new HashMap<>();
+        private final Map<String, Bucket> buckets = new ConcurrentHashMap<>();
+
+        Coverage(Map<String, String> states, String first, String last, String cutoff) {
+            this.states = states;
+            this.first = first;
+            this.last = last;
+            this.start = LocalDate.parse(first);
+            this.end = LocalDate.parse(last);
+            this.cutoff = cutoff;
+        }
+
+        void addPackage(Map<String, Object> p, String period, String download, boolean started) {
+            String path = (String) p.get("path");
+            Map<String, Number> daily = fields(p, "daily_rows");
+            var revisedPeriods = new LinkedHashSet<String>();
+            boolean revision = started && "revision".equals(download);
+            if (revision) revisedPeriods.add(period.substring(0, 4));
+            for (var entry : daily.entrySet()) {
+                String date = entry.getKey();
+                Long rows = entry.getValue() == null ? null : entry.getValue().longValue();
+                if (revision && rows != null && rows > 0 && date.compareTo(cutoff) <= 0) {
+                    revisedPeriods.add(date.substring(0, 7).replace("-", ""));
+                }
+                if (date.compareTo(first) < 0 || date.compareTo(last) > 0) continue;
+                Day old = records.get(date);
+                // A day outranks a month, which outranks a year. Equal specificity keeps the last declaration.
+                if (old == null || old.specificity() <= period.length()) {
+                    records.put(date, new Day(period.length(), rows, download, path));
+                }
+            }
+            if (started) {
+                for (int len = 4; len <= Math.min(period.length(), 6); len += 2) {
+                    String key = period.substring(0, len);
+                    counts.computeIfAbsent(key, ignored -> new LinkedHashMap<>())
+                            .merge((String) p.get("status"), 1, Integer::sum);
+                    kinds.computeIfAbsent(key, ignored -> new LinkedHashMap<>())
+                            .merge((String) p.get("period_kind"), 1, Integer::sum);
+                }
+                for (String revised : revisedPeriods) {
+                    revisions.computeIfAbsent(revised, ignored -> new ArrayList<>()).add(path);
+                }
+            }
+            if (download != null && (period.length() == 4 || period.length() == 6)) {
+                addArchive(period, download, daily);
+            }
+        }
+
+        private void addArchive(String period, String status, Map<String, Number> daily) {
+            int year = Integer.parseInt(period.substring(0, 4));
+            boolean annual = period.length() == 4;
+            YearMonth ym = YearMonth.of(year, annual ? 1 : Integer.parseInt(period.substring(4)));
+            LocalDate until = annual ? LocalDate.of(year, 12, 31) : ym.atEndOfMonth();
+            if (until.toString().compareTo(cutoff) >= 0) return;
+            LocalDate from = ym.atDay(1).isBefore(start) ? start : ym.atDay(1);
+            if (until.isAfter(end)) until = end;
+            long total = 0;
+            long[] byMonth = new long[13];
+            for (LocalDate d = from; !d.isAfter(until); d = d.plusDays(1)) {
+                String key = d.toString();
+                Number value = daily.get(key);
+                if (value == null) {
+                    if (!"empty".equals(states.get(key))) return;
+                } else {
+                    total += value.longValue();
+                    byMonth[d.getMonthValue()] += value.longValue();
+                }
+            }
+            if (total == 0) return;
+            nativeArchives.put(period, new Archive(status, total));
+            if (annual) {
+                for (int m = 1; m <= 12; m++) {
+                    if (byMonth[m] > 0) {
+                        String key = YearMonth.of(year, m).toString().replace("-", "");
+                        monthsInYears.put(key, new Archive(status, byMonth[m]));
+                    }
+                }
+            }
+        }
+
+        Day day(String isoDate) {
+            Day declared = records.get(isoDate);
+            if (declared != null) return declared;
+            return "empty".equals(states.get(isoDate)) ? Day.EMPTY : Day.UNKNOWN;
+        }
+
+        Bucket year(int y) {
+            return buckets.computeIfAbsent(yearText(y),
+                    key -> buildBucket(key, LocalDate.of(y, 1, 1), LocalDate.of(y, 12, 31)));
+        }
+
+        Bucket month(YearMonth ym) {
+            return buckets.computeIfAbsent(ym.toString().replace("-", ""),
+                    key -> buildBucket(key, ym.atDay(1), ym.atEndOfMonth()));
+        }
+
+        private Bucket buildBucket(String period, LocalDate from, LocalDate until) {
+            LocalDate lower = from.isBefore(start) ? start : from;
+            LocalDate upper = until.isAfter(end) ? end : until;
+            Map<String, Integer> tally = new HashMap<>();
+            long rows = 0;
+            int dataDays = 0;
+            for (LocalDate d = lower; !d.isAfter(upper); d = d.plusDays(1)) {
+                Day day = day(d.toString());
+                String status = day.status();
+                tally.merge(status, 1, Integer::sum);
+                if (!"no_data".equals(status) && !"empty".equals(status)) {
+                    dataDays++;
+                    rows += day.rows();
+                }
+            }
+            int empty = tally.getOrDefault("empty", 0);
+            int missing = tally.getOrDefault("no_data", 0);
+            boolean declared = (dataDays > 0 || empty > 0) && missing == 0;
+            boolean closed = until.toString().compareTo(cutoff) < 0;
+            String download = DOWNLOAD_PRIORITY.stream().filter(tally::containsKey).findFirst().orElse(null);
+            Archive archive = closed ? nativeArchives.getOrDefault(period, monthsInYears.get(period)) : null;
+            String archiveStatus = null;
+            Long archiveRows = null;
+            if (closed) {
+                if (empty > 0 && dataDays == 0 && missing == 0) {
+                    archiveStatus = "empty";
+                    archiveRows = 0L;
+                } else if (archive != null) {
+                    archiveStatus = archive.status();
+                    archiveRows = archive.rows();
+                } else if (dataDays == 0) {
+                    archiveStatus = "no_data";
+                }
+            }
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("period", period);
+            row.put("counts", Collections.unmodifiableMap(counts.getOrDefault(period, Map.of())));
+            row.put("rows", dataDays > 0 || declared ? rows : null);
+            row.put("data_status", dataDays > 0 ? "data" : declared ? "empty" : "no_data");
+            row.put("download_status", download);
+            row.put("archive_status", archiveStatus);
+            row.put("archive_rows", archiveRows);
+            row.put("complete", declared && closed);
+            row.put("data_days", dataDays);
+            row.put("empty_days", empty);
+            row.put("missing_days", missing);
+            if (kinds.containsKey(period)) row.put("kinds", Collections.unmodifiableMap(kinds.get(period)));
+            if (revisions.containsKey(period)) row.put("revision_paths", List.copyOf(revisions.get(period)));
+            return new Bucket(Collections.unmodifiableMap(row), tally.containsKey("revision"));
+        }
+    }
+}

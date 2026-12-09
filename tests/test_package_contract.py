@@ -18,39 +18,49 @@ def test_only_fqdb_is_shipped_and_installed(data_root):
     # runs must not share setuptools' build/lib and bdist directories.
     source = data_root / "SYNTHETIC-package-source"
     source.mkdir()
-    for name in ("pyproject.toml", "README.md", "LICENSE", "MANIFEST.in"):
+    for name in ("pyproject.toml", "setup.py", "README.md", "LICENSE", "MANIFEST.in"):
         shutil.copy2(repo / name, source / name)
-    for name in ("src", "docs", "examples", "scripts", "tests"):
+    for name in ("python", "frontend", "libtorrent", "docs", "examples", "scripts", "tests", "backend"):
         if (repo / name).exists():
             shutil.copytree(
                 repo / name,
                 source / name,
-                ignore=shutil.ignore_patterns("__pycache__", "*.egg-info", ".pytest_cache"),
+                ignore=shutil.ignore_patterns("__pycache__", "*.egg-info", ".pytest_cache", "target"),
             )
     (source / "tools").mkdir()
     (source / "tools/local_only_example.py").write_text("# Synthetic private local file\n")
     distribution = data_root / "SYNTHETIC-package-output"
     result = subprocess.run(
-        [sys.executable, "-m", "build", "--sdist", "--wheel", "--no-isolation", "--outdir", str(distribution)],
+        [sys.executable, "-m", "build", "--no-isolation", "--outdir", str(distribution)],
         cwd=source,
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=300,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    static = source / "src/fqdb/frontend/static"
-    static_files = {p.relative_to(source / "src").as_posix() for p in static.rglob("*") if p.is_file()}
+    static = source / "frontend"
+    static_files = {f"fqdb/frontend/static/{p.relative_to(static).as_posix()}" for p in static.rglob("*") if p.is_file()}
     assert "fqdb/frontend/static/index.html" in static_files
     source_distributions = list(distribution.glob("fqdb-*.tar.gz"))
     assert len(source_distributions) == 1
     with tarfile.open(source_distributions[0]) as archive:
         names = archive.getnames()
         assert not any("/tools/" in name for name in names)
-        assert static_files <= {name.partition("/src/")[2] for name in names}
+        assert {name.removeprefix("fqdb/frontend/static/") for name in static_files} <= {
+            name.partition("/frontend/")[2] for name in names if "/frontend/" in name
+        }
+        assert any(name.endswith("/libtorrent/fqdb_bt/engine.py") for name in names)
+        jar = archive.extractfile(next(n for n in names if n.endswith("/src/fqdb/_jvm/fqdb-core.jar"))).read()
+        assert any(n.endswith("/backend/pom.xml") for n in names)
     wheels = list(distribution.glob("fqdb-*.whl"))
     assert len(wheels) == 1
     with zipfile.ZipFile(wheels[0]) as archive:
         names = archive.namelist()
+        assert archive.read("fqdb/_jvm/fqdb-core.jar") == jar
+        assert archive.read("fqdb/bt/engine.py") == (source / "libtorrent/fqdb_bt/engine.py").read_bytes()
+        executable = "java.exe" if os.name == "nt" else "java"
+        assert f"fqdb/_jvm/runtime/bin/{executable}" in names
+        assert not wheels[0].name.endswith("-any.whl")
         assert not any(name.startswith("free_quant_db/") for name in names)
         assert not any(name.startswith("tools/") for name in names)
         assert "fqdb/catalog/__init__.py" in names and "fqdb/catalog/models.py" in names
@@ -59,7 +69,7 @@ def test_only_fqdb_is_shipped_and_installed(data_root):
         assert static_files <= set(names)
         assert not any(name.startswith("fqdb/web/static/") for name in names)
         for name in static_files:
-            assert archive.read(name) == (source / "src" / name).read_bytes()
+            assert archive.read(name) == (static / name.removeprefix("fqdb/frontend/static/")).read_bytes()
         metadata = next(name for name in names if name.endswith(".dist-info/METADATA"))
         assert "\nName: fqdb\n" in archive.read(metadata).decode()
         assert "\nRequires-Python: >=3.11\n" in archive.read(metadata).decode()

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fqdb"
-version = "0.1.4"
+version = "0.2.0rc1"
 description = "Local-first quantitative data packages, embedded BitTorrent and offline queries"
 readme = "README.md"
 license = "Apache-2.0"
@@ -28,12 +28,6 @@ fqdb = "_fqdb_cli:main"
 
 [tool.setuptools]
 py-modules = ["_fqdb_cli"]
-
-[tool.setuptools.packages.find]
-where = ["src"]
-
-[tool.setuptools.package-data]
-fqdb = ["frontend/static/*", "frontend/static/pages/*.js", "frontend/static/components/*.js"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
