@@ -334,6 +334,18 @@ def check_catalog_source(page, client, mirror):
     }"""), "Desktop subscription and operation columns should fit side by side"
     for width in (1440, 390):
         page.set_viewport_size({"width": width, "height": 844})
+        cells = page.locator("#dataset-table th, #dataset-table td")
+        assert cells.evaluate_all("cells => cells.every(cell => getComputedStyle(cell).textAlign === 'left')"), width
+        assert rows.evaluate_all("""rows => rows.every(row => {
+            const cell = row.querySelector('.catalog-transfer-cell');
+            const actions = cell.querySelector('.dataset-transfer-actions');
+            const buttons = [...actions.querySelectorAll('button')].filter(button => button.getClientRects().length);
+            const column = cell.getBoundingClientRect();
+            const first = buttons[0].getBoundingClientRect(), last = buttons.at(-1).getBoundingClientRect();
+            const start = column.left + parseFloat(getComputedStyle(cell).paddingLeft);
+            return getComputedStyle(actions).justifyContent === 'flex-start' && Math.abs(first.left - start) <= 1
+                && first.left >= 0 && last.right <= Math.min(column.right, innerWidth) + 1;
+        })"""), f"Dataset actions should start at the column inset and fit at {width}px"
         assert local.evaluate("""row => {
             const rect = selector => row.querySelector(selector).getBoundingClientRect();
             const name = rect('[data-open-dataset]');

@@ -351,7 +351,7 @@
 .dataset-transfer-actions {
   display: flex;
   gap: 6px;
-  justify-content: end;
+  justify-content: flex-start;
 }
 .dataset-transfer-actions button { white-space: nowrap; }
 .dataset-transfer-actions .is-subscribed {

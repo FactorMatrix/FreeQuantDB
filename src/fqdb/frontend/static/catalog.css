@@ -232,6 +232,7 @@
 #dataset-table th,
 #dataset-table td {
   padding-inline: 8px;
+  text-align: left;
 }
 
 #dataset-table td {
@@ -241,7 +242,6 @@
 
 #dataset-table .catalog-transfer-cell {
   width: 1%;
-  text-align: end;
   background: var(--card);
   box-shadow: inset 1px 0 var(--line);
 }
