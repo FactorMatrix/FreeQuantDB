@@ -19,6 +19,7 @@ class Dashboard:
             "summary": partial(self.datasets.summary, self.operations.runtime),
             "browse": self.datasets.browse,
             "coverage": self.datasets.coverage,
+            "coverage_downloads": self.operations.coverage_downloads,
             "dataset": self.datasets.dataset,
             "instruments": self.datasets.instruments,
             "package": self.datasets.package,

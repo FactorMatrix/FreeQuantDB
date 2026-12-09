@@ -97,9 +97,9 @@
   --coverage-status-fill: var(--coverage-green);
   --coverage-status-border: var(--coverage-green-border);
 }
-.coverage-timeline-cell[data-coverage-status="missing"],
-.coverage-period[data-coverage-status="missing"],
-.coverage-mark.is-missing {
+.coverage-timeline-cell:is([data-coverage-status="missing"], [data-coverage-status="downloading"]),
+.coverage-period:is([data-coverage-status="missing"], [data-coverage-status="downloading"]),
+.coverage-mark:is(.is-missing, .is-downloading) {
   --coverage-status-fill: var(--coverage-blue);
   --coverage-status-border: var(--coverage-blue);
 }
@@ -119,6 +119,11 @@
 .coverage-timeline-cell, .coverage-mark, .coverage-period > strong::before {
   border: 1px var(--coverage-status-outline, solid) var(--coverage-status-border);
   background: var(--coverage-status-fill);
+}
+.coverage-timeline-cell[data-coverage-status="downloading"],
+.coverage-period[data-coverage-status="downloading"] > strong::before,
+.coverage-mark.is-downloading {
+  background-image: repeating-linear-gradient(135deg, transparent 0 2px, var(--card) 2px 4px);
 }
 .coverage-matrix-content {
   min-width: 0;

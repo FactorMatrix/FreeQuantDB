@@ -575,14 +575,17 @@ class Store:
     def _task_record(row):
         return dict(row) | {"body": json.loads(row["body"]), "metrics": json.loads(row["metrics"])}
 
-    def tasks(self, *, newest_first=False, visible_only=False):
+    def tasks(self, *, newest_first=False, visible_only=False, status=None):
         direction = "DESC" if newest_first else "ASC"
-        where = (
-            " WHERE NOT EXISTS (SELECT 1 FROM hidden_task_history WHERE id=tasks.id)"
-            if visible_only else ""
-        )
+        conditions = []
+        if status is not None:
+            conditions.append("status=?")
+        if visible_only:
+            conditions.append("NOT EXISTS (SELECT 1 FROM hidden_task_history WHERE id=tasks.id)")
+        where = " WHERE " + " AND ".join(conditions) if conditions else ""
+        args = () if status is None else (status,)
         with self.db() as c:
-            rows = c.execute(f"SELECT * FROM tasks{where} ORDER BY updated_at {direction},id").fetchall()
+            rows = c.execute(f"SELECT * FROM tasks{where} ORDER BY updated_at {direction},id", args).fetchall()
         return [self._task_record(row) for row in rows]
 
     def task(self, id):

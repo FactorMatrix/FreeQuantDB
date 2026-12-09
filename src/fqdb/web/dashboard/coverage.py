@@ -10,7 +10,7 @@ from ...catalog.models import period_bounds
 from ...util import FQDBError
 from ...validation.coverage import dates
 
-_DOWNLOAD_PRIORITY = ("missing", "ready")
+_DOWNLOAD_PRIORITY = ("downloading", "missing", "ready")
 
 
 def service_date():
@@ -33,7 +33,10 @@ def event_dataset(index):
 def _download_status(package):
     if package["local_status"] == "available":
         return "ready"
-    return "missing" if package["magnet_status"] == "available" else None
+    if package["magnet_status"] != "available":
+        return None
+    task = package.get("task")
+    return "downloading" if task and task["status"] == "downloading" else "missing"
 
 
 def _complete_archives(packages, scope_range, cutoff, states):
@@ -260,7 +263,7 @@ def dataset_coverage(store, index, packages, first_year=None, last_year=None, ye
             if download:
                 rows += count
             tally[download or ("empty" if count == 0 else "no_data")] += 1
-        data_days = tally["ready"] + tally["missing"]
+        data_days = sum(tally[status] for status in _DOWNLOAD_PRIORITY)
         empty_days, missing_days = tally["empty"], tally["no_data"]
         all_declared = bool(data_days or empty_days) and not missing_days
         download_status = next((status for status in _DOWNLOAD_PRIORITY if tally[status]), None)

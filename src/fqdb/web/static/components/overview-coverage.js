@@ -3,7 +3,9 @@ import { matchesCatalogScope, mountCatalogTree } from "./catalog-tree.js";
 import { coverageStatusLabels, openPackage } from "./packages.js";
 
 const revisionLabel = label("revision");
-export const coverageLegend = [["ready", "local"], ["missing", "missing"], ["empty", "empty"], ["no_data", "no-data"]]
+export const coverageLegend = [
+  ["ready", "local"], ["missing", "missing"], ["downloading", "downloading"], ["empty", "empty"], ["no_data", "no-data"],
+]
   .map(([status, mark]) => `<span class="coverage-key">
     <i class="coverage-mark is-${mark}" aria-hidden="true"></i>${esc(coverageStatusLabels[status])}
   </span>`).join("");
@@ -11,6 +13,8 @@ const coverageLevels = [["year", "年", "往年"], ["month", "月", "本年"], [
 const nativeKinds = { year: "年包", month: "月包", day: "日包" };
 const count = (counts) => Object.values(counts).reduce((total, value) => total + value, 0);
 const periodDate = (period) => [period.slice(0, 4), period.slice(4, 6), period.slice(6)].filter(Boolean).join("-");
+const timelineCellLabel = ({ period, status, revision }) =>
+  [periodDate(period), coverageStatusLabels[status], revision && revisionLabel].filter(Boolean).join(" · ");
 
 function coverageYears(row, currentYear) {
   const dates = [row.start_date, row.provided_range?.start_date, ...Object.keys(row.period_states || {})];
@@ -55,7 +59,7 @@ function timelineCell(row, level, title, yearAxis) {
   const cells = axis.map((period) => {
     const unit = byPeriod.get(period);
     if (!unit) return `<span class="coverage-timeline-spacer" aria-hidden="true" data-period="${esc(period)}"></span>`;
-    const detail = [periodDate(period), coverageStatusLabels[unit.status], unit.revision && revisionLabel].filter(Boolean).join(" · ");
+    const detail = timelineCellLabel(unit);
     return `<button type="button" class="coverage-timeline-cell" data-coverage-period="${esc(period)}"
       ${unit.status ? `data-coverage-status="${esc(unit.status)}"` : ""} ${unit.revision ? "data-coverage-revision" : ""}
       ${period === lastPeriod ? "" : 'tabindex="-1"'} aria-haspopup="dialog" aria-controls="coverage-details"
@@ -81,7 +85,7 @@ function periodButton(row, level, focus, today) {
   const dateText = level === "month" ? `${number}月` : level === "day" ? number : date;
   const state = level === "day" ? download || data : row.archive_status;
   const recordCount = level === "day" ? rows : row.archive_rows;
-  const records = state === "ready" || state === "missing" ? `${num(recordCount)} 条` : "";
+  const records = ["ready", "missing", "downloading"].includes(state) ? `${num(recordCount)} 条` : "";
   const status = coverageStatusLabels[state];
   const summary = records ? `${date} · ${records}` : date;
   const detail = status ? `${summary} · ${status}` : summary;
@@ -136,7 +140,7 @@ function revisionActions(paths, period) {
 }
 
 export function bindOverviewCoverage(ctx, root) {
-  const rows = ctx.summary.datasets;
+  let rows = ctx.summary.datasets;
   const matrix = $("#coverage-matrix-wrap", root);
   const footer = $(".coverage-matrix-footer", root);
   const view = $("#coverage-view", root);
@@ -147,7 +151,7 @@ export function bindOverviewCoverage(ctx, root) {
     return;
   }
 
-  const byScope = new Map(rows.map((row) => [row.scope, row]));
+  let byScope = new Map(rows.map((row) => [row.scope, row]));
   const currentYear = Number(ctx.summary.today?.slice(0, 4)) || new Date().getFullYear();
   const firstYear = rows.reduce(
     (first, row) => Math.min(first, Number(row.coverage_timeline.year[0]?.period || currentYear)), currentYear,
@@ -159,7 +163,8 @@ export function bindOverviewCoverage(ctx, root) {
   const summary = $("#coverage-summary", root);
   const detailTotal = $("#coverage-detail-total", root);
   const latest = $("#coverage-latest", root);
-  let current, trigger, sequence = 0;
+  let current, trigger, displayed, sequence = 0;
+  let downloadIds = ctx.summary.task_counts.downloading ? null : "";
   const rangeObserver = new ResizeObserver((entries, observer) => {
     for (const { target } of entries) {
       if (target.isConnected) syncTimelineRange(target);
@@ -171,13 +176,17 @@ export function bindOverviewCoverage(ctx, root) {
     return `${datasetLabel(row)}${separator}${categoryLabel(row, "frequency")}`;
   }
 
-  function drawMatrix(scope) {
-    rangeObserver.disconnect();
-    const filteredRows = rows.filter((row) => matchesCatalogScope(row, scope));
+  function showCoverageTotal(filteredRows) {
     const published = filteredRows.reduce((sum, row) => sum + row.published, 0);
     const ready = filteredRows.reduce((sum, row) => sum + (row.counts.local || 0), 0);
     coverageTotal.textContent =
       `${num(filteredRows.length)} 个数据范围 · ${num(ready)} / ${num(published)} 个包就绪`;
+  }
+
+  function drawMatrix(scope) {
+    rangeObserver.disconnect();
+    const filteredRows = rows.filter((row) => matchesCatalogScope(row, scope));
+    showCoverageTotal(filteredRows);
     footer.hidden = !filteredRows.length;
     if (!filteredRows.length) {
       matrix.innerHTML = empty("没有匹配的数据集");
@@ -204,6 +213,30 @@ export function bindOverviewCoverage(ctx, root) {
     });
   }
 
+  function refreshMatrix(datasets) {
+    rows = datasets;
+    byScope = new Map(rows.map((row) => [row.scope, row]));
+    const visible = [];
+    for (const tr of $$("[data-coverage-row]", matrix)) {
+      const row = byScope.get(tr.dataset.coverageRow);
+      if (!row) continue;
+      visible.push(row);
+      for (const cell of $$("[data-coverage-level]", tr)) {
+        const units = new Map(row.coverage_timeline[cell.dataset.coverageLevel].map((unit) => [unit.period, unit]));
+        for (const button of $$("[data-coverage-period]", cell)) {
+          const unit = units.get(button.dataset.coveragePeriod);
+          if (!unit) continue;
+          if (unit.status) button.dataset.coverageStatus = unit.status;
+          else delete button.dataset.coverageStatus;
+          button.toggleAttribute("data-coverage-revision", Boolean(unit.revision));
+          button.title = timelineCellLabel(unit);
+          button.setAttribute("aria-label", button.title);
+        }
+      }
+    }
+    showCoverageTotal(visible);
+  }
+
   function drawDetail(result, focus) {
     const total = result.years.reduce((sum, row) => sum + count(row.counts), 0);
     const ready = result.years.reduce((sum, row) => sum + (row.counts.local || 0), 0);
@@ -216,9 +249,11 @@ export function bindOverviewCoverage(ctx, root) {
     ].filter(Boolean).join(" · ");
     summary.hidden = !result.years.length;
     if (!result.years.length) {
+      displayed = null;
       view.innerHTML = empty("暂无已收录数据包");
       return;
     }
+    displayed = { year: result.year, month: result.month, focus };
     const month = result.year + result.month;
     const yearScope = `${result.year} 年`;
     const monthScope = `${yearScope} ${Number(result.month)} 月`;
@@ -259,6 +294,7 @@ export function bindOverviewCoverage(ctx, root) {
       button.onclick = () => {
         const day = result.days.find((item) => item.period === button.dataset.coverageDay);
         for (const item of $$("[data-coverage-day]", view)) item.setAttribute("aria-pressed", String(item === button));
+        focus.day = day.period;
         dayDetail.textContent = button.dataset.coverageSummary;
         if (day.path) ctx.run(() => openPackage(ctx, day.path, { coverage: true }));
       };
@@ -277,21 +313,23 @@ export function bindOverviewCoverage(ctx, root) {
     };
   }
 
+  function readCoverage(year, month) {
+    const years = coverageYears(current, currentYear);
+    return ctx.api("coverage", {
+      dataset: current.dataset, frequency: current.frequency, first_year: years[0], last_year: years.at(-1), year, month,
+    });
+  }
+
   async function load(focus = {}, returnFocus, preferRevision = false) {
     const request = ++sequence;
     view.inert = true;
     status.textContent = "正在读取覆盖…";
     try {
-      const years = coverageYears(current, currentYear);
-      const params = {
-        dataset: current.dataset, frequency: current.frequency, first_year: years[0], last_year: years.at(-1),
-        year: focus.year, month: focus.month,
-      };
-      let data = await ctx.api("coverage", params);
+      let data = await readCoverage(focus.year, focus.month);
       if (!ctx.live() || !details.open || sequence !== request) return;
       const latestRevision = preferRevision && data.months.findLast((row) => row.revision_paths?.length);
       if (latestRevision && latestRevision.period !== data.year + data.month)
-        data = await ctx.api("coverage", { ...params, month: latestRevision.period.slice(4) });
+        data = await readCoverage(focus.year, latestRevision.period.slice(4));
       if (!ctx.live() || !details.open || sequence !== request) return;
       drawDetail(data, focus);
       status.textContent = "";
@@ -308,6 +346,7 @@ export function bindOverviewCoverage(ctx, root) {
   function openDetails(row, button) {
     current = row;
     trigger = button;
+    displayed = null;
     heading.textContent = rowLabel(row);
     summary.hidden = true;
     view.replaceChildren();
@@ -351,6 +390,31 @@ export function bindOverviewCoverage(ctx, root) {
     sequence++;
     view.inert = false;
     trigger?.focus({ preventScroll: true });
+  };
+  ctx.poll = async () => {
+    const { ids } = await ctx.api("coverage_downloads");
+    const nextIds = ids.join(",");
+    if (nextIds === downloadIds || !ctx.live()) return;
+    const data = await ctx.api("summary", { include_runtime: "false" });
+    if (!ctx.live()) return;
+    ctx.acceptSummary(data);
+    refreshMatrix(data.datasets);
+    if (details.open && displayed && !view.inert) {
+      const { year, month, focus } = displayed;
+      const request = sequence;
+      const result = await readCoverage(year, month);
+      if (ctx.live() && details.open && request === sequence) {
+        const active = document.activeElement;
+        const key = ["year", "month", "day", "revision"].map((part) => `data-coverage-${part}`)
+          .find((part) => active?.hasAttribute(part));
+        const selector = view.contains(active) && (key
+          ? `[${key}="${CSS.escape(active.getAttribute(key))}"]`
+          : active.id ? `#${CSS.escape(active.id)}` : null);
+        drawDetail(result, focus);
+        if (selector) $(selector, view)?.focus({ preventScroll: true });
+      }
+    }
+    downloadIds = nextIds;
   };
   const savedScope = ctx.state.overviewCoverageScope || "";
   const activeScope = rows.some((row) => matchesCatalogScope(row, savedScope)) ? savedScope : "";

@@ -6,6 +6,7 @@ from fqdb.service.core import Owner
 from fqdb.storage.metadata import Store
 from fqdb.web.app import create_app
 from gateway_helpers import loopback_config
+from test_magnet_web import _open
 
 
 def synthetic_entry(day):
@@ -37,10 +38,47 @@ def test_clear_history_preserves_scheduler_and_reappears_on_explicit_restart(dat
     assert reopened.task(cancelled)["status"] == "cancelled"
     assert reopened.enqueue_subscription(entries, "venue/stock/quotes/daily") == []
     assert visible_ids(reopened) == {paused}
+    assert reopened.tasks(visible_only=True, status="failed") == []
+    assert [row["id"] for row in reopened.tasks(status="failed")] == [failed]
 
     assert reopened.enqueue(entries[0], force=True) == complete
     reopened.set_task(failed, status="queued")
     assert visible_ids(reopened) == {complete, failed, paused}
+
+
+def test_coverage_downloads_reports_only_currently_downloading_tasks(data_root, monkeypatch):
+    owner = Owner(loopback_config(data_root))
+    try:
+        with _open(owner) as client:
+            active, interrupted, checking, second, complete = [
+                owner.store.enqueue(synthetic_entry(day)) for day in range(1, 6)
+            ]
+            owner.transfers.activate([second, active, checking], queued=True)
+            for identity in (second, interrupted, active):
+                owner.store.set_task(identity, status="downloading")
+            owner.store.set_task(checking, status="checking")
+            owner.store.set_task(complete, status="complete")
+
+            project = owner.transfers.task_state
+
+            def project_downloading(task):
+                assert task["status"] == "downloading"
+                return project(task)
+
+            def forbid_catalog_scan(*args, **kwargs):
+                pytest.fail("Coverage download polling should not inspect package descriptors")
+
+            monkeypatch.setattr(owner.transfers, "task_state", project_downloading)
+            monkeypatch.setattr(owner.catalogs, "inspect", forbid_catalog_scan)
+            url = "/api/console/coverage_downloads"
+            response = client.get(url)
+            assert response.status_code == 200
+            assert response.json() == {"ids": [active, second]}
+            assert owner.store.task(interrupted)["status"] == "downloading"
+            owner.store.set_task(active, status="waiting_peers")
+            assert client.get(url).json() == {"ids": [second]}
+    finally:
+        owner.close()
 
 
 @pytest.mark.parametrize("container", [False, True])

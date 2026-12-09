@@ -118,7 +118,8 @@ def test_calendar_sums_published_daily_counts_without_reading_parquet_rows(data_
         owner.store.set_task(task_id, status="downloading")
         body = client.get("/api/console/coverage", params=params | {"month": 3}).json()
         year = next(y for y in body["years"] if y["period"] == "2025")
-        assert [row["download_status"] for row in (year, body["months"][2], body["days"][0])] == ["missing"] * 3
+        assert [row["download_status"] for row in (year, body["months"][2], body["days"][0])] == ["downloading"] * 3
+        assert (year["rows"], year["data_days"]) == (10, 4)
         main = client.get("/api/console/summary?include_runtime=false").json()
         assert main["datasets"][0]["coverage_timeline"]["year"] == [{"period": "2025", "status": None}]
     finally:
@@ -181,20 +182,30 @@ def test_revision_uses_current_package_paths_for_year_month_and_day():
 
 
 @pytest.mark.parametrize(
-    "task_state", ["queued", "paused", "failed", "waiting_metadata_peers", "downloading", "complete"],
+    ("task_state", "local", "expected"),
+    [
+        ("queued", "new_version", "missing"),
+        ("paused", "new_version", "missing"),
+        ("failed", "new_version", "missing"),
+        ("waiting_metadata_peers", "new_version", "missing"),
+        ("waiting_peers", "new_version", "missing"),
+        ("fetching_metadata", "new_version", "missing"),
+        ("downloading", "new_version", "downloading"),
+        ("complete", "new_version", "missing"),
+        ("downloading", "available", "ready"),
+        ("complete", "available", "ready"),
+    ],
 )
-def test_download_status_depends_on_the_current_local_file(task_state):
+def test_download_status_depends_on_the_current_local_file_and_matching_transfer(task_state, local, expected):
     store = Mock(root="/synthetic")
-    current = task_state == "complete"
-    local, version = ("available", "current") if current else ("new_version", "new_version")
+    version = "current" if local == "available" else "new_version"
     annual = package(
         "2025", FIRST, LAST, 8, daily_rows={FIRST: 3, "2025-02-01": 0, LAST: 5},
         local_status=local, version_status=version, magnet_status="available",
     )
-    task = {"status": task_state, "reason": "no_available_peers" if not current else None}
+    task = {"status": task_state, "reason": None}
     result = annual | {"status": _package_status(annual, task), "task": task}
     year, months, days = summary(store, [result])
-    expected = "ready" if current else "missing"
     assert year["download_status"] == months[1]["download_status"] == days[2]["download_status"] == expected
     assert days[0]["download_status"] is None
     assert ("revision_paths" in year) == (result["status"] == "revision")
@@ -218,11 +229,14 @@ def test_complete_archive_requires_every_day_in_the_provided_range():
     assert (months[0]["archive_status"], months[0]["archive_rows"]) == (None, None)
     assert (months[1]["archive_status"], months[1]["archive_rows"]) == (None, None)
     counts["2025-02-02"] = 0
+    coarse = coarse | {"status": "downloading", "task": {"status": "downloading"}}
     year, months, days = summary(store, [coarse, daily], index=index)
     assert year["complete"] and months[1]["complete"]
-    assert (year["rows"], year["archive_status"], year["archive_rows"]) == (10, "missing", 8)
-    assert (months[0]["archive_status"], months[0]["archive_rows"]) == ("missing", 3)
-    assert (months[1]["rows"], months[1]["archive_status"], months[1]["archive_rows"]) == (7, "missing", 5)
+    assert (year["rows"], year["archive_status"], year["archive_rows"]) == (10, "downloading", 8)
+    assert (months[0]["archive_status"], months[0]["archive_rows"]) == ("downloading", 3)
+    assert (months[1]["rows"], months[1]["archive_status"], months[1]["archive_rows"]) == (7, "downloading", 5)
+    assert months[1]["download_status"] == days[2]["download_status"] == "missing"
+    assert days[2]["path"] == daily["path"]
     assert (year["data_days"], year["empty_days"], year["missing_days"]) == (2, 4, 0)
     assert [day["data_status"] for day in days[:5]] == ["empty", "empty", "data", "empty", "no_data"]
 
@@ -281,7 +295,7 @@ def test_default_calendar_follows_today_and_future_requests_are_clamped(monkeypa
     assert [(d["data_status"], d["download_status"], d["rows"]) for d in body["days"]] == [
         ("empty", None, 0),
         ("no_data", None, None),
-        ("data", "missing", 3),
+        ("data", "downloading", 3),
         ("no_data", None, None),
         ("no_data", None, None),
     ]

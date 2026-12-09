@@ -21,7 +21,9 @@ const localLabels = {
   invalid: "文件异常",
   new_version: "本地有旧版本",
 };
-export const coverageStatusLabels = { ready: "就绪", missing: "未下载", empty: "无增量", no_data: "无数据" };
+export const coverageStatusLabels = {
+  ready: "就绪", missing: "未下载", downloading: "正在下载", empty: "无增量", no_data: "无数据",
+};
 const formatValue = (field, value) => {
   if (value == null) return "—";
   return (values[field]?.[1] || String)(value);
@@ -127,7 +129,8 @@ export async function openPackage(ctx, path, { coverage = false } = {}) {
     }));
     const messages = Array.isArray(data.issues) ? data.issues : [];
     const local = data.local_status === "available" ? "ready"
-      : data.magnet_status === "available" ? "missing" : "no_data";
+      : data.magnet_status !== "available" ? "no_data"
+      : data.task?.status === "downloading" ? "downloading" : "missing";
     const fileStatus = coverage ? coverageStatusLabels[local]
       : data.local_status === "missing" && data.magnet_status === "available"
         ? label("missing") : localLabels[data.local_status];

@@ -157,7 +157,7 @@ def prepare_periods(root):
 
 def expect_tile(tile, state, rows=None, *, download=None):
     data_labels = {"empty": "无增量", "no_data": "无数据"}
-    download_labels = {"ready": "就绪", "missing": "未下载"}
+    download_labels = {"ready": "就绪", "missing": "未下载", "downloading": "正在下载"}
     expect(tile).to_have_attribute("data-data-status", state)
     status = download_labels[download] if state == "data" else data_labels[state]
     expect(tile).not_to_contain_text(status)
@@ -187,7 +187,7 @@ def expect_archive(tile, status=None, rows=None):
         assert tile.get_attribute("data-coverage-status") is None
         expect(records).to_have_count(0)
         return
-    labels = {"ready": "就绪", "missing": "未下载", "empty": "无增量", "no_data": "无数据"}
+    labels = {"ready": "就绪", "missing": "未下载", "downloading": "正在下载", "empty": "无增量", "no_data": "无数据"}
     expect(tile).to_have_attribute("data-coverage-status", status)
     expect(tile).to_have_attribute("aria-label", re.compile(f" · {labels[status]}$"))
     expect(tile).not_to_contain_text(labels[status])
@@ -463,6 +463,73 @@ def check_downloading_day(page, client):
     details.get_by_role("button", name="关闭", exact=True).click()
 
 
+def check_live_coverage_download(page):
+    scope = "xx/market/calendar/daily"
+    status = "missing"
+
+    def activity(route):
+        route.fulfill(json={"ids": ["synthetic-2025"] if status == "downloading" else []})
+
+    def summary(route):
+        response = route.fetch()
+        payload = response.json()
+        dataset = next(row for row in payload["datasets"] if row["scope"] == scope)
+        year = next(row for row in dataset["coverage_timeline"]["year"] if row["period"] == "2025")
+        year["status"] = status
+        route.fulfill(response=response, json=payload)
+
+    def detail(route):
+        response = route.fetch()
+        payload = response.json()
+        if payload["scope"] == scope and payload["year"] == "2025":
+            for key, period in (("years", "2025"), ("months", "202501"), ("days", "20250106")):
+                row = next(item for item in payload[key] if item["period"] == period)
+                row["download_status"] = status
+                if key != "days":
+                    row["archive_status"] = status
+        route.fulfill(response=response, json=payload)
+
+    routes = {
+        "**/api/console/coverage_downloads": activity,
+        "**/api/console/summary?**": summary,
+        "**/api/console/coverage?**": detail,
+    }
+    for pattern, handler in routes.items():
+        page.route(pattern, handler)
+    try:
+        bar = timeline_cell(page.locator(f'[data-coverage-row="{scope}"]'), "year", "2025")
+        expect(bar).to_have_attribute("data-coverage-status", "missing")
+        bar.click()
+        details = page.locator("#coverage-details:modal")
+        year = details.locator('[data-coverage-year="2025"]')
+        month = details.locator('[data-coverage-month="202501"]')
+        day = details.locator('[data-coverage-day="20250106"]')
+        expect_tile(day, "data", 1, download="missing")
+        day.focus()
+
+        status = "downloading"
+        expect(bar).to_have_attribute("data-coverage-status", "downloading", timeout=15000)
+        expect(bar).to_have_attribute("aria-label", "2025 · 正在下载")
+        expect(day).to_have_attribute("data-coverage-status", "downloading", timeout=15000)
+        expect_archive(year, "downloading", 1)
+        expect_archive(month, "downloading", 1)
+        expect_tile(day, "data", 1, download="downloading")
+        expect(day).to_be_focused()
+        assert "repeating-linear-gradient" in day.locator("strong").evaluate(
+            "el => getComputedStyle(el, '::before').backgroundImage"
+        )
+
+        status = "ready"
+        expect(bar).to_have_attribute("data-coverage-status", "ready", timeout=15000)
+        expect(day).to_have_attribute("data-coverage-status", "ready", timeout=15000)
+        expect_tile(day, "data", 1, download="ready")
+        details.get_by_role("button", name="关闭", exact=True).click()
+        expect(bar).to_be_focused()
+    finally:
+        for pattern, handler in routes.items():
+            page.unroute(pattern, handler)
+
+
 def check_revision_download(browser, root):
     receiver = Client(loopback_config(root / "SYNTHETIC-revision-reader").root)
     sender = Client(loopback_config(root / "SYNTHETIC-revision-publisher").root)
@@ -713,8 +780,8 @@ def check_record_counts(page, root, *, touch=False):
     details = page.locator("#coverage-details:modal")
     header = details.locator(":scope > .panel-header")
     legend = header.get_by_role("group", name="覆盖状态图例")
-    expect(legend.locator(".coverage-key")).to_have_text(["就绪", "未下载", "无增量", "无数据"])
-    for mark in ("local", "missing", "empty", "no-data"):
+    expect(legend.locator(".coverage-key")).to_have_text(["就绪", "未下载", "正在下载", "无增量", "无数据"])
+    for mark in ("local", "missing", "downloading", "empty", "no-data"):
         expect(legend.locator(f".coverage-mark.is-{mark}")).to_be_visible()
     legend_box = legend.bounding_box()
     close_box = header.get_by_role("button", name="关闭", exact=True).bounding_box()
@@ -882,7 +949,9 @@ def check_boards(page, root):
         return coverage.locator(f'button[data-coverage-{kind}="{period}"]')
 
     expect(matrix.locator("tr[data-coverage-row]")).to_have_count(5)
-    expect(page.locator(".coverage-matrix-footer .coverage-key")).to_have_text(["就绪", "未下载", "无增量", "无数据"])
+    expect(page.locator(".coverage-matrix-footer .coverage-key")).to_have_text(
+        ["就绪", "未下载", "正在下载", "无增量", "无数据"]
+    )
     expect(matrix.get_by_role("columnheader")).to_have_text(["数据集", "年（往年）", "月（本年）", "日（本月）"])
     expect(matrix.locator("progress")).to_have_count(0)
     expect(matrix.locator("[data-coverage-year]")).to_have_count(0)
@@ -1242,6 +1311,7 @@ def main():
                 touch_page.set_viewport_size({"width": 390, "height": 460})
                 check_dialog_size(touch_page, touch=True, short=True)
                 check_downloading_day(page, client)
+                check_live_coverage_download(page)
                 check_revision_download(browser, root)
                 check_theme_toggle(page, touch_page, addr)
                 assert not errors, errors

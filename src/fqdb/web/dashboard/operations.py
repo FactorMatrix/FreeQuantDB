@@ -75,6 +75,15 @@ class OperationViews:
             ]
         }
 
+    def coverage_downloads(self):
+        with self.owner.lock:
+            return {
+                "ids": sorted(
+                    task["id"] for task in self.store.tasks(status="downloading")
+                    if self.owner.transfers.task_state(task)["status"] == "downloading"
+                )
+            }
+
     def tasks(
         self, dataset=None, frequency=None, status=None, month=None, offset=0, limit=50, *,
         exact_month=None, status_group=None,

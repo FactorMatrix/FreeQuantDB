@@ -13,7 +13,7 @@ from gateway_helpers import loopback_config
 from test_magnet_web import _description, _index, _open
 
 
-def timeline_package(period, daily_rows, *, local="available", magnet="available", status="local"):
+def timeline_package(period, daily_rows, *, local="available", magnet="available", status="local", task=None):
     return {
         "period": period,
         "daily_rows": daily_rows,
@@ -21,6 +21,7 @@ def timeline_package(period, daily_rows, *, local="available", magnet="available
         "local_status": local,
         "magnet_status": magnet,
         "status": status,
+        "task": task,
     }
 
 
@@ -56,10 +57,11 @@ def test_timeline_orders_calendar_slots_and_uses_the_most_specific_package():
 
 @pytest.mark.parametrize("magnet", ["missing", "invalid"])
 def test_timeline_requires_local_data_or_a_usable_magnet(magnet):
+    task = {"status": "downloading"}
     packages = [
-        timeline_package("20260220", {"2026-02-20": 1}, local="missing", magnet=magnet, status="pending"),
-        timeline_package("202603", {"2026-03-01": 1, "2026-03-03": 1}, magnet="missing"),
-        timeline_package("20260303", {"2026-03-03": 1}, local="missing", magnet=magnet, status="pending"),
+        timeline_package("20260220", {"2026-02-20": 1}, local="missing", magnet=magnet, task=task),
+        timeline_package("202603", {"2026-03-01": 1, "2026-03-03": 1}, magnet="missing", task=task),
+        timeline_package("20260303", {"2026-03-03": 1}, local="missing", magnet=magnet, task=task),
     ]
     index = {"provided_range": {"start_date": "2026-02-20", "end_date": "2026-03-03"}}
     timeline = coverage_timeline(index, packages, today=date(2026, 3, 4))
@@ -89,6 +91,9 @@ def test_timeline_promotes_closed_periods_only_with_a_complete_archive():
     daily = [
         timeline_package("20261130", {"2026-11-30": 2}),
         timeline_package("20261202", {"2026-12-02": 3}),
+        timeline_package(
+            "20261203", {"2026-12-03": 1}, local="missing", status="downloading", task={"status": "downloading"},
+        ),
     ]
     archive = timeline_package("202612", {"2026-12-02": 3}, local="missing", status="missing")
 
@@ -97,16 +102,31 @@ def test_timeline_promotes_closed_periods_only_with_a_complete_archive():
     assert timeline["month"][-1] == {"period": "202611", "status": None}
     assert [cell["period"] for cell in timeline["month"]] == [f"2026{m:02}" for m in range(1, 12)]
     assert timeline["day"][1] == {"period": "20261202", "status": "ready"}
+    assert timeline["day"][2] == {"period": "20261203", "status": "no_data"}
+    extended = index | {"provided_range": index["provided_range"] | {"end_date": "2026-12-03"}}
+    assert coverage_timeline(extended, daily + [archive], today=date(2026, 12, 9))["day"][:3] == [
+        {"period": "20261201", "status": "empty"},
+        {"period": "20261202", "status": "ready"},
+        {"period": "20261203", "status": "downloading"},
+    ]
 
-    monthly = daily + [timeline_package("202611", {"2026-11-30": 2}), archive]
+    monthly = daily + [
+        timeline_package(
+            "202611", {"2026-11-30": 2}, local="missing", status="downloading", task={"status": "downloading"},
+        ),
+        archive,
+    ]
     timeline = coverage_timeline(index, monthly, today=date(2026, 12, 31))
-    assert timeline["month"][-1] == {"period": "202611", "status": "ready"}
+    assert timeline["month"][-1] == {"period": "202611", "status": "downloading"}
     assert coverage_timeline(index, monthly, today=date(2027, 1, 1))["year"] == [
         {"period": "2026", "status": None},
     ]
-    annual = timeline_package("2026", {"2026-11-30": 2, "2026-12-02": 3}, local="missing", status="missing")
+    annual = timeline_package(
+        "2026", {"2026-11-30": 2, "2026-12-02": 3}, local="missing", status="downloading",
+        task={"status": "downloading"},
+    )
     assert coverage_timeline(index, monthly + [annual], today=date(2027, 1, 1))["year"] == [
-        {"period": "2026", "status": "missing"},
+        {"period": "2026", "status": "downloading"},
     ]
     del index["period_states"]["2026-12-01"]
     assert coverage_timeline(index, monthly + [annual], today=date(2027, 1, 1))["year"] == [
