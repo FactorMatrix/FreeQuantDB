@@ -7,6 +7,7 @@ import hashlib
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 import json
+from pathlib import Path
 import threading
 from zipfile import ZipFile
 
@@ -67,6 +68,68 @@ def install_mirror(root, packages, dataset=DATASET_BODY):
         write(root, path, body)
     write(root, "index.json", {"schema_version": 5, "datasets": [DATASET], "packages": list(packages)})
     return root
+
+
+def test_readonly_discovery_lists_each_directory_once_and_preserves_errors(data_root, monkeypatch):
+    catalog = MagnetCatalog(data_root)
+    install_mirror(catalog.directory, {MONTHLY: description("2026-01-05", "b"), ANNUAL: description(DAY, "a")})
+    (catalog.directory / DAILY).mkdir(parents=True)
+    (catalog.directory / "bad/index.json").mkdir(parents=True)
+    write(catalog.directory, package_path("cn/custom/orphan/1d", "2005"), {})
+    expected = catalog.scan()
+    assert [issue["path"] for issue in expected["issues"]] == ["bad/index.json", DAILY]
+    directories = []
+    scandir = magnet.os.scandir
+
+    def counted(path):
+        directories.append(Path(path))
+        return scandir(path)
+
+    monkeypatch.setattr(magnet.os, "scandir", counted)
+    assert catalog.scan(readonly=True) == expected
+    assert catalog.directory in directories
+    assert len(directories) == len(set(directories))
+
+
+def test_readonly_scan_overlaps_light_reads_and_checks_transaction_after_workers(data_root, monkeypatch):
+    catalog = MagnetCatalog(data_root)
+    paths = [package_path(SCOPE, f"202601{day:02}") for day in range(1, 13)]
+    install_mirror(catalog.directory, {p: description(f"2026-01-{day:02}", "a") for day, p in enumerate(paths, 1)})
+    expected = catalog.scan()
+    inspect = magnet.inspect_package
+    gate = threading.Barrier(2, timeout=5)
+    previous = threading.get_ident()
+    workers = set()
+    lock = threading.Lock()
+
+    def inspected(*args, **kwargs):
+        with lock:
+            workers.add(threading.get_ident())
+        if args[3]["path"] in paths[-2:]:
+            gate.wait()
+        return inspect(*args, **kwargs)
+
+    monkeypatch.setattr(magnet, "inspect_package", inspected)
+    monkeypatch.setattr(magnet, "_SAMPLE_SECONDS", 0)
+    assert catalog.scan(readonly=True) == expected
+    assert 2 <= len(workers - {previous}) <= magnet._SCAN_WORKERS
+
+    def changed(*args, **kwargs):
+        if args[3]["path"] == paths[0]:
+            catalog.write_dataset(SCOPE, DATASET_BODY | {"name": "New name"})
+        return inspect(*args, **kwargs)
+
+    monkeypatch.setattr(magnet, "inspect_package", changed)
+    with pytest.raises(FQDBError, match="正在更新"):
+        catalog.scan(readonly=True)
+
+    def serial(*args, **kwargs):
+        assert threading.get_ident() == previous
+        return inspect(*args, **kwargs)
+
+    monkeypatch.setattr(magnet, "inspect_package", serial)
+    assert len(catalog.scan(deep=True, readonly=True)["packages"]) == len(paths)
+    assert len(catalog.scan()["packages"]) == len(paths)
 
 
 @contextmanager
@@ -517,7 +580,12 @@ def test_manual_import_inspects_actual_parquet_and_reports_specific_defects(data
     package = scanned["packages"][0]
     assert package["local_status"] == "available" and package["magnet_status"] == "missing"
     assert package["coverage_status"] == "verified" and package["observed"] == package["expected"]
-    assert catalog.scan()["packages"][0]["coverage_status"] == "verified"
+    assert catalog.scan(readonly=True)["packages"][0] == package
+    assert "_file_stat" not in package
+    stat = data.stat()
+    assert catalog.scan(readonly=True, include_file_stat=True)["packages"][0] == package | {
+        "_file_stat": (stat.st_size, stat.st_mtime_ns),
+    }
     write(catalog.directory, ANNUAL, local | {
         "magnet": "irrelevant", "rows": 3, "instruments": 3, "daily_rows": {DAY: 3},
     })

@@ -46,12 +46,15 @@ class Transfers:
         """Authorize downloads selected directly or through a saved subscription."""
         with self.lock:
             selected = set(task_ids)
+            newly_authorized = selected - self._authorized
             if not queued:
-                for identity in selected - self._authorized:
+                for identity in newly_authorized:
                     task = self.store.task(identity)
                     if task and task["status"] in ACTIVE_STATES:
                         self.store.set_task(identity, status="queued", reason="explicit_restart_resume")
             self._authorized.update(selected)
+            if newly_authorized:
+                self.owner.invalidate_overview()
 
     def task_state(self, task):
         """Project interrupted durable work without changing it during a read."""
@@ -168,6 +171,7 @@ class Transfers:
         self.store.set_task(identity, status="complete", reason=None, progress=1, metrics=metrics)
         self.started.pop(identity, None)
         self._authorized.discard(identity)
+        self.owner.invalidate_overview()
 
     def fail(self, task, reason, retry):
         cfg = self.config.read()
@@ -187,6 +191,8 @@ class Transfers:
             reason=reason,
             next_retry=time.time() + cfg["retry_interval"],
         )
+        if not can_retry:
+            self.owner.invalidate_overview()
         log.warning("Task %s: %s", task["id"], reason)
 
     def tick(self, cfg):

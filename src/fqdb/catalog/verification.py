@@ -3,6 +3,7 @@
 from datetime import date, datetime
 import hashlib
 import json
+from stat import S_ISREG
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -87,8 +88,7 @@ def _coverage(reader, dataset, package):
     )
 
 
-def _fingerprint(path, dataset):
-    stat = path.stat()
+def _fingerprint(stat, dataset):
     return [
         stat.st_dev,
         stat.st_ino,
@@ -130,22 +130,24 @@ def _evidence(path, dataset, package, fingerprint, deep):
                 observed.update(_coverage(parquet, dataset, package))
         except (pa.ArrowException, OSError, ValueError, TypeError) as exc:
             coverage_error = str(exc)
-    if _fingerprint(path, dataset) != fingerprint:
+    if _fingerprint(path.stat(), dataset) != fingerprint:
         raise FQDBError("Parquet changed while it was being checked")
     return {"fingerprint": fingerprint, "observed": observed, "coverage_error": coverage_error}
 
 
-def inspect_package(root, cache_dir, dataset, package, *, deep=False, readonly=False):
+def inspect_package(root, cache_dir, dataset, package, *, deep=False, readonly=False, include_file_stat=False):
     relative = package["file"]
     expected = {field: package[field] for field in PACKAGE_STATS} | {"fields": dataset["fields"]}
     result = {"expected": expected, "observed": {}, "issues": [], "coverage_status": "pending"}
     try:
         path = safe_path(root, relative)
-        if not path.exists():
+        try:
+            stat = path.stat()
+        except (FileNotFoundError, NotADirectoryError):
             return result | {"local_status": "missing"}
-        if not path.is_file():
+        if not S_ISREG(stat.st_mode):
             raise FQDBError("Data path is not a regular Parquet file")
-        fingerprint = _fingerprint(path, dataset)
+        fingerprint = _fingerprint(stat, dataset)
         result["observed"]["size_bytes"] = fingerprint[2]
         cache = cache_dir / (hashlib.sha256(relative.encode()).hexdigest() + ".json")
         evidence = None if deep else _cached(cache, fingerprint)
@@ -182,6 +184,8 @@ def inspect_package(root, cache_dir, dataset, package, *, deep=False, readonly=F
     if evidence["coverage_error"]:
         coverage.append(problem(relative, "coverage", evidence["coverage_error"]))
         status = "error"
+    if include_file_stat:
+        result["_file_stat"] = (stat.st_size, stat.st_mtime_ns)
     return result | {
         "local_status": "invalid" if light or coverage else "available",
         "coverage_status": status,

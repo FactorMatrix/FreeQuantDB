@@ -64,9 +64,7 @@ function bindDailyMissing(view, datasets, scopes) {
   dialog.onclose = () => toggle.focus();
 }
 
-export async function overview(ctx) {
-  const { total: failedDownloads } = await ctx.api("tasks", { status: "failed", limit: 1 });
-  if (!ctx.live()) return;
+export function overview(ctx) {
   const { datasets, issues, latest_daily_magnets: daily, latest_task, task_counts, totals } = ctx.summary;
   const active = Object.entries(task_counts)
     .filter(([status]) => !idleTaskStates.has(status))
@@ -132,14 +130,12 @@ export async function overview(ctx) {
         </div>
         <button class="text-link" data-go="jobs" type="button">查看任务 →</button>
     </section>
-    ${failedDownloads ? `
-      <section class="overview-attention" aria-labelledby="overview-attention-heading">
-        <h2 id="overview-attention-heading">需要处理</h2>
-        <div class="chips">
-          <button class="overview-alert" data-go="jobs" data-status="failed" type="button">${pill("failed", `下载失败 ${num(failedDownloads)}`)}<span aria-hidden="true">→</span></button>
-        </div>
-      </section>
-    ` : ""}
+    <section class="overview-attention" id="overview-attention" aria-labelledby="overview-attention-heading" hidden>
+      <h2 id="overview-attention-heading">需要处理</h2>
+      <div class="chips">
+        <button class="overview-alert" data-go="jobs" data-status="failed" type="button"></button>
+      </div>
+    </section>
     <section class="panel">
       <div class="panel-header">
         <h2>数据集</h2>
@@ -165,4 +161,15 @@ export async function overview(ctx) {
     else ctx.navigate(go);
   }));
   bindOverviewCoverage(ctx, $("#overview-coverage", view));
+  const attention = $("#overview-attention", view);
+  function showFailedDownloads(total) {
+    attention.hidden = !total;
+    if (total) $(".overview-alert", attention).innerHTML =
+      `${pill("failed", `下载失败 ${num(total)}`)}<span aria-hidden="true">→</span>`;
+  }
+  showFailedDownloads(task_counts.failed);
+  // The task list can change between snapshots and should not delay the coverage board.
+  ctx.api("tasks", { status: "failed", limit: 1 }).then(({ total }) => {
+    if (ctx.live()) showFailedDownloads(total);
+  }).catch(() => {});
 }

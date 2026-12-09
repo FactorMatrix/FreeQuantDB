@@ -968,6 +968,73 @@ def check_catalog_tree(browser, root):
             client.call("shutdown")
 
 
+def check_overview_snapshot(browser, client, data):
+    page = browser.new_page()
+    session = client.call("gateway_open")
+    entry = client.endpoint()["url"] + "/?session=" + session["session_id"]
+    snapshot = {"state": "refreshing", "generation": None, "request": 1, "completed": 0,
+                "updated_at": None, "error": None}
+    reads = []
+    refreshes = []
+
+    def summary(route):
+        reads.append(snapshot["generation"])
+        payload = data if snapshot["generation"] else {"datasets": []}
+        route.fulfill(json=payload | {"snapshot": snapshot})
+
+    def refresh(route):
+        refreshes.append(route.request.post_data_json)
+        snapshot.update(state="refreshing", request=3)
+        route.fulfill(json=snapshot)
+
+    summary_url = "**/api/console/summary?include_runtime=false"
+    status_url = "**/api/console/overview_status"
+    button = page.get_by_role("button", name="校验本地数据", exact=True)
+    page.route(summary_url, summary)
+    page.route(status_url, lambda route: route.fulfill(json=snapshot))
+    page.route("**/api/action/overview_refresh", refresh)
+    try:
+        page.goto(entry)
+        notice = page.locator("#summary-status")
+        expect(notice).to_have_text("正在生成看板数据…")
+        expect(page.locator("#coverage-matrix")).to_have_count(0)
+        snapshot.update(state="failed", error="合成目录读取失败", completed=1)
+        expect(notice).to_have_text("合成目录读取失败", timeout=9000)
+        snapshot.update(state="ready", generation="first", completed=1, error=None)
+        expect(page.locator("#coverage-matrix")).to_be_visible(timeout=9000)
+        expect(notice).to_be_hidden()
+        assert reads == [None, "first"]
+
+        snapshot.update(state="refreshing", request=2)
+        expect(notice).to_have_text("正在更新看板数据，当前显示上次结果。", timeout=9000)
+        expect(page.locator("#coverage-matrix")).to_be_visible()
+        assert reads == [None, "first"]
+
+        page.locator('.sidebar [data-page="datasets"]').click()
+        search = page.locator("#dataset-search")
+        search.fill("index")
+        search.evaluate("el => { el.dataset.originalInput = 'yes'; }")
+        snapshot.update(state="ready", generation="second", request=2, completed=2)
+        with page.expect_response(summary_url, timeout=9000):
+            expect(search).to_be_focused()
+        expect(search).to_have_attribute("data-original-input", "yes")
+        expect(search).to_have_value("index")
+        assert reads == [None, "first", "second"]
+
+        with page.expect_response("**/api/action/overview_refresh"):
+            button.click()
+        with page.expect_response(status_url, timeout=4000):
+            expect(page.locator("#dataset-table")).to_be_visible()
+        assert reads == [None, "first", "second"]
+        snapshot.update(state="refreshing", generation="third", completed=3, request=4)
+        with page.expect_response(summary_url, timeout=4000):
+            expect(page.locator("#dataset-table")).to_be_visible()
+        assert reads == [None, "first", "second", "third"]
+        assert refreshes == [{}]
+    finally:
+        page.close()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-dir", required=True)
@@ -989,9 +1056,13 @@ def main():
             page.on("pageerror", lambda error: errors.append(str(error)))
             with page.expect_response("**/api/console/summary?include_runtime=false") as initial:
                 page.goto(entry)
-            totals = initial.value.json()["totals"]
-            assert totals["local_files"] >= totals["coverage_pending"] > 0 and totals["missing"] == 0
+            summary = initial.value.json()
             expect(page.locator("#overview-datasets")).to_contain_text("合成本地数据")
+            if summary.get("snapshot") and summary["snapshot"]["generation"] is None:
+                summary = page.request.get(initial.value.url).json()
+            totals = summary["totals"]
+            assert totals["local_files"] >= totals["coverage_pending"] > 0 and totals["missing"] == 0
+            check_overview_snapshot(browser, client, summary)
             attention = page.get_by_role("region", name="需要处理")
             expect(attention).to_have_count(0)
             expect(page.locator("#overview-datasets")).not_to_contain_text("合成镜像行情")

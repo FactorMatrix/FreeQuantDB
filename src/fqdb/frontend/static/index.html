@@ -11,6 +11,7 @@
     <link rel="stylesheet" href="/static/overview.css" />
     <link rel="stylesheet" href="/static/catalog.css" />
     <link rel="stylesheet" href="/static/operations.css" />
+    <link rel="modulepreload" href="/static/pages/overview.js" />
     <script type="module" src="/static/app.js"></script>
   </head>
   <body>
@@ -54,6 +55,7 @@
           </div>
         </header>
         <div id="error" class="callout error-callout" role="alert" hidden></div>
+        <div id="summary-status" class="callout" role="status" hidden></div>
         <div id="catalog-refresh-result" class="callout" role="status" hidden></div>
         <div id="view" aria-live="polite"></div>
       </main>

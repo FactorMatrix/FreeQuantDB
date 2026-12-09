@@ -21,7 +21,11 @@ const state = {
 let current = null,
   toastTimer = null,
   controller = null,
-  polling = false;
+  polling = false,
+  nextPoll = 0,
+  summaryRequest = null,
+  overviewSnapshot = null,
+  summaryRenderPending = false;
 let gatewaySession = new URLSearchParams(location.search).get("session"),
   gatewayClosed = false,
   gatewayConnection = null;
@@ -56,6 +60,7 @@ function gatewayEnded(shutdownState) {
   current = null;
   const message = shutdownState || "管理界面已退出";
   setConnection(message);
+  $("#summary-status").hidden = true;
   $("#exit-gateway").disabled = true;
   const view = $("#view");
   view.removeAttribute("aria-busy");
@@ -306,10 +311,83 @@ function acceptSummary(data) {
   $("#nav-task-count").hidden = !running;
   $("#nav-task-count").textContent = running;
 }
+function summaryStatus(message) {
+  const notice = $("#summary-status");
+  if (notice.textContent !== message) notice.textContent = message;
+  notice.hidden = !message;
+}
+
+function showSnapshotStatus() {
+  if (!overviewSnapshot || overviewSnapshot.state === "ready" || (state.summary && state.page !== "overview")) {
+    summaryStatus("");
+  } else if (overviewSnapshot.state === "failed" || overviewSnapshot.error) {
+    summaryStatus(state.summary ? "看板更新失败，当前显示上次结果。" :
+      overviewSnapshot.error || "无法生成看板数据。可点击「校验本地数据」重试。");
+  } else {
+    summaryStatus(state.summary ? "正在更新看板数据，当前显示上次结果。" : "正在生成看板数据…");
+  }
+}
+
+function acceptSnapshot(snapshot) {
+  overviewSnapshot = snapshot;
+  showSnapshotStatus();
+}
+
+function readSummary() {
+  if (!summaryRequest) {
+    summaryRequest = request("/api/console/summary?include_runtime=false")
+      .then((data) => {
+        const snapshot = data.snapshot ?? null;
+        if (!snapshot || snapshot.generation != null) {
+          summaryRenderPending ||= !state.summary ||
+            snapshot?.generation !== state.summary.snapshot?.generation;
+          acceptSummary(data);
+        }
+        acceptSnapshot(snapshot);
+        return data;
+      })
+      .finally(() => { summaryRequest = null; });
+  }
+  return summaryRequest;
+}
+
 async function reloadSummary() {
-  const data = await request("/api/console/summary?include_runtime=false");
-  acceptSummary(data);
-  return data;
+  if (!overviewSnapshot) return readSummary();
+  let snapshot = await request("/api/action/overview_refresh", {});
+  const target = snapshot.request;
+  acceptSnapshot(snapshot);
+  while (!gatewayClosed && snapshot.completed < target) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    if (gatewayClosed) return;
+    snapshot = await request("/api/console/overview_status");
+    acceptSnapshot(snapshot);
+  }
+  if (gatewayClosed) return;
+  if (snapshot.state === "failed" || snapshot.error) throw Error(snapshot.error || "无法校验本地数据。");
+  if (summaryRequest) await summaryRequest.catch(() => {});
+  return readSummary();
+}
+
+async function pollSummary() {
+  try {
+    if (!overviewSnapshot) await readSummary();
+    else {
+      const snapshot = await request("/api/console/overview_status");
+      if (state.busy || gatewayClosed) return;
+      acceptSnapshot(snapshot);
+      if (snapshot.generation != null && snapshot.generation !== state.summary?.snapshot?.generation) {
+        await readSummary();
+      }
+    }
+  } catch {
+    if (!state.summary && !gatewayClosed) summaryStatus("暂时无法读取看板数据，正在重试…");
+  }
+  if (!summaryRenderPending || state.busy || gatewayClosed || document.hidden || $("dialog[open]")) return;
+  if (!current || (["overview", "datasets"].includes(state.page) &&
+      !$("#view").hasAttribute("aria-busy") &&
+      !document.activeElement?.closest("#view :is(input, textarea, select, [contenteditable], [data-coverage-period])"))) {
+    await render();
+  }
 }
 function navigate(page, values = {}) {
   if (values.dataset) setSelection(values.dataset, values.frequency);
@@ -320,6 +398,7 @@ function navigate(page, values = {}) {
 }
 async function render() {
   if (!state.summary || gatewayClosed) return;
+  summaryRenderPending = false;
   controller?.abort();
   controller = new AbortController();
   const { signal } = controller;
@@ -336,6 +415,7 @@ async function render() {
     history.replaceState(null, "", `#/${requested}${parsed.search}`);
   }
   state.page = Object.hasOwn(routes, requested) ? requested : "overview";
+  showSnapshotStatus();
   const route = routes[state.page];
   const changedRoute = state.lastHash !== location.hash;
   if (changedRoute) window.scrollTo(0, 0);
@@ -393,7 +473,7 @@ async function render() {
     render,
     run,
     toast,
-    acceptSummary,
+    readSummary,
     reloadSummary,
     live: () => seq === state.seq,
     request: (path, body) => request(path, body),
@@ -445,7 +525,9 @@ $("#package-detail").onclick = (e) => {
 };
 window.addEventListener("hashchange", () => run(render));
 setInterval(async () => {
-  if (gatewayClosed || polling) return;
+  const now = performance.now();
+  if (gatewayClosed || polling || now < nextPoll) return;
+  nextPoll = now + (state.summary ? 5000 : 1000);
   polling = true;
   try {
     if (gatewaySession && gatewayConnection?.readyState !== EventSource.OPEN) {
@@ -456,6 +538,8 @@ setInterval(async () => {
         return;
       }
     }
+    if (gatewayClosed || state.busy || document.hidden) return;
+    if (overviewSnapshot || (gatewaySession && !state.summary)) await pollSummary();
     const ctx = current;
     if (gatewayClosed || state.busy || document.hidden || !ctx?.poll) return;
     try {
@@ -466,7 +550,7 @@ setInterval(async () => {
   } finally {
     polling = false;
   }
-}, 5000);
+}, 1000);
 run(async () => {
   if (!gatewaySession) {
     const session = await request("/api/action/gateway_open", {});
@@ -482,6 +566,6 @@ run(async () => {
   gatewayConnection.onerror = () => {
     if (!gatewayClosed) setConnection("服务连接中断");
   };
-  await Promise.all([heartbeatGateway(), reloadSummary()]);
+  await Promise.all([heartbeatGateway(), readSummary()]);
   await render();
 });

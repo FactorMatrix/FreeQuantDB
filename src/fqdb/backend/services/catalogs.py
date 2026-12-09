@@ -123,7 +123,9 @@ class Catalogs:
         return S_ISREG(stat.st_mode) and (stat.st_size, stat.st_mtime_ns) == evidence[1:]
 
     def inspect(self, *, deep=False, catalog_path=None, scope=None, readonly=False):
-        scanned = self.catalog.scan(deep=deep, path=catalog_path, scope=scope, readonly=readonly)
+        scanned = self.catalog.scan(
+            deep=deep, path=catalog_path, scope=scope, readonly=readonly, include_file_stat=readonly,
+        )
         if not scanned["packages"]:
             return scanned
         selected = scanned["datasets"][0] if scope is not None or catalog_path is not None else None
@@ -138,6 +140,7 @@ class Catalogs:
             if task["id"] in identities
         }
         for package in scanned["packages"]:
+            file_stat = package.pop("_file_stat", None)
             previous = active.get(package["file"])
             identity = package.get("info_hash")
             package["local_hash"] = previous[0] if previous else None
@@ -145,7 +148,11 @@ class Catalogs:
             package["version_status"] = "unknown"
             if not previous or not identity:
                 continue
-            if self._matches_active_file(package, previous):
+            matches_active = (
+                bool(package["observed"].get("rows")) and file_stat == previous[1:]
+                if readonly else self._matches_active_file(package, previous)
+            )
+            if matches_active:
                 if previous[0] != identity:
                     package["local_status"] = "new_version"
                     package["version_status"] = "new_version"

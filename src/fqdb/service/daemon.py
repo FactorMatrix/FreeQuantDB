@@ -97,7 +97,7 @@ def _serve(config, port, *, bt_port=None):
         lock.acquire(timeout=0)
     except Timeout:
         raise SystemExit("A worker already owns this data directory; use fqdb status/gateway")
-    owner = sock = monitor = None
+    owner = sock = monitor = overview = None
     stop_monitor = threading.Event()
     endpoint_path = runtime_path(config.root, "state") / "service.json"
     try:
@@ -122,7 +122,8 @@ def _serve(config, port, *, bt_port=None):
         owner.lifecycle_lock = threading.RLock()
         owner.lifecycle_stopping = False
         token = secrets.token_urlsafe(32)
-        app = create_app(owner, token, require_gateway_session=True) if container else create_app(owner, token)
+        app = create_app(owner, token, require_gateway_session=container, background_overview=True)
+        overview = app.state.overview
 
         class WorkerServer(uvicorn.Server):
             def handle_exit(self, sig, frame):
@@ -198,6 +199,8 @@ def _serve(config, port, *, bt_port=None):
         stop_monitor.set()
         if monitor:
             monitor.join(timeout=2)
+        if overview is not None:
+            overview.close()
         try:
             config.check_available()
             if owner:

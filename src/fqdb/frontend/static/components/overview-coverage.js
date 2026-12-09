@@ -166,6 +166,7 @@ export function bindOverviewCoverage(ctx, root) {
   const latest = $("#coverage-latest", root);
   let current, trigger, displayed, sequence = 0;
   let downloadIds = ctx.summary.task_counts.downloading ? null : "";
+  let displayedSummary = ctx.summary;
   const rangeObserver = new ResizeObserver((entries, observer) => {
     for (const { target } of entries) {
       if (target.isConnected) syncTimelineRange(target);
@@ -395,11 +396,18 @@ export function bindOverviewCoverage(ctx, root) {
   ctx.poll = async () => {
     const { ids } = await ctx.api("coverage_downloads");
     const nextIds = ids.join(",");
-    if (nextIds === downloadIds || !ctx.live()) return;
-    const data = await ctx.api("summary", { include_runtime: "false" });
     if (!ctx.live()) return;
-    ctx.acceptSummary(data);
-    refreshMatrix(data.datasets);
+    const downloadsChanged = nextIds !== downloadIds;
+    if (downloadsChanged) {
+      await ctx.readSummary();
+      if (!ctx.live()) return;
+    }
+    const summaryChanged = displayedSummary !== ctx.summary;
+    if (summaryChanged) {
+      displayedSummary = ctx.summary;
+      refreshMatrix(displayedSummary.datasets);
+    }
+    if (!downloadsChanged && !summaryChanged) return;
     if (details.open && displayed && !view.inert) {
       const { year, month, focus } = displayed;
       const request = sequence;

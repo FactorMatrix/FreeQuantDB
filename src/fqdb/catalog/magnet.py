@@ -1,12 +1,14 @@
 """Filesystem catalog discovery, local publication and transactional remote synchronization."""
 
 from base64 import b64decode, b64encode
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from functools import partial
 import hashlib
 import json
 import os
 from pathlib import Path
+from time import monotonic
 
 from filelock import FileLock
 import httpx
@@ -39,6 +41,27 @@ __all__ = [
 
 OFFICIAL_SOURCE = "https://raw.githubusercontent.com/FactorMatrix/FreeQuantDB/main/catalog/index.json"
 LABELS_PATH = "labels.json"
+_SCAN_WORKERS = 8
+_SAMPLE_SECONDS = 0.004
+
+
+def _read_in_order(read, paths, *, parallel):
+    if not parallel or len(paths) < _SCAN_WORKERS:
+        yield from map(read, paths)
+        return
+    # Cached local disks usually finish these reads faster than dispatching Python threads.
+    started = monotonic()
+    first = list(map(read, paths[:4]))
+    slow = monotonic() - started >= _SAMPLE_SECONDS
+    yield from first
+    if not slow:
+        yield from map(read, paths[4:])
+        return
+    # Bound both open files and pending work on high-latency mounts.
+    window = _SCAN_WORKERS * 4
+    with ThreadPoolExecutor(max_workers=_SCAN_WORKERS, thread_name_prefix="catalog-read") as pool:
+        for offset in range(4, len(paths), window):
+            yield from pool.map(read, paths[offset:offset + window])
 
 
 def default_catalog_source():
@@ -186,37 +209,69 @@ class MagnetCatalog:
         directory = self.directory / scope if scope else self.directory
         return sorted(path.relative_to(self.directory).as_posix() for path in directory.rglob(pattern))
 
-    def _scan_datasets(self, scope=None):
+    def _descriptor_paths(self):
+        indexes, packages = [], []
+        pending = [self.directory]
+        while pending:
+            directory = pending.pop()
+            parent = directory.relative_to(self.directory)
+            try:
+                with os.scandir(directory) as entries:
+                    for entry in entries:
+                        if entry.is_dir(follow_symlinks=False):
+                            pending.append(directory / entry.name)
+                        match = os.path.normcase(entry.name)
+                        if match == "index.json":
+                            if not entry.is_symlink() or (directory / entry.name).exists():
+                                indexes.append((parent / entry.name).as_posix())
+                        elif match.endswith(".parquet.json"):
+                            packages.append((parent / entry.name).as_posix())
+            except PermissionError:
+                continue
+            except (FileNotFoundError, NotADirectoryError):
+                if directory != self.directory:
+                    raise
+        return sorted(indexes), sorted(packages)
+
+    def _scan_datasets(self, paths, *, parallel=False):
         issues = []
         datasets = {}
-        index_paths = [dataset_path(scope)] if scope is not None else self._paths("index.json")
-        for relative in index_paths:
-            if relative == "index.json":
-                continue
+
+        def read(relative):
             try:
-                dataset = _descriptor(relative, self._path(relative).read_bytes())
-                datasets[dataset["scope"]] = dataset
+                return _descriptor(relative, self._path(relative).read_bytes()), None
             except (OSError, FQDBError) as exc:
-                issues.append(problem(relative, "dataset_descriptor", str(exc)))
+                return None, problem(relative, "dataset_descriptor", str(exc))
+
+        for dataset, issue in _read_in_order(read, [p for p in paths if p != "index.json"], parallel=parallel):
+            if issue is not None:
+                issues.append(issue)
+            else:
+                datasets[dataset["scope"]] = dataset
         return datasets, issues
 
-    def _scan(self, *, deep=False, path=None, scope=None, changed=(), readonly=False):
+    def _scan(self, *, deep=False, path=None, scope=None, changed=(), readonly=False, include_file_stat=False):
         if path is not None:
             if not isinstance(path, str) or not path.endswith(".parquet.json"):
                 raise FQDBError("Expected a Parquet package descriptor path")
             scope = "/".join(path.split("/")[:4])
-        datasets, issues = self._scan_datasets(scope)
-        packages = []
-        package_paths = [path] if path is not None else self._paths("*.parquet.json", scope)
-        for relative in package_paths:
+        parallel = readonly and not deep
+        if readonly and scope is None:
+            index_paths, package_paths = self._descriptor_paths()
+            datasets, issues = self._scan_datasets(index_paths, parallel=parallel)
+        else:
+            index_paths = [dataset_path(scope)] if scope is not None else self._paths("index.json")
+            datasets, issues = self._scan_datasets(index_paths)
+            package_paths = [path] if path is not None else self._paths("*.parquet.json", scope)
+
+        def read(relative):
             scope = "/".join(relative.split("/")[:4])
             if scope not in datasets:
-                continue
+                return None, ()
             try:
                 package = _descriptor(relative, self._path(relative).read_bytes(), strict_magnet=False)
             except (OSError, FQDBError) as exc:
-                issues.append(problem(relative, "package_descriptor", str(exc)))
-                continue
+                return None, [problem(relative, "package_descriptor", str(exc))]
             package.update(
                 inspect_package(
                     self.root,
@@ -225,12 +280,18 @@ class MagnetCatalog:
                     package,
                     deep=deep or relative in changed,
                     readonly=readonly,
+                    include_file_stat=include_file_stat,
                 )
             )
             if package["magnet_error"]:
                 package["issues"].append(problem(relative, "magnet", package["magnet_error"]))
-            issues.extend(package["issues"])
-            packages.append(package)
+            return package, package["issues"]
+
+        packages = []
+        for package, problems in _read_in_order(read, package_paths, parallel=parallel):
+            issues.extend(problems)
+            if package is not None:
+                packages.append(package)
         return {"datasets": list(datasets.values()), "packages": packages, "issues": issues, "errors": issues}
 
     def _read_stamp(self):
@@ -242,18 +303,18 @@ class MagnetCatalog:
             return None
         return stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns
 
-    def scan(self, *, deep=False, path=None, scope=None, readonly=False):
+    def scan(self, *, deep=False, path=None, scope=None, readonly=False, include_file_stat=False):
         """Discover files first, then compare descriptors to local Parquet evidence."""
         if readonly:
             # Every managed catalog commit creates/removes a journal in this directory.
             # A display-only read must neither repair that journal nor create a lock/cache.
             before = self._read_stamp()
-            result = self._scan(deep=deep, path=path, scope=scope, readonly=True)
+            result = self._scan(deep=deep, path=path, scope=scope, readonly=True, include_file_stat=include_file_stat)
             if before != self._read_stamp():
                 raise FQDBError("磁力目录正在更新，请稍后刷新。")
             return result
         with self._locked():
-            return self._scan(deep=deep, path=path, scope=scope)
+            return self._scan(deep=deep, path=path, scope=scope, include_file_stat=include_file_stat)
 
     def dataset_descriptor(self, scope):
         """Read the current scope declaration without scanning its files."""
@@ -322,7 +383,7 @@ class MagnetCatalog:
     def dataset_descriptors(self):
         """Read visible scope declarations without inspecting package files."""
         before = self._read_stamp()
-        datasets, _ = self._scan_datasets()
+        datasets, _ = self._scan_datasets(self._paths("index.json"))
         if before != self._read_stamp():
             raise FQDBError("磁力目录正在更新，请稍后刷新。")
         return list(datasets.values())

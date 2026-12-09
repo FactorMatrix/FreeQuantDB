@@ -28,6 +28,12 @@ from .transfers import Transfers
 
 log = logging.getLogger(__name__)
 
+_OVERVIEW_CHANGES = {
+    "aggregate", "catalog_check", "catalog_import", "catalog_migrate", "catalog_refresh", "catalog_scan",
+    "check", "download_package", "local_delete", "publish", "repair", "scan", "sdk_download", "sync",
+    "task", "task_history_clear", "task_history_remove", "update",
+}
+
 
 class Owner:
     """Coordinate the runtime components and the locks shared by SDK and HTTP."""
@@ -47,6 +53,7 @@ class Owner:
         self.running = True
         self.closing = False
         self.last_error = None
+        self.overview = None
         self.thread = threading.Thread(target=self.run, name="fqdb-owner", daemon=True)
 
         self.peers = PeerSettings(self)
@@ -247,14 +254,24 @@ class Owner:
 
     def dispatch(self, action, args):
         self.config.check_available()
-        return dispatch(self, action, args)
+        result = dispatch(self, action, args)
+        if action in _OVERVIEW_CHANGES:
+            self.invalidate_overview()
+        return result
 
     def execute_job(self, kind, args, progress):
         self.config.check_available()
         handler = self.public_jobs.get(kind) or self.internal_jobs.get(kind)
         if handler is None:
             raise FQDBError("Unsupported job kind")
-        return handler(args, progress)
+        result = handler(args, progress)
+        if kind in _OVERVIEW_CHANGES:
+            self.invalidate_overview()
+        return result
+
+    def invalidate_overview(self):
+        if self.overview is not None:
+            self.overview.invalidate()
 
     def submit_job(self, kind, args=None):
         if kind not in self.public_jobs:

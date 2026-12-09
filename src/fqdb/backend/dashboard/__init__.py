@@ -2,9 +2,12 @@
 
 from functools import partial
 
+from fqdb.layout import runtime_path
 from fqdb.util import FQDBError
 from .catalog import CatalogViews
+from .coverage import service_date
 from .operations import OperationViews
+from .overview import OverviewSnapshot
 
 
 class UnknownView(FQDBError):
@@ -12,11 +15,18 @@ class UnknownView(FQDBError):
 
 
 class Dashboard:
-    def __init__(self, owner):
+    def __init__(self, owner, *, background_overview=False):
         self.datasets = CatalogViews(owner)
         self.operations = OperationViews(owner)
+        self.overview = None
+        if background_overview:
+            self.overview = OverviewSnapshot(
+                runtime_path(owner.store.root, "state") / "dashboard-overview.json",
+                partial(self.datasets.summary, self.operations.runtime, include_runtime="false"),
+                owner.config.check_available,
+            )
         self._views = {
-            "summary": partial(self.datasets.summary, self.operations.runtime),
+            "summary": self.summary,
             "browse": self.datasets.browse,
             "coverage": self.datasets.coverage,
             "coverage_downloads": self.operations.coverage_downloads,
@@ -31,6 +41,26 @@ class Dashboard:
             "layout": self.operations.layout,
             "publisher_options": self.operations.publisher_options,
         }
+        if self.overview is not None:
+            self._views["overview_status"] = self.overview.status
+
+    def summary(self, include_runtime="true"):
+        if self.overview is None:
+            return self.datasets.summary(self.operations.runtime, include_runtime)
+        if include_runtime not in ("true", "false"):
+            raise FQDBError("include_runtime must be true or false")
+        summary, status = self.overview.read()
+        if summary is None:
+            summary = {
+                "today": service_date().isoformat(),
+                "latest_daily_magnets": None,
+                "totals": {"registered": 0, "published": 0, "local_files": 0, "bytes": 0},
+                "datasets": [], "issues": [], "issue_count": 0, "task_counts": {}, "latest_task": None,
+            }
+        result = summary | {"snapshot": status}
+        if include_runtime == "true":
+            result["runtime"] = self.operations.runtime()
+        return result
 
     def view(self, name, params):
         handler = self._views.get(name)

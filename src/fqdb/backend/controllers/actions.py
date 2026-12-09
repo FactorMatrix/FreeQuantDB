@@ -10,7 +10,7 @@ from ..desktop import choose_directory, open_directory
 from ..services.storage import list_directory, switch_directory
 
 
-def register(app, owner, access):
+def register(app, owner, access, dashboard):
     @app.post("/api/action/storage_{operation}")
     async def storage_action(operation: str, args: dict):
         if access.require_gateway_session or not owner.lifetime.has_gateway():
@@ -58,6 +58,10 @@ def register(app, owner, access):
                 return owner.lifetime.heartbeat(args["session_id"], bool(args.get("browser", False)))
             if action == "gateway_close":
                 return owner.lifetime.close(args["session_id"], args.get("grace", 0))
+            if action == "overview_refresh" and dashboard.overview is not None:
+                if args:
+                    raise FQDBError("校验本地数据无需额外参数。")
+                return dashboard.overview.status(force=True)
             return owner.dispatch(action, args)
         except Exception as exc:
             return JSONResponse({"error": str(exc), "type": type(exc).__name__}, 400)
