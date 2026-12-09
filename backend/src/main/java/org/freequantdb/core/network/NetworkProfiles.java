@@ -20,21 +20,23 @@ public class NetworkProfiles implements ManagementDomain {
             "credentials", "instance_dir", "peer_file", "catalog", "package", "public_network");
 
     public Set<String> operations() { return Set.of("network.bootstrap", "network.public_config", "network.profile_form",
-            "network.role", "network.role_error", "network.configuration_error", "network.subnet",
+            "network.display_name", "network.role_error", "network.configuration_error", "network.subnet",
             "network.virtual_ip", "network.profile_change", "network.credential_request", "network.client_form",
-            "network.public_summary", "network.auth_fields", "network.credentials", "network.seed_status"); }
+            "network.public_summary", "network.auth_fields", "network.credentials", "network.seed_status", "network.profile_request", "network.host_auth"); }
 
     public Object handle(String op, Map<String, Object> a) {
         return switch (op) {
             case "network.bootstrap" -> endpoints(a.get("endpoints"), Boolean.TRUE.equals(a.get("allowEmpty")));
             case "network.public_config" -> publicConfig(map(a.get("config")));
             case "network.profile_form" -> profileForm(map(a.get("profile")));
-            case "network.role" -> role(a);
+            case "network.display_name" -> displayName(a.get("value"));
             case "network.role_error" -> roleError(a);
             case "network.configuration_error" -> configurationError(a);
             case "network.subnet" -> subnet(a.get("value"), Boolean.TRUE.equals(a.get("shared")));
             case "network.virtual_ip" -> interfaceAddress(a.get("value"));
             case "network.client_form" -> clientForm(a.get("profile"));
+            case "network.profile_request" -> profileRequest(a);
+            case "network.host_auth" -> hostAuth(a);
             case "network.credentials" -> credentials(a);
             case "network.seed_status" -> seedStatus(a);
             case "network.auth_fields" -> authFields(a);
@@ -201,6 +203,40 @@ public class NetworkProfiles implements ManagementDomain {
     private static Object authFields(Map<String, Object> a) {
         if (!"shared_password".equals(a.get("mode"))) throw new IllegalArgumentException("请为成员发放独立入网凭据。");
         return List.of("network_name", "network_secret");
+    }
+
+    private static String displayName(Object value) {
+        if (!text(value)) throw new IllegalArgumentException("请填写组网显示名称，使用单行文本。");
+        return ((String) value).strip();
+    }
+
+    private static Object profileRequest(Map<String, Object> a) {
+        var keys = new HashSet<>((List<?>) a.get("fields"));
+        String operation = (String) a.get("action");
+        String platform = (String) a.get("platform");
+        if ("read".equals(operation)) {
+            if (!Set.of("role").containsAll(keys)) throw new IllegalArgumentException("请提交要读取的组网设置。");
+        } else if ("save".equals(operation)) {
+            if (!"linux".equals(platform)) throw new IllegalArgumentException("EasyTier 隔离实例需要 Linux。");
+            if (!keys.contains("profile") || !Set.of("role", "profile").containsAll(keys)) throw new IllegalArgumentException("请提交一份组网配置。");
+        } else if ("network".equals(operation)) {
+            if (!keys.containsAll(Set.of("name", "profile")) || !Set.of("id", "auth", "name", "profile").containsAll(keys))
+                throw new IllegalArgumentException("请提交本机组网的显示名称和配置。");
+            if (!Set.of("linux", "win32").contains(platform)) throw new IllegalArgumentException("EasyTier 组网管理需要 Linux 或 Windows。");
+            if (keys.contains("auth") && (keys.contains("id") || !Boolean.TRUE.equals(a.get("canGenerate"))))
+                throw new IllegalArgumentException("仅在新建组网时可生成本机凭据，请选择生成凭据或使用现有凭据文件。");
+            return !keys.contains("id");
+        } else {
+            throw new IllegalArgumentException("Unknown profile operation");
+        }
+        return role(a);
+    }
+
+    private static Object hostAuth(Map<String, Object> a) {
+        if (!Boolean.TRUE.equals(a.get("text")) || !(a.get("fields") instanceof List<?> keys) ||
+                !keys.contains("network_name") || !Set.of("network_name", "network_secret").containsAll(keys))
+            throw new IllegalArgumentException("请填写真实组网名称，网络密码可留空自动生成。");
+        return true;
     }
 
     private static Object credentials(Map<String, Object> a) {

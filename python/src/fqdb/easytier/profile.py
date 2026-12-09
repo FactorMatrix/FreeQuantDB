@@ -34,8 +34,13 @@ _NETWORK_ID = re.compile(r"[0-9a-f]{32}")
 _AUTH_DEFAULT = "shared_password"
 
 
-def _gateway_role(args):
-    return manage("network.role", {key: args[key] for key in ("role",) if key in args})
+def _profile_request(action, args):
+    profile = args.get("profile")
+    facts = {key: args[key] for key in ("role",) if key in args}
+    return manage("network.profile_request", {
+        **facts, "action": action, "fields": list(args), "platform": sys.platform,
+        "canGenerate": isinstance(profile, dict) and "credentials" not in profile,
+    })
 
 
 def _role_error(profile, role):
@@ -76,7 +81,11 @@ def _validate(profile, directory, *, public_config=None, require_bootstrap=True,
     if "public_network" in profile:
         return _validate_public_profile(profile, directory, public_config, require_bootstrap=require_bootstrap)
     use_public = profile.get("public_bootstrap", False)
-    ip = ipaddress.IPv4Interface(manage("network.virtual_ip", {"value": profile["virtual_ip"]}))
+    try:
+        ip = ipaddress.IPv4Interface(profile["virtual_ip"])
+    except ValueError:
+        raise FQDBError("虚拟地址必须是带子网前缀的 IPv4 地址。") from None
+    manage("network.virtual_ip", {"value": str(ip)})
     endpoints = validate_bootstrap(profile.get("bootstrap", []), allow_empty=use_public)
     if require_bootstrap and (error := _configuration_error(profile, public_config)):
         raise FQDBError(error)
@@ -91,9 +100,7 @@ def _validate(profile, directory, *, public_config=None, require_bootstrap=True,
 
 
 def _display_name(value):
-    if not isinstance(value, str) or not value.strip() or not value.isprintable():
-        raise FQDBError("请填写组网显示名称，使用单行文本。")
-    return value.strip()
+    return manage("network.display_name", {"value": value})
 
 
 def _profile_document(stream):
@@ -162,9 +169,7 @@ def _write_managed_profile(path, profile, *, name=None, immutable=False):
 def gateway_profile(config, args=None):
     """Return only public profile fields; never open referenced files or start an instance."""
     args = {} if args is None else args
-    if args.keys() - {"role"}:
-        raise FQDBError("请提交要读取的组网设置。")
-    role = _gateway_role(args)
+    role = _profile_request("read", args)
     with config.pin():
         directory = _managed_directory(config)
         path = directory / _ROLE_FILENAMES.get(role, "easytier.toml")
@@ -189,11 +194,7 @@ def gateway_profile(config, args=None):
 
 
 def save_gateway_profile(config, args):
-    if sys.platform != "linux":
-        raise FQDBError("EasyTier 隔离实例需要 Linux。")
-    if "profile" not in args or args.keys() - {"role", "profile"}:
-        raise FQDBError("请提交一份组网配置。")
-    role = _gateway_role(args)
+    role = _profile_request("save", args)
     profile = args["profile"]
     with config.pin():
         path = _managed_directory(config) / _ROLE_FILENAMES.get(role, "easytier.toml")
@@ -281,12 +282,10 @@ def gateway_network(config, args):
 
 
 def _host_auth_document(auth):
-    if (
-        not isinstance(auth, dict) or auth.keys() - {"network_name", "network_secret"}
-        or "network_name" not in auth
-        or not all(isinstance(value, str) and value.strip() and value.isprintable() for value in auth.values())
-    ):
-        raise FQDBError("请填写真实组网名称，网络密码可留空自动生成。")
+    manage("network.host_auth", {
+        "fields": list(auth) if isinstance(auth, dict) else [],
+        "text": isinstance(auth, dict) and all(isinstance(v, str) and v.strip() and v.isprintable() for v in auth.values()),
+    })
     values = {"network_name": auth["network_name"], "network_secret": auth.get("network_secret") or token_urlsafe(32)}
     lines = (f"{key} = {json.dumps(value, ensure_ascii=False)}\n" for key, value in values.items())
     return "".join(lines).encode("utf-8")
@@ -321,17 +320,11 @@ def load_native_host(config, network_id):
 
 
 def save_gateway_network(config, args):
-    if args.keys() - {"id", "auth"} != {"name", "profile"}:
-        raise FQDBError("请提交本机组网的显示名称和配置。")
-    if sys.platform not in ("linux", "win32"):
-        raise FQDBError("EasyTier 组网管理需要 Linux 或 Windows。")
-    creating = "id" not in args
+    creating = _profile_request("network", args)
     network_id = uuid4().hex if creating else _network_id(args["id"])
     name, profile = _display_name(args["name"]), args["profile"]
     auth = None
     if "auth" in args:
-        if not creating or not isinstance(profile, dict) or "credentials" in profile:
-            raise FQDBError("仅在新建组网时可生成本机凭据，请选择生成凭据或使用现有凭据文件。")
         auth = _host_auth_document(args["auth"])
     with config.pin():
         directory = _managed_directory(config)

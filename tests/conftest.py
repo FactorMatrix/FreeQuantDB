@@ -10,18 +10,18 @@ os.environ["FQDB_AUTOSTART"] = "0"
 
 from gateway_helpers import loopback_config
 
-ROOT = (
-    Path(os.environ.get("FQDB_TEST_DATA_ROOT", "/home/quant/colorful-data/FreeQuantDB-test-artifacts/tests"))
-    .expanduser()
-    .resolve()
-)
-
-
 @pytest.fixture
-def empty_data_root():
-    ROOT.mkdir(parents=True, exist_ok=True)
-    # Keep evidence and all generated data outside dev, including pytest fixtures.
-    return Path(tempfile.mkdtemp(dir=ROOT, prefix="case-"))
+def empty_data_root(tmp_path):
+    # pytest manages retention on the system scratch disk. An explicit diagnostics
+    # directory still lets an operator retain the cases for an individual run.
+    selected = os.environ.get("FQDB_TEST_DATA_ROOT")
+    if selected:
+        root = Path(selected).expanduser().resolve()
+        root.mkdir(parents=True, exist_ok=True)
+        return Path(tempfile.mkdtemp(dir=root, prefix="case-"))
+    root = tmp_path / "data-root"
+    root.mkdir()
+    return root
 
 
 @pytest.fixture(autouse=True)

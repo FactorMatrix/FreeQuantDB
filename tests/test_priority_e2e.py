@@ -20,7 +20,7 @@ EVIDENCE_ROOT = (
     Path(
         os.environ.get(
             "FQDB_TEST_EVIDENCE_ROOT",
-            "/home/quant/colorful-data/FreeQuantDB-test-artifacts/priority",
+            Path(tempfile.gettempdir()) / "fqdb-priority-evidence",
         )
     )
     .expanduser()
