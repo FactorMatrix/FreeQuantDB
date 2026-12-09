@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 
 import pytest
-from fastapi.testclient import TestClient
+from starlette.testclient import TestClient
 
 from fqdb.config import Config, default_data_root, saved_root
 from fqdb.backend.services.core import Owner

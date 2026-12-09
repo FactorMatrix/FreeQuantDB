@@ -3,7 +3,7 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Event, Thread
 
-from fastapi.testclient import TestClient
+from starlette.testclient import TestClient
 
 from fqdb.config import Config
 from fqdb.service.client import Client

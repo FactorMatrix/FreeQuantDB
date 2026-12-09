@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 
-from fastapi.testclient import TestClient
+from starlette.testclient import TestClient
 import pytest
 
 from fqdb.catalog.magnet_manifest import package_path

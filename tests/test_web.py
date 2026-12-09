@@ -1,4 +1,4 @@
-from fastapi.testclient import TestClient
+from starlette.testclient import TestClient
 
 from fqdb.config import Config
 from fqdb.backend.services.core import Owner

@@ -2,21 +2,19 @@
 
 import secrets
 
-from fastapi import Request
-from fastapi.responses import JSONResponse
+from starlette.requests import Request
+from starlette.responses import JSONResponse
 
-from ...config import DataRootUnavailable
-from ...easytier.seed_admin import SeedAdmin
 from starlette.concurrency import run_in_threadpool
 from ..spring import manage
 
 
 class GatewayAccess:
-    def __init__(self, owner, token, require_gateway_session):
-        self.owner = owner
+    def __init__(self, owner, token, require_gateway_session, ports):
+        self.ports = ports
         self.token = token
         self.require_gateway_session = require_gateway_session
-        self.seed_admin = SeedAdmin.configured() if require_gateway_session else None
+        self.seed_admin = ports.seed_admin
 
     @staticmethod
     def gateway_cookie(request):
@@ -29,14 +27,7 @@ class GatewayAccess:
         )
         return secrets.compare_digest(supplied.encode(), self.token.encode())
 
-    def local_management(self, request):
-        return request.state.gateway_access["local"]
-
-    def seed_management(self, request):
-        return request.state.gateway_access["seed"]
-
     async def check_request(self, request: Request, call_next):
-        owner = self.owner
         path = request.scope["path"]
         root_path = request.scope.get("root_path", "").rstrip("/")
         if root_path and path.startswith(root_path + "/"):
@@ -55,23 +46,15 @@ class GatewayAccess:
             return JSONResponse(policy["body"], policy["status"])
         request.state.gateway_access = policy
         static_asset = not policy["checkRoot"]
-        if policy["checkRoot"]:
-            try:
-                owner.config.check_available()
-            except DataRootUnavailable as exc:
-                return JSONResponse({"error": str(exc), "type": type(exc).__name__}, 503)
-        if policy["needsGateway"]:
-            if not owner.lifetime.has_gateway():
-                return JSONResponse({"error": "管理界面未开启，请运行 fqdb gateway"}, 403)
-        with owner.lifecycle_lock:
-            if owner.lifecycle_stopping:
-                return JSONResponse({"error": "worker_stopping", "retryable": True}, 503)
-            owner.lifecycle_requests += 1
+        status, value = await run_in_threadpool(self.ports, "enter", {
+            "root": policy["checkRoot"], "gateway": policy["needsGateway"],
+        })
+        if status != 200:
+            return JSONResponse(value, status)
         try:
             response = await call_next(request)
         finally:
-            with owner.lifecycle_lock:
-                owner.lifecycle_requests -= 1
+            self.ports.leave()
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; style-src 'self'; script-src 'self'; frame-ancestors 'none'"

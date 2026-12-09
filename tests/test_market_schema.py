@@ -10,7 +10,7 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-from fastapi.testclient import TestClient
+from starlette.testclient import TestClient
 
 from fqdb.demo import market_frame, market_schema
 from fqdb.bt.torrents import torrent_cache_path

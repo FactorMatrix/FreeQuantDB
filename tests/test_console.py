@@ -1,7 +1,7 @@
 from datetime import date, timedelta
 import os
 
-from fastapi.testclient import TestClient
+from starlette.testclient import TestClient
 import pyarrow.parquet as pq
 import pytest
 

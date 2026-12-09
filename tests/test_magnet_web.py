@@ -2,7 +2,7 @@
 
 from datetime import date
 
-from fastapi.testclient import TestClient
+from starlette.testclient import TestClient
 import pyarrow as pa
 import pyarrow.parquet as pq
 

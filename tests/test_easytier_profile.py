@@ -10,7 +10,7 @@ import tomllib
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
+from starlette.testclient import TestClient
 
 from fqdb.config import Config
 from fqdb.catalog.magnet import OFFICIAL_SOURCE, MagnetCatalog

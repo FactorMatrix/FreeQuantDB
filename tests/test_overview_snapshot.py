@@ -1,7 +1,7 @@
 from threading import Event
 from time import monotonic, sleep
 
-from fastapi.testclient import TestClient
+from starlette.testclient import TestClient
 
 from fqdb.backend.dashboard.catalog import CatalogViews
 from fqdb.backend.dashboard.overview import OverviewSnapshot

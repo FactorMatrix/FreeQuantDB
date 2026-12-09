@@ -7,7 +7,7 @@ import json
 import threading
 import time
 
-from fastapi.testclient import TestClient
+from starlette.testclient import TestClient
 
 import fqdb
 from fqdb import api

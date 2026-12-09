@@ -6,7 +6,7 @@ import sys
 from tempfile import TemporaryDirectory
 import threading
 
-from fastapi.testclient import TestClient
+from starlette.testclient import TestClient
 import pytest
 
 from fqdb.config import Config

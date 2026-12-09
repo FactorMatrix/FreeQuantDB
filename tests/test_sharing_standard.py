@@ -3,7 +3,7 @@ from decimal import Decimal
 import json
 from shutil import copyfile
 
-from fastapi.testclient import TestClient
+from starlette.testclient import TestClient
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
