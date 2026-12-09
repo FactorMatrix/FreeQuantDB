@@ -25,6 +25,11 @@ public class QuerySelection implements ManagementDomain {
                 "query.contract");
     }
 
+    static void checkBounds(String start, String end) {
+        if (start != null && end != null && start.compareTo(end) > 0)
+            throw new IllegalArgumentException("start must not exceed end");
+    }
+
     @SuppressWarnings("unchecked")
     public Object handle(String operation, Map<String, Object> args) {
         return switch (operation) {
@@ -39,8 +44,7 @@ public class QuerySelection implements ManagementDomain {
                                             .max(BigInteger.ZERO));
             case "query.bounds" -> {
                 String start = (String) args.get("start"), end = (String) args.get("end");
-                if (start != null && end != null && start.compareTo(end) > 0)
-                    throw new IllegalArgumentException("start must not exceed end");
+                checkBounds(start, end);
                 yield true;
             }
             case "query.contract" -> {

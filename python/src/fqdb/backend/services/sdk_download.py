@@ -81,12 +81,12 @@ def range_plan(store, dataset, frequency, start=None, end=None):
     return {"dataset": dataset, "frequency": frequency, "refresh_source": source, **plan}
 
 
-def read_policy(plan, partial=False):
+def read_policy(plan, partial=False, *, auto=True):
     return manage("query.policy", {
         "data": plan["data_days"], "gaps": plan["unavailable_days"], "empty": plan["empty"],
         "scope": f"{plan.get('dataset', '')}/{plan.get('frequency', '')}", "catalogKnown": plan.get("catalog_known", False),
         "needsCatalog": plan.get("needs_catalog", False), "latest": plan.get("needs_latest", False),
-        "packages": bool(plan.get("missing_packages")), "partial": partial,
+        "packages": bool(plan.get("missing_packages")), "partial": partial, "auto": auto,
     })
 
 

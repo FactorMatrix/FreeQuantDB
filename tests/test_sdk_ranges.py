@@ -159,3 +159,15 @@ def test_load_propagates_unsuccessful_transfers(data_root, monkeypatch, status):
     monkeypatch.setattr(Client, "wait", wait)
     with pytest.raises(MissingDataError, match=f"Download {status}.*synthetic-task"):
         fqdb.load("cn/stock/base", start="2026-01-04", end="2026-01-04", data_dir=data_root, timeout=4)
+
+
+@pytest.mark.parametrize(("operation", "option"), [
+    (fqdb.load, {"auto_download": 1}), (fqdb.load, {"allow_partial": "true"}),
+    (fqdb.download, {"background": None}), (fqdb.download, {"timeout": True}),
+    (fqdb.load, {"timeout": float("nan")}), (fqdb.download, {"timeout": float("inf")}),
+    (fqdb.download, {"timeout": -0.1}), (fqdb.load, {"timeout": "3"}),
+])
+def test_invalid_sdk_options_fail_before_opening_root(monkeypatch, operation, option):
+    monkeypatch.setattr("fqdb.query._store", lambda *a: pytest.fail("opened a data root for invalid input"))
+    with pytest.raises(ValueError, match="boolean|nonnegative"):
+        operation("cn/stock/base", **option)

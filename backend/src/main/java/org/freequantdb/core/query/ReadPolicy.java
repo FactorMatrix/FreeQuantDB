@@ -29,7 +29,8 @@ public class ReadPolicy implements ManagementDomain {
             boolean needsCatalog,
             boolean latest,
             boolean packages,
-            boolean partial) {}
+            boolean partial,
+            boolean auto) {}
 
     record Files(
             boolean partial,
@@ -81,7 +82,9 @@ public class ReadPolicy implements ManagementDomain {
         out.put("status", status);
         out.put("error", error);
         out.put("days", p.catalogKnown() || p.empty() ? available : null);
-        out.put("fetch", p.packages() || p.latest() || p.needsCatalog());
+        out.put("fetch", p.auto() && (p.packages() || p.latest() || p.needsCatalog()));
+        out.put("requireComplete", !p.partial());
+        out.put("pinSources", p.catalogKnown());
         out.put("refresh", p.latest() || p.needsCatalog());
         out.put("enqueue", p.packages() && (p.partial() || gaps.isEmpty()));
         return out;

@@ -136,7 +136,7 @@ public class CatalogManifest implements ManagementDomain {
         return data;
     }
 
-    private static Map<String, Object> identity(Object raw) {
+    public static Map<String, Object> identity(Object raw) {
         require(raw instanceof String, "Dataset scope must be market/asset/data_type/frequency");
         String scope = (String) raw;
         var parts = scope.split("/", -1);
