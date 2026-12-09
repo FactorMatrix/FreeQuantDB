@@ -290,10 +290,9 @@ class Client:
 
     def wait(self, result, timeout=300):
         ids = list(result.get("task_ids", []))
-        deadline = time.monotonic() + timeout
-        while ids and time.monotonic() < deadline:
-            tasks = {t["id"]: t for t in self.get("/api/status")["tasks"]}
-            selected = [tasks[i] for i in ids]
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while ids and (deadline is None or time.monotonic() < deadline):
+            selected = self.call("transfer_states", {"ids": ids})
             if any(t["status"] in ("failed", "cancelled", "paused") for t in selected):
                 return result | {"status": "failed", "tasks": selected}
             if all(t["status"] == "complete" for t in selected):

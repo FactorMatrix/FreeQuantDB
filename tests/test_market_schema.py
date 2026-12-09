@@ -158,7 +158,7 @@ def test_index_daily_nullable_values_through_catalog_planning_and_queries(data_r
         finally:
             consumer.close()
 
-        result = load(schema.id, symbols=symbol, start=days[0], end=days[-1], data_dir=data_root)
+        result = load(schema.id, instruments=symbol, start=days[0], end=days[-1], data_dir=data_root)
         assert result.close.tolist() == [10.5, 10.5]
         assert result.loc[1, optional].isna().all()
         app = create_app(owner, "synthetic-token")

@@ -33,19 +33,31 @@ fqdb gateway
 
 ### （二）Python 使用
 
-也可以用 Python 下载并读取数据，例如下载 2005 年 A 股日线，再读取其中一天：
+直接用数据集路径读取行情。`/1m` 表示分钟线，省略频率时默认日线。`load` 优先读取本地，自动下载所选时段需要的包，校验完成后返回 DataFrame。
 
 ```python
 import fqdb
 
-# 1. 更新磁力目录并下载 2005 年数据
-fqdb.catalog.refresh()
-fqdb.download("cn/stock/base", frequency="1d", year=2005)
-
-# 2. 读取已下载的数据
-df = fqdb.load("cn/stock/base", frequency="1d", start="2005-01-04", end="2005-01-04")
+df = fqdb.load(
+    "cn/stock/base/1m",
+    start="2005-01-04",
+    end="2026-01-04",
+    instruments="000001.SZ",
+)
 print(df.head())
 ```
+
+也可以用 `download` 单独把一段日线下载到本地，留待以后查询。
+
+```python
+import fqdb
+
+fqdb.download("cn/stock/base", start="2005-01-04", end="2026-01-04")
+```
+
+日期包含首尾两天。省略 `end` 时会检查该数据集的磁力目录源，取该频率最新的已发布日期。离线读取时以本地目录为准。`instruments` 留空表示全部标的，可传单个代码，也可传列表，例如 `["000001.SZ", "600000.SH"]`。BT 按完整数据包传输，`load` 从包内筛选标的。多年分钟线的整包下载量可能较大，全市场查询可分段读取以控制 DataFrame 的内存占用。已有文件可用 `auto_download=False` 离线读取。
+
+如果已安装的版本提示不支持 `instruments`，在装有 Git 的终端运行 `python -m pip install --force-reinstall --no-deps "git+https://github.com/FactorMatrix/FreeQuantDB.git@main"`，即可使用主分支的 Python 接口。
 
 ### （三）Docker 部署
 

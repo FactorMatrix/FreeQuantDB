@@ -26,7 +26,7 @@ data/cn/stock/base/1d/2005/2005.parquet
 | 期货日线新增 | `settlement`、`prev_settlement`、`open_interest`、`limit_up`、`limit_down` |
 | 分钟 | `instrument`、`datetime`、`open`、`high`、`low`、`close`、`volume`、`amount` |
 
-`instrument` 是字符串，`trading_date` 是日期，`datetime` 含时区，量价字段是双精度数值。SDK 按本地数据离线查询。分钟包通过 Parquet 文件中的行组索引记录交易日归属，交易日内按 `instrument` 和 `datetime` 排序。缺少可信交易日证据时，所属交易日显示为待核对。
+`instrument` 是字符串，`trading_date` 是日期，`datetime` 含时区，量价字段是双精度数值。Python 的 `fqdb.load` 优先读本地文件，按请求的日期范围补齐已发布的包。`auto_download=False` 可用于离线读取。分钟包通过 Parquet 文件中的行组索引记录交易日归属，交易日内按 `instrument` 和 `datetime` 排序。缺少可信交易日证据时，所属交易日显示为待核对。
 
 股票分钟从 2005 年开始提供，首个有记录的交易日为 2005-01-04。`instrument` 与股票日线采用相同的命名规则，例如 `000001.SZ` 与 `600000.SH`。分钟包只包含已有的分钟记录，停牌时已有的 K 线保留原值。
 

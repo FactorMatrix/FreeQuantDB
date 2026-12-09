@@ -10,7 +10,7 @@ from ..util import FQDBError, sha256
 from .quality import validate
 
 
-def parquet_days(parquet, start=None, end=None):
+def parquet_days(parquet, start=None, end=None, *, ordered_mixed_groups=None):
     """Locate observed daily dates with date-column projection and row-group pruning."""
     groups = {}
     column = parquet.schema.names.index("trading_date")
@@ -27,7 +27,12 @@ def parquet_days(parquet, start=None, end=None):
                 groups.setdefault(first, []).append(index)
                 continue
         markers = parquet.read_row_group(index, columns=["trading_date"])["trading_date"]
-        for value in pc.unique(markers).to_pylist():
+        values = pc.unique(markers).to_pylist()
+        if ordered_mixed_groups is not None and len(values) > 1 and markers.null_count == 0:
+            physical_dates = markers.to_numpy()
+            if (physical_dates[:-1] <= physical_dates[1:]).all():
+                ordered_mixed_groups.add(index)
+        for value in values:
             if value is None:
                 raise FQDBError("Missing trading_date in physical Parquet rows")
             label = value.isoformat()

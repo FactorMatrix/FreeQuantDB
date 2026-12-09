@@ -140,7 +140,7 @@ def exercise(root, report):
         require(checked.summary["file_verified"] == 2, "Deep check did not verify both files")
         require(checked.summary["anomalies"] == 0, "Deep check reported synthetic file anomalies")
         fields, symbols = ["close", "volume"], ["000100.SZ", "600000.SH"]
-        queried = fqdb.load(schema.id, symbols=symbols, start=days[0], end=days[-1], fields=fields)
+        queried = fqdb.load(schema.id, instruments=symbols, start=days[0], end=days[-1], fields=fields)
         require(queried.shape == (4, 2), "Installed query returned an unexpected frame")
         require(queried.attrs["synthetic"], "Query lost explicit synthetic provenance")
         require(client.endpoint() is None, "Finite SDK operations started a background service")

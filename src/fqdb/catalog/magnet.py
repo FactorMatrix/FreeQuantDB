@@ -23,6 +23,7 @@ from .magnet_manifest import (
     parse_root,
 )
 from .remote import MAX_CATALOG, github_archive_location, github_archive_reader, read_source, source_root
+from .models import period_bounds
 from .verification import inspect_package, problem
 
 __all__ = [
@@ -263,6 +264,60 @@ class MagnetCatalog:
         if self._read_stamp() != before:
             raise FQDBError("磁力目录正在更新，请稍后刷新。")
         return descriptor
+
+    def range_descriptors(self, scope, start=None, end=None):
+        """Read the selected scope's declarations without opening unrelated Parquet files."""
+        before = self._read_stamp()
+        index_path = dataset_path(scope)
+        payload = _read(self._path(index_path))
+        index = None if payload is None else _descriptor(index_path, payload)
+        packages = []
+        low = start.replace("-", "") if start else None
+        high = end.replace("-", "") if end else None
+        latest = None
+        if index is not None:
+            # A dataset without explicit bounds may need a declaration outside the request to locate its latest date.
+            latest = (index.get("provided_range") or {}).get("end_date") or max(index.get("period_states", {}), default="")
+            target = max(start or "", end or "")
+            outside = []
+            for path in self._paths("*.parquet.json", scope):
+                period = Path(path).name.removesuffix(".parquet.json")
+                if (low and period < low[:len(period)]) or (high and period > high[:len(period)]):
+                    if latest < target and not index.get("provided_range"):
+                        kind = {4: "year", 6: "month", 8: "day"}.get(len(period))
+                        outside.append((period_bounds(kind, period)[1], path))
+                    continue
+                payload = _read(self._path(path))
+                if payload is None:
+                    continue
+                package = _descriptor(path, payload, strict_magnet=False)
+                packages.append(package)
+                latest = max(latest, max(package["daily_rows"]))
+            for possible_end, path in sorted(outside, reverse=True):
+                if latest >= target or possible_end <= latest:
+                    break
+                payload = _read(self._path(path))
+                if payload is None:
+                    continue
+                package = _descriptor(path, payload, strict_magnet=False)
+                latest = max(latest, max(package["daily_rows"]))
+        if before != self._read_stamp():
+            raise FQDBError("磁力目录正在更新，请稍后刷新。")
+        return index, packages, latest or None
+
+    def dataset_source(self, scope):
+        """Identify the mirror that last installed the current scope declaration."""
+        path = dataset_path(scope)
+        before = self._read_stamp()
+        record = self._records().get(path, {})
+        source = record.get("source")
+        if source:
+            payload = _read(self._path(path))
+            if payload is None or record.get("digest") != _digest(payload):
+                source = None
+        if before != self._read_stamp():
+            raise FQDBError("磁力目录正在更新，请稍后刷新。")
+        return source
 
     def dataset_descriptors(self):
         """Read visible scope declarations without inspecting package files."""

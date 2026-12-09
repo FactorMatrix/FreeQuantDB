@@ -12,6 +12,7 @@ from fqdb.easytier.profile import (
 )
 from fqdb.easytier.public import refresh_public_config
 from fqdb.util import FQDBError
+from .sdk_download import sdk_download
 
 if TYPE_CHECKING:
     from .core import Owner
@@ -143,6 +144,7 @@ ACTIONS = {
     "register": Action(lambda owner, args: owner.register(args), locked=True),
     "plan": Action(lambda owner, args: owner.catalogs.plan(args)),
     "sync": Action(lambda owner, args: owner.catalogs.plan(args, download=True), worker=True),
+    "sdk_download": Action(sdk_download, worker=True),
     "update": Action(lambda owner, args: owner.catalogs.refresh(args)),
     "download_package": Action(lambda owner, args: owner.catalogs.download_package(**args), worker=True),
     "source": Action(lambda owner, args: owner.catalogs.add(args["source"])),
@@ -214,6 +216,7 @@ ACTIONS = {
     "subscribe": Action(lambda owner, args: owner.subscriptions.subscribe(args), locked=True),
     "unsubscribe": Action(lambda owner, args: owner.subscriptions.unsubscribe(args["id"]), locked=True),
     "job_submit": Action(lambda owner, args: owner.submit_job(**args), locked=True, worker=True),
+    "transfer_states": Action(lambda owner, args: owner.transfers.states(args["ids"]), locked=True),
     "job_status": Action(lambda owner, args: owner.jobs.get(args["id"]), locked=True),
     "job_cancel": Action(lambda owner, args: owner.cancel_job(args["id"]), locked=True),
     "jobs": Action(lambda owner, args: {"jobs": owner.jobs.list()}, locked=True),

@@ -23,7 +23,7 @@ FreeQuantDB 交付一个 Python 包 `fqdb`。浏览器加载前端静态文件�
 | --- | --- | --- |
 | 在看板点开某一天 | 覆盖组件 → `GET /api/console/coverage` → `Dashboard` → `CatalogViews` | 目录提供逐日条数，本机文件和传输任务提供覆盖状态。 |
 | 预览并下载数据包 | 控制器预览、动作请求 → `Catalogs` → `Transfers` → libtorrent | 计划可先查看。执行下载后，在暂存区校验文件，再通过 `Store` 启用相应版本。SDK 和 CLI 也使用服务动作。 |
-| 按标的查询 | `POST /api/query` → `CatalogViews.query` → 行情或自定义 Parquet 查询 | 按数据集、频率、日期和字段读取本机文件，返回一页记录或本页 CSV。SDK 的 `fqdb.load` 从同一数据根直接读取行情。 |
+| 按标的查询 | `POST /api/query` → `CatalogViews.query` → 行情或自定义 Parquet 查询 | 按数据集、频率、日期和字段读取本机文件，返回一页记录或本页 CSV。SDK 的 `fqdb.load` 按日期核对同一数据根的覆盖，按需下载后读取行情。 |
 | 发布一份标准行情 | CLI 或 `fqdb.jobs` 作业 → `Owner.publish` → `Publisher` | 校验契约和交易日，生成文件与原生 BT 元数据，登记版本。导出目录和向网络提供文件各有单独操作。 |
 
 ## 运行与持久化

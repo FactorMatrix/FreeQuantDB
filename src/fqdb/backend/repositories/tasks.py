@@ -82,6 +82,16 @@ class TaskRepository(Database):
             rows = c.execute(f"SELECT * FROM tasks{where} ORDER BY updated_at {direction},id", args).fetchall()
         return [self._task_record(row) for row in rows]
 
+    def tasks_by_ids(self, identities):
+        records = {}
+        with self.db() as connection:
+            for start in range(0, len(identities), 500):
+                batch = identities[start:start + 500]
+                placeholders = ",".join("?" for _ in batch)
+                rows = connection.execute(f"SELECT * FROM tasks WHERE id IN ({placeholders})", batch)
+                records.update((row["id"], self._task_record(row)) for row in rows)
+        return records
+
     def task(self, id):
         with self.db() as c:
             row = c.execute("SELECT * FROM tasks WHERE id=?", (id,)).fetchone()

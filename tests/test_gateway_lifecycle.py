@@ -292,7 +292,7 @@ def test_explicit_download_survives_gateway_exit_and_stops_when_paused(data_root
     client = Client(receiver)
     try:
         with gateway_session(client):
-            result = fqdb.download(schema.id, date="2026-11-12", granularity="day", background=True)
+            result = fqdb.download(schema.id, start="2026-11-12", end="2026-11-12", background=True)
             assert len(result["task_ids"]) == 1
             identity = result["task_ids"][0]
             endpoint = client.endpoint()
@@ -381,7 +381,7 @@ def test_completed_native_download_releases_receiver_worker(data_root):
         assert state["listen_port"] > 0
         fqdb.catalog.add(mirror(publisher))
         fqdb.peers.add("127.0.0.1", state["listen_port"])
-        result = fqdb.download(schema.id, date="2026-11-12", granularity="day", timeout=20)
+        result = fqdb.download(schema.id, start="2026-11-12", end="2026-11-12", timeout=20)
         assert result["status"] == "complete"
         assert result["tasks"][0]["status"] == "complete"
         assert result["tasks"][0]["progress"] == 1

@@ -10,6 +10,10 @@ class MissingDataError(FQDBError):
     pass
 
 
+class MissingPackageError(MissingDataError):
+    """The requested trading dates lack verified local package coverage."""
+
+
 def get_price(
     store,
     instruments=None,

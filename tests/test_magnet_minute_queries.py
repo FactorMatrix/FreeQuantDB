@@ -64,7 +64,7 @@ def test_downloaded_minute_package_uses_official_session_dates_from_footer(data_
     first = get_price(receiver, SYMBOL, DAYS[0], DAYS[0], "1m", ["datetime"], dataset=DATASET)
     assert len(first) == 1 and first.datetime.iloc[0].date().isoformat() == "2026-11-12"
     assert first.attrs["selected_sources"] == {DAYS[0]: entry.info_hash}
-    all_dates = fqdb.load(DATASET, frequency="1m", fields=["datetime"], data_dir=receiver.root)
+    all_dates = fqdb.load(f"{DATASET}/1m", fields=["datetime"], data_dir=receiver.root)
     assert set(all_dates.attrs["selected_sources"]) == set(DAYS)
 
     catalog = MagnetCatalog(receiver.root)

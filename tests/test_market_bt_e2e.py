@@ -132,9 +132,8 @@ def test_six_formats_independent_day_month_year_bt_and_offline_queries(data_root
             until(lambda c=client: c.endpoint() is None, 20)
         for scope in scopes:
             frame = load(
-                scope["dataset"],
-                frequency=scope["frequency"],
-                symbols=[scope["instrument"]],
+                f"{scope['dataset']}/{scope['frequency']}",
+                instruments=[scope["instrument"]],
                 start=days[0],
                 end=days[0],
                 data_dir=daily_receiver.config.root,
@@ -146,9 +145,8 @@ def test_six_formats_independent_day_month_year_bt_and_offline_queries(data_root
                 assert frame.prev_settlement.iloc[0] == 9.625
                 assert frame.open_interest.iloc[0] == 240.0
         night = load(
-            "cn/future/base",
-            frequency="1m",
-            symbols=["RB2701.SHFE"],
+            "cn/future/base/1m",
+            instruments=["RB2701.SHFE"],
             start=days[-1],
             end=days[-1],
             data_dir=period_receiver.config.root,
@@ -157,9 +155,8 @@ def test_six_formats_independent_day_month_year_bt_and_offline_queries(data_root
         assert "trading_date" not in night and "prev_close" not in night
         assert set(night.attrs["selected_sources"]) == {days[-1]}
         overlap = load(
-            "cn/future/base",
-            frequency="1m",
-            symbols=["RB2701.SHFE"],
+            "cn/future/base/1m",
+            instruments=["RB2701.SHFE"],
             start=days[0],
             end=days[-1],
             data_dir=period_receiver.config.root,

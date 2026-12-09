@@ -30,7 +30,7 @@ def test_overlapping_packages_select_unique_daily_source_and_exact_projection(da
     published = Publisher(store).publish(schema.id, frequency, market_frame(frequency=frequency, n=2))
     Publisher(store).aggregate(schema.id, frequency, "month", "202611")
     Publisher(store).aggregate(schema.id, frequency, "year", "2026")
-    result = load(schema.id, frequency=frequency, data_dir=data_root, start="2026-11-13", end="2026-11-17")
+    result = load(f"{schema.id}/{frequency}", data_dir=data_root, start="2026-11-13", end="2026-11-17")
     assert list(result.columns) == list(schema.fields_for(frequency))
     assert isinstance(result.index, pd.RangeIndex)
     assert not result.duplicated(schema.for_frequency(frequency).primary_key).any()
@@ -38,8 +38,7 @@ def test_overlapping_packages_select_unique_daily_source_and_exact_projection(da
     selected = result.attrs["selected_sources"]
     assert set(selected.values()) == {e["info_hash"] for e in published["entries"]}
     projected = load(
-        schema.id,
-        frequency=frequency,
+        f"{schema.id}/{frequency}",
         data_dir=data_root,
         fields=["close", "instrument"],
         start="2026-11-13",
@@ -49,8 +48,7 @@ def test_overlapping_packages_select_unique_daily_source_and_exact_projection(da
     if frequency == "1m":
         with pytest.raises(FQDBError, match="Unavailable"):
             load(
-                schema.id,
-                frequency=frequency,
+                f"{schema.id}/{frequency}",
                 data_dir=data_root,
                 fields=["prev_close"],
                 start="2026-11-13",
@@ -65,13 +63,12 @@ def test_period_only_future_minute_uses_index_for_night_session(data_root):
     result = Publisher(store).publish(schema.id, "1m", source, granularity="month", period="202611")
     assert len(store.entries()) == 1
     entry = Entry(**result["entries"][0])
-    selected = load(schema.id, frequency="1m", data_dir=data_root, start=days[0], end=days[0])
+    selected = load(f"{schema.id}/1m", data_dir=data_root, start=days[0], end=days[0])
     assert len(selected) == len(entry.symbols) * 2
     assert selected.datetime.dt.date.astype(str).unique().tolist() == ["2026-11-16"]
     assert selected.attrs["selected_sources"] == {days[0]: entry.info_hash}
     narrowed = load(
-        schema.id,
-        frequency="1m",
+        f"{schema.id}/1m",
         data_dir=data_root,
         start=days[0],
         end=days[0],

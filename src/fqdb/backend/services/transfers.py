@@ -74,6 +74,14 @@ class Transfers:
             }
         return task
 
+    def states(self, ids):
+        if not isinstance(ids, list) or any(not isinstance(identity, str) for identity in ids):
+            raise FQDBError("Expected a list of transfer task IDs")
+        records = self.store.tasks_by_ids(ids)
+        if any(identity not in records for identity in ids):
+            raise FQDBError("Selected transfer task no longer exists")
+        return [self.task_state(records[identity]) for identity in ids]
+
     def has_work(self):
         return bool(self._authorized) and any(
             task["id"] in self._authorized and task["status"] in WORK_STATES for task in self.store.tasks()

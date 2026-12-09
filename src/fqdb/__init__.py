@@ -15,40 +15,8 @@ from fqdb.api import (
     update,
 )
 from . import catalog, jobs, peers, provider, query, sources, web
-from .query import load
+from .query import download, load
 from .startup import start_on_import as _start_on_import
-
-
-def download(
-    dataset,
-    frequency=None,
-    start_date=None,
-    end_date=None,
-    *,
-    date=None,
-    year=None,
-    month=None,
-    granularity=None,
-    allow_daily_fallback=False,
-    background=False,
-    timeout=300,
-):
-    if date is not None:
-        if start_date is not None or end_date is not None:
-            raise ValueError("Use date or start_date/end_date, not both")
-        start_date = end_date = date
-    return sync(
-        dataset,
-        frequency,
-        start_date,
-        end_date,
-        year=year,
-        month=month,
-        granularity=granularity,
-        allow_daily_fallback=allow_daily_fallback,
-        background=background,
-        timeout=timeout,
-    )
 
 
 __all__ = [
