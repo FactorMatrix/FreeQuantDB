@@ -18,7 +18,6 @@
     const toLight = theme === "dark";
     const action = toLight ? "切换到浅色" : "切换到深色";
     const icon = toLight ? "sun" : "moon";
-    button.querySelector(".theme-toggle-label").textContent = action;
     button.querySelector("use").setAttribute("href", `/static/icons.svg#${icon}`);
     button.setAttribute("aria-label", action);
     button.title = action;

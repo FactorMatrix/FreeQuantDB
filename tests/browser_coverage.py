@@ -386,8 +386,25 @@ def check_theme_toggle(page, touch_page, addr):
         root = view.locator("html")
         expect(root).to_have_attribute("data-theme", scheme)
         expect(root).to_have_css("color-scheme", scheme)
-        expect(toggle(view)).to_have_accessible_name(re.compile("浅色" if scheme == "dark" else "深色"))
+        action, icon = ("切换到浅色", "sun") if scheme == "dark" else ("切换到深色", "moon")
+        button = toggle(view)
+        expect(button).to_have_accessible_name(action)
+        expect(button).to_have_attribute("title", action)
+        expect(button).to_have_text("", use_inner_text=True)
+        expect(button.locator("svg")).to_be_visible()
+        expect(button.locator("svg use")).to_have_attribute("href", f"/static/icons.svg#{icon}")
         assert view.evaluate("key => localStorage.getItem(key)", key) == stored
+
+    def check_button_position(view):
+        theme = toggle(view)
+        shutdown = view.locator(".sidebar-bottom #exit-gateway")
+        expect(shutdown).to_have_accessible_name("彻底关闭")
+        expect(shutdown).to_be_in_viewport()
+        expect(theme).to_be_in_viewport()
+        left, right = shutdown.bounding_box(), theme.bounding_box()
+        assert left["x"] + left["width"] <= right["x"]
+        assert abs((left["y"] + left["height"] / 2) - (right["y"] + right["height"] / 2)) <= 1
+        assert abs(right["width"] - right["height"]) <= 1 and right["width"] < left["width"]
 
     def expect_green(view, code):
         swatch = view.locator(".coverage-matrix-footer .coverage-mark.is-local")
@@ -398,6 +415,7 @@ def check_theme_toggle(page, touch_page, addr):
     page.emulate_media(color_scheme="light")
     page.goto(addr)
     expect_theme(page, "light")
+    check_button_position(page)
     expect_green(page, "34c759")
     page.emulate_media(color_scheme="dark")
     expect_theme(page, "dark")
@@ -435,7 +453,7 @@ def check_theme_toggle(page, touch_page, addr):
     touch_page.emulate_media(color_scheme="light")
     touch_page.goto(addr)
     expect_theme(touch_page, "light")
-    expect(toggle(touch_page)).to_be_visible()
+    check_button_position(touch_page)
     toggle(touch_page).tap()
     expect_theme(touch_page, "dark", "dark")
     expect_green(touch_page, "30d158")

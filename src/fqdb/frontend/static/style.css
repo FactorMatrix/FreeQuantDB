@@ -339,6 +339,7 @@ textarea:focus {
 .sidebar-bottom {
   margin-top: auto;
   display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 10px;
   font-size: 12px;
   color: var(--muted);
@@ -346,6 +347,7 @@ textarea:focus {
   border-top: 1px solid var(--line);
 }
 .connection-state {
+  grid-column: 1 / -1;
   display: flex;
   align-items: center;
   gap: 7px;
@@ -368,8 +370,10 @@ textarea:focus {
 .sidebar-bottom .button:hover {
   background: var(--hover);
 }
-#theme-toggle {
-  justify-content: flex-start;
+.sidebar-bottom #theme-toggle {
+  width: 34px;
+  min-height: 34px;
+  padding: 0;
 }
 #theme-toggle .ui-icon {
   color: var(--accent);
@@ -1719,15 +1723,6 @@ dialog::backdrop {
     min-height: 29px;
     padding: 4px 8px;
     font-size: 11px;
-  }
-  #theme-toggle {
-    min-width: 34px;
-    min-height: 34px;
-    justify-content: center;
-    padding-inline: 6px;
-  }
-  .theme-toggle-label {
-    display: none;
   }
 }
 @media (max-width: 600px) {
