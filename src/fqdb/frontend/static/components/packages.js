@@ -22,7 +22,8 @@ const localLabels = {
   new_version: "本地有旧版本",
 };
 export const coverageStatusLabels = {
-  ready: "就绪", missing: "未下载", downloading: "正在下载", empty: "无增量", no_data: "无数据",
+  ready: "就绪", missing: "未下载", downloading: "正在下载",
+  revision: label("revision"), empty: "无增量", no_data: "无数据",
 };
 const formatValue = (field, value) => {
   if (value == null) return "—";
@@ -128,16 +129,15 @@ export async function openPackage(ctx, path, { coverage = false } = {}) {
       actual: observed[field],
     }));
     const messages = Array.isArray(data.issues) ? data.issues : [];
-    const local = data.local_status === "available" ? "ready"
-      : data.magnet_status !== "available" ? "no_data"
-      : data.task?.status === "downloading" ? "downloading" : "missing";
-    const fileStatus = coverage ? coverageStatusLabels[local]
+    const coverageStatus = data.coverage_download_status || "no_data";
+    const fileStatus = coverage ? coverageStatusLabels[coverageStatus]
       : data.local_status === "missing" && data.magnet_status === "available"
         ? label("missing") : localLabels[data.local_status];
-    const statusLabel = coverage ? coverageStatusLabels[local]
+    const statusLabel = coverage ? coverageStatusLabels[coverageStatus]
       : data.status === "no_peers" ? "暂未发现可用节点" : undefined;
+    const statusTone = coverage ? (coverageStatus === "ready" ? "local" : coverageStatus) : data.status;
     target.innerHTML = `
-      <div class="section-heading"><div><h2>${esc(fileLabel(data))} · ${packageKind(data)}</h2><p>${esc(data.scope)}</p></div>${pill(data.status, statusLabel)}</div>
+      <div class="section-heading"><div><h2>${esc(fileLabel(data))} · ${packageKind(data)}</h2><p>${esc(data.scope)}</p></div>${pill(statusTone, statusLabel)}</div>
       <div class="action-row package-actions">${downloadButton(data, true, coverage ? coverageStatusLabels.ready : undefined)}<button class="button" id="package-check" type="button" ${data.local_status === "missing" ? "disabled" : ""}>校验本地哈希</button>${data.query_supported ? `<button class="button" id="package-query">查询本地数据</button>` : ""}</div>
       ${data.version_status === "new_version" ? '<p class="panel-note">新版通过校验后会替换本地旧文件。</p>' : ""}
       <div id="package-hash-result" class="callout" role="status" hidden></div>

@@ -47,7 +47,7 @@ def test_timeline_orders_calendar_slots_and_uses_the_most_specific_package():
         ],
         "day": [
             {"period": "20260301", "status": "ready"},
-            {"period": "20260302", "status": "missing", "revision": True},
+            {"period": "20260302", "status": "revision", "revision": True},
             {"period": "20260303", "status": "empty"},
             {"period": "20260304", "status": "empty"},
             {"period": "20260305", "status": "no_data"},

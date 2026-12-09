@@ -10,7 +10,7 @@ from fqdb.catalog.models import period_bounds
 from fqdb.util import FQDBError
 from fqdb.validation.coverage import dates
 
-_DOWNLOAD_PRIORITY = ("downloading", "missing", "ready")
+_DOWNLOAD_PRIORITY = ("downloading", "revision", "missing", "ready")
 
 
 def service_date():
@@ -30,13 +30,15 @@ def event_dataset(index):
     return index.get("kind") == "event"
 
 
-def _download_status(package):
+def coverage_download_status(package):
     if package["local_status"] == "available":
         return "ready"
     if package["magnet_status"] != "available":
         return None
     task = package.get("task")
-    return "downloading" if task and task["status"] == "downloading" else "missing"
+    if task and task["status"] == "downloading":
+        return "downloading"
+    return "revision" if package["local_status"] == "new_version" else "missing"
 
 
 def _complete_archives(packages, scope_range, cutoff, states):
@@ -45,7 +47,7 @@ def _complete_archives(packages, scope_range, cutoff, states):
     for package in packages:
         period = package["period"]
         kind = {4: "year", 6: "month"}.get(len(period))
-        if not kind or not (status := _download_status(package)):
+        if not kind or not (status := coverage_download_status(package)):
             continue
         first, last = period_bounds(kind, period)
         if last >= cutoff:
@@ -116,7 +118,7 @@ def coverage_timeline(index, packages, *, today):
         day: "empty" for day, state in states.items() if state == "empty" and first_date <= day <= last_date
     }
     daily_status.update({
-        day: (_download_status(package) or "no_data") if rows else "empty"
+        day: (coverage_download_status(package) or "no_data") if rows else "empty"
         for day, (package, rows) in actual.items()
     })
 
@@ -130,8 +132,7 @@ def coverage_timeline(index, packages, *, today):
 
     revisions = {
         period
-        for p in packages if p["status"] == "revision"
-        for day, rows in p["daily_rows"].items() if rows and first_date <= day <= last_date
+        for day, status in daily_status.items() if status == "revision"
         for period in displayed_periods(day)
     }
     lower, upper = date.fromisoformat(first_date), date.fromisoformat(last_date)
@@ -149,7 +150,7 @@ def coverage_timeline(index, packages, *, today):
                     period, (start.isoformat(), end.isoformat()), scope_range, cutoff, archives, tally,
                 )
             cell = {"period": period, "status": status}
-            if period in revisions:
+            if status == "revision" or (status is None and period in revisions):
                 cell["revision"] = True
             cells.append(cell)
         result[kind] = cells
@@ -157,7 +158,7 @@ def coverage_timeline(index, packages, *, today):
 
 
 def _day_result(period, package, rows):
-    download = _download_status(package) if rows else None
+    download = coverage_download_status(package) if rows else None
     if download:
         return {
             "period": period,
@@ -221,7 +222,7 @@ def dataset_coverage(store, index, packages, first_year=None, last_year=None, ye
     for p in packages:
         if p["start_date"] > cutoff:
             continue
-        if p["status"] == "revision":
+        if coverage_download_status(p) == "revision":
             for period in _revision_periods(p, cutoff):
                 revisions[period].append(p["path"])
         for length in (4, 6, 8):
@@ -259,7 +260,7 @@ def dataset_coverage(store, index, packages, first_year=None, last_year=None, ye
         tally = Counter()
         for day in dates(max(start, range_start), min(end, range_end)):
             package, count = daily_record(day)
-            download = _download_status(package) if count else None
+            download = coverage_download_status(package) if count else None
             if download:
                 rows += count
             tally[download or ("empty" if count == 0 else "no_data")] += 1

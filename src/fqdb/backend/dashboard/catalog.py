@@ -12,7 +12,7 @@ from fqdb.backend.repositories.descriptor_query import descriptor_schema, packag
 from fqdb.backend.repositories.market import get_market_price
 from fqdb.backend.repositories.query import get_price
 from fqdb.util import FQDBError, day
-from .coverage import coverage_timeline, dataset_coverage, event_dataset, service_date
+from .coverage import coverage_download_status, coverage_timeline, dataset_coverage, event_dataset, service_date
 from .rows import page, task_row
 
 _WAITING_PEERS = {"waiting_peers", "waiting_metadata_peers"}
@@ -345,7 +345,7 @@ class CatalogViews:
             query_supported = found["local_status"] == "available" and found["version_status"] == "current"
         else:
             query_supported = descriptor_schema(self.owner.store, index, [found]) is not None
-        return found | {"query_supported": query_supported}
+        return found | {"query_supported": query_supported, "coverage_download_status": coverage_download_status(found)}
 
     def audit(self, dataset, frequency, start_date=None, end_date=None, status=None, offset=0, limit=30):
         return self.browse(

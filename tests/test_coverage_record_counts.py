@@ -9,7 +9,7 @@ from fqdb.catalog.magnet_manifest import package_path
 from fqdb.backend.services.core import Owner
 from fqdb.validation.coverage import dates
 from fqdb.backend.dashboard.catalog import _package_status
-from fqdb.backend.dashboard.coverage import dataset_coverage
+from fqdb.backend.dashboard.coverage import coverage_timeline, dataset_coverage
 from gateway_helpers import loopback_config
 from test_magnet_web import _index, _open
 
@@ -176,7 +176,7 @@ def test_revision_uses_current_package_paths_for_year_month_and_day():
     assert "revision_paths" not in months[2]
     assert "revision_paths" not in months[3]
     assert [row["path"] for row in days[1:3]] == expected[1:]
-    assert all(row["download_status"] == "missing" for row in days[1:3])
+    assert all(row["download_status"] == "revision" for row in [year, months[1], *days[1:3]])
     assert days[0]["rows"] == 0 and days[0]["data_status"] == "empty" and "path" not in days[0]
     assert days[3]["data_status"] == "no_data" and "path" not in days[3]
 
@@ -184,14 +184,14 @@ def test_revision_uses_current_package_paths_for_year_month_and_day():
 @pytest.mark.parametrize(
     ("task_state", "local", "expected"),
     [
-        ("queued", "new_version", "missing"),
-        ("paused", "new_version", "missing"),
-        ("failed", "new_version", "missing"),
-        ("waiting_metadata_peers", "new_version", "missing"),
-        ("waiting_peers", "new_version", "missing"),
-        ("fetching_metadata", "new_version", "missing"),
+        ("queued", "new_version", "revision"),
+        ("paused", "new_version", "revision"),
+        ("failed", "new_version", "revision"),
+        ("waiting_metadata_peers", "new_version", "revision"),
+        ("waiting_peers", "new_version", "revision"),
+        ("fetching_metadata", "new_version", "revision"),
         ("downloading", "new_version", "downloading"),
-        ("complete", "new_version", "missing"),
+        ("complete", "new_version", "revision"),
         ("downloading", "available", "ready"),
         ("complete", "available", "ready"),
     ],
@@ -208,7 +208,7 @@ def test_download_status_depends_on_the_current_local_file_and_matching_transfer
     year, months, days = summary(store, [result])
     assert year["download_status"] == months[1]["download_status"] == days[2]["download_status"] == expected
     assert days[0]["download_status"] is None
-    assert ("revision_paths" in year) == (result["status"] == "revision")
+    assert ("revision_paths" in year) == (expected == "revision")
 
 
 def test_complete_archive_requires_every_day_in_the_provided_range():
@@ -239,6 +239,18 @@ def test_complete_archive_requires_every_day_in_the_provided_range():
     assert days[2]["path"] == daily["path"]
     assert (year["data_days"], year["empty_days"], year["missing_days"]) == (2, 4, 0)
     assert [day["data_status"] for day in days[:5]] == ["empty", "empty", "data", "empty", "no_data"]
+
+    revision = coarse | {"local_status": "new_version", "task": {"status": "queued"}}
+    year, months, days = summary(store, [revision, daily], index=index)
+    assert (year["archive_status"], year["archive_rows"]) == ("revision", 8)
+    assert [m["archive_status"] for m in months[:2]] == ["revision", "revision"]
+    assert (days[2]["download_status"], days[2]["rows"]) == ("missing", 7)
+    timeline = coverage_timeline(index, [revision, daily], today=date(2026, 1, 1))
+    assert timeline["year"] == [{"period": "2025", "status": "revision", "revision": True}]
+    timeline = coverage_timeline(index, [revision, daily], today=date(2025, 3, 1))
+    # The year is still open. Its month cannot claim the unpublished month archive.
+    assert timeline["month"] == [{"period": "202501", "status": None, "revision": True},
+                                 {"period": "202502", "status": None}]
 
     month = package("202502", LAST, LAST, 6, daily_rows={
         "2025-02-01": 0, "2025-02-02": 0, LAST: 6,

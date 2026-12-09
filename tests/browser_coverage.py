@@ -23,6 +23,12 @@ from gateway_helpers import loopback_config
 from magnet_helpers import mirror
 
 
+COVERAGE_LABELS = {
+    "ready": "就绪", "missing": "未下载", "downloading": "正在下载",
+    "revision": "需替换", "empty": "无增量", "no_data": "无数据",
+}
+
+
 def add_record_count_fixture(root):
     scope = "xx/stock/filings/daily"
     atomic_json(root / "catalog" / dataset_path(scope), dataset("合成事件", ["symbol", "date"], "symbol", "date") | {
@@ -156,10 +162,9 @@ def prepare_periods(root):
 
 
 def expect_tile(tile, state, rows=None, *, download=None):
-    data_labels = {"empty": "无增量", "no_data": "无数据"}
-    download_labels = {"ready": "就绪", "missing": "未下载", "downloading": "正在下载"}
     expect(tile).to_have_attribute("data-data-status", state)
-    status = download_labels[download] if state == "data" else data_labels[state]
+    status = COVERAGE_LABELS[download if state == "data" else state]
+    expect(tile).to_have_attribute("data-coverage-status", download if state == "data" else state)
     expect(tile).not_to_contain_text(status)
     expect(tile.locator(".coverage-period-download")).to_have_count(0)
     records = tile.locator(".coverage-period-records")
@@ -187,10 +192,9 @@ def expect_archive(tile, status=None, rows=None):
         assert tile.get_attribute("data-coverage-status") is None
         expect(records).to_have_count(0)
         return
-    labels = {"ready": "就绪", "missing": "未下载", "downloading": "正在下载", "empty": "无增量", "no_data": "无数据"}
     expect(tile).to_have_attribute("data-coverage-status", status)
-    expect(tile).to_have_attribute("aria-label", re.compile(f" · {labels[status]}$"))
-    expect(tile).not_to_contain_text(labels[status])
+    expect(tile).to_have_attribute("aria-label", re.compile(f" · {COVERAGE_LABELS[status]}$"))
+    expect(tile).not_to_contain_text(COVERAGE_LABELS[status])
     if rows is None:
         expect(records).to_have_count(0)
     else:
@@ -330,10 +334,10 @@ def contrast_ratio(first, second):
 
 
 def check_coverage_palette(details, tiles, bars=None):
-    keys = {"ready": "local", "missing": "missing", "empty": "empty", "no_data": "no-data"}
+    keys = {"ready": "local", "missing": "missing", "revision": "revision", "empty": "empty", "no_data": "no-data"}
     colors = {
-        "light": {"ready": "34c759", "missing": "0088ff", "empty": "aeaeb2"},
-        "dark": {"ready": "30d158", "missing": "668fb8", "empty": "636366"},
+        "light": {"ready": "34c759", "missing": "0088ff", "revision": "e28a18", "empty": "aeaeb2"},
+        "dark": {"ready": "30d158", "missing": "668fb8", "revision": "c7924f", "empty": "636366"},
     }
     page = details.page
     for theme, palette in colors.items():
@@ -602,14 +606,16 @@ def check_revision_download(browser, root):
             package_detail = page.locator("#package-detail")
 
             page.goto(addr)
-            expect(annual_progress).to_have_attribute("data-coverage-status", "missing")
+            expect(annual_progress).to_have_attribute("data-coverage-status", "revision")
+            expect(annual_progress).to_have_accessible_name("2024 · 需替换")
             expect(annual_progress).to_have_attribute("data-coverage-revision", re.compile(".*"))
             annual_progress.click()
             expect(year).to_have_attribute("data-needs-overwrite", re.compile(".*"))
             expect(month).to_have_attribute("data-needs-overwrite", re.compile(".*"))
-            expect_archive(year, "missing", 6)
-            expect_archive(month, "missing", 6)
-            expect_tile(day, "data", 3, download="missing")
+            expect_archive(year, "revision", 6)
+            expect_archive(month, "revision", 6)
+            expect_tile(day, "data", 3, download="revision")
+            check_coverage_palette(details, {"revision": day}, {"revision": annual_progress})
             expect_tile(details.locator('[data-coverage-day="20240207"]'), "empty")
             expect_tile(details.locator('[data-coverage-day="20240209"]'), "no_data")
 
@@ -619,7 +625,7 @@ def check_revision_download(browser, root):
                 assert response.value.json()["path"] == expected_path
                 expect(package_detail).to_contain_text(f"{archive} 年 · 年包")
                 expect(package_detail.locator("#package-download")).to_have_text("下载新版并覆盖")
-                expect(package_detail.locator(".fact").filter(has_text="本地文件").locator("dd")).to_have_text("未下载")
+                expect(package_detail.locator(".fact").filter(has_text="本地文件").locator("dd")).to_have_text("需替换")
 
             assert_archive(details.locator('[data-coverage-revision]').first)
             page.locator("#close-package").click()
@@ -637,7 +643,7 @@ def check_revision_download(browser, root):
 
             page.reload()
             annual_progress.click()
-            expect_tile(day, "data", 3, download="missing")
+            expect_tile(day, "data", 3, download="revision")
             connect_sender()
             finished = receiver.wait(pending, timeout=45)
             assert finished["status"] == "complete", finished
@@ -798,8 +804,8 @@ def check_record_counts(page, root, *, touch=False):
     details = page.locator("#coverage-details:modal")
     header = details.locator(":scope > .panel-header")
     legend = header.get_by_role("group", name="覆盖状态图例")
-    expect(legend.locator(".coverage-key")).to_have_text(["就绪", "未下载", "正在下载", "无增量", "无数据"])
-    for mark in ("local", "missing", "downloading", "empty", "no-data"):
+    expect(legend.locator(".coverage-key")).to_have_text(list(COVERAGE_LABELS.values()))
+    for mark in ("local", "missing", "downloading", "revision", "empty", "no-data"):
         expect(legend.locator(f".coverage-mark.is-{mark}")).to_be_visible()
     legend_box = legend.bounding_box()
     close_box = header.get_by_role("button", name="关闭", exact=True).bounding_box()
@@ -967,9 +973,7 @@ def check_boards(page, root):
         return coverage.locator(f'button[data-coverage-{kind}="{period}"]')
 
     expect(matrix.locator("tr[data-coverage-row]")).to_have_count(5)
-    expect(page.locator(".coverage-matrix-footer .coverage-key")).to_have_text(
-        ["就绪", "未下载", "正在下载", "无增量", "无数据"]
-    )
+    expect(page.locator(".coverage-matrix-footer .coverage-key")).to_have_text(list(COVERAGE_LABELS.values()))
     expect(matrix.get_by_role("columnheader")).to_have_text(["数据集", "年（往年）", "月（本年）", "日（本月）"])
     expect(matrix.locator("progress")).to_have_count(0)
     expect(matrix.locator("[data-coverage-year]")).to_have_count(0)

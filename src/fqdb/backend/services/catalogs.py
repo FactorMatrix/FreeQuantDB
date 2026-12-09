@@ -10,6 +10,7 @@ from fqdb.catalog.calendar import published_days
 from fqdb.catalog.magnet import MagnetCatalog, default_catalog_source
 from fqdb.catalog.models import Entry
 from fqdb.catalog.remote import source_root
+from fqdb.catalog.verification import problem
 from fqdb.backend.repositories.market import local_sparse_dates
 from fqdb.util import FQDBError, day, now, safe_path, sha256
 from fqdb.validation.coverage import dates
@@ -110,14 +111,16 @@ class Catalogs:
         self.owner, self.store, self.config = owner, owner.store, owner.config
         self.catalog = MagnetCatalog(self.store.root)
 
-    def _current_file(self, package, evidence):
-        if not evidence or package["local_status"] != "available" or evidence[0] != package.get("info_hash"):
+    def _matches_active_file(self, package, evidence):
+        # An old release can have a different row count or size from the new descriptor.
+        # Recognize its own recorded stat and readable Parquet footer.
+        if not package["observed"].get("rows"):
             return False
         try:
             stat = safe_path(self.store.root, package["file"]).stat()
         except FileNotFoundError:
             return False
-        return (stat.st_size, stat.st_mtime_ns) == evidence[1:]
+        return S_ISREG(stat.st_mode) and (stat.st_size, stat.st_mtime_ns) == evidence[1:]
 
     def inspect(self, *, deep=False, catalog_path=None, scope=None, readonly=False):
         scanned = self.catalog.scan(deep=deep, path=catalog_path, scope=scope, readonly=readonly)
@@ -140,13 +143,20 @@ class Catalogs:
             package["local_hash"] = previous[0] if previous else None
             package["task"] = tasks.get(identity)
             package["version_status"] = "unknown"
-            if previous and package["local_status"] != "missing":
-                if identity and previous[0] != identity:
-                    # The file on disk belongs to the previously installed package.
+            if not previous or not identity:
+                continue
+            if self._matches_active_file(package, previous):
+                if previous[0] != identity:
                     package["local_status"] = "new_version"
                     package["version_status"] = "new_version"
-                elif self._current_file(package, previous):
+                elif package["local_status"] == "available":
                     package["version_status"] = "current"
+            elif previous[0] != identity and package["local_status"] == "available":
+                package["local_status"] = "invalid"
+                package["issues"].append(problem(
+                    package["file"], "unverified_version", "The changed local file has no verified package identity.",
+                    expected=identity,
+                ))
         return scanned
 
     def _package(self, path, *, deep=False):

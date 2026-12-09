@@ -1,10 +1,11 @@
-import { $, $$, categoryLabel, datasetLabel, empty, esc, label, num } from "../ui.js";
+import { $, $$, categoryLabel, datasetLabel, empty, esc, num } from "../ui.js";
 import { matchesCatalogScope, mountCatalogTree } from "./catalog-tree.js";
 import { coverageStatusLabels, openPackage } from "./packages.js";
 
-const revisionLabel = label("revision");
+const revisionLabel = coverageStatusLabels.revision;
 export const coverageLegend = [
-  ["ready", "local"], ["missing", "missing"], ["downloading", "downloading"], ["empty", "empty"], ["no_data", "no-data"],
+  ["ready", "local"], ["missing", "missing"], ["downloading", "downloading"],
+  ["revision", "revision"], ["empty", "empty"], ["no_data", "no-data"],
 ]
   .map(([status, mark]) => `<span class="coverage-key">
     <i class="coverage-mark is-${mark}" aria-hidden="true"></i>${esc(coverageStatusLabels[status])}
@@ -14,7 +15,7 @@ const nativeKinds = { year: "年包", month: "月包", day: "日包" };
 const count = (counts) => Object.values(counts).reduce((total, value) => total + value, 0);
 const periodDate = (period) => [period.slice(0, 4), period.slice(4, 6), period.slice(6)].filter(Boolean).join("-");
 const timelineCellLabel = ({ period, status, revision }) =>
-  [periodDate(period), coverageStatusLabels[status], revision && revisionLabel].filter(Boolean).join(" · ");
+  [periodDate(period), coverageStatusLabels[status] || (revision && "含需替换的数据包")].filter(Boolean).join(" · ");
 
 function coverageYears(row, currentYear) {
   const dates = [row.start_date, row.provided_range?.start_date, ...Object.keys(row.period_states || {})];
@@ -85,7 +86,7 @@ function periodButton(row, level, focus, today) {
   const dateText = level === "month" ? `${number}月` : level === "day" ? number : date;
   const state = level === "day" ? download || data : row.archive_status;
   const recordCount = level === "day" ? rows : row.archive_rows;
-  const records = ["ready", "missing", "downloading"].includes(state) ? `${num(recordCount)} 条` : "";
+  const records = state && recordCount > 0 ? `${num(recordCount)} 条` : "";
   const status = coverageStatusLabels[state];
   const summary = records ? `${date} · ${records}` : date;
   const detail = status ? `${summary} · ${status}` : summary;

@@ -81,6 +81,7 @@
   --coverage-green: #34c759;
   --coverage-green-border: #008932;
   --coverage-blue: #0088ff;
+  --coverage-revision: #e28a18;
   --coverage-gray: #aeaeb2;
   --coverage-gray-border: #8e8e93;
   --coverage-surface: var(--subtle);
@@ -89,6 +90,7 @@
   --coverage-green: #30d158;
   --coverage-green-border: var(--coverage-green);
   --coverage-blue: var(--info-fill);
+  --coverage-revision: #c7924f;
   --coverage-gray: #636366;
 }
 .coverage-timeline-cell[data-coverage-status="ready"],
@@ -102,6 +104,12 @@
 .coverage-mark:is(.is-missing, .is-downloading) {
   --coverage-status-fill: var(--coverage-blue);
   --coverage-status-border: var(--coverage-blue);
+}
+.coverage-timeline-cell[data-coverage-status="revision"],
+.coverage-period[data-coverage-status="revision"],
+.coverage-mark.is-revision {
+  --coverage-status-fill: var(--coverage-revision);
+  --coverage-status-border: var(--coverage-revision);
 }
 .coverage-timeline-cell[data-coverage-status="empty"],
 .coverage-period[data-coverage-status="empty"],

@@ -129,6 +129,53 @@ def test_query_reports_missing_symbol(console_client):
     assert client.get("/api/console/nonexistent").status_code == 404
 
 
+def test_package_and_calendar_use_the_old_local_file_and_new_catalog_counts(console_client):
+    client, owner = console_client
+    entry = owner.store.entries()[0]
+    root = owner.store.root
+    relative = package_path(IDENTITY, entry.period)
+    descriptor = root / "catalog" / relative
+    revised = json_object(descriptor.read_bytes())
+    revised["magnet"] = "magnet:?xt=urn:btih:" + "d" * 40
+    revised["rows"] += 1
+    revised["daily_rows"][entry.trading_date] = revised["rows"]
+    atomic_json(descriptor, revised)
+
+    def detail():
+        return client.get("/api/console/package", params={"catalog_path": relative}).json()
+
+    def local_day():
+        day = date.fromisoformat(entry.trading_date)
+        return console(client, "coverage", year=day.year, month=day.month)["days"][day.day - 1]
+
+    row = detail()
+    assert row["version_status"] == "new_version" and row["coverage_download_status"] == "revision"
+    assert row["observed"]["rows"] + 1 == row["rows"] == revised["rows"]
+    assert (local_day()["download_status"], local_day()["rows"]) == ("revision", revised["rows"])
+
+    # An old active identity alone doesn't prove the visible file still exists or contains that version.
+    visible = root / entry.file
+    old_stat = visible.stat()
+    old_bytes = visible.read_bytes()
+    visible.unlink()
+    assert detail()["coverage_download_status"] == local_day()["download_status"] == "missing"
+    visible.write_bytes(b"synthetic corrupt file")
+    damaged = detail()
+    assert damaged["coverage_download_status"] == "missing" and damaged["version_status"] == "unknown"
+    visible.write_bytes(old_bytes)
+    os.utime(visible, ns=(old_stat.st_atime_ns, old_stat.st_mtime_ns + 2_000_000_000))
+    revised["rows"] -= 1
+    revised["daily_rows"][entry.trading_date] = revised["rows"]
+    atomic_json(descriptor, revised)
+    unverified = detail()
+    assert unverified["coverage_download_status"] == "missing"
+    assert [i["code"] for i in unverified["issues"]] == ["unverified_version"]
+    visible.unlink()
+    revised.pop("magnet")
+    atomic_json(descriptor, revised)
+    assert detail()["coverage_download_status"] is local_day()["download_status"] is None
+
+
 def test_summary_can_omit_native_status(console_client, monkeypatch):
     client, owner = console_client
 
