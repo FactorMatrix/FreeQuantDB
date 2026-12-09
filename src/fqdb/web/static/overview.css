@@ -169,6 +169,16 @@
 .coverage-row-date time {
   white-space: nowrap;
 }
+.coverage-timeline-group {
+  padding: 3px 4px 4px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--card);
+  cursor: pointer;
+}
+.coverage-timeline-group:hover, .coverage-timeline-group:focus-within {
+  border-color: var(--blue);
+}
 .coverage-timeline {
   position: relative;
   display: flex;
@@ -204,27 +214,27 @@
   border-color: var(--muted);
   border-style: dashed;
 }
-.coverage-timeline-cell[data-coverage-status="no_magnet"], .coverage-mark.is-no-magnet {
-  border-color: var(--muted);
-  background: var(--muted);
-}
 .coverage-timeline-cell:hover, .coverage-timeline-cell:focus-visible {
   outline: 1px solid var(--blue);
   outline-offset: -1px;
 }
 .coverage-timeline-range {
-  display: flex;
-  justify-content: space-between;
-  gap: 1px;
+  display: block;
+  width: 100%;
+  min-height: 20px;
+  padding: 1px 0;
+  border-radius: 2px;
+  background: transparent;
   color: var(--muted);
+  text-align: center;
   font-size: 10px;
   line-height: 1.4;
 }
+.coverage-timeline-range:hover, .coverage-timeline-range:focus-visible {
+  color: var(--blue);
+}
 .coverage-timeline-range time {
   white-space: nowrap;
-}
-.coverage-timeline-range time:only-child {
-  margin-inline-start: auto;
 }
 .coverage-details {
   --coverage-week-height: 3.5rem;
@@ -566,7 +576,8 @@
   }
   .coverage-matrix .coverage-row-name { padding-inline: 9px 7px; }
   .coverage-matrix .coverage-row-meta { font-size: 10px; }
-  .coverage-timeline-range { font-size: 9px; }
+  .coverage-timeline-group { padding-inline: 2px; }
+  .coverage-timeline-range { font-size: 9px; white-space: normal; }
 }
 @media (max-width: 360px) {
   .coverage-matrix {

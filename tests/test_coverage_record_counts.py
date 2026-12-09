@@ -51,6 +51,7 @@ def summary(store, packages, month=2, index=INDEX):
 
 
 def test_calendar_sums_published_daily_counts_without_reading_parquet_rows(data_root, monkeypatch):
+    monkeypatch.setattr("fqdb.web.dashboard.catalog.service_date", lambda: date(2026, 1, 1))
     owner = Owner(loopback_config(data_root))
     catalog = owner.catalogs.catalog
     scope = INDEX["scope"]
@@ -94,17 +95,30 @@ def test_calendar_sums_published_daily_counts_without_reading_parquet_rows(data_
         assert response.status_code == 200
         body = response.json()
         year = next(y for y in body["years"] if y["period"] == "2025")
-        assert (year["rows"], year["download_status"]) == (10, "no_magnet")
-        assert body["months"][2]["rows"] == 7
-        assert [m["download_status"] for m in body["months"][:4]] == ["ready", None, "no_magnet", None]
-        assert [d["rows"] for d in body["days"][:4]] == [6, 1, 0, None]
+        assert (year["rows"], year["download_status"]) == (4, "ready")
+        march = body["months"][2]
+        assert (march["rows"], march["data_days"], march["empty_days"], march["missing_days"]) == (1, 1, 1, 29)
+        assert not march["complete"]
+        assert [m["download_status"] for m in body["months"][:4]] == ["ready", None, "ready", None]
+        assert [d["rows"] for d in body["days"][:4]] == [None, 1, 0, None]
         assert [(d["data_status"], d["download_status"]) for d in body["days"][:4]] == [
-            ("data", "no_magnet"), ("data", "ready"), ("empty", None), ("no_data", None),
+            ("no_data", None), ("data", "ready"), ("empty", None), ("no_data", None),
         ]
+        assert "path" not in body["days"][0]
+        main = client.get("/api/console/summary?include_runtime=false").json()
+        assert main["datasets"][0]["coverage_timeline"]["year"] == [{"period": "2025", "status": "ready"}]
         catalog.write_package(scope, "20250301", daily_descriptor | {"magnet": "magnet:?xt=urn:btih:" + "a" * 40})
         body = client.get("/api/console/coverage", params=params | {"month": 3}).json()
         year = next(y for y in body["years"] if y["period"] == "2025")
+        assert (year["rows"], body["months"][2]["rows"], body["days"][0]["rows"]) == (10, 7, 6)
         assert year["download_status"] == body["months"][2]["download_status"] == body["days"][0]["download_status"] == "missing"
+        (task_id,) = owner.catalogs.download_package(package_path(scope, "20250301"))["task_ids"]
+        owner.store.set_task(task_id, status="downloading")
+        body = client.get("/api/console/coverage", params=params | {"month": 3}).json()
+        year = next(y for y in body["years"] if y["period"] == "2025")
+        assert [row["download_status"] for row in (year, body["months"][2], body["days"][0])] == ["missing"] * 3
+        main = client.get("/api/console/summary?include_runtime=false").json()
+        assert main["datasets"][0]["coverage_timeline"]["year"] == [{"period": "2025", "status": "missing"}]
     finally:
         client.close()
         owner.close()
@@ -165,7 +179,7 @@ def test_revision_uses_current_package_paths_for_year_month_and_day():
 
 
 @pytest.mark.parametrize(
-    "task_state", ["paused", "failed", "waiting_metadata_peers", "complete"],
+    "task_state", ["queued", "paused", "failed", "waiting_metadata_peers", "downloading", "complete"],
 )
 def test_download_status_depends_on_the_current_local_file(task_state):
     store = Mock(root="/synthetic")
@@ -239,7 +253,8 @@ def test_default_calendar_follows_today_and_future_requests_are_clamped(monkeypa
     store.dataset.return_value = None
     index = {key: value for key, value in INDEX.items() if key != "provided_range"}
     future = package("20260212", "2026-02-12", "2026-02-12", 99)
-    published = package("20260203", "2026-02-03", "2026-02-03", 3, status="downloading")
+    published = package("20260203", "2026-02-03", "2026-02-03", 3, status="downloading",
+                        task={"status": "downloading"})
     index["period_states"] = {"2026-02-01": "empty"}
     body = dataset_coverage(store, index, [future, published])
     assert (body["today"], body["year"], body["month"]) == ("2026-02-05", "2026", "02")

@@ -9,7 +9,7 @@ from ...catalog.calendar import published_days
 from ...util import FQDBError
 from ...validation.coverage import dates
 
-_DOWNLOAD_PRIORITY = ("no_magnet", "missing", "ready")
+_DOWNLOAD_PRIORITY = ("missing", "ready")
 
 
 def service_date():
@@ -32,7 +32,7 @@ def event_dataset(index):
 def _download_status(package):
     if package["local_status"] == "available":
         return "ready"
-    return "missing" if package["magnet_status"] == "available" else "no_magnet"
+    return "missing" if package["magnet_status"] == "available" else None
 
 
 def _timeline_periods(today, first_year):
@@ -63,7 +63,10 @@ def coverage_timeline(index, packages, *, today):
     daily_status = {
         day: "empty" for day, state in states.items() if state == "empty" and first_date <= day <= last_date
     }
-    daily_status.update({day: _download_status(p) if rows else "empty" for day, (p, rows) in actual.items()})
+    daily_status.update({
+        day: (_download_status(package) or "no_data") if rows else "empty"
+        for day, (package, rows) in actual.items()
+    })
 
     def displayed_periods(day):
         compact = day.replace("-", "")
@@ -97,14 +100,21 @@ def coverage_timeline(index, packages, *, today):
 
 
 def _day_result(period, package, rows):
-    result = {"period": period, "rows": rows, "download_status": None}
-    if rows:
-        return result | {
+    download = _download_status(package) if rows else None
+    if download:
+        return {
+            "period": period,
+            "rows": rows,
             "data_status": "data",
-            "download_status": _download_status(package),
+            "download_status": download,
             "path": package["path"],
         }
-    return result | {"data_status": "empty" if rows == 0 else "no_data"}
+    return {
+        "period": period,
+        "rows": 0 if rows == 0 else None,
+        "data_status": "empty" if rows == 0 else "no_data",
+        "download_status": None,
+    }
 
 
 def _revision_periods(package, cutoff):
@@ -190,14 +200,15 @@ def dataset_coverage(store, index, packages, first_year=None, last_year=None, ye
         downloads = set()
         for day in dates(max(start, range_start), min(end, range_end)):
             package, count = daily_record(day)
-            if count is None:
-                missing_days += 1
-            elif count:
+            download = _download_status(package) if count else None
+            if download:
                 data_days += 1
                 rows += count
-                downloads.add(_download_status(package))
-            else:
+                downloads.add(download)
+            elif count == 0:
                 empty_days += 1
+            else:
+                missing_days += 1
         all_declared = bool(data_days or empty_days) and not missing_days
         download_status = next((status for status in _DOWNLOAD_PRIORITY if status in downloads), None)
         row = {

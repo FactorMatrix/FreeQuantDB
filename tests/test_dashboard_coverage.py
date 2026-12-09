@@ -55,16 +55,18 @@ def test_timeline_orders_calendar_slots_and_uses_the_most_specific_package():
     }
 
 
-def test_timeline_distinguishes_missing_magnets_from_unpublished_and_empty_days():
+@pytest.mark.parametrize("magnet", ["missing", "invalid"])
+def test_timeline_requires_local_data_or_a_usable_magnet(magnet):
     packages = [
-        timeline_package("202603", {"2026-03-01": 1, "2026-03-03": 1}),
-        timeline_package("20260303", {"2026-03-03": 1}, local="missing", magnet="missing", status="pending"),
+        timeline_package("20260220", {"2026-02-20": 1}, local="missing", magnet=magnet, status="pending"),
+        timeline_package("202603", {"2026-03-01": 1, "2026-03-03": 1}, magnet="missing"),
+        timeline_package("20260303", {"2026-03-03": 1}, local="missing", magnet=magnet, status="pending"),
     ]
-    index = {"provided_range": {"start_date": "2026-03-01", "end_date": "2026-03-03"}}
+    index = {"provided_range": {"start_date": "2026-02-20", "end_date": "2026-03-03"}}
     timeline = coverage_timeline(index, packages, today=date(2026, 3, 4))
     assert timeline["year"] == []
-    assert [cell["status"] for cell in timeline["month"]] == ["no_data", "no_data", "no_magnet"]
-    assert [cell["status"] for cell in timeline["day"]] == ["ready", "no_data", "no_magnet", "no_data"]
+    assert [cell["status"] for cell in timeline["month"]] == ["no_data", "no_data", "ready"]
+    assert [cell["status"] for cell in timeline["day"]] == ["ready", "no_data", "no_data", "no_data"]
 
 
 def test_timeline_empty_year_requires_confirmed_full_range_and_is_bounded():

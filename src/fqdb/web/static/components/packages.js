@@ -21,7 +21,7 @@ const localLabels = {
   invalid: "文件异常",
   new_version: "本地有旧版本",
 };
-export const localDownloadLabels = { ready: "就绪", missing: label("missing"), no_magnet: "暂无可用磁力" };
+export const coverageStatusLabels = { ready: "就绪", missing: "未下载", empty: "无增量", no_data: "无数据" };
 const formatValue = (field, value) => {
   if (value == null) return "—";
   return (values[field]?.[1] || String)(value);
@@ -127,15 +127,15 @@ export async function openPackage(ctx, path, { coverage = false } = {}) {
     }));
     const messages = Array.isArray(data.issues) ? data.issues : [];
     const local = data.local_status === "available" ? "ready"
-      : data.magnet_status === "available" ? "missing" : "no_magnet";
-    const fileStatus = coverage ? localDownloadLabels[local]
+      : data.magnet_status === "available" ? "missing" : "no_data";
+    const fileStatus = coverage ? coverageStatusLabels[local]
       : data.local_status === "missing" && data.magnet_status === "available"
         ? label("missing") : localLabels[data.local_status];
-    const statusLabel = coverage && ["local", "missing", "pending"].includes(data.status)
-      ? localDownloadLabels[local] : data.status === "no_peers" ? "暂未发现可用节点" : undefined;
+    const statusLabel = coverage ? coverageStatusLabels[local]
+      : data.status === "no_peers" ? "暂未发现可用节点" : undefined;
     target.innerHTML = `
       <div class="section-heading"><div><h2>${esc(fileLabel(data))} · ${packageKind(data)}</h2><p>${esc(data.scope)}</p></div>${pill(data.status, statusLabel)}</div>
-      <div class="action-row package-actions">${downloadButton(data, true, coverage ? localDownloadLabels.ready : undefined)}<button class="button" id="package-check" type="button" ${data.local_status === "missing" ? "disabled" : ""}>校验本地哈希</button>${data.query_supported ? `<button class="button" id="package-query">查询本地数据</button>` : ""}</div>
+      <div class="action-row package-actions">${downloadButton(data, true, coverage ? coverageStatusLabels.ready : undefined)}<button class="button" id="package-check" type="button" ${data.local_status === "missing" ? "disabled" : ""}>校验本地哈希</button>${data.query_supported ? `<button class="button" id="package-query">查询本地数据</button>` : ""}</div>
       ${data.version_status === "new_version" ? '<p class="panel-note">新版通过校验后会替换本地旧文件。</p>' : ""}
       <div id="package-hash-result" class="callout" role="status" hidden></div>
       ${data.magnet_status === "available" ? `<details class="advanced package-magnet"><summary><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#magnet"/></svg> 磁力链接</summary><label>磁力链接<input readonly value="${esc(data.magnet)}"></label></details>` : ""}

@@ -148,7 +148,7 @@ def prepare_periods(root):
 
 def expect_tile(tile, state, rows=None, *, download=None):
     data_labels = {"empty": "无增量", "no_data": "无数据"}
-    download_labels = {"ready": "就绪", "missing": "未下载", "no_magnet": "暂无可用磁力"}
+    download_labels = {"ready": "就绪", "missing": "未下载"}
     expect(tile).to_have_attribute("data-data-status", state)
     status = download_labels[download] if state == "data" else data_labels[state]
     expect(tile.locator(".coverage-period-state")).to_have_text([status])
@@ -173,6 +173,84 @@ def expect_tile(tile, state, rows=None, *, download=None):
 
 def timeline_cell(row, level, period):
     return row.locator(f'td[data-coverage-level="{level}"] button[data-coverage-period="{period}"]')
+
+
+def check_timeline_caption(band):
+    strip = band.locator(".coverage-timeline")
+    caption = band.locator(".coverage-timeline-range")
+    visible = strip.evaluate("""strip => {
+        const rail = strip.getBoundingClientRect();
+        return [...strip.children].filter(slot => {
+            const box = slot.getBoundingClientRect();
+            return box.right > rail.left && box.left < rail.right;
+        }).map(slot => slot.dataset.coveragePeriod || slot.dataset.period);
+    }""")
+
+    def tick(period):
+        parts = [period[:4]] + [str(int(part)) for part in (period[4:6], period[6:]) if part]
+        return ".".join(parts)
+
+    first, last = visible[0], visible[-1]
+    label = tick(first) if first == last else f"{tick(first)} -> {tick(last)}"
+    expect(caption).to_have_text(label, use_inner_text=True)
+    caption_box = caption.bounding_box()
+    rail = strip.bounding_box()
+    assert caption_box["y"] + caption_box["height"] <= rail["y"] + 1, (caption_box, rail)
+    text_center = caption.evaluate("""caption => {
+        const range = document.createRange();
+        range.selectNodeContents(caption);
+        const text = range.getBoundingClientRect();
+        return text.left + text.width / 2;
+    }""")
+    assert abs(text_center - (rail["x"] + rail["width"] / 2)) <= 2, (text_center, rail)
+
+
+def check_group_buttons(row, details):
+    today = date.today()
+    periods = {"year": str(today.year - 1), "month": today.strftime("%Y%m"), "day": today.strftime("%Y%m%d")}
+    for level, period in periods.items():
+        band = row.locator(f'[data-coverage-level="{level}"]')
+        opener = band.locator(f'button[data-coverage-group="{level}"]')
+        selected = details.locator(f'[data-coverage-{level}="{period}"]')
+        check_timeline_caption(band)
+        expect(opener).to_have_attribute("aria-haspopup", "dialog")
+        expect(opener).to_have_attribute("title", re.compile(".+"))
+        if level == "month":
+            card = band.locator(".coverage-timeline-group")
+            card.scroll_into_view_if_needed()
+            box = card.bounding_box()
+            assert card.evaluate("""(group, box) =>
+                document.elementFromPoint(box.x + 2, box.y + 2) === group
+            """, box)
+            row.page.mouse.click(box["x"] + 2, box["y"] + 2)
+        elif level == "year":
+            opener.press("Enter")
+        else:
+            opener.click()
+        expect(selected).to_have_attribute("aria-pressed", "true")
+        details.get_by_role("button", name="关闭", exact=True).click()
+        expect(details).to_be_hidden()
+        expect(opener).to_be_focused()
+
+
+def check_single_tick_caption(page, row, scope):
+    endpoint = "**/api/console/summary?**"
+
+    def single_tick(route):
+        result = route.fetch()
+        summary = result.json()
+        dataset = next(item for item in summary["datasets"] if item["scope"] == scope)
+        dataset["coverage_timeline"]["day"] = dataset["coverage_timeline"]["day"][-1:]
+        route.fulfill(response=result, json=summary)
+
+    page.route(endpoint, single_tick, times=1)
+    page.get_by_role("button", name="刷新本地", exact=True).click()
+    band = row.locator('[data-coverage-level="day"]')
+    expect(band.locator("button[data-coverage-period]")).to_have_count(1)
+    expect(band.locator(".coverage-timeline-range time:visible")).to_have_count(1)
+    check_timeline_caption(band)
+    page.get_by_role("button", name="刷新本地", exact=True).click()
+    expect(band.locator("button[data-coverage-period]")).to_have_count(date.today().day)
 
 
 def calendar_background(element):
@@ -282,7 +360,7 @@ def check_revision_download(browser, root):
                 assert response.value.json()["path"] == expected_path
                 expect(package_detail).to_contain_text(f"{archive} 年 · 年包")
                 expect(package_detail.locator("#package-download")).to_have_text("下载新版并覆盖")
-                expect(package_detail.locator(".fact").filter(has_text="本地文件").locator("dd")).to_have_text("可下载")
+                expect(package_detail.locator(".fact").filter(has_text="本地文件").locator("dd")).to_have_text("未下载")
 
             assert_archive(details.locator('[data-coverage-revision]').first)
             page.locator("#close-package").click()
@@ -617,6 +695,7 @@ def check_boards(page, root):
         return coverage.locator(f'button[data-coverage-{kind}="{period}"]')
 
     expect(matrix.locator("tr[data-coverage-row]")).to_have_count(5)
+    expect(page.locator(".coverage-matrix-footer .coverage-key")).to_have_text(["就绪", "未下载", "无增量", "无数据"])
     expect(matrix.get_by_role("columnheader")).to_have_text(["数据集", "年（往年）", "月（本年）", "日（本月）"])
     expect(matrix.locator("progress")).to_have_count(0)
     expect(matrix.locator("[data-coverage-year]")).to_have_count(0)
@@ -628,6 +707,10 @@ def check_boards(page, root):
     expect(page.locator("[data-coverage-settings], #coverage-settings-dialog")).to_have_count(0)
     expect(page.get_by_role("button", name=re.compile("显示范围"))).to_have_count(0)
     expect_cell(declared, "day", today.strftime("%Y%m%d"), "no_data")
+    if today.year == 2026:
+        expect_cell(declared, "month", "202606", "no_data")
+    else:
+        expect_cell(declared, "year", "2026", "no_data")
     scope_button(declared).click()
     expect_years(2001)
     desktop_year_rows = check_year_layout(details_panel)
@@ -638,9 +721,9 @@ def check_boards(page, root):
     tile("year", "2026").click()
     tile("month", "202606").click()
     expect(tile("month", "202606")).to_have_attribute("aria-pressed", "true")
-    expect_tile(tile("year", "2026"), "data", 1, download="no_magnet")
-    expect_tile(tile("month", "202606"), "data", 1, download="no_magnet")
-    expect_tile(tile("day", "20260602"), "data", 1, download="no_magnet")
+    expect_tile(tile("year", "2026"), "no_data")
+    expect_tile(tile("month", "202606"), "no_data")
+    expect_tile(tile("day", "20260602"), "no_data")
     expect_tile(tile("day", "20260604"), "empty")
     for period in ("20260603", "20260605", "20260606", "20260611"):
         expect_tile(tile("day", period), "no_data")
@@ -660,10 +743,12 @@ def check_boards(page, root):
         expect_periods(scope, "month", this_year_months)
         expect_periods(scope, "day", this_month_days)
     expect_periods(calendar, "year", [str(year) for year in range(2003, today.year)])
+    check_group_buttons(row(calendar), details_panel)
+    check_single_tick_caption(page, row(calendar), calendar)
     old = expect_cell(calendar, "year", "2003", "ready")
     gap = expect_cell(calendar, "year", "2004", "no_data")
     newer = expect_cell(calendar, "year", "2024", "missing")
-    expect(newer).to_have_attribute("title", "2024 · 可下载")
+    expect(newer).to_have_attribute("title", "2024 · 未下载")
     assert old.bounding_box()["x"] < gap.bounding_box()["x"] < newer.bounding_box()["x"]
     assert len({tuple(calendar_background(cell)) for cell in (old, gap, newer)}) == 3
     expect_cell(market, "year", "2024", "ready")
@@ -799,12 +884,14 @@ def check_boards(page, root):
     expect(matrix.locator("tr[data-coverage-row]")).to_have_count(5)
     year_band = row(calendar).locator('[data-coverage-level="year"]')
     year_strip = year_band.locator(".coverage-timeline")
-    ticks = year_band.locator(".coverage-timeline-range time")
+    ticks = year_band.locator(".coverage-timeline-range time:visible")
     assert year_strip.evaluate("el => el.scrollLeft > 0")
     expect(ticks.last).to_have_text(str(today.year - 1))
     assert int(ticks.first.inner_text()) > 2001
+    check_timeline_caption(year_band)
     year_strip.evaluate("el => { el.scrollLeft = 0; }")
     expect(ticks.first).to_have_text("2001")
+    check_timeline_caption(year_band)
     scope_button(calendar).click()
     expect_years(2003)
     assert check_year_layout(details_panel) > desktop_year_rows
