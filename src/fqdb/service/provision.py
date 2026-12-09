@@ -168,7 +168,7 @@ def prepare(store, verify_seed, settings, *, cancelled):
     if eligible:
         status, message = "waiting_peers", f"已开启做种，可提供 {len(eligible)} 个数据包，等待连接。"
     elif any(i["reason"] == "published_but_local_missing" for i in issues):
-        status, message = "missing_files", "本地数据文件缺失，无法开始做种。"
+        status, message = "missing_files", "暂无可共享的本地数据。"
     elif any(
         i["reason"] in {"data_invalid", "invalid_torrent_metadata", "file_changed_during_check"}
         for i in issues

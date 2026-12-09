@@ -316,12 +316,10 @@ def main():
                         "Schedules persist catalog-only and scoped automatic downloads and preserve existing check-only settings.",
                     ])
                 else:
-                    expect(page.locator("#provider-message")).to_have_text(
-                        "暂无可共享数据" if name == "empty" else "本地文件缺失"
-                    )
+                    expect(page.locator("#provider-message")).to_have_text("暂无可共享数据")
                     assert client.get("/api/status")["transfers"] == []
                     if name == "missing":
-                        expect(page.locator("#provider-issues")).to_contain_text("本地文件缺失")
+                        expect(page.locator("#provider-issues")).to_contain_text("可下载")
                     checks.append(f"{name}: page accurately shows unavailable data and zero upload rate.")
                     page.screenshot(path=str(evidence / (name + ".png")), full_page=True)
                 page.close()

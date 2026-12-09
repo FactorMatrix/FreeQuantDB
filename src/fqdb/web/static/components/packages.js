@@ -17,11 +17,11 @@ const magnetLabels = {
 };
 const localLabels = {
   available: "本地已有",
-  missing: "无本地文件",
+  missing: "未下载",
   invalid: "文件异常",
   new_version: "本地有旧版本",
 };
-export const localDownloadLabels = { ready: "就绪", missing: "未下载" };
+export const localDownloadLabels = { ready: "就绪", missing: label("missing"), no_magnet: "暂无可用磁力" };
 const formatValue = (field, value) => {
   if (value == null) return "—";
   return (values[field]?.[1] || String)(value);
@@ -44,7 +44,7 @@ const packageDateRange = ({ start_date: start, end_date: end }) => {
   return start === end ? start : `${start} — ${end}`;
 };
 const missingDates = (dates) => Array.isArray(dates) && dates.length
-  ? `<p class="panel-note">缺失日期 · ${dates.map(esc).join("、")}</p>` : "";
+  ? `<p class="panel-note">未覆盖日期 · ${dates.map(esc).join("、")}</p>` : "";
 
 function showHashResult(target, result) {
   const method = result.method === "sha256" ? "SHA-256" : "BT 分片哈希";
@@ -126,7 +126,8 @@ export async function openPackage(ctx, path, { coverage = false } = {}) {
       actual: observed[field],
     }));
     const messages = Array.isArray(data.issues) ? data.issues : [];
-    const local = data.local_status === "available" ? "ready" : "missing";
+    const local = data.local_status === "available" ? "ready"
+      : data.magnet_status === "available" ? "missing" : "no_magnet";
     const fileStatus = coverage ? localDownloadLabels[local]
       : data.local_status === "missing" && data.magnet_status === "available"
         ? label("missing") : localLabels[data.local_status];

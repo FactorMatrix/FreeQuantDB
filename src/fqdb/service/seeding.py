@@ -250,7 +250,7 @@ class Seeding:
             elif candidates:
                 status, message = "checking", "正在检查本地数据，请稍候。"
             elif any(i["reason"] == "published_but_local_missing" for i in self.issues):
-                status, message = "missing_files", "本地数据文件缺失，暂时无法做种。"
+                status, message = "missing_files", "暂无可共享的本地数据。"
             elif any(i["reason"] == "missing_torrent_metadata" for i in self.issues):
                 status, message = "pending_metadata", "缺少原始种子元数据，暂时无法做种。"
             elif self.issues:

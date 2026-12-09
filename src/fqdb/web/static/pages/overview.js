@@ -1,12 +1,14 @@
 import { datasetCols, bindDatasetLinks } from "../components/datasets.js";
 import { bindOverviewCoverage, coverageLegend } from "../components/overview-coverage.js";
-import { $, $$, bytes, categoryLabel, esc, label, metric, num, packagePeriod, pill, shortTime, table } from "../ui.js";
+import { $, $$, bytes, categoryLabel, esc, metric, num, packagePeriod, pill, shortTime, table } from "../ui.js";
 
 const idleTaskStates = new Set(["complete", "cancelled", "failed", "paused"]);
 const previewLength = 8;
 
 export async function overview(ctx) {
-  const { datasets, issue_count, issues, latest_daily_magnets: daily, latest_task, task_counts, totals } = ctx.summary;
+  const { total: failedDownloads } = await ctx.api("tasks", { status: "failed", limit: 1 });
+  if (!ctx.live()) return;
+  const { datasets, issues, latest_daily_magnets: daily, latest_task, task_counts, totals } = ctx.summary;
   const active = Object.entries(task_counts)
     .filter(([status]) => !idleTaskStates.has(status))
     .reduce((sum, [, count]) => sum + count, 0);
@@ -19,15 +21,6 @@ export async function overview(ctx) {
     daily.no_increment && `无增量 ${num(daily.no_increment)}`,
     missingScopes.length && `缺 ${num(missingScopes.length)}${missingName}`,
   ].filter(Boolean).join(" · ") : "暂无日更新";
-  const alerts = [
-    ["anomaly", issue_count, "目录异常", ""],
-    ["anomaly", totals.anomaly, "文件异常", "datasets"],
-    ["revision", totals.revision, label("revision"), "datasets"],
-    ["missing", totals.missing, label("missing"), "datasets"],
-    ["no_peers", totals.no_peers, "等待节点", "datasets"],
-    ["failed", task_counts.failed, "下载失败", "jobs"],
-  ].filter(([, count]) => count > 0);
-
   const view = $("#view");
   view.innerHTML = `
     <section class="metric-grid metrics-four overview-metrics" id="stats" aria-label="目录与下载指标">
@@ -73,13 +66,11 @@ export async function overview(ctx) {
         </div>
         <button class="text-link" data-go="jobs" type="button">查看任务 →</button>
     </section>
-    ${alerts.length ? `
+    ${failedDownloads ? `
       <section class="overview-attention" aria-labelledby="overview-attention-heading">
         <h2 id="overview-attention-heading">需要处理</h2>
         <div class="chips">
-          ${alerts.map(([state, count, title, page]) => `
-            <button class="overview-alert" data-go="${page}" data-status="${state}" type="button">${pill(state, `${title} ${num(count)}`)}<span aria-hidden="true">→</span></button>
-          `).join("")}
+          <button class="overview-alert" data-go="jobs" data-status="failed" type="button">${pill("failed", `下载失败 ${num(failedDownloads)}`)}<span aria-hidden="true">→</span></button>
         </div>
       </section>
     ` : ""}
@@ -92,7 +83,7 @@ export async function overview(ctx) {
       </div>
       <div id="overview-table"></div>
     </section>
-    ${issues.length ? `<section class="panel" id="overview-issues"><div class="panel-header"><h2 tabindex="-1">目录异常</h2></div>${table([
+    ${issues.length ? `<section class="panel" id="overview-issues"><div class="panel-header"><h2>目录异常</h2></div>${table([
       { title: "路径", render: (r) => esc(r.path || "catalog") },
       { title: "原因", render: (r) => esc(r.message || r.error || r.code || "目录无效") },
     ], issues)}</section>` : ""}
@@ -103,9 +94,8 @@ export async function overview(ctx) {
   bindDatasetLinks(ctx, area);
   $$("[data-go]", view).forEach((button) => (button.onclick = () => {
     const { go, status } = button.dataset;
-      if (go === "jobs") ctx.navigate(go, { dataset: "", frequency: "", status });
-      else if (go) ctx.navigate(go, status ? { status } : {});
-    else $("#overview-issues h2", view)?.focus();
+    if (go === "jobs") ctx.navigate(go, { dataset: "", frequency: "", status });
+    else ctx.navigate(go);
   }));
   bindOverviewCoverage(ctx, $("#overview-coverage", view));
 }

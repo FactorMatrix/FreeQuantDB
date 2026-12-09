@@ -95,7 +95,7 @@ export const tone = (value) =>
     ? "good"
     : ["anomaly", "failed", "error", "damaged", "invalid"].includes(value)
       ? "bad"
-      : ["missing", "revision", "source_unpublished", "no_peers"].includes(
+      : ["revision", "source_unpublished", "no_peers"].includes(
             value,
           )
         ? "warn"
@@ -226,7 +226,7 @@ const reasons = {
   ],
   pending_calendar: [
     "缺少范围内可信交易日历",
-    "覆盖分母待确认，不把空白直接当作缺失。",
+    "等待可信日历确认覆盖范围。",
   ],
   pending_trading_dates: [
     "已发布数据包的交易日覆盖待确认",

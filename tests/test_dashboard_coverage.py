@@ -186,6 +186,7 @@ def test_sparse_local_archive_does_not_mask_missing_day_package():
         "period_kind": "day",
         "status": "missing",
         "local_status": "missing",
+        "magnet_status": "available",
         "info_hash": "b",
         "rows": 4,
         "start_date": "2024-02-05",
@@ -245,6 +246,7 @@ def test_sparse_events_use_calendar_buckets_without_inventing_missing_days():
                 "daily_rows": {event.isoformat(): 1},
                 "path": period,
                 "local_status": "missing",
+                "magnet_status": "available",
                 "status": "missing",
             }
         )

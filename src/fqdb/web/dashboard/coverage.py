@@ -88,12 +88,18 @@ def period_progress(packages, *, events, current_year=None):
     return counts_by_year, spans_by_year
 
 
+def _download_status(package):
+    if package["local_status"] == "available":
+        return "ready"
+    return "missing" if package["magnet_status"] == "available" else "no_magnet"
+
+
 def _day_result(period, package, rows):
     result = {"period": period, "rows": rows, "download_status": None}
     if rows:
         return result | {
             "data_status": "data",
-            "download_status": "ready" if package["local_status"] == "available" else "missing",
+            "download_status": _download_status(package),
             "path": package["path"],
         }
     return result | {"data_status": "empty" if rows == 0 else "no_data"}
@@ -179,7 +185,7 @@ def dataset_coverage(store, index, packages, first_year=None, last_year=None, ye
 
     def bucket(period, start, end):
         rows = data_days = empty_days = missing_days = 0
-        ready = True
+        downloads = set()
         for day in dates(max(start, range_start), min(end, range_end)):
             package, count = daily_record(day)
             if count is None:
@@ -187,17 +193,17 @@ def dataset_coverage(store, index, packages, first_year=None, last_year=None, ye
             elif count:
                 data_days += 1
                 rows += count
-                ready = ready and package["local_status"] == "available"
+                downloads.add(_download_status(package))
             else:
                 empty_days += 1
         all_declared = bool(data_days or empty_days) and not missing_days
-        download_status = "ready" if ready else "missing"
+        download_status = next((status for status in ("no_magnet", "missing", "ready") if status in downloads), None)
         row = {
             "period": period,
             "counts": dict(counts.get(period, {})),
             "rows": rows if data_days or all_declared else None,
             "data_status": "data" if data_days else "empty" if all_declared else "no_data",
-            "download_status": download_status if data_days else None,
+            "download_status": download_status,
             "complete": all_declared and end < cutoff,
             "data_days": data_days,
             "empty_days": empty_days,

@@ -571,6 +571,21 @@ def check_download_management(page, client, task_id):
     assert operation("cancel") == "cancelled"
     expect(task).to_have_count(0)
 
+    page.locator('.sidebar [data-page="overview"]').click()
+    attention = page.get_by_role("region", name="需要处理")
+    expect(attention).to_have_count(0)
+    page.locator('.sidebar [data-page="jobs"]').click()
+    expect(queue).to_be_visible()
+    store.set_task(task_id, status="failed", reason="no_metadata_peers")
+    page.locator('.sidebar [data-page="overview"]').click()
+    expect(attention.get_by_role("button")).to_have_count(1)
+    attention.get_by_role("button", name="下载失败 1", exact=True).click()
+    expect(page.locator('.sidebar [data-page="jobs"]')).to_have_attribute("aria-current", "page")
+    expect(queue.locator('[data-download-filter="failed"]')).to_have_attribute("aria-pressed", "true")
+    expect(task).to_have_attribute("data-task-status", "failed")
+    expect(finished).to_have_count(0)
+    store.set_task(task_id, status="cancelled", reason=None)
+
     select("all")
     page.once("dialog", lambda dialog: dialog.accept())
     with page.expect_response("**/api/action/task_history_remove") as removed:
@@ -794,7 +809,7 @@ def main():
             assert totals["local_files"] >= totals["coverage_pending"] > 0 and totals["missing"] == 0
             expect(page.locator("#overview-datasets")).to_contain_text("合成本地数据")
             attention = page.get_by_role("region", name="需要处理")
-            expect(attention.get_by_text("覆盖待核对", exact=False)).to_have_count(0)
+            expect(attention).to_have_count(0)
             expect(page.locator("#overview-datasets")).not_to_contain_text("合成镜像行情")
             overview = page.locator("#overview-datasets")
             expect(overview.get_by_role("columnheader", name="数据层")).to_have_count(0)
@@ -889,8 +904,7 @@ def main():
             page.get_by_role("button", name="刷新本地").click()
             page.locator('.sidebar [data-page="overview"]').click()
             expect(page.locator("#overview-datasets")).to_contain_text("合成镜像行情")
-            expect(attention.get_by_role("button", name="可下载 1", exact=True)).to_be_visible()
-            expect(attention.get_by_text("覆盖待核对", exact=False)).to_have_count(0)
+            expect(attention).to_have_count(0)
             with refresh_failure(page, "job_status", 400) as calls:
                 page.get_by_role("button", name="更新磁力链接").click()
                 expect(page.locator("#catalog-refresh-result")).to_contain_text("目录已同步，无变更")
@@ -907,8 +921,9 @@ def main():
             expect(coverage_dialog.locator("#coverage-detail-total")).to_contain_text(re.compile(r"0\s*/\s*1"))
             coverage_dialog.get_by_role("button", name="关闭", exact=True).click()
             expect(stock_name).to_be_focused()
-            attention.get_by_role("button", name="可下载 1", exact=True).click()
+            page.locator('.sidebar [data-page="datasets"]').click()
             expect(page.locator('.sidebar [data-page="datasets"]')).to_have_attribute("aria-current", "page")
+            page.locator('[data-dataset-status="missing"]').click()
             expect(page.locator('[data-dataset-status="missing"]')).to_have_attribute("aria-pressed", "true")
             expect(page.locator('[data-dataset-status="missing"]')).to_contain_text("可下载")
             expect(page.locator("#dataset-count")).to_have_text("1 个数据范围")

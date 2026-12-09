@@ -418,7 +418,6 @@
 }
 
 .catalog-marker.local { background: var(--good); }
-.catalog-marker.missing,
 .catalog-marker.no_peers,
 .catalog-marker.revision { background: var(--warn); }
 .catalog-marker.downloading { background: var(--blue); }

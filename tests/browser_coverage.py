@@ -129,7 +129,7 @@ def prepare_periods(root):
 
 def expect_tile(tile, state, rows=None, *, download=None):
     data_labels = {"data": "有数据", "empty": "无增量", "no_data": "无数据"}
-    download_labels = {"ready": "就绪", "missing": "未下载"}
+    download_labels = {"ready": "就绪", "missing": "可下载", "no_magnet": "暂无可用磁力"}
     expect(tile).to_have_attribute("data-data-status", state)
     expect(tile.locator(".coverage-period-state")).to_have_text(data_labels[state])
     records = tile.locator(".coverage-period-records")
@@ -255,7 +255,7 @@ def check_revision_download(browser, root):
                 assert response.value.json()["path"] == expected_path
                 expect(package_detail).to_contain_text(f"{archive} 年 · 年包")
                 expect(package_detail.locator("#package-download")).to_have_text("下载新版并覆盖")
-                expect(package_detail.locator(".fact").filter(has_text="本地文件").locator("dd")).to_have_text("未下载")
+                expect(package_detail.locator(".fact").filter(has_text="本地文件").locator("dd")).to_have_text("可下载")
 
             assert_archive(details.locator('[data-coverage-revision]').first)
             page.locator("#close-package").click()
@@ -429,7 +429,7 @@ def check_record_counts(page, root, *, touch=False):
 
     activate(trigger)
     details = page.locator("#coverage-details:modal")
-    expect(details.locator(".coverage-key")).to_have_text(["有数据 · 就绪", "有数据 · 未下载", "无增量", "无数据"])
+    expect(details.locator(".coverage-key")).to_have_text(["有数据 · 就绪", "有数据 · 可下载", "无增量", "无数据"])
 
     def tile(kind, period):
         return details.locator(f'button[data-coverage-{kind}="{period}"]')

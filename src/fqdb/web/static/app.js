@@ -218,7 +218,7 @@ function showError(error) {
     message.includes("Record gaps=")
   )
     message =
-      "所选范围有缺失、待更新或未经确认的数据。可在数据集详情查看相关数据包。\n" +
+      "所选范围的本地数据尚不可完整查询。可在数据集详情查看可下载的数据包和校验状态。\n" +
       message;
   if (message.includes("No local records"))
     message =

@@ -19,7 +19,7 @@
   --coverage-empty-bg: #e0f3e6;
   --coverage-empty-fg: #245338;
   --coverage-empty-border: #9bc0a7;
-  --coverage-missing-border: color-mix(in srgb, var(--warn) 45%, var(--line));
+  --coverage-download-border: color-mix(in srgb, var(--blue) 45%, var(--line));
 }
 .coverage-matrix-content {
   min-width: 0;
@@ -370,8 +370,8 @@
   background: var(--card);
 }
 .coverage-period[data-download-status="missing"], .coverage-mark.is-missing {
-  border-color: var(--coverage-missing-border);
-  background: var(--warn-bg);
+  border-color: var(--coverage-download-border);
+  background: var(--blue-bg);
 }
 .coverage-period[data-download-status="ready"] {
   border-color: var(--coverage-ready-bg);

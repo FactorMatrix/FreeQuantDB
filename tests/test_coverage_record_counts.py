@@ -39,6 +39,7 @@ def package(period, first, last, rows, **kwargs):
             "end_date": last,
             "status": "missing",
             "local_status": "missing",
+            "magnet_status": "available",
         }
         | kwargs
     )
@@ -83,22 +84,27 @@ def test_calendar_sums_published_daily_counts_without_reading_parquet_rows(data_
         assert body["months"][1]["complete"] and body["months"][1]["empty_days"] == 28
         assert all(d["data_status"] == "empty" and d["download_status"] is None for d in body["days"])
 
-        catalog.write_package(scope, "20250301", {
+        daily_descriptor = {
             "start_date": "2025-03-01", "end_date": "2025-03-01", "size_bytes": 123,
             "rows": 6, "instruments": 1, "trading_days": 1,
             "daily_rows": {"2025-03-01": 6},
-        })
+        }
+        catalog.write_package(scope, "20250301", daily_descriptor)
         response = client.get("/api/console/coverage", params=params | {"month": 3})
         assert response.status_code == 200
         body = response.json()
         year = next(y for y in body["years"] if y["period"] == "2025")
-        assert (year["rows"], year["download_status"]) == (10, "missing")
+        assert (year["rows"], year["download_status"]) == (10, "no_magnet")
         assert body["months"][2]["rows"] == 7
-        assert [m["download_status"] for m in body["months"][:4]] == ["ready", None, "missing", None]
+        assert [m["download_status"] for m in body["months"][:4]] == ["ready", None, "no_magnet", None]
         assert [d["rows"] for d in body["days"][:4]] == [6, 1, 0, None]
         assert [(d["data_status"], d["download_status"]) for d in body["days"][:4]] == [
-            ("data", "missing"), ("data", "ready"), ("empty", None), ("no_data", None),
+            ("data", "no_magnet"), ("data", "ready"), ("empty", None), ("no_data", None),
         ]
+        catalog.write_package(scope, "20250301", daily_descriptor | {"magnet": "magnet:?xt=urn:btih:" + "a" * 40})
+        body = client.get("/api/console/coverage", params=params | {"month": 3}).json()
+        year = next(y for y in body["years"] if y["period"] == "2025")
+        assert year["download_status"] == body["months"][2]["download_status"] == body["days"][0]["download_status"] == "missing"
     finally:
         client.close()
         owner.close()
