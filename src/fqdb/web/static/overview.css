@@ -85,13 +85,11 @@
   --coverage-gray-border: #8e8e93;
   --coverage-surface: var(--subtle);
 }
-@media (prefers-color-scheme: dark) {
-  .overview-coverage {
-    --coverage-green: #30d158;
-    --coverage-green-border: var(--coverage-green);
-    --coverage-blue: #0091ff;
-    --coverage-gray: #636366;
-  }
+:root[data-theme="dark"] .overview-coverage {
+  --coverage-green: #30d158;
+  --coverage-green-border: var(--coverage-green);
+  --coverage-blue: #0091ff;
+  --coverage-gray: #636366;
 }
 .coverage-timeline-cell[data-coverage-status="ready"],
 .coverage-period[data-coverage-status="ready"],

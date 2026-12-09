@@ -330,6 +330,7 @@ def check_coverage_palette(details, tiles, bars=None):
     page = details.page
     for theme, palette in colors.items():
         page.emulate_media(color_scheme=theme)
+        expect(page.locator("html")).to_have_attribute("data-theme", theme)
         surface = coverage_color(details.locator('[data-coverage-stage="day"]'))
         for state, key in keys.items():
             overview = page.locator(f".coverage-matrix-footer .coverage-mark.is-{key}")
@@ -365,6 +366,74 @@ def check_coverage_palette(details, tiles, bars=None):
                         theme, state, text.inner_text(), background, foreground,
                     )
     page.emulate_media(color_scheme=None)
+
+
+def check_theme_toggle(page, touch_page, addr):
+    key = "fqdb:theme"
+
+    def toggle(view):
+        return view.locator(".sidebar-bottom button#theme-toggle")
+
+    def expect_theme(view, scheme, stored=None):
+        root = view.locator("html")
+        expect(root).to_have_attribute("data-theme", scheme)
+        expect(root).to_have_css("color-scheme", scheme)
+        expect(toggle(view)).to_have_accessible_name(re.compile("浅色" if scheme == "dark" else "深色"))
+        assert view.evaluate("key => localStorage.getItem(key)", key) == stored
+
+    def expect_green(view, code):
+        swatch = view.locator(".coverage-matrix-footer .coverage-mark.is-local")
+        expect(swatch).to_be_visible()
+        assert coverage_color(swatch) == [*bytes.fromhex(code), 255]
+
+    page.set_viewport_size({"width": 1366, "height": 900})
+    page.emulate_media(color_scheme="light")
+    page.goto(addr)
+    expect_theme(page, "light")
+    expect_green(page, "34c759")
+    page.emulate_media(color_scheme="dark")
+    expect_theme(page, "dark")
+    expect_green(page, "30d158")
+
+    button = toggle(page)
+    button.press("Enter")
+    expect(button).to_be_focused()
+    expect_theme(page, "light", "light")
+    expect_green(page, "34c759")
+
+    held = []
+    stylesheet = "**/static/style.css"
+    page.route(stylesheet, lambda route: held.append(route), times=1)
+    with page.expect_request(stylesheet):
+        page.reload(wait_until="commit")
+    try:
+        expect(page.locator("html")).to_have_attribute("data-theme", "light")
+        assert held, "Expected the base stylesheet request to be held."
+    finally:
+        for route in held:
+            route.continue_()
+    expect_theme(page, "light", "light")
+    expect_green(page, "34c759")
+
+    page.locator('.sidebar [data-page="settings"]').click()
+    expect(page.locator("#settings-form")).to_be_visible()
+    page.emulate_media(color_scheme="light")
+    page.emulate_media(color_scheme="dark")
+    expect_theme(page, "light", "light")
+    button.press("Space")
+    expect(button).to_be_focused()
+    expect_theme(page, "dark", "dark")
+
+    touch_page.emulate_media(color_scheme="light")
+    touch_page.goto(addr)
+    expect_theme(touch_page, "light")
+    expect(toggle(touch_page)).to_be_visible()
+    toggle(touch_page).tap()
+    expect_theme(touch_page, "dark", "dark")
+    expect_green(touch_page, "30d158")
+    touch_page.reload()
+    expect_theme(touch_page, "dark", "dark")
+    assert touch_page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
 
 
 def check_downloading_day(page, client):
@@ -1159,6 +1228,7 @@ def main():
                 check_dialog_size(touch_page, touch=True, short=True)
                 check_downloading_day(page, client)
                 check_revision_download(browser, root)
+                check_theme_toggle(page, touch_page, addr)
                 assert not errors, errors
             finally:
                 browser.close()
