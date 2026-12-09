@@ -1,11 +1,10 @@
 """Discover public BT endpoints through the isolated EasyTier routing table."""
 
 from contextlib import ExitStack
-from ipaddress import IPv4Address, IPv4Interface
+from ipaddress import IPv4Address
 import json
 import os
 from pathlib import Path
-import re
 import secrets
 import shutil
 import subprocess
@@ -14,39 +13,19 @@ import time
 
 from .supervisor import _signals, _start_core, _stop, _worker
 from .network import isolated_network
+from fqdb.backend.spring import manage
 from fqdb.util import FQDBError, atomic_json
 
 
-_ANNOUNCEMENT = re.compile(r"fqdb-bt-v1-([1-9][0-9]{0,4})")
-_MAX_PEERS = 32
 _ROUTE_REFRESH = 5
 
 
 def _route_endpoints(routes, subnet, local, joining_hostname=None):
-    if not isinstance(routes, list):
-        return ()
-    ips = {}
-    for route in routes:
-        if not isinstance(route, dict) or type(route.get("path_len")) is not int or route["path_len"] < 1:
-            continue
-        try:
-            address = IPv4Interface(route.get("ipv4", ""))
-        except (ValueError, TypeError):
-            continue
-        hostname = route.get("hostname")
-        if joining_hostname is not None and hostname == joining_hostname:
-            # A relay may briefly retain the route from our own DHCP process.
-            continue
-        if address.ip == local:
-            raise FQDBError("Public EasyTier address collision; stop and restart to obtain another address")
-        if address.network != subnet or address.ip in (subnet.network_address, subnet.broadcast_address):
-            continue
-        match = _ANNOUNCEMENT.fullmatch(hostname) if isinstance(hostname, str) else None
-        if match and (port := int(match[1])) <= 65535:
-            # Prefer closer paths, limit a public node to one advertised port.
-            priority = (route["path_len"], str(address.ip), port)
-            ips[address.ip] = min(ips.get(address.ip, priority), priority)
-    return tuple((ip, port) for _, ip, port in sorted(ips.values())[:_MAX_PEERS])
+    endpoints = manage("overlay.endpoints", {
+        "routes": routes, "subnet": str(subnet), "local": str(local) if local is not None else None,
+        "hostname": joining_hostname,
+    })
+    return tuple(tuple(endpoint) for endpoint in endpoints)
 
 
 class _Swarm:

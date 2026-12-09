@@ -23,7 +23,6 @@ from fqdb.catalog.magnet import default_catalog_source
 from fqdb.catalog.remote import source_root
 from fqdb.config import user_config_path
 from .public import _fetch_public_config
-from .swarm import _route_endpoints
 from .windows_profiles import get_profile, load_profile
 from .windows_runtime import ensure_linux_runtime, ensure_runtime
 from fqdb.util import FQDBError, now
@@ -255,55 +254,16 @@ def _read_routes(binary, rpc):
 
 
 def _local_address(routes, hostname, subnet):
-    if not isinstance(routes, list):
-        return None
-    local = [
-        row for row in routes
-        if isinstance(row, dict) and row.get("hostname") == hostname and row.get("path_len") == 0
-    ]
-    if len(local) != 1:
-        return None
-    try:
-        address = IPv4Interface(local[0].get("ipv4", ""))
-    except (TypeError, ValueError):
-        return None
-    if address.network == subnet and address.ip not in (subnet.network_address, subnet.broadcast_address):
-        return address.ip
-    return None
+    local = manage("overlay.identity", {"routes": routes, "hostname": hostname, "subnet": str(subnet)})["local"]
+    return IPv4Address(local) if local is not None else None
 
 
 def _seed_nodes(routes, subnet, local, hostname, peer_endpoint):
     """Summarize the same route snapshot used to permit local BT forwarding."""
-    detected = _route_endpoints(routes, subnet, local, hostname)
-    endpoints = (peer_endpoint,) if peer_endpoint is not None else detected
-    if not endpoints or not isinstance(routes, list):
-        return ()
-    requested = dict(endpoints)
-    nodes = {}
-    for route in routes:
-        if not isinstance(route, dict) or route.get("hostname") == hostname:
-            continue
-        hops = route.get("path_len")
-        if type(hops) is not int or not 1 <= hops <= 2**31 - 1:
-            continue
-        try:
-            address = IPv4Interface(route.get("ipv4", ""))
-        except (ValueError, TypeError):
-            continue
-        ip = str(address.ip)
-        port = requested.get(ip)
-        if port is None or address.network != subnet or address.ip in (local, subnet.network_address, subnet.broadcast_address):
-            continue
-        if peer_endpoint is None and route.get("hostname") != f"fqdb-bt-v1-{port}":
-            continue
-        if ip in nodes and nodes[ip]["hops"] <= hops:
-            continue
-        # The pinned CLI measures the next hop only. This is the end peer
-        # for a direct route, and a relay for a longer route.
-        measured = route.get("next_hop_lat")
-        latency = measured if hops == 1 and type(measured) in (float, int) and 0 < measured <= 60_000 else None
-        nodes[ip] = {"ip": ip, "port": port, "hops": hops, "latency_ms": latency}
-    return tuple(nodes[ip] for ip, _ in endpoints if ip in nodes)
+    return tuple(manage("overlay.seeds", {
+        "routes": routes, "subnet": str(subnet), "local": str(local) if local is not None else None,
+        "hostname": hostname, "peer_endpoint": peer_endpoint,
+    }))
 
 
 async def _socks_connect(reader, writer, endpoint):
@@ -560,7 +520,10 @@ class WindowsPublicEasyTier:
                 routes = await asyncio.to_thread(_read_routes, cli, rpc)
                 if stop.is_set():
                     return
-                local = _local_address(routes, hostname, subnet)
+                observation = await asyncio.to_thread(
+                    manage, "overlay.identity", {"routes": routes, "hostname": hostname, "subnet": str(subnet)},
+                )
+                local = observation["local"]
                 # Confirm the loopback SOCKS endpoint belongs to the launched instance
                 # before sending any BT data. Keep the live route identity check on refresh.
                 listening = False
@@ -576,27 +539,28 @@ class WindowsPublicEasyTier:
                                 writer.close()
                     except (OSError, asyncio.IncompleteReadError):
                         pass
-                ready = local is not None and listening
-                has_peer = ready and any(
-                    isinstance(row, dict) and row.get("hostname") != hostname
-                    and type(row.get("path_len")) is int and row["path_len"] > 0 for row in routes
-                )
-                if has_peer:
-                    nodes = _seed_nodes(routes, subnet, local, hostname, peer_endpoint)
+                decision = await asyncio.to_thread(manage, "overlay.state", {
+                    "local": local, "listening": listening, "has_peer": observation["has_peer"], "joined": joined,
+                    "expired": time.monotonic() >= deadline, "route_interval": _ROUTE_INTERVAL,
+                })
+                if stop.is_set():
+                    return
+                seconds = decision.pop("interval")
+                if decision["connected"]:
+                    nodes = await asyncio.to_thread(_seed_nodes, routes, subnet, local, hostname, peer_endpoint)
+                    if stop.is_set():
+                        return
                     ends = tuple((node["ip"], node["port"]) for node in nodes)
                     ports = await forwards.set_routes(ends)
                     active = {endpoint for task, endpoint in forwards.clients.items() if task in forwards.active_clients}
                     self._update(
-                        stop, connected=True, forwards=ports, virtual_ip=str(local),
+                        stop, **decision, forwards=ports,
                         seed_nodes=tuple(node | {"active": endpoint in active} for endpoint, node in zip(ends, nodes)),
                     )
                     joined = True
                 else:
                     await forwards.set_routes(())
-                    self._update(stop, waiting=ready, starting=not ready, virtual_ip=str(local) if ready else None)
-                    if not ready and not joined and time.monotonic() >= deadline:
-                        raise FQDBError("连接 EasyTier 网络超时，请稍后重试。")
-                seconds = _ROUTE_INTERVAL if ready or joined else 1
+                    self._update(stop, **decision)
                 until = time.monotonic() + seconds
                 while not stop.is_set() and time.monotonic() < until:
                     await asyncio.sleep(0.2)
