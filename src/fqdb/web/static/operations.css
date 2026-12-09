@@ -296,17 +296,7 @@
 .ops-provision > .panel {
   margin-bottom: 0;
 }
-.ops-transfer-settings > .panel-body {
-  background: var(--bg);
-}
-.ops-transfer-settings > summary .panel-meta {
-  margin-left: auto;
-}
-.ops-transfer-settings.panel > summary.panel-header::after {
-  margin-left: 0;
-}
-.ops-transfer-settings #provider-issues,
-.ops-transfer-settings #subscription-settings {
+#download-manager-page #provider-issues {
   margin: 14px 0 0;
 }
 #subscribe-form {

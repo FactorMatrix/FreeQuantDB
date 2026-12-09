@@ -981,18 +981,36 @@ def main():
                 expect(page.locator("#view")).not_to_contain_text("当前页面尚未加载完成")
                 expect(page.locator("#view")).not_to_contain_text("正在读取本地状态…")
                 if name == "datasets":
-                    expect(page.locator("#source-form, #catalog-schedule, #transfer-settings")).to_have_count(0)
+                    expect(page.locator("#source-form, #catalog-schedule, #provider-status")).to_have_count(0)
                     expect(page.locator("#download-dialog")).to_be_hidden()
                     expect(page.locator("#subscription-editor")).to_be_hidden()
-                    expect(page.locator("#provider-state")).to_have_count(0)
                 elif name == "jobs":
+                    tabs = page.get_by_role("navigation", name="下载管理分类")
+                    current_tab = tabs.locator('[aria-current="page"]')
+                    sharing_panel = page.locator("#provider-status")
+                    expect(tabs.get_by_role("link")).to_have_text(["下载任务", "后台作业", "共享与限速"])
+                    expect(current_tab).to_have_text("下载任务")
                     expect(page.locator("#download-queue")).to_be_visible()
-                    expect(page.locator("#transfer-settings")).to_be_visible()
+                    expect(sharing_panel).to_have_count(0)
                     expect(page.locator('.sidebar [data-page="jobs"]')).to_have_attribute("aria-current", "page")
                     expect(page.locator("#section-nav")).to_be_hidden()
-                    page.locator('a[href="#/jobs?tab=background"]').click()
+                    tabs.get_by_role("link", name="后台作业", exact=True).click()
+                    expect(current_tab).to_have_text("后台作业")
                     expect(page.locator("#jobs-list")).to_be_visible()
+                    expect(sharing_panel).to_have_count(0)
+                    tabs.get_by_role("link", name="共享与限速", exact=True).click()
+                    expect(page).to_have_url(url + "#/jobs?tab=sharing")
+                    expect(current_tab).to_have_text("共享与限速")
+                    expect(sharing_panel).to_be_visible()
+                    expect(page.locator("#download-queue, #jobs-list")).to_have_count(0)
                     expect(page.locator('.sidebar [data-page="jobs"]')).to_have_attribute("aria-current", "page")
+                    page.reload()
+                    expect(current_tab).to_have_text("共享与限速")
+                    expect(sharing_panel).to_be_visible()
+                    tabs.get_by_role("link", name="下载任务", exact=True).click()
+                    expect(current_tab).to_have_text("下载任务")
+                    expect(page.locator("#download-queue")).to_be_visible()
+                    expect(sharing_panel).to_have_count(0)
             expect(page.locator('[data-settings-tab="sources"]')).to_be_visible()
             assert set(page.locator("[data-settings-tab]").all_text_contents()) == {
                 "任务参数", "下载节点", "磁力链接源", "EasyTier", "存储"
@@ -1050,8 +1068,8 @@ def main():
             page.locator('.sidebar [data-page="overview"]').click()
             page.screenshot(path=str(evidence / "gateway-open.png"), full_page=True)
             checks.append(
-                "The workbench keeps subscription controls on datasets, a separate download queue and background job tab, "
-                "and the legacy quality URL."
+                "The workbench keeps subscription controls on datasets and the legacy quality URL. "
+                "Download management uses three sibling tabs and preserves the sharing URL on reload."
             )
             page.reload()
             expect(page.locator("#connection")).to_contain_text("本地服务在线")

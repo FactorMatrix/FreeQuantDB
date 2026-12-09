@@ -271,12 +271,13 @@ def main():
                 assert runtime_reads == []
                 if name == "ready":
                     page.screenshot(path=str(evidence / "datasets.png"), full_page=True)
-                expect(page.locator("#transfer-settings")).to_have_count(0)
                 page.locator('.sidebar [data-page="jobs"]').click()
-                sharing = page.locator("#transfer-settings > summary")
-                expect(sharing).to_contain_text("共享与限速")
-                sharing.click()
+                tabs = page.get_by_role("navigation", name="下载管理分类")
+                tabs.get_by_role("link", name="共享与限速", exact=True).click()
                 expect(page.locator("#provider-state")).to_have_text("后台共享已开启")
+                expect(page.locator("#provider-sharing-note")).to_have_text(
+                    "提示：下载基于BT协议，限制上传速度会影响当前和后续的下载速度，建议保持上传，下载后继续做种。"
+                )
                 expect(page.locator("#subscription-editor")).to_be_hidden()
                 toggle = page.locator("#provider-toggle")
                 expect(toggle).to_have_text("暂停共享")

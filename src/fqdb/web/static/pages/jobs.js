@@ -121,11 +121,7 @@ async function downloadQueue(ctx, panel) {
         <div id="download-queue-empty">${empty("正在读取下载任务…")}</div>
         <div id="download-queue-pages"></div>
       </div>
-    </section>
-    <details class="panel ops-transfer-settings" id="transfer-settings" ${ctx.state.transferSettingsOpen ? "open" : ""}>
-      <summary class="panel-header"><h2>共享与限速</h2></summary>
-      <div class="panel-body" id="transfer-settings-content"></div>
-    </details>`;
+    </section>`;
   const content = $("#download-queue-content", panel);
   const list = $("#download-task-list", panel);
   const pages = $("#download-queue-pages", panel);
@@ -253,32 +249,13 @@ async function downloadQueue(ctx, panel) {
       }
     });
   };
-  const refreshSettings = bindSharingSettings(ctx, $("#transfer-settings", panel));
   await paint();
-  ctx.poll = () => Promise.all([paint(), refreshSettings()]);
+  ctx.poll = paint;
 }
 
-function bindSharingSettings(ctx, settings) {
-  let refresh;
-  let request;
-  async function update() {
-    if (!settings.open || !ctx.live()) return;
-    if (request) return request;
-    request = (async () => {
-      if (refresh) await refresh();
-      else {
-        const { mountTransferSettings } = await import("../components/transfer-settings.js");
-        if (ctx.live() && settings.open) refresh = await mountTransferSettings(ctx, $("#transfer-settings-content", settings));
-      }
-    })();
-    try { await request; } finally { request = null; }
-  }
-  settings.ontoggle = () => {
-    ctx.state.transferSettingsOpen = settings.open;
-    if (settings.open) ctx.run(update);
-  };
-  if (settings.open) ctx.run(update);
-  return update;
+async function sharingSettings(ctx, panel) {
+  const { mountTransferSettings } = await import("../components/transfer-settings.js");
+  if (ctx.live()) ctx.poll = await mountTransferSettings(ctx, panel);
 }
 
 async function backgroundJobs(ctx, panel) {
@@ -348,13 +325,17 @@ async function backgroundJobs(ctx, panel) {
 }
 
 export async function jobs(ctx) {
-  const background = ctx.routeParams.get("tab") === "background";
+  const tabs = [
+    { id: null, href: "#/jobs", label: "下载任务", render: downloadQueue },
+    { id: "background", href: "#/jobs?tab=background", label: "后台作业", render: backgroundJobs },
+    { id: "sharing", href: "#/jobs?tab=sharing", label: "共享与限速", render: sharingSettings },
+  ];
+  const requested = ctx.routeParams.get("tab");
+  const active = tabs.find((tab) => tab.id === requested) ?? tabs[0];
   $("#view").innerHTML = `
     <nav class="download-manager-nav" aria-label="下载管理分类">
-      <a href="#/jobs" ${background ? "" : 'aria-current="page"'}>下载任务</a>
-      <a href="#/jobs?tab=background" ${background ? 'aria-current="page"' : ""}>后台作业</a>
+      ${tabs.map((tab) => `<a href="${tab.href}"${tab === active ? ' aria-current="page"' : ""}>${tab.label}</a>`).join("")}
     </nav>
     <div id="download-manager-page"></div>`;
-  const panel = $("#download-manager-page");
-  await (background ? backgroundJobs(ctx, panel) : downloadQueue(ctx, panel));
+  await active.render(ctx, $("#download-manager-page"));
 }
