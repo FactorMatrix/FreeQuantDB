@@ -6,6 +6,7 @@ from datetime import date
 import re
 
 from ...catalog.calendar import published_days
+from ...catalog.models import period_bounds
 from ...util import FQDBError
 from ...validation.coverage import dates
 
@@ -35,13 +36,58 @@ def _download_status(package):
     return "missing" if package["magnet_status"] == "available" else None
 
 
+def _complete_archives(packages, scope_range, cutoff, states):
+    """Keep closed archives that cover the entire applicable period."""
+    native, year_months = {}, {}
+    for package in packages:
+        period = package["period"]
+        kind = {4: "year", 6: "month"}.get(len(period))
+        if not kind or not (status := _download_status(package)):
+            continue
+        first, last = period_bounds(kind, period)
+        if last >= cutoff:
+            continue
+        first, last = max(first, scope_range[0]), min(last, scope_range[1])
+        daily_rows = package["daily_rows"]
+        month_rows = Counter()
+        for day in dates(first, last):
+            count = daily_rows.get(day)
+            if count is None and states.get(day) != "empty":
+                break
+            if count:
+                month_rows[day[5:7]] += count
+        else:
+            if month_rows:
+                native[period] = status, month_rows.total()
+                if kind == "year":
+                    year_months.update({period + m: (status, count) for m, count in month_rows.items()})
+    return year_months | native
+
+
+def _archive_coverage(period, span, scope_range, cutoff, archives, tally):
+    first, last = span
+    if last >= cutoff:
+        return None, None
+    first, last = max(first, scope_range[0]), min(last, scope_range[1])
+    if first > last:
+        return "no_data", None
+    expected = (date.fromisoformat(last) - date.fromisoformat(first)).days + 1
+    if tally["empty"] == expected:
+        return "empty", 0
+    if period in archives:
+        return archives[period]
+    if any(tally[state] for state in _DOWNLOAD_PRIORITY):
+        return None, None
+    return "no_data", None
+
+
 def _timeline_periods(today, first_year):
     year, month = today.year, today.month
     return {
         "year": [(f"{y:04}", date(y, 1, 1), date(y, 12, 31)) for y in range(first_year, year)],
         "month": [
-            (f"{year:04}{m:02}", date(year, m, 1), min(today, date(year, m, monthrange(year, m)[1])))
-            for m in range(1, month + 1)
+            (f"{year:04}{m:02}", date(year, m, 1), date(year, m, monthrange(year, m)[1]))
+            for m in range(1, month)
         ],
         "day": [(f"{year:04}{month:02}{d:02}", date(year, month, d), date(year, month, d))
                 for d in range(1, today.day + 1)],
@@ -58,7 +104,10 @@ def coverage_timeline(index, packages, *, today):
     slots = _timeline_periods(today, first_year)
     counts = {period: Counter() for items in slots.values() for period, _, _ in items}
     first_date = max(f"{min(first_year, today.year):04}-01-01", provided.get("start_date", "0001-01-01"))
-    last_date = min(today.isoformat(), provided.get("end_date", "9999-12-31"))
+    cutoff = today.isoformat()
+    last_date = min(cutoff, provided.get("end_date", "9999-12-31"))
+    scope_range = first_date, last_date
+    archives = _complete_archives(packages, scope_range, cutoff, states)
     actual = published_days(packages, first_date, last_date)
     daily_status = {
         day: "empty" for day, state in states.items() if state == "empty" and first_date <= day <= last_date
@@ -88,9 +137,14 @@ def coverage_timeline(index, packages, *, today):
         cells = []
         for period, start, end in periods:
             tally = counts[period]
-            available = next((status for status in _DOWNLOAD_PRIORITY if tally[status]), None)
-            expected = (min(upper, end) - max(lower, start)).days + 1
-            status = available or ("empty" if expected > 0 and tally["empty"] == expected else "no_data")
+            if kind == "day":
+                available = next((status for status in _DOWNLOAD_PRIORITY if tally[status]), None)
+                expected = lower <= start <= upper
+                status = available or ("empty" if expected and tally["empty"] else "no_data")
+            else:
+                status, _ = _archive_coverage(
+                    period, (start.isoformat(), end.isoformat()), scope_range, cutoff, archives, tally,
+                )
             cell = {"period": period, "status": status}
             if period in revisions:
                 cell["revision"] = True
@@ -190,33 +244,37 @@ def dataset_coverage(store, index, packages, first_year=None, last_year=None, ye
     prefix = f"{year}{focus_month:02}"
     range_start = max(f"{first:04}-01-01", provided.get("start_date", "0001-01-01"))
     range_end = min(f"{last:04}-12-31", cutoff, provided.get("end_date", "9999-12-31"))
+    scope_range = range_start, range_end
+    archives = _complete_archives(packages, scope_range, cutoff, states)
     records = published_days(packages, range_start, range_end)
 
     def daily_record(day):
         return records.get(day, (None, 0 if states.get(day) == "empty" else None))
 
     def bucket(period, start, end):
-        rows = data_days = empty_days = missing_days = 0
-        downloads = set()
+        rows = 0
+        tally = Counter()
         for day in dates(max(start, range_start), min(end, range_end)):
             package, count = daily_record(day)
             download = _download_status(package) if count else None
             if download:
-                data_days += 1
                 rows += count
-                downloads.add(download)
-            elif count == 0:
-                empty_days += 1
-            else:
-                missing_days += 1
+            tally[download or ("empty" if count == 0 else "no_data")] += 1
+        data_days = tally["ready"] + tally["missing"]
+        empty_days, missing_days = tally["empty"], tally["no_data"]
         all_declared = bool(data_days or empty_days) and not missing_days
-        download_status = next((status for status in _DOWNLOAD_PRIORITY if status in downloads), None)
+        download_status = next((status for status in _DOWNLOAD_PRIORITY if tally[status]), None)
+        archive_status, archive_rows = _archive_coverage(
+            period, (start, end), scope_range, cutoff, archives, tally,
+        )
         row = {
             "period": period,
             "counts": dict(counts.get(period, {})),
             "rows": rows if data_days or all_declared else None,
             "data_status": "data" if data_days else "empty" if all_declared else "no_data",
             "download_status": download_status,
+            "archive_status": archive_status,
+            "archive_rows": archive_rows,
             "complete": all_declared and end < cutoff,
             "data_days": data_days,
             "empty_days": empty_days,

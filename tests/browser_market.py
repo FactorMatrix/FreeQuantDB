@@ -822,7 +822,8 @@ def main():
             etf = matrix.locator('tr[data-coverage-row="cn/etf/base/1d"]')
             etf_period = "202611" if date.today().year == 2026 else "2026"
             stock_period = "202610" if date.today().year == 2026 else "2026"
-            etf.locator(f'button[data-coverage-period="{etf_period}"]').click()
+            etf_open = etf.locator(f'button[data-coverage-period="{etf_period}"]')
+            etf_open.click()
             expect(coverage_dialog).to_be_visible()
             coverage_dialog.locator('[data-coverage-month="202611"]').click()
             coverage_dialog.locator("#coverage-open-dataset").click()
@@ -916,12 +917,10 @@ def main():
                 expect(page.locator("#error")).to_be_hidden()
             expect(matrix.locator("tr[data-coverage-row]")).to_have_count(3)
             stock = matrix.locator('tr[data-coverage-row="cn/stock/base/1d"]')
-            expect(stock.locator(f'button[data-coverage-period="{stock_period}"]')).to_have_attribute(
-                "data-coverage-status", "missing",
-            )
-            expect(etf.locator(f'button[data-coverage-period="{etf_period}"]')).to_have_attribute(
-                "data-coverage-status", "ready",
-            )
+            stock_open = stock.locator(f'button[data-coverage-period="{stock_period}"]')
+            for cell in (stock_open, etf_open):
+                expect(cell).to_be_visible()
+                assert cell.get_attribute("data-coverage-status") is None
             stock_name = stock.locator('button[data-coverage-select="cn/stock/base/1d"]')
             stock_name.click()
             expect(coverage_dialog.locator("#coverage-detail-total")).to_contain_text(re.compile(r"0\s*/\s*1"))

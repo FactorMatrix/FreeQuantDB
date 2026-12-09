@@ -57,7 +57,7 @@ def test_publishing_exposes_only_written_catalog_and_query_schema(console_client
     row = summary["datasets"][0]
     assert row["event_dataset"] is False
     assert row["coverage_timeline"]["year"] == []
-    assert row["coverage_timeline"]["month"][-1] == {"period": "202611", "status": "ready"}
+    assert row["coverage_timeline"]["month"][-1] == {"period": "202610", "status": "no_data"}
     assert row["coverage_timeline"]["day"][-3:] == [
         {"period": "20261112", "status": "ready"},
         {"period": "20261113", "status": "ready"},

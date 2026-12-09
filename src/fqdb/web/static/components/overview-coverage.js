@@ -60,7 +60,7 @@ function timelineCell(row, level, title, yearAxis) {
     if (!unit) return `<span class="coverage-timeline-spacer" aria-hidden="true" data-period="${esc(period)}"></span>`;
     const detail = [periodDate(period), coverageStatusLabels[unit.status], unit.revision && revisionLabel].filter(Boolean).join(" · ");
     return `<button type="button" class="coverage-timeline-cell" data-coverage-period="${esc(period)}"
-      data-coverage-status="${esc(unit.status)}" ${unit.revision ? "data-coverage-revision" : ""}
+      ${unit.status ? `data-coverage-status="${esc(unit.status)}"` : ""} ${unit.revision ? "data-coverage-revision" : ""}
       ${period === lastPeriod ? "" : 'tabindex="-1"'} aria-haspopup="dialog" aria-controls="coverage-details"
       aria-label="${esc(detail)}" title="${esc(detail)}"></button>`;
   }).join("");
@@ -70,7 +70,7 @@ function timelineCell(row, level, title, yearAxis) {
       <button class="coverage-timeline-range" type="button" data-coverage-group="${level}"
         data-coverage-target="${esc(lastPeriod)}" data-label="${esc(name)}"
         aria-haspopup="dialog" aria-controls="coverage-details" aria-label="${esc(name)}">
-        <time></time><span class="coverage-range-end"> -&gt; <time></time></span>
+        <time></time><span class="coverage-range-end"> <span class="coverage-range-arrow">-&gt;</span> <time></time></span>
       </button>
       <div class="coverage-timeline" role="group" aria-label="${esc(name)}">${cells}</div>
     </div>
@@ -82,18 +82,21 @@ function periodButton(row, level, focus, today) {
   const date = periodDate(period);
   const number = Number(date.slice(-2));
   const dateText = level === "month" ? `${number}月` : level === "day" ? number : date;
-  const records = data === "data" ? `${num(rows)} 条` : "";
-  const status = coverageStatusLabels[data === "data" ? download : data];
+  const state = level === "day" ? download || data : row.archive_status;
+  const recordCount = level === "day" ? rows : row.archive_rows;
+  const records = state === "ready" || state === "missing" ? `${num(recordCount)} 条` : "";
+  const status = coverageStatusLabels[state];
   const detail = [date, records, status].filter(Boolean).join(" · ");
   return `<button class="coverage-period" type="button" data-coverage-${level}="${esc(period)}"
     data-data-status="${esc(data)}" ${download ? `data-download-status="${esc(download)}"` : ""}
+    ${state ? `data-coverage-status="${esc(state)}"` : ""}
     ${level === "day" ? "" : `data-complete="${row.complete}"`}
     ${row.revision_paths?.length ? "data-needs-overwrite" : ""}
     ${date === today ? 'aria-current="date"' : ""}
     aria-pressed="${focus === period}" aria-label="${esc(detail)}" title="${esc(detail)}">
     <strong>${dateText}</strong>
     ${records ? `<span class="coverage-period-records">${esc(records).replaceAll(",", ",<wbr>")}</span>` : ""}
-    <span class="coverage-period-state">${esc(status)}</span>
+    ${status ? `<span class="coverage-period-state">${esc(status)}</span>` : ""}
   </button>`;
 }
 

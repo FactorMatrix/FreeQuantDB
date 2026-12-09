@@ -35,15 +35,14 @@ def test_timeline_orders_calendar_slots_and_uses_the_most_specific_package():
     index = {"period_states": {"2026-03-02": "empty", "2026-03-04": "empty"}}
     assert coverage_timeline(index, packages, today=date(2026, 3, 5)) == {
         "year": [
-            {"period": "2022", "status": "ready"},
+            {"period": "2022", "status": None},
             {"period": "2023", "status": "no_data"},
-            {"period": "2024", "status": "missing"},
+            {"period": "2024", "status": None},
             {"period": "2025", "status": "no_data"},
         ],
         "month": [
             {"period": "202601", "status": "no_data"},
-            {"period": "202602", "status": "ready"},
-            {"period": "202603", "status": "missing", "revision": True},
+            {"period": "202602", "status": None},
         ],
         "day": [
             {"period": "20260301", "status": "ready"},
@@ -65,7 +64,7 @@ def test_timeline_requires_local_data_or_a_usable_magnet(magnet):
     index = {"provided_range": {"start_date": "2026-02-20", "end_date": "2026-03-03"}}
     timeline = coverage_timeline(index, packages, today=date(2026, 3, 4))
     assert timeline["year"] == []
-    assert [cell["status"] for cell in timeline["month"]] == ["no_data", "no_data", "ready"]
+    assert [cell["status"] for cell in timeline["month"]] == ["no_data", "no_data"]
     assert [cell["status"] for cell in timeline["day"]] == ["ready", "no_data", "no_data", "no_data"]
 
 
@@ -80,6 +79,39 @@ def test_timeline_empty_year_requires_confirmed_full_range_and_is_bounded():
     assert years[-1] == {"period": "2025", "status": "no_data"}
     index["period_states"]["2025-01-02"] = "empty"
     assert coverage_timeline(index, [], today=today)["year"][-1] == {"period": "2025", "status": "empty"}
+
+
+def test_timeline_promotes_closed_periods_only_with_a_complete_archive():
+    index = {
+        "provided_range": {"start_date": "2026-11-30", "end_date": "2026-12-02"},
+        "period_states": {"2026-12-01": "empty"},
+    }
+    daily = [
+        timeline_package("20261130", {"2026-11-30": 2}),
+        timeline_package("20261202", {"2026-12-02": 3}),
+    ]
+    archive = timeline_package("202612", {"2026-12-02": 3}, local="missing", status="missing")
+
+    timeline = coverage_timeline(index, daily + [archive], today=date(2026, 12, 9))
+    assert timeline["year"] == []
+    assert timeline["month"][-1] == {"period": "202611", "status": None}
+    assert [cell["period"] for cell in timeline["month"]] == [f"2026{m:02}" for m in range(1, 12)]
+    assert timeline["day"][1] == {"period": "20261202", "status": "ready"}
+
+    monthly = daily + [timeline_package("202611", {"2026-11-30": 2}), archive]
+    timeline = coverage_timeline(index, monthly, today=date(2026, 12, 31))
+    assert timeline["month"][-1] == {"period": "202611", "status": "ready"}
+    assert coverage_timeline(index, monthly, today=date(2027, 1, 1))["year"] == [
+        {"period": "2026", "status": None},
+    ]
+    annual = timeline_package("2026", {"2026-11-30": 2, "2026-12-02": 3}, local="missing", status="missing")
+    assert coverage_timeline(index, monthly + [annual], today=date(2027, 1, 1))["year"] == [
+        {"period": "2026", "status": "missing"},
+    ]
+    del index["period_states"]["2026-12-01"]
+    assert coverage_timeline(index, monthly + [annual], today=date(2027, 1, 1))["year"] == [
+        {"period": "2026", "status": None},
+    ]
 
 
 def test_coverage_api_reads_only_selected_scope_and_never_verifies_payload(data_root, monkeypatch):

@@ -81,6 +81,8 @@ def test_calendar_sums_published_daily_counts_without_reading_parquet_rows(data_
         assert [m["rows"] for m in body["months"][:4]] == [3, 0, 5, None]
         assert [m["download_status"] for m in body["months"][:4]] == ["ready", None, "ready", None]
         assert next(y for y in body["years"] if y["period"] == "2025")["download_status"] == "ready"
+        assert [m["archive_status"] for m in body["months"][:4]] == [None, "empty", None, "no_data"]
+        assert [m["archive_rows"] for m in body["months"][:4]] == [None, 0, None, None]
         assert [d["rows"] for d in body["days"]] == [0] * 28
         assert body["months"][1]["complete"] and body["months"][1]["empty_days"] == 28
         assert all(d["data_status"] == "empty" and d["download_status"] is None for d in body["days"])
@@ -106,7 +108,7 @@ def test_calendar_sums_published_daily_counts_without_reading_parquet_rows(data_
         ]
         assert "path" not in body["days"][0]
         main = client.get("/api/console/summary?include_runtime=false").json()
-        assert main["datasets"][0]["coverage_timeline"]["year"] == [{"period": "2025", "status": "ready"}]
+        assert main["datasets"][0]["coverage_timeline"]["year"] == [{"period": "2025", "status": None}]
         catalog.write_package(scope, "20250301", daily_descriptor | {"magnet": "magnet:?xt=urn:btih:" + "a" * 40})
         body = client.get("/api/console/coverage", params=params | {"month": 3}).json()
         year = next(y for y in body["years"] if y["period"] == "2025")
@@ -118,7 +120,7 @@ def test_calendar_sums_published_daily_counts_without_reading_parquet_rows(data_
         year = next(y for y in body["years"] if y["period"] == "2025")
         assert [row["download_status"] for row in (year, body["months"][2], body["days"][0])] == ["missing"] * 3
         main = client.get("/api/console/summary?include_runtime=false").json()
-        assert main["datasets"][0]["coverage_timeline"]["year"] == [{"period": "2025", "status": "missing"}]
+        assert main["datasets"][0]["coverage_timeline"]["year"] == [{"period": "2025", "status": None}]
     finally:
         client.close()
         owner.close()
@@ -207,15 +209,28 @@ def test_complete_archive_requires_every_day_in_the_provided_range():
         "provided_range": {"start_date": FIRST, "end_date": end},
         "period_states": {end: "empty"},
     }
-    year, months, days = summary(store, [coarse], index=index)
+    daily = package("20250203", LAST, LAST, 7)
+    year, months, days = summary(store, [coarse, daily], index=index)
     assert days[3]["data_status"] == "empty"
-    assert year["rows"] == 8 and year["missing_days"] == 1 and not year["complete"]
+    assert year["rows"] == 10 and year["missing_days"] == 1 and not year["complete"]
     assert months[0]["complete"] and not months[1]["complete"]
+    assert (year["archive_status"], year["archive_rows"]) == (None, None)
+    assert (months[0]["archive_status"], months[0]["archive_rows"]) == (None, None)
+    assert (months[1]["archive_status"], months[1]["archive_rows"]) == (None, None)
     counts["2025-02-02"] = 0
-    year, months, days = summary(store, [coarse], index=index)
+    year, months, days = summary(store, [coarse, daily], index=index)
     assert year["complete"] and months[1]["complete"]
+    assert (year["rows"], year["archive_status"], year["archive_rows"]) == (10, "missing", 8)
+    assert (months[0]["archive_status"], months[0]["archive_rows"]) == ("missing", 3)
+    assert (months[1]["rows"], months[1]["archive_status"], months[1]["archive_rows"]) == (7, "missing", 5)
     assert (year["data_days"], year["empty_days"], year["missing_days"]) == (2, 4, 0)
     assert [day["data_status"] for day in days[:5]] == ["empty", "empty", "data", "empty", "no_data"]
+
+    month = package("202502", LAST, LAST, 6, daily_rows={
+        "2025-02-01": 0, "2025-02-02": 0, LAST: 6,
+    }, local_status="available", status="local")
+    _, months, _ = summary(store, [coarse, month, daily], index=index)
+    assert (months[1]["rows"], months[1]["archive_status"], months[1]["archive_rows"]) == (7, "ready", 6)
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr("fqdb.web.dashboard.coverage.service_date", lambda: date(2025, 2, 5))
@@ -223,6 +238,7 @@ def test_complete_archive_requires_every_day_in_the_provided_range():
         assert months[0]["complete"]
         assert months[1]["missing_days"] == 0 and not months[1]["complete"]
         assert not year["complete"]
+        assert year["archive_status"] is months[0]["archive_status"] is months[1]["archive_status"] is None
 
 
 def test_month_zero_requires_evidence_for_all_days():
@@ -232,8 +248,10 @@ def test_month_zero_requires_evidence_for_all_days():
     index = INDEX | {"period_states": states}
     _, months, _ = summary(store, [], index=index)
     assert (months[1]["rows"], months[1]["data_status"], months[1]["complete"]) == (0, "empty", True)
+    assert (months[1]["archive_status"], months[1]["archive_rows"]) == ("empty", 0)
     del states["2025-02-03"]
-    assert summary(store, [], index=index)[1][1]["rows"] is None
+    february = summary(store, [], index=index)[1][1]
+    assert february["rows"] is None and february["archive_status"] == "no_data"
 
 
 def test_market_calendar_without_source_claim_does_not_assert_zero_records():
