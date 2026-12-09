@@ -12,10 +12,11 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
+from fqdb.catalog.magnet import MagnetCatalog
 from fqdb.planning.planner import package_dates
 from fqdb.schema.digest import contract_hash
 from fqdb.publish.paths import resolve_file
-from fqdb.schema.market import arrow_schema, validate_instrument
+from fqdb.schema.market import OPTIONAL_PRICE_LIMIT_ASSETS, arrow_schema, market_primary_key, validate_instrument
 from fqdb.schema.trading_days import minute_day_groups
 from fqdb.util import FQDBError, day
 from fqdb.validation.files import parquet_days
@@ -228,6 +229,19 @@ def validate_market_query(descriptor, frequency, instruments, fields, adjust_typ
     return schema, ids, list(selected), bounds
 
 
+def published_market_schema(store, descriptor, frequency):
+    """Resolve the declared native shape for this scope, if present."""
+    if frequency != "1d" or frequency not in descriptor.frequencies or descriptor.asset not in OPTIONAL_PRICE_LIMIT_ASSETS:
+        return descriptor
+    index = MagnetCatalog(store.root).dataset_descriptor(f"{descriptor.id}/{frequency}")
+    if (
+        index and index.get("kind") != "event"
+        and market_primary_key(frequency) == [index["instrument_column"], index["time_column"]]
+    ):
+        return descriptor.with_catalog_fields(frequency, index["fields"]) or descriptor
+    return descriptor
+
+
 def get_market_price(
     store,
     dataset,
@@ -252,7 +266,7 @@ def get_market_price(
     if start > end:
         raise FQDBError("Start trading date must not exceed end trading date")
     if descriptor is None:
-        descriptor = store.dataset(dataset)
+        descriptor = published_market_schema(store, store.dataset(dataset), frequency)
     schema, ids, selected, bounds = validate_market_query(
         descriptor, frequency, instruments if not all_instruments else None, fields, adjust_type, start_time, end_time,
     )

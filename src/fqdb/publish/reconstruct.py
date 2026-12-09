@@ -12,6 +12,7 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from ..bt.torrents import create_metadata, validate_daily, verify_pieces
+from ..catalog.magnet import MagnetCatalog
 from ..catalog.magnet_manifest import validate_rollup
 from ..catalog.models import Entry
 from ..schema.assets import dataset_contract, dataset_parts
@@ -104,6 +105,9 @@ def reconstruct_rollup(store, package, path):
         dataset_contract(entry.dataset)
         market, asset, _ = dataset_parts(entry.dataset)
         schema = base_dataset(asset, market=market)
+    index = MagnetCatalog(store.root).dataset_descriptor(f"{entry.dataset}/{entry.frequency}")
+    if index and index.get("kind") != "event":
+        schema = schema.with_catalog_fields(entry.frequency, index["fields"]) or schema
     schema = schema.for_frequency(entry.frequency)
     path.parent.mkdir(parents=True, exist_ok=True)
     try:

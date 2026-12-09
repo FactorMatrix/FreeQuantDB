@@ -12,19 +12,22 @@ import pytest
 from fastapi.testclient import TestClient
 
 from fqdb.demo import market_frame, market_schema
+from fqdb.bt.torrents import torrent_cache_path
 from fqdb.config import Config
 from fqdb.catalog.magnet import MagnetCatalog
 from fqdb.catalog.models import Entry
 from fqdb.publish.catalog import export_public_catalog
+from fqdb.publish.paths import immutable_file
 from fqdb.publish.publisher import Publisher
-from fqdb.query import load
+from fqdb.query import dataset_schema, load
 from fqdb.schema import Dataset, arrow_schema, base_dataset, market_fields, validate_instrument
 from fqdb.schema.assets import AssetContract, MARKET_CONTRACTS, MarketContract
 from fqdb.schema.market import DAILY_FIELDS, MINUTE_FIELDS
 from fqdb.backend.services.core import Owner
 from fqdb.backend.repositories.metadata import Store
 from fqdb.backend.repositories.query import get_price
-from fqdb.util import FQDBError
+from fqdb.backend.services.sdk_download import range_plan
+from fqdb.util import FQDBError, atomic_bytes
 from fqdb.validation.files import validate_parquet
 from fqdb.validation.quality import validate
 from fqdb.web.app import create_app
@@ -111,6 +114,55 @@ def test_futures_daily_requires_settlement_fields_and_accepts_zero_records():
     assert not validated[list(FUTURES_EXTRA_COLUMNS)].to_numpy().any()
     with pytest.raises(FQDBError, match="negative open_interest"):
         validate(frame.assign(open_interest=-1.0), schema)
+
+
+@pytest.mark.parametrize("asset", ["stock", "etf", "lof"])
+def test_declared_optional_daily_price_limits_roundtrip(data_root, monkeypatch, asset):
+    trading_day = "2026-11-13"
+    original = market_schema(asset, days=[trading_day])
+    fields = market_fields("1d", asset=asset, price_limits=True)
+    schema = original.with_catalog_fields("1d", list(fields))
+    assert Dataset(**schema.to_dict()).fields_for("1d") == fields
+    assert schema.fields_for("1m") == MINUTE_FIELDS
+    assert original.fields == DAILY_FIELDS
+    with pytest.raises(FQDBError, match="strict contract"):
+        replace(original, fields=DAILY_FIELDS | {"limit_up": "float64"})
+
+    publisher_store = Store(data_root)
+    publisher_store.register(schema)
+    frame = market_frame(asset, days=[trading_day]).assign(limit_up=11.0, limit_down=float("nan"))
+    entry = Entry(**Publisher(publisher_store).publish(schema.id, "1d", frame)["entries"][0])
+    path = immutable_file(publisher_store.root, entry)
+    assert pq.read_schema(path) == arrow_schema(schema)
+    assert validate_parquet(path, entry, schema) == len(frame)
+    catalog = data_root / "SYNTHETIC-daily-price-limit-catalog"
+    export_public_catalog(publisher_store, catalog, dataset=schema.id, frequency="1d")
+    consumer_root = Config(data_root / "SYNTHETIC-daily-price-limit-consumer").ensure().root
+    consumer = Store(consumer_root)
+    consumer.register(original)
+    scope = schema.id + "/1d"
+    assert dataset_schema(schema.id, data_dir=consumer_root)["fields"] == DAILY_FIELDS
+
+    def fetch(store, request, timeout, *, require_complete):
+        assert require_complete and store.root == consumer_root
+        MagnetCatalog(store.root).sync(str(catalog))
+        sparse = store.add_magnet(Entry.from_magnet(schema.id, "1d", entry.period, entry.magnet))
+        atomic_bytes(torrent_cache_path(store.root, sparse), torrent_cache_path(data_root, entry).read_bytes())
+        store.activate_bt(sparse, path, entry.size)
+        return {"status": "complete", "task_ids": [], "plan": range_plan(store, **request)}
+
+    monkeypatch.setattr("fqdb.query._fetch", fetch)
+    options = {"start": trading_day, "end": trading_day, "data_dir": consumer_root}
+    result = load(scope, factos=["limit_up", "limit_down"], **options)
+    assert result.columns.tolist() == ["instrument", "trading_date", "limit_up", "limit_down"]
+    assert result.limit_up.tolist() == [11.0] * len(frame) and result.limit_down.isna().all()
+    assert dataset_schema(schema.id, data_dir=consumer_root)["fields"] == fields
+    all_fields = load(scope, auto_download=False, **options)
+    assert list(all_fields) == list(fields) and all_fields.limit_up.equals(result.limit_up)
+    direct = get_price(
+        consumer, frame.instrument.iloc[0], trading_day, trading_day, fields=["limit_up"], dataset=schema.id,
+    )
+    assert direct.limit_up.tolist() == [11.0]
 
 
 def test_index_daily_nullable_values_through_catalog_planning_and_queries(data_root):

@@ -6,14 +6,17 @@ from pathlib import Path
 import pytest
 
 from fqdb.bt.torrents import validate_daily, verify_pieces
+from fqdb.catalog.magnet import MagnetCatalog
 from fqdb.catalog.magnet_manifest import ROLLUP_FORMAT, ROLLUP_PIECE_SIZE, ROLLUP_PYARROW
 from fqdb.catalog.models import Entry
 from fqdb.config import Config
 from fqdb.demo import market_frame, market_schema
+from fqdb.publish.catalog import export_public_catalog
 from fqdb.publish.paths import immutable_file
 from fqdb.publish.publisher import Publisher
 from fqdb.publish.reconstruct import reconstruct_rollup
 from fqdb.backend.repositories.metadata import Store
+from fqdb.schema.market import market_fields
 from fqdb.util import FQDBError, sha256
 
 
@@ -33,26 +36,32 @@ def recipe(target, children):
     }
 
 
-@pytest.mark.parametrize(("asset", "frequency"), [("stock", "1d"), ("future", "1m")])
-def test_day_and_month_inputs_rebuild_original_bytes_offline(data_root, asset, frequency):
+@pytest.mark.parametrize(("asset", "frequency", "price_limits"), [
+    ("stock", "1d", False), ("future", "1m", False), ("etf", "1d", True),
+])
+def test_day_and_month_inputs_rebuild_original_bytes_offline(data_root, asset, frequency, price_limits):
     producer = Store(Config(data_root / "producer").ensure().root)
     # Keep the consumer's Store entirely empty, as on first use with only standardized Parquet.
     consumer = Store(Config(data_root / "consumer").ensure().root)
     dates = ["2026-09-11", "2026-09-15", "2026-10-12", "2026-10-15"]
     schema = market_schema(asset, days=dates, frequency=frequency, rows_per_day=2 if frequency == "1m" else 1)
+    source = market_frame(asset, frequency, days=dates, n=2, night=asset == "future")
+    if price_limits:
+        fields = market_fields(frequency, asset=asset, price_limits=True)
+        schema = schema.with_catalog_fields(frequency, list(fields))
+        source = source.assign(limit_up=11.0, limit_down=float("nan"))
     producer.register(schema)
     pub = Publisher(producer)
-    daily = [
-        Entry(**x)
-        for x in pub.publish(
-            schema.id, frequency, market_frame(asset, frequency, days=dates, n=2, night=asset == "future")
-        )["entries"]
-    ]
+    daily = [Entry(**x) for x in pub.publish(schema.id, frequency, source)["entries"]]
     months = [
         Entry(**pub.aggregate(schema.id, frequency, "month", month)["entries"][0])
         for month in ("202609", "202610")
     ]
     year = Entry(**pub.aggregate(schema.id, frequency, "year", "2026")["entries"][0])
+    if price_limits:
+        catalog = data_root / "SYNTHETIC-price-limit-rollup-catalog"
+        export_public_catalog(producer, catalog, dataset=schema.id, frequency=frequency)
+        MagnetCatalog(consumer.root).sync(str(catalog))
     scratch = data_root / "rebuild"
     for target, children in ((months[0], daily[:2]), (year, months)):
         for idx, child in enumerate(children):

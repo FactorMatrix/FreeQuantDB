@@ -5,7 +5,7 @@ from __future__ import annotations
 import pyarrow as pa
 
 from ..util import FQDBError
-from .assets import DEFAULT_MARKET, asset_contract
+from .assets import DEFAULT_MARKET, PRICE_LIMIT_COLUMNS, asset_contract
 
 VALUES = ("open", "high", "low", "close", "volume", "amount")
 DAILY_FIELDS = {
@@ -14,19 +14,35 @@ DAILY_FIELDS = {
     **dict.fromkeys(VALUES, "float64"),
     "prev_close": "float64",
 }
+PRICE_LIMIT_FIELDS = dict.fromkeys(PRICE_LIMIT_COLUMNS, "float64")
+OPTIONAL_PRICE_LIMIT_ASSETS = ("stock", "etf", "lof")
 FUTURES_DAILY_FIELDS = {
     **DAILY_FIELDS,
-    **dict.fromkeys(("settlement", "prev_settlement", "open_interest", "limit_up", "limit_down"), "float64"),
+    **dict.fromkeys(("settlement", "prev_settlement", "open_interest"), "float64"),
+    **PRICE_LIMIT_FIELDS,
 }
 MINUTE_FIELDS = {"instrument": "string", "datetime": "timestamp", **dict.fromkeys(VALUES, "float64")}
 
 
-def market_fields(frequency, *, asset="stock"):
+def market_fields(frequency, *, asset="stock", price_limits=False):
     if frequency == "1d":
-        return dict(FUTURES_DAILY_FIELDS if asset == "future" else DAILY_FIELDS)
+        if asset == "future":
+            return dict(FUTURES_DAILY_FIELDS)
+        if price_limits and asset in OPTIONAL_PRICE_LIMIT_ASSETS:
+            return DAILY_FIELDS | PRICE_LIMIT_FIELDS
+        return dict(DAILY_FIELDS)
     if frequency == "1m":
         return dict(MINUTE_FIELDS)
     raise FQDBError(f"Market format supports 1d or 1m, not {frequency!r}")
+
+
+def declared_market_fields(frequency, asset, fields):
+    """Validate a declared shape and restore its canonical physical order."""
+    for variant in (False, True):
+        expected = market_fields(frequency, asset=asset, price_limits=variant)
+        if fields == expected:
+            return expected
+    return None
 
 
 def market_primary_key(frequency):

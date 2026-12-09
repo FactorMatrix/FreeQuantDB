@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 from math import isfinite
 
-from fqdb.backend.repositories.market import get_market_price, normalize_instruments, validate_market_query
+from fqdb.backend.repositories.market import (
+    get_market_price, normalize_instruments, published_market_schema, validate_market_query,
+)
 from fqdb.backend.repositories.metadata import Store
 from fqdb.backend.repositories.query import MissingDataError
 from fqdb.backend.services.sdk_download import plan_status, range_plan
@@ -13,7 +15,7 @@ from fqdb.catalog.magnet_manifest import scope_identity
 from fqdb.config import Config
 from fqdb.layout import runtime_path
 from fqdb.schema.assets import MARKET_CONTRACTS
-from fqdb.schema.market import market_primary_key
+from fqdb.schema.market import PRICE_LIMIT_FIELDS, market_fields, market_primary_key
 from fqdb.schema.registry import base_dataset
 from fqdb.service.client import Client
 from fqdb.util import FQDBError, atomic_json, day
@@ -46,7 +48,8 @@ def dataset_schema(dataset, *, data_dir=None):
     store = _store(data_dir)
     aliases = _aliases(store)
     identity = aliases.get(dataset, {}).get("dataset", dataset)
-    return store.dataset(identity).to_dict()
+    descriptor = store.dataset(identity)
+    return published_market_schema(store, descriptor, "1d").to_dict()
 
 
 def _aliases(store):
@@ -131,9 +134,10 @@ def load(
     store = _store(data_dir)
     request = _request(store, dataset, start, end, timeout)
     dataset, frequency = request["dataset"], request["frequency"]
-    descriptor = _market_descriptor(store, dataset)
-    if descriptor is None:
+    registered = _market_descriptor(store, dataset)
+    if registered is None:
         raise FQDBError(f"No market query contract for {dataset}")
+    descriptor = published_market_schema(store, registered, frequency)
     if factos is not None:
         if fields is not None:
             raise FQDBError("Specify either factos or fields")
@@ -141,7 +145,13 @@ def load(
         if not isinstance(names, (list, tuple)) or any(not isinstance(name, str) for name in names):
             raise FQDBError("factos must be a field name or a list of field names")
         fields = list(dict.fromkeys([*market_primary_key(frequency), *names]))
-    validate_market_query(descriptor, frequency, instruments, fields, adjust, start_time, end_time)
+    preflight = descriptor
+    if auto_download and isinstance(fields, (list, tuple)) and any(
+        isinstance(field, str) and field in PRICE_LIMIT_FIELDS for field in fields
+    ):
+        candidate = market_fields(frequency, asset=descriptor.asset, price_limits=True)
+        preflight = descriptor.with_catalog_fields(frequency, list(candidate)) or descriptor
+    validate_market_query(preflight, frequency, instruments, fields, adjust, start_time, end_time)
     plan = range_plan(store, **request)
     if auto_download and (plan["needs_catalog"] or plan["needs_latest"] or plan["missing_packages"]):
         transfer = _fetch(store, request, timeout, require_complete=not allow_partial)
@@ -154,6 +164,9 @@ def load(
             raise MissingDataError(f"Download {transfer['status']} for {dataset}/{frequency}: {tasks}")
         # A transfer may finish while another process refreshes the catalog or changes the local copy.
         plan = range_plan(store, **request) if transfer["task_ids"] else transfer["plan"]
+        descriptor = published_market_schema(store, registered, frequency)
+    if preflight != descriptor:
+        validate_market_query(descriptor, frequency, instruments, fields, adjust, start_time, end_time)
     if plan["unavailable_days"] and not allow_partial:
         days = plan["unavailable_days"]
         raise MissingDataError(f"No available data for {len(days)} date(s), including {', '.join(days[:5])}")

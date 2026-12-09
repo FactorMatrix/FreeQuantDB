@@ -8,6 +8,7 @@ from ..util import FQDBError
 DEFAULT_MARKET = "cn"
 DEFAULT_DATASET = f"{DEFAULT_MARKET}/stock/base"
 FREQUENCIES = ("1d", "1m")
+PRICE_LIMIT_COLUMNS = ("limit_up", "limit_down")
 _SEGMENT = r"[a-z][a-z0-9_-]*"
 _DATASET_ID = re.compile(rf"{_SEGMENT}/{_SEGMENT}/{_SEGMENT}")
 
@@ -57,9 +58,11 @@ MARKET_CONTRACTS = {
         "Asia/Shanghai",
         _CNY,
         {
-            "stock": AssetContract(("SZ", "SH", "BJ"), _SECURITY_CODE, _SHARE_UNITS, _CNY),
-            "etf": AssetContract(("SZ", "SH"), _SECURITY_CODE, _SHARE_UNITS, _CNY),
-            "lof": AssetContract(("SZ", "SH"), _SECURITY_CODE, _SHARE_UNITS, _CNY),
+            "stock": AssetContract(
+                ("SZ", "SH", "BJ"), _SECURITY_CODE, _SHARE_UNITS, _CNY, nullable_fields=PRICE_LIMIT_COLUMNS,
+            ),
+            "etf": AssetContract(("SZ", "SH"), _SECURITY_CODE, _SHARE_UNITS, _CNY, nullable_fields=PRICE_LIMIT_COLUMNS),
+            "lof": AssetContract(("SZ", "SH"), _SECURITY_CODE, _SHARE_UNITS, _CNY, nullable_fields=PRICE_LIMIT_COLUMNS),
             "index": AssetContract(
                 ("SH", "SZ", "BJ", "INDX"),
                 _SECURITY_CODE,
