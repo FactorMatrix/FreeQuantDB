@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 import logging
 from pathlib import Path
 import shutil
@@ -21,6 +22,14 @@ from fqdb.publish.paths import resolve_file
 from fqdb.util import FQDBError, atomic_bytes
 
 log = logging.getLogger(__name__)
+
+
+@lru_cache(maxsize=16)
+def _preparation_plan(pending, has_preparation, job_status):
+    return manage("downloads.begin", {
+        "metadata_pending": pending, "has_preparation": has_preparation, "job_status": job_status,
+    })
+
 
 class Transfers:
     """Drive only downloads authorized by this data root's current owner."""
@@ -108,33 +117,34 @@ class Transfers:
     def begin(self, task):
         identity, body = task["id"], task["body"]
         root = self.config.root
-        if identity in self.owner.engine.metadata_pending:
+        pending = identity in self.owner.engine.metadata_pending
+        preparation = self.preparation_jobs.get(identity)
+        job = self.owner.jobs.get(preparation[0]) if preparation is not None and not pending else None
+        decision = _preparation_plan(pending, preparation is not None, job["status"] if job else None)
+        if decision == "reuse_metadata":
             self._start_attempt(task, "fetching_metadata")
             return
-        preparation = self.preparation_jobs.get(identity)
-        if preparation is None:
+        if decision == "submit_preparation":
             token = uuid.uuid4().hex
             job = self.owner.jobs.submit("transfer_prepare", body | {"attempt_token": token})
             self.preparation_jobs[identity] = (job["job_id"], token)
             self.store.set_task(identity, status="preparing", reason=None)
             return
-        job = self.owner.jobs.get(preparation[0])
-        if job["status"] in ("queued", "running"):
+        if decision == "wait":
             return
-        if job["status"] != "complete":
+        if decision == "error":
             raise FQDBError(job["error"] or "Transfer preparation cancelled")
         self.preparation_jobs.pop(identity, None)
         self.owner.engine.remove(identity)
         save = runtime_path(root, "staging") / identity
         entry = Entry(**body["entry"])
         cached = torrent_cache_path(root, entry)
-        if not cached.is_file():
-            if not entry.magnet:
-                raise FQDBError("Package has no magnet link")
-            self.owner.engine.add_magnet(identity, entry.magnet, save)
-        else:
+        status = manage("downloads.native_attempt", {"cached": cached.is_file(), "magnet": bool(entry.magnet)})
+        if status == "checking":
             self.owner.engine.add(identity, cached, save, magnet=entry.magnet)
-        self._start_attempt(task, "checking" if cached.is_file() else "fetching_metadata")
+        else:
+            self.owner.engine.add_magnet(identity, entry.magnet, save)
+        self._start_attempt(task, status)
 
     def _start_attempt(self, task, status):
         self.started[task["id"]] = time.monotonic()
@@ -374,7 +384,9 @@ class Transfers:
         entry = Entry(**args["entry"])
         staging = runtime_path(self.store.root, "staging")
         staging.mkdir(parents=True, exist_ok=True)
-        if entry.period_kind != "day" and self._try_rollup(entry, staging, args["attempt_token"], progress):
+        if manage("downloads.rollup_eligible", {"kind": entry.period_kind}) and self._try_rollup(
+            entry, staging, args["attempt_token"], progress,
+        ):
             return {"reconstructed": True}
         cached = torrent_cache_path(self.store.root, entry)
         if cached.is_file():
@@ -397,7 +409,10 @@ class Transfers:
                 package = catalog.package_descriptor(relative)
         except (OSError, FQDBError):
             return False
-        if package["info_hash"] != entry.info_hash or not package.get("rollup"):
+        if not manage("downloads.rollup_eligible", {
+            "kind": entry.period_kind, "expected": entry.info_hash, "hash": package["info_hash"],
+            "recipe": package.get("rollup"),
+        }):
             return False
         from fqdb.publish.reconstruct import reconstruct_rollup
 
@@ -414,14 +429,15 @@ class Transfers:
             # Leave partial native downloads and their resume state untouched.
             with self.owner.storage_lock, self.lock:
                 current = self.preparation_jobs.get(entry.info_hash)
-                if self.owner.closing or current is None or current[1] != token:
-                    raise FQDBError("Local reconstruction attempt was superseded")
-                if self.owner.jobs.get(current[0])["status"] != "running":
-                    raise FQDBError("Local reconstruction job was cancelled")
+                attempt = {"closing": self.owner.closing, "attempt": current[1] if current else None, "expected": token}
+                manage("downloads.rollup_authorize", attempt)
+                manage("downloads.rollup_authorize", attempt | {"job_status": self.owner.jobs.get(current[0])["status"]})
                 visible = catalog.package_descriptor(relative)
-                if visible["info_hash"] != entry.info_hash:
-                    raise FQDBError("Catalog changed during local reconstruction")
-                if visible.get("rollup") != package["rollup"] or visible.get("sha256") != package["sha256"]:
+                if not manage("downloads.rollup_matches", {
+                    "hash": visible["info_hash"], "expected": entry.info_hash,
+                    "recipe": package["rollup"], "current_recipe": visible.get("rollup"),
+                    "sha256": package["sha256"], "current_sha256": visible.get("sha256"),
+                }):
                     return False
                 cached = torrent_cache_path(self.store.root, entry)
                 try:

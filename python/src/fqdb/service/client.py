@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from functools import lru_cache
 import json
 import os
 import subprocess
@@ -18,10 +19,16 @@ from ..config import Config
 from ..layout import runtime_path
 from ..util import FQDBError
 from fqdb.backend.services.actions import starts_worker
+from fqdb.backend.spring import manage
 
 
 class _WorkerStopping(FQDBError):
     """The server rejected this request before dispatch during idle shutdown."""
+
+
+@lru_cache(maxsize=32)
+def _transfer_wait_status(statuses):
+    return manage("downloads.wait", {"statuses": statuses})
 
 
 def _check_stopping(response):
@@ -293,9 +300,8 @@ class Client:
         deadline = None if timeout is None else time.monotonic() + timeout
         while ids and (deadline is None or time.monotonic() < deadline):
             selected = self.call("transfer_states", {"ids": ids})
-            if any(t["status"] in ("failed", "cancelled", "paused") for t in selected):
-                return result | {"status": "failed", "tasks": selected}
-            if all(t["status"] == "complete" for t in selected):
-                return result | {"status": "complete", "tasks": selected}
+            status = _transfer_wait_status(tuple(dict.fromkeys(task["status"] for task in selected)))
+            if status != "waiting":
+                return result | {"status": status, "tasks": selected}
             time.sleep(0.2)
         return result | ({"status": "timeout", "task_ids": ids} if ids else {})
