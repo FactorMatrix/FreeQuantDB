@@ -88,7 +88,7 @@
 :root[data-theme="dark"] .overview-coverage {
   --coverage-green: #30d158;
   --coverage-green-border: var(--coverage-green);
-  --coverage-blue: #0091ff;
+  --coverage-blue: var(--info-fill);
   --coverage-gray: #636366;
 }
 .coverage-timeline-cell[data-coverage-status="ready"],

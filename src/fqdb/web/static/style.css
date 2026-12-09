@@ -57,45 +57,55 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #101626;
-  --canvas-tint: #22294a;
-  --rail: #141b30;
-  --rail-tint: #222947;
-  --card: #1a2439;
-  --raised: #25314c;
-  --field: #151e31;
-  --subtle: #222e49;
-  --hover: #2b3857;
-  --line: #33415e;
-  --border: #4a597b;
-  --control-border: #6a7b9f;
-  --muted: #aebad4;
-  --fg: #eef2ff;
-  --accent: #b9c2ff;
-  --accent-solid: #6d7cff;
-  --accent-hover: #8793ff;
-  --accent-bg: #303b69;
-  --accent-border: #6f7dd0;
-  --on-accent: #101626;
-  --info: #8acbff;
-  --info-bg: #17344e;
-  --info-border: #3b709e;
+  --bg: #17181a;
+  --canvas-tint: #1e2023;
+  --rail: #1c1d20;
+  --rail-tint: #222326;
+  --card: #222326;
+  --raised: #2a2c30;
+  --field: #1c1d20;
+  --subtle: #292b30;
+  --hover: #303238;
+  --line: #383b41;
+  --border: #555961;
+  --control-border: #777c85;
+  --muted: #a6aab2;
+  --fg: #e1e2e6;
+  --accent: #a1b3cb;
+  --accent-solid: #3d4d60;
+  --accent-hover: #475a6f;
+  --accent-bg: #303b49;
+  --accent-border: #74879f;
+  --on-accent: #eef1f4;
+  --info: #9bb8d1;
+  --info-fill: #668fb8;
+  --info-bg: #263646;
+  --info-border: #5d758c;
   --good: #74dd9f;
   --good-bg: #183c32;
   --bad: #ff9bab;
   --bad-bg: #452a3b;
   --warn: #ffd087;
   --warn-bg: #453823;
-  --surface-shadow: 0 2px 12px rgb(3 8 22 / 18%);
-  --overlay-shadow: 0 18px 48px rgb(2 5 14 / 58%);
-  --scrim: rgb(4 8 18 / 68%);
+  --surface-shadow: 0 2px 12px rgb(0 0 0 / 18%);
+  --overlay-shadow: 0 18px 48px rgb(0 0 0 / 58%);
+  --scrim: rgb(0 0 0 / 68%);
   --cell-local: #30d158;
-  --cell-missing: #2a6593;
+  --cell-missing: #405970;
   --cell-source_unpublished: #6d4f29;
-  --cell-downloading: #0091ff;
+  --cell-downloading: var(--info-fill);
   --cell-anomaly: #ff4245;
   --cell-pending: #636366;
   --cell-revision: #8066be;
+}
+:root[data-theme="dark"] .brand-mark {
+  filter: saturate(.45);
+}
+:root[data-theme="dark"] .sidebar nav a.active {
+  box-shadow: inset 3px 0 var(--accent-border);
+}
+:root[data-theme="dark"] .button-primary {
+  border-color: var(--accent-border);
 }
 * {
   box-sizing: border-box;

@@ -334,7 +334,7 @@ def check_coverage_palette(details, tiles, bars=None):
     keys = {"ready": "local", "missing": "missing", "empty": "empty", "no_data": "no-data"}
     colors = {
         "light": {"ready": "34c759", "missing": "0088ff", "empty": "aeaeb2"},
-        "dark": {"ready": "30d158", "missing": "0091ff", "empty": "636366"},
+        "dark": {"ready": "30d158", "missing": "668fb8", "empty": "636366"},
     }
     page = details.page
     for theme, palette in colors.items():
