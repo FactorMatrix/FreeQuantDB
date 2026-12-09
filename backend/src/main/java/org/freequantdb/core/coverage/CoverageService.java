@@ -195,7 +195,7 @@ public class CoverageService {
         return row.get(name) == null ? Map.of() : (Map<String, T>) row.get(name);
     }
 
-    private static String downloadStatus(Map<String, Object> row) {
+    public static String downloadStatus(Map<String, Object> row) {
         if ("available".equals(row.get("local_status"))) return "ready";
         if (!"available".equals(row.get("magnet_status"))) return null;
         if ("downloading".equals(fields(row, "task").get("status"))) return "downloading";

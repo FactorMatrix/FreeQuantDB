@@ -12,10 +12,10 @@ from uuid import uuid4
 from fqdb.util import atomic_bytes
 
 
-_CHECKPOINT_VERSION = 1
-_INDEX_FIELDS = ("scope", "kind", "provided_range", "period_states")
+_CHECKPOINT_VERSION = 2
+_INDEX_FIELDS = ("scope", "kind", "provided_range", "period_states", "instruments")
 _PACKAGE_FIELDS = ("path", "period", "period_kind", "start_date", "end_date", "daily_rows",
-                   "status", "local_status", "magnet_status")
+                   "status", "local_status", "magnet_status", "local_range", "coverage_status", "rows", "instruments")
 
 
 def _checkpoint_path(directory, scope):
@@ -99,8 +99,8 @@ class CoverageSnapshot:
             row = {key: package[key] for key in _PACKAGE_FIELDS if key in package}
             if task := package.get("task"):
                 row["task"] = {"status": task["status"]}
-            if end := (package.get("observed") or {}).get("end_date"):
-                row["observed"] = {"end_date": end}
+            if observed := package.get("observed"):
+                row["observed"] = {k: observed[k] for k in ("end_date", "size_bytes") if k in observed}
             identity = package.get("info_hash")
             if identity and row.get("magnet_status") == "available" and row["local_status"] in ("missing", "new_version"):
                 positions.setdefault(identity, []).append(len(rows))

@@ -1,9 +1,8 @@
 """Read-only dashboard views of the current on-disk magnet catalog."""
 
-from collections import Counter, defaultdict
+from collections import defaultdict
 import csv
 from contextlib import nullcontext
-from datetime import date
 from io import StringIO
 import json
 
@@ -14,125 +13,23 @@ from fqdb.backend.repositories.market import get_market_price
 from fqdb.backend.repositories.query import get_price
 from fqdb.layout import runtime_path
 from fqdb.util import FQDBError, day
-from .coverage import coverage_download_status, coverage_window, event_dataset, service_date
+from .coverage import coverage_window, service_date
 from .coverage_index import CoverageIndex, CoverageSnapshot
-from ..spring import core
+from ..spring import core, manage
 from .rows import task_row
 
-_WAITING_PEERS = {"waiting_peers", "waiting_metadata_peers"}
-_RUNNING = {"queued", "fetching_metadata", "downloading", "checking", "moving", "retry_wait", "preparing"}
+_STATUS_FIELDS = ("local_status", "magnet_status", "version_status", "start_date", "end_date")
 
 
-def _package_status(package, task):
-    if package["magnet_status"] == "invalid" or package["local_status"] == "invalid":
-        return "anomaly"
+def _row_evidence(package, task, previous=None):
+    evidence = {field: package.get(field) for field in _STATUS_FIELDS}
+    if observed := package.get("observed"):
+        evidence["observed"] = {k: observed[k] for k in ("start_date", "end_date", "size_bytes") if k in observed}
     if task:
-        status = task["status"]
-        if status in _WAITING_PEERS:
-            return "no_peers"
-        if status in _RUNNING:
-            return "downloading"
-    if package["local_status"] == "new_version" or package.get("version_status") == "new_version":
-        return "revision"
-    if task and "no_available_peers" in (task["reason"] or "") and package["version_status"] != "current":
-        return "no_peers"
-    if package["local_status"] == "missing" and package["magnet_status"] != "available":
-        return "pending"
-    return {"available": "local", "missing": "missing"}.get(package["local_status"], "pending")
-
-
-def _edge(packages, name, function):
-    return function((p[name] for p in packages if p.get(name)), default=None)
-
-
-def _local_ranges(packages):
-    intervals = sorted(package["local_range"] for package in packages if package.get("local_range"))
-    ranges = []
-    for start, end in intervals:
-        if ranges and date.fromisoformat(start).toordinal() <= date.fromisoformat(ranges[-1]["end_date"]).toordinal() + 1:
-            ranges[-1]["end_date"] = max(ranges[-1]["end_date"], end)
-        else:
-            ranges.append({"start_date": start, "end_date": end})
-    return ranges
-
-
-def _scope_stats(dataset, packages):
-    local = [p for p in packages if p["local_status"] in ("available", "invalid", "new_version")]
-    counts = Counter(p["status"] for p in packages)
-    counts_by_period = Counter(p["period_kind"] for p in packages)
-    ordered = sorted(packages, key=lambda p: p.get("start_date") or "")
-    complete = all(p.get("start_date") and p.get("end_date") for p in ordered)
-    separate = complete and all(
-        left["end_date"] < right["start_date"] for left, right in zip(ordered, ordered[1:])
-    )
-    published_rows = (
-        sum(p["rows"] for p in packages)
-        if separate and all(p.get("rows") is not None for p in packages)
-        else None
-    )
-    magnets = [p for p in packages if p["magnet_status"] == "available"]
-    ranges = _local_ranges(packages)
-    return dataset | {
-        "published": len(packages),
-        "local": len(local),
-        "local_ranges": ranges,
-        "bytes": sum((p.get("observed") or {}).get("size_bytes") or 0 for p in local),
-        "published_rows": published_rows,
-        "published_instruments": (
-            packages[0].get("instruments") if len(packages) == 1 else dataset.get("instruments")
-        ),
-        "start_date": _edge(packages, "start_date", min),
-        "end_date": _edge(packages, "end_date", max),
-        "latest_published": _edge(packages, "end_date", max),
-        "latest_magnet": _edge(magnets, "end_date", max),
-        "latest_local": ranges[-1]["end_date"] if ranges else None,
-        "status": next(
-            (
-                status
-                for status in ("anomaly", "revision", "no_peers", "downloading", "missing", "local")
-                if counts[status]
-            ),
-            "pending",
-        ),
-        "counts": dict(counts),
-        "period_counts": dict(counts_by_period),
-        "downloadable": len(magnets),
-        "coverage_pending": sum(
-            p["local_status"] == "available" and p.get("coverage_status") not in ("verified", "available")
-            for p in packages
-        ),
-    }
-
-
-def _latest_daily_magnets(datasets, packages):
-    daily = [
-        package for package in packages
-        if package["period_kind"] == "day" and package["magnet_status"] == "available"
-    ]
-    latest_package = max((package["end_date"] for package in daily), default="")
-    latest_no_increment = max(
-        (
-            date for dataset in datasets for date, state in dataset.get("period_states", {}).items()
-            if state == "empty"
-        ),
-        default="",
-    )
-    latest = max(latest_package, latest_no_increment)
-    if not latest:
-        return None
-    available = {package["scope"] for package in daily if package["end_date"] == latest}
-    no_increment = {
-        dataset["scope"] for dataset in datasets
-        if dataset["scope"] not in available and dataset.get("period_states", {}).get(latest) == "empty"
-    }
-    updated = available | no_increment
-    return {
-        "date": latest,
-        "available": len(available),
-        "no_increment": len(no_increment),
-        "expected": len(datasets),
-        "missing_scopes": sorted(dataset["scope"] for dataset in datasets if dataset["scope"] not in updated),
-    }
+        evidence["task"] = {k: task.get(k) for k in ("status", "reason")}
+    if previous is not None:
+        evidence["previous_range"] = [previous.start, previous.end]
+    return evidence
 
 
 class CatalogViews:
@@ -143,37 +40,26 @@ class CatalogViews:
 
     def _snapshot(self, *, catalog_path=None, scope=None):
         catalog = self.owner.catalogs.inspect(catalog_path=catalog_path, scope=scope, readonly=True)
-        return self._package_rows(catalog)
+        return self._package_rows(catalog, detail=catalog_path is not None)
 
-    def _package_rows(self, catalog):
+    def _package_rows(self, catalog, *, detail=False):
         previous_hashes = {
             package["local_hash"] for package in catalog["packages"]
             if package["local_status"] == "new_version" and package.get("local_hash")
         }
         earlier = self.owner.store.entries_by_hash(previous_hashes) if previous_hashes else {}
-        groups = defaultdict(list)
-        packages = []
-        for package in catalog["packages"]:
+        packages = catalog["packages"]
+        evidence = [_row_evidence(p, p.get("task"), earlier.get(p.get("local_hash"))) for p in packages]
+        views = manage("catalog.rows", {"packages": evidence}) if evidence else []
+        groups, rows = defaultdict(list), []
+        for package, view in zip(packages, views, strict=True):
             task = package.get("task")
-            observed = package.get("observed") or {}
-            local_range = None
-            if package["local_status"] == "available":
-                start = observed.get("start_date") or package.get("start_date")
-                end = observed.get("end_date") or package.get("end_date")
-                if start and end:
-                    local_range = (start, end)
-            elif package["local_status"] == "new_version" and observed.get("size_bytes"):
-                active = earlier.get(package.get("local_hash"))
-                if active:
-                    local_range = (active.start, active.end)
-            row = package | {
-                "status": _package_status(package, task),
-                "task": task_row(task) if task else None,
-                "local_range": local_range,
-            }
+            if not detail:
+                view.pop("coverage_download_status")
+            row = package | view | {"task": task_row(task) if task else None}
             groups[row["scope"]].append(row)
-            packages.append(row)
-        return catalog["datasets"], packages, groups, catalog.get("issues", [])
+            rows.append(row)
+        return catalog["datasets"], rows, groups, catalog.get("issues", [])
 
     @staticmethod
     def _scope(datasets, dataset, frequency):
@@ -198,49 +84,23 @@ class CatalogViews:
             if publish:
                 publish(snapshots)
         tasks = catalog["visible_tasks"]
-        rows = []
+        rows, scopes = [], []
         today = service_date()
         for dataset in datasets:
-            scoped = groups[dataset["scope"]]
-            years = defaultdict(Counter)
-            for package in scoped:
-                years[package["period"][:4]][package["status"]] += 1
-            rows.append(_scope_stats(dataset, scoped) | {
-                "years": dict(years),
-                "event_dataset": event_dataset(dataset),
-                "coverage_timeline": core.coverage(snapshots[dataset["scope"]], today, {"operation": "timeline"}),
+            view = core.coverage(snapshots[dataset["scope"]], today, {"operation": "scope"})
+            stats = view.pop("stats")
+            release = view.pop("release")
+            scopes.append(release | {
+                k: stats[k] for k in ("published", "local", "bytes", "coverage_pending", "counts", "latest_local")
             })
-        counts = Counter(p["status"] for p in packages)
-        issues = [issue for issue in issues if issue["code"] in ("dataset_descriptor", "package_descriptor")]
-        result = {
-            "today": today.isoformat(),
-            "latest_daily_magnets": _latest_daily_magnets(datasets, packages),
-            "totals": {
-                "registered": len(rows),
-                "published_datasets": sum(r["published"] > 0 for r in rows),
-                "published": len(packages),
-                "local_files": sum(r["local"] for r in rows),
-                "bytes": sum(r["bytes"] for r in rows),
-                "missing": counts["missing"],
-                "anomaly": counts["anomaly"],
-                "revision": counts["revision"],
-                "no_peers": counts["no_peers"],
-                "latest_local": max((r["latest_local"] for r in rows if r["latest_local"]), default=None),
-                "coverage_pending": sum(r["coverage_pending"] for r in rows),
-            },
-            "datasets": rows,
-            "issues": issues[:20],
-            "issue_count": len(issues),
-            "task_counts": dict(Counter(t["status"] for t in tasks)),
-            "latest_task": task_row(tasks[0]) if tasks else None,
-        }
+            rows.append(dataset | stats | view)
+        result = manage("catalog.overview", {
+            "scopes": scopes, "issues": issues, "tasks": [{k: t[k] for k in ("id", "status")} for t in tasks],
+            "include_activity": include_activity,
+        })
+        result.update(today=today.isoformat(), datasets=rows, latest_task=task_row(tasks[0]) if tasks else None)
         if include_runtime == "true":
             result["runtime"] = runtime()
-        if include_activity:
-            result["activity"] = {
-                "ids": sorted(task["id"] for task in tasks if task["status"] == "downloading"),
-                "failed": result["task_counts"].get("failed", 0),
-            }
         if self.checkpoint_dir:
             result["_calendar_versions"] = {
                 scope: digest for scope, snapshot in snapshots.items() if (digest := snapshot.save(self.checkpoint_dir))
@@ -296,7 +156,7 @@ class CatalogViews:
                 "instrument_column": index["instrument_column"],
                 "time_column": index["time_column"],
             },
-            "summary": _scope_stats(index, packages),
+            "summary": index | core.coverage(observation, service_date(), {"operation": "stats"}),
             "symbols": sorted(symbols)[:100],
         }
 
@@ -367,7 +227,7 @@ class CatalogViews:
             query_supported = found["local_status"] == "available" and found["version_status"] == "current"
         else:
             query_supported = descriptor_schema(self.owner.store, index, [found]) is not None
-        return found | {"query_supported": query_supported, "coverage_download_status": coverage_download_status(found)}
+        return found | {"query_supported": query_supported}
 
     def audit(self, dataset, frequency, start_date=None, end_date=None, status=None, offset=0, limit=30):
         return self.browse(

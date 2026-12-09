@@ -8,7 +8,7 @@ import pytest
 from fqdb.catalog.magnet_manifest import package_path
 from fqdb.backend.services.core import Owner
 from fqdb.validation.coverage import dates
-from fqdb.backend.dashboard.catalog import _package_status
+from fqdb.backend.spring import manage
 from fqdb.backend.dashboard.coverage import coverage_timeline, dataset_coverage
 from gateway_helpers import loopback_config
 from test_magnet_web import _index, _open
@@ -204,7 +204,8 @@ def test_download_status_depends_on_the_current_local_file_and_matching_transfer
         local_status=local, version_status=version, magnet_status="available",
     )
     task = {"status": task_state, "reason": None}
-    result = annual | {"status": _package_status(annual, task), "task": task}
+    result = annual | {"task": task}
+    result.update(manage("catalog.rows", {"packages": [result]})[0])
     year, months, days = summary(store, [result])
     assert year["download_status"] == months[1]["download_status"] == days[2]["download_status"] == expected
     assert days[0]["download_status"] is None

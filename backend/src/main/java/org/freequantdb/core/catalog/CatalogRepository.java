@@ -34,11 +34,17 @@ public class CatalogRepository {
                 return Map.of("needs_snapshot", true);
             }
             var calendar = service.prepare(request.index(), request.packages(), request.dataDir(), request.today());
-            snapshot = new Snapshot(calendar, new PackageCatalog(request.packages()), lru(24));
+            snapshot = new Snapshot(calendar, new PackageCatalog(request.index(), request.packages()), lru(24));
             snapshots.put(key, snapshot);
         }
         if ("timeline".equals(request.operation())) {
             return snapshot.calendar().timeline();
+        }
+        if ("stats".equals(request.operation())) return snapshot.packages().summary().get("stats");
+        if ("scope".equals(request.operation())) {
+            var view = new LinkedHashMap<>(snapshot.packages().summary());
+            view.put("coverage_timeline", snapshot.calendar().timeline());
+            return view;
         }
         if ("browse".equals(request.operation())) {
             return snapshot.packages().page(request.filters());

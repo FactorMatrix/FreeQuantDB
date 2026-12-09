@@ -21,21 +21,6 @@ def _number(value, minimum, maximum, field):
     return int(text)
 
 
-def event_dataset(index):
-    return index.get("kind") == "event"
-
-
-def coverage_download_status(package):
-    if package["local_status"] == "available":
-        return "ready"
-    if package["magnet_status"] != "available":
-        return None
-    task = package.get("task")
-    if task and task["status"] == "downloading":
-        return "downloading"
-    return "revision" if package["local_status"] == "new_version" else "missing"
-
-
 def coverage_timeline(index, packages, *, today):
     snapshot = CoverageSnapshot.build("", index, packages)
     return core.coverage(snapshot, today, {"operation": "timeline"})

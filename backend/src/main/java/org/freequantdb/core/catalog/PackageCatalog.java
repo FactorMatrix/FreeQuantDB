@@ -11,7 +11,18 @@ final class PackageCatalog {
     private final List<Item> items;
     private final Map<String, Set<String>> monthsByYear = new TreeMap<>(Comparator.reverseOrder());
 
-    PackageCatalog(List<Map<String, Object>> packages) {
+    private final Map<String,Object> index;
+    private final List<Map<String,Object>> packages;
+    private Map<String,Object> summary;
+
+    Map<String,Object> summary() {
+        if (summary == null) summary = CatalogPresentation.scope(index, packages);
+        return summary;
+    }
+
+    PackageCatalog(Map<String,Object> index, List<Map<String, Object>> packages) {
+        this.index = index;
+        this.packages = packages;
         items = new ArrayList<>(packages.size());
         for (var p : packages) {
             var period = (String) p.get("period");
