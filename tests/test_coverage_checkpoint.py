@@ -56,10 +56,11 @@ def test_coverage_checkpoint_round_trip_only_includes_java_projection_and_overla
 
 @pytest.mark.parametrize("malformation", ["version", "json", "index", "range", "rows", "positions", "receiving"])
 def test_coverage_checkpoint_bad_format_falls_back(tmp_path, malformation):
+    directory = tmp_path / "checkpoints"
     snapshot = _sample(tmp_path)
-    digest = snapshot.save(tmp_path)
+    digest = snapshot.save(directory)
     assert digest
-    path, = tmp_path.iterdir()
+    path, = directory.iterdir()
     document = json.loads(path.read_bytes())
     if malformation == "version":
         document["version"] = True
@@ -74,19 +75,20 @@ def test_coverage_checkpoint_bad_format_falls_back(tmp_path, malformation):
     elif malformation == "receiving":
         document["receiving"] = []
     path.write_text("{" if malformation == "json" else json.dumps(document))
-    assert CoverageSnapshot.restore(tmp_path, snapshot.index["scope"], digest, tmp_path) is None
+    assert CoverageSnapshot.restore(directory, snapshot.index["scope"], digest, tmp_path) is None
 
 
 def test_coverage_checkpoint_write_failure_preserves_previous_bytes(tmp_path, monkeypatch):
+    directory = tmp_path / "checkpoints"
     previous = _sample(tmp_path)
-    assert previous.save(tmp_path)
-    path, = tmp_path.iterdir()
+    assert previous.save(directory)
+    path, = directory.iterdir()
     old = path.read_bytes()
 
     def failed_replace(*args):
         raise OSError("synthetic write failure")
 
     monkeypatch.setattr("fqdb.util.os.replace", failed_replace)
-    assert not _sample(tmp_path).save(tmp_path)
-    assert list(tmp_path.iterdir()) == [path]
+    assert not _sample(tmp_path).save(directory)
+    assert list(directory.iterdir()) == [path]
     assert path.read_bytes() == old
