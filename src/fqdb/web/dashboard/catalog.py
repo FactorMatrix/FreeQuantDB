@@ -9,6 +9,7 @@ import json
 import pyarrow as pa
 
 from ...storage.descriptor_query import descriptor_schema, package_instruments, query_candidate, query_descriptor
+from ...storage.market import get_market_price
 from ...storage.query import get_price
 from ...util import FQDBError, day
 from .coverage import coverage_timeline, dataset_coverage, event_dataset, service_date
@@ -370,7 +371,13 @@ class CatalogViews:
                 raise FQDBError(f"数据集目录中没有 {scope}")
         if self.owner.store.catalog_market_schema(index) is not None:
             options = args | {"dataset": dataset, "frequency": frequency}
-            frame = get_price(self.owner.store, **options, limit=limit, offset=offset)
+            if options.get("instruments") in (None, []):
+                frame = get_market_price(
+                    self.owner.store, **(options | {"instruments": None}), limit=limit, offset=offset,
+                    all_instruments=True,
+                )
+            else:
+                frame = get_price(self.owner.store, **options, limit=limit, offset=offset)
             if export:
                 return frame.to_csv(index=False)
             records = json.loads(frame.to_json(orient="records", date_format="iso"))

@@ -16,7 +16,7 @@ async function selectQueryData(ctx) {
   for (const { dataset, frequency } of local) {
     const data = await ctx.api("dataset", { dataset, frequency });
     if (!ctx.live()) return;
-    if (data.schema.query_supported && (data.schema.instrument_optional || data.symbols.length)) return data;
+    if (data.schema.query_supported && (data.summary.latest_local || data.schema.instrument_optional)) return data;
     if (!fallback || (!fallback.schema.query_supported && data.schema.query_supported)) fallback = data;
   }
   return fallback || ctx.api("dataset", selection);
@@ -109,7 +109,6 @@ export async function query(ctx) {
   const timeColumn = schema.time_column;
   const hasTimestamp = schema.time_filter_supported ?? schema.fields[timeColumn]?.startsWith("timestamp");
   const timeFormat = hasTimestamp ? timestampFormatter(schema.timezone) : null;
-  const instrumentOptional = schema.instrument_optional === true;
   const fields = schema.field_order || Object.keys(schema.fields);
   const savedFields = fields.filter((field) => ctx.state.queryFields?.includes(field));
   const chosen = savedFields.length ? savedFields : fields;
@@ -130,8 +129,8 @@ export async function query(ctx) {
           <div class="query-instrument-control">
             <input id="query-instrument-input" name="ids" role="combobox" aria-label="查询标的"
               aria-autocomplete="list" aria-controls="query-instrument-options" aria-expanded="false"
-              autocomplete="off" spellcheck="false" value="${esc(ctx.state.queryIds ?? data.symbols.slice(0, 1).join(","))}"
-              ${instrumentOptional ? 'placeholder="搜索代码，留空查全部"' : 'placeholder="搜索代码，多选用逗号" required'}>
+              autocomplete="off" spellcheck="false" value="${esc(ctx.state.queryIds ?? "")}"
+              placeholder="搜索代码，留空查全部">
             <button id="query-instrument-toggle" class="query-instrument-toggle" type="button" tabindex="-1"
               aria-label="展开标的列表" aria-controls="query-instrument-options" aria-expanded="false"></button>
           </div>
@@ -158,7 +157,7 @@ export async function query(ctx) {
         <span class="panel-meta filter-end">${esc([schema.timezone, "日期包含两端"].filter(Boolean).join(" · "))}</span>
       </div>
     </form>
-    <div id="query-result">${empty(instrumentOptional ? "选择日期后查询" : "输入标的和日期后查询")}</div>`;
+    <div id="query-result">${empty("选择日期后查询")}</div>`;
   const readInstruments = bindInstrumentPicker(
     $("#query-instrument-picker", target), data.symbols, () => ctx.api("instruments", selection),
   );
@@ -170,7 +169,6 @@ export async function query(ctx) {
       selectedFields = form.getAll("fields"),
       startDate = String(form.get("start") || ""),
       endDate = String(form.get("end") || "");
-    if (!instrumentOptional && !ids.length) throw Error("请输入至少一个标的代码。");
     if (!selectedFields.length) throw Error("请至少选择一个查询字段。");
     if (!startDate || !endDate) throw Error("请选择开始和结束日期。");
     if (startDate > endDate) throw Error("开始日期不能晚于结束日期。");
@@ -268,5 +266,5 @@ export async function query(ctx) {
       a.click();
       URL.revokeObjectURL(url);
     });
-  if ((instrumentOptional || data.symbols.length) && start && end) ctx.run(() => execute(readForm()));
+  if ((initial || schema.instrument_optional || ctx.state.queryIds) && start && end) ctx.run(() => execute(readForm()));
 }

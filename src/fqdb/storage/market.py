@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 from datetime import date
 
 import pandas as pd
@@ -61,6 +62,83 @@ def local_sparse_dates(store, descriptor, frequency, active):
             with _sparse_parquet(path, physical) as parquet:
                 observed.update(_sparse_groups(parquet, entry, frequency, entry.start, entry.end) or {})
     return observed
+
+
+def _verify_row_groups(parquet, groups, entry, trading_day):
+    from .query import MissingDataError
+
+    if (
+        not groups
+        or len(groups) != len(set(groups))
+        or any(not isinstance(g, int) or g < 0 or g >= parquet.num_row_groups for g in groups)
+    ):
+        raise MissingDataError(f"Missing or invalid trading-day row-group index: {entry.file}, {trading_day}")
+
+
+def _all_instrument_page(chosen, sparse_files, physical, frequency, selected, bounds, limit, offset):
+    """Read at most one page and its look-ahead row from verified day groups."""
+    from .query import MissingDataError
+
+    time_bounds = [
+        pa.scalar(int(bound.asm8.view("i8")), type=pa.timestamp(bound.unit, str(bound.tz)))
+        if bound is not None else None
+        for bound in bounds
+    ]
+    filter_time = any(bound is not None for bound in time_bounds)
+    batches = []
+    remaining = limit + 1
+
+    def page():
+        frame = pa.Table.from_batches(batches).slice(0, limit).to_pandas() if batches else pd.DataFrame(columns=selected)
+        return frame, remaining == 0
+
+    with ExitStack() as readers:
+        rich_files = {}
+        for d, (entry, path) in chosen.items():
+            if entry.sparse:
+                parquet, observed_groups = sparse_files[entry.info_hash]
+                groups = observed_groups[d]
+            else:
+                parquet = rich_files.get(path)
+                if parquet is None:
+                    parquet = readers.enter_context(pq.ParquetFile(path))
+                    if not parquet.schema_arrow.remove_metadata().equals(physical):
+                        raise MissingDataError(f"Physical column order/types differ from market contract: {entry.file}")
+                    rich_files[path] = parquet
+                groups = entry.day_groups.get(d)
+            _verify_row_groups(parquet, groups, entry, d)
+            trading_day = date.fromisoformat(d)
+            date_index = parquet.schema.names.index("trading_date") if entry.sparse and frequency == "1d" else None
+
+            for group in groups:
+                metadata = parquet.metadata.row_group(group)
+                filter_day = False
+                if date_index is not None:
+                    stats = metadata.column(date_index).statistics
+                    filter_day = not (stats and stats.has_min_max and stats.min == stats.max == trading_day
+                                      and stats.null_count == 0)
+                if not filter_day and not filter_time and offset >= metadata.num_rows:
+                    offset -= metadata.num_rows
+                    continue
+                columns = list(dict.fromkeys(selected + (["trading_date"] if filter_day else [])
+                                             + (["datetime"] if filter_time else [])))
+                batch_size = min(65536, max(4096 if filter_day or filter_time else 1, offset + remaining))
+                for batch in parquet.iter_batches(batch_size=batch_size, row_groups=[group], columns=columns):
+                    if filter_day:
+                        batch = batch.filter(pc.equal(batch.column("trading_date"), trading_day))
+                    if time_bounds[0] is not None:
+                        batch = batch.filter(pc.greater_equal(batch.column("datetime"), time_bounds[0]))
+                    if time_bounds[1] is not None:
+                        batch = batch.filter(pc.less_equal(batch.column("datetime"), time_bounds[1]))
+                    skip = min(offset, batch.num_rows)
+                    offset -= skip
+                    take = min(remaining, batch.num_rows - skip)
+                    if take:
+                        batches.append(batch.slice(skip, take).select(selected))
+                        remaining -= take
+                    if not remaining:
+                        return page()
+    return page()
 
 
 def get_market_price(
@@ -209,87 +287,89 @@ def get_market_price(
         raise MissingDataError(f"Missing={missing}, stale/unverified={stale}; run sync/check explicitly")
     if not chosen:
         raise MissingDataError("No verified local market data in range; query never downloads automatically")
-    frames, counts, last_key = [], {}, {}
-    collected, seen, has_more = 0, 0, False
-    read_columns = list(dict.fromkeys(["instrument", *schema.primary_key, *selected]))
-    instruments = pa.array(ids, type=pa.string()) if not all_instruments else None
-    for d, (entry, path) in chosen.items():
-        if entry.sparse:
-            parquet, observed_groups = sparse_files[entry.info_hash]
-            groups = observed_groups[d]
-        else:
-            parquet = pq.ParquetFile(path)
-            if not parquet.schema_arrow.remove_metadata().equals(physical):
-                raise MissingDataError(
-                    f"Physical column order/types differ from market contract: {entry.file}"
-                )
-            groups = entry.day_groups.get(d)
-        if (
-            not groups
-            or len(groups) != len(set(groups))
-            or any(not isinstance(g, int) or g < 0 or g >= parquet.num_row_groups for g in groups)
-        ):
-            raise MissingDataError(f"Missing or invalid trading-day row-group index: {entry.file}, {d}")
-        for batch in parquet.iter_batches(batch_size=4096, row_groups=groups, columns=read_columns):
-            if instruments is not None:
-                batch = batch.filter(pc.is_in(batch.column("instrument"), value_set=instruments))
-            if entry.sparse and frequency == "1d":
-                batch = batch.filter(pc.equal(batch.column("trading_date"), date.fromisoformat(d)))
-            data = batch.to_pandas()
-            if frequency == "1d" and not data.trading_date.eq(date.fromisoformat(d)).all():
-                raise MissingDataError(f"Trading-day index contradicts physical rows: {entry.file}, {d}")
-            for symbol, count in data.instrument.value_counts().items():
-                counts[(d, symbol)] = counts.get((d, symbol), 0) + int(count)
-            for symbol, records in data.groupby("instrument", sort=False):
-                values = records[schema.primary_key[1]]
-                if (
-                    not values.is_monotonic_increasing
-                    or values.duplicated().any()
-                    or (symbol in last_key and len(values) and values.iloc[0] <= last_key[symbol])
-                ):
+    if all_instruments and limit is not None:
+        result, has_more = _all_instrument_page(
+            chosen, sparse_files, physical, frequency, selected, bounds, limit, offset,
+        )
+        record_metadata = {"record_audit": "not_run"}
+    else:
+        frames, counts, last_key = [], {}, {}
+        collected, seen, has_more = 0, 0, False
+        read_columns = list(dict.fromkeys(["instrument", *schema.primary_key, *selected]))
+        instruments = pa.array(ids, type=pa.string()) if not all_instruments else None
+        for d, (entry, path) in chosen.items():
+            if entry.sparse:
+                parquet, observed_groups = sparse_files[entry.info_hash]
+                groups = observed_groups[d]
+            else:
+                parquet = pq.ParquetFile(path)
+                if not parquet.schema_arrow.remove_metadata().equals(physical):
                     raise MissingDataError(
-                        f"Duplicate or conflicting trading-day primary keys for {symbol}; inspect source date assignments"
+                        f"Physical column order/types differ from market contract: {entry.file}"
                     )
-                if len(values):
-                    last_key[symbol] = values.iloc[-1]
-            if frequency == "1m":
-                if bounds[0] is not None:
-                    data = data[data[schema.primary_key[1]] >= bounds[0]]
-                if bounds[1] is not None:
-                    data = data[data[schema.primary_key[1]] <= bounds[1]]
-            if limit is not None:
-                skip = min(len(data), max(0, offset - seen))
-                seen += len(data)
-                page = data.iloc[skip : skip + max(0, limit - collected)]
-                collected += len(page)
-                has_more |= len(data) - skip > len(page)
-                data = page
-            if not data.empty:
-                frames.append(data[read_columns])
-    gaps, legal, unconfirmed = [], [], []
-    for d in chosen:
-        for symbol in descriptor.instruments.get(d, {}) if all_instruments else ids:
-            spec = descriptor.instruments.get(d, {}).get(symbol)
-            actual = counts.get((d, symbol), 0)
-            if spec and spec.get("status") in ("suspended", "not_listed", "expired"):
-                legal.append({"date": d, "instrument": symbol, "basis": spec})
-                if actual:
-                    gaps.append({"date": d, "instrument": symbol, "reason": "metadata_conflict"})
-            elif spec and spec.get("expected_rows") is not None and actual != spec["expected_rows"]:
-                gaps.append(
-                    {"date": d, "instrument": symbol, "actual": actual, "expected": spec["expected_rows"]}
-                )
-            elif chosen[d][0].sparse and not actual:
-                unconfirmed.append({"date": d, "instrument": symbol})
-    absent = [
-        s
-        for s in ids
-        if not any(counts.get((d, s), 0) for d in chosen)
-        and not all(any(x["date"] == d and x["instrument"] == s for x in legal) for d in chosen)
-    ]
-    if (gaps or absent) and not allow_partial:
-        raise MissingDataError(f"Record gaps={gaps}; no local records for={absent}; inspect check report")
-    result = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=selected)
+                groups = entry.day_groups.get(d)
+            _verify_row_groups(parquet, groups, entry, d)
+            for batch in parquet.iter_batches(batch_size=4096, row_groups=groups, columns=read_columns):
+                if instruments is not None:
+                    batch = batch.filter(pc.is_in(batch.column("instrument"), value_set=instruments))
+                if entry.sparse and frequency == "1d":
+                    batch = batch.filter(pc.equal(batch.column("trading_date"), date.fromisoformat(d)))
+                data = batch.to_pandas()
+                if frequency == "1d" and not data.trading_date.eq(date.fromisoformat(d)).all():
+                    raise MissingDataError(f"Trading-day index contradicts physical rows: {entry.file}, {d}")
+                for symbol, count in data.instrument.value_counts().items():
+                    counts[(d, symbol)] = counts.get((d, symbol), 0) + int(count)
+                for symbol, records in data.groupby("instrument", sort=False):
+                    values = records[schema.primary_key[1]]
+                    if (
+                        not values.is_monotonic_increasing
+                        or values.duplicated().any()
+                        or (symbol in last_key and len(values) and values.iloc[0] <= last_key[symbol])
+                    ):
+                        raise MissingDataError(
+                            f"Duplicate or conflicting trading-day primary keys for {symbol}; inspect source date assignments"
+                        )
+                    if len(values):
+                        last_key[symbol] = values.iloc[-1]
+                if frequency == "1m":
+                    if bounds[0] is not None:
+                        data = data[data[schema.primary_key[1]] >= bounds[0]]
+                    if bounds[1] is not None:
+                        data = data[data[schema.primary_key[1]] <= bounds[1]]
+                if limit is not None:
+                    skip = min(len(data), max(0, offset - seen))
+                    seen += len(data)
+                    page = data.iloc[skip : skip + max(0, limit - collected)]
+                    collected += len(page)
+                    has_more |= len(data) - skip > len(page)
+                    data = page
+                if not data.empty:
+                    frames.append(data[read_columns])
+        gaps, legal, unconfirmed = [], [], []
+        for d in chosen:
+            for symbol in descriptor.instruments.get(d, {}) if all_instruments else ids:
+                spec = descriptor.instruments.get(d, {}).get(symbol)
+                actual = counts.get((d, symbol), 0)
+                if spec and spec.get("status") in ("suspended", "not_listed", "expired"):
+                    legal.append({"date": d, "instrument": symbol, "basis": spec})
+                    if actual:
+                        gaps.append({"date": d, "instrument": symbol, "reason": "metadata_conflict"})
+                elif spec and spec.get("expected_rows") is not None and actual != spec["expected_rows"]:
+                    gaps.append(
+                        {"date": d, "instrument": symbol, "actual": actual, "expected": spec["expected_rows"]}
+                    )
+                elif chosen[d][0].sparse and not actual:
+                    unconfirmed.append({"date": d, "instrument": symbol})
+        absent = [
+            s
+            for s in ids
+            if not any(counts.get((d, s), 0) for d in chosen)
+            and not all(any(x["date"] == d and x["instrument"] == s for x in legal) for d in chosen)
+        ]
+        if (gaps or absent) and not allow_partial:
+            raise MissingDataError(f"Record gaps={gaps}; no local records for={absent}; inspect check report")
+        result = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=selected)
+        record_metadata = {"record_gaps": gaps, "legal_absences": legal, "unconfirmed_records": unconfirmed}
     cache_by_hash = {e.info_hash: cache for e, cache in active}
     for entry, path in chosen.values():
         evidence = cache_by_hash[entry.info_hash]
@@ -314,9 +394,7 @@ def get_market_price(
             "missing": missing,
             "stale": stale,
             "unavailable_packages": unavailable,
-            "record_gaps": gaps,
-            "legal_absences": legal,
-            "unconfirmed_records": unconfirmed,
+            **record_metadata,
             "coverage": "calendar_known" if calendar else "pending_calendar",
             "page_has_more": has_more if limit is not None else None,
             "selected_sources": {d: e.info_hash for d, (e, _) in chosen.items()},

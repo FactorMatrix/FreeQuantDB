@@ -6,6 +6,7 @@ script creates synthetic descriptors and one synthetic local Parquet file.
 
 import argparse
 from contextlib import contextmanager
+import csv
 from datetime import date
 import json
 import os
@@ -672,7 +673,7 @@ def check_query_catalog_tree(page):
 def check_query_instruments(browser, root):
     config = loopback_config(root / "SYNTHETIC-query-instruments")
     store = Store(config.root)
-    days = ["2026-11-16"]
+    days = ["2026-11-16", "2026-11-17"]
     sh_matches = ["510330.SH", "510331.SH", "510332.SH"]
     sz_matches = ["159901.SZ", "159915.SZ"]
     extra_symbols = [f"{code:06}.SH" for code in range(510100, 510205)]
@@ -700,13 +701,40 @@ def check_query_instruments(browser, root):
         entry = client.endpoint()["url"] + "/?session=" + session["session_id"]
         page.goto(entry)
         page.on("request", capture_query)
-        page.locator('.sidebar [data-page="query"]').click()
-        expect(page.locator("#query-table")).to_contain_text(symbols[0])
-        assert [request["instruments"] for request in requests] == [[symbols[0]]]
-        assert not lookups
+        with page.expect_response("**/api/query") as preview:
+            page.locator('.sidebar [data-page="query"]').click()
+        input_box = page.get_by_role("combobox", name="查询标的")
+        expect(input_box).to_have_value("")
+        assert preview.value.ok, preview.value.text()
+        assert len(requests) == 1 and not lookups
+        first_request = requests[0]
+        page_size = first_request["limit"]
+        assert 0 < page_size < len(symbols)
+        assert first_request["instruments"] == [] and first_request["offset"] == 0
+        assert first_request["start_date"] == first_request["end_date"] == days[-1]
+        first = preview.value.json()
+        assert len(first["records"]) == first["next_offset"] == page_size
+        assert all(record["trading_date"][:10] == days[-1] for record in first["records"])
+        table = page.locator("#query-table")
+        expect(table.locator("tbody tr")).to_have_count(page_size)
+
+        with page.expect_response("**/api/query") as next_page:
+            page.locator("#next").click()
+        assert next_page.value.ok, next_page.value.text()
+        second_request = requests[-1]
+        assert second_request["instruments"] == [] and second_request["offset"] == page_size
+        second = next_page.value.json()["records"]
+        second_codes = [record["instrument"] for record in second]
+        assert len(second_codes) == min(page_size, len(symbols) - page_size)
+        assert set(second_codes).isdisjoint(record["instrument"] for record in first["records"])
+        expect(table.get_by_role("cell", name=second_codes[0], exact=True)).to_be_visible()
+        with page.expect_response("**/api/query") as export, page.expect_download() as download:
+            page.locator("#csv").click()
+        assert export.value.ok and export.value.request.post_data_json == (second_request | {"export": True})
+        with download.value.path().open(encoding="utf-8", newline="") as file:
+            assert [row["instrument"] for row in csv.DictReader(file)] == second_codes
         requests.clear()
 
-        input_box = page.get_by_role("combobox", name="查询标的")
         popup = page.get_by_role("listbox")
         options = popup.get_by_role("option")
         toggle = page.locator("#query-instrument-toggle")
@@ -782,10 +810,29 @@ def check_query_instruments(browser, root):
         assert query.value.ok, query.value.text()
         assert [request["instruments"] for request in requests] == [chosen]
         assert lookups == [{"dataset": ["cn/etf/base"], "frequency": ["1d"]}]
-        table = page.locator("#query-table")
         expect(table.locator("tbody tr")).to_have_count(2)
         for symbol in chosen:
             expect(table.get_by_role("cell", name=symbol, exact=True)).to_be_visible()
+
+        input_box.fill("")
+        with page.expect_response("**/api/query") as cleared:
+            page.locator('#query-form button[type="submit"]').click()
+        assert cleared.value.ok, cleared.value.text()
+        assert requests[-1]["instruments"] == [] and requests[-1]["offset"] == 0
+        expect(table.locator("tbody tr")).to_have_count(page_size)
+
+        page.locator('.sidebar [data-page="datasets"]').click()
+        page.locator(f'[data-open-dataset="{schema.id}"]').click()
+        earlier = package_path(f"{schema.id}/1d", days[0].replace("-", ""))
+        page.locator(f'#distribution-table [data-package="{earlier}"]').click()
+        with page.expect_response("**/api/query") as packaged:
+            page.locator("#package-query").click()
+        assert packaged.value.ok, packaged.value.text()
+        assert requests[-1]["instruments"] == [] and requests[-1]["offset"] == 0
+        assert requests[-1]["start_date"] == requests[-1]["end_date"] == days[0]
+        assert all(record["trading_date"][:10] == days[0] for record in packaged.value.json()["records"])
+        expect(input_box).to_have_value("")
+        expect(table.locator("tbody tr")).to_have_count(page_size)
         assert not errors, errors
     finally:
         page.close()

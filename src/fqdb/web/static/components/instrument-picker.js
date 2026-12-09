@@ -111,6 +111,10 @@ export function bindInstrumentPicker(root, initialSymbols, fetchSymbols) {
   });
   input.addEventListener("input", (event) => {
     if (event.isComposing) return;
+    if (!input.value.trim()) {
+      setOpen(false);
+      return;
+    }
     setActive(-1);
     open(false);
   });
