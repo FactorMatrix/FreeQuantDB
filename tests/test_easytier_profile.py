@@ -10,7 +10,6 @@ import tomllib
 
 import httpx
 import pytest
-from starlette.testclient import TestClient
 
 from fqdb.config import Config
 from fqdb.catalog.magnet import OFFICIAL_SOURCE, MagnetCatalog
@@ -19,12 +18,12 @@ from fqdb.easytier.public import _public_config
 from fqdb.easytier.worker import initialize
 from fqdb.backend.services.core import Owner
 from fqdb.util import FQDBError
-from fqdb.web.app import create_app
+from workbench_http import Workbench
 from test_magnet_catalog import serve_github_snapshot
 
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="isolated EasyTier requires Linux")
-_LOCAL_CLIENT = ("127.0.0.1", 50000)
+_LOCAL_CLIENT = "127.0.0.1"
 
 
 def test_private_profile_and_port_only_peer(empty_data_root):
@@ -84,9 +83,7 @@ def test_init_does_not_select_a_root_or_start_a_worker(empty_data_root, monkeypa
 def test_gateway_edits_the_cli_profile_without_activating_or_reading_references(empty_data_root):
     owner = Owner(Config(empty_data_root / "user's test root"))
     try:
-        with TestClient(
-            create_app(owner, "test-token"), base_url="http://127.0.0.1", client=_LOCAL_CLIENT,
-        ) as client:
+        with Workbench(owner, "test-token").client() as client:
             get = "/api/action/easytier_profile_get"
             save = "/api/action/easytier_profile_save"
             assert client.post(get, json={}).status_code == 401
@@ -179,7 +176,7 @@ def test_gateway_edits_the_cli_profile_without_activating_or_reading_references(
 @pytest.mark.parametrize(
     ("peer", "proxy_headers", "container"),
     [
-        pytest.param(("192.0.2.42", 50000), {}, False, id="remote-with-localhost-host"),
+        pytest.param("127.0.0.2", {}, False, id="remote-with-localhost-host"),
         pytest.param(_LOCAL_CLIENT, {"Forwarded": "for=192.0.2.42"}, False, id="standard-forwarded"),
         pytest.param(_LOCAL_CLIENT, {"X-Forwarded-For": "127.0.0.1"}, False, id="forwarded-for"),
         pytest.param(_LOCAL_CLIENT, {"X-Forwarded-Host": "localhost"}, False, id="forwarded-host"),
@@ -211,16 +208,14 @@ def test_easytier_actions_reject_nonlocal_management(empty_data_root, monkeypatc
         "public_set": {"enabled": True},
     }
     try:
-        with TestClient(
-            create_app(owner, "test-token", require_gateway_session=container),
-            base_url="http://localhost", client=peer, headers=proxy_headers,
-        ) as client:
+        app = Workbench(owner, "test-token", container=container)
+        with app.client(host="localhost", source=peer, headers=proxy_headers) as client:
             auth = {"Authorization": "Bearer test-token"}
             session = client.post("/api/action/gateway_open", json={}, headers=auth)
             session.raise_for_status()
             if container:
                 client.get("/", params={"session": session.json()["session_id"]}).raise_for_status()
-                assert client.cookies.get("fqdb_80") == "test-token"
+                assert client.cookies.get(f"fqdb_{client.base_url.port}") == "test-token"
             else:
                 client.headers.update(auth)
 
@@ -265,10 +260,7 @@ def test_gateway_keeps_role_profiles_and_legacy_separate(empty_data_root, legacy
     auth.write_text(f'network_name = "synthetic"\nnetwork_secret = "{secret}"\n')
     auth.chmod(0o600)
     try:
-        with TestClient(
-            create_app(owner, "test-token"), base_url="http://127.0.0.1", client=_LOCAL_CLIENT,
-            headers={"Authorization": "Bearer test-token"},
-        ) as client:
+        with Workbench(owner, "test-token").client(headers={"Authorization": "Bearer test-token"}) as client:
             get = "/api/action/easytier_profile_get"
             save = "/api/action/easytier_profile_save"
             paths = {"host": host_path, "join": join_path}
@@ -355,10 +347,7 @@ def test_refresh_public_nodes_updates_enabled_profiles_at_launch(empty_data_root
         "join": common | {"bootstrap": [], "peer_file": "node.json"},
     }
     try:
-        with TestClient(
-            create_app(owner, "test-token"), base_url="http://127.0.0.1", client=_LOCAL_CLIENT,
-            headers={"Authorization": "Bearer test-token"},
-        ) as client:
+        with Workbench(owner, "test-token").client(headers={"Authorization": "Bearer test-token"}) as client:
             get = "/api/action/easytier_profile_get"
             save = "/api/action/easytier_profile_save"
             refresh = "/api/action/easytier_public_refresh"
@@ -468,9 +457,7 @@ def test_gateway_manages_independent_local_networks_and_excludes_joiners(empty_d
         "credentials": "auth.toml", "instance_dir": "../first-instance",
     }
     try:
-        with TestClient(
-            create_app(owner, "test-token"), base_url="http://127.0.0.1", client=_LOCAL_CLIENT,
-        ) as client:
+        with Workbench(owner, "test-token").client() as client:
             listing = "/api/action/easytier_network_list"
             get = "/api/action/easytier_network_get"
             save = "/api/action/easytier_network_save"
@@ -583,10 +570,7 @@ def test_public_join_uses_current_catalog_configuration_without_private_inputs(e
         "package": "zz/spot/sample/daily/2025/2025.parquet.json",
     }
     try:
-        with TestClient(
-            create_app(owner, "test-token"), base_url="http://127.0.0.1", client=_LOCAL_CLIENT,
-            headers={"Authorization": "Bearer test-token"},
-        ) as client:
+        with Workbench(owner, "test-token").client(headers={"Authorization": "Bearer test-token"}) as client:
             get = "/api/action/easytier_profile_get"
             save = "/api/action/easytier_profile_save"
             refresh = "/api/action/easytier_public_refresh"

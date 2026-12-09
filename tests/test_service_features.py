@@ -7,7 +7,6 @@ import json
 import threading
 import time
 
-from starlette.testclient import TestClient
 
 import fqdb
 from fqdb import api
@@ -17,7 +16,7 @@ from fqdb.backend.services import checks, core
 from fqdb.service.client import Client
 from fqdb.backend.services.subscriptions import DEFAULT_INTERVAL, next_run
 from fqdb.backend.services.jobs import Jobs
-from fqdb.web.app import create_app
+from workbench_http import Workbench
 from magnet_helpers import mirror
 from test_contracts import setup_store
 from gateway_helpers import gateway_session, loopback_config
@@ -124,11 +123,8 @@ def test_async_check_and_direct_check_leave_status_available(data_root, monkeypa
 
     monkeypatch.setattr(checks, "inspect_file", slow_inspect)
     owner.start()
-    client = TestClient(
-        create_app(owner, "SYNTHETIC-service-test"),
-        base_url="http://127.0.0.1",
-        headers={"Authorization": "Bearer SYNTHETIC-service-test"},
-    )
+    app = Workbench(owner, "SYNTHETIC-service-test")
+    client = app.client(headers={"Authorization": "Bearer SYNTHETIC-service-test"})
     try:
         response = client.post(
             "/api/action/job_submit",

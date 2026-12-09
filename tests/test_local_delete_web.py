@@ -1,7 +1,6 @@
 import os
 from pathlib import Path
 
-from starlette.testclient import TestClient
 import pytest
 
 from fqdb.catalog.magnet_manifest import package_path
@@ -11,7 +10,7 @@ from fqdb.publish.publisher import Publisher
 from fqdb.backend.services.core import Owner
 from fqdb.backend.repositories import local_delete
 from fqdb.backend.repositories.metadata import Store
-from fqdb.web.app import create_app
+from workbench_http import Workbench
 from test_contracts import DAYS, sample_frame, setup_store
 
 
@@ -23,9 +22,9 @@ AUTH = {"Authorization": "Bearer deletion-test"}
 def local_packages(data_root):
     setup_store(data_root)
     owner = Owner(Config(data_root))
-    app = create_app(owner, "deletion-test")
+    app = Workbench(owner, "deletion-test")
     try:
-        with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 61253), headers=AUTH) as client:
+        with app.client(headers=AUTH) as client:
             client.post("/api/action/gateway_open", json={}).raise_for_status()
             yield client, owner
     finally:

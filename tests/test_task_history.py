@@ -1,10 +1,11 @@
-from starlette.testclient import TestClient
+from contextlib import closing
+
 import pytest
 
 from fqdb.catalog.models import Entry
 from fqdb.backend.services.core import Owner
 from fqdb.backend.repositories.metadata import Store
-from fqdb.web.app import create_app
+from workbench_http import Workbench
 from gateway_helpers import loopback_config
 from test_magnet_web import _open
 
@@ -49,7 +50,7 @@ def test_clear_history_preserves_scheduler_and_reappears_on_explicit_restart(dat
 def test_coverage_downloads_reports_only_currently_downloading_tasks(data_root, monkeypatch):
     owner = Owner(loopback_config(data_root))
     try:
-        with _open(owner) as client:
+        with closing(_open(owner)) as client:
             active, interrupted, checking, second, complete = [
                 owner.store.enqueue(synthetic_entry(day)) for day in range(1, 6)
             ]
@@ -94,8 +95,8 @@ def test_gateway_hides_finished_records_and_rejects_active_removal(data_root, co
         owner.store.set_task(failed, status="failed")
         owner.store.set_task(complete, status="complete", progress=1)
 
-        app = create_app(owner, "test-token", require_gateway_session=container)
-        with TestClient(app, base_url="http://127.0.0.1") as client:
+        app = Workbench(owner, "test-token", container=container)
+        with app.client() as client:
             assert client.post("/api/action/task_history_clear", json={}).status_code == 401
             gateway = client.post(
                 "/api/action/gateway_open", json={}, headers={"Authorization": "Bearer test-token"}

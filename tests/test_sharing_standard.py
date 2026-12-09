@@ -3,7 +3,6 @@ from decimal import Decimal
 import json
 from shutil import copyfile
 
-from starlette.testclient import TestClient
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
@@ -14,7 +13,7 @@ from fqdb.publish.catalog import export_public_catalog
 from fqdb.schema.trading_days import MINUTE_DAY_INDEX
 from fqdb.backend.services.core import Owner
 from fqdb.util import FQDBError, atomic_json, sha256
-from fqdb.web.app import create_app
+from workbench_http import Workbench
 from fqdb.backend.dashboard.catalog import CatalogViews
 
 
@@ -151,8 +150,8 @@ def test_catalog_query_accepts_independent_verified_parquet_and_respects_finer_d
         assert reader.dispatch("plan", selection)["frequency"] == selected["frequency"]
         assert reader.dispatch("subscribe", selection | {"enabled": False})["id"] == scope
 
-        with TestClient(create_app(reader, "test-catalog-query"), base_url="http://127.0.0.1",
-                        headers={"Authorization": "Bearer test-catalog-query"}) as client:
+        app = Workbench(reader, "test-catalog-query")
+        with app.client(headers={"Authorization": "Bearer test-catalog-query"}) as client:
             assert client.post("/api/action/gateway_open", json={}).status_code == 200
             schema_response = client.get("/api/console/dataset", params=selected)
             assert schema_response.status_code == 200, schema_response.text

@@ -6,17 +6,15 @@ import sys
 from tempfile import TemporaryDirectory
 import threading
 
-from starlette.testclient import TestClient
 import pytest
 
 from fqdb.config import Config
 from fqdb.backend.services.core import Owner
-from fqdb.web.app import create_app
+from workbench_http import Workbench
 
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Production Unix socket is a Linux interface")
-_HOST = "http://127.0.0.1:18787"
-_TRUSTED = ("172.30.10.1", 42001)
+_TRUSTED = "127.0.0.2"
 _TOKEN = {"Authorization": "Bearer test-token"}
 _STATUS = "/api/action/easytier_seed_status"
 _SET = "/api/action/easytier_seed_set"
@@ -43,7 +41,7 @@ def seed_controller(monkeypatch):
     with TemporaryDirectory(prefix="fqdb-seed-") as directory:
         path = str(Path(directory) / "control.sock")
         monkeypatch.setenv("FQDB_EASYTIER_ADMIN_SOCKET", path)
-        monkeypatch.setenv("FQDB_EASYTIER_ADMIN_PEER", _TRUSTED[0])
+        monkeypatch.setenv("FQDB_EASYTIER_ADMIN_PEER", _TRUSTED)
         with UnixStreamServer(path, Controller) as server:
             worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
             worker.start()
@@ -65,8 +63,8 @@ def owner(data_root):
 
 def test_docker_workbench_uses_the_private_socket_without_enabling_legacy_routes(owner, seed_controller):
     requests, _ = seed_controller
-    app = create_app(owner, "test-token", require_gateway_session=True)
-    with TestClient(app, base_url=_HOST, client=_TRUSTED) as browser:
+    app = Workbench(owner, "test-token", container=True)
+    with app.client(source=_TRUSTED) as browser:
         assert browser.post(_STATUS, json={}).status_code == 401
         assert not requests
         session = browser.post("/api/action/gateway_open", json={}, headers=_TOKEN).json()["session_id"]
@@ -75,8 +73,9 @@ def test_docker_workbench_uses_the_private_socket_without_enabling_legacy_routes
         assert settings["easytier_can_manage_seed"] is True
         assert settings["easytier_can_manage"] is False
         assert settings["easytier_can_join_public"] is False
-        assert browser.post(_STATUS, json={}, headers={"Origin": _HOST}).json() == _STATE
-        assert browser.post(_SET, json={"enabled": True}, headers={"Origin": _HOST}).json() == _STATE
+        same_origin = {"Origin": str(browser.base_url).rstrip("/")}
+        assert browser.post(_STATUS, json={}, headers=same_origin).json() == _STATE
+        assert browser.post(_SET, json={"enabled": True}, headers=same_origin).json() == _STATE
         assert browser.post("/api/action/easytier_public_set", json={"enabled": True}).status_code == 404
         assert browser.post(_SET, json={"enabled": 1}).status_code == 400
         assert browser.post(_SET, json={"enabled": True, "unit": "anything"}).status_code == 400
@@ -87,7 +86,7 @@ def test_docker_workbench_uses_the_private_socket_without_enabling_legacy_routes
 @pytest.mark.parametrize(
     ("peer", "headers", "status"),
     [
-        (("172.30.10.42", 42001), {}, 404),
+        ("127.0.0.3", {}, 404),
         (_TRUSTED, {"X-Forwarded-For": "127.0.0.1"}, 404),
         (_TRUSTED, {"Forwarded": "for=127.0.0.1"}, 404),
         (_TRUSTED, {"Via": "1.1 local-proxy"}, 404),
@@ -100,8 +99,8 @@ def test_docker_workbench_uses_the_private_socket_without_enabling_legacy_routes
 )
 def test_docker_seed_actions_reject_untrusted_requests(owner, seed_controller, peer, headers, status):
     requests, _ = seed_controller
-    app = create_app(owner, "test-token", require_gateway_session=True)
-    with TestClient(app, base_url=_HOST, client=peer) as client:
+    app = Workbench(owner, "test-token", container=True)
+    with app.client(source=peer) as client:
         result = client.post(_SET, json={"enabled": False}, headers=_TOKEN | headers)
         assert result.status_code == status
         assert not requests
@@ -111,22 +110,22 @@ def test_docker_loopback_can_manage_seed_but_noncontainer_and_unconfigured_apps_
     owner, seed_controller, monkeypatch,
 ):
     requests, _ = seed_controller
-    app = create_app(owner, "test-token", require_gateway_session=True)
-    with TestClient(app, base_url=_HOST, client=("127.0.0.1", 42001)) as client:
+    app = Workbench(owner, "test-token", container=True)
+    with app.client() as client:
         assert client.post(_STATUS, json={}, headers=_TOKEN).status_code == 200
-    with TestClient(create_app(owner, "test-token"), base_url=_HOST, client=("127.0.0.1", 42001)) as client:
+    with Workbench(owner, "test-token").client() as client:
         assert client.post(_STATUS, json={}, headers=_TOKEN).status_code == 404
     monkeypatch.delenv("FQDB_EASYTIER_ADMIN_SOCKET")
-    app = create_app(owner, "test-token", require_gateway_session=True)
-    with TestClient(app, base_url=_HOST, client=_TRUSTED) as client:
+    app = Workbench(owner, "test-token", container=True)
+    with app.client(source=_TRUSTED) as client:
         assert client.post(_STATUS, json={}, headers=_TOKEN).status_code == 404
     assert requests == [{"action": "status"}]
 
 
 def test_bad_unix_replies_do_not_leak_controller_details(owner, seed_controller):
     _, replies = seed_controller
-    app = create_app(owner, "test-token", require_gateway_session=True)
-    with TestClient(app, base_url=_HOST, client=_TRUSTED) as client:
+    app = Workbench(owner, "test-token", container=True)
+    with app.client(source=_TRUSTED) as client:
         replies.extend([
             {"ok": False, "error": "private-controller-path"},
             {"ok": True, "status": _STATE | {"port": True}},

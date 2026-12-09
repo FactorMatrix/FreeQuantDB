@@ -10,7 +10,6 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-from starlette.testclient import TestClient
 
 from fqdb.demo import market_frame, market_schema
 from fqdb.bt.torrents import torrent_cache_path
@@ -33,7 +32,7 @@ from fqdb.util import FQDBError, atomic_bytes
 from fqdb.validation.files import validate_parquet
 from fqdb.validation.quality import validate
 from fqdb.validation import quality
-from fqdb.web.app import create_app
+from workbench_http import Workbench
 
 FUTURES_EXTRA_COLUMNS = ("settlement", "prev_settlement", "open_interest", "limit_up", "limit_down")
 
@@ -272,10 +271,10 @@ def test_index_daily_nullable_values_through_catalog_planning_and_queries(data_r
         result = load(schema.id, instruments=symbol, start=days[0], end=days[-1], data_dir=data_root)
         assert result.close.tolist() == [10.5, 10.5]
         assert result.loc[1, optional].isna().all()
-        app = create_app(owner, "synthetic-token")
+        app = Workbench(owner, "synthetic-token")
         owner.lifetime.open()
         request = {"dataset": schema.id, "instruments": [symbol], "start_date": days[-1], "end_date": days[-1]}
-        with TestClient(app, base_url="http://127.0.0.1", headers={"Authorization": "Bearer synthetic-token"}) as api:
+        with app.client(headers={"Authorization": "Bearer synthetic-token"}) as api:
             response = api.post("/api/query", json=request)
         assert response.status_code == 200, response.text
         record = response.json()["records"][0]

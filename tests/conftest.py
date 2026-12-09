@@ -10,6 +10,8 @@ os.environ["FQDB_AUTOSTART"] = "0"
 
 from gateway_helpers import loopback_config
 
+pytest_plugins = ["workbench_http"]
+
 @pytest.fixture
 def empty_data_root(tmp_path):
     # pytest manages retention on the system scratch disk. An explicit diagnostics

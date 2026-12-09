@@ -1,9 +1,7 @@
-from starlette.testclient import TestClient
-
 from fqdb.config import Config
 from fqdb.backend.services.core import Owner
 from fqdb.backend.services.lifetime import Lifetime
-from fqdb.web.app import create_app
+from workbench_http import Workbench
 
 
 def test_container_gateway_exchanges_each_link_for_one_browser_cookie(data_root):
@@ -11,10 +9,8 @@ def test_container_gateway_exchanges_each_link_for_one_browser_cookie(data_root)
     owner.lifetime = Lifetime(owner, resident=True)
     owner.start()
     try:
-        app = create_app(owner, "test-token", require_gateway_session=True)
-        with TestClient(app, base_url="http://localhost") as browser, TestClient(
-            app, base_url="http://localhost"
-        ) as other:
+        app = Workbench(owner, "test-token", container=True)
+        with app.client(host="localhost") as browser, app.client(host="localhost") as other:
             for path in ("/", "/?session=invalid", "/api/status"):
                 rejected = other.get(path)
                 assert rejected.status_code == 401 and "set-cookie" not in rejected.headers
@@ -56,9 +52,7 @@ def test_public_easytier_join_requires_explicit_local_action(data_root, monkeypa
     monkeypatch.setattr(owner.public_easytier, "status", status)
     monkeypatch.setattr(owner.public_easytier, "set_enabled", set_enabled)
     try:
-        with TestClient(
-            create_app(owner, "test-token"), base_url="http://127.0.0.1", client=("127.0.0.1", 50000),
-        ) as client:
+        with Workbench(owner, "test-token").client() as client:
             toggle = "/api/action/easytier_public_set"
             read = "/api/action/easytier_public_status"
             assert client.post(toggle, json={"enabled": True}).status_code == 401
@@ -109,10 +103,8 @@ def test_windows_easytier_profiles_and_routes_are_local_only(data_root, monkeypa
     auth = {"Authorization": "Bearer test-token"}
     try:
         with (
-            TestClient(create_app(owner, "test-token"), base_url="http://127.0.0.1",
-                       client=("127.0.0.1", 50000)) as browser,
-            TestClient(create_app(owner, "test-token", require_gateway_session=True), base_url="http://127.0.0.1",
-                       client=("127.0.0.1", 50000), headers=auth) as container,
+            Workbench(owner, "test-token").client() as browser,
+            Workbench(owner, "test-token", container=True).client(headers=auth) as container,
         ):
             for action, args in actions.items():
                 path = f"/api/action/{action}"
@@ -148,7 +140,7 @@ def test_local_web_security_real_publish_query_and_settings(data_root):
     owner.shutdown = lambda: None
     owner.start()
     try:
-        c = TestClient(create_app(owner, "test-token"), base_url="http://127.0.0.1")
+        c = Workbench(owner, "test-token").client()
         assert c.get("/api/status").status_code == 401
         assert c.post(
             "/api/action/gateway_open",

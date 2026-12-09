@@ -1,12 +1,11 @@
 from types import SimpleNamespace
 
 import pytest
-from starlette.testclient import TestClient
 
 from fqdb.config import Config, default_data_root, saved_root
 from fqdb.backend.services.core import Owner
 from fqdb.util import FQDBError
-from fqdb.web.app import create_app
+from workbench_http import Workbench
 from fqdb.backend.services.storage import switch_directory
 
 
@@ -39,7 +38,7 @@ def test_folder_actions_require_an_active_local_workbench(empty_data_root):
     (empty_data_root / "outside.txt").touch()
     prefix = "/api/action/storage_"
     try:
-        with TestClient(create_app(owner, "test-token"), base_url="http://127.0.0.1") as client:
+        with Workbench(owner, "test-token").client() as client:
             assert client.post(prefix + "list", json={"path": str(data)}).status_code == 401
             assert client.post(prefix + "list", json={"path": str(data)}, headers=headers).status_code == 403
             assert client.post("/api/action/gateway_open", json={}, headers=headers).is_success
@@ -53,9 +52,7 @@ def test_folder_actions_require_an_active_local_workbench(empty_data_root):
                 prefix + "list", json={"path": str(data)}, headers={"Origin": "http://remote.invalid"}
             )
             assert rejected.status_code == 403
-        with TestClient(
-            create_app(owner, "test-token", require_gateway_session=True), base_url="http://127.0.0.1"
-        ) as client:
+        with Workbench(owner, "test-token", container=True).client() as client:
             assert not client.get("/api/console/layout", headers=headers).json()["storage_can_switch"]
             assert (
                 client.post(prefix + "switch", json={"path": str(data)}, headers=headers).status_code == 403

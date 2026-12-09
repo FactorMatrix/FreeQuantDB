@@ -1,7 +1,6 @@
 from datetime import date, timedelta
 import os
 
-from starlette.testclient import TestClient
 import pyarrow.parquet as pq
 import pytest
 
@@ -10,7 +9,7 @@ from fqdb.config import Config
 from fqdb.publish.paths import immutable_file
 from fqdb.backend.services.core import Owner
 from fqdb.util import atomic_json
-from fqdb.web.app import create_app
+from workbench_http import Workbench
 from test_contracts import prepare_inputs, sample_frame, sample_schema
 
 
@@ -23,7 +22,7 @@ def console_client(data_root):
     owner = Owner(Config(data_root))
     owner.shutdown = lambda: None
     owner.start()
-    client = TestClient(create_app(owner, "console-test"), base_url="http://127.0.0.1")
+    client = Workbench(owner, "console-test").client()
     assert (
         client.post(
             "/api/action/gateway_open", json={}, headers={"Authorization": "Bearer console-test"}

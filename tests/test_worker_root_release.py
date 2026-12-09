@@ -3,12 +3,10 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Event, Thread
 
-from starlette.testclient import TestClient
-
 from fqdb.config import Config
 from fqdb.service.client import Client
 from fqdb.backend.services.core import Owner
-from fqdb.web.app import create_app
+from workbench_http import Workbench
 from test_contracts import setup_store
 from test_gateway_autosync import share_ready
 from test_gateway_lifecycle import shutdown, stopped, wait_for
@@ -28,12 +26,8 @@ def test_implicit_worker_drains_user_job_and_suspends_automated_checks(data_root
         return {}
 
     owner.jobs.execute = execute
-    app = create_app(owner, "SYNTHETIC-worker-release")
-    with TestClient(
-        app,
-        base_url="http://127.0.0.1",
-        headers={"Authorization": "Bearer SYNTHETIC-worker-release"},
-    ) as client:
+    app = Workbench(owner, "SYNTHETIC-worker-release")
+    with app.client(headers={"Authorization": "Bearer SYNTHETIC-worker-release"}) as client:
         try:
             owner.activate_background()
             subscription = owner.subscriptions.subscribe({"source": str(data_root / "SYNTHETIC-catalog")})

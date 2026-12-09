@@ -1,13 +1,11 @@
 from threading import Event
 from time import monotonic, sleep
 
-from starlette.testclient import TestClient
-
 from fqdb.backend.dashboard.catalog import CatalogViews
 from fqdb.backend.dashboard.overview import OverviewSnapshot
 from fqdb.backend.services.core import Owner
 from fqdb.config import Config
-from fqdb.web.app import create_app
+from workbench_http import Workbench
 
 
 def _summary(published):
@@ -131,11 +129,11 @@ def test_workbench_overview_serves_snapshot_without_waiting_for_catalog(data_roo
 
     monkeypatch.setattr(CatalogViews, "summary", build)
     owner = Owner(Config(data_root))
-    app = create_app(owner, "snapshot-test", background_overview=True)
+    app = Workbench(owner, "snapshot-test", background_overview=True)
     summary_url = "/api/console/summary?include_runtime=false"
     status_url = "/api/console/overview_status"
     try:
-        with TestClient(app, base_url="http://127.0.0.1", headers={"Authorization": "Bearer snapshot-test"}) as client:
+        with app.client(headers={"Authorization": "Bearer snapshot-test"}) as client:
             assert client.post("/api/action/gateway_open", json={}).status_code == 200
             cold = client.get(summary_url).json()
             assert cold["datasets"] == [] and cold["snapshot"]["generation"] is None
@@ -163,12 +161,12 @@ def test_workbench_overview_serves_snapshot_without_waiting_for_catalog(data_roo
             assert builds == [10_000, 10_001]
 
             response = client.post(
-                "/api/action/overview_refresh", json={}, headers={"Origin": "http://127.0.0.1"}
+                "/api/action/overview_refresh", json={}, headers={"Origin": str(client.base_url).rstrip("/")}
             )
             assert response.status_code == 200, response.text
             assert _settled(lambda: client.get(status_url).json(), response.json()["request"])["state"] == "ready"
             assert builds == [10_000, 10_001, 10_001]
     finally:
         release.set()
-        app.state.overview.close()
+        owner.overview.close()
         owner.close()

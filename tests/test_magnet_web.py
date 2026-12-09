@@ -2,7 +2,6 @@
 
 from datetime import date
 
-from starlette.testclient import TestClient
 import pyarrow as pa
 import pyarrow.parquet as pq
 
@@ -10,7 +9,7 @@ from fqdb.catalog.magnet_manifest import SCHEMA_VERSION, dataset_path, package_p
 from fqdb.catalog.models import Entry
 from fqdb.backend.services.core import Owner
 from fqdb.util import atomic_json
-from fqdb.web.app import create_app
+from workbench_http import Workbench
 from gateway_helpers import loopback_config
 
 
@@ -45,7 +44,7 @@ def _description(*, first=DATE, last=None, size=1234, rows=1, magnet=None):
 
 
 def _open(owner):
-    client = TestClient(create_app(owner, "test-token"), base_url="http://127.0.0.1")
+    client = Workbench(owner, "test-token").client()
     response = client.post(
         "/api/action/gateway_open", json={}, headers={"Authorization": "Bearer test-token"}
     )
