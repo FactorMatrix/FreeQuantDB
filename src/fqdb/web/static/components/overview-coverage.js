@@ -173,8 +173,8 @@ export function bindOverviewCoverage(ctx, root) {
     }
   });
 
-  function rowLabel(row) {
-    return `${datasetLabel(row)} · ${categoryLabel(row, "frequency")}`;
+  function rowLabel(row, separator = " · ") {
+    return `${datasetLabel(row)}${separator}${categoryLabel(row, "frequency")}`;
   }
 
   function drawMatrix(scope) {
@@ -196,8 +196,8 @@ export function bindOverviewCoverage(ctx, root) {
           <th scope="row" class="coverage-row-name">
             <button class="coverage-row-button" type="button" data-coverage-select="${esc(row.scope)}"
               aria-haspopup="dialog" aria-controls="coverage-details">
-              <strong>${esc(datasetLabel(row))}</strong>
-              <span class="coverage-row-meta">${esc(categoryLabel(row, "frequency"))}${row.latest_published ? ` · <span class="coverage-row-date">目录至 <time>${esc(row.latest_published)}</time></span>` : ""}</span>
+              <strong>${esc(rowLabel(row, " / "))}</strong>
+              <span class="coverage-row-meta">${esc(row.scope)}</span>
             </button>
           </th>
           ${coverageLevels.map(([level, title]) => timelineCell(row, level, title, yearAxis)).join("")}

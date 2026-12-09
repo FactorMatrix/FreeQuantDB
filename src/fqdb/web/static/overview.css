@@ -209,9 +209,6 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.coverage-row-date time {
-  white-space: nowrap;
-}
 .coverage-timeline-group {
   padding: 3px 4px 4px;
   border: 1px solid var(--line);
