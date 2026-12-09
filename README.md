@@ -38,12 +38,12 @@ import fqdb
 
 # 本地缺包时自动下载。instruments 可填单个代码或列表，省略查全部。
 # factos 可填字段名或列表，默认全字段，自动保留 instrument 和时间列。
-df = fqdb.load("cn/stock/base/1m", start="2005-01-04", end="2026-01-04",
+df = fqdb.load("cn/stock/base/1m", start="2005-01-04", end="2026-12-09",
                instruments="000001.SZ", factos=["close", "volume"])
 print(df.head())
 
 # 预先下载日线。日期包含首尾，省略 end 取最新发布日。
-fqdb.download("cn/stock/base", start="2005-01-04", end="2026-01-04")
+fqdb.download("cn/stock/base", start="2005-01-04", end="2026-12-09")
 ```
 
 ### （三）Docker 部署
@@ -83,15 +83,15 @@ fqdb subscribe cn/stock/base --frequency 1d --download
 <tr><th>产品</th><th>数据类型</th><th>数据集</th><th>频率</th><th>开始时间&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</th><th>最新时间&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</th><th>包含字段</th></tr>
 </thead>
 <tbody>
-<tr><td rowspan="4"><code>stock</code></td><td rowspan="2"><code>base</code></td><td><code>cn/stock/base</code></td><td>1d</td><td>2005-01-04</td><td>2026-12-08</td><td>开高低收、<br>成交量/额、<br>前收、<br>涨/跌停价</td></tr>
-<tr><td><code>cn/stock/base</code></td><td>1min</td><td>2005-01-04</td><td>2026-12-07</td><td>开高低收、<br>成交量/额</td></tr>
+<tr><td rowspan="4"><code>stock</code></td><td rowspan="2"><code>base</code></td><td><code>cn/stock/base</code></td><td>1d</td><td>2005-01-04</td><td>2026-12-09</td><td>开高低收、<br>成交量/额、<br>前收、<br>涨/跌停价</td></tr>
+<tr><td><code>cn/stock/base</code></td><td>1min</td><td>2005-01-04</td><td>2026-12-09</td><td>开高低收、<br>成交量/额</td></tr>
 <tr><td><code>finance</code></td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
 <tr><td><code>dividend</code></td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
-<tr><td rowspan="2"><code>etf</code></td><td rowspan="2"><code>base</code></td><td><code>cn/etf/base</code></td><td>1d</td><td>2005-02-23</td><td>2026-12-08</td><td>开高低收、<br>成交量/额、<br>前收、<br>涨/跌停价</td></tr>
+<tr><td rowspan="2"><code>etf</code></td><td rowspan="2"><code>base</code></td><td><code>cn/etf/base</code></td><td>1d</td><td>2005-02-23</td><td>2026-12-09</td><td>开高低收、<br>成交量/额、<br>前收、<br>涨/跌停价</td></tr>
 <tr><td><code>cn/etf/base</code></td><td>1min</td><td>—</td><td>—</td><td>—</td></tr>
-<tr><td><code>lof</code></td><td><code>base</code></td><td><code>cn/lof/base</code></td><td>1d</td><td>2005-01-04</td><td>2026-12-08</td><td>开高低收、<br>成交量/额、<br>前收、<br>涨/跌停价</td></tr>
-<tr><td><code>index</code></td><td><code>base</code></td><td><code>cn/index/base</code></td><td>1d</td><td>2005-01-04</td><td>2026-12-08</td><td>开高低收、<br>成交量/额、<br>前收</td></tr>
-<tr><td rowspan="2"><code>future</code></td><td rowspan="2"><code>base</code></td><td><code>cn/future/base</code></td><td>1d</td><td>2005-01-04</td><td>2026-12-08</td><td>开高低收、<br>成交量/额、<br>前收、结算价、<br>前结算价、持仓量、<br>涨/跌停价</td></tr>
+<tr><td><code>lof</code></td><td><code>base</code></td><td><code>cn/lof/base</code></td><td>1d</td><td>2005-01-04</td><td>2026-12-09</td><td>开高低收、<br>成交量/额、<br>前收、<br>涨/跌停价</td></tr>
+<tr><td><code>index</code></td><td><code>base</code></td><td><code>cn/index/base</code></td><td>1d</td><td>2005-01-04</td><td>2026-12-09</td><td>开高低收、<br>成交量/额、<br>前收</td></tr>
+<tr><td rowspan="2"><code>future</code></td><td rowspan="2"><code>base</code></td><td><code>cn/future/base</code></td><td>1d</td><td>2005-01-04</td><td>2026-12-09</td><td>开高低收、<br>成交量/额、<br>前收、结算价、<br>前结算价、持仓量、<br>涨/跌停价</td></tr>
 <tr><td><code>cn/future/base</code></td><td>1min</td><td>—</td><td>—</td><td>—</td></tr>
 </tbody>
 </table>

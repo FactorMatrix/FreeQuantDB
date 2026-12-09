@@ -16,7 +16,7 @@
   "kind": "market",
   "provided_range": {
     "start_date": "2005-01-01",
-    "end_date": "2026-12-08"
+    "end_date": "2026-12-09"
   },
   "period_states": {
     "2026-12-05": "empty",
