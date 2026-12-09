@@ -21,9 +21,29 @@ public class GatewayPolicy implements ManagementDomain {
     private static final Set<String> RESIDENT_COMMANDS = Set.of("gateway_open", "background_activate", "sync",
             "sdk_download", "download_package", "provider_start", "job_submit");
 
-    @Override public Set<String> operations() { return Set.of("gateway.access", "gateway.worker", "gateway.storage", "gateway.capabilities"); }
+    @Override public Set<String> operations() { return Set.of("gateway.access", "gateway.worker", "gateway.storage", "gateway.capabilities", "gateway.action", "gateway.switch_root"); }
 
     @Override public Object handle(String operation, Map<String, Object> args) {
+        if (operation.equals("gateway.action")) {
+            String action = (String) args.get("name");
+            if (action.equals("gateway_background_start") && Boolean.TRUE.equals(args.get("container")))
+                throw new IllegalArgumentException("A container gateway uses its own startup and access settings");
+            if (action.equals("overview_refresh") && Boolean.TRUE.equals(args.get("overview")) &&
+                    !((Map<?, ?>) args.get("body")).isEmpty()) throw new IllegalArgumentException("校验本地数据无需额外参数。");
+            if (action.startsWith("storage_")) return "storage";
+            if (SEED_CONTROL.contains(action)) return "seed";
+            return switch (action) {
+                case "shutdown", "gateway_open", "gateway_background_start", "gateway_background_stop", "background_release",
+                     "gateway_heartbeat", "gateway_close" -> action;
+                case "overview_refresh" -> Boolean.TRUE.equals(args.get("overview")) ? action : "dispatch";
+                default -> "dispatch";
+            };
+        }
+        if (operation.equals("gateway.switch_root")) {
+            if (Boolean.TRUE.equals(args.get("same"))) return "current";
+            if (Boolean.TRUE.equals(args.get("nested"))) throw new IllegalArgumentException("请选择与当前数据根目录独立的文件夹。");
+            return "switch";
+        }
         if (operation.equals("gateway.capabilities")) {
             boolean local = Boolean.TRUE.equals(args.get("local"));
             return Map.of("easytier_can_manage", local, "local_data_can_delete", local,

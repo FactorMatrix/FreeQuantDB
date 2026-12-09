@@ -9,6 +9,7 @@ from filelock import FileLock
 
 from fqdb.config import Config, user_config_path
 from fqdb.service.client import Client
+from fqdb.backend.spring import manage
 from fqdb.util import FQDBError
 
 
@@ -48,10 +49,11 @@ def list_directory(root, value):
 def _prepare_root(source, path):
     config = Config(path)
     target = config.root
-    if target == source:
+    plan = manage("gateway.switch_root", {
+        "same": target == source, "nested": target.is_relative_to(source) or source.is_relative_to(target),
+    })
+    if plan == "current":
         return None
-    if target.is_relative_to(source) or source.is_relative_to(target):
-        raise FQDBError("请选择与当前数据根目录独立的文件夹。")
     client = Client(target)
     if client.config.root != target:
         raise FQDBError("所选路径在准备过程中已变更。")

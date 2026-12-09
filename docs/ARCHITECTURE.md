@@ -11,6 +11,8 @@
 
 ## 从哪里改业务
 
+业务判定在 Spring 域服务实现，SDK、命令行、网页和后台作业复用同一条规则。Python 适配将 SQLite、Parquet、文件系统和原生会话的观察结果交给 Java，在原来的锁和事务内执行返回的计划。涉及整表行情时，传递列选择、过滤条件或统计值，原始行留在 Arrow 侧。
+
 | 功能 | Java 入口 | 本机执行 |
 | --- | --- | --- |
 | 网页与会话 | [gateway/](../backend/src/main/java/org/freequantdb/core/gateway/) 管理 HTTP 路由、静态文件、Cookie、访问权限、事件流和浏览器租约。 | [daemon.py](../python/src/fqdb/service/daemon.py) 持有目录锁，启动监听并公布端口。 |

@@ -4,8 +4,7 @@ import asyncio
 import sys
 
 from ...config import DataRootUnavailable, default_data_root
-from ...easytier.seed_admin import SeedAdmin, SeedAdminUnavailable, is_seed_admin
-from ...util import FQDBError
+from ...easytier.seed_admin import SeedAdmin, SeedAdminUnavailable
 from ..dashboard import UnknownView
 from ..desktop import capabilities, choose_directory, open_directory
 from ..query_rules import page_bounds
@@ -61,7 +60,7 @@ class WorkerPorts:
             self.owner.lifecycle_requests -= 1
 
     def entry(self, id, supplied):
-        if self.owner.lifetime.background and supplied and not self.owner.lifetime.has_session(id):
+        if self.owner.lifetime.browser_entry(id, supplied) == "redirect":
             raise NativeResponse(303, None)
         if self.dashboard.overview is not None:
             self.dashboard.overview.status()
@@ -84,10 +83,13 @@ class WorkerPorts:
         limit, offset = page_bounds(args.pop("limit", 100), args.pop("offset", 0))
         return self.dashboard.datasets.query(args, limit=limit, offset=offset, export=export)
 
-    def action(self, name, body):
+    def action(self, name, body, bridge=None):
         owner = self.owner
         args = body
-        if name.startswith("storage_"):
+        if bridge is None:
+            bridge = manage("gateway.action", {"name": name, "body": args, "container": self.container,
+                                                "overview": self.dashboard.overview is not None})
+        if bridge == "storage":
             operation = name.removeprefix("storage_")
             plan = manage("gateway.storage", {"operation": operation, "fields": sorted(args),
                                               "container": self.container, "gateway": owner.lifetime.has_gateway()})
@@ -102,30 +104,26 @@ class WorkerPorts:
             if operation == "list":
                 return list_directory(owner.config.root, args["path"])
             return switch_directory(owner, args["path"])
-        if is_seed_admin(name):
+        if bridge == "seed":
             if self.seed_admin is None:
                 raise NativeResponse(404, {"detail": "Not Found"})
             return self.seed_admin.request(name, args)
-        if name == "shutdown":
+        if bridge == "shutdown":
             owner.shutdown()
             return {"status": "stopping"}
-        if name == "gateway_open":
+        if bridge == "gateway_open":
             return owner.lifetime.open(persistent=args.get("persistent", False))
-        if name == "gateway_background_start":
-            if self.container:
-                raise ValueError("A container gateway uses its own startup and access settings")
+        if bridge == "gateway_background_start":
             return owner.lifetime.set_background(True, persistent=args.get("persistent", False))
-        if name == "gateway_background_stop":
+        if bridge == "gateway_background_stop":
             return owner.lifetime.set_background(False)
-        if name == "background_release":
+        if bridge == "background_release":
             return owner.release_implicit()
-        if name == "gateway_heartbeat":
+        if bridge == "gateway_heartbeat":
             return owner.lifetime.heartbeat(args["session_id"], bool(args.get("browser", False)))
-        if name == "gateway_close":
+        if bridge == "gateway_close":
             return owner.lifetime.close(args["session_id"], args.get("grace", 0))
-        if name == "overview_refresh" and self.dashboard.overview is not None:
-            if args:
-                raise FQDBError("校验本地数据无需额外参数。")
+        if bridge == "overview_refresh":
             return self.dashboard.overview.status(force=True)
         return owner.dispatch(name, args)
 

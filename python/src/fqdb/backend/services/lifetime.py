@@ -52,6 +52,9 @@ class Lifetime:
     def heartbeat(self, session_id, browser=False):
         return self._request("heartbeat", id=session_id, browser=browser)
 
+    def browser_entry(self, session_id, supplied):
+        return self._request("entry", id=session_id, supplied=supplied)
+
     def claim_browser_entry(self, session_id):
         return self._request("claim", id=session_id)
 

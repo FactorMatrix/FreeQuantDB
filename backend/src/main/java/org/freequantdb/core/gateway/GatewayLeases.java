@@ -47,6 +47,7 @@ public class GatewayLeases implements ManagementDomain {
         switch (op) {
             case "available" -> result = available(state);
             case "has" -> result = lease != null;
+            case "entry" -> result = state.background && Boolean.TRUE.equals(args.get("supplied")) && lease == null ? "redirect" : "open";
             case "background", "open" -> {
                 if (!(args.get("persistent") instanceof Boolean)) {
                     throw new IllegalArgumentException("Persistent Gateway activation must be boolean");

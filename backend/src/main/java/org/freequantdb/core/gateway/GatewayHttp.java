@@ -181,7 +181,10 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
                 return;
             }
             if (path.startsWith("/api/action/")) {
-                respond(x, bridge.invoke("action", Map.of("name", path.substring(12), "body", body)));
+                String name = path.substring(12);
+                Object target = access.handle("gateway.action", Map.of("name", name, "body", body,
+                        "overview", true, "container", container));
+                respond(x, bridge.invoke("action", Map.of("name", name, "body", body, "bridge", target)));
                 return;
             }
             if (path.equals("/api/console/plan") || path.equals("/api/query")) {
