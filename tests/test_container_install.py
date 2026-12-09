@@ -10,7 +10,7 @@ import pytest
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="tests the Unix Compose installer")
 INSTALL = Path(__file__).resolve().parents[1] / "install.sh"
-IMAGE = "ghcr.io/factormatrix/freequantdb:0.2.0rc1"
+IMAGE = "ghcr.io/factormatrix/freequantdb:0.2.0rc2"
 
 
 @pytest.mark.parametrize("mode", ["cached", "registry", "release", "invalid", "custom"])

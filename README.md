@@ -22,7 +22,7 @@ FreeQuantDB 将整理后的数据保存为统一的 Parquet 格式，通过磁�
 
 ### （一）网页管理
 
-需要 Python 3.11+。以下命令安装稳定版。试用 Vue 3 和 Spring Boot 工作台可将第一行换成 `pip install fqdb==0.2.0rc1`。Windows x86-64、Linux x86-64 和 Linux ARM64 的测试版 wheel 自带 Java 运行环境和网页。
+需要 Python 3.11+。以下命令安装稳定版。试用 Vue 3 和 Spring Boot 工作台可将第一行换成 `pip install fqdb==0.2.0rc2`。Windows x86-64、Linux x86-64 和 Linux ARM64 的测试版 wheel 自带 Java 运行环境和网页。
 
 ```bash
 pip install fqdb
@@ -48,16 +48,16 @@ fqdb.download("cn/stock/base", start="2005-01-04", end="2026-12-09")
 
 ### （三）Docker 部署
 
-以下命令用 Docker Compose 启动 `0.2.0rc1` 测试版，支持 x86-64 和 ARM64。默认安装目录为 `~/.fqdb`，打开最后输出的管理地址。
+以下命令用 Docker Compose 启动 `0.2.0rc2` 测试版，支持 x86-64 和 ARM64。默认安装目录为 `~/.fqdb`，打开最后输出的管理地址。
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/FactorMatrix/FreeQuantDB/v0.2.0rc1/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/FactorMatrix/FreeQuantDB/v0.2.0rc2/install.sh | bash
 ```
 
 指定安装目录时，在命令末尾传入路径。
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/FactorMatrix/FreeQuantDB/v0.2.0rc1/install.sh | bash -s -- "$HOME/fqdb"
+curl -fsSL https://raw.githubusercontent.com/FactorMatrix/FreeQuantDB/v0.2.0rc2/install.sh | bash -s -- "$HOME/fqdb"
 ```
 
 ## 四、自动更新
