@@ -14,13 +14,13 @@
  */
 :root {
   color-scheme: light;
-  --bg: #f3f5fb;
-  --canvas-tint: #e6eaff;
-  --rail: #e5eafa;
-  --rail-tint: #f0f2ff;
-  --card: #ffffff;
-  --raised: #ffffff;
-  --field: #fbfcff;
+  --bg: #f1f3f7;
+  --canvas-tint: #e8ebf5;
+  --rail: #e7eaf3;
+  --rail-tint: #eef0f7;
+  --card: #fafbfc;
+  --raised: #fcfcfd;
+  --field: #f8f9fc;
   --subtle: #f0f3fc;
   --hover: #e6ebfa;
   --line: #dbe2f1;
@@ -29,7 +29,7 @@
   --muted: #47546d;
   --fg: #19243b;
   --accent: #453dc7;
-  --accent-solid: #6155f5;
+  --accent-solid: #5e55df;
   --accent-hover: #493acb;
   --accent-bg: #e2e6ff;
   --accent-border: #aaa7ef;
