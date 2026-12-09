@@ -54,6 +54,8 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
             token = (String) args.get("token");
             container = Boolean.TRUE.equals(args.get("container"));
             seedPeers = (List<?>) args.get("seedPeers");
+            // Send headers and the first body bytes promptly on a persistent client connection.
+            System.getProperties().putIfAbsent("sun.net.httpserver.nodelay", "true");
             server = HttpServer.create(new InetSocketAddress(container ? "0.0.0.0" : "127.0.0.1",
                     ((Number) args.get("port")).intValue()), 128);
         } catch (IOException e) {
