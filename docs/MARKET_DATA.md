@@ -23,7 +23,8 @@ data/cn/stock/base/1d/2005/2005.parquet
 | 频率 | 字段 |
 | --- | --- |
 | 日线通用 | `instrument`、`trading_date`、`open`、`high`、`low`、`close`、`volume`、`amount`、`prev_close` |
-| 期货日线新增 | `settlement`、`prev_settlement`、`open_interest`、`limit_up`、`limit_down` |
+| 股票、ETF、LOF、期货日线的涨/跌停价 | `limit_up`、`limit_down` |
+| 期货日线专有 | `settlement`、`prev_settlement`、`open_interest` |
 | 分钟 | `instrument`、`datetime`、`open`、`high`、`low`、`close`、`volume`、`amount` |
 
 `instrument` 是字符串，`trading_date` 是日期，`datetime` 含时区，量价字段是双精度数值。Python 的 `fqdb.load` 优先读本地文件，按请求的日期范围补齐已发布的包。`auto_download=False` 可用于离线读取。分钟包通过 Parquet 文件中的行组索引记录交易日归属，交易日内按 `instrument` 和 `datetime` 排序。缺少可信交易日证据时，所属交易日显示为待核对。

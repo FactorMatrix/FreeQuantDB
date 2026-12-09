@@ -33,34 +33,18 @@ fqdb gateway
 
 ### （二）Python 使用
 
-直接用数据集路径读取行情。`/1m` 表示分钟线，省略频率时默认日线。`load` 优先读取本地，自动下载所选时段需要的包，校验完成后返回 DataFrame。
-
 ```python
 import fqdb
 
-df = fqdb.load(
-    "cn/stock/base/1m",
-    start="2005-01-04",
-    end="2026-01-04",
-    instruments="000001.SZ",
-    factos=["close", "volume"],
-)
+# 本地缺包时自动下载。instruments 可填单个代码或列表，省略查全部。
+# factos 可填字段名或列表，默认全字段，自动保留 instrument 和时间列。
+df = fqdb.load("cn/stock/base/1m", start="2005-01-04", end="2026-01-04",
+               instruments="000001.SZ", factos=["close", "volume"])
 print(df.head())
-```
 
-这个例子返回 `instrument`、`datetime`、`close`、`volume` 四列，日线的时间列是 `trading_date`。省略 `factos` 返回全部字段。也可以写 `factos="close"` 选一个字段，或写 `factos=[]` 只取标的和时间。
-
-也可以用 `download` 单独把一段日线下载到本地，留待以后查询。
-
-```python
-import fqdb
-
+# 预先下载日线。日期包含首尾，省略 end 取最新发布日。
 fqdb.download("cn/stock/base", start="2005-01-04", end="2026-01-04")
 ```
-
-日期包含首尾两天。省略 `end` 时会检查该数据集的磁力目录源，取该频率最新的已发布日期。离线读取时以本地目录为准。`instruments` 留空表示全部标的，可传单个代码，也可传列表，例如 `["000001.SZ", "600000.SH"]`。BT 按完整数据包传输，`load` 从包内筛选标的。多年分钟线的整包下载量可能较大，全市场查询可分段读取以控制 DataFrame 的内存占用。已有文件可用 `auto_download=False` 离线读取。
-
-如果已安装的版本提示不支持 `instruments` 或 `factos`，在装有 Git 的终端运行 `python -m pip install --force-reinstall --no-deps "git+https://github.com/FactorMatrix/FreeQuantDB.git@main"`，即可使用主分支的 Python 接口。
 
 ### （三）Docker 部署
 
@@ -99,18 +83,20 @@ fqdb subscribe cn/stock/base --frequency 1d --download
 <tr><th>产品</th><th>数据类型</th><th>数据集</th><th>频率</th><th>开始时间&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</th><th>最新时间&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</th><th>包含字段</th></tr>
 </thead>
 <tbody>
-<tr><td rowspan="4"><code>stock</code></td><td rowspan="2"><code>base</code></td><td><code>cn/stock/base</code></td><td>1d</td><td>2005-01-04</td><td>2026-12-08</td><td>开高低收、<br>成交量/额、<br>前收</td></tr>
+<tr><td rowspan="4"><code>stock</code></td><td rowspan="2"><code>base</code></td><td><code>cn/stock/base</code></td><td>1d</td><td>2005-01-04</td><td>2026-12-08</td><td>开高低收、<br>成交量/额、<br>前收、<br>涨/跌停价</td></tr>
 <tr><td><code>cn/stock/base</code></td><td>1min</td><td>2005-01-04</td><td>2026-12-07</td><td>开高低收、<br>成交量/额</td></tr>
 <tr><td><code>finance</code></td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
 <tr><td><code>dividend</code></td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
-<tr><td rowspan="2"><code>etf</code></td><td rowspan="2"><code>base</code></td><td><code>cn/etf/base</code></td><td>1d</td><td>2005-02-23</td><td>2026-12-08</td><td>开高低收、<br>成交量/额、<br>前收</td></tr>
+<tr><td rowspan="2"><code>etf</code></td><td rowspan="2"><code>base</code></td><td><code>cn/etf/base</code></td><td>1d</td><td>2005-02-23</td><td>2026-12-08</td><td>开高低收、<br>成交量/额、<br>前收、<br>涨/跌停价</td></tr>
 <tr><td><code>cn/etf/base</code></td><td>1min</td><td>—</td><td>—</td><td>—</td></tr>
-<tr><td><code>lof</code></td><td><code>base</code></td><td><code>cn/lof/base</code></td><td>1d</td><td>2005-01-04</td><td>2026-12-08</td><td>开高低收、<br>成交量/额、<br>前收</td></tr>
+<tr><td><code>lof</code></td><td><code>base</code></td><td><code>cn/lof/base</code></td><td>1d</td><td>2005-01-04</td><td>2026-12-08</td><td>开高低收、<br>成交量/额、<br>前收、<br>涨/跌停价</td></tr>
 <tr><td><code>index</code></td><td><code>base</code></td><td><code>cn/index/base</code></td><td>1d</td><td>2005-01-04</td><td>2026-12-08</td><td>开高低收、<br>成交量/额、<br>前收</td></tr>
-<tr><td rowspan="2"><code>future</code></td><td rowspan="2"><code>base</code></td><td><code>cn/future/base</code></td><td>1d</td><td>2005-01-04</td><td>2026-12-08</td><td>开高低收、<br>成交量/额、<br>前收、结算价、<br>前结算价、持仓量、<br>涨停价、跌停价</td></tr>
+<tr><td rowspan="2"><code>future</code></td><td rowspan="2"><code>base</code></td><td><code>cn/future/base</code></td><td>1d</td><td>2005-01-04</td><td>2026-12-08</td><td>开高低收、<br>成交量/额、<br>前收、结算价、<br>前结算价、持仓量、<br>涨/跌停价</td></tr>
 <tr><td><code>cn/future/base</code></td><td>1min</td><td>—</td><td>—</td><td>—</td></tr>
 </tbody>
 </table>
+
+涨/跌停价对应 `limit_up`、`limit_down`。
 
 ### （二）币安 `binance`
 

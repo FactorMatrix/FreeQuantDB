@@ -13,9 +13,8 @@
 | `settlement` | 当日结算价 |
 | `prev_settlement` | 上一交易日结算价 |
 | `open_interest` | 持仓量，单位为手 |
-| `limit_up` | 涨停价 |
-| `limit_down` | 跌停价 |
+| `limit_up` / `limit_down` | 涨/跌停价 |
 
-历史记录中，结算价、昨结算价及涨跌停价记为 0 时按缺少有效价格处理。持仓量可以为 0。
+历史记录中，结算价、昨结算价及涨/跌停价记为 0 时按缺少有效价格处理。持仓量可以为 0。
 
 升级到支持 14 列期货日线的 FQDB 后，可先运行 `fqdb service stop` 结束旧进程，再运行 `fqdb catalog refresh` 获取当前目录的磁力链接。
