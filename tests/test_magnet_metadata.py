@@ -283,6 +283,7 @@ def test_missing_metadata_peers_do_not_activate_or_write_payload(data_root):
             "instruments": 1,
             "trading_days": 1,
             "size_bytes": 1024,
+            "daily_rows": {"2005-01-04": 1},
             "magnet": "magnet:?xt=urn:btih:" + "a" * 40,
         },
     )
