@@ -91,7 +91,7 @@ def dataset_row(page, scope):
     return page.locator(f'#dataset-table tr[data-scope="{scope}"]')
 
 
-def verify_coverage(page, scope, state):
+def verify_coverage(page, scope, download):
     page.locator('.sidebar [data-page="overview"]').click()
     page.locator(f'[data-coverage-select="{scope}"]').click()
     details = page.locator("#coverage-details:modal")
@@ -100,12 +100,16 @@ def verify_coverage(page, scope, state):
     details.locator('[data-coverage-year="2025"]').click()
     details.locator('[data-coverage-month="202503"]').click()
     received = details.locator(f'[data-coverage-day="{PERIOD}"]')
-    expect(received).to_have_attribute("data-calendar-status", state)
+    expect(received).to_have_attribute("data-data-status", "data")
+    expect(received).to_have_attribute("data-download-status", download)
     expect(received.locator(".coverage-period-records")).to_have_text("2 条")
     if scope == EVENT:
         empty = details.locator('[data-coverage-day="20250304"]')
-        expect(empty).to_have_attribute("data-calendar-status", "no_increment")
-        expect(empty.locator(".coverage-period-records")).to_have_text("0 条")
+        expect(empty).to_have_attribute("data-data-status", "empty")
+        expect(empty.locator(".coverage-period-download")).to_have_count(0)
+    absent = details.locator('[data-coverage-day="20250305"]')
+    expect(absent).to_have_attribute("data-data-status", "no_data")
+    expect(absent.locator(".coverage-period-download")).to_have_count(0)
     page.locator("#coverage-close-details").click()
 
 
@@ -130,6 +134,19 @@ def download_from_list(page, scope):
     assert started.value.ok, started.value.text()
     expect(page.locator("#download-dialog")).to_be_hidden()
     return started.value.json()
+
+
+def verify_unavailable_days(page):
+    page.locator('.sidebar [data-page="datasets"]').click()
+    dataset_row(page, EVENT).get_by_role("button", name="下载", exact=True).click()
+    dialog = page.locator("#download-dialog")
+    dialog.locator('[data-mode="day"]').click()
+    for day, message in (("2025-03-04", "所选日期无增量。"), ("2025-03-05", "所选日期无数据。")):
+        dialog.locator('[name="date"]').fill(day)
+        dialog.get_by_role("button", name="预览下载计划").click()
+        expect(dialog.locator("#download-plan")).to_contain_text(message)
+        expect(dialog.locator("#sync")).to_be_disabled()
+    dialog.get_by_role("button", name="关闭", exact=True).click()
 
 
 def verify_fields_and_query(page, receiver, scope, fields):
@@ -240,8 +257,9 @@ def check_browser(root):
                 expect(dataset_row(page, EVENT)).to_be_visible()
                 expect(dataset_row(page, MARKET)).to_have_count(0)
                 search.clear()
+                verify_unavailable_days(page)
                 for scope in packages:
-                    verify_coverage(page, scope, "not_downloaded")
+                    verify_coverage(page, scope, "missing")
                     result = receiver.wait(download_from_list(page, scope), timeout=40)
                     assert result["status"] == "complete", result
                     assert result["tasks"][0]["metrics"]["downloaded"] > 0

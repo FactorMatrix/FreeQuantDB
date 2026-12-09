@@ -52,6 +52,7 @@ def test_active_download_lifts_the_cap_for_old_seeds_and_restores_saved_limit(da
                     "instruments": 1,
                     "trading_days": 1,
                     "size_bytes": size,
+                    "daily_rows": {f"{year}-01-05": 1},
                     "magnet": "magnet:?xt=urn:btih:" + identity,
                 },
             )

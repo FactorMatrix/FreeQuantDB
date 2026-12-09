@@ -8,6 +8,7 @@
   "magnet": "magnet:?xt=urn:btih:e541332b4baf0d28f0139bed9faa15f42ab9f53c&dn=202601.parquet",
   "sha256": "7721b69f782f231cd3611589081e5d35dc2b656e06893118713d97ab1dbc6a75",
   "daily_rows": {
+    "2026-01-01": 0,
     "2026-01-02": 2,
     "2026-01-03": 0,
     "2026-01-04": 0,

@@ -30,14 +30,17 @@ def _index(scope, fields, instrument, time):
     }
 
 
-def _description(*, first=DATE, size=1234, rows=1, magnet=None):
+def _description(*, first=DATE, last=None, size=1234, rows=1, magnet=None):
+    last = last or first
+    daily = {first: rows} if first == last else {first: 1, last: rows - 1}
     return {
         "start_date": first,
-        "end_date": DATE,
+        "end_date": last,
         "rows": rows,
         "instruments": 1,
-        "trading_days": 1,
+        "trading_days": len(daily),
         "size_bytes": size,
+        "daily_rows": daily,
     } | ({"magnet": magnet} if magnet else {})
 
 
@@ -68,9 +71,8 @@ def test_overview_counts_latest_daily_magnet_entries(data_root):
             "no-magnet": {},
             "invalid": {},
             "waiting": {},
-            "unpublished": {"period_states": {DATE: "unpublished"}},
-            "not-provided": {"period_states": {DATE: "not_provided"}},
-            "closed": {"period_states": {DATE: "non_session"}},
+            "unpublished": {},
+            "closed": {"period_states": {DATE: "empty"}},
             "empty": {"kind": "event", "period_states": {DATE: "empty"}},
             "outside": {"provided_range": {"start_date": MON, "end_date": "2026-11-17"}},
             "archive": {},
@@ -87,7 +89,7 @@ def test_overview_counts_latest_daily_magnet_entries(data_root):
             return [f"venue/{asset}/records/regular" for asset in sorted(set(scopes) - set(updated))]
 
         magnet = "magnet:?xt=urn:btih:" + "a" * 40
-        package("older-archive", "2026", _description(first=MON, magnet=magnet) | {"end_date": "2026-11-30"})
+        package("older-archive", "2026", _description(first=MON, last="2026-11-30", rows=2, magnet=magnet))
         assert summary() == {
             "date": DATE, "available": 0, "no_increment": 2, "expected": len(scopes),
             "missing_scopes": missing("closed", "empty"),
@@ -97,7 +99,7 @@ def test_overview_counts_latest_daily_magnet_entries(data_root):
         package("invalid", "20261118", _description(magnet="invalid"))
         for asset in ("waiting", "closed", "empty", "outside", "archive"):
             package(asset, "20261117", _description(first="2026-11-17", magnet=magnet) | {"end_date": "2026-11-17"})
-        package("archive", "202611", _description(first=MON, magnet=magnet))
+        package("archive", "202611", _description(first=MON, last=DATE, rows=2, magnet=magnet))
 
         today = {
             "date": DATE, "available": 1, "no_increment": 2, "expected": len(scopes),
@@ -136,11 +138,9 @@ def test_overview_latest_daily_publication_includes_weekend_states(data_root):
             return response.json()["latest_daily_magnets"]
 
         atomic_json(catalog / dataset_path(market), market_index | {
-            "period_states": {saturday: "non_session", sunday: "non_session", "2026-11-23": "not_provided"},
+            "period_states": {saturday: "empty", sunday: "empty"},
         })
-        atomic_json(catalog / dataset_path(events), events_index | {
-            "period_states": {"2026-11-23": "unpublished"},
-        })
+        atomic_json(catalog / dataset_path(events), events_index)
         assert summary() == {
             "date": sunday, "available": 0, "no_increment": 1, "expected": 2, "missing_scopes": [events],
         }
@@ -155,7 +155,7 @@ def test_overview_latest_daily_publication_includes_weekend_states(data_root):
 
         recorded.unlink()
         atomic_json(catalog / dataset_path(events), events_index | {
-            "period_states": {sunday: "empty", "2026-11-23": "unpublished"},
+            "period_states": {sunday: "empty"},
         })
         assert summary() == {
             "date": sunday, "available": 0, "no_increment": 2, "expected": 2, "missing_scopes": [],
@@ -262,7 +262,7 @@ def test_package_waiting_for_peers_and_failed_refresh_keep_same_catalog(data_roo
         schema = owner.store.dataset("cn/stock/base").for_frequency("1d")
         atomic_json(catalog / dataset_path(CN), _index(CN, list(schema.fields), "instrument", "trading_date"))
         available = package_path(CN, "202611")
-        atomic_json(catalog / available, _description(first=MON, magnet=magnet))
+        atomic_json(catalog / available, _description(first=MON, last=DATE, rows=2, magnet=magnet))
         broken = package_path(CN, "20261118")
         atomic_json(catalog / broken, _description(magnet="not-a-magnet"))
         unlinked = package_path(CN, "20261201")

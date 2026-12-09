@@ -1,6 +1,6 @@
 """Write local package descriptions and export a magnet-only catalog mirror."""
 
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 import calendar
 
@@ -12,7 +12,7 @@ from ..catalog.magnet_manifest import json_object, validate_rollup
 from ..catalog.models import period_bounds
 from ..layout import runtime_path
 from ..util import FQDBError, atomic_json, day, safe_path, sha256
-from .coverage import check_period_dates, check_published_dates, declared_coverage
+from .coverage import check_period_dates, check_published_dates, declared_coverage, empty_dates, period_dates
 from .paths import resolve_file
 
 
@@ -53,31 +53,15 @@ def _rollup_receipt(store, entry):
     return receipt
 
 
-def _offered_rows(counts, first, last, states):
-    result = {}
-    for d, n in counts.items():
-        if first <= d <= last and states.get(d) not in ("unpublished", "not_provided"):
-            result[d] = n
-        elif n:
-            raise FQDBError("Published rows conflict with the declared date coverage")
-    return result
-
-
-def daily_rows(counts, first=None, last=None, *, period_states=None, sealed=False, previous=None):
-    """Emit row counts backed by rows, an explicit absence, a prior receipt or a verified seal."""
-    if previous:
-        counts = {d: 0 for d, n in previous.items() if n == 0} | counts
-    states = period_states or {}
-    start = date.fromisoformat(first or min(counts))
-    end = date.fromisoformat(last or max(counts))
-    if (end - start).days > 365:
-        raise FQDBError("Package daily_rows cannot exceed one calendar year")
-    result = {}
-    for offset in range((end - start).days + 1):
-        label = (start + timedelta(days=offset)).isoformat()
-        if label in counts or sealed or states.get(label) in ("empty", "non_session"):
-            result[label] = counts.get(label, 0)
-    return _offered_rows(result, start.isoformat(), end.isoformat(), states)
+def daily_rows(counts, first, last, index, calendar=(), *, through=None, approved_empty=()):
+    """Attach confirmed empty dates without filling gaps in the observed rows."""
+    positive = {d: n for d, n in counts.items() if n > 0}
+    check_published_dates(positive, index)
+    dates = period_dates(first, last, index)
+    if positive.keys() - dates:
+        raise FQDBError("Published rows conflict with the declared date coverage")
+    empty = empty_dates(dates, index, calendar, through=through) | dates.intersection(approved_empty)
+    return dict(sorted((dict.fromkeys(empty, 0) | positive).items()))
 
 
 def _published_counts(store, entry, counts, sealed, previously_sealed):
@@ -89,32 +73,37 @@ def _published_counts(store, entry, counts, sealed, previously_sealed):
     path = _publication_receipt(store, entry, "daily_rows")
     previous = json_object(path.read_bytes()) if path.is_file() else {}
     previous_counts = previous.get("daily_rows", {})
+    approved_empty = _confirmed_zeros(previous_counts)
     if counts is None:
-        counts = previous.get("daily_rows")
-        if counts is None:
+        counts = previous_counts
+        if not counts:
             footer = pq.read_metadata(resolve_file(store.root, entry, immutable=True))
             counts = {
                 d: sum(footer.row_group(i).num_rows for i in groups) for d, groups in entry.day_groups.items()
             }
-    bounds = index.get("provided_range", {})
-    first = max(min(previous_counts, default=entry.start), bounds.get("start_date", ""))
-    last = min(max(previous_counts, default=entry.end), bounds.get("end_date", "9999-12-31"))
+    first, last = period_bounds(entry.period_kind, entry.period)
     if sealed or entry.complete or previously_sealed or previous.get("sealed"):
-        low, high = period_bounds(entry.period_kind, entry.period)
         try:
-            check_period_dates(schema, entry.frequency, entry.days, low, high, index)
+            check_period_dates(
+                schema, entry.frequency, entry.days, first, last, index, approved_empty=approved_empty,
+            )
         except FQDBError:
             if sealed:
                 raise
         else:
-            first, last = max(low, bounds.get("start_date", low)), min(high, bounds.get("end_date", high))
             sealed = True
-    result = daily_rows(counts, first, last, period_states=index.get("period_states"),
-                        sealed=sealed, previous=previous_counts)
+    result = daily_rows(
+        counts, first, last, index, schema.calendars.get(entry.frequency, ()),
+        through=None if sealed else entry.end, approved_empty=approved_empty,
+    )
     record = {"daily_rows": result, "sealed": sealed}
     if previous != record:
         atomic_json(path, record)
     return result
+
+
+def _confirmed_zeros(counts):
+    return {day for day, count in counts.items() if count == 0}
 
 
 def write_publication(store, entry, *, rollup=None, sealed=False, day_counts=None):
@@ -226,6 +215,8 @@ def export_public_catalog(
         if (first and parsed["end_date"] < first) or (last and parsed["start_date"] > last):
             continue
         index = datasets[dataset_relative]
+        first_day, last_day = period_bounds(entry.period_kind, entry.period)
+        calendar, through = (), entry.end
         if entry.sparse:
             if month is not None and not int(parsed["start_date"][5:7]) <= int(month) <= int(parsed["end_date"][5:7]):
                 continue
@@ -236,49 +227,51 @@ def export_public_catalog(
             if raw != proof["package"]:
                 continue
             expected = raw
-            dates = proof["dates"]
+            approved_empty = _confirmed_zeros(expected["daily_rows"])
         else:
             if evidence["verification"] != "full":
                 continue
             expected = _package_document(entry)
-            if "daily_rows" in raw:
-                if entry.period_kind == "day":
-                    expected["daily_rows"] = {entry.start: entry.rows}
-                else:
-                    counts_path = _publication_receipt(store, entry, "daily_rows")
-                    if not counts_path.is_file():
-                        continue
-                    expected["daily_rows"] = json_object(counts_path.read_bytes())["daily_rows"]
+            counts_receipt = {}
+            if entry.period_kind == "day":
+                expected["daily_rows"] = {entry.start: entry.rows}
+            else:
+                counts_path = _publication_receipt(store, entry, "daily_rows")
+                if not counts_path.is_file():
+                    continue
+                counts_receipt = json_object(counts_path.read_bytes())
+                expected["daily_rows"] = counts_receipt["daily_rows"]
+            schema = store.dataset(entry.dataset)
+            calendar = schema.calendars.get(entry.frequency, ())
             recipe = _rollup_receipt(store, entry)
             if recipe:
                 if any(active_identities.get((entry.dataset, entry.frequency, item["period"]), item["info_hash"])
                        != item["info_hash"] for item in recipe["rollup"]["inputs"]):
                     continue
-                if recipe.get("sealed"):
-                    try:
-                        check_period_dates(
-                            store.dataset(entry.dataset), entry.frequency, entry.days,
-                            *period_bounds(entry.period_kind, entry.period), index,
-                        )
-                    except FQDBError:
-                        continue
                 recipes[entry.info_hash] = recipe
                 expected["rollup"] = recipe["rollup"]
             raw.setdefault("sha256", entry.sha256)
             if raw != expected:
                 continue
-            dates = entry.days
+            approved_empty = _confirmed_zeros(expected["daily_rows"])
+            if recipe.get("sealed") or counts_receipt.get("sealed"):
+                try:
+                    check_period_dates(
+                        schema, entry.frequency, entry.days, first_day, last_day, index, approved_empty=approved_empty,
+                    )
+                except FQDBError:
+                    if recipe.get("sealed"):
+                        continue
+                else:
+                    through = None
         try:
-            check_published_dates(dates, index)
+            counts = daily_rows(
+                expected["daily_rows"], first_day, last_day, index, calendar,
+                through=through, approved_empty=approved_empty,
+            )
         except FQDBError:
             continue
-        if "daily_rows" in expected:
-            counts = expected["daily_rows"]
-            bounds = index.get("provided_range", {})
-            expected = expected | {"daily_rows": _offered_rows(
-                counts, bounds.get("start_date", min(counts)), bounds.get("end_date", max(counts)),
-                index.get("period_states", {}),
-            )}
+        expected = expected | {"daily_rows": counts}
         path = resolve_file(store.root, entry, immutable=True)
         stat = path.stat()
         if stat.st_size != evidence["size"] or stat.st_mtime_ns != evidence["mtime_ns"]:

@@ -30,7 +30,7 @@ def test_latest_first_bootstrap_and_later_changes_from_manually_refreshed_catalo
     latest = package_path(SCOPE, "20261113")
     following = package_path(SCOPE, "20261116")
     packages = {
-        annual: description("2025-01-02", "a", end_date="2025-12-31"),
+        annual: description("2025-01-02", "a", end_date="2025-12-31", trading_days=2),
         old_day: description("2025-01-03", "b"),
         latest: description("2026-11-13", "c"),
     }

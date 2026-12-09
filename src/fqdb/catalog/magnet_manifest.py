@@ -12,11 +12,10 @@ SCHEMA_VERSION = 5
 DATASET_FIELDS = {"schema_version", "name", "fields", "instrument_column", "time_column"}
 DATASET_LABEL_KEYS = {"market", "asset", "data_type", "frequency"}
 PACKAGE_STATS = ("start_date", "end_date", "rows", "instruments", "trading_days", "size_bytes")
-PACKAGE_FIELDS = set(PACKAGE_STATS)
+PACKAGE_FIELDS = {*PACKAGE_STATS, "daily_rows"}
 ROLLUP_FORMAT = "fqdb-parquet-v1"
 ROLLUP_PYARROW = "26.0.1"
 ROLLUP_PIECE_SIZE = 262144
-PERIOD_STATES = {"empty", "non_session", "unpublished", "not_provided"}
 _SEGMENT = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 _PERIOD_KIND = {4: "year", 6: "month", 8: "day"}
 
@@ -153,9 +152,9 @@ def parse_dataset(path, payload):
         if not isinstance(states, dict):
             raise FQDBError("Dataset period_states must map dates to publication states")
         for key, value in states.items():
-            if not _date(key) or not isinstance(value, str) or value not in PERIOD_STATES:
+            if not _date(key) or value != "empty":
                 raise FQDBError("Invalid dataset period_states date or publication state")
-            if bounds and value != "not_provided" and not bounds["start_date"] <= key <= bounds["end_date"]:
+            if bounds and not bounds["start_date"] <= key <= bounds["end_date"]:
                 raise FQDBError("Dataset period state falls outside provided_range")
     return identity | {"path": path} | payload
 
@@ -218,7 +217,7 @@ def _validate_daily_rows(payload, first, last):
 
 def parse_package(path, payload, *, require_magnet=False, strict_magnet=True):
     identity, first, last = _package_identity(path)
-    if not isinstance(payload, dict) or payload.keys() - {"magnet", "sha256", "rollup", "daily_rows"} != PACKAGE_FIELDS:
+    if not isinstance(payload, dict) or payload.keys() - {"magnet", "sha256", "rollup"} != PACKAGE_FIELDS:
         raise FQDBError("Invalid package descriptor fields")
     if "sha256" in payload and not _digest(payload["sha256"], 64):
         raise FQDBError("Invalid package SHA-256")
@@ -238,8 +237,7 @@ def parse_package(path, payload, *, require_magnet=False, strict_magnet=True):
         and payload["trading_days"] <= min(date_count, payload["rows"])
     ):
         raise FQDBError("Package instrument or trading-day count exceeds its coverage")
-    if "daily_rows" in payload:
-        _validate_daily_rows(payload, first, last)
+    _validate_daily_rows(payload, first, last)
     magnet = payload.get("magnet")
     status, identity_hash, error = "missing", None, None
     if "magnet" in payload or require_magnet:

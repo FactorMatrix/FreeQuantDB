@@ -16,7 +16,6 @@ from .rows import page, task_row
 
 _WAITING_PEERS = {"waiting_peers", "waiting_metadata_peers"}
 _RUNNING = {"queued", "fetching_metadata", "downloading", "checking", "moving", "retry_wait", "preparing"}
-_NO_INCREMENT = {"empty", "non_session"}
 
 
 def _package_status(package, task):
@@ -119,7 +118,7 @@ def _latest_daily_magnets(datasets, packages):
     latest_no_increment = max(
         (
             date for dataset in datasets for date, state in dataset.get("period_states", {}).items()
-            if state in _NO_INCREMENT
+            if state == "empty"
         ),
         default="",
     )
@@ -129,7 +128,7 @@ def _latest_daily_magnets(datasets, packages):
     available = {package["scope"] for package in daily if package["end_date"] == latest}
     no_increment = {
         dataset["scope"] for dataset in datasets
-        if dataset["scope"] not in available and dataset.get("period_states", {}).get(latest) in _NO_INCREMENT
+        if dataset["scope"] not in available and dataset.get("period_states", {}).get(latest) == "empty"
     }
     updated = available | no_increment
     return {

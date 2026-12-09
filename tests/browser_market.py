@@ -50,6 +50,7 @@ def package(first, last, size, magnet=None):
         "instruments": 1,
         "trading_days": 1,
         "size_bytes": size,
+        "daily_rows": {first: 1},
     }
     return body | ({"magnet": magnet} if magnet else {})
 

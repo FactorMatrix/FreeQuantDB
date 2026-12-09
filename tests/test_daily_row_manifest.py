@@ -30,9 +30,10 @@ BODY = {
 }
 
 
-def test_daily_rows_accepts_legacy_and_out_of_order_contiguous_zero_expansion():
+def test_daily_rows_is_required_and_can_include_zeros_outside_the_observed_span():
     path = package_path(SCOPE, "202402")
-    assert "daily_rows" not in parse_package(path, BODY)
+    with pytest.raises(FQDBError):
+        parse_package(path, BODY)
     values = {LAST: 2, "2024-02-26": 0, MIDDLE: 0, FIRST: 3}
     assert parse_package(path, BODY | {"daily_rows": values})["daily_rows"] == values
     sparse = {LAST: 2, FIRST: 3}
@@ -91,7 +92,7 @@ def test_publish_counts_partial_then_seal_same_hash_and_export_without_payload_s
     relative = dataset_path(scope)
     index = json_object((data_root / "catalog" / relative).read_bytes())
     provided = {"start_date": "2024-02-25", "end_date": "2024-03-03"}
-    states = {MIDDLE: "non_session", "2024-02-25": "not_provided", "2024-03-02": "not_provided"}
+    states = {MIDDLE: "empty"}
     index.update(provided_range=provided, period_states=states)
     assert parse_dataset(relative, index)["period_states"] == states
     catalog.write_dataset(scope, index)
@@ -102,15 +103,15 @@ def test_publish_counts_partial_then_seal_same_hash_and_export_without_payload_s
     path = package_path(scope, "202402")
     first = Entry(**pub.aggregate(schema.id, frequency, "month", "202402")["entries"][0])
     counts = {FIRST: children[0]["rows"], MIDDLE: 0, LAST: children[1]["rows"]}
-    assert catalog.package_descriptor(path)["daily_rows"] == counts
+    expected = {"2024-02-25": 0, "2024-02-26": 0, **counts}
+    assert catalog.package_descriptor(path)["daily_rows"] == expected
     baseline = sha256(data_root / first.file)
     sealed = Entry(**pub.aggregate(schema.id, frequency, "month", "202402", complete=True)["entries"][0])
     assert sealed.info_hash == first.info_hash and sha256(data_root / sealed.file) == baseline
-    expected = {"2024-02-26": 0, **counts}
     assert catalog.package_descriptor(path)["daily_rows"] == expected
     annual = Entry(**pub.aggregate(schema.id, frequency, "year", "2024", complete=True)["entries"][0])
     annual_path = package_path(scope, "2024")
-    expected |= {"2024-03-01": 0, "2024-03-03": 0}
+    expected |= {"2024-03-01": 0, "2024-03-02": 0, "2024-03-03": 0}
     assert catalog.package_descriptor(annual_path)["daily_rows"] == expected
     assert sum(expected.values()) == annual.rows
 
@@ -125,19 +126,14 @@ def test_publish_counts_partial_then_seal_same_hash_and_export_without_payload_s
     catalog.write_dataset(scope, index)
     export_public_catalog(store, mirror)
     assert json_object((mirror / annual_path).read_bytes())["daily_rows"] == counts
-    # A v5 package stored before per-date counts remains eligible for export.
-    legacy = json_object((data_root / "catalog" / annual_path).read_bytes())
-    legacy.pop("daily_rows")
-    catalog.write_package(scope, "2024", legacy)
-    export_public_catalog(store, mirror)
-    assert "daily_rows" not in json_object((mirror / annual_path).read_bytes())
 
 
-def test_unavailable_days_remain_undeclared_on_republish_and_export(data_root):
+def test_only_verified_empty_days_survive_republish_and_export(data_root):
     first, last = "2024-02-26", "2024-02-29"
     dates = [first, last]
     store = Store(Config(data_root).ensure().root)
     schema = market_schema(days=dates)
+    schema.calendars.clear()
     store.register(schema)
     pub = Publisher(store)
     pub.publish(schema.id, "1d", market_frame(days=dates))
@@ -147,29 +143,27 @@ def test_unavailable_days_remain_undeclared_on_republish_and_export(data_root):
     fresh = catalog.package_descriptor(path)["daily_rows"]
     assert set(fresh) == {first, last}
     index = json_object((data_root / "catalog" / dataset_path(SCOPE)).read_bytes())
-    catalog.write_dataset(SCOPE, index | {"period_states": {"2024-02-27": "empty", "2024-02-28": "non_session"}})
+    catalog.write_dataset(SCOPE, index | {"period_states": {"2024-02-27": "empty", "2024-02-28": "empty"}})
     pub.aggregate(schema.id, "1d", "month", "202402")
     original = catalog.package_descriptor(path)["daily_rows"]
     assert original["2024-02-27"] == original["2024-02-28"] == 0
     catalog.write_dataset(SCOPE, index)
-    write_publication(store, entry)
-    assert catalog.package_descriptor(path)["daily_rows"] == original
-    states = {"2024-02-27": "unpublished", "2024-02-28": "not_provided"}
-    catalog.write_dataset(SCOPE, index | {"period_states": states})
-    expected = {first: original[first], last: original[last]}
     mirror = data_root / "mirror"
     export_public_catalog(store, mirror)
-    assert json_object((mirror / path).read_bytes())["daily_rows"] == expected
-    revised = Entry(**pub.aggregate(schema.id, "1d", "month", "202402")["entries"][0])
-    assert revised.info_hash == entry.info_hash and catalog.package_descriptor(path)["daily_rows"] == expected
-    # Simply re-emitting saved evidence does not fill the holes after the declarations are removed.
-    catalog.write_dataset(SCOPE, index)
+    assert json_object((mirror / path).read_bytes())["daily_rows"] == original
+
+    raw = json_object((data_root / "catalog" / path).read_bytes())
+    raw["daily_rows"]["2024-02-25"] = 0
+    catalog.write_package(SCOPE, "202402", raw)
+    export_public_catalog(store, mirror)
+    assert path not in json_object((mirror / "index.json").read_bytes())["packages"]
+
     write_publication(store, entry)
-    assert catalog.package_descriptor(path)["daily_rows"] == expected
+    assert catalog.package_descriptor(path)["daily_rows"] == original
 
 
-@pytest.mark.parametrize("state", [None, "empty", "non_session", "not_provided", "unpublished"])
-def test_authored_event_counts_local_dates_in_time_zone_and_fills_only_observed_span(data_root, state):
+@pytest.mark.parametrize("state", [None, "empty"])
+def test_authored_event_counts_local_dates_and_records_confirmed_empty_dates(data_root, state):
     store = Store(Config(data_root).ensure().root)
     scope = "xx/stock/event/1d"
     catalog = MagnetCatalog(data_root)
@@ -182,7 +176,7 @@ def test_authored_event_counts_local_dates_in_time_zone_and_fills_only_observed_
             "fields": ["instrument", "time"],
             "instrument_column": "instrument",
             "time_column": "time",
-            "period_states": {MIDDLE: state} if state else {},
+            "period_states": {"2024-02-25": state, MIDDLE: state} if state else {},
         },
     )
     source = data_root / "events.parquet"
@@ -206,9 +200,14 @@ def test_authored_event_counts_local_dates_in_time_zone_and_fills_only_observed_
     relative = package_path(scope, "202402")
     row = describe_public_package(store, relative, source)["package"]
     expected = {FIRST: 2, LAST: 1}
-    if state in ("empty", "non_session"):
-        expected[MIDDLE] = 0
+    if state == "empty":
+        expected |= {"2024-02-25": 0, MIDDLE: 0}
     assert row["daily_rows"] == expected
     out = data_root / "event-mirror"
     export_public_catalog(store, out)
     assert json_object((out / relative).read_bytes())["daily_rows"] == row["daily_rows"]
+    if state:
+        index = json_object((data_root / "catalog" / dataset_path(scope)).read_bytes())
+        catalog.write_dataset(scope, index | {"period_states": {}})
+        renewed = describe_public_package(store, relative, source)["package"]
+        assert renewed == row

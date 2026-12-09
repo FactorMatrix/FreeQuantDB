@@ -180,6 +180,7 @@ def describe_package(root, schema, path, *, frequency="1d", magnet=None):
         "instruments": len(content[instrument].unique()),
         "trading_days": 1,
         "size_bytes": path.stat().st_size,
+        "daily_rows": {"2026-11-13": len(content)},
     }
     if magnet:
         package["magnet"] = magnet

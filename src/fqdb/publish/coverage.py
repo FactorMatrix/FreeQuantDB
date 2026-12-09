@@ -28,29 +28,32 @@ def check_published_dates(days, descriptor):
         raise FQDBError("Included records fall outside the declared provided_range")
 
 
-def check_period_dates(schema, frequency, days, first, last, descriptor):
-    """Require all expected dates to be represented or explicitly absent."""
-    check_published_dates(days, descriptor)
-    states = {d: state for d, state in descriptor.get("period_states", {}).items() if first <= d <= last}
-    if "unpublished" in states.values():
-        raise FQDBError("Complete period contains an explicitly unpublished day")
+def period_dates(first, last, descriptor):
     bounds = descriptor.get("provided_range", {})
-    start, end = max(first, bounds.get("start_date", first)), min(last, bounds.get("end_date", last))
-    calendar = schema.calendars.get(frequency, [])
-    if calendar and min(calendar) <= start <= end <= max(calendar):
-        expected = {d for d in calendar if start <= d <= end}
-    elif states or bounds:
-        # Without a spanning exchange calendar, every date inside the declared range needs evidence.
-        start_date, end_date = date.fromisoformat(start), date.fromisoformat(end)
-        expected = {
-            (start_date + timedelta(days=i)).isoformat() for i in range((end_date - start_date).days + 1)
-        }
-    else:
-        raise FQDBError("Complete period requires a trusted calendar spanning its full boundaries")
-    if (
-        expected - states.keys() != set(days)
-        or last >= datetime.now(ZoneInfo(schema.timezone)).date().isoformat()
-    ):
+    start = date.fromisoformat(max(first, bounds.get("start_date", first)))
+    end = date.fromisoformat(min(last, bounds.get("end_date", last)))
+    return {(start + timedelta(days=i)).isoformat() for i in range((end - start).days + 1)}
+
+
+def empty_dates(dates, descriptor, calendar=(), *, through=None):
+    """Use explicit declarations and the bounded section of a confirmed calendar."""
+    empty = dates & descriptor.get("period_states", {}).keys()
+    if calendar:
+        sessions = set(calendar)
+        first, last = min(sessions), max(sessions)
+        if through is not None:
+            last = min(last, through)
+        empty.update(d for d in dates - sessions if first <= d <= last)
+    return empty
+
+
+def check_period_dates(schema, frequency, days, first, last, descriptor, *, approved_empty=()):
+    """Require proof for every natural date in the advertised coverage."""
+    check_published_dates(days, descriptor)
+    dates = period_dates(first, last, descriptor)
+    confirmed = empty_dates(dates, descriptor, schema.calendars.get(frequency, ()))
+    missing = dates.difference(days, confirmed, approved_empty)
+    if missing or last >= datetime.now(ZoneInfo(schema.timezone)).date().isoformat():
         raise FQDBError("An unfinished or missing-day period cannot be declared complete")
 
 

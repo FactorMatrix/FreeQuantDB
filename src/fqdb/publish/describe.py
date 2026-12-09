@@ -13,13 +13,12 @@ import pyarrow.parquet as pq
 from ..bt.torrents import create_metadata, make_magnet, torrent_cache_path, validate_daily, verify_pieces
 from ..catalog.magnet import MagnetCatalog, dataset_path, package_path, parse_dataset, parse_package
 from ..catalog.magnet_manifest import json_object
-from ..catalog.models import Entry
+from ..catalog.models import Entry, period_bounds
 from ..catalog.verification import uses_market_minute_index, validate_parquet_schema
 from ..layout import runtime_path
 from ..schema.trading_days import minute_day_groups
 from ..util import FQDBError, atomic_bytes, atomic_json, safe_path, sha256
-from .catalog import _publication_receipt, daily_rows
-from .coverage import check_published_dates
+from .catalog import _confirmed_zeros, _publication_receipt, daily_rows
 
 
 def _package_statistics(path, index):
@@ -50,7 +49,6 @@ def _package_statistics(path, index):
                     counts[item["values"].isoformat()] += item["counts"]
     if not counts or "" in instruments:
         raise FQDBError("Use a period state for empty data, and nonempty identifiers for published rows")
-    check_published_dates(counts, index)
     statistics = {
         "start_date": min(counts), "end_date": max(counts), "rows": rows,
         "instruments": len(instruments), "trading_days": len(counts),
@@ -83,13 +81,9 @@ def describe_public_package(store, catalog_path, input_path):
         )
         entry = replace(entry, size=path.stat().st_size, magnet=make_magnet(entry))
         receipt = _publication_receipt(store, entry, "authored")
-        previous = json_object(receipt.read_bytes())["package"].get("daily_rows", {}) if receipt.is_file() else {}
-        bounds = index.get("provided_range", {})
-        stats["daily_rows"] = daily_rows(
-            counts, max(min(previous, default=min(counts)), bounds.get("start_date", "")),
-            min(max(previous, default=max(counts)), bounds.get("end_date", "9999-12-31")),
-            period_states=index.get("period_states"), previous=previous,
-        )
+        first, last = period_bounds(entry.period_kind, entry.period)
+        previous = json_object(receipt.read_bytes())["package"]["daily_rows"] if receipt.is_file() else {}
+        stats["daily_rows"] = daily_rows(counts, first, last, index, approved_empty=_confirmed_zeros(previous))
         descriptor = stats | {"size_bytes": entry.size, "sha256": sha256(path), "magnet": entry.magnet}
         parse_package(catalog_path, descriptor, require_magnet=True)
         info = validate_daily(payload, entry, store.root)
@@ -109,5 +103,5 @@ def describe_public_package(store, catalog_path, input_path):
         if active is None or active[0].info_hash != entry.info_hash:
             raise FQDBError("A newer local package revision is already active")
         MagnetCatalog(store.root).write_package(scope, period, descriptor)
-        atomic_json(receipt, {"package": descriptor, "dates": sorted(counts)})
+        atomic_json(receipt, {"package": descriptor})
     return {"path": catalog_path, "info_hash": entry.info_hash, "package": descriptor, "external_publication": False}

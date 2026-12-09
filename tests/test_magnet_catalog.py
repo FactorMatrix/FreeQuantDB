@@ -48,7 +48,11 @@ def description(day, identity=None, **stats):
     }
     if identity:
         body["magnet"] = "magnet:?xt=urn:btih:" + identity * 40
-    return body | stats
+    body.update(stats)
+    if "daily_rows" not in body:
+        last = body["end_date"]
+        body["daily_rows"] = {day: body["rows"]} if last == day else {day: 1, last: body["rows"] - 1}
+    return body
 
 
 def write(root, relative, body):
@@ -472,7 +476,9 @@ def test_manual_import_inspects_actual_parquet_and_reports_specific_defects(data
     assert package["local_status"] == "available" and package["magnet_status"] == "missing"
     assert package["coverage_status"] == "verified" and package["observed"] == package["expected"]
     assert catalog.scan()["packages"][0]["coverage_status"] == "verified"
-    write(catalog.directory, ANNUAL, local | {"magnet": "irrelevant", "rows": 3, "instruments": 3})
+    write(catalog.directory, ANNUAL, local | {
+        "magnet": "irrelevant", "rows": 3, "instruments": 3, "daily_rows": {DAY: 3},
+    })
     write(catalog.directory, DATASET, DATASET_BODY | {"fields": ["instrument", "trading_date", "other"]})
     wrong = catalog.scan(deep=True, path=ANNUAL)["packages"][0]
     assert wrong["magnet_status"] == "invalid" and wrong["coverage_status"] == "mismatch"

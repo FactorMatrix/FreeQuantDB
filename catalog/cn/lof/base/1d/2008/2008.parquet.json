@@ -7,6 +7,7 @@
   "size_bytes": 863453,
   "magnet": "magnet:?xt=urn:btih:775de24fa264d217c2e2a9bd7c3ce20b8c7b43bc&dn=2008.parquet",
   "daily_rows": {
+    "2008-01-01": 0,
     "2008-01-02": 25,
     "2008-01-03": 25,
     "2008-01-04": 25,

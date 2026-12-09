@@ -7,6 +7,7 @@
   "size_bytes": 5013065,
   "magnet": "magnet:?xt=urn:btih:574f0ca2fdafcf0d112849a789e4da4bf7629a88&dn=2014.parquet",
   "daily_rows": {
+    "2014-01-01": 0,
     "2014-01-02": 370,
     "2014-01-03": 370,
     "2014-01-04": 0,

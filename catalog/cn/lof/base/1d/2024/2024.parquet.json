@@ -7,6 +7,7 @@
   "size_bytes": 3977366,
   "magnet": "magnet:?xt=urn:btih:ce1d8b178a08db42bc3aac66378a432fcc206380&dn=2024.parquet",
   "daily_rows": {
+    "2024-01-01": 0,
     "2024-01-02": 390,
     "2024-01-03": 390,
     "2024-01-04": 390,

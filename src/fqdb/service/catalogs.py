@@ -1,13 +1,12 @@
 """Connect the file catalog to explicit download and refresh operations."""
 
-from bisect import bisect_left, bisect_right
 from calendar import monthrange
-from collections import defaultdict
 from dataclasses import replace
 from datetime import date
 from stat import S_ISREG
 
 from ..bt.torrents import MAX_METADATA, torrent_cache_path, validate_daily, verify_pieces
+from ..catalog.calendar import published_days
 from ..catalog.magnet import MagnetCatalog, default_catalog_source
 from ..catalog.models import Entry
 from ..catalog.remote import source_root
@@ -38,7 +37,8 @@ def scope_bounds(start_date=None, end_date=None, year=None, month=None):
 
 def select_periods(packages, first, last):
     """Prefer canonical archive packages over overlapping smaller packages."""
-    selected = defaultdict(list)
+    selected = []
+    covered = set()
     kind_order = {"year": 0, "month": 1, "day": 2}
 
     def priority(item):
@@ -46,13 +46,12 @@ def select_periods(packages, first, last):
         return unavailable, kind_order[item["period_kind"]], item["path"]
 
     for package in sorted(packages, key=priority):
-        lower, upper = max(package["start_date"], first or ""), min(package["end_date"], last or "9999-12-31")
-        year = package["period"][:4]
-        if any(start <= lower <= upper <= end for start, end, _ in selected[year]):
+        days = _data_dates(package, first, last)
+        if days <= covered:
             continue
-        selected[year].append((lower, upper, package))
-    rows = (item for group in selected.values() for item in group)
-    return [package for _, _, package in sorted(rows, key=lambda result: result[:2])]
+        covered.update(days)
+        selected.append(package)
+    return sorted(selected, key=lambda package: (package["start_date"], package["end_date"]))
 
 
 def preferred_packages(candidates, *, granularity=None, year=None, month=None, allow_daily_fallback=False):
@@ -80,50 +79,30 @@ def _scope_snapshot(snapshot, dataset, frequency, first, last):
         for d, state in sorted(descriptor.get("period_states", {}).items())
         if (not first or first <= d) and (not last or d <= last)
     }
-    declared = list(states)
     lower = max(first or "", provided["start_date"] if provided else "")
     upper = min(last or "9999-12-31", provided["end_date"] if provided else "9999-12-31")
-    packages = []
-    for item in snapshot["packages"]:
-        if item["scope"] != scope or not item["start_date"] or not item["end_date"]:
-            continue
-        start, end = max(item["start_date"], lower), min(item["end_date"], upper)
-        if start > end:
-            continue
-        if declared:
-            blocked = bisect_right(declared, end) - bisect_left(declared, start)
-            if blocked == (date.fromisoformat(end) - date.fromisoformat(start)).days + 1:
-                continue
-        packages.append(item)
+    scoped = [item for item in snapshot["packages"] if item["scope"] == scope]
+    observed = published_days(scoped, lower, upper)
+    for value, (_, count) in observed.items():
+        if count:
+            states.pop(value, None)
+        else:
+            states[value] = "empty"
+    packages = [item for item in scoped if _data_dates(item, lower, upper) - states.keys()]
     return packages, descriptor, states, provided
 
 
 def _empty_plan_status(preview):
     first, last = preview["start_date"], preview["end_date"]
-    provided = preview["provided_range"]
-    if provided and ((last and last < provided["start_date"]) or (first and first > provided["end_date"])):
-        return "not_provided"
-    if preview["source_unpublished"]:
-        return "source_unpublished"
     states = preview["period_states"]
     if first and last and len(states) == (date.fromisoformat(last) - date.fromisoformat(first)).days + 1:
-        distinct = set(states.values())
-        if len(distinct) == 1:
-            return distinct.pop()
-        return "not_listed"
-    if provided and (first or last):
-        return "source_unpublished"
-    return "not_listed"
+        return "empty"
+    return "no_data"
 
 
-def _package_dates(package, first, last, calendar):
-    start, end = package["start_date"], package["end_date"]
-    possible = dates(max(start, first or start), min(end, last or end))
-    if calendar and calendar[0] <= start <= end <= calendar[-1]:
-        sessions = calendar[bisect_left(calendar, start) : bisect_right(calendar, end)]
-        if len(sessions) == package["trading_days"]:
-            return {d for d in sessions if (not first or first <= d) and (not last or d <= last)}
-    return set(possible)
+def _data_dates(package, first, last):
+    lower, upper = first or "0001-01-01", last or "9999-12-31"
+    return {day for day, count in package["daily_rows"].items() if count and lower <= day <= upper}
 
 
 class Catalogs:
@@ -290,7 +269,6 @@ class Catalogs:
             ),
             "period_states": period_states,
             "provided_range": provided,
-            "source_unpublished": [d for d, state in period_states.items() if state == "unpublished"],
             "catalog_empty": not items,
             "calendar": "known_within_declared_range" if calendar else "pending",
             "expected_kind": expected,
@@ -373,7 +351,6 @@ class Catalogs:
         if schema is None:
             # Generic scopes establish local coverage by exact package identity.
             return [package for package in selected if package["info_hash"] not in ready]
-        calendar = sorted(set(schema.calendars.get(frequency) or ()))
         candidates = []
         for package in selected:
             identity = package["info_hash"]
@@ -385,7 +362,7 @@ class Catalogs:
             )
             exact_parent = revision or package.get("rollup")
             candidates.append(
-                (package, None if exact_parent else _package_dates(package, first, last, calendar))
+                (package, None if exact_parent else _data_dates(package, first, last))
             )
 
         wanted = set().union(*(days for _, days in candidates if days is not None))

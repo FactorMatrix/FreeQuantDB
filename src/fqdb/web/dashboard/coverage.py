@@ -5,10 +5,9 @@ from collections import Counter, defaultdict
 from datetime import date
 import re
 
-from ...service.transfers import WORK_STATES
+from ...catalog.calendar import published_days
 from ...util import FQDBError
 from ...validation.coverage import dates
-from .record_counts import RecordCounts
 
 
 def service_date():
@@ -26,12 +25,6 @@ def _number(value, minimum, maximum, field):
 
 def event_dataset(index):
     return index.get("kind") == "event"
-
-
-def _state(counts):
-    if len(counts) == 1:
-        return next(iter(counts))
-    return "mixed" if counts else "not_listed"
 
 
 def _covers(parent, child):
@@ -95,32 +88,20 @@ def period_progress(packages, *, events, current_year=None):
     return counts_by_year, spans_by_year
 
 
-def _day_result(package, rows, declaration, fallback):
-    status = package["status"] if package else None
-    task_state = ((package or {}).get("task") or {}).get("status")
-    downloading = status == "downloading" or (status == "no_peers" and task_state in WORK_STATES)
-    transfer = "revision" if status == "revision" else "downloading" if downloading else None
-    if rows == 0 or (rows is None and declaration in ("empty", "non_session")):
-        state = "non_session" if declaration == "non_session" else "empty"
-        replacement = package and (status == "revision" or package.get("version_status") == "new_version")
-        return state, 0, "covered", status, (transfer if replacement else None) or "no_increment"
-    if rows is not None:
-        if status == "local":
-            return "observed", rows, "covered", status, "ready"
-        availability = "not_downloaded" if status in ("missing", "no_peers") else "unknown"
-        return "listed", rows, "covered", status, transfer or availability
-    state = declaration or fallback
-    source = state if state in ("unpublished", "not_provided") else "unknown"
-    return state, None, source, None, "unknown"
+def _day_result(period, package, rows):
+    result = {"period": period, "rows": rows, "download_status": None}
+    if rows:
+        return result | {
+            "data_status": "data",
+            "download_status": "ready" if package["local_status"] == "available" else "missing",
+            "path": package["path"],
+        }
+    return result | {"data_status": "empty" if rows == 0 else "no_data"}
 
 
 def _revision_periods(package, cutoff):
     yield package["period"][:4]
-    if package.get("daily_rows"):
-        yield from {day[:7].replace("-", "") for day in package["daily_rows"] if day <= cutoff}
-    else:
-        first, last = package["start_date"], min(package["end_date"], cutoff)
-        yield from (f"{first[:4]}{month:02}" for month in range(int(first[5:7]), int(last[5:7]) + 1))
+    yield from {day[:7].replace("-", "") for day, count in package["daily_rows"].items() if count and day <= cutoff}
 
 
 def dataset_coverage(store, index, packages, first_year=None, last_year=None, year=None, month=None):
@@ -150,12 +131,11 @@ def dataset_coverage(store, index, packages, first_year=None, last_year=None, ye
         "days": [],
     }
     states = index.get("period_states", {})
-    provided = index.get("provided_range")
+    provided = index.get("provided_range", {})
     latest_package = max((p["end_date"] for p in packages), default=None)
-    declaration_dates = list(states) + (list(provided.values()) if provided else [])
+    declaration_dates = list(states) + list(provided.values())
     earliest = min([p["start_date"] for p in packages] + declaration_dates, default=None)
     latest = max([p["end_date"] for p in packages] + declaration_dates, default=None)
-    declared_periods = {day[:length].replace("-", "") for day in states for length in (4, 7)}
     last = min(last or today.year, today.year)
     first = min(first, today.year) if first else max(1, last - 9)
     if last - first >= 100:
@@ -190,52 +170,39 @@ def dataset_coverage(store, index, packages, first_year=None, last_year=None, ye
             default=1,
         )
     prefix = f"{year}{focus_month:02}"
-    records = RecordCounts(packages, first, last, cutoff)
-    coarse = [p for p in annual if p["period_kind"] != "day"]
-    day_paths = {p["period"]: p["path"] for p in annual if p["period_kind"] == "day"}
+    range_start = max(f"{first:04}-01-01", provided.get("start_date", "0001-01-01"))
+    range_end = min(f"{last:04}-12-31", cutoff, provided.get("end_date", "9999-12-31"))
+    records = published_days(packages, range_start, range_end)
+
+    def daily_record(day):
+        return records.get(day, (None, 0 if states.get(day) == "empty" else None))
 
     def bucket(period, start, end):
-        end = min(end, cutoff)
-        tally = counts.get(period, {})
-        state = _state(tally)
-        outside = provided and (end < provided["start_date"] or start > provided["end_date"])
-        if outside:
-            state = "not_provided"
-        elif not tally:
-            if period in declared_periods:
-                state = "declared"
-            elif len(period) > 4 and any(
-                len(p["period"]) < len(period) and p["start_date"] <= end and p["end_date"] >= start
-                for p in coarse
-            ):
-                state = "bundled"
-            elif provided:
-                state = "unpublished"
-            elif earliest and (end < earliest or start > latest):
-                state = "outside_range"
-        if len(period) == 8:
-            package, rows = (None, None) if outside else records.days.get(start, (None, None))
-            declaration = "not_provided" if outside else states.get(start)
-            state, rows, source, status, calendar_status = _day_result(package, rows, declaration, state)
-            row = {
-                "period": period, "counts": dict(tally), "state": state, "rows": rows,
-                "source_status": source, "package_status": status, "calendar_status": calendar_status,
-            }
-            if calendar_status == "revision":
-                row["path"] = package["path"]
-            return row
-        rows = None if outside else records.total(period)
-        if not outside and rows in (None, 0) and (states or rows == 0):
-            if all(
-                records.days[d][1] == 0 if d in records.days else states.get(d) in ("empty", "non_session")
-                for d in dates(start, end)
-            ):
-                state, rows = "empty", 0
-        row = {"period": period, "counts": dict(tally), "state": state, "rows": rows}
+        rows = data_days = empty_days = missing_days = 0
+        for day in dates(max(start, range_start), min(end, range_end)):
+            _, count = daily_record(day)
+            if count is None:
+                missing_days += 1
+            elif count:
+                data_days += 1
+                rows += count
+            else:
+                empty_days += 1
+        all_declared = bool(data_days or empty_days) and not missing_days
+        row = {
+            "period": period,
+            "counts": dict(counts.get(period, {})),
+            "rows": rows if data_days or all_declared else None,
+            "data_status": "data" if data_days else "empty" if all_declared else "no_data",
+            "complete": all_declared and end < cutoff,
+            "data_days": data_days,
+            "empty_days": empty_days,
+            "missing_days": missing_days,
+        }
         if period in kinds:
             row["kinds"] = dict(kinds[period])
         revision_paths = revisions.get(period)
-        if not outside and revision_paths:
+        if revision_paths:
             row["revision_paths"] = revision_paths
         return row
 
@@ -244,17 +211,13 @@ def dataset_coverage(store, index, packages, first_year=None, last_year=None, ye
         bucket(f"{year}{m:02}", f"{year}-{m:02}-01", f"{year}-{m:02}-{monthrange(focus, m)[1]:02}")
         for m in range(1, last_month + 1)
     ]
-    days = []
     last_day = (
         today.day if (focus, focus_month) == (today.year, today.month) else monthrange(focus, focus_month)[1]
     )
-    for n in range(1, last_day + 1):
-        day = date(focus, focus_month, n).isoformat()
-        period = prefix + f"{n:02}"
-        row = bucket(period, day, day)
-        if period in day_paths:
-            row.setdefault("path", day_paths[period])
-        days.append(row)
+    days = [
+        _day_result(prefix + f"{n:02}", *daily_record(date(focus, focus_month, n).isoformat()))
+        for n in range(1, last_day + 1)
+    ]
     return result | {
         "first_year": earliest[:4] if earliest else None,
         "last_year": latest[:4] if latest else None,

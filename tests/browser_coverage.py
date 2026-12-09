@@ -75,7 +75,7 @@ def prepare_periods(root):
     annual["daily_rows"]["2026-02-04"] = 0
     atomic_json(annual_path, annual)
     remote = package("2026-11-16", "2026-11-19", 1200, "magnet:?xt=urn:btih:" + "55" * 20) | {
-        "rows": 2, "trading_days": 2,
+        "rows": 2, "trading_days": 2, "daily_rows": {"2026-11-16": 1, "2026-11-19": 1},
     }
     atomic_json(config.root / "catalog" / package_path("cn/stock/base/1d", "202611"), remote)
 
@@ -90,6 +90,7 @@ def prepare_periods(root):
             pq.write_table(table, data)
             descriptor = package(days[0], days[-1], data.stat().st_size) | {
                 "rows": len(days), "trading_days": len(days),
+                "daily_rows": dict.fromkeys(days, 1),
             }
             atomic_json(config.root / "catalog" / relative, descriptor)
 
@@ -107,31 +108,42 @@ def prepare_periods(root):
         config.root / "catalog" / package_path("xx/market/calendar/daily", "20240519"),
         package("2024-05-19", "2024-05-19", 1200, "magnet:?xt=urn:btih:" + "66" * 20),
     )
+    calendar_index = config.root / "catalog" / dataset_path("xx/market/calendar/daily")
+    calendar = json.loads(calendar_index.read_bytes())
+    calendar["period_states"] = {
+        day: "empty" for n in range(365)
+        if (day := (date(2003, 1, 1) + timedelta(days=n)).isoformat()) != "2003-05-14"
+    }
+    atomic_json(calendar_index, calendar)
     declared = "xx/stock/notices/daily"
     atomic_json(
         config.root / "catalog" / dataset_path(declared),
         dataset("合成披露日历", ["symbol", "date"], "symbol", "date") | {
-            "provided_range": {"start_date": "2002-01-01", "end_date": "2026-06-10"},
-            "kind": "event", "period_states": {
-                "2001-05-04": "not_provided", "2026-06-04": "empty",
-                "2026-06-05": "unpublished", "2026-06-06": "not_provided",
-            },
+            "provided_range": {"start_date": "2001-01-01", "end_date": "2026-06-10"},
+            "kind": "event", "period_states": {"2026-06-04": "empty"},
         },
     )
     add_record_count_fixture(config.root)
     return Client(config.root)
 
 
-def expect_day(tile, status, rows=None):
-    labels = {"ready": "就绪", "downloading": "下载中", "no_increment": "无增量",
-              "unknown": "未知", "not_downloaded": "可下载", "revision": "需替换"}
-    expect(tile).to_have_attribute("data-calendar-status", status)
-    expect(tile.locator(".coverage-period-state")).to_have_text(labels[status])
+def expect_day(tile, state, rows=None, *, download=None):
+    data_labels = {"data": "有数据", "empty": "无增量", "no_data": "无数据"}
+    download_labels = {"ready": "就绪", "missing": "可下载"}
+    expect(tile).to_have_attribute("data-data-status", state)
+    expect(tile.locator(".coverage-period-state")).to_have_text(data_labels[state])
     records = tile.locator(".coverage-period-records")
     if rows is None:
         expect(records).to_have_count(0)
     else:
         expect(records).to_have_text(f"{rows} 条")
+    local = tile.locator(".coverage-period-download")
+    if download is None:
+        assert tile.get_attribute("data-download-status") is None
+        expect(local).to_have_count(0)
+    else:
+        expect(tile).to_have_attribute("data-download-status", download)
+        expect(local).to_have_text(download_labels[download])
 
 
 def calendar_background(element):
@@ -148,7 +160,7 @@ def check_calendar_colors(details, ready, empty):
         details.page.emulate_media(color_scheme=theme)
         dark, pale = calendar_background(ready), calendar_background(empty)
         assert dark == calendar_background(details.locator(".coverage-key .is-local"))
-        assert pale == calendar_background(details.locator(".coverage-key .is-no-data"))
+        assert pale == calendar_background(details.locator(".coverage-key .is-empty"))
         for red, green, blue, alpha in (dark, pale):
             assert green > max(red, blue) and alpha == 255, (theme, dark, pale)
         assert pale[1] - dark[1] >= 64, (theme, dark, pale)
@@ -163,11 +175,11 @@ def check_downloading_day(page, client):
     month = details.locator('[data-coverage-month="202405"]')
     month.click()
     day = details.locator('[data-coverage-day="20240519"]')
-    expect_day(day, "not_downloaded", 1)
+    expect_day(day, "data", 1, download="missing")
     # The isolated gateway only listens on loopback and peer discovery is disabled.
     client.call("download_package", {"catalog_path": package_path(scope, "20240519")})
     month.click()
-    expect_day(day, "downloading", 1)
+    expect_day(day, "data", 1, download="missing")
     details.get_by_role("button", name="关闭", exact=True).click()
 
 
@@ -226,15 +238,9 @@ def check_revision_download(browser, root):
             annual_progress.click()
             expect(year).to_have_attribute("data-needs-overwrite", re.compile(".*"))
             expect(month).to_have_attribute("data-needs-overwrite", re.compile(".*"))
-            expect_day(day, "revision", 3)
-            expect_day(details.locator('[data-coverage-day="20240207"]'), "unknown")
-            revision_key = details.locator(".coverage-key .is-revision")
-            for theme in ("light", "dark"):
-                page.emulate_media(color_scheme=theme)
-                red, green, blue, alpha = calendar_background(day)
-                assert [red, green, blue, alpha] == calendar_background(revision_key)
-                assert red > max(green, blue) and alpha == 255
-            page.emulate_media(color_scheme=None)
+            expect_day(day, "data", 3, download="missing")
+            expect_day(details.locator('[data-coverage-day="20240207"]'), "empty")
+            expect_day(details.locator('[data-coverage-day="20240209"]'), "no_data")
 
             def assert_archive(button):
                 with page.expect_response("**/api/console/package?**") as response:
@@ -259,7 +265,7 @@ def check_revision_download(browser, root):
 
             page.reload()
             annual_progress.click()
-            expect_day(day, "downloading", 3)
+            expect_day(day, "data", 3, download="missing")
             connect_sender()
             finished = receiver.wait(pending, timeout=45)
             assert finished["status"] == "complete", finished
@@ -269,7 +275,7 @@ def check_revision_download(browser, root):
             page.reload()
             expect(annual_progress.locator(".coverage-revision-count")).to_have_count(0)
             annual_progress.click()
-            expect_day(day, "ready", 3)
+            expect_day(day, "data", 3, download="ready")
             expect(details.locator("[data-needs-overwrite], [data-coverage-revision]")).to_have_count(0)
             assert not errors, errors
         finally:
@@ -413,7 +419,7 @@ def check_record_counts(page, root, *, touch=False):
 
     activate(trigger)
     details = page.locator("#coverage-details:modal")
-    expect(details.locator(".coverage-key")).to_have_text(["就绪", "下载中", "无增量", "未知", "可下载", "需替换"])
+    expect(details.locator(".coverage-key")).to_have_text(["有数据 · 就绪", "有数据 · 可下载", "无增量", "无数据"])
 
     def tile(kind, period):
         return details.locator(f'button[data-coverage-{kind}="{period}"]')
@@ -421,29 +427,21 @@ def check_record_counts(page, root, *, touch=False):
     # February and its first day exist as separate copies of records already in the annual file.
     activate(tile("year", "2024"))
     expect(tile("year", "2024").locator(".coverage-period-records")).to_have_text("6 条")
+    expect(tile("year", "2024")).to_have_attribute("data-complete", "false")
     for month in ("202402", "202403"):
         expect(tile("month", month).locator(".coverage-period-records")).to_have_text("3 条")
-    expect(tile("month", "202403")).to_contain_text("归档内")
+    expect(tile("month", "202403")).to_have_attribute("data-complete", "true")
     activate(tile("month", "202403"))
     catalog_zero = tile("day", "20240302")
-    expect_day(catalog_zero, "no_increment", 0)
+    expect_day(catalog_zero, "empty")
     activate(tile("month", "202402"))
-    expect_day(tile("day", "20240206"), "ready", 2)
-    expect(tile("day", "20240206")).to_have_attribute("data-source-status", "covered")
-    expect_day(tile("day", "20240208"), "ready", 1)
+    expect_day(tile("day", "20240206"), "data", 2, download="ready")
+    expect_day(tile("day", "20240208"), "data", 1, download="ready")
     empty = tile("day", "20240207")
-    expect_day(empty, "no_increment", 0)
-    expect(empty).to_have_attribute("data-source-status", "covered")
+    expect_day(empty, "empty")
     check_calendar_colors(details, tile("day", "20240206"), empty)
-    expect_day(tile("day", "20240210"), "unknown")
-    outside = tile("day", "20240204")
-    expect_day(outside, "unknown")
-    expect(outside).to_have_attribute("data-source-status", "not_provided")
-    expect(outside).not_to_contain_text("0 条")
-    unpublished = tile("day", "20240205")
-    expect_day(unpublished, "unknown")
-    expect(unpublished).to_have_attribute("data-source-status", "unpublished")
-    expect(unpublished).not_to_contain_text("0 条")
+    for day in ("20240210", "20240204", "20240205"):
+        expect_day(tile("day", day), "no_data")
     assert details.evaluate("dialog => dialog.scrollWidth <= dialog.clientWidth")
     empty.scroll_into_view_if_needed()
     page.screenshot(path=str(root / ("touch-record-counts.png" if touch else "desktop-record-counts.png")))
@@ -604,15 +602,13 @@ def check_boards(page, root):
     assert desktop_year_rows >= 2
     tile("year", "2001").click()
     tile("month", "200105").click()
-    expect(tile("day", "20010504")).to_have_attribute("data-source-status", "not_provided")
+    expect_day(tile("day", "20010504"), "no_data")
     tile("year", "2026").click()
     tile("month", "202606").click()
     expect(tile("month", "202606")).to_have_attribute("aria-pressed", "true")
-    expect_day(tile("day", "20260604"), "no_increment", 0)
-    for period, source in (("20260603", "unpublished"), ("20260605", "unpublished"),
-                           ("20260606", "not_provided"), ("20260611", "not_provided")):
-        expect_day(tile("day", period), "unknown")
-        expect(tile("day", period)).to_have_attribute("data-source-status", source)
+    expect_day(tile("day", "20260604"), "empty")
+    for period in ("20260603", "20260605", "20260606", "20260611"):
+        expect_day(tile("day", period), "no_data")
     close_details(scope_button(declared))
     scope_button(market).click()
     check_calendar_stages(details_panel)
@@ -651,23 +647,24 @@ def check_boards(page, root):
     expect(tile("year", "2026").locator(".coverage-mark.is-local")).to_have_count(2)
     expect(tile("year", "2026").locator(".coverage-mark.is-missing")).to_have_count(1)
     expect(tile("year", "2025").locator(".coverage-mark")).to_have_count(0)
-    expect(tile("year", "2025").locator(".coverage-period-state")).to_have_text("未知")
+    expect(tile("year", "2025").locator(".coverage-period-state")).to_have_text("无数据")
     tile("year", "2025").click()
     expect(tile("year", "2025")).to_have_attribute("aria-pressed", "true")
     expect(tile("year", "2026")).to_have_attribute("aria-pressed", "false")
-    expect(tile("month", "202501").locator(".coverage-period-state")).to_have_text("未知")
+    expect(tile("month", "202501").locator(".coverage-period-state")).to_have_text("无数据")
     tile("year", "2026").click()
     expect(tile("year", "2026")).to_have_attribute("aria-pressed", "true")
     expect(page.locator("#coverage-detail-total")).to_contain_text(re.compile(r"3\s*/\s*4"))
     for kind in ("1 年包", "1 月包", "1 日包"):
         expect(tile("year", "2026")).to_have_attribute("aria-label", re.compile(kind))
     expect(tile("month", "202611")).to_contain_text("1/2")
-    expect(tile("month", "202611")).to_contain_text("条数未知")
-    expect(tile("month", "202609").locator(".coverage-period-state")).to_have_text("未知")
+    expect(tile("month", "202611")).to_have_attribute("data-complete", "false")
+    expect(tile("month", "202611")).to_contain_text("缺 27 天")
+    expect(tile("month", "202609").locator(".coverage-period-state")).to_have_text("无数据")
     tile("month", "202611").click()
-    expect(tile("day", "20261118")).to_have_attribute("data-package-status", "local")
-    unknown = tile("day", "20261119")
-    expect_day(unknown, "unknown")
+    expect_day(tile("day", "20261118"), "data", 3, download="ready")
+    expect_day(tile("day", "20261119"), "data", 1, download="missing")
+    expect_day(tile("day", "20261120"), "no_data")
     tile("day", "20261118").click()
     package_detail = page.locator("#package-detail")
     expect(package_detail).to_contain_text("2026-11-18")
@@ -680,16 +677,15 @@ def check_boards(page, root):
     page.keyboard.press("Escape")
     expect(package_detail).to_be_hidden()
     expect(page.locator("#coverage-details:modal")).to_be_visible()
-    tile("day", "20261119").click()
-    expect(page.locator("#coverage-day-detail")).to_have_text("2026-11-19 · 未知")
+    tile("day", "20261120").click()
+    expect(page.locator("#coverage-day-detail")).to_have_text("2026-11-20 · 无数据")
     expect(page.locator("#package-detail")).to_be_hidden()
     page.screenshot(path=str(root / "mixed-year.png"))
     tile("month", "202602").click()
     expect(tile("month", "202602").locator(".coverage-mark")).to_have_count(0)
     for period in ("20260203", "20260205"):
-        expect(tile("day", period)).to_have_attribute("data-source-status", "covered")
-        expect(tile("day", period)).to_have_attribute("aria-label", re.compile("本地有数据|就绪"))
-    expect_day(tile("day", "20260204"), "no_increment", 0)
+        expect_day(tile("day", period), "data", 3, download="ready")
+    expect_day(tile("day", "20260204"), "empty")
     close_details(year)
 
     scope_button(events).click()
@@ -699,21 +695,21 @@ def check_boards(page, root):
     expect(coverage.locator("section[data-coverage-stage]")).to_have_count(3)
     tile("month", "202611").click()
     expect(tile("month", "202611")).to_have_attribute("aria-pressed", "true")
-    expect(tile("day", "20261103")).to_have_attribute("data-package-status", "local")
+    expect_day(tile("day", "20261103"), "data", 1, download="ready")
     page.screenshot(path=str(root / "sparse-events.png"))
     tile("day", "20261103").click()
     expect(page.locator("#package-detail")).to_contain_text("2026-11-03")
     page.locator("#close-package").click()
     tile("month", "202603").click()
-    expect(tile("day", "20260318")).to_have_attribute("data-package-status", "local")
+    expect_day(tile("day", "20260318"), "data", 1, download="ready")
     tile("year", "2024").click()
     expect(tile("year", "2024")).to_have_attribute("aria-pressed", "true")
     expect(tile("year", "2024")).to_have_attribute("aria-label", re.compile("1 年包"))
     tile("month", "202404").click()
-    expect_day(tile("day", "20240415"), "unknown")
+    expect_day(tile("day", "20240415"), "data", 1, download="ready")
     tile("year", "2025").click()
     expect(tile("year", "2025")).to_have_attribute("aria-pressed", "true")
-    expect(tile("month", "202501").locator(".coverage-period-state")).to_have_text("未知")
+    expect(tile("month", "202501").locator(".coverage-period-state")).to_have_text("无数据")
     close_details(scope_button(events))
     calendar_days = progress(calendar, "day")
     calendar_days.click()
@@ -724,10 +720,9 @@ def check_boards(page, root):
     expect(year_bar).to_have_attribute("value", "18")
     expect(page.locator("#coverage-selected-name")).to_contain_text("合成日历")
     tile("month", "202602").click()
-    expect(tile("day", "20260203")).to_have_attribute("data-package-status", "local")
-    expect(tile("day", "20260205")).to_have_attribute("data-package-status", "local")
-    expect(tile("day", "20260204")).to_have_attribute("aria-label", "2026-02-04 · 未知")
-    expect(tile("day", "20260204")).to_have_attribute("data-source-status", "unknown")
+    expect_day(tile("day", "20260203"), "data", 1, download="ready")
+    expect_day(tile("day", "20260205"), "data", 1, download="ready")
+    expect_day(tile("day", "20260204"), "no_data")
     close_details(calendar_days)
     page.set_viewport_size({"width": 390, "height": 844})
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -751,8 +746,13 @@ def check_boards(page, root):
     expect_years(2003)
     assert check_year_layout(details_panel) > desktop_year_rows
     tile("year", "2003").click()
+    expect(tile("year", "2003")).to_have_attribute("data-complete", "true")
     tile("month", "200305").click()
-    expect_day(tile("day", "20030514"), "ready", 1)
+    expect(tile("month", "200305")).to_have_attribute("data-complete", "true")
+    expect_day(tile("day", "20030514"), "data", 1, download="ready")
+    days = details_panel.locator("[data-coverage-day]")
+    expect(days).to_have_count(31)
+    expect(details_panel.locator('[data-coverage-day][data-data-status="empty"]')).to_have_count(30)
     assert details_panel.evaluate("element => element.scrollWidth <= element.clientWidth")
     page.screenshot(path=str(root / "historical-period-mobile.png"))
     close_details(scope_button(calendar))

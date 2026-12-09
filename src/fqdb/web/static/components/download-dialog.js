@@ -3,10 +3,8 @@ import { bindPackages, packageColumns } from "./packages.js";
 
 const modes = [["day", "单日"], ["month", "整月"], ["year", "整年"], ["range", "日期范围"]];
 const unavailable = {
-  empty: "所选日期已确认无数据，共 0 条。",
-  non_session: "所选日期为非交易日，共 0 条。",
-  not_provided: "发布者不提供所选日期的数据。",
-  source_unpublished: "所选日期尚未发布。",
+  empty: "所选日期无增量。",
+  no_data: "所选日期无数据。",
 };
 
 function dateInputs(mode, start, end) {

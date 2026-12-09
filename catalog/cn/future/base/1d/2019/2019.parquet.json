@@ -7,6 +7,7 @@
   "size_bytes": 6856943,
   "magnet": "magnet:?xt=urn:btih:f75f8742466034b8c635abeeaf8545e89323ba43&dn=2019.parquet",
   "daily_rows": {
+    "2019-01-01": 0,
     "2019-01-02": 531,
     "2019-01-03": 532,
     "2019-01-04": 532,

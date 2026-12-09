@@ -129,7 +129,6 @@ class OperationViews:
         offset, limit = args.pop("offset", 0), args.pop("limit", 50)
         result = self.owner.dispatch("plan", args)
         items = result.pop("items")
-        unpublished = result.pop("source_unpublished", [])
         return (
             page(items, offset, limit)
             | result
@@ -138,7 +137,5 @@ class OperationViews:
                 "revision": sum(i["action"] == "revision" for i in items),
                 "to_download": sum(i["action"] in ("revision", "verify_or_download") for i in items),
                 "no_magnet": sum(i["action"] == "no_magnet" for i in items),
-                "source_unpublished": unpublished[:50],
-                "source_unpublished_count": len(unpublished),
             }
         )

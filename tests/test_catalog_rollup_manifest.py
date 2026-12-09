@@ -21,6 +21,7 @@ def package(*inputs):
     return {
         "start_date": "2024-02-01", "end_date": "2024-04-30",
         "rows": 2, "instruments": 1, "trading_days": 2, "size_bytes": 12,
+        "daily_rows": {"2024-02-01": 1, "2024-04-30": 1},
         "sha256": "a" * 64, "magnet": "magnet:?xt=urn:btih:" + "b" * 40,
         "rollup": {
             "format": "fqdb-parquet-v1", "pyarrow": "26.0.1", "piece_size": 262144, "inputs": list(inputs),
@@ -30,7 +31,7 @@ def package(*inputs):
 
 def test_declared_days_survive_publication_and_recipe_inputs_stay_outside_discovery(tmp_path):
     catalog = MagnetCatalog(tmp_path)
-    states = {"2024-02-02": "empty", "2024-02-03": "unpublished", "2024-02-04": "not_provided"}
+    states = {"2024-02-02": "empty"}
     bounds = {"start_date": "2024-02-01", "end_date": "2024-04-30"}
     catalog.write_dataset(SCOPE, DATASET | {"kind": "event", "period_states": states, "provided_range": bounds})
     body = package(source("202402", "1"), source("20240430", "2"))
@@ -75,7 +76,10 @@ def test_rollup_inputs_must_be_unambiguous(inputs):
 
 def test_rollup_targets_require_parent_magnet_sha_and_pinned_writer():
     path = package_path(SCOPE, "202402")
-    body = package(source("20240201", "1"), source("20240229", "2")) | {"end_date": "2024-02-29"}
+    body = package(source("20240201", "1"), source("20240229", "2")) | {
+        "end_date": "2024-02-29",
+        "daily_rows": {"2024-02-01": 1, "2024-02-29": 1},
+    }
     assert parse_package(path, body, require_magnet=True)["rollup"] == body["rollup"]
     for key in ("magnet", "sha256"):
         with pytest.raises(FQDBError):

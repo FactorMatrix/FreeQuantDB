@@ -290,8 +290,6 @@ class Client:
 
     def wait(self, result, timeout=300):
         ids = list(result.get("task_ids", []))
-        if not ids and result.get("status") in ("fallback_required", "source_unpublished"):
-            return result
         deadline = time.monotonic() + timeout
         while ids and time.monotonic() < deadline:
             tasks = {t["id"]: t for t in self.get("/api/status")["tasks"]}
@@ -299,11 +297,6 @@ class Client:
             if any(t["status"] in ("failed", "cancelled", "paused") for t in selected):
                 return result | {"status": "failed", "tasks": selected}
             if all(t["status"] == "complete" for t in selected):
-                return result | {
-                    "status": "source_unpublished"
-                    if result.get("plan", {}).get("source_unpublished")
-                    else "complete",
-                    "tasks": selected,
-                }
+                return result | {"status": "complete", "tasks": selected}
             time.sleep(0.2)
         return result | ({"status": "timeout", "task_ids": ids} if ids else {})

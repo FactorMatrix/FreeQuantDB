@@ -59,7 +59,6 @@ export async function overview(ctx) {
           <div class="coverage-controls" id="coverage-summary" hidden>
             <p class="panel-meta" id="coverage-detail-total"></p>
             <p class="panel-meta coverage-latest" id="coverage-latest"></p>
-            <div class="coverage-footer" role="group" aria-label="覆盖状态图例">${coverageLegend}</div>
           </div>
         </div>
       </dialog>

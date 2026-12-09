@@ -14,11 +14,11 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
+from ..catalog.calendar import published_days
 from ..catalog.models import Entry
 from ..catalog.verification import validate_parquet_schema
 from ..publish.paths import resolve_file
 from ..util import FQDBError, day, safe_path
-from ..validation.coverage import dates
 from .query import MissingDataError
 
 
@@ -83,18 +83,11 @@ def _open_package(store, index, package):
 def _query_packages(index, packages, first, last):
     bounds = index.get("provided_range", {})
     first, last = max(first, bounds.get("start_date", first)), min(last, bounds.get("end_date", last))
-    owners = {}
-    for package in sorted(packages, key=lambda row: len(row["period"])):
-        daily = package.get("daily_rows")
-        days = daily if daily is not None else dates(max(first, package["start_date"]), min(last, package["end_date"]))
-        for value in days:
-            if first <= value <= last:
-                owners[value] = (package, daily is None or daily[value] > 0)
-    states = index.get("period_states", {})
+    owners = published_days(packages, first, last)
     groups = defaultdict(list)
     selected = {}
-    for value, (package, has_records) in sorted(owners.items()):
-        if has_records and value not in states:
+    for value, (package, count) in sorted(owners.items()):
+        if count:
             groups[package["period"]].append(date.fromisoformat(value))
             selected[package["period"]] = package
     return [(selected[period], days) for period, days in groups.items()]

@@ -2,44 +2,19 @@ import { $, $$, categoryLabel, datasetLabel, empty, esc, label, num } from "../u
 import { matchesCatalogScope, mountCatalogTree } from "./catalog-tree.js";
 import { openPackage } from "./packages.js";
 
-const statusOrder = ["local", "missing", "downloading", "no_peers", "revision", "anomaly", "pending"];
-const periodLabels = {
-  bundled: ["包内日期待核实", "待核实"],
-  empty: ["无增量", "无增量"],
-  unpublished: ["尚未发布", "未发布"],
-  not_provided: ["不提供", "不提供"],
-  declared: ["有日期声明", "已声明"],
-  not_listed: ["未知", "未知"],
-  outside_range: ["未知", "未知"],
-};
-const calendarLabels = {
-  ready: "就绪",
-  downloading: "下载中",
-  no_increment: "无增量",
-  revision: label("revision"),
-  unknown: "未知",
-  not_downloaded: label("missing"),
-};
-export const coverageLegend = [
-  ["ready", "is-local"],
-  ["downloading", "is-downloading"],
-  ["no_increment", "is-no-data"],
-  ["unknown", ""],
-  ["not_downloaded", "is-missing"],
-  ["revision", "is-revision"],
-].map(([state, mark]) =>
-  `<span class="coverage-key"><i class="coverage-mark ${mark}" aria-hidden="true"></i>${esc(calendarLabels[state])}</span>`,
+const dataLabels = { data: "有数据", empty: "无增量", no_data: "无数据" };
+const downloadLabels = { ready: "就绪", missing: label("missing") };
+const revisionLabel = label("revision");
+const legend = (items) => items.map(([text, mark]) =>
+  `<span class="coverage-key"><i class="coverage-mark is-${mark}" aria-hidden="true"></i>${esc(text)}</span>`,
 ).join("");
-const daySourceLabels = {
-  covered: "数据源已覆盖",
-  unpublished: "数据源尚未发布",
-  not_provided: "数据源不提供",
-};
-const downloadDetails = {
-  no_peers: "暂无可用节点",
-  anomaly: "文件异常",
-  pending: "暂无有效磁力链接",
-};
+export const coverageLegend = legend([[downloadLabels.ready, "local"], [downloadLabels.missing, "missing"]]);
+const dayLegend = legend([
+  [`${dataLabels.data} · ${downloadLabels.ready}`, "local"],
+  [`${dataLabels.data} · ${downloadLabels.missing}`, "missing"],
+  [dataLabels.empty, "empty"],
+  [dataLabels.no_data, "no-data"],
+]);
 const coverageLevels = [["year", "年", "往年"], ["month", "月", "本年"], ["day", "日", "本月"]];
 const nativeKinds = { year: "年包", month: "月包", day: "日包" };
 const count = (counts) => Object.values(counts).reduce((total, value) => total + value, 0);
@@ -52,28 +27,20 @@ function coverageYears(row, currentYear) {
   return Array.from({ length: currentYear - first + 1 }, (_, i) => String(first + i).padStart(4, "0"));
 }
 
-function countDescription(counts) {
-  return statusOrder.filter((status) => counts[status]).map(
-    (status) => `${label(status)} ${num(counts[status])}`,
-  ).join("，");
+function countDescription(ready, total) {
+  return `${num(ready)}/${num(total)} 个包就绪`;
 }
 
 function packageMarks(counts) {
   const total = count(counts);
-  if (total > 18) return packageProgress(counts, total);
-  return `<span class="coverage-marks" aria-hidden="true">${statusOrder.map((status) =>
-    `<i class="coverage-mark is-${status}"></i>`.repeat(counts[status] || 0)
-  ).join("")}</span>`;
+  const ready = counts.local || 0;
+  if (total > 18) return packageProgress(ready, total);
+  return `<span class="coverage-marks" aria-hidden="true">${'<i class="coverage-mark is-local"></i>'.repeat(ready)
+  }${'<i class="coverage-mark is-missing"></i>'.repeat(total - ready)}</span>`;
 }
 
-function packageProgress(counts, total) {
-  const ready = counts.local || 0;
-  if (!counts.revision)
-    return `<progress class="coverage-progress" value="${ready}" max="${total || 1}" aria-hidden="true"></progress>`;
-  return `<span class="coverage-progress-stack" aria-hidden="true">
-    <progress class="coverage-progress coverage-progress-revised" value="${ready + counts.revision}" max="${total}"></progress>
-    <progress class="coverage-progress coverage-progress-front" value="${ready}" max="${total}"></progress>
-  </span>`;
+function packageProgress(ready, total) {
+  return `<progress class="coverage-progress" value="${ready}" max="${total || 1}" aria-hidden="true"></progress>`;
 }
 
 function progressCell(row, years, level, title) {
@@ -98,7 +65,7 @@ function progressCell(row, years, level, title) {
   const ready = counts.local || 0;
   const revisions = counts.revision || 0;
   const ratio = total ? `${num(ready)}/${num(total)}` : "—";
-  const status = total ? `${ratio} 就绪 · ${countDescription(counts)}` : "暂无单独收录的数据包";
+  const status = total ? countDescription(ready, total) : "暂无单独收录的数据包";
   const firstDate = periodDate(firstPeriod);
   const lastDate = periodDate(lastPeriod);
   const dates = firstDate === lastDate ? [firstDate] : [firstDate, lastDate];
@@ -112,49 +79,50 @@ function progressCell(row, years, level, title) {
     aria-haspopup="dialog" aria-controls="coverage-details" aria-label="${esc(summary)}" title="${esc(summary)}">
     ${range ? `<span class="coverage-progress-range">${rangeMarkup}</span>` : ""}
     <span class="coverage-progress-count">${ratio}</span>
-    ${revisions ? `<span class="coverage-revision-count">${calendarLabels.revision} ${num(revisions)}</span>` : ""}
-    ${packageProgress(counts, total)}
+    ${revisions ? `<span class="coverage-revision-count">${revisionLabel} ${num(revisions)}</span>` : ""}
+    ${packageProgress(ready, total)}
   </button></td>`;
 }
 
-function periodButton(row, level, focus, today) {
-  const { period, counts, state, source_status: source, package_status: packageStatus,
-    calendar_status: calendarStatus = "unknown" } = row;
+function dayButton(row, focus, today) {
+  const { period, rows, data_status: data, download_status: download } = row;
+  const date = periodDate(period);
+  const records = data === "data" ? `${num(rows)} 条` : "";
+  const detail = [date, dataLabels[data], records, downloadLabels[download]].filter(Boolean).join(" · ");
+  return `<button class="coverage-period" type="button" data-coverage-day="${esc(period)}"
+    data-data-status="${esc(data)}" ${download ? `data-download-status="${esc(download)}"` : ""}
+    ${date === today ? 'aria-current="date"' : ""}
+    aria-pressed="${focus === period}" aria-label="${esc(detail)}" title="${esc(detail)}">
+    <strong>${Number(date.slice(-2))}</strong>
+    <span class="coverage-period-state">${dataLabels[data]}</span>
+    ${records ? `<span class="coverage-period-records">${esc(records).replaceAll(",", ",<wbr>")}</span>` : ""}
+    ${download ? `<span class="coverage-period-download">${esc(downloadLabels[download])}</span>` : ""}
+  </button>`;
+}
+
+function periodButton(row, level, focus) {
+  const { period, counts, rows, data_status: data, complete, missing_days: missingDays } = row;
   const total = count(counts);
-  const isDay = level === "day";
-  const needsOverwrite = isDay ? calendarStatus === "revision" : Boolean(row.revision_paths?.length);
-  const exact = Number.isInteger(row.rows);
-  const periodState = !isDay && state === "bundled" && exact
-    ? ["已由归档覆盖", "归档内"]
-    : periodLabels[state] || periodLabels.not_listed;
-  const noData = isDay ? calendarStatus === "no_increment" : state === "empty" && row.rows === 0;
-  const packages = countDescription(counts);
+  const ready = counts.local || 0;
+  const needsOverwrite = Boolean(row.revision_paths?.length);
   const kinds = ["year", "month", "day"].filter((kind) => row.kinds?.[kind]).map(
     (kind) => `${num(row.kinds[kind])} ${nativeKinds[kind]}`,
   ).join(" · ");
   const date = periodDate(period);
-  const records = exact
-    ? `${num(row.rows)} 条`
-    : (!isDay && (total || state === "bundled") ? "条数未知" : "");
-  const text = isDay ? calendarLabels[calendarStatus] : total ? `${num(counts.local || 0)}/${num(total)} 包` : periodState[1];
-  const detail = [date, records, isDay && text, noData && state === "non_session" && "非交易日",
-    daySourceLabels[source], downloadDetails[packageStatus], !isDay && needsOverwrite && calendarLabels.revision,
-    !isDay && !total && !needsOverwrite && periodState[0],
-    packages, kinds].filter(Boolean).join(" · ");
-  const dayAttributes = isDay
-    ? `data-calendar-status="${esc(calendarStatus)}" data-source-status="${esc(source || "unknown")}"
-       data-package-status="${esc(packageStatus || "")}"`
-    : "";
-  const dateText = isDay ? Number(date.slice(-2)) : level === "month" ? `${Number(date.slice(-2))}月` : date;
-  return `<button class="coverage-period${noData ? " is-no-data" : ""}" type="button"
-    data-coverage-${level}="${esc(period)}" ${dayAttributes} ${needsOverwrite ? "data-needs-overwrite" : ""}
-    ${isDay && date === today ? 'aria-current="date"' : ""}
+  const records = rows > 0 ? `${num(rows)} 条` : "";
+  const coverage = complete ? "逐日齐全" : missingDays && data !== "no_data" ? `缺 ${num(missingDays)} 天` : "";
+  const detail = [date, dataLabels[data], records, coverage, total && countDescription(ready, total),
+    kinds, needsOverwrite && revisionLabel].filter(Boolean).join(" · ");
+  const dateText = level === "month" ? `${Number(date.slice(-2))}月` : date;
+  return `<button class="coverage-period" type="button" data-coverage-${level}="${esc(period)}"
+    data-data-status="${esc(data)}" data-complete="${complete}" ${needsOverwrite ? "data-needs-overwrite" : ""}
     aria-pressed="${focus === period}" aria-label="${esc(detail)}" title="${esc(detail)}">
     <strong>${dateText}</strong>
     ${records ? `<span class="coverage-period-records">${esc(records).replaceAll(",", ",<wbr>")}</span>` : ""}
-    <span class="coverage-period-state">${esc(!isDay && needsOverwrite && !total ? calendarLabels.revision : text)}</span>
-    ${!isDay && needsOverwrite && total ? `<span class="coverage-period-state">${calendarLabels.revision}</span>` : ""}
-    ${!isDay && total ? packageMarks(counts) : ""}
+    <span class="coverage-period-state">${dataLabels[data]}</span>
+    ${coverage ? `<span class="coverage-period-state">${coverage}</span>` : ""}
+    ${total ? `<span class="coverage-period-download">${num(ready)}/${num(total)} 包</span>${packageMarks(counts)}` : ""}
+    ${needsOverwrite ? `<span class="coverage-period-state">${revisionLabel}</span>` : ""}
   </button>`;
 }
 
@@ -167,11 +135,13 @@ function panel(level, title, rows, focus, context, today) {
       (day) => `<span class="coverage-weekday" aria-hidden="true">周${day}</span>`,
     ).join("") + '<span class="coverage-day-spacer" aria-hidden="true"></span>'.repeat((firstWeekday + 6) % 7);
   }
+  const tiles = rows.map((row) => level === "day" ? dayButton(row, focus, today) : periodButton(row, level, focus));
   return `<section class="coverage-level coverage-stage" data-coverage-stage="${level}" aria-labelledby="coverage-${level}-heading" aria-describedby="${contextId}">
     <div class="coverage-level-heading"><h3 id="coverage-${level}-heading">${esc(title)}</h3>
     <span class="coverage-stage-context" id="${contextId}">${esc(context)}</span></div>
-    <div class="coverage-periods coverage-periods-${level}">${weekdays}${rows.map((row) => periodButton(row, level, focus, today)).join("")}</div>
-    ${level === "day" ? '<p id="coverage-day-detail" class="panel-note" aria-live="polite"></p>' : ""}
+    <div class="coverage-periods coverage-periods-${level}">${weekdays}${tiles.join("")}</div>
+    ${level === "day" ? `<p id="coverage-day-detail" class="panel-note" aria-live="polite"></p>
+      <div class="coverage-footer" role="group" aria-label="日期状态图例">${dayLegend}</div>` : ""}
   </section>`;
 }
 
@@ -184,9 +154,9 @@ function revisionActions(paths, period) {
   };
   const action = (path, name) => `<button class="button" type="button" data-coverage-revision="${esc(path)}">${esc(name)}</button>`;
   if (paths.length === 1) return `<div class="coverage-revisions">
-    <strong>${esc(packageName(paths[0]))}${calendarLabels.revision}</strong>${action(paths[0], "查看并下载新版")}</div>`;
+    <strong>${esc(packageName(paths[0]))}${revisionLabel}</strong>${action(paths[0], "查看并下载新版")}</div>`;
   return `<details class="coverage-revisions">
-    <summary>${esc(period)}数据包${calendarLabels.revision}（${num(paths.length)} 个）</summary>
+    <summary>${esc(period)}数据包${revisionLabel}（${num(paths.length)} 个）</summary>
     <div class="coverage-revision-actions">${paths.map((path) => action(path, packageName(path))).join("")}</div>
   </details>`;
 }

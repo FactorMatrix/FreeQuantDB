@@ -7,6 +7,7 @@
   "size_bytes": 9514542,
   "magnet": "magnet:?xt=urn:btih:5be31f3471919b1fa6c7ab115df67321e8e32d28&dn=2025.parquet",
   "daily_rows": {
+    "2025-01-01": 0,
     "2025-01-02": 757,
     "2025-01-03": 757,
     "2025-01-04": 0,

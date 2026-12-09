@@ -53,6 +53,7 @@ def local_daily_without_registration(root):
             "instruments": 1,
             "trading_days": 1,
             "size_bytes": data.stat().st_size,
+            "daily_rows": {DAY: 1},
             "magnet": magnet,
         },
     )

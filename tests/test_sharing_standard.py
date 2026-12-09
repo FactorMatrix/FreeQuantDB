@@ -30,7 +30,7 @@ def event_index():
         "instrument_column": "instrument",
         "time_column": "event_date",
         "provided_range": {"start_date": "2025-03-01", "end_date": "2025-03-07"},
-        "period_states": {"2025-03-04": "empty", "2025-03-07": "not_provided"},
+        "period_states": {"2025-03-04": "empty"},
     }
 
 
