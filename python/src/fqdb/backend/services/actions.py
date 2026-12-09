@@ -26,44 +26,38 @@ class Action:
 
 
 def _set_public_easytier(owner, args):
-    if type(args.get("enabled")) is not bool or args.keys() - {"enabled", "profile_id"}:
-        raise FQDBError("请选择是否加入 EasyTier 组网。")
-    if "profile_id" in args:
-        if not isinstance(args["profile_id"], str):
-            raise FQDBError("请选择 EasyTier 组网配置。")
-        return owner.public_easytier.set_enabled(args["enabled"], args["profile_id"])
-    return owner.public_easytier.set_enabled(args["enabled"])
+    options = manage("network.client_request", {"action": "join", "options": args})
+    return owner.public_easytier.set_enabled(**options)
 
 
-def _client_profile_config(owner):
-    if not owner.public_easytier.supported:
-        raise FQDBError("此组网配置用于 Windows 下载端。")
-    return owner.config
+def _client_profile_request(owner, action, args):
+    return manage("network.client_request", {
+        "action": action, "options": args, "supported": owner.public_easytier.supported,
+    })
 
 
 def _client_profile_id(args):
-    if args.keys() != {"id"} or not isinstance(args["id"], str):
-        raise FQDBError("请选择组网配置。")
-    return args["id"]
+    return manage("network.client_request", {"action": "id", "options": args})["id"]
 
 
 def _list_client_profiles(owner, args):
-    if args:
-        raise FQDBError("读取组网配置列表无需提交参数。")
-    return {"profiles": client_profiles.list_profiles(_client_profile_config(owner))}
+    _client_profile_request(owner, "list", args)
+    return {"profiles": client_profiles.list_profiles(owner.config)}
 
 
 def _get_client_profile(owner, args):
-    return {"profile": client_profiles.get_profile(_client_profile_config(owner), _client_profile_id(args))}
+    options = _client_profile_request(owner, "get", args)
+    return {"profile": client_profiles.get_profile(owner.config, options["id"])}
 
 
 def _save_client_profile(owner, args):
-    return {"profile": client_profiles.save_profile(_client_profile_config(owner), args)}
+    _client_profile_request(owner, "save", {})
+    return {"profile": client_profiles.save_profile(owner.config, args)}
 
 
 def _remove_client_profile(owner, args):
-    config = _client_profile_config(owner)
-    profile_id = _client_profile_id(args)
+    profile_id = _client_profile_request(owner, "remove", args)["id"]
+    config = owner.config
     client = owner.public_easytier
     state = client.status()
     if manage("network.profile_change", {"action": "remove", "id": profile_id,
@@ -122,10 +116,8 @@ def _issue_host_credential(owner, args):
 
 
 def _revoke_host_credential(owner, args):
-    if args.keys() != {"id", "credential_id"}:
-        raise FQDBError("请选择要撤销的凭据。")
-    identity = _client_profile_id({"id": args["id"]})
-    if not owner.easytier_hosts.revoke_credential(identity, args["credential_id"]):
+    options = manage("network.client_request", {"action": "revoke", "options": args})
+    if not owner.easytier_hosts.revoke_credential(options["id"], options["credential_id"]):
         raise FQDBError("此入网凭据已撤销或不存在。")
     return {"revoked": True}
 

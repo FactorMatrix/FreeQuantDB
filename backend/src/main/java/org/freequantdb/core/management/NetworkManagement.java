@@ -21,7 +21,7 @@ public class NetworkManagement implements ManagementDomain {
 
     @Override
     public Set<String> operations() {
-        return Set.of("network.nodes", "network.priority", "network.client", "network.host");
+        return Set.of("network.nodes", "network.priority", "network.client", "network.host", "network.client_request");
     }
 
     @Override
@@ -30,6 +30,7 @@ public class NetworkManagement implements ManagementDomain {
             case "network.nodes", "network.priority" ->
                     change(mapper.convertValue(args, Change.class), operation.equals("network.nodes"));
             case "network.client" -> client(mapper.convertValue(args, Client.class));
+            case "network.client_request" -> clientRequest(args);
             case "network.host" -> host(mapper.convertValue(args, Host.class));
             default -> throw new IllegalArgumentException("Unknown network operation");
         };
@@ -65,6 +66,53 @@ public class NetworkManagement implements ManagementDomain {
 
     private record Client(boolean supported, Object enable, String requestedProfile, String currentProfile,
                           boolean enabled, boolean active) {}
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> clientRequest(Map<String, Object> args) {
+        String action = (String) args.get("action");
+        Map<String, Object> options = (Map<String, Object>) args.get("options");
+        switch (action) {
+            case "join" -> {
+                if (!(options.get("enabled") instanceof Boolean)
+                        || !Set.of("enabled", "profile_id").containsAll(options.keySet())) {
+                    throw new IllegalArgumentException("请选择是否加入 EasyTier 组网。");
+                }
+                if (options.containsKey("profile_id") && !(options.get("profile_id") instanceof String)) {
+                    throw new IllegalArgumentException("请选择 EasyTier 组网配置。");
+                }
+            }
+            case "list" -> {
+                if (!options.isEmpty()) throw new IllegalArgumentException("读取组网配置列表无需提交参数。");
+                requireProfileSupport(args);
+            }
+            case "get", "remove" -> {
+                requireProfileSupport(args);
+                requireProfileId(options, Set.of("id"));
+            }
+            case "save" -> requireProfileSupport(args);
+            case "id" -> requireProfileId(options, Set.of("id"));
+            case "revoke" -> {
+                if (!options.keySet().equals(Set.of("id", "credential_id"))) {
+                    throw new IllegalArgumentException("请选择要撤销的凭据。");
+                }
+                requireProfileId(options, Set.of("id", "credential_id"));
+            }
+            default -> throw new IllegalArgumentException("Unknown EasyTier client request");
+        }
+        return options;
+    }
+
+    private static void requireProfileSupport(Map<String, Object> args) {
+        if (!Boolean.TRUE.equals(args.get("supported"))) {
+            throw new IllegalArgumentException("此组网配置用于 Windows 下载端。");
+        }
+    }
+
+    private static void requireProfileId(Map<String, Object> options, Set<String> fields) {
+        if (!options.keySet().equals(fields) || !(options.get("id") instanceof String)) {
+            throw new IllegalArgumentException("请选择组网配置。");
+        }
+    }
 
     private static Map<String, Object> client(Client state) {
         if (!state.supported()) throw new IllegalArgumentException("本机加入组网适用于 Windows 和 Linux。");

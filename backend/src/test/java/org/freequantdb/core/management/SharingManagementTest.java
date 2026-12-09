@@ -61,4 +61,21 @@ class SharingManagementTest {
         assertEquals("none", network.handle("network.host",
                 Map.of("action", "start", "supported", true, "known", true, "alive", true)));
     }
+
+    @Test
+    void gatewayValidatesEasyTierClientRequestsBeforeCallingNativeCode() {
+        var explicit = Map.of("enabled", true, "profile_id", "custom");
+        assertEquals(explicit, network.handle("network.client_request", Map.of("action", "join", "options", explicit)));
+        assertEquals("请选择是否加入 EasyTier 组网。", assertThrows(IllegalArgumentException.class,
+                () -> network.handle("network.client_request", Map.of("action", "join", "options", Map.of("enabled", "true"))))
+                .getMessage());
+        var badList = Map.of("action", "list", "supported", false, "options", Map.of("id", "custom"));
+        assertEquals("读取组网配置列表无需提交参数。", assertThrows(IllegalArgumentException.class,
+                () -> network.handle("network.client_request", badList)).getMessage());
+        var unsupported = Map.of("action", "get", "supported", false, "options", Map.of("id", "custom"));
+        assertEquals("此组网配置用于 Windows 下载端。", assertThrows(IllegalArgumentException.class,
+                () -> network.handle("network.client_request", unsupported)).getMessage());
+        assertEquals(Map.of("id", "custom"), network.handle("network.client_request",
+                Map.of("action", "get", "supported", true, "options", Map.of("id", "custom"))));
+    }
 }
