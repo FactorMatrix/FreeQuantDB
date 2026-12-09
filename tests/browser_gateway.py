@@ -881,7 +881,12 @@ def check_storage_settings(browser, root):
         field.fill("relative-folder")
         save.click()
         expect(page.locator("#error")).to_contain_text("绝对路径")
-        page.get_by_role("button", name="校验本地数据").click()
+        refresh = page.get_by_role("button", name="校验本地数据")
+        delayed_refresh = []
+        page.route("**/api/action/overview_refresh", lambda route: delayed_refresh.append(route), times=1)
+        with page.expect_request("**/api/action/overview_refresh"):
+            refresh.click()
+        expect(refresh).to_have_attribute("aria-busy", "true")
         expect(field).to_have_value("relative-folder")
 
         layout_overrides.update(desktop_choose=True, desktop_open=True)
@@ -920,6 +925,9 @@ def check_storage_settings(browser, root):
         choose.click()
         dialog = page.get_by_role("dialog", name="选择数据文件夹")
         expect(dialog.locator("#storage-folder")).to_have_text(str(source))
+        delayed_refresh.pop().continue_()
+        expect(refresh).not_to_have_attribute("aria-busy", "true")
+        expect(dialog).to_be_visible(timeout=3000)
         dialog.get_by_role("button", name="上一级").click()
         dialog.get_by_role("button", name=target.name, exact=True).click()
         dialog.get_by_role("button", name="使用这个文件夹").click()

@@ -586,11 +586,14 @@ async function render() {
 $("#refresh").onclick = () => {
   const button = $("#refresh");
   if (button.hasAttribute("aria-busy")) return;
+  const view = current;
+  const hash = location.hash;
   button.setAttribute("aria-busy", "true");
   return run(async () => {
     try {
       await reloadSummary({ force: true });
-      await render();
+      if (current === view && location.hash === hash && !$("dialog[open]") &&
+          !$("#view").contains(document.activeElement)) await render();
     } finally {
       button.removeAttribute("aria-busy");
     }
