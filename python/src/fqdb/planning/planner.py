@@ -50,7 +50,7 @@ def plan(
         old, cache = active.get(entry.key, (None, None))
         status = inspect_file(store.root, entry, schema, deep=False, cached=cache if old == entry else None)
         observed.append(metadata[i] | {"local": status["file"], "current": old == entry,
-                                       "supersedes": bool(old and old.revision_order < entry.revision_order)})
+                                       "supersedes": bool(old and old.compare_revision(entry) < 0)})
     planned = manage("query.packagePlan", {
         "entries": observed, "start": start, "end": end, "expected": scoped["expected_kind"], "preferred": scoped.pop("preferred"),
     })

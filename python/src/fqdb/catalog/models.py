@@ -24,6 +24,16 @@ def market_relative(dataset, frequency, kind, period, suffix="parquet"):
     return prefix + "/" + period + "." + suffix
 
 
+@lru_cache(maxsize=1024)
+def _inventory_slot(version, sparse, published_version):
+    return manage("inventory.rank", {"version": version, "sparse": sparse, "published_version": published_version})
+
+
+@lru_cache(maxsize=1024)
+def _compare_slots(left, right):
+    return manage("inventory.compare", {"left": left, "right": right})
+
+
 @dataclass(frozen=True)
 class Entry:
     dataset: str
@@ -102,7 +112,15 @@ class Entry:
 
     @property
     def revision_order(self):
-        return self.version, self.sparse or self.published_version is not None
+        slot = self._inventory_slot
+        return abs(slot), slot < 0
+
+    @property
+    def _inventory_slot(self):
+        return _inventory_slot(self.version, self.sparse, self.published_version)
+
+    def compare_revision(self, other):
+        return _compare_slots(self._inventory_slot, other._inventory_slot)
 
     def validate(self, root):
         contract = None if self.sparse else dataset_contract(self.dataset)

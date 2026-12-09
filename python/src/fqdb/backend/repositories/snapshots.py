@@ -115,7 +115,7 @@ class SnapshotRepository(EntryRepository):
 
         previous = self.active_revision(entry.key)
         old = previous[0] if previous else None
-        if old and old.revision_order > entry.revision_order:
+        if old and old.compare_revision(entry) > 0:
             self._record_verification(entry, path.stat(), verification)
             return
         visible = safe_path(self.root, entry.file)

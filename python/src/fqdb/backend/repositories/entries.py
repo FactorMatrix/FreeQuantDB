@@ -1,78 +1,91 @@
 """Immutable package identities, revisions and local verification records."""
 
 from dataclasses import replace
+from functools import lru_cache
+from hashlib import sha256
 import json
 
-from fqdb.catalog.models import Entry, period_bounds
-from fqdb.util import FQDBError, now
+from fqdb.backend.spring import manage
+from fqdb.catalog.models import MAGNET_ENTRY_VERSION, Entry, period_bounds
+from fqdb.util import now
 from .database import Database
 
 _VERIFICATION_COLUMN = "CASE WHEN b.hash IS NULL THEN 'full' ELSE 'bt' END AS verification"
-_REVISION_ORDER = "ABS(version),version DESC"
+
+def _identity_evidence(entry):
+    return {
+        "id": entry.info_hash, "key": entry.key, "file": entry.file, "size": entry.size, "sparse": entry.sparse,
+        "version": entry.version, "published_version": entry.published_version, "magnet": entry.magnet,
+    }
 
 
-def _merge_identity(previous, incoming):
-    if previous.key != incoming.key or previous.file != incoming.file:
-        raise FQDBError("Conflicting metadata for immutable torrent")
-    if previous.size is not None and incoming.size is not None and previous.size != incoming.size:
-        raise FQDBError("Conflicting metadata for immutable torrent")
-    magnet = previous.magnet or incoming.magnet
-    if previous.sparse and incoming.sparse:
-        return replace(previous, size=previous.size or incoming.size, magnet=magnet)
-    if previous.sparse:
-        return replace(
-            incoming,
-            version=previous.version,
-            published_version=incoming.published_version or incoming.version,
-            magnet=magnet,
-        )
-    if incoming.sparse:
-        return replace(previous, magnet=magnet)
-    # A richer catalog can previously have supplied this hash under a
-    # local revision allocated when its magnet was first seen.
-    fields = {"magnet", "torrent", "version", "published_version"}
-    old = {key: value for key, value in previous.to_dict().items() if key not in fields}
-    new = {key: value for key, value in incoming.to_dict().items() if key not in fields}
-    if json.dumps(old, sort_keys=True) != json.dumps(new, sort_keys=True):
-        raise FQDBError("Conflicting metadata for immutable torrent")
-    return replace(previous, magnet=magnet)
+def _field_digests(entry):
+    # Keep an annual package's Arrow group map and producer metadata off the worker pipe.
+    return {
+        key: sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        for key, value in entry.to_dict().items()
+    }
 
 
 def _resolve_entry(connection, entry):
-    if not entry.sparse:
-        published_version = entry.published_version or entry.version
-        rows = connection.execute(
-            "SELECT body FROM entries WHERE dataset=? AND frequency=? AND day=? "
-            "AND (version=? OR version<0) AND hash<>?",
-            (*entry.key, published_version, entry.info_hash),
-        )
-        for row in rows:
-            other = Entry(**json.loads(row[0]))
-            if not other.sparse and (other.published_version or other.version) == published_version:
-                raise FQDBError("An immutable catalog version has conflicting hashes")
-    existing = connection.execute("SELECT body FROM entries WHERE hash=?", (entry.info_hash,)).fetchone()
-    if existing:
-        return _merge_identity(Entry(**json.loads(existing[0])), entry)
-    if entry.sparse:
-        latest = connection.execute(
-            "SELECT MAX(ABS(version)) FROM entries WHERE dataset=? AND frequency=? AND day=?", entry.key
-        ).fetchone()[0]
-        return replace(entry, version=(latest or 0) + 1)
-    return entry
+    rows = connection.execute(
+        "SELECT hash AS id,version AS slot,json_extract(body,'$.schema_version') AS schema_version,"
+        "json_extract(body,'$.version') AS version,json_extract(body,'$.published_version') AS published_version "
+        "FROM entries WHERE dataset=? AND frequency=? AND day=?", entry.key,
+    )
+    partition = [{k: row[k] for k in ("id", "slot", "version", "published_version")}
+                 | {"sparse": row["schema_version"] == MAGNET_ENTRY_VERSION} for row in rows]
+    previous = connection.execute("SELECT body FROM entries WHERE hash=?", (entry.info_hash,)).fetchone()
+    prior = Entry(**json.loads(previous[0])) if previous else None
+    facts = {"incoming": _identity_evidence(entry), "prior": _identity_evidence(prior) if prior else None,
+             "partition": partition}
+    if prior and not prior.sparse and not entry.sparse:
+        facts.update(old_rich=_field_digests(prior), new_rich=_field_digests(entry))
+    plan = manage("inventory.resolve", facts)
+    original = prior if plan["base"] == "prior" else entry
+    return replace(original, **plan["changes"]) if plan["changes"] else original, plan["slot"]
 
 
 def write_entry(connection, entry):
-    entry = _resolve_entry(connection, entry)
-    # Negative storage revisions reserve slots for catalog magnets.
-    # Versioned local publications keep their original positive slot.
-    version, magnet_ranked = entry.revision_order
-    stored_version = -version if magnet_ranked else version
+    entry, slot = _resolve_entry(connection, entry)
     connection.execute(
         "INSERT INTO entries VALUES(?,?,?,?,?,?) ON CONFLICT(hash) DO UPDATE SET "
         "version=excluded.version, body=excluded.body",
-        (entry.info_hash, *entry.key, stored_version, json.dumps(entry.to_dict())),
+        (entry.info_hash, *entry.key, slot, json.dumps(entry.to_dict())),
     )
     return entry
+
+
+def _selected_entries(connection, where, parameters, start=None, end=None, *, latest=False):
+    rows = connection.execute(
+        "SELECT hash,dataset,frequency,day,version AS slot,COALESCE(json_extract(body,'$.start_date'),'') AS start,"
+        "COALESCE(json_extract(body,'$.end_date'),'') AS end FROM entries WHERE " + where, parameters,
+    ).fetchall()
+    if not rows:
+        return []
+    positions = manage("inventory.select", {
+        "entries": [{k: row[k] for k in ("dataset", "frequency", "day", "slot", "start", "end")} for row in rows],
+        "first": start, "last": end, "latest": latest,
+    })
+    selected = [rows[i]["hash"] for i in positions]
+    bodies = _entries_by_hash(connection, selected)
+    return [bodies[identity] for identity in selected]
+
+
+def _entries_by_hash(connection, identities):
+    entries = {}
+    hashes = list(dict.fromkeys(identities))
+    for start in range(0, len(hashes), 500):
+        batch = hashes[start : start + 500]
+        placeholders = ",".join("?" for _ in batch)
+        for row in connection.execute(f"SELECT hash,body FROM entries WHERE hash IN ({placeholders})", batch):
+            entries[row["hash"]] = Entry(**json.loads(row["body"]))
+    return entries
+
+
+@lru_cache(maxsize=6)
+def _checks_children(kind, sparse):
+    return manage("inventory.stale", {"kind": kind, "sparse": sparse, "needs_children": True})
 
 
 class EntryRepository(Database):
@@ -80,7 +93,8 @@ class EntryRepository(Database):
         """Check the immutable identity and resolve its local revision without writing."""
         entry.validate(self.root)
         with self.db() as connection:
-            return _resolve_entry(connection, entry)
+            connection.execute("BEGIN")
+            return _resolve_entry(connection, entry)[0]
 
     def add_entry(self, entry):
         entry.validate(self.root)
@@ -89,38 +103,19 @@ class EntryRepository(Database):
             return write_entry(connection, entry)
 
     def add_magnet(self, entry):
-        if not entry.sparse:
-            raise FQDBError("Expected a magnet-only package")
+        manage("inventory.magnet", {"sparse": entry.sparse})
         return self.add_entry(entry)
 
     def entries(self, dataset=None, frequency=None, start_date=None, end_date=None, latest=True):
-        sql, params = "SELECT body FROM entries WHERE 1=1", []
-        for col, value in (("dataset", dataset), ("frequency", frequency)):
-            if value:
-                sql += f" AND {col}=?"
-                params.append(value)
-        sql += f" ORDER BY day,{_REVISION_ORDER}"
+        predicates = {k: v for k, v in (("dataset", dataset), ("frequency", frequency)) if v}
+        where = " AND ".join(f"{name}=?" for name in predicates) or "1=1"
         with self.db() as c:
-            entries = [Entry(**json.loads(r[0])) for r in c.execute(sql, params)]
-        entries = [
-            e
-            for e in entries
-            if (not start_date or e.end >= start_date) and (not end_date or e.start <= end_date)
-        ]
-        if latest:
-            return sorted({e.key: e for e in entries}.values(), key=lambda e: (e.start, e.key))
-        return entries
+            c.execute("BEGIN")
+            return _selected_entries(c, where, list(predicates.values()), start_date, end_date, latest=latest)
 
     def entries_by_hash(self, identities):
-        hashes = list(dict.fromkeys(identities))
-        entries = {}
         with self.db() as db:
-            for start in range(0, len(hashes), 500):
-                batch = hashes[start : start + 500]
-                placeholders = ",".join("?" for _ in batch)
-                for row in db.execute(f"SELECT hash,body FROM entries WHERE hash IN ({placeholders})", batch):
-                    entries[row["hash"]] = Entry(**json.loads(row["body"]))
-        return entries
+            return _entries_by_hash(db, identities)
 
     @staticmethod
     def _write_verification(connection, entry, stat, verification):
@@ -146,7 +141,7 @@ class EntryRepository(Database):
                 "WHERE a.dataset=? AND a.frequency=? AND a.day=?",
                 entry.key,
             ).fetchone()
-            if current and Entry(**json.loads(current[0])).revision_order > entry.revision_order:
+            if current and Entry(**json.loads(current[0])).compare_revision(entry) > 0:
                 return
             c.execute(
                 "INSERT INTO active VALUES(?,?,?,?,?,?,?) ON CONFLICT(dataset,frequency,day) "
@@ -156,15 +151,15 @@ class EntryRepository(Database):
             )
 
     def aggregate_stale(self, entry):
-        if entry.sparse or entry.period_kind == "day":
+        if not _checks_children(entry.period_kind, entry.sparse):
             return False
         first, last = period_bounds(entry.period_kind, entry.period)
-        for day_entry in self.entries(entry.dataset, entry.frequency, first, last):
-            if day_entry.period_kind == "day" and not day_entry.sparse:
-                d = day_entry.trading_date
-                if d not in entry.daily_sources or day_entry.daily_sources.get(d) != entry.daily_sources[d]:
-                    return True
-        return False
+        children = self.entries(entry.dataset, entry.frequency, first, last)
+        return manage("inventory.stale", {
+            "kind": entry.period_kind, "sparse": entry.sparse, "sources": entry.daily_sources,
+            "children": [{"kind": e.period_kind, "sparse": e.sparse, "day": e.trading_date,
+                          "digest": e.daily_sources.get(e.trading_date)} for e in children],
+        })
 
     def verified_versions(self):
         with self.db() as c:
@@ -225,12 +220,8 @@ class EntryRepository(Database):
 
     def revisions(self, key):
         with self.db() as c:
-            rows = c.execute(
-                f"SELECT body FROM entries WHERE dataset=? AND frequency=? AND day=? "
-                f"ORDER BY {_REVISION_ORDER}",
-                key,
-            )
-            return [Entry(**json.loads(row[0])) for row in rows]
+            c.execute("BEGIN")
+            return _selected_entries(c, "dataset=? AND frequency=? AND day=?", key)
 
     def active_revision(self, key):
         with self.db() as c:
