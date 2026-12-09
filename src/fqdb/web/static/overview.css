@@ -410,7 +410,7 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.coverage-period-state, .coverage-period-download {
+.coverage-period-state {
   color: var(--muted);
   font-size: 11px;
 }
@@ -438,7 +438,7 @@
   background: var(--coverage-empty-bg);
   color: var(--coverage-empty-fg);
 }
-.coverage-period:is([data-download-status="ready"], [data-data-status="empty"]) :is(.coverage-period-records, .coverage-period-state, .coverage-period-download) {
+.coverage-period:is([data-download-status="ready"], [data-data-status="empty"]) :is(.coverage-period-records, .coverage-period-state) {
   color: inherit;
 }
 .coverage-period[aria-pressed="true"] {

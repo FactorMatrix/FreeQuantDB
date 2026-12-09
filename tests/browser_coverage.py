@@ -138,29 +138,37 @@ def prepare_periods(root):
             "kind": "event", "period_states": {"2026-06-04": "empty"},
         },
     )
+    atomic_json(
+        config.root / "catalog" / package_path(declared, "20260602"),
+        package("2026-06-02", "2026-06-02", 1200),
+    )
     add_record_count_fixture(config.root)
     return Client(config.root)
 
 
 def expect_tile(tile, state, rows=None, *, download=None):
-    data_labels = {"data": "有数据", "empty": "无增量", "no_data": "无数据"}
-    download_labels = {"ready": "就绪", "missing": "可下载", "no_magnet": "暂无可用磁力"}
+    data_labels = {"empty": "无增量", "no_data": "无数据"}
+    download_labels = {"ready": "就绪", "missing": "未下载", "no_magnet": "暂无可用磁力"}
     expect(tile).to_have_attribute("data-data-status", state)
-    expect(tile.locator(".coverage-period-state")).to_have_text(data_labels[state])
+    status = download_labels[download] if state == "data" else data_labels[state]
+    expect(tile.locator(".coverage-period-state")).to_have_text([status])
+    expect(tile.locator(".coverage-period-download")).to_have_count(0)
     records = tile.locator(".coverage-period-records")
+    parts = [tile.get_attribute(f"data-coverage-{kind}") for kind in ("year", "month", "day")]
+    period, = (part for part in parts if part is not None)
+    date_label = "-".join(part for part in (period[:4], period[4:6], period[6:]) if part)
     if rows is None:
         expect(records).to_have_count(0)
+        detail = f"{date_label} · {status}"
     else:
-        expect(records).to_have_text(f"{rows} 条")
-    local = tile.locator(".coverage-period-download")
+        expect(records).to_have_text(f"{rows:,} 条")
+        detail = f"{date_label} · {rows:,} 条 · {status}"
     if download is None:
         assert tile.get_attribute("data-download-status") is None
-        expect(local).to_have_count(0)
     else:
         expect(tile).to_have_attribute("data-download-status", download)
-        expect(local).to_have_text(download_labels[download])
-        expect(tile).to_have_attribute("title", re.compile(f" · {download_labels[download]}$"))
-        expect(tile).to_have_attribute("aria-label", re.compile(f" · {download_labels[download]}$"))
+    expect(tile).to_have_attribute("title", detail)
+    expect(tile).to_have_attribute("aria-label", detail)
 
 
 def timeline_cell(row, level, period):
@@ -451,7 +459,7 @@ def check_record_counts(page, root, *, touch=False):
 
     activate(trigger)
     details = page.locator("#coverage-details:modal")
-    expect(details.locator(".coverage-key")).to_have_text(["有数据 · 就绪", "有数据 · 可下载", "无增量", "无数据"])
+    expect(details.locator(".coverage-key")).to_have_text(["就绪", "未下载", "无增量", "无数据"])
 
     def tile(kind, period):
         return details.locator(f'button[data-coverage-{kind}="{period}"]')
@@ -630,6 +638,9 @@ def check_boards(page, root):
     tile("year", "2026").click()
     tile("month", "202606").click()
     expect(tile("month", "202606")).to_have_attribute("aria-pressed", "true")
+    expect_tile(tile("year", "2026"), "data", 1, download="no_magnet")
+    expect_tile(tile("month", "202606"), "data", 1, download="no_magnet")
+    expect_tile(tile("day", "20260602"), "data", 1, download="no_magnet")
     expect_tile(tile("day", "20260604"), "empty")
     for period in ("20260603", "20260605", "20260606", "20260611"):
         expect_tile(tile("day", period), "no_data")
@@ -652,6 +663,7 @@ def check_boards(page, root):
     old = expect_cell(calendar, "year", "2003", "ready")
     gap = expect_cell(calendar, "year", "2004", "no_data")
     newer = expect_cell(calendar, "year", "2024", "missing")
+    expect(newer).to_have_attribute("title", "2024 · 可下载")
     assert old.bounding_box()["x"] < gap.bounding_box()["x"] < newer.bounding_box()["x"]
     assert len({tuple(calendar_background(cell)) for cell in (old, gap, newer)}) == 3
     expect_cell(market, "year", "2024", "ready")

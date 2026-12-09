@@ -2,21 +2,19 @@ import { $, $$, categoryLabel, datasetLabel, empty, esc, label, num } from "../u
 import { matchesCatalogScope, mountCatalogTree } from "./catalog-tree.js";
 import { localDownloadLabels, openPackage } from "./packages.js";
 
-const dataLabels = { data: "有数据", empty: "无增量", no_data: "无数据" };
 const revisionLabel = label("revision");
 const legend = (items) => items.map(([text, mark]) =>
   `<span class="coverage-key"><i class="coverage-mark is-${mark}" aria-hidden="true"></i>${esc(text)}</span>`,
 ).join("");
-const timelineLabels = { ...dataLabels, ...localDownloadLabels };
+const timelineLabels = { empty: "无增量", no_data: "无数据", ...localDownloadLabels };
+const detailLabels = { ...timelineLabels, missing: "未下载" };
 export const coverageLegend = legend([
   [timelineLabels.ready, "local"], [timelineLabels.missing, "missing"], [timelineLabels.empty, "empty"],
   [timelineLabels.no_data, "no-data"], [timelineLabels.no_magnet, "no-magnet"],
 ]);
 const dayLegend = legend([
-  [`${dataLabels.data} · ${localDownloadLabels.ready}`, "local"],
-  [`${dataLabels.data} · ${localDownloadLabels.missing}`, "missing"],
-  [dataLabels.empty, "empty"],
-  [dataLabels.no_data, "no-data"],
+  [detailLabels.ready, "local"], [detailLabels.missing, "missing"],
+  [detailLabels.empty, "empty"], [detailLabels.no_data, "no-data"],
 ]);
 const coverageLevels = [["year", "年", "往年"], ["month", "月", "本年"], ["day", "日", "本月"]];
 const nativeKinds = { year: "年包", month: "月包", day: "日包" };
@@ -86,8 +84,8 @@ function periodButton(row, level, focus, today) {
   const number = Number(date.slice(-2));
   const dateText = level === "month" ? `${number}月` : level === "day" ? number : date;
   const records = data === "data" ? `${num(rows)} 条` : "";
-  const downloadLabel = localDownloadLabels[download];
-  const detail = [date, dataLabels[data], records, downloadLabel].filter(Boolean).join(" · ");
+  const status = detailLabels[data === "data" ? download : data];
+  const detail = [date, records, status].filter(Boolean).join(" · ");
   return `<button class="coverage-period" type="button" data-coverage-${level}="${esc(period)}"
     data-data-status="${esc(data)}" ${download ? `data-download-status="${esc(download)}"` : ""}
     ${level === "day" ? "" : `data-complete="${row.complete}"`}
@@ -95,9 +93,8 @@ function periodButton(row, level, focus, today) {
     ${date === today ? 'aria-current="date"' : ""}
     aria-pressed="${focus === period}" aria-label="${esc(detail)}" title="${esc(detail)}">
     <strong>${dateText}</strong>
-    <span class="coverage-period-state">${dataLabels[data]}</span>
     ${records ? `<span class="coverage-period-records">${esc(records).replaceAll(",", ",<wbr>")}</span>` : ""}
-    ${downloadLabel ? `<span class="coverage-period-download">${esc(downloadLabel)}</span>` : ""}
+    <span class="coverage-period-state">${esc(status)}</span>
   </button>`;
 }
 
