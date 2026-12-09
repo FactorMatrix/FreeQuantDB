@@ -630,7 +630,7 @@ class MagnetCatalog:
                 | {"source": source, "hidden": sorted(path for path, r in records.items() if r["hidden"])}
             )
 
-    def _write_manual(self, descriptors):
+    def _write_manual(self, descriptors, *, parents=None):
         records = self._records()
         changes = {}
         for relative, payload in descriptors.items():
@@ -638,9 +638,9 @@ class MagnetCatalog:
             previous = _read(self._path(relative))
             if previous != payload:
                 changes[relative] = payload
-            record = records.get(relative)
-            if record is None or record["hidden"]:
-                records[relative] = {"digest": record["digest"] if record else None, "hidden": False}
+        records = manage("catalog.manual", {
+            "records": records, "descriptors": [{"path": p} | (parents or {}).get(p, {}) for p in descriptors]
+        })
         self._commit(changes, records if records != self._records() else None)
 
     def write_dataset(self, scope, payload):
@@ -657,17 +657,13 @@ class MagnetCatalog:
         with self._locked():
             index = dataset_path(scope)
             previous = _read(self._path(index))
-            declared = {"name": scope.rsplit("/", 1)[0]}
-            if previous is not None:
-                current = _descriptor(index, previous)
-                declared.update({
-                    key: current[key]
-                    for key in ("name", "kind", "labels", "period_states", "provided_range")
-                    if key in current
-                })
+            current = _descriptor(index, previous) if previous is not None else {}
+            declared = manage("catalog.publication_index", {
+                "dataset": scope.rsplit("/", 1)[0], "previous": current, "proposal": dataset_payload,
+            })
             self._write_manual(
                 {
-                    index: _encode(declared | dataset_payload),
+                    index: _encode(declared),
                     package_path(scope, period): _encode(package_payload),
                 }
             )
@@ -678,18 +674,15 @@ class MagnetCatalog:
         with self._locked():
             descriptors, directory = self._manual_descriptors(incoming, relative)
             labels = _fetch_labels(partial(read_source, directory)) if directory is not None else {}
+            parents = {}
             for path, payload in descriptors.items():
                 info = _descriptor(path, payload)
                 parent = dataset_path(info["scope"])
-                if (
-                    not path.endswith("/index.json")
-                    and parent not in descriptors
-                    and not self._path(parent).is_file()
-                ):
-                    raise FQDBError(f"Import dataset index {parent} before its package {path}")
                 if path == parent:
                     descriptors[path] = _with_catalog_labels(payload, info, labels)
-            self._write_manual(descriptors)
+                else:
+                    parents[path] = {"parent": parent, "parent_visible": parent in descriptors or self._path(parent).is_file()}
+            self._write_manual(descriptors, parents=parents)
             return self._scan(changed=descriptors) | {"imported": sorted(descriptors)}
 
     def _manual_descriptors(self, incoming, relative):

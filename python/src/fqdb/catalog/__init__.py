@@ -22,15 +22,15 @@ def list_sources():
 def entries(dataset=None, frequency=None, start_date=None, end_date=None):
     from ..util import day
 
-    first, last = day(start_date) if start_date else None, day(end_date) if end_date else None
-    return [
-        item
-        for item in scan()["packages"]
-        if (not dataset or item["dataset"] == dataset)
-        and (not frequency or item["frequency"] == frequency)
-        and (not first or (item["end_date"] and item["end_date"] >= first))
-        and (not last or (item["start_date"] and item["start_date"] <= last))
-    ]
+    from fqdb.backend.spring import manage
+
+    packages = scan()["packages"]
+    selected = manage("catalog.entries", {
+        "dataset": dataset or None, "frequency": frequency or None, "first": day(start_date) if start_date else None,
+        "last": day(end_date) if end_date else None,
+        "packages": [{k: p[k] for k in ("dataset", "frequency", "start_date", "end_date")} for p in packages],
+    })
+    return [packages[i] for i in selected]
 
 
 def export(output_dir, *, dry_run=False, **scope):

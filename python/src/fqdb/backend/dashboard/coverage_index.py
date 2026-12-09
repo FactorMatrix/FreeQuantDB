@@ -45,14 +45,7 @@ class CoverageSnapshot:
         packages = self.payload["packages"].copy()
         for identity in receiving ^ self.receiving:
             for position in self.positions[identity]:
-                row = packages[position]
-                active = identity in receiving
-                packages[position] = row | {
-                    "task": {"status": "downloading"} if active else None,
-                    "status": "downloading" if active else (
-                        "revision" if row["local_status"] == "new_version" else "missing"
-                    ),
-                }
+                packages[position] = packages[position] | {"transferring": identity in receiving}
         return self.payload | {"packages": packages}
 
     def save(self, directory):

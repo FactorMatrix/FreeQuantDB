@@ -1,6 +1,7 @@
 """Compare local Parquet evidence with a catalog descriptor without contacting peers."""
 
 from datetime import date, datetime
+from functools import lru_cache
 import hashlib
 import json
 from stat import S_ISREG
@@ -37,29 +38,38 @@ def _date(value):
     raise FQDBError(f"Expected a date or timestamp, found {value!r}")
 
 
+@lru_cache(maxsize=256)
+def _check_schema(expected, actual, strings, dates):
+    return manage("publication.schema", {"expected": expected, "actual": actual, "strings": strings, "dates": dates})
+
+
 def validate_parquet_schema(schema, dataset):
-    if schema.names != dataset["fields"]:
-        raise FQDBError("Parquet fields must match the dataset index in order")
-    instrument = schema.field(dataset["instrument_column"]).type
-    timestamp = schema.field(dataset["time_column"]).type
-    if not (pa.types.is_string(instrument) or pa.types.is_large_string(instrument)):
-        raise FQDBError("The instrument column must contain strings")
-    if not (pa.types.is_date(timestamp) or (pa.types.is_timestamp(timestamp) and timestamp.tz)):
-        raise FQDBError("The time column must contain dates or timestamps with a time zone")
+    instrument = schema.field(dataset["instrument_column"]).type if dataset["instrument_column"] in schema.names else None
+    timestamp = schema.field(dataset["time_column"]).type if dataset["time_column"] in schema.names else None
+    _check_schema(
+        tuple(dataset["fields"]), tuple(schema.names),
+        bool(instrument and (pa.types.is_string(instrument) or pa.types.is_large_string(instrument))),
+        bool(timestamp and (pa.types.is_date(timestamp) or pa.types.is_timestamp(timestamp) and timestamp.tz)),
+    )
+
+
+@lru_cache(maxsize=256)
+def _minute_index(name, frequency, kind, asset, fields, keys):
+    try:
+        contract = dataset_contract(name)
+    except FQDBError:
+        contract = None
+    supported = contract is not None and "1m" in contract.frequencies
+    return manage("publication.minute_index", {
+        "frequency": frequency, "kind": kind, "supported": supported, "fields": fields, "keys": keys,
+        "market_fields": list(market_fields("1m", asset=asset)) if supported else None,
+        "market_keys": market_primary_key("1m") if supported else None,
+    })
 
 
 def uses_market_minute_index(dataset):
-    if dataset["frequency"] != "1m" or dataset.get("kind") == "event":
-        return False
-    try:
-        contract = dataset_contract(dataset["dataset"])
-    except FQDBError:
-        return False
-    return (
-        "1m" in contract.frequencies
-        and list(market_fields("1m", asset=dataset["asset"])) == dataset["fields"]
-        and market_primary_key("1m") == [dataset["instrument_column"], dataset["time_column"]]
-    )
+    return _minute_index(dataset["dataset"], dataset["frequency"], dataset.get("kind"), dataset["asset"],
+                         tuple(dataset["fields"]), (dataset["instrument_column"], dataset["time_column"]))
 
 
 def _coverage(reader, dataset, package):

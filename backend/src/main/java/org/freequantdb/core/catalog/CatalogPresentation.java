@@ -51,7 +51,7 @@ public class CatalogPresentation implements ManagementDomain {
         return row.get(key) instanceof Number n ? n.longValue() : 0;
     }
 
-    private static String status(Map<String, Object> p) {
+    static String status(Map<String, Object> p) {
         var local = p.get("local_status");
         var magnet = p.get("magnet_status");
         if ("invalid".equals(local) || "invalid".equals(magnet)) return "anomaly";

@@ -11,7 +11,7 @@ from ..catalog.magnet_manifest import json_object, validate_rollup
 from ..catalog.models import period_bounds
 from ..layout import runtime_path
 from ..util import FQDBError, atomic_json, safe_path, sha256
-from .coverage import calendar_evidence, check_period_dates, check_published_dates, declared_coverage
+from .coverage import calendar_evidence, check_published_dates, declared_coverage
 from .paths import resolve_file
 
 
@@ -41,6 +41,11 @@ def _package_document(entry):
 
 def _publication_receipt(store, entry, name):
     return torrent_cache_path(store.root, entry).with_name(name + ".json")
+
+
+def _receipt(store, entry, name):
+    path = _publication_receipt(store, entry, name)
+    return json_object(path.read_bytes()) if path.is_file() else {}
 
 
 def _rollup_receipt(store, entry):
@@ -144,109 +149,86 @@ def export_public_catalog(
     if output == root.resolve():
         raise FQDBError("Export to a separate directory")
     first, last = _scope_dates(year, month, start_date, end_date)
-    datasets = {}
+    indexes, raw_indexes = [], {}
     for descriptor in root.rglob("index.json"):
         relative = descriptor.relative_to(root).as_posix()
-        if relative == "index.json":
-            continue
-        raw = json_object(safe_path(root, relative).read_bytes())
-        index = parse_dataset(relative, raw)
-        if (not dataset or dataset == index["dataset"]) and (not frequency or frequency == index["frequency"]):
-            datasets[relative] = raw
-
+        if relative != "index.json":
+            raw = json_object(safe_path(root, relative).read_bytes())
+            index = parse_dataset(relative, raw)
+            indexes.append({k: index[k] for k in ("path", "dataset", "frequency")})
+            raw_indexes[relative] = raw
+    included = manage("publication.export_scope", {
+        "dataset": dataset or None, "frequency": frequency or None, "indexes": indexes,
+    })
+    datasets = {p: raw_indexes[p] for p in included}
     active = store.active(dataset, frequency, first, last)
-    active_identities = {(entry.dataset, entry.frequency, entry.period): entry.info_hash for entry, _ in active}
-    entries, documents, recipes = [], {}, {}
-    for entry, evidence in active:
-        if period and entry.period != period:
-            continue
-        if not entry.sparse and month is not None and not any(
-            int(trading_day[5:7]) == int(month) for trading_day in entry.days
-        ):
-            continue
-        if store.aggregate_stale(entry):
-            continue
+    filters = {"period": period or None, "month": month, "first": first, "last": last}
+    selectors = [{
+        "period": e.period, "sparse": e.sparse, "months": sorted({int(d[5:7]) for d in e.days}) if month else [],
+        "verified": evidence["verification"] == "full",
+    } for e, evidence in active]
+    selected = manage("publication.export_candidates", filters | {"entries": selectors})
+    active_identities = {(e.dataset, e.frequency, e.period): e.info_hash for e, _ in active}
+    candidates, visible = [], []
+    for position in selected:
+        entry, evidence = active[position]
         scope = f"{entry.dataset}/{entry.frequency}"
-        package_relative = package_path(scope, entry.period)
-        dataset_relative = dataset_path(scope)
+        package_relative, dataset_relative = package_path(scope, entry.period), dataset_path(scope)
         package = safe_path(root, package_relative)
-        if not package.is_file() or dataset_relative not in datasets:
+        if dataset_relative not in datasets or not package.is_file():
             continue
-        # Hand-edited discovery metadata is local. An official mirror should
-        # advertise only the verified publication this descriptor refers to.
         raw = json_object(package.read_bytes())
         parsed = parse_package(package_relative, raw)
-        if parsed["info_hash"] != entry.info_hash:
-            continue
-        if (first and parsed["end_date"] < first) or (last and parsed["start_date"] > last):
-            continue
-        index = datasets[dataset_relative]
-        first_day, last_day = period_bounds(entry.period_kind, entry.period)
-        calendar, through = (), entry.end
-        if entry.sparse:
-            if month is not None and not int(parsed["start_date"][5:7]) <= int(month) <= int(parsed["end_date"][5:7]):
-                continue
-            authored = _publication_receipt(store, entry, "authored")
-            if not authored.is_file():
-                continue
-            proof = json_object(authored.read_bytes())
-            if raw != proof["package"]:
-                continue
-            expected = raw
-            approved_empty = _confirmed_zeros(expected["daily_rows"])
-        else:
-            if evidence["verification"] != "full":
-                continue
-            expected = _package_document(entry)
-            counts_receipt = {}
-            if entry.period_kind == "day":
-                expected["daily_rows"] = {entry.start: entry.rows}
+        candidates.append((entry, evidence, package_relative, dataset_relative, raw))
+        visible.append(selectors[position] | {
+            "stale": store.aggregate_stale(entry), "start": parsed["start_date"], "end": parsed["end_date"],
+            "identity_matches": parsed["info_hash"] == entry.info_hash,
+        })
+    selected = manage("publication.export_candidates", filters | {"entries": visible})
+    entries, documents, recipes = [], {}, {}
+    for window in range(0, len(selected), 128):
+        items = [candidates[i] for i in selected[window:window + 128]]
+        facts = []
+        for entry, evidence, _, dataset_relative, raw in items:
+            fact = {
+                "sparse": entry.sparse, "days": entry.days, "period": entry.period, "end": entry.end,
+                "sha256": entry.sha256, "raw": raw, "index": datasets[dataset_relative],
+            }
+            if entry.sparse:
+                authored = _receipt(store, entry, "authored")
+                fact.update(expected=authored.get("package"), calendar=[])
             else:
-                counts_path = _publication_receipt(store, entry, "daily_rows")
-                if not counts_path.is_file():
-                    continue
-                counts_receipt = json_object(counts_path.read_bytes())
-                expected["daily_rows"] = counts_receipt["daily_rows"]
-            schema = store.dataset(entry.dataset)
-            calendar = schema.calendars.get(entry.frequency, ())
-            recipe = _rollup_receipt(store, entry)
-            if recipe:
-                if any(active_identities.get((entry.dataset, entry.frequency, item["period"]), item["info_hash"])
-                       != item["info_hash"] for item in recipe["rollup"]["inputs"]):
-                    continue
+                counts = _receipt(store, entry, "daily_rows") if entry.period_kind != "day" else {}
+                expected = _package_document(entry)
+                if entry.period_kind == "day":
+                    expected["daily_rows"] = {entry.start: entry.rows}
+                elif counts:
+                    expected["daily_rows"] = counts["daily_rows"]
+                receipt = _rollup_receipt(store, entry)
+                schema = store.dataset(entry.dataset)
+                fact.update(
+                    expected=expected, recipe=receipt, counts_sealed=counts.get("sealed"),
+                    timezone=schema.timezone, calendar=list(schema.calendars.get(entry.frequency, ())),
+                    heads={part["period"]: active_identities.get((entry.dataset, entry.frequency, part["period"]), part["info_hash"])
+                           for part in receipt.get("rollup", {}).get("inputs", [])},
+                )
+            facts.append(fact)
+        decisions = manage("publication.export_proof", {"entries": facts})
+        for (entry, evidence, package_relative, dataset_relative, _), decision in zip(items, decisions, strict=True):
+            if recipe := decision.get("recipe"):
                 recipes[entry.info_hash] = recipe
-                expected["rollup"] = recipe["rollup"]
-            raw.setdefault("sha256", entry.sha256)
-            if raw != expected:
+            expected = decision.get("package")
+            if expected is None:
                 continue
-            approved_empty = _confirmed_zeros(expected["daily_rows"])
-            if recipe.get("sealed") or counts_receipt.get("sealed"):
-                try:
-                    check_period_dates(
-                        schema, entry.frequency, entry.days, first_day, last_day, index, approved_empty=approved_empty,
-                    )
-                except FQDBError:
-                    if recipe.get("sealed"):
-                        continue
-                else:
-                    through = None
-        try:
-            counts = daily_rows(
-                expected["daily_rows"], first_day, last_day, index, calendar,
-                through=through, approved_empty=approved_empty,
-            )
-        except FQDBError:
-            continue
-        expected = expected | {"daily_rows": counts}
-        path = resolve_file(store.root, entry, immutable=True)
-        stat = path.stat()
-        if stat.st_size != evidence["size"] or stat.st_mtime_ns != evidence["mtime_ns"]:
-            raise FQDBError(f"Published package needs verification: {entry.file}")
-        if entry.sparse and sha256(path) != expected["sha256"]:
-            raise FQDBError(f"Published package hash changed: {entry.file}")
-        validate_daily(torrent_cache_path(store.root, entry).read_bytes(), entry, store.root)
-        entries.append(entry)
-        documents[entry.info_hash] = (package_relative, dataset_relative, expected)
+            path = resolve_file(store.root, entry, immutable=True)
+            stat = path.stat()
+            if stat.st_size != evidence["size"] or stat.st_mtime_ns != evidence["mtime_ns"]:
+                raise FQDBError(f"Published package needs verification: {entry.file}")
+            if entry.sparse and sha256(path) != expected["sha256"]:
+                raise FQDBError(f"Published package hash changed: {entry.file}")
+            validate_daily(torrent_cache_path(store.root, entry).read_bytes(), entry, store.root)
+            entries.append(entry)
+            documents[entry.info_hash] = (package_relative, dataset_relative, expected)
 
     packages, referenced = {}, set()
     for entry in _without_archived_children(entries, recipes):

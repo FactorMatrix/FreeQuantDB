@@ -27,7 +27,7 @@ public class PublicationPolicy implements ManagementDomain {
     }
 
     @SuppressWarnings("unchecked")
-    private static <T> List<T> list(Map<String, Object> data, String key) {
+    static <T> List<T> list(Map<String, Object> data, String key) {
         return data.get(key) instanceof List<?> v ? (List<T>) v : List.of();
     }
 
@@ -149,7 +149,7 @@ public class PublicationPolicy implements ManagementDomain {
         return result;
     }
 
-    private static void complete(
+    static void complete(
             Map<String, Object> a, List<String> days, String first, String last) {
         check(days, obj(a, "index"));
         var covered = dates(first, last, obj(a, "index"));
@@ -227,7 +227,7 @@ public class PublicationPolicy implements ManagementDomain {
         return asOf;
     }
 
-    private static Object counts(Map<String, Object> a) {
+    static Object counts(Map<String, Object> a) {
         var values = new TreeMap<String, Object>();
         obj(a, "counts")
                 .forEach(

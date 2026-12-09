@@ -11,6 +11,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
+from ..backend.spring import manage
 from ..bt.torrents import create_metadata, validate_daily, verify_pieces
 from ..catalog.magnet import MagnetCatalog
 from ..catalog.magnet_manifest import validate_rollup
@@ -22,24 +23,24 @@ from ..schema.trading_days import minute_day_groups
 from ..util import FQDBError, safe_path, sha256
 from ..validation.files import parquet_days
 from ..validation.quality import validate
+from .input import index_source
 from .paths import immutable_file
 from .spool import ParquetSpool
 
 
 def _days(parquet, schema, entry):
-    if not parquet.schema_arrow.remove_metadata().equals(arrow_schema(schema)):
-        raise FQDBError(f"Rollup input schema differs: {entry.period}")
-    daily = entry.frequency == "1d"
+    daily = index_source("rollup", entry.frequency, None, entry.period) == "column"
     if daily:
         groups = parquet_days(parquet)
     else:
         groups = minute_day_groups(parquet, entry.start_date, entry.end_date)
-        if groups is None and entry.period_kind == "day":
-            groups = {entry.start_date: list(range(parquet.num_row_groups))}
         if groups is None:
-            raise FQDBError(f"Minute rollup input has no trading-day index: {entry.period}")
-    if not groups or min(groups) < entry.start_date or max(groups) > entry.end_date:
-        raise FQDBError(f"Rollup input dates do not match its period: {entry.period}")
+            index_source("rollup", entry.frequency, None, entry.period, embedded=False)
+            groups = {entry.start_date: list(range(parquet.num_row_groups))}
+    manage("publication.input_days", {
+        "schema_matches": parquet.schema_arrow.remove_metadata().equals(arrow_schema(schema)),
+        "period": entry.period, "groups": dict.fromkeys(groups or {}), "start": entry.start_date, "end": entry.end_date,
+    })
     for trading_day, indexes in sorted(groups.items()):
         table = parquet.read_row_groups(indexes)
         if daily:
@@ -89,17 +90,15 @@ def reconstruct_rollup(store, package, path):
     """Install only a byte-identical rebuilt file in caller-owned staging and return its native metadata."""
     recipe = package.get("rollup")
     validate_rollup(package["period"], recipe)
-    if pa.__version__ != recipe["pyarrow"] or pa.cpp_version != recipe["pyarrow"]:
-        raise FQDBError(f"Rollup requires PyArrow and Arrow C++ {recipe['pyarrow']}")
     entry = Entry.from_magnet(package["dataset"], package["frequency"], package["period"], package["magnet"])
     path = Path(path)
-    if path.name != Path(entry.file).name or entry.info_hash != package["info_hash"]:
-        raise FQDBError("Rollup staging name or target identity differs from the catalog")
     destination = path.resolve()
-    if any(destination.is_relative_to(store.root / base) for base in ("data", "catalog", ".state/history")):
-        raise FQDBError("Rebuild into staging to preserve installed packages")
-    if not package.get("sha256"):
-        raise FQDBError("Rollup target SHA-256 is required")
+    manage("publication.reconstruct", {
+        "expected_version": recipe["pyarrow"], "pyarrow": pa.__version__, "cpp": pa.cpp_version,
+        "name_matches": path.name == Path(entry.file).name, "identity_matches": entry.info_hash == package["info_hash"],
+        "staging": not any(destination.is_relative_to(store.root / base) for base in ("data", "catalog", ".state/history")),
+        "digest": bool(package.get("sha256")),
+    })
     schema = store.dataset(entry.dataset, required=False)
     if schema is None:
         dataset_contract(entry.dataset)

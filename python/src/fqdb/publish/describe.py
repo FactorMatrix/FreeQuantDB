@@ -10,6 +10,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
+from ..backend.spring import manage
 from ..bt.torrents import create_metadata, make_magnet, torrent_cache_path, validate_daily, verify_pieces
 from ..catalog.magnet import MagnetCatalog, dataset_path, package_path, parse_dataset, parse_package
 from ..catalog.magnet_manifest import json_object
@@ -47,12 +48,9 @@ def _package_statistics(path, index):
             if not native_minute:
                 for item in pc.value_counts(pc.cast(moments, pa.date32())).to_pylist():
                     counts[item["values"].isoformat()] += item["counts"]
-    if not counts or "" in instruments:
-        raise FQDBError("Use a period state for empty data, and nonempty identifiers for published rows")
-    statistics = {
-        "start_date": min(counts), "end_date": max(counts), "rows": rows,
-        "instruments": len(instruments), "trading_days": len(counts),
-    }
+    statistics = manage("publication.statistics", {
+        "counts": counts, "empty_instrument": "" in instruments, "instruments": len(instruments), "rows": rows,
+    })
     return statistics, counts
 
 
@@ -91,8 +89,7 @@ def describe_public_package(store, catalog_path, input_path):
             raise FQDBError("Authored package failed native torrent piece verification")
         current = store.validate_entry(entry)
         visible = safe_path(store.root, entry.file)
-        if visible.exists() and store.active_revision(entry.key) is None:
-            raise FQDBError("The canonical destination already contains an unregistered file")
+        manage("publication.destination", {"registered": not visible.exists() or store.active_revision(entry.key) is not None})
         target = torrent_cache_path(store.root, current)
         if target.exists():
             validate_daily(target.read_bytes(), current, store.root)
@@ -100,8 +97,7 @@ def describe_public_package(store, catalog_path, input_path):
             atomic_bytes(target, payload, immutable=True)
         store.activate_bt(current, path, entry.size)
         active = store.active_revision(entry.key)
-        if active is None or active[0].info_hash != entry.info_hash:
-            raise FQDBError("A newer local package revision is already active")
+        manage("publication.destination", {"current": active is not None and active[0].info_hash == entry.info_hash})
         MagnetCatalog(store.root).write_package(scope, period, descriptor)
         atomic_json(receipt, {"package": descriptor})
     return {"path": catalog_path, "info_hash": entry.info_hash, "package": descriptor, "external_publication": False}

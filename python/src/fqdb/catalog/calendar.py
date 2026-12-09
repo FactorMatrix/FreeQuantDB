@@ -1,11 +1,11 @@
-"""Daily declarations from the current public package descriptors."""
+"""Return each day's selected public package and declared row count."""
+
+from fqdb.backend.spring import manage
 
 
 def published_days(packages, first, last):
-    """Use the most specific package that declares each day."""
-    return {
-        day: (package, count)
-        for package in sorted(packages, key=lambda row: len(row["period"]))
-        for day, count in package["daily_rows"].items()
-        if first <= day <= last
-    }
+    packages = list(packages)
+    selected = manage("catalog.days", {
+        "first": first, "last": last, "packages": [{k: p[k] for k in ("period", "daily_rows")} for p in packages],
+    })
+    return {d: (packages[i], rows) for d, (i, rows) in selected.items()}
