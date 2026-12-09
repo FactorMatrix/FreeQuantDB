@@ -6,7 +6,7 @@
 !backend/runtime-modules.txt
 !backend/src/**/*.java
 !backend/src/**/*.properties
-!backend/src/main/resources/org/freequantdb/core/root-settings.json
+!backend/src/main/resources/org/freequantdb/core/*.json
 !MANIFEST.in
 !README.md
 !LICENSE
