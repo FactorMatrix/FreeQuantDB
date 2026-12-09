@@ -47,7 +47,7 @@ def _stamp(stat):
 
 
 @contextmanager
-def _open_package(store, index, package):
+def _open_package(store, index, package, *, read_dictionary=None):
     # Authorized reads use the immutable BT snapshot. An independently copied
     # file needs the digest in the public descriptor to prove it is that version.
     visible = safe_path(store.root, package["file"])
@@ -73,11 +73,27 @@ def _open_package(store, index, package):
         elif file_digest(source, "sha256").hexdigest() != package["sha256"]:
             raise MissingDataError(f"Local package SHA-256 differs from its descriptor: {package['file']}")
         source.seek(0)
-        with pq.ParquetFile(source) as parquet:
-            validate_parquet_schema(parquet.schema_arrow, index)
+        with pq.ParquetFile(source, read_dictionary=read_dictionary) as parquet:
+            schema = parquet.schema.to_arrow_schema() if read_dictionary else parquet.schema_arrow
+            validate_parquet_schema(schema, index)
             yield parquet
             if _stamp(before) != _stamp(path.stat()) or _stamp(before) != _stamp(os.fstat(source.fileno())):
                 raise MissingDataError(f"Local package changed while reading: {package['file']}")
+
+
+def package_instruments(store, index, package, *, known_symbols=None):
+    instrument = index["instrument_column"]
+    dictionaries = None if known_symbols else [instrument]
+    with _open_package(store, index, package, read_dictionary=dictionaries) as parquet:
+        if known_symbols:
+            return set(known_symbols)
+        symbols = set()
+        for batch in parquet.iter_batches(columns=[instrument], batch_size=65536):
+            unique = batch.column(0).unique().to_pylist()
+            if None in unique or "" in unique:
+                raise MissingDataError("Parquet contains missing instrument keys")
+            symbols.update(unique)
+        return symbols
 
 
 def _query_packages(index, packages, first, last):

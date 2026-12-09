@@ -669,6 +669,130 @@ def check_query_catalog_tree(page):
         page.set_viewport_size({"width": 1440, "height": 1000})
 
 
+def check_query_instruments(browser, root):
+    config = loopback_config(root / "SYNTHETIC-query-instruments")
+    store = Store(config.root)
+    days = ["2026-11-16"]
+    sh_matches = ["510330.SH", "510331.SH", "510332.SH"]
+    sz_matches = ["159901.SZ", "159915.SZ"]
+    extra_symbols = [f"{code:06}.SH" for code in range(510100, 510205)]
+    late_symbol = "588999.SH"
+    symbols = sz_matches + extra_symbols + sh_matches + [late_symbol]
+    schema = market_schema("etf", days=days, symbols=symbols)
+    store.register(schema)
+    Publisher(store).publish(schema.id, "1d", market_frame("etf", "1d", days=days, symbols=symbols))
+    client = Client(config.root)
+    page = browser.new_page(viewport={"width": 1366, "height": 900})
+    errors = []
+    requests = []
+    lookups = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+
+    def capture_query(request):
+        url = urlsplit(request.url)
+        if url.path == "/api/query":
+            requests.append(request.post_data_json)
+        elif url.path == "/api/console/instruments":
+            lookups.append(parse_qs(url.query))
+
+    try:
+        session = client.call("gateway_open")
+        entry = client.endpoint()["url"] + "/?session=" + session["session_id"]
+        page.goto(entry)
+        page.on("request", capture_query)
+        page.locator('.sidebar [data-page="query"]').click()
+        expect(page.locator("#query-table")).to_contain_text(symbols[0])
+        assert [request["instruments"] for request in requests] == [[symbols[0]]]
+        assert not lookups
+        requests.clear()
+
+        input_box = page.get_by_role("combobox", name="查询标的")
+        popup = page.get_by_role("listbox")
+        options = popup.get_by_role("option")
+        toggle = page.locator("#query-instrument-toggle")
+        expect(input_box).to_have_attribute("aria-autocomplete", "list")
+        expect(input_box).to_have_attribute("aria-expanded", "false")
+        expect(toggle).to_have_accessible_name("展开标的列表")
+        toggle.click()
+        expect(popup).to_be_visible()
+        expect(toggle).to_have_accessible_name("收起标的列表")
+        toggle.click()
+        expect(popup).to_be_hidden()
+        expect(input_box).to_have_attribute("aria-expanded", "false")
+        page.locator("#query-start").focus()
+        input_box.focus()
+        expect(input_box).to_have_attribute("aria-expanded", "true")
+
+        input_box.fill("1033")
+        expect(input_box).to_have_attribute("aria-expanded", "true")
+        expect(options).to_have_text(sh_matches)
+        assert input_box.get_attribute("aria-controls") == popup.get_attribute("id")
+        input_box.press("Escape")
+        expect(input_box).to_have_attribute("aria-expanded", "false")
+        expect(input_box).to_have_value("1033")
+        expect(popup).to_be_hidden()
+
+        input_box.fill("not-an-instrument")
+        expect(options).to_have_count(0)
+        input_box.fill("8999.sH")
+        expect(options).to_have_text([late_symbol])
+        input_box.fill("033")
+        expect(options).to_have_text(sh_matches)
+
+        def current_option():
+            active = input_box.get_attribute("aria-activedescendant")
+            assert active
+            option = popup.locator(f'[id="{active}"]')
+            expect(option).to_have_attribute("aria-selected", "true")
+            return option.inner_text()
+
+        input_box.press("ArrowDown")
+        selected = current_option()
+        input_box.press("ArrowDown")
+        assert current_option() != selected
+        input_box.press("ArrowUp")
+        assert current_option() == selected
+        input_box.press("Enter")
+        expect(input_box).to_have_value(selected)
+        expect(input_box).to_be_focused()
+        expect(popup).to_be_hidden()
+        expect(input_box).to_have_attribute("aria-expanded", "false")
+        assert not input_box.get_attribute("aria-activedescendant")
+        assert not requests
+
+        page.set_viewport_size({"width": 390, "height": 844})
+        input_box.fill(f"sZ，{selected}")
+        input_box.press("Home")
+        page.keyboard.insert_text(".")
+        expect(input_box).to_have_value(f".sZ，{selected}")
+        expect(options).to_have_text(sz_matches)
+        popup.scroll_into_view_if_needed()
+        bounds = popup.bounding_box()
+        assert bounds and 0 <= bounds["x"] and bounds["x"] + bounds["width"] <= 390, bounds
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+        popup.get_by_role("option", name="159915.SZ", exact=True).click()
+        expect(popup).to_be_hidden()
+        expect(input_box).to_have_attribute("aria-expanded", "false")
+        chosen = ["159915.SZ", selected]
+        assert [value.strip() for value in re.split("[,，]", input_box.input_value())] == chosen
+        assert not requests
+
+        with page.expect_response("**/api/query") as query:
+            page.locator('#query-form button[type="submit"]').click()
+        assert query.value.ok, query.value.text()
+        assert [request["instruments"] for request in requests] == [chosen]
+        assert lookups == [{"dataset": ["cn/etf/base"], "frequency": ["1d"]}]
+        table = page.locator("#query-table")
+        expect(table.locator("tbody tr")).to_have_count(2)
+        for symbol in chosen:
+            expect(table.get_by_role("cell", name=symbol, exact=True)).to_be_visible()
+        assert not errors, errors
+    finally:
+        page.close()
+        if client.endpoint():
+            client.call("shutdown")
+
+
 def check_catalog_tree(browser, root):
     client_root = root / "SYNTHETIC-catalog-tree"
     loopback_config(client_root)
@@ -801,6 +925,7 @@ def main():
             browser = playwright.chromium.launch()
             check_empty_refresh(browser, root)
             check_catalog_tree(browser, root)
+            check_query_instruments(browser, root)
             page = browser.new_page(viewport={"width": 1440, "height": 1000})
             page.on("pageerror", lambda error: errors.append(str(error)))
             with page.expect_response("**/api/console/summary?include_runtime=false") as initial:

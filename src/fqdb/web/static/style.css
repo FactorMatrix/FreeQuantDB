@@ -1436,16 +1436,91 @@ dialog::backdrop {
 .query-workspace form {
   margin-top: 0;
 }
+.query-panel {
+  overflow: visible;
+}
 .query-controls {
   align-items: end;
   padding: 0 0 12px;
 }
-.query-controls label {
+.query-controls > label {
   width: 145px;
 }
-.query-controls label:first-child {
+.query-instrument-picker {
+  position: relative;
   flex: 0 1 280px;
   min-width: 160px;
+  max-width: 100%;
+}
+.query-instrument-picker > label {
+  margin-bottom: 6px;
+}
+.query-instrument-control {
+  position: relative;
+}
+.query-instrument-control input {
+  padding-inline-end: 35px;
+}
+.query-instrument-toggle {
+  position: absolute;
+  inset-block: 1px;
+  inset-inline-end: 1px;
+  display: grid;
+  place-items: center;
+  width: 33px;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--muted);
+}
+.query-instrument-toggle:hover,
+.query-instrument-toggle[aria-expanded="true"] {
+  background: var(--hover);
+  color: var(--accent);
+}
+.query-instrument-toggle::before {
+  width: 7px;
+  height: 7px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: translateY(-2px) rotate(45deg);
+  content: "";
+}
+.query-instrument-toggle[aria-expanded="true"]::before {
+  transform: translateY(2px) rotate(225deg);
+}
+.query-instrument-popup {
+  position: absolute;
+  z-index: 8;
+  inset-block-start: calc(100% + 4px);
+  inset-inline: 0;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--raised);
+  box-shadow: var(--overlay-shadow);
+}
+#query-instrument-options {
+  max-height: min(240px, 34dvh);
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+#query-instrument-options [role="option"] {
+  padding: 6px 9px;
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+#query-instrument-options [role="option"]:hover,
+#query-instrument-options [aria-selected="true"] {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+.query-instrument-status {
+  padding: 5px 9px;
+  font-size: 12px;
+  color: var(--muted);
 }
 .query-controls input {
   width: 100%;

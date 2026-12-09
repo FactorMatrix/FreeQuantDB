@@ -8,7 +8,7 @@ import json
 
 import pyarrow as pa
 
-from ...storage.descriptor_query import descriptor_schema, query_descriptor
+from ...storage.descriptor_query import descriptor_schema, package_instruments, query_candidate, query_descriptor
 from ...storage.query import get_price
 from ...util import FQDBError, day
 from .coverage import coverage_timeline, dataset_coverage, event_dataset, service_date
@@ -270,6 +270,27 @@ class CatalogViews:
             "summary": _scope_stats(index, packages),
             "symbols": sorted(symbols)[:100],
         }
+
+    def instruments(self, dataset, frequency):
+        datasets, _, groups, _ = self._snapshot(scope=f"{dataset}/{frequency}", readonly=True)
+        index = self._scope(datasets, dataset, frequency)
+        packages = [package for package in groups[index["scope"]] if query_candidate(package)]
+        store = self.owner.store
+        market = store.catalog_market_schema(index)
+        entries = store.entries_by_hash(
+            package["info_hash"] for package in packages if package["version_status"] == "current"
+        )
+        symbols = set()
+        for package in packages:
+            entry = entries.get(package.get("info_hash"))
+            if market is not None and (entry is None or store.aggregate_stale(entry)):
+                continue
+            known_symbols = entry.symbols if entry is not None else None
+            try:
+                symbols.update(package_instruments(store, index, package, known_symbols=known_symbols))
+            except (OSError, ValueError, pa.ArrowException):
+                continue
+        return {"symbols": sorted(symbols)}
 
     def coverage(self, dataset, frequency, first_year=None, last_year=None, year=None, month=None):
         datasets, rows, _, _ = self._snapshot(scope=f"{dataset}/{frequency}", readonly=True)

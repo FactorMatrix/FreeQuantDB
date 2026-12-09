@@ -20,6 +20,7 @@ class Dashboard:
             "browse": self.datasets.browse,
             "coverage": self.datasets.coverage,
             "dataset": self.datasets.dataset,
+            "instruments": self.datasets.instruments,
             "package": self.datasets.package,
             "audit": self.datasets.audit,
             "runtime": self.operations.runtime,

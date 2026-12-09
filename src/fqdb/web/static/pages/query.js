@@ -1,4 +1,5 @@
 import { mountCatalogTree } from "../components/catalog-tree.js";
+import { bindInstrumentPicker } from "../components/instrument-picker.js";
 import { $, $$, categoryLabel, datasetLabel, esc, empty, num, options, pill, table, jsonDetails } from "../ui.js";
 
 async function selectQueryData(ctx) {
@@ -56,7 +57,7 @@ export async function query(ctx) {
   view.innerHTML = `
     <div${rows.length ? ' class="catalog-filter-layout"' : ""}>
       ${rows.length ? '<aside id="query-catalog-tree" aria-label="查询数据目录"></aside>' : ""}
-      <section class="panel" aria-labelledby="query-scope">
+      <section class="panel query-panel" aria-labelledby="query-scope">
         <div class="panel-header"><h2 id="query-scope">查询数据</h2></div>
         <div class="panel-body query-workspace" id="query-workspace"></div>
       </section>
@@ -124,10 +125,21 @@ export async function query(ctx) {
     </div></details>` : "";
   target.innerHTML = `<form id="query-form">
       <div class="filter-bar query-controls">
-        <label>标的<input name="ids" aria-label="查询标的" list="symbol-options"
-          value="${esc(ctx.state.queryIds ?? data.symbols.slice(0, 1).join(","))}"
-          ${instrumentOptional ? 'placeholder="留空查询全部"' : 'placeholder="代码，逗号分隔" required'}>
-          <datalist id="symbol-options">${data.symbols.map((s) => `<option value="${esc(s)}">`).join("")}</datalist></label>
+        <div id="query-instrument-picker" class="query-instrument-picker">
+          <label for="query-instrument-input">标的</label>
+          <div class="query-instrument-control">
+            <input id="query-instrument-input" name="ids" role="combobox" aria-label="查询标的"
+              aria-autocomplete="list" aria-controls="query-instrument-options" aria-expanded="false"
+              autocomplete="off" spellcheck="false" value="${esc(ctx.state.queryIds ?? data.symbols.slice(0, 1).join(","))}"
+              ${instrumentOptional ? 'placeholder="搜索代码，留空查全部"' : 'placeholder="搜索代码，多选用逗号" required'}>
+            <button id="query-instrument-toggle" class="query-instrument-toggle" type="button" tabindex="-1"
+              aria-label="展开标的列表" aria-controls="query-instrument-options" aria-expanded="false"></button>
+          </div>
+          <div class="query-instrument-popup" hidden>
+            <ul id="query-instrument-options" role="listbox" aria-label="匹配标的"></ul>
+            <p class="query-instrument-status" role="status" hidden></p>
+          </div>
+        </div>
         <label>开始<input id="query-start" name="start" type="date" value="${esc(start)}" required></label>
         <label>结束<input id="query-end" name="end" type="date" value="${esc(end)}" required></label>
         <button class="button button-primary" type="submit">查询</button>
@@ -147,14 +159,14 @@ export async function query(ctx) {
       </div>
     </form>
     <div id="query-result">${empty(instrumentOptional ? "选择日期后查询" : "输入标的和日期后查询")}</div>`;
+  const readInstruments = bindInstrumentPicker(
+    $("#query-instrument-picker", target), data.symbols, () => ctx.api("instruments", selection),
+  );
   let last = null;
   let sequence = 0;
   function readForm() {
     const form = new FormData($("#query-form")),
-      ids = String(form.get("ids"))
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean),
+      ids = readInstruments(),
       selectedFields = form.getAll("fields"),
       startDate = String(form.get("start") || ""),
       endDate = String(form.get("end") || "");
