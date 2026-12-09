@@ -49,7 +49,7 @@ public class PublicationInputs implements ManagementDomain {
                 require(
                         !counts.isEmpty() && !Boolean.TRUE.equals(a.get("empty_instrument")),
                         "Use a period state for empty data, and nonempty identifiers for published"
-                            + " rows");
+                                + " rows");
                 var days = new TreeSet<>(counts.keySet());
                 yield Map.of(
                         "start_date",
@@ -117,7 +117,7 @@ public class PublicationInputs implements ManagementDomain {
                 require(
                         selected >= 0,
                         "No legacy publication matches the requested dataset, frequency and"
-                            + " period");
+                                + " period");
                 yield selected;
             }
             case "publication.migration_schema" -> {
@@ -151,14 +151,16 @@ public class PublicationInputs implements ManagementDomain {
         var p = a.get("period");
         boolean day = p instanceof String period && period.length() == 8;
         if ("frame".equals(format))
-            return !daily && "none".equals(proof) && day ? "period" : "provided";
+            return "1m".equals(a.get("frequency")) && "none".equals(proof) && day
+                    ? "period"
+                    : "provided";
         if ("csv".equals(format)) {
             if (daily) return "column";
             if ("rows".equals(proof)) return "rows";
             require(
                     day,
                     "Minute CSV requires reliable external per-row trading_dates or an explicit"
-                        + " single-day period");
+                            + " single-day period");
             return "period";
         }
         if ("parquet".equals(format)) {
@@ -169,7 +171,7 @@ public class PublicationInputs implements ManagementDomain {
             require(
                     day,
                     "Minute Parquet requires a trading-day row-group index or explicit source"
-                        + " dates");
+                            + " dates");
             return "period";
         }
         if ("rollup".equals(format)) {

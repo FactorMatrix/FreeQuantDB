@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 from stat import S_ISREG
 import time
 
@@ -16,8 +17,21 @@ from fqdb.util import FQDBError, safe_path
 from .provision import selected, selected_ids
 
 SEED_RECONCILE_SECONDS = 2
-AUTO_SEED_RESCAN_SECONDS = 60
 SEED_RESTORE_BATCH = 8
+
+
+@lru_cache(maxsize=32)
+def _provider_work(verifying, enabled, automatic, pending, uploads):
+    return manage("provider.work", {
+        "verifying": verifying, "enabled": enabled, "automatic": automatic, "pending": pending, "uploads": uploads,
+    })
+
+
+@lru_cache(maxsize=16)
+def _scan_interval(enabled, activated, gateway, automatic):
+    return manage("provider.scan_interval", {
+        "enabled": enabled, "activated": activated, "gateway": gateway, "automatic": automatic,
+    })
 
 
 class Seeding:
@@ -47,12 +61,9 @@ class Seeding:
         }
 
     def has_work(self):
-        if self.verifying_seeds:
-            return True
-        if not self.enabled or not self.automatic:
-            return self.enabled
         engine = self.owner._engine
-        return self._restore_pending or (engine is not None and bool(engine.uploads))
+        return _provider_work(bool(self.verifying_seeds), self.enabled, self.automatic,
+                              self._restore_pending, bool(engine and engine.uploads))
 
     def start_auto(self):
         with self.lock:
@@ -159,9 +170,9 @@ class Seeding:
             now = time.monotonic()
             if self.owner.closing or now < self._refresh_after:
                 return
-            if not self.enabled and not (self.auto_activated and self.owner.gateway_enabled):
+            interval = _scan_interval(self.enabled, self.auto_activated, self.owner.gateway_enabled, self.automatic)
+            if not interval:
                 return
-            interval = AUTO_SEED_RESCAN_SECONDS if self.automatic else SEED_RECONCILE_SECONDS
             deadline = now + interval
             self._refresh_after = deadline
             native_issues = self.native_issues.copy()

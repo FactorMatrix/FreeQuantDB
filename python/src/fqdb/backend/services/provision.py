@@ -38,8 +38,7 @@ def _metadata(root, entry, path):
         except Exception as exc:
             raise FQDBError(f"invalid_torrent_metadata: {exc}") from exc
     identity, payload = create_metadata(path)
-    if identity != entry.info_hash:
-        raise FQDBError("missing_torrent_metadata: original info-hash cannot be reconstructed")
+    manage("provider.metadata", {"expected": entry.info_hash, "actual": identity})
     info = validate_daily(payload, entry, root)
     try:
         atomic_bytes(cached, payload, immutable=True)

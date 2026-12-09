@@ -1,12 +1,11 @@
 """Connect the file catalog to explicit download and refresh operations."""
 
 from dataclasses import replace
-from datetime import date
+from functools import lru_cache
 from stat import S_ISREG
 
 from fqdb.backend.spring import manage
 from fqdb.bt.torrents import MAX_METADATA, torrent_cache_path, validate_daily, verify_pieces
-from fqdb.catalog.calendar import published_days
 from fqdb.catalog.magnet import MagnetCatalog, default_catalog_source
 from fqdb.catalog.models import Entry
 from fqdb.catalog.remote import source_root
@@ -43,35 +42,32 @@ def _scope_snapshot(snapshot, dataset, frequency, first, last):
     scope = f"{dataset}/{frequency}"
     descriptor = next((row for row in snapshot["datasets"] if row["scope"] == scope), {})
     provided = descriptor.get("provided_range")
-    states = {
-        d: state
-        for d, state in sorted(descriptor.get("period_states", {}).items())
-        if (not first or first <= d) and (not last or d <= last)
-    }
-    lower = max(first or "", provided["start_date"] if provided else "")
-    upper = min(last or "9999-12-31", provided["end_date"] if provided else "9999-12-31")
     scoped = [item for item in snapshot["packages"] if item["scope"] == scope]
-    observed = published_days(scoped, lower, upper)
-    for value, (_, count) in observed.items():
-        if count:
-            states.pop(value, None)
-        else:
-            states[value] = "empty"
-    packages = [item for item in scoped if _data_dates(item, lower, upper) - states.keys()]
-    return packages, descriptor, states, provided
+    plan = manage("catalog.scope_candidates", {
+        "first": first, "last": last, "provided": provided, "states": descriptor.get("period_states", {}),
+        "packages": [{key: item[key] for key in ("period", "daily_rows")} for item in scoped],
+    })
+    return [scoped[i] for i in plan["positions"]], descriptor, plan["states"], provided
 
 
 def _empty_plan_status(preview):
-    first, last = preview["start_date"], preview["end_date"]
-    states = preview["period_states"]
-    if first and last and len(states) == (date.fromisoformat(last) - date.fromisoformat(first)).days + 1:
-        return "empty"
-    return "no_data"
+    return manage("catalog.empty_status", {"first": preview["start_date"], "last": preview["end_date"],
+                                         "state_count": len(preview["period_states"])})
 
 
-def _data_dates(package, first, last):
-    lower, upper = first or "0001-01-01", last or "9999-12-31"
-    return {day for day, count in package["daily_rows"].items() if count and lower <= day <= upper}
+@lru_cache(maxsize=64)
+def _item_action(magnet_status, version_status):
+    return manage("catalog.item", {"magnet_status": magnet_status, "version_status": version_status})
+
+
+@lru_cache(maxsize=64)
+def _should_enqueue(action):
+    return manage("catalog.queueable", {"action": action})
+
+
+@lru_cache(maxsize=64)
+def _force_task(status, resume):
+    return manage("catalog.force", {"status": status, "resume": resume})
 
 
 class Catalogs:
@@ -198,27 +194,9 @@ class Catalogs:
         return replace(value, size=package["size_bytes"])
 
     def _item(self, package):
-        if package["magnet_status"] != "available":
-            return {
-                "entry": None,
-                "package": package,
-                "action": "no_magnet",
-                "local": package["local_status"],
-            }
-        entry = self.store.validate_entry(self._entry(package))
-        action = (
-            "ready"
-            if package["version_status"] == "current"
-            else "revision"
-            if package["version_status"] == "new_version"
-            else "verify_or_download"
-        )
-        return {
-            "entry": entry.to_dict(),
-            "package": package,
-            "action": action,
-            "local": package["local_status"],
-        }
+        action = _item_action(package["magnet_status"], package.get("version_status"))
+        entry = None if action == "no_magnet" else self.store.validate_entry(self._entry(package)).to_dict()
+        return {"entry": entry, "package": package, "action": action, "local": package["local_status"]}
 
     def preview(
         self,
@@ -254,36 +232,28 @@ class Catalogs:
             "start_date": first,
             "end_date": last,
             "items": items,
-            "bytes": sum(
-                i["entry"]["size"] for i in items if i["action"] in ("verify_or_download", "revision")
-            ),
             "period_states": period_states,
             "provided_range": provided,
-            "catalog_empty": not items,
-            "calendar": "known_within_declared_range" if calendar else "pending",
             "expected_kind": expected,
-            "available_granularities": sorted({i["period_kind"] for i in candidates}),
-            "fallback_required": fallback,
-            "daily_fallback_selected": fallback and allow_daily_fallback,
             "stale_packages": [],
-            "fallback_reason": "Requested package kind unavailable" if fallback else None,
         }
-        if not candidates:
-            preview["publication_status"] = _empty_plan_status(preview)
+        preview.update(manage("catalog.preview", {
+            "first": first, "last": last, "state_count": len(period_states), "calendar": bool(calendar),
+            "kinds": sorted({p["period_kind"] for p in candidates}), "fallback": fallback,
+            "allow_fallback": allow_daily_fallback,
+            "items": [{"action": item["action"], "size": (item["entry"] or {}).get("size", 0)} for item in items],
+        }))
         return preview
 
     def _enqueue(self, items, *, resume_paused=False):
-        restart_states = ("complete", "failed", "cancelled")
-        if resume_paused:
-            restart_states += ("paused",)
         ids = []
         with self.owner.lock:
             for item in items:
-                if item["action"] in ("ready", "no_magnet"):
+                if not _should_enqueue(item["action"]):
                     continue
                 entry = self.store.add_magnet(self._entry(item["package"]))
                 old = self.store.task(entry.info_hash)
-                force = old is not None and old["status"] in restart_states
+                force = old is not None and _force_task(old["status"], resume_paused)
                 ids.append(self.store.enqueue(entry, force=force))
             self.owner.transfers.activate(ids)
         return ids
@@ -295,23 +265,18 @@ class Catalogs:
         first, last = scope_bounds(*(body.get(key) for key in ("start_date", "end_date", "year", "month")))
         candidates, descriptor, _, _ = _scope_snapshot(refreshed, dataset, frequency, first, last)
         packages = [p for p in candidates if p["magnet_status"] == "available"]
-        observed = {p["path"]: p["info_hash"] for p in packages}
         previous = self.store.subscription_packages(identity)
-        if previous == observed:
-            return [], None
-
         selected, _, _ = plan_periods(packages, first, last, **_package_options(body))
-        if not first and not last and selected:
-            if previous is not None:
-                selected = [p for p in selected if previous.get(p["path"]) != p["info_hash"]]
-            else:
-                added = set(refreshed["added"])
-                if packages and all(p["path"] in added for p in packages):
-                    latest = max(p["end_date"] for p in selected)
-                    selected = [p for p in selected if p["end_date"] == latest]
-                else:
-                    changed = added | set(refreshed["updated"])
-                    selected = [p for p in selected if p["path"] in changed]
+        changes = manage("catalog.enroll_changes", {
+            "first": first, "last": last, "previous": previous,
+            "packages": [{k: p[k] for k in ("path", "info_hash")} for p in packages],
+            "selected": [{k: p[k] for k in ("path", "info_hash", "end_date")} for p in selected],
+            "added": refreshed.get("added", []), "updated": refreshed.get("updated", []),
+        })
+        if changes["unchanged"]:
+            return [], None
+        observed = changes["observed"]
+        selected = [selected[i] for i in changes["positions"]]
         if not selected:
             return [], observed
 
@@ -337,24 +302,16 @@ class Catalogs:
                 verified.append((entry, evidence))
         ready = {entry.info_hash for entry, _ in verified}
         schema = self.store.catalog_market_schema(descriptor)
-        if schema is None:
-            # Generic scopes establish local coverage by exact package identity.
-            return [package for package in selected if package["info_hash"] not in ready]
-        candidates = []
-        for package in selected:
-            identity = package["info_hash"]
-            if identity in ready:
-                continue
-            revision = (
-                local.get(package["file"], identity) != identity
-                or previous.get(package["path"], identity) != identity
-            )
-            exact_parent = revision or package.get("rollup")
-            candidates.append(
-                (package, None if exact_parent else _data_dates(package, first, last))
-            )
-
-        wanted = set().union(*(days for _, days in candidates if days is not None))
+        proof = manage("catalog.enroll_proof", {
+            "local": local, "ready": sorted(ready), "previous": previous, "market": schema is not None,
+            "first": first, "last": last,
+            "packages": [{k: p[k] for k in ("info_hash", "file", "path", "daily_rows")} | {"rollup": bool(p.get("rollup"))}
+                         for p in selected],
+        })
+        wanted = set(proof["wanted"])
+        if not wanted:
+            positions = manage("catalog.uncovered", proof | {"covered": []})
+            return [selected[i] for i in positions]
         covered = set()
         for entry, evidence in verified:
             if entry.sparse:
@@ -367,7 +324,8 @@ class Catalogs:
                     continue
             else:
                 covered.update(entry.days)
-        return [p for p, days in candidates if days is None or not days <= covered]
+        positions = manage("catalog.uncovered", proof | {"covered": sorted(covered)})
+        return [selected[i] for i in positions]
 
     def enqueue_subscription(self, entries, identity):
         with self.owner.lock:
@@ -381,16 +339,12 @@ class Catalogs:
         first, last = scope_bounds(*(body.get(key) for key in ("start_date", "end_date", "year", "month")))
         tasks = self.store.subscription_tasks(identity, transfer_rules()["work"])
         _, expected, _ = plan_periods([], first, last, **_package_options(body))
-        kinds = {expected, "day"} if body.get("allow_daily_fallback") else {expected}
-        self.owner.transfers.activate(
-            [
-                task["id"]
-                for task in tasks
-                if (not first or task["body"]["entry"]["end_date"] >= first)
-                and (not last or task["body"]["entry"]["start_date"] <= last)
-                and ("auto" in kinds or task["body"]["entry"]["period_kind"] in kinds)
-            ]
-        )
+        ids = manage("catalog.resume", {
+            "first": first, "last": last, "expected": expected, "allow_fallback": body.get("allow_daily_fallback"),
+            "tasks": [{key: task["body"]["entry"][key] for key in ("start_date", "end_date", "period_kind")}
+                      | {"id": task["id"]} for task in tasks],
+        })
+        self.owner.transfers.activate(ids)
 
     def plan(self, scope, *, download=False):
         preview = self.preview(**scope)

@@ -100,4 +100,89 @@ class CatalogPolicyTest {
                 select.handle(
                         "publication.export_candidates", Map.of("month", "3", "entries", rows)));
     }
+
+    @Test
+    void enrollmentUsesMostSpecificDayAndRetainsExplicitNoIncrement() {
+        String first = "2005-01-04", second = "2005-01-05", last = "2005-01-06";
+        var rows =
+                List.of(
+                        Map.of("period", "200501", "daily_rows", Map.of(first, 3, second, 5)),
+                        Map.of("period", "20050105", "daily_rows", Map.of(second, 0)));
+        var choice =
+                new CatalogEnrollment()
+                        .handle(
+                                "catalog.scope_candidates",
+                                Map.of(
+                                        "first",
+                                        first,
+                                        "last",
+                                        last,
+                                        "packages",
+                                        rows,
+                                        "states",
+                                        Map.of(first, "empty", last, "empty")));
+        assertEquals(
+                Map.of("positions", List.of(0), "states", Map.of(second, "empty", last, "empty")),
+                choice);
+    }
+
+    @Test
+    void knownEmptyPeriodAndMissingDeclarationAreDistinct() {
+        var policy = new CatalogEnrollment();
+        var options =
+                new HashMap<String, Object>(
+                        Map.of("first", "2025-01-01", "last", "2025-01-03", "state_count", 2));
+        assertEquals("no_data", policy.handle("catalog.empty_status", options));
+        options.put("state_count", 3);
+        assertEquals("empty", policy.handle("catalog.empty_status", options));
+    }
+
+    @Test
+    void monthlyCorrectionRequiresItsExactIdentityEvenWhenAllDaysAreLocallyVerified() {
+        var candidate =
+                Map.of(
+                        "info_hash",
+                        "new",
+                        "file",
+                        "market.parquet",
+                        "path",
+                        "a.json",
+                        "daily_rows",
+                        Map.of("2005-01-04", 10));
+        var policy = new CatalogEnrollment();
+        var proof =
+                (Map<?, ?>)
+                        policy.handle(
+                                "catalog.enroll_proof",
+                                Map.of(
+                                        "ready",
+                                        List.of(),
+                                        "packages",
+                                        List.of(candidate),
+                                        "market",
+                                        true,
+                                        "previous",
+                                        Map.of("a.json", "old")));
+        assertEquals(List.of(0), proof.get("scheduled"));
+        assertEquals(Map.of(), proof.get("days"));
+    }
+
+    @Test
+    void retainingAHistoricalIdentityRequiresTheSameTradingDayIndex() {
+        var policy = new PublicationPolicy();
+        assertEquals(
+                "register",
+                policy.handle("publication.activate", Map.of("known", true, "sparse", true)));
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        policy.handle(
+                                "publication.activate",
+                                Map.of("known", true, "days_match", false)));
+        assertEquals(
+                "retain",
+                policy.handle(
+                        "publication.activate",
+                        Map.of("known", true, "days_match", true, "active", false)));
+    }
 }

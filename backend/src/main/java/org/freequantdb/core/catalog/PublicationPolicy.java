@@ -23,6 +23,9 @@ public class PublicationPolicy implements ManagementDomain {
                 "publication.bounds",
                 "publication.receipt",
                 "publication.revision",
+                "publication.begin",
+                "publication.activate",
+                "publication.adopt",
                 "publication.documents");
     }
 
@@ -70,6 +73,47 @@ public class PublicationPolicy implements ManagementDomain {
                 yield org.freequantdb.core.management.ScopeBounds.resolve(options);
             }
             case "publication.receipt" -> receipt(a);
+            case "publication.begin" -> {
+                boolean aggregate = Boolean.TRUE.equals(a.get("aggregate"));
+                Object kind = a.get("kind");
+                boolean daily = "day".equals(kind);
+                boolean archive = "month".equals(kind) || "year".equals(kind);
+                require(
+                        a.get("complete") instanceof Boolean && (archive || !aggregate && daily),
+                        aggregate
+                                ? "Aggregation requires month or year granularity and a boolean"
+                                      + " completion flag"
+                                : "Invalid publication granularity/completion flag");
+                require(
+                        !archive || aggregate || Boolean.TRUE.equals(a.get("has_period")),
+                        "Month/year publication requires an explicit YYYYMM/ YYYY period");
+                yield Map.of(
+                        "daily",
+                        daily,
+                        "sources",
+                        "year".equals(kind) ? List.of("day", "month") : List.of("day"));
+            }
+            case "publication.activate" -> {
+                if (!Boolean.TRUE.equals(a.get("known")) || Boolean.TRUE.equals(a.get("sparse")))
+                    yield "register";
+                require(
+                        Boolean.TRUE.equals(a.get("days_match")),
+                        "Existing content identity has a conflicting trading-day index");
+                yield Boolean.TRUE.equals(a.get("active")) ? "publish" : "retain";
+            }
+            case "publication.adopt" -> {
+                require(
+                        !Boolean.FALSE.equals(a.get("rollup_identity")),
+                        "Existing torrent identity differs from the reproducible rollup profile");
+                require(
+                        !Boolean.FALSE.equals(a.get("metadata_identity")),
+                        "Known market content has a conflicting torrent identity");
+                yield Boolean.TRUE.equals(a.get("current"))
+                                && Boolean.TRUE.equals(a.get("present"))
+                                && Boolean.TRUE.equals(a.get("proven_bytes"))
+                        ? "publish"
+                        : "stage";
+            }
             case "publication.revision" -> {
                 if (Boolean.FALSE.equals(a.get("matching_sources")))
                     throw new IllegalArgumentException(
@@ -149,8 +193,7 @@ public class PublicationPolicy implements ManagementDomain {
         return result;
     }
 
-    static void complete(
-            Map<String, Object> a, List<String> days, String first, String last) {
+    static void complete(Map<String, Object> a, List<String> days, String first, String last) {
         check(days, obj(a, "index"));
         var covered = dates(first, last, obj(a, "index"));
         var emptyDays = empty(a, covered, null);

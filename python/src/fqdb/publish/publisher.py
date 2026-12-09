@@ -46,12 +46,13 @@ class Publisher:
     ):
         """Publish local rows with explicit per-row or per-group minute trading dates."""
         original = self.store.dataset(dataset)
-        if granularity not in ("day", "month", "year") or type(complete) is not bool:
-            raise FQDBError("Invalid publication granularity/completion flag")
+        plan = manage("publication.begin", {
+            "kind": granularity, "complete": complete, "aggregate": False, "has_period": bool(period),
+        })
         schema = original.for_frequency(frequency)
         frames = frames_by_day(input_path, schema, frequency, trading_dates, period)
         entries = []
-        if granularity == "day":
+        if plan["daily"]:
             for trading_day, frame in frames:
                 label = trading_day.replace("-", "")
                 if period is not None and label != period:
@@ -70,8 +71,6 @@ class Publisher:
                     )
                 )
         else:
-            if not period:
-                raise FQDBError("Month/year publication requires an explicit YYYYMM/ YYYY period")
             entries.append(
                 self._write_package(
                     original,
@@ -93,13 +92,12 @@ class Publisher:
         self, dataset, frequency, granularity, period, *, progress=None, complete=False, as_of=None
     ):
         """Stream verified day/month packages into an independent package."""
-        if granularity not in ("month", "year") or type(complete) is not bool:
-            raise FQDBError("Aggregation requires month or year granularity and a boolean completion flag")
+        plan = manage("publication.begin", {"kind": granularity, "complete": complete, "aggregate": True})
         period = str(period)
         first, last = period_bounds(granularity, period)
         original = self.store.dataset(dataset)
         schema = original.for_frequency(frequency)
-        entries = self._source_entries(schema, granularity, first, last)
+        entries = self._source_entries(schema, plan["sources"], first, last)
         sources = self._select_sources(original, schema, entries, first, last)
         inputs = [
             {"period": entry.period, "sha256": entry.sha256, "info_hash": entry.info_hash}
@@ -125,15 +123,15 @@ class Publisher:
             as_of=as_of,
             rollup=rollup,
             expected_digests={d: h for entry in sources for d, h in entry.daily_sources.items()},
-            source_heads={entry.info_hash for entry in entries},
+            source_heads=({entry.info_hash for entry in entries}, plan["sources"]),
         )
         return {"entries": [result], "synthetic": original.synthetic, "external_publication": False}
 
-    def _source_entries(self, schema, kind, first, last):
+    def _source_entries(self, schema, kinds, first, last):
         return [
             entry
             for entry in self.store.entries(schema.id, schema.active_frequency, first, last)
-            if entry.period_kind == "day" or (kind == "year" and entry.period_kind == "month")
+            if entry.period_kind in kinds
         ]
 
     def _select_sources(self, original, schema, entries, first, last):
@@ -211,8 +209,9 @@ class Publisher:
                 matching_sources = True
                 if source_heads is not None:
                     first, last = period_bounds(kind, period)
-                    heads = self._source_entries(schema, kind, first, last)
-                    matching_sources = {entry.info_hash for entry in heads} == source_heads
+                    expected_heads, kinds = source_heads
+                    heads = self._source_entries(schema, kinds, first, last)
+                    matching_sources = {entry.info_hash for entry in heads} == expected_heads
                 as_of = confirm_coverage(
                     original,
                     frequency,
@@ -267,41 +266,39 @@ class Publisher:
                 entry = replace(entry, magnet=make_magnet(entry)).validate(root)
                 self._stage(entry, path, payload)
                 same = next((item for item in previous if item.info_hash == entry.info_hash), None)
-                if same:
-                    if same.sparse:
-                        return self._activate(entry, register=True, rollup=rollup, sealed=complete, day_counts=day_counts)
-                    if same.daily_sources != entry.daily_sources:
-                        raise FQDBError("Existing content identity has a conflicting trading-day index")
-                    active = self.store.active_revision(same.key)
-                    if active and active[0].info_hash == same.info_hash:
-                        write_publication(self.store, same, rollup=rollup, sealed=complete, day_counts=day_counts)
-                    return same.to_dict()
-                return self._activate(entry, register=True, rollup=rollup, sealed=complete, day_counts=day_counts)
+                active = self.store.active_revision(same.key) if same else None
+                action = manage("publication.activate", {
+                    "known": same is not None, "sparse": bool(same and same.sparse),
+                    "days_match": bool(same and same.daily_sources == entry.daily_sources),
+                    "active": bool(active and active[0].info_hash == same.info_hash),
+                })
+                if action == "register":
+                    return self._activate(entry, register=True, rollup=rollup, sealed=complete, day_counts=day_counts)
+                if action == "publish":
+                    write_publication(self.store, same, rollup=rollup, sealed=complete, day_counts=day_counts)
+                return same.to_dict()
 
     def _adopt_existing(self, entry, path, *, rollup, sealed, day_counts):
         root = self.store.root
-        if rollup is not None and create_metadata(path, piece_size=ROLLUP_PIECE_SIZE)[0] != entry.info_hash:
-            raise FQDBError("Existing torrent identity differs from the reproducible rollup profile")
+        if rollup is not None:
+            identity, _ = create_metadata(path, piece_size=ROLLUP_PIECE_SIZE)
+            manage("publication.adopt", {"rollup_identity": identity == entry.info_hash})
         active = self.store.active_revision(entry.key)
         visible = root / entry.file
         snapshot = immutable_file(root, entry)
-        if (
-            active is not None
-            and active[0].info_hash == entry.info_hash
-            and visible.is_file()
-            and visible.stat().st_size == active[1]["size"]
-            and visible.stat().st_mtime_ns == active[1]["mtime_ns"]
-            and snapshot.is_file()
-            and sha256(snapshot) == entry.sha256
-            and (visible.samefile(snapshot) or sha256(visible) == entry.sha256)
-        ):
+        current = bool(active and active[0].info_hash == entry.info_hash)
+        present = visible.stat() if current and visible.is_file() else None
+        known_stat = bool(present and (present.st_size, present.st_mtime_ns) == (active[1]["size"], active[1]["mtime_ns"]))
+        proven = known_stat and snapshot.is_file() and sha256(snapshot) == entry.sha256 and (
+            visible.samefile(snapshot) or sha256(visible) == entry.sha256
+        )
+        if manage("publication.adopt", {"current": current, "present": known_stat, "proven_bytes": proven}) == "publish":
             write_publication(self.store, entry, rollup=rollup, sealed=sealed, day_counts=day_counts)
             return entry.to_dict()
 
         # A trusted catalog may know this identity before the bytes arrive.
         identity, payload = create_metadata(path)
-        if identity != entry.info_hash:
-            raise FQDBError("Known market content has a conflicting torrent identity")
+        manage("publication.adopt", {"metadata_identity": identity == entry.info_hash})
         self._stage(entry, path, payload)
         return self._activate(entry, register=False, rollup=rollup, sealed=sealed, day_counts=day_counts)
 

@@ -19,6 +19,9 @@ public class ProviderAdmission implements ManagementDomain {
         return Set.of(
                 "provider.discover",
                 "provider.task",
+                "provider.metadata",
+                "provider.work",
+                "provider.scan_interval",
                 "provider.fresh",
                 "provider.provenance",
                 "provider.issue");
@@ -42,6 +45,24 @@ public class ProviderAdmission implements ManagementDomain {
                 }
                 yield selected;
             }
+            case "provider.metadata" -> {
+                if (!Objects.equals(args.get("expected"), args.get("actual")))
+                    throw new IllegalArgumentException(
+                            "missing_torrent_metadata: original info-hash cannot be reconstructed");
+                yield true;
+            }
+            case "provider.work" ->
+                    Boolean.TRUE.equals(args.get("verifying"))
+                            || Boolean.TRUE.equals(args.get("enabled"))
+                                    && (!Boolean.TRUE.equals(args.get("automatic"))
+                                            || Boolean.TRUE.equals(args.get("pending"))
+                                            || Boolean.TRUE.equals(args.get("uploads")));
+            case "provider.scan_interval" ->
+                    Boolean.TRUE.equals(args.get("enabled"))
+                                    || Boolean.TRUE.equals(args.get("activated"))
+                                            && Boolean.TRUE.equals(args.get("gateway"))
+                            ? (Boolean.TRUE.equals(args.get("automatic")) ? 60 : 2)
+                            : 0;
             case "provider.task" ->
                     args.get("status") == null || TERMINAL.contains(args.get("status"));
             case "provider.fresh" ->
@@ -56,7 +77,7 @@ public class ProviderAdmission implements ManagementDomain {
                     if (!Boolean.TRUE.equals(args.get(key)))
                         throw new IllegalArgumentException(
                                 "data_invalid: manifest provenance differs from the dataset"
-                                    + " description");
+                                        + " description");
                 }
                 yield true;
             }

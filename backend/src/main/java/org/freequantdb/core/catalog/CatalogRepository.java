@@ -33,7 +33,7 @@ public class CatalogRepository {
             if (request.index() == null || request.packages() == null) {
                 return Map.of("needs_snapshot", true);
             }
-            var packages = CatalogSelection.activity(request.packages());
+            var packages = request.packages();
             var calendar = service.prepare(request.index(), packages, request.dataDir(), request.today());
             snapshot = new Snapshot(calendar, new PackageCatalog(request.index(), packages), lru(24));
             snapshots.put(key, snapshot);

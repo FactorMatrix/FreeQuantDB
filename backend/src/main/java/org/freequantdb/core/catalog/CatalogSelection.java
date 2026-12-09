@@ -69,23 +69,14 @@ public class CatalogSelection implements ManagementDomain {
         };
     }
 
-    static List<Map<String, Object>> activity(List<Map<String, Object>> original) {
-        List<Map<String, Object>> adjusted = original;
-        for (int i = 0; i < original.size(); i++) {
-            var row = original.get(i);
-            if (!(row.get("transferring") instanceof Boolean active)) continue;
-            if (adjusted == original) adjusted = new ArrayList<>(original);
-            var updated = new LinkedHashMap<>(row);
-            updated.put("task", active ? Map.of("status", "downloading") : null);
-            updated.put("status", CatalogPresentation.status(updated));
-            adjusted.set(i, updated);
-        }
-        return adjusted;
-    }
-
     static Object days(Map<String, Object> a) {
         String first = (String) a.get("first"), last = (String) a.get("last");
         var packages = CatalogPresentation.objects(a, "packages");
+        return days(first, last, packages);
+    }
+
+    static Map<String, List<Object>> days(
+            String first, String last, List<Map<String, Object>> packages) {
         var dates = new TreeMap<String, List<Object>>();
         var rank = new HashMap<String, Integer>();
         for (int i = 0; i < packages.size(); i++) {
