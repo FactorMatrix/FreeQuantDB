@@ -458,7 +458,7 @@ def check_dataset_management_tree(page):
     page.locator('[data-open-dataset="cn/stock/base"]').click()
     page.locator("#catalog-year").select_option("2026")
     page.get_by_role("button", name="10 月", exact=True).click()
-    opener = page.locator("#catalog-range-download")
+    opener = page.get_by_role("button", name="批量下载", exact=True)
     route = page.url
     opener.click()
     expect(plan.locator("#download-scope")).to_contain_text("合成镜像行情")
@@ -1110,7 +1110,7 @@ def main():
             expect(page.locator("#dataset-count")).to_have_text("1 个数据范围")
             page.get_by_role("button", name="合成镜像行情", exact=True).click()
             expect(page.locator(f'[data-package-download="{remote_path}"]')).to_be_enabled()
-            page.get_by_role("button", name="预览下载").click()
+            page.get_by_role("button", name="批量下载", exact=True).click()
             dialog = page.locator("#download-dialog")
             expect(dialog).to_be_visible()
             dialog.get_by_role("button", name="关闭", exact=True).click()

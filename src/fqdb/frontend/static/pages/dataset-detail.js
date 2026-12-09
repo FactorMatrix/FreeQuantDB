@@ -61,7 +61,7 @@ async function distribution(ctx, target, summary) {
       <section class="panel catalog-packages">
         <div class="panel-header catalog-package-heading">
           <div><h2>数据包</h2><span class="panel-meta catalog-date">${esc(dateRange(summary))}</span></div>
-          <button type="button" class="button button-primary" id="catalog-range-download"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#download"/></svg>预览下载</button>
+          <button type="button" class="button button-primary" id="catalog-range-download"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#download"/></svg>批量下载</button>
         </div>
         ${packageStatusBar(ctx, summary)}
         <div class="catalog-toolbar catalog-period-toolbar">
