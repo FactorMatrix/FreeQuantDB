@@ -5,33 +5,25 @@ from __future__ import annotations
 import pyarrow as pa
 
 from ..util import FQDBError
+from ..backend.resources import declaration
 from .assets import DEFAULT_MARKET, PRICE_LIMIT_COLUMNS
 
-VALUES = ("open", "high", "low", "close", "volume", "amount")
-DAILY_FIELDS = {
-    "instrument": "string",
-    "trading_date": "date",
-    **dict.fromkeys(VALUES, "float64"),
-    "prev_close": "float64",
-}
-PRICE_LIMIT_FIELDS = dict.fromkeys(PRICE_LIMIT_COLUMNS, "float64")
-OPTIONAL_PRICE_LIMIT_ASSETS = ("stock", "etf", "lof")
-FUTURES_DAILY_FIELDS = {
-    **DAILY_FIELDS,
-    **dict.fromkeys(("settlement", "prev_settlement", "open_interest"), "float64"),
-    **PRICE_LIMIT_FIELDS,
-}
-MINUTE_FIELDS = {"instrument": "string", "datetime": "timestamp", **dict.fromkeys(VALUES, "float64")}
-FORMER_MINUTE_FIELDS = {"instrument": "string", "trading_time": "timestamp", **dict.fromkeys(VALUES, "float64")}
+_FIELDS = declaration("market-contracts.json")["fields"]
+DAILY_FIELDS = _FIELDS["daily"].copy()
+MINUTE_FIELDS = _FIELDS["minute"].copy()
+FORMER_MINUTE_FIELDS = _FIELDS["former_minute"].copy()
+FUTURES_DAILY_FIELDS = _FIELDS["futures"].copy()
+PRICE_LIMIT_FIELDS = {k: _FIELDS["limits"][k] for k in PRICE_LIMIT_COLUMNS}
+OPTIONAL_PRICE_LIMIT_ASSETS = tuple(declaration("market-contracts.json")["price_limit_assets"])
+VALUES = tuple(name for name in MINUTE_FIELDS if name not in ("instrument", "datetime"))
 
 
 def market_fields(frequency, *, asset="stock", price_limits=False):
     from fqdb.backend.query_rules import contract_form
 
     form = contract_form(frequency, asset, bool(price_limits))
-    if form == "limits":
-        return DAILY_FIELDS | PRICE_LIMIT_FIELDS
-    return dict({"daily": DAILY_FIELDS, "minute": MINUTE_FIELDS, "futures": FUTURES_DAILY_FIELDS}[form])
+    return dict(_FIELDS[form])
+
 
 def declared_market_fields(frequency, asset, fields):
     """Validate a declared shape and restore its canonical physical order."""

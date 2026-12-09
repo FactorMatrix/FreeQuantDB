@@ -21,8 +21,7 @@ public class QuerySelection implements ManagementDomain {
                 "query.instruments",
                 "query.page",
                 "query.bounds",
-                "query.invalidSymbols",
-                "query.contract");
+                "query.invalidSymbols");
     }
 
     static void checkBounds(String start, String end) {
@@ -46,26 +45,6 @@ public class QuerySelection implements ManagementDomain {
                 String start = (String) args.get("start"), end = (String) args.get("end");
                 checkBounds(start, end);
                 yield true;
-            }
-            case "query.contract" -> {
-                String frequency = (String) args.get("frequency");
-                String form =
-                        switch (frequency) {
-                            case "1m" -> "minute";
-                            case "1d" ->
-                                    "future".equals(args.get("asset"))
-                                            ? "futures"
-                                            : (MarketContract.supportsLimits(
-                                                                    (String) args.get("asset"))
-                                                            && Boolean.TRUE.equals(
-                                                                    args.get("limits"))
-                                                    ? "limits"
-                                                    : "daily");
-                            default ->
-                                    throw new IllegalArgumentException(
-                                            "Market format supports 1d or 1m");
-                        };
-                yield form;
             }
             case "query.instruments" -> instruments(args.get("instruments"), false);
             case "query.invalidSymbols" ->

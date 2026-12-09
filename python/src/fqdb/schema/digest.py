@@ -5,7 +5,8 @@ import json
 
 import pyarrow as pa
 
-from .market import FORMER_MINUTE_FIELDS, MINUTE_FIELDS, arrow_schema
+from ..backend.query_rules import minute_contract_view
+from .market import arrow_schema
 
 
 def _contract_hash(body):
@@ -26,14 +27,9 @@ def readable_contract_hashes(schema, frequency):
     hashes = {_contract_hash(body)}
     # Historical daily packages signed the whole dataset, including its minute time column.
     # Recreate only that exact declaration. Minute files must match the current contract.
-    if frequency == "1d" and "1m" in schema.frequencies:
-        previous = body.copy()
-        if schema.frequency_fields.get("1m") == MINUTE_FIELDS:
-            previous["frequency_fields"] = schema.frequency_fields | {"1m": FORMER_MINUTE_FIELDS}
-        if schema.fields == MINUTE_FIELDS:
-            previous.update(fields=FORMER_MINUTE_FIELDS, primary_key=["instrument", "trading_time"])
-        if previous != body:
-            hashes.add(_contract_hash(previous))
+    historical = minute_contract_view(body, hash_for=frequency)
+    if historical is not body:
+        hashes.add(_contract_hash(historical))
     return hashes
 
 

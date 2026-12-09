@@ -85,6 +85,7 @@ def canonical_shape(schema, current, contract, timezone, variants):
         "fields": schema.fields, "keys": schema.primary_key, "perFrequency": schema.frequency_fields,
         "variants": variants, "unitFlag": isinstance(schema.units_confirmed, bool),
         "meaning": schema.timestamp_meaning, "dateRule": schema.trading_date_rule,
+        "provenance": bool(schema.source and schema.license),
     }))
     return dict(result["fields"]), {k: dict(v) for k, v in result["perFrequency"].items()}
 
@@ -116,3 +117,24 @@ def catalog_shape(kind, frequency, declared, adapt, keys, published, current, ba
 @lru_cache(maxsize=16)
 def market_kind(kind):
     return manage("query.marketKind", {"kind": kind})
+
+@lru_cache(maxsize=128)
+def _minute_view(encoded):
+    return manage("schema.minute_view", json.loads(encoded))
+
+
+def minute_contract_view(body, *, hash_for=None):
+    per_frequency = body.get("frequency_fields", {})
+    plan = _minute_view(json.dumps({
+        "action": "read" if hash_for is None else "hash", "frequency": hash_for,
+        "hasMinute": "1m" in body.get("frequencies", ()), "fields": body["fields"],
+        "keys": body["primary_key"], "perMinute": per_frequency.get("1m"),
+    }, sort_keys=True))
+    if not plan:
+        return body
+    result = body.copy()
+    if "perMinute" in plan:
+        result["frequency_fields"] = per_frequency | {"1m": dict(plan["perMinute"])}
+    if "fields" in plan:
+        result.update(fields=dict(plan["fields"]), primary_key=list(plan["primary_key"]))
+    return result

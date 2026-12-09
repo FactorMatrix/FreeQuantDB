@@ -30,7 +30,10 @@ public class MarketContract implements ManagementDomain {
 
     private final ObjectMapper mapper;
 
-    public MarketContract(ObjectMapper mapper) {
+    private final MarketDefinitions definitions;
+
+    public MarketContract(ObjectMapper mapper, MarketDefinitions definitions) {
+        this.definitions = definitions;
         this.mapper = mapper;
     }
 
@@ -55,7 +58,7 @@ public class MarketContract implements ManagementDomain {
             case "query.probePriceIndex":
                 return "1d".equals(args.get("frequency"))
                         && Boolean.TRUE.equals(args.get("declared"))
-                        && supportsLimits((String) args.get("asset"));
+                        && definitions.supportsLimits((String) args.get("asset"));
             case "query.priceFields":
                 {
                     Object names = args.get("names");
@@ -112,6 +115,7 @@ public class MarketContract implements ManagementDomain {
         if (s.meaning().isBlank() || s.dateRule().isBlank())
             throw new IllegalArgumentException(
                     "Timestamp semantics and reliable trading-date basis must be declared");
+        if (Boolean.FALSE.equals(args.get("provenance"))) throw new IllegalArgumentException("Source and redistribution license must be explicit");
         return Map.of("fields", fields, "perFrequency", per);
     }
 
@@ -127,9 +131,6 @@ public class MarketContract implements ManagementDomain {
             List<String> basic,
             List<String> limits) {}
 
-    static boolean supportsLimits(String asset) {
-        return Set.of("stock", "etf", "lof").contains(asset);
-    }
 
     private static boolean marketKind(String kind) {
         return !"event".equals(kind);

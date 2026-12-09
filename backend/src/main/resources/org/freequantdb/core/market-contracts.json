@@ -1,0 +1,257 @@
+{
+  "default_market": "cn",
+  "frequencies": [
+    "1d",
+    "1m"
+  ],
+  "price_limit_columns": [
+    "limit_up",
+    "limit_down"
+  ],
+  "price_limit_assets": [
+    "stock",
+    "etf",
+    "lof"
+  ],
+  "fields": {
+    "daily": {
+      "instrument": "string",
+      "trading_date": "date",
+      "open": "float64",
+      "high": "float64",
+      "low": "float64",
+      "close": "float64",
+      "volume": "float64",
+      "amount": "float64",
+      "prev_close": "float64"
+    },
+    "minute": {
+      "instrument": "string",
+      "datetime": "timestamp",
+      "open": "float64",
+      "high": "float64",
+      "low": "float64",
+      "close": "float64",
+      "volume": "float64",
+      "amount": "float64"
+    },
+    "futures": {
+      "instrument": "string",
+      "trading_date": "date",
+      "open": "float64",
+      "high": "float64",
+      "low": "float64",
+      "close": "float64",
+      "volume": "float64",
+      "amount": "float64",
+      "prev_close": "float64",
+      "settlement": "float64",
+      "prev_settlement": "float64",
+      "open_interest": "float64",
+      "limit_up": "float64",
+      "limit_down": "float64"
+    },
+    "limits": {
+      "instrument": "string",
+      "trading_date": "date",
+      "open": "float64",
+      "high": "float64",
+      "low": "float64",
+      "close": "float64",
+      "volume": "float64",
+      "amount": "float64",
+      "prev_close": "float64",
+      "limit_up": "float64",
+      "limit_down": "float64"
+    },
+    "former_minute": {
+      "instrument": "string",
+      "trading_time": "timestamp",
+      "open": "float64",
+      "high": "float64",
+      "low": "float64",
+      "close": "float64",
+      "volume": "float64",
+      "amount": "float64"
+    }
+  },
+  "markets": {
+    "cn": {
+      "timezone": "Asia/Shanghai",
+      "amount_units": [
+        "CNY",
+        "元"
+      ],
+      "assets": {
+        "stock": {
+          "exchanges": [
+            "SZ",
+            "SH",
+            "BJ"
+          ],
+          "symbol_pattern": "[0-9]{6}",
+          "exchange_patterns": {},
+          "frequencies": [
+            "1d",
+            "1m"
+          ],
+          "volume_units": [
+            "shares",
+            "股"
+          ],
+          "price_units": [
+            "CNY",
+            "元"
+          ],
+          "amount_units": [],
+          "data_types": [
+            "base"
+          ],
+          "nullable_fields": [
+            "limit_up",
+            "limit_down"
+          ],
+          "positive_fields": []
+        },
+        "etf": {
+          "exchanges": [
+            "SZ",
+            "SH"
+          ],
+          "symbol_pattern": "[0-9]{6}",
+          "exchange_patterns": {},
+          "frequencies": [
+            "1d",
+            "1m"
+          ],
+          "volume_units": [
+            "shares",
+            "股"
+          ],
+          "price_units": [
+            "CNY",
+            "元"
+          ],
+          "amount_units": [],
+          "data_types": [
+            "base"
+          ],
+          "nullable_fields": [
+            "limit_up",
+            "limit_down"
+          ],
+          "positive_fields": []
+        },
+        "lof": {
+          "exchanges": [
+            "SZ",
+            "SH"
+          ],
+          "symbol_pattern": "[0-9]{6}",
+          "exchange_patterns": {},
+          "frequencies": [
+            "1d",
+            "1m"
+          ],
+          "volume_units": [
+            "shares",
+            "股"
+          ],
+          "price_units": [
+            "CNY",
+            "元"
+          ],
+          "amount_units": [],
+          "data_types": [
+            "base"
+          ],
+          "nullable_fields": [
+            "limit_up",
+            "limit_down"
+          ],
+          "positive_fields": []
+        },
+        "index": {
+          "exchanges": [
+            "SH",
+            "SZ",
+            "BJ",
+            "INDX"
+          ],
+          "symbol_pattern": "[0-9]{6}",
+          "exchange_patterns": {
+            "SH": "[A-Z0-9]{6}",
+            "INDX": "[A-Z0-9]{5,12}"
+          },
+          "frequencies": [
+            "1d"
+          ],
+          "volume_units": [
+            "reported"
+          ],
+          "price_units": [
+            "points",
+            "点"
+          ],
+          "amount_units": [
+            "reported"
+          ],
+          "data_types": [
+            "base"
+          ],
+          "nullable_fields": [
+            "open",
+            "high",
+            "low",
+            "volume",
+            "amount",
+            "prev_close"
+          ],
+          "positive_fields": [
+            "open",
+            "high",
+            "low",
+            "close",
+            "prev_close"
+          ]
+        },
+        "future": {
+          "exchanges": [
+            "SHFE",
+            "DCE",
+            "CZCE",
+            "CFFEX",
+            "INE",
+            "GFEX"
+          ],
+          "symbol_pattern": "[A-Z]+[0-9]{2}(?:0[1-9]|1[0-2])",
+          "exchange_patterns": {
+            "DCE": "[A-Z]+[0-9]{2}(?:0[1-9]|1[0-2])|(?:L|PP|V)[0-9]{2}(?:0[1-9]|1[0-2])F"
+          },
+          "frequencies": [
+            "1d",
+            "1m"
+          ],
+          "volume_units": [
+            "contracts",
+            "lots",
+            "手",
+            "张"
+          ],
+          "price_units": [
+            "CNY",
+            "元",
+            "points",
+            "点"
+          ],
+          "amount_units": [],
+          "data_types": [
+            "base"
+          ],
+          "nullable_fields": [],
+          "positive_fields": []
+        }
+      }
+    }
+  }
+}

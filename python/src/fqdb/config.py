@@ -7,7 +7,7 @@ from pathlib import Path
 from functools import lru_cache
 from copy import deepcopy
 import uuid
-from zipfile import ZipFile
+from .backend.resources import declaration
 
 from filelock import FileLock
 
@@ -17,19 +17,7 @@ from .util import FQDBError, atomic_json
 from .backend.spring import manage
 
 _current_root: Path | None = None
-DEFAULT_UPLOAD_LIMIT = 500_000
-
-
-@lru_cache(maxsize=1)
-def _initial_settings():
-    # New roots can materialize Spring's packaged defaults before a worker exists.
-    resource = "org/freequantdb/core/root-settings.json"
-    package = Path(__file__).resolve().parent
-    jar = package / "_jvm/fqdb-core.jar"
-    if jar.is_file():
-        with ZipFile(jar) as archive:
-            return json.loads(archive.read("BOOT-INF/classes/" + resource))
-    return json.loads((package.parents[2] / "backend/src/main/resources" / resource).read_bytes())
+DEFAULT_UPLOAD_LIMIT = declaration("root-settings.json")["upload_limit"]
 
 
 @lru_cache(maxsize=32)
@@ -210,7 +198,7 @@ class Config:
                 self.layout, self.path = ensure_layout(self.root)
                 for path in (self._marker, self.path):
                     if not path.exists():
-                        value = uuid.uuid4().hex if path == self._marker else _initial_settings()
+                        value = uuid.uuid4().hex if path == self._marker else declaration("root-settings.json")
                         try:
                             atomic_json(path, value, immutable=True)
                         except FileExistsError:

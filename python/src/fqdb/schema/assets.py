@@ -1,16 +1,18 @@
 """Registered markets and their asset, symbol, unit and availability rules."""
 
 from dataclasses import dataclass, field
+from functools import lru_cache
 import re
 
+from ..backend.resources import declaration
+from ..backend.spring import manage
 from ..util import FQDBError
 
-DEFAULT_MARKET = "cn"
+_DEFINITIONS = declaration("market-contracts.json")
+DEFAULT_MARKET = _DEFINITIONS["default_market"]
 DEFAULT_DATASET = f"{DEFAULT_MARKET}/stock/base"
-FREQUENCIES = ("1d", "1m")
-PRICE_LIMIT_COLUMNS = ("limit_up", "limit_down")
-_SEGMENT = r"[a-z][a-z0-9_-]*"
-_DATASET_ID = re.compile(rf"{_SEGMENT}/{_SEGMENT}/{_SEGMENT}")
+FREQUENCIES = tuple(_DEFINITIONS["frequencies"])
+PRICE_LIMIT_COLUMNS = tuple(_DEFINITIONS["price_limit_columns"])
 
 
 @dataclass(frozen=True)
@@ -31,9 +33,8 @@ class AssetContract:
         return self.volume_units[0]
 
     def accepts_symbol(self, value):
-        symbol, separator, exchange = value.rpartition(".")
-        pattern = self.exchange_patterns.get(exchange, self.symbol_pattern)
-        return bool(separator and exchange in self.exchanges and pattern.fullmatch(symbol))
+        patterns = {key: self.exchange_patterns.get(key, self.symbol_pattern).pattern for key in self.exchanges}
+        return not manage("query.invalidSymbols", {"patterns": patterns, "symbols": [value]})
 
 
 @dataclass(frozen=True)
@@ -43,54 +44,29 @@ class MarketContract:
     assets: dict[str, AssetContract]
 
 
-_SECURITY_CODE = re.compile(r"[0-9]{6}")
-_INDEX_CODE = re.compile(r"[A-Z0-9]{5,12}")
-_SH_INDEX_CODE = re.compile(r"[A-Z0-9]{6}")
-_DELIVERY_MONTH = r"[0-9]{2}(?:0[1-9]|1[0-2])"
-_FUTURE_CODE = re.compile(rf"[A-Z]+{_DELIVERY_MONTH}")
-_DCE_FUTURE_CODE = re.compile(rf"{_FUTURE_CODE.pattern}|(?:L|PP|V){_DELIVERY_MONTH}F")
-_SHARE_UNITS = ("shares", "股")
-_CNY = ("CNY", "元")
-_POINTS = ("points", "点")
-_REPORTED = ("reported",)
+def _asset(spec):
+    return AssetContract(
+        symbol_pattern=re.compile(spec["symbol_pattern"]),
+        exchange_patterns={k: re.compile(v) for k, v in spec["exchange_patterns"].items()},
+        **{k: tuple(v) for k, v in spec.items() if k not in ("symbol_pattern", "exchange_patterns")},
+    )
+
+
 MARKET_CONTRACTS = {
-    "cn": MarketContract(
-        "Asia/Shanghai",
-        _CNY,
-        {
-            "stock": AssetContract(
-                ("SZ", "SH", "BJ"), _SECURITY_CODE, _SHARE_UNITS, _CNY, nullable_fields=PRICE_LIMIT_COLUMNS,
-            ),
-            "etf": AssetContract(("SZ", "SH"), _SECURITY_CODE, _SHARE_UNITS, _CNY, nullable_fields=PRICE_LIMIT_COLUMNS),
-            "lof": AssetContract(("SZ", "SH"), _SECURITY_CODE, _SHARE_UNITS, _CNY, nullable_fields=PRICE_LIMIT_COLUMNS),
-            "index": AssetContract(
-                ("SH", "SZ", "BJ", "INDX"),
-                _SECURITY_CODE,
-                _REPORTED,
-                _POINTS,
-                exchange_patterns={"SH": _SH_INDEX_CODE, "INDX": _INDEX_CODE},
-                frequencies=("1d",),
-                nullable_fields=("open", "high", "low", "volume", "amount", "prev_close"),
-                positive_fields=("open", "high", "low", "close", "prev_close"),
-                amount_units=_REPORTED,
-            ),
-            "future": AssetContract(
-                ("SHFE", "DCE", "CZCE", "CFFEX", "INE", "GFEX"),
-                _FUTURE_CODE,
-                ("contracts", "lots", "手", "张"),
-                (*_CNY, *_POINTS),
-                exchange_patterns={"DCE": _DCE_FUTURE_CODE},
-            ),
-        },
-    ),
+    key: MarketContract(
+        body["timezone"], tuple(body["amount_units"]), {asset: _asset(spec) for asset, spec in body["assets"].items()},
+    )
+    for key, body in _DEFINITIONS["markets"].items()
 }
 
 
 def dataset_parts(dataset: str) -> tuple[str, str, str]:
-    if not isinstance(dataset, str) or not _DATASET_ID.fullmatch(dataset):
-        raise FQDBError("Dataset id must be market/asset/data_type")
-    market, asset, data_type = dataset.split("/")
-    return market, asset, data_type
+    return _parts(dataset if isinstance(dataset, str) else None)
+
+
+@lru_cache(maxsize=256)
+def _parts(dataset):
+    return tuple(manage("schema.parts", {"id": dataset}))
 
 
 def market_contract(market):

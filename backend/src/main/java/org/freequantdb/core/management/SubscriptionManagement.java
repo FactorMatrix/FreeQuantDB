@@ -38,13 +38,14 @@ public class SubscriptionManagement implements ManagementDomain {
     public Set<String> operations() {
         return Set.of("subscriptions.configure", "subscriptions.next", "subscriptions.schedule", "subscriptions.select",
                 "subscriptions.enabled", "subscriptions.schedule_inputs", "subscriptions.owner_of_job",
-                "subscriptions.check", "subscriptions.current", "subscriptions.schedule_allowed");
+                "subscriptions.check", "subscriptions.current", "subscriptions.schedule_allowed", "subscriptions.registry");
     }
 
     @Override
     public Object handle(String operation, Map<String, Object> arguments) {
         return switch (operation) {
             case "subscriptions.configure" -> configure(arguments);
+            case "subscriptions.registry" -> registry(arguments);
             case "subscriptions.next" -> next(fields(arguments.get("body")), number(arguments.get("timestamp")));
             case "subscriptions.schedule" -> schedule(arguments);
             case "subscriptions.select" -> select(arguments);
@@ -60,6 +61,20 @@ public class SubscriptionManagement implements ManagementDomain {
                     || Boolean.TRUE.equals(arguments.get("manual_provider")));
             default -> throw new IllegalArgumentException("Unknown subscription operation: " + operation);
         };
+    }
+
+    private static Map<String, Object> registry(Map<String, Object> input) {
+        Object dataset = input.get("dataset");
+        if (dataset == null || "".equals(dataset)) return Map.of("id", "catalog", "lookup", false);
+        if (!(input.get("frequency") instanceof String frequency) || frequency.contains("/"))
+            throw new IllegalArgumentException("Invalid subscription frequency");
+        String id = dataset + "/" + frequency;
+        if (((List<?>) input.get("frequencies")).contains(frequency)) return Map.of("id", id, "lookup", false);
+        if (!input.containsKey("found")) return Map.of("id", id, "lookup", true);
+        if (!Boolean.TRUE.equals(input.get("found")))
+            throw new IllegalArgumentException(Boolean.TRUE.equals(input.get("registered"))
+                    ? "Frequency not declared in dataset: " + frequency : "Unregistered dataset: " + dataset);
+        return Map.of("id", id, "lookup", false);
     }
 
     @SuppressWarnings("unchecked")

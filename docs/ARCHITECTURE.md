@@ -11,7 +11,7 @@
 
 ## 从哪里改业务
 
-业务判定在 Spring 域服务实现，SDK、命令行、网页和后台作业复用同一条规则。Python 适配将 SQLite、Parquet、文件系统和原生会话的观察结果交给 Java，在原来的锁和事务内执行返回的计划。涉及整表行情时，传递列选择、过滤条件或统计值，原始行留在 Arrow 侧。
+业务判定在 Spring 域服务实现，SDK、命令行、网页和后台作业复用同一条规则。Python 适配将 SQLite、Parquet、文件系统和原生会话的观察结果交给 Java，在原来的锁和事务内执行返回的计划。涉及整表行情时，传递列选择、过滤条件或统计值，原始行留在 Arrow 侧。行情字段、标的后缀、单位和默认频率集中在 Spring 的市场合约文件中。SDK 从随包交付的同一份声明构造 Python 类型，自定义市场也交给 Spring 校验。[市场合约](../backend/src/main/resources/org/freequantdb/core/market-contracts.json)
 
 | 功能 | Java 入口 | 本机执行 |
 | --- | --- | --- |

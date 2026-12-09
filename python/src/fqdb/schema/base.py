@@ -1,11 +1,25 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field, replace
-import re
+from functools import lru_cache
 from zoneinfo import ZoneInfo
 
-from ..util import FQDBError, day
+from ..backend.spring import manage
+from ..util import day
 from .assets import dataset_contract, dataset_parts, market_contract
+
+
+@lru_cache(maxsize=64)
+def _format(version, frequencies):
+    return manage("schema.version", {"version": version, "frequencies": frequencies})
+
+
+@lru_cache(maxsize=128)
+def _frequency(active, daily, frequencies=(), requested=None):
+    args = {"active": active, "daily": daily}
+    if frequencies or requested is not None:
+        args.update(frequencies=frequencies, requested=requested)
+    return manage("schema.frequency", args)
 
 
 @dataclass
@@ -34,14 +48,9 @@ class Dataset:
     units_confirmed: bool = False
 
     def __post_init__(self):
-        if self.format_version != 2:
-            raise FQDBError("Unsupported market format version")
-        if not self.frequencies or any(not re.fullmatch(r"[a-z0-9_-]+", f) for f in self.frequencies):
-            raise FQDBError("Invalid frequency")
+        _format(self.format_version, tuple(self.frequencies or ()))
         ZoneInfo(self.timezone)
         self._validate_market()
-        if not self.source or not self.license:
-            raise FQDBError("Source and redistribution license must be explicit")
         for dates in self.calendars.values():
             for d in dates:
                 day(d)
@@ -72,16 +81,15 @@ class Dataset:
         return dataset_parts(self.id)[2]
 
     def fields_for(self, frequency):
-        if frequency not in self.frequencies:
-            raise FQDBError(f"Frequency not declared in dataset: {frequency}")
+        current = _frequency(self.active_frequency, "trading_date" in self.fields, tuple(self.frequencies), frequency)
         from .market import market_fields
 
-        if frequency == self._current_frequency():
+        if frequency == current:
             return dict(self.fields)
         return dict(self.frequency_fields.get(frequency) or market_fields(frequency, asset=self.asset))
 
     def _current_frequency(self):
-        return self.active_frequency or ("1d" if "trading_date" in self.fields else "1m")
+        return _frequency(self.active_frequency, "trading_date" in self.fields)
 
     def for_frequency(self, frequency):
         fields = self.fields_for(frequency)

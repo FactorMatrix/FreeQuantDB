@@ -2,22 +2,12 @@
 
 import json
 
-from fqdb.backend.query_rules import market_kind
+from fqdb.backend.query_rules import market_kind, minute_contract_view
+from fqdb.backend.spring import manage
 from fqdb.catalog.magnet import MagnetCatalog
 from fqdb.schema.base import Dataset
-from fqdb.schema.market import FORMER_MINUTE_FIELDS, MINUTE_FIELDS
 from fqdb.util import FQDBError
 from .database import Database
-
-
-def _registered_fields(body):
-    """Interpret the former built-in minute declaration without changing the saved user metadata."""
-    per_frequency = body.get("frequency_fields", {})
-    if per_frequency.get("1m") == FORMER_MINUTE_FIELDS:
-        body["frequency_fields"] = per_frequency | {"1m": dict(MINUTE_FIELDS)}
-    if body["fields"] == FORMER_MINUTE_FIELDS and body["primary_key"] == ["instrument", "trading_time"]:
-        body.update(fields=dict(MINUTE_FIELDS), primary_key=["instrument", "datetime"])
-    return body
 
 
 class RegistryRepository(Database):
@@ -38,17 +28,17 @@ class RegistryRepository(Database):
                 c.execute("INSERT OR IGNORE INTO datasets VALUES(?,?)", (dataset.id, encoded))
                 return
             saved = json.loads(row[0])
-            derived = {"fields", "frequency_fields"}
-            if saved != current and all(
-                key in derived or saved.get(key) == current.get(key) for key in saved.keys() | current.keys()
-            ):
+            if saved == current:
+                return
+            changes = sorted(k for k in saved.keys() | current.keys() if saved.get(k) != current.get(k))
+            if manage("schema.refresh", {"changes": changes}):
                 c.execute("UPDATE datasets SET body=? WHERE id=? AND body=?", (encoded, dataset.id, row[0]))
 
     def dataset(self, id, required=True):
         with self.db() as c:
             row = c.execute("SELECT body FROM datasets WHERE id=?", (id,)).fetchone()
         if row:
-            return Dataset(**_registered_fields(json.loads(row[0])))
+            return Dataset(**minute_contract_view(json.loads(row[0])))
         if required:
             raise FQDBError(f"Unregistered dataset: {id}")
 
@@ -66,25 +56,19 @@ class RegistryRepository(Database):
 
     def datasets(self):
         with self.db() as c:
-            return [_registered_fields(json.loads(r[0])) for r in c.execute("SELECT body FROM datasets ORDER BY id")]
+            return [minute_contract_view(json.loads(r[0])) for r in c.execute("SELECT body FROM datasets ORDER BY id")]
 
     def subscribe(self, body, *, next_run=0, reset_selection=False):
         dataset = body.get("dataset")
         frequency = body.get("frequency")
-        identity = f"{dataset}/{frequency}" if dataset else "catalog"
-        if dataset:
-            if not isinstance(frequency, str) or "/" in frequency:
-                raise FQDBError("Invalid subscription frequency")
-            schema = self.dataset(dataset, required=False)
-            registered = schema is not None and frequency in schema.frequencies
-            if (
-                not registered
-                and self.subscription(identity) is None
-                and MagnetCatalog(self.root).dataset_descriptor(identity) is None
-            ):
-                if schema is None:
-                    raise FQDBError(f"Unregistered dataset: {dataset}")
-                raise FQDBError(f"Frequency not declared in dataset: {frequency}")
+        schema = self.dataset(dataset, required=False) if dataset else None
+        facts = {"dataset": dataset, "frequency": frequency, "registered": schema is not None,
+                 "frequencies": schema.frequencies if schema is not None else []}
+        decision = manage("subscriptions.registry", facts)
+        identity = decision["id"]
+        if decision["lookup"]:
+            found = self.subscription(identity) is not None or MagnetCatalog(self.root).dataset_descriptor(identity) is not None
+            manage("subscriptions.registry", facts | {"found": found})
         with self.db() as c:
             c.execute(
                 "INSERT INTO subscriptions VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET "
