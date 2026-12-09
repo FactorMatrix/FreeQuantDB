@@ -343,7 +343,7 @@ def check_catalog_source(page, client, mirror):
             const column = cell.getBoundingClientRect();
             const first = buttons[0].getBoundingClientRect(), last = buttons.at(-1).getBoundingClientRect();
             const start = column.left + parseFloat(getComputedStyle(cell).paddingLeft);
-            return getComputedStyle(actions).justifyContent === 'flex-start' && Math.abs(first.left - start) <= 1
+            return Math.abs(first.left - start) <= 1
                 && first.left >= 0 && last.right <= Math.min(column.right, innerWidth) + 1;
         })"""), f"Dataset actions should start at the column inset and fit at {width}px"
         assert local.evaluate("""row => {
@@ -970,29 +970,58 @@ def check_catalog_tree(browser, root):
 
 def check_overview_snapshot(browser, client, data):
     page = browser.new_page()
-    session = client.call("gateway_open")
-    entry = client.endpoint()["url"] + "/?session=" + session["session_id"]
+    entry = client.endpoint()["url"] + "/"
+    data = {key: value for key, value in data.items() if key != "snapshot"}
     snapshot = {"state": "refreshing", "generation": None, "request": 1, "completed": 0,
                 "updated_at": None, "error": None}
+    activity = {"ids": [], "failed": 0}
     reads = []
+    status_reads = []
     refreshes = []
+    redundant = []
+    gateway_calls = []
+    modules = set()
+    published = data["totals"]["published"]
+    offline = False
 
     def summary(route):
-        reads.append(snapshot["generation"])
-        payload = data if snapshot["generation"] else {"datasets": []}
-        route.fulfill(json=payload | {"snapshot": snapshot})
+        reads.append(route.request.url)
+        route.fulfill(json={"datasets": [], "snapshot": snapshot | {"activity": activity}})
+
+    def status(route):
+        query = parse_qs(urlsplit(route.request.url).query)
+        status_reads.append(query)
+        if offline and query.get("activity") == ["true"]:
+            return route.abort()
+        body = snapshot.copy()
+        if query.get("activity") == ["true"]:
+            body["activity"] = activity
+        if snapshot["generation"] and query.get("generation") != [snapshot["generation"]]:
+            body["summary"] = data | {"totals": data["totals"] | {"published": published}}
+        route.fulfill(json=body)
 
     def refresh(route):
         refreshes.append(route.request.post_data_json)
         snapshot.update(state="refreshing", request=3)
         route.fulfill(json=snapshot)
 
+    def track_requests(request):
+        path = urlsplit(request.url).path
+        if path in {"/api/console/tasks", "/api/console/coverage_downloads"}:
+            redundant.append(request.url)
+        if path in {"/api/action/gateway_open", "/api/action/gateway_heartbeat"}:
+            gateway_calls.append(path)
+        if path.startswith("/static/components/"):
+            modules.add(path.rsplit("/", 1)[-1])
+
     summary_url = "**/api/console/summary?include_runtime=false"
-    status_url = "**/api/console/overview_status"
+    status_url = "**/api/console/overview_status?**"
     button = page.get_by_role("button", name="校验本地数据", exact=True)
+    overview = page.locator('.sidebar [data-page="overview"]')
     page.route(summary_url, summary)
-    page.route(status_url, lambda route: route.fulfill(json=snapshot))
+    page.route(status_url, status)
     page.route("**/api/action/overview_refresh", refresh)
+    page.on("request", track_requests)
     try:
         page.goto(entry)
         notice = page.locator("#summary-status")
@@ -1003,34 +1032,74 @@ def check_overview_snapshot(browser, client, data):
         snapshot.update(state="ready", generation="first", completed=1, error=None)
         expect(page.locator("#coverage-matrix")).to_be_visible(timeout=9000)
         expect(notice).to_be_hidden()
-        assert reads == [None, "first"]
+        assert len(reads) == 1
+        assert status_reads[-1] == {"activity": ["true"], "generation": ["none"]}
+        assert not {"packages.js", "catalog-refresh.js", "jobs.js"} & modules
 
         snapshot.update(state="refreshing", request=2)
         expect(notice).to_have_text("正在更新看板数据，当前显示上次结果。", timeout=9000)
         expect(page.locator("#coverage-matrix")).to_be_visible()
-        assert reads == [None, "first"]
+        assert len(reads) == 1
+        assert status_reads[-1] == {"activity": ["true"], "generation": ["first"]}
 
         page.locator('.sidebar [data-page="datasets"]').click()
         search = page.locator("#dataset-search")
         search.fill("index")
         search.evaluate("el => { el.dataset.originalInput = 'yes'; }")
-        snapshot.update(state="ready", generation="second", request=2, completed=2)
-        with page.expect_response(summary_url, timeout=9000):
+        with page.expect_response(status_url, timeout=9000):
+            snapshot.update(state="ready", generation="second", request=2, completed=2)
             expect(search).to_be_focused()
         expect(search).to_have_attribute("data-original-input", "yes")
         expect(search).to_have_value("index")
-        assert reads == [None, "first", "second"]
+        assert status_reads[-1] == {"generation": ["first"]}
+        assert len(reads) == 1
 
         with page.expect_response("**/api/action/overview_refresh"):
             button.click()
+            button.click()
         with page.expect_response(status_url, timeout=4000):
             expect(page.locator("#dataset-table")).to_be_visible()
-        assert reads == [None, "first", "second"]
-        snapshot.update(state="refreshing", generation="third", completed=3, request=4)
-        with page.expect_response(summary_url, timeout=4000):
-            expect(page.locator("#dataset-table")).to_be_visible()
-        assert reads == [None, "first", "second", "third"]
+        assert status_reads[-1] == {"generation": ["second"]}
+        with page.expect_response(status_url, timeout=4000):
+            snapshot.update(state="refreshing", generation="third", completed=3, request=4)
+        expect(button).not_to_have_attribute("aria-busy", "true")
         assert refreshes == [{}]
+
+        activity["failed"] = 1
+        published += 1
+        snapshot.update(state="ready", generation="fourth", request=4, completed=4)
+        activity_reads = sum("activity" in query for query in status_reads)
+        overview.click()
+        failed = page.get_by_role("button", name="下载失败 1", exact=True)
+        expect(failed).to_be_visible()
+        expect(page.locator("#stats")).to_contain_text(f"{published} 个数据包")
+        assert sum("activity" in query for query in status_reads) == activity_reads + 1
+        assert status_reads[-1] == {"activity": ["true"], "generation": ["third"]}
+
+        failed.focus()
+        activity["failed"] = 0
+        expect(page.locator(".overview-activity [data-go='jobs']")).to_be_focused(timeout=9000)
+        expect(failed).to_have_count(0)
+
+        page.locator('.sidebar [data-page="datasets"]').click()
+        expect(page.locator("#dataset-table")).to_be_visible()
+        offline = True
+        overview.click()
+        expect(page.locator("#stats")).to_contain_text(f"{published} 个数据包")
+        offline = False
+
+        page.route("**/api/action/job_submit", lambda route: route.fulfill(json={"job_id": "synthetic"}))
+        page.route("**/api/action/job_status", lambda route: route.fulfill(json={"status": "complete", "result": {}}))
+        count = len(status_reads)
+        snapshot.update(state="ready", generation="fifth", request=5, completed=5)
+        page.get_by_role("button", name="更新磁力链接", exact=True).click()
+        expect(page.locator("#catalog-refresh-result")).to_contain_text("目录已同步")
+        assert len(status_reads) == count + 1
+        assert status_reads[-1] == {"activity": ["true"], "generation": ["fourth"]}
+        assert refreshes == [{}]
+        assert len(reads) == 1 and not redundant
+        assert {"catalog-refresh.js", "jobs.js"} <= modules
+        assert gateway_calls == ["/api/action/gateway_open"]
     finally:
         page.close()
 
@@ -1054,8 +1123,10 @@ def main():
             check_query_instruments(browser, root)
             page = browser.new_page(viewport={"width": 1440, "height": 1000})
             page.on("pageerror", lambda error: errors.append(str(error)))
-            with page.expect_response("**/api/console/summary?include_runtime=false") as initial:
-                page.goto(entry)
+            with page.expect_response("**/api/action/gateway_heartbeat") as verified:
+                with page.expect_response("**/api/console/summary?include_runtime=false") as initial:
+                    page.goto(entry)
+            assert verified.value.ok and verified.value.json()["active"]
             summary = initial.value.json()
             expect(page.locator("#overview-datasets")).to_contain_text("合成本地数据")
             if summary.get("snapshot") and summary["snapshot"]["generation"] is None:
@@ -1153,7 +1224,7 @@ def main():
             page.locator('.sidebar [data-page="datasets"]').click()
 
             page.route(
-                "**/api/console/summary?include_runtime=false",
+                "**/api/console/overview_status?**",
                 lambda route: route.fulfill(status=503, json={"error": "synthetic summary unavailable"}),
                 times=1,
             )

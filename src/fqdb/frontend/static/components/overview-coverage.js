@@ -1,6 +1,5 @@
-import { $, $$, categoryLabel, datasetLabel, empty, esc, num } from "../ui.js";
+import { $, $$, categoryLabel, coverageStatusLabels, datasetLabel, empty, esc, num } from "../ui.js";
 import { matchesCatalogScope, mountCatalogTree } from "./catalog-tree.js";
-import { coverageStatusLabels, openPackage } from "./packages.js";
 
 const revisionLabel = coverageStatusLabels.revision;
 export const coverageLegend = [
@@ -16,6 +15,11 @@ const count = (counts) => Object.values(counts).reduce((total, value) => total +
 const periodDate = (period) => [period.slice(0, 4), period.slice(4, 6), period.slice(6)].filter(Boolean).join("-");
 const timelineCellLabel = ({ period, status, revision }) =>
   [periodDate(period), coverageStatusLabels[status] || (revision && "含需替换的数据包")].filter(Boolean).join(" · ");
+
+async function openCoveragePackage(ctx, path) {
+  const { openPackage } = await import("./packages.js");
+  if (ctx.live()) await openPackage(ctx, path, { coverage: true });
+}
 
 function coverageYears(row, currentYear) {
   const dates = [row.start_date, row.provided_range?.start_date, ...Object.keys(row.period_states || {})];
@@ -165,7 +169,8 @@ export function bindOverviewCoverage(ctx, root) {
   const detailTotal = $("#coverage-detail-total", root);
   const latest = $("#coverage-latest", root);
   let current, trigger, displayed, sequence = 0;
-  let downloadIds = ctx.summary.task_counts.downloading ? null : "";
+  const downloadKey = () => ctx.overviewActivity?.ids.join(",") ?? (ctx.summary.task_counts.downloading ? null : "");
+  let downloadIds = downloadKey();
   let displayedSummary = ctx.summary;
   const rangeObserver = new ResizeObserver((entries, observer) => {
     for (const { target } of entries) {
@@ -275,7 +280,7 @@ export function bindOverviewCoverage(ctx, root) {
         <button class="text-link" id="coverage-open-dataset" type="button">查看数据集详情 →</button>
       </div>`;
     $$('[data-coverage-revision]', view).forEach((button) => {
-      button.onclick = () => ctx.run(() => openPackage(ctx, button.dataset.coverageRevision, { coverage: true }));
+      button.onclick = () => ctx.run(() => openCoveragePackage(ctx, button.dataset.coverageRevision));
     });
     const months = $(".coverage-periods-month", view);
     months.scrollLeft = previousMonth?.startsWith(yearScope) ? previousMonthScroll : 0;
@@ -298,7 +303,7 @@ export function bindOverviewCoverage(ctx, root) {
         for (const item of $$("[data-coverage-day]", view)) item.setAttribute("aria-pressed", String(item === button));
         focus.day = day.period;
         dayDetail.textContent = button.dataset.coverageSummary;
-        if (day.path) ctx.run(() => openPackage(ctx, day.path, { coverage: true }));
+        if (day.path) ctx.run(() => openCoveragePackage(ctx, day.path));
       };
     });
     const selectedDay = $("[data-coverage-day][aria-pressed=true]", view);
@@ -393,12 +398,11 @@ export function bindOverviewCoverage(ctx, root) {
     view.inert = false;
     trigger?.focus({ preventScroll: true });
   };
-  ctx.poll = async () => {
-    const { ids } = await ctx.api("coverage_downloads");
-    const nextIds = ids.join(",");
+  const refreshCoverage = async () => {
+    const nextIds = downloadKey();
     if (!ctx.live()) return;
     const downloadsChanged = nextIds !== downloadIds;
-    if (downloadsChanged) {
+    if (downloadsChanged && !ctx.summary.snapshot && displayedSummary === ctx.summary) {
       await ctx.readSummary();
       if (!ctx.live()) return;
     }
@@ -432,4 +436,5 @@ export function bindOverviewCoverage(ctx, root) {
     drawMatrix(scope);
   });
   drawMatrix(activeScope);
+  return refreshCoverage;
 }

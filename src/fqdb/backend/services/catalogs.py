@@ -122,23 +122,32 @@ class Catalogs:
             return False
         return S_ISREG(stat.st_mode) and (stat.st_size, stat.st_mtime_ns) == evidence[1:]
 
-    def inspect(self, *, deep=False, catalog_path=None, scope=None, readonly=False):
+    def inspect(self, *, deep=False, catalog_path=None, scope=None, readonly=False, include_task_history=False):
         scanned = self.catalog.scan(
             deep=deep, path=catalog_path, scope=scope, readonly=readonly, include_file_stat=readonly,
         )
+        identities = {package.get("info_hash") for package in scanned["packages"]} - {None}
+        tasks = {}
+        if include_task_history:
+            history = []
+            for task, visible in self.store.overview_tasks(identities):
+                projected = self.owner.transfers.task_state(task)
+                if visible:
+                    history.append(projected)
+                if task["id"] in identities:
+                    tasks[task["id"]] = projected
+            scanned["visible_tasks"] = history
+        elif identities:
+            tasks = {
+                key: self.owner.transfers.task_state(task)
+                for key, task in self.store.tasks_by_ids(list(identities)).items()
+            }
         if not scanned["packages"]:
             return scanned
         selected = scanned["datasets"][0] if scope is not None or catalog_path is not None else None
         active = self.store.active_file_evidence(
             (selected["dataset"], selected["frequency"]) if selected else None
         )
-        identities = {package.get("info_hash") for package in scanned["packages"]} - {None}
-        task_rows = self.store.tasks() if identities else ()
-        tasks = {
-            task["id"]: self.owner.transfers.task_state(task)
-            for task in task_rows
-            if task["id"] in identities
-        }
         for package in scanned["packages"]:
             file_stat = package.pop("_file_stat", None)
             previous = active.get(package["file"])

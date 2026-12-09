@@ -42,11 +42,23 @@ class Dashboard:
             "publisher_options": self.operations.publisher_options,
         }
         if self.overview is not None:
-            self._views["overview_status"] = self.overview.status
+            self._views["overview_status"] = self.overview_status
+
+    def overview_status(self, generation=None, activity="false"):
+        if activity not in ("true", "false"):
+            raise FQDBError("activity must be true or false")
+        summary, status = self.overview.read()
+        if activity == "true":
+            status["activity"] = self.operations.coverage_downloads(activity="true")
+        if summary is not None and generation is not None and generation != status["generation"]:
+            return status | {"summary": summary}
+        return status
 
     def summary(self, include_runtime="true"):
         if self.overview is None:
-            return self.datasets.summary(self.operations.runtime, include_runtime)
+            return self.datasets.summary(
+                self.operations.runtime, include_runtime, include_activity=include_runtime == "false"
+            )
         if include_runtime not in ("true", "false"):
             raise FQDBError("include_runtime must be true or false")
         summary, status = self.overview.read()
@@ -57,6 +69,8 @@ class Dashboard:
                 "totals": {"registered": 0, "published": 0, "local_files": 0, "bytes": 0},
                 "datasets": [], "issues": [], "issue_count": 0, "task_counts": {}, "latest_task": None,
             }
+        if include_runtime == "false":
+            status["activity"] = self.operations.coverage_downloads(activity="true")
         result = summary | {"snapshot": status}
         if include_runtime == "true":
             result["runtime"] = self.operations.runtime()

@@ -68,10 +68,12 @@ class GatewayAccess:
             return JSONResponse({"error": "Cross-site access is disabled"}, 403)
         if path.startswith("/api/") and not self.authenticated(request):
             return JSONResponse({"error": "Service token required"}, 401)
-        try:
-            owner.config.check_available()
-        except DataRootUnavailable as exc:
-            return JSONResponse({"error": str(exc), "type": type(exc).__name__}, 503)
+        static_asset = path.startswith("/static/")
+        if not static_asset:
+            try:
+                owner.config.check_available()
+            except DataRootUnavailable as exc:
+                return JSONResponse({"error": str(exc), "type": type(exc).__name__}, 503)
         if path == "/" or path.startswith(
             ("/static/", "/api/console/", "/api/query")
         ):
@@ -90,6 +92,10 @@ class GatewayAccess:
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; style-src 'self'; script-src 'self'; frame-ancestors 'none'"
         )
-        response.headers["Cache-Control"] = "no-store"
+        response.headers["Cache-Control"] = (
+            "private, no-cache" if static_asset and response.status_code in (200, 206, 304) else "no-store"
+        )
+        if static_asset and path.endswith((".css", ".js", ".svg")):
+            response.headers.setdefault("Vary", "Accept-Encoding")
         response.headers["Referrer-Policy"] = "no-referrer"
         return response

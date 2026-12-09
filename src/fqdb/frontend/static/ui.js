@@ -90,6 +90,10 @@ export const labels = {
   network: "节点连接",
 };
 export const label = (value) => labels[value] || value || "待确认";
+export const coverageStatusLabels = {
+  ready: "就绪", missing: "未下载", downloading: "正在下载",
+  revision: label("revision"), empty: "无增量", no_data: "无数据",
+};
 export const tone = (value) =>
   ["local", "verified", "complete", "verified_cached"].includes(value)
     ? "good"

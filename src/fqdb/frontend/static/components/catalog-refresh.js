@@ -25,45 +25,40 @@ export function catalogRefreshMessage(result) {
   return parts.length ? `${synced} · ${parts.join("，")}` : `${synced}，无变更`;
 }
 
-export function bindCatalogRefresh(ctx, button = $("#refresh-magnets")) {
+export async function refreshCatalog(ctx, button) {
   const output = $("#catalog-refresh-result");
-  button.onclick = () => ctx.run(async () => {
-    button.disabled = true;
-    output.hidden = false;
-    output.classList.remove("error-callout");
-    output.textContent = "正在同步目录…";
-    let jobId, jobStatus;
-    try {
-      const job = await ctx.act("job_submit", { kind: "catalog_refresh", args: {} });
-      jobId = job?.job_id;
-      if (!jobId) throw Error("网关未返回作业编号。");
-      const result = await waitJob(ctx, jobId, (row) => { jobStatus = row.status; });
-      await ctx.reloadSummary();
-      await ctx.render();
-      showResult(catalogRefreshMessage(result));
-    } catch (error) {
-      output.classList.add("error-callout");
-      if (jobStatus === "complete") {
-        showResult("目录已同步，页面刷新失败。请点击「校验本地数据」重试。");
-      } else if (jobStatus === "failed") {
-        const retained = ctx.summary.datasets.length ? "继续使用本地目录。" : "本地目录为空。";
-        const detail = error.message.startsWith("Catalog index:")
-          ? "读取或校验目录索引 index.json 时出错。"
-          : "可在「下载管理 → 后台作业」查看本次同步记录。";
-        showResult(`同步失败。${catalogError(error.message)}${retained}`, detail);
-      } else if (jobStatus === "paused" || jobStatus === "cancelled") {
-        showResult(jobStatus === "paused" ? "目录同步已暂停。" : "目录同步已取消。");
-      } else {
-        const step = jobId ? "查询同步进度" : "提交同步作业";
-        const detail = error.httpStatus ? `${step}时，网关返回 HTTP ${error.httpStatus}。` : `${step}时，暂未取得网关响应。`;
-        showResult(jobId
-          ? "同步作业已提交，暂时无法读取进度。可在「下载管理 → 后台作业」查看。"
-          : "暂时无法确认同步作业是否提交。可在「下载管理 → 后台作业」查看。", detail);
-      }
-    } finally {
-      button.disabled = false;
+  output.hidden = false;
+  output.classList.remove("error-callout");
+  output.textContent = "正在同步目录…";
+  let jobId, jobStatus;
+  try {
+    const job = await ctx.act("job_submit", { kind: "catalog_refresh", args: {} });
+    jobId = job?.job_id;
+    if (!jobId) throw Error("网关未返回作业编号。");
+    const result = await waitJob(ctx, jobId, (row) => { jobStatus = row.status; });
+    await ctx.reloadSummary();
+    await ctx.render();
+    showResult(catalogRefreshMessage(result));
+  } catch (error) {
+    output.classList.add("error-callout");
+    if (jobStatus === "complete") {
+      showResult("目录已同步，页面刷新失败。请点击「校验本地数据」重试。");
+    } else if (jobStatus === "failed") {
+      const retained = ctx.summary.datasets.length ? "继续使用本地目录。" : "本地目录为空。";
+      const detail = error.message.startsWith("Catalog index:")
+        ? "读取或校验目录索引 index.json 时出错。"
+        : "可在「下载管理 → 后台作业」查看本次同步记录。";
+      showResult(`同步失败。${catalogError(error.message)}${retained}`, detail);
+    } else if (jobStatus === "paused" || jobStatus === "cancelled") {
+      showResult(jobStatus === "paused" ? "目录同步已暂停。" : "目录同步已取消。");
+    } else {
+      const step = jobId ? "查询同步进度" : "提交同步作业";
+      const detail = error.httpStatus ? `${step}时，网关返回 HTTP ${error.httpStatus}。` : `${step}时，暂未取得网关响应。`;
+      showResult(jobId
+        ? "同步作业已提交，暂时无法读取进度。可在「下载管理 → 后台作业」查看。"
+        : "暂时无法确认同步作业是否提交。可在「下载管理 → 后台作业」查看。", detail);
     }
-  });
+  }
 
   function showResult(message, detail) {
     output.innerHTML = `

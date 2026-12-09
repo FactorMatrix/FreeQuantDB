@@ -160,16 +160,23 @@ export function overview(ctx) {
     if (go === "jobs") ctx.navigate(go, { dataset: "", frequency: "", status });
     else ctx.navigate(go);
   }));
-  bindOverviewCoverage(ctx, $("#overview-coverage", view));
+  const refreshCoverage = bindOverviewCoverage(ctx, $("#overview-coverage", view));
   const attention = $("#overview-attention", view);
-  function showFailedDownloads(total) {
+  let displayedFailed;
+  function showFailedDownloads() {
+    const total = ctx.overviewActivity?.failed ?? ctx.summary.task_counts.failed ?? 0;
+    if (total === displayedFailed) return;
+    displayedFailed = total;
+    if (!total && attention.contains(document.activeElement)) {
+      $(".overview-activity [data-go='jobs']", view).focus({ preventScroll: true });
+    }
     attention.hidden = !total;
     if (total) $(".overview-alert", attention).innerHTML =
       `${pill("failed", `下载失败 ${num(total)}`)}<span aria-hidden="true">→</span>`;
   }
-  showFailedDownloads(task_counts.failed);
-  // The task list can change between snapshots and should not delay the coverage board.
-  ctx.api("tasks", { status: "failed", limit: 1 }).then(({ total }) => {
-    if (ctx.live()) showFailedDownloads(total);
-  }).catch(() => {});
+  showFailedDownloads();
+  ctx.poll = async () => {
+    showFailedDownloads();
+    await refreshCoverage?.();
+  };
 }

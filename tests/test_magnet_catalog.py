@@ -7,6 +7,7 @@ import hashlib
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 import json
+import os
 from pathlib import Path
 import threading
 from zipfile import ZipFile
@@ -17,6 +18,7 @@ import pyarrow.parquet as pq
 import pytest
 
 from fqdb.catalog import magnet
+from fqdb.catalog import verification
 from fqdb.catalog.magnet import OFFICIAL_SOURCE, MagnetCatalog, dataset_path, package_path
 from fqdb.config import Config
 from fqdb.backend.services.core import Owner
@@ -601,6 +603,47 @@ def test_manual_import_inspects_actual_parquet_and_reports_specific_defects(data
     )
     data.unlink()
     assert catalog.scan()["packages"][0]["local_status"] == "missing"
+
+
+@pytest.mark.parametrize("change, expected", [("staging_unlink", "available"), ("damage", "invalid"), ("unstable", "invalid")])
+def test_readonly_inspection_rechecks_file_that_changed_during_read(data_root, monkeypatch, change, expected):
+    catalog = MagnetCatalog(data_root)
+    path = data_root / "data" / ANNUAL.removesuffix(".json")
+    path.parent.mkdir(parents=True)
+    pq.write_table(pa.table({
+        "instrument": ["a", "b"], "trading_date": [date.fromisoformat(DAY)] * 2, "close": [1.0, 2.0],
+    }), path)
+    staging = data_root / "staging-copy"
+    os.link(path, staging)
+    install_mirror(catalog.directory, {ANNUAL: description(DAY, "a", size_bytes=path.stat().st_size)})
+    reader = pq.ParquetFile
+    reads = []
+
+    @contextmanager
+    def file_during_handoff(file):
+        reads.append(file)
+        with reader(file) as opened:
+            yield opened
+        if change == "unstable":
+            stat = path.stat()
+            os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+        elif len(reads) == 1 and change == "damage":
+            path.write_bytes(b"invalid replacement")
+        elif len(reads) == 1:
+            before = path.stat()
+            staging.unlink()
+            if before.st_ctime_ns == path.stat().st_ctime_ns:
+                pytest.skip("This filesystem does not change ctime on hard-link removal")
+
+    monkeypatch.setattr(verification.pq, "ParquetFile", file_during_handoff)
+    result = catalog.scan(readonly=True, include_file_stat=True)["packages"][0]
+    assert reads == [path, path]
+    assert result["local_status"] == expected
+    if expected == "available":
+        assert not result["issues"] and result["_file_stat"] == (path.stat().st_size, path.stat().st_mtime_ns)
+    else:
+        assert result["issues"][0]["code"] == "parquet"
+        assert "_file_stat" not in result
 
 
 def test_manifest_rejects_unsafe_paths_and_supports_other_markets(data_root):

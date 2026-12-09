@@ -28,6 +28,7 @@ class Database:
                 reason TEXT,progress REAL DEFAULT 0,attempts INTEGER DEFAULT 0,
                 updated_at TEXT,next_retry REAL DEFAULT 0,metrics TEXT DEFAULT '{}');
             CREATE TABLE IF NOT EXISTS hidden_task_history(id TEXT PRIMARY KEY);
+            CREATE INDEX IF NOT EXISTS tasks_status_id ON tasks(status,id);
             CREATE TABLE IF NOT EXISTS reports(id INTEGER PRIMARY KEY,created_at TEXT,body TEXT);
             CREATE TABLE IF NOT EXISTS local_removals(id TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS verified_versions(hash TEXT PRIMARY KEY,

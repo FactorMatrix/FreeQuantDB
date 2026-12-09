@@ -86,14 +86,12 @@ class OperationViews:
             ]
         }
 
-    def coverage_downloads(self):
-        with self.owner.lock:
-            return {
-                "ids": sorted(
-                    task["id"] for task in self.store.tasks(status="downloading")
-                    if self.owner.transfers.task_state(task)["status"] == "downloading"
-                )
-            }
+    def coverage_downloads(self, activity="false"):
+        if activity not in ("true", "false"):
+            raise FQDBError("activity must be true or false")
+        result = self.store.download_activity(include_failed=activity == "true")
+        result["ids"] = self.owner.transfers.authorized_downloads(result["ids"])
+        return result
 
     def tasks(
         self, dataset=None, frequency=None, status=None, month=None, offset=0, limit=50, *,

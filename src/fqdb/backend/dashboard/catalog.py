@@ -147,6 +147,9 @@ class CatalogViews:
 
     def _snapshot(self, *, catalog_path=None, scope=None):
         catalog = self.owner.catalogs.inspect(catalog_path=catalog_path, scope=scope, readonly=True)
+        return self._package_rows(catalog)
+
+    def _package_rows(self, catalog):
         previous_hashes = {
             package["local_hash"] for package in catalog["packages"]
             if package["local_status"] == "new_version" and package.get("local_hash")
@@ -184,14 +187,12 @@ class CatalogViews:
             raise FQDBError(f"数据集目录中没有 {scope}")
         return found
 
-    def summary(self, runtime, include_runtime="true"):
+    def summary(self, runtime, include_runtime="true", *, include_activity=False):
         if include_runtime not in ("true", "false"):
             raise FQDBError("include_runtime must be true or false")
-        datasets, packages, groups, issues = self._snapshot()
-        tasks = [
-            self.owner.transfers.task_state(task)
-            for task in self.owner.store.tasks(newest_first=True, visible_only=True)
-        ]
+        catalog = self.owner.catalogs.inspect(readonly=True, include_task_history=True)
+        datasets, packages, groups, issues = self._package_rows(catalog)
+        tasks = catalog["visible_tasks"]
         rows = []
         today = service_date()
         for dataset in datasets:
@@ -230,6 +231,11 @@ class CatalogViews:
         }
         if include_runtime == "true":
             result["runtime"] = runtime()
+        if include_activity:
+            result["activity"] = {
+                "ids": sorted(task["id"] for task in tasks if task["status"] == "downloading"),
+                "failed": result["task_counts"].get("failed", 0),
+            }
         return result
 
     def dataset(self, dataset, frequency):

@@ -45,16 +45,13 @@ class OverviewSnapshot:
         return {}
 
     def _schedule(self, force):
-        # Multiple viewers share one scan. A manual refresh during a scan queues
-        # one successor so it can observe changes made after that scan started.
-        if self._closed:
+        # All readers, including a manual refresh, can wait for the same scan.
+        if self._closed or self._thread is not None:
             return
-        if self._thread is None and (force or monotonic() >= self._next_refresh):
+        if force or monotonic() >= self._next_refresh:
             self._requested += 1
             self._thread = Thread(target=self._run, name="fqdb-overview", daemon=True)
             self._thread.start()
-        elif force and self._running == self._requested:
-            self._requested += 1
 
     def _status(self):
         return {
@@ -79,8 +76,10 @@ class OverviewSnapshot:
     def invalidate(self):
         with self._lock:
             self._next_refresh = 0
-            if self._thread is not None:
-                self._schedule(True)
+            # A committed change may postdate the scan in progress. All changes
+            # published before its successor starts are covered by that successor.
+            if not self._closed and self._thread is not None and self._running == self._requested:
+                self._requested += 1
 
     def _run(self):
         while True:

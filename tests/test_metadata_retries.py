@@ -1,8 +1,10 @@
 """Native discovery can finish while an authorized magnet is waiting to retry."""
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import socket
 import struct
 from threading import Event, Thread
+from types import SimpleNamespace
 
 import libtorrent as lt
 import pytest
@@ -22,6 +24,79 @@ def tick_until(owner, predicate, timeout=15):
         return predicate()
 
     _until(tick, timeout=timeout)
+
+
+def test_scheduler_reads_only_authorized_candidates_and_opens_bodies_in_start_order(data_root, monkeypatch):
+    owner = Owner(loopback_config(data_root))
+    try:
+        store, transfers = owner.store, owner.transfers
+        old, due, fresh, blocked, preparing, active, delayed, other = [
+            store.enqueue({"info_hash": f"{i:040x}"}) for i in range(8)
+        ]
+        with store.db() as db:
+            db.executemany(
+                "INSERT INTO tasks(id,status,body) VALUES(?,'complete','{}')",
+                [(f"{i:040x}",) for i in range(100, 10_100)],
+            )
+            db.executemany("UPDATE tasks SET status=?,updated_at=?,next_retry=? WHERE id=?", [
+                ("queued", "01", 0, old), ("retry_wait", "02", 0, due), ("queued", "02", 0, fresh),
+                ("retry_wait", "03", 0, blocked), ("preparing", "04", 0, preparing),
+                ("checking", "05", 0, active), ("retry_wait", "00", 10**12, delayed),
+                ("queued", "00", 0, other),
+            ])
+        transfers.activate([old, due, fresh, blocked, preparing, active, delayed], queued=True)
+        statements, decoded, started, failed, removed = [], [], [], [], []
+        db_context, decode = store.db, store._task_record
+
+        @contextmanager
+        def traced_db():
+            with db_context() as db:
+                db.set_trace_callback(statements.append)
+                yield db
+
+        def track_decode(row):
+            decoded.append(row["id"])
+            return decode(row)
+
+        def begin(task):
+            identity = task["body"]["entry"]["info_hash"]
+            started.append(identity)
+            if identity == old:
+                raise ValueError("synthetic preparation error")
+            if task["status"] == "queued":
+                store.set_task(identity, status="checking")
+
+        def fail(task, reason, retry):
+            assert not retry
+            failed.append(task["id"])
+            store.set_task(task["id"], status="failed", reason=reason)
+
+        monkeypatch.setattr(store, "db", traced_db)
+        monkeypatch.setattr(store, "_task_record", track_decode)
+        monkeypatch.setattr(transfers, "begin", begin)
+        monkeypatch.setattr(transfers, "fail", fail)
+        with monkeypatch.context() as native:
+            native.setattr(owner, "_engine", SimpleNamespace(metadata_pending={delayed}, remove=removed.append))
+            assert transfers.has_work() and not decoded
+            assert len(statements) == 1 and "LIMIT 1" in statements[0] and "ORDER BY" not in statements[0]
+            transfers._start_ready({"max_active": 3})
+            assert decoded == started == [old, due, preparing]
+            assert failed == [old] and removed == [delayed]
+            schedule = next(s for s in statements if "ORDER BY t.updated_at,t.id" in s)
+            with db_context() as db:
+                assert db.execute("SELECT status FROM tasks WHERE id=?", (blocked,)).fetchone()[0] == "queued"
+                plan = [r["detail"] for r in db.execute("EXPLAIN QUERY PLAN " + schedule)]
+            assert any("SEARCH t " in row and "id=?" in row for row in plan)
+            decoded.clear()
+            transfers._start_ready({"max_active": 3})
+            assert decoded == [preparing]
+        transfers._authorized.clear()
+        statements.clear()
+        assert not transfers.has_work()
+        transfers._start_ready({"max_active": 3})
+        assert statements == []
+    finally:
+        owner.close()
 
 
 def test_late_tracker_reply_survives_metadata_retry(data_root, monkeypatch):

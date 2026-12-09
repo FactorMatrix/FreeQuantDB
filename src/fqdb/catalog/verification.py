@@ -19,6 +19,10 @@ _LIGHT = ("size_bytes", "fields", "rows")
 _COVERAGE = ("instruments", "trading_days", "start_date", "end_date")
 
 
+class _ChangedDuringInspection(FQDBError):
+    pass
+
+
 def problem(path, code, message, *, expected=None, observed=None):
     return {"path": path, "code": code, "message": message, "expected": expected, "observed": observed}
 
@@ -131,7 +135,7 @@ def _evidence(path, dataset, package, fingerprint, deep):
         except (pa.ArrowException, OSError, ValueError, TypeError) as exc:
             coverage_error = str(exc)
     if _fingerprint(path.stat(), dataset) != fingerprint:
-        raise FQDBError("Parquet changed while it was being checked")
+        raise _ChangedDuringInspection("Parquet changed while it was being checked")
     return {"fingerprint": fingerprint, "observed": observed, "coverage_error": coverage_error}
 
 
@@ -140,24 +144,34 @@ def inspect_package(root, cache_dir, dataset, package, *, deep=False, readonly=F
     expected = {field: package[field] for field in PACKAGE_STATS} | {"fields": dataset["fields"]}
     result = {"expected": expected, "observed": {}, "issues": [], "coverage_status": "pending"}
     try:
-        path = safe_path(root, relative)
-        try:
-            stat = path.stat()
-        except (FileNotFoundError, NotADirectoryError):
-            return result | {"local_status": "missing"}
-        if not S_ISREG(stat.st_mode):
-            raise FQDBError("Data path is not a regular Parquet file")
-        fingerprint = _fingerprint(stat, dataset)
-        result["observed"]["size_bytes"] = fingerprint[2]
         cache = cache_dir / (hashlib.sha256(relative.encode()).hexdigest() + ".json")
-        evidence = None if deep else _cached(cache, fingerprint)
-        if evidence is None:
-            evidence = _evidence(path, dataset, package, fingerprint, deep)
+        for attempt in range(2):
+            path = safe_path(root, relative)
+            try:
+                stat = path.stat()
+            except (FileNotFoundError, NotADirectoryError):
+                return result | {"local_status": "missing", "observed": {}}
+            if not S_ISREG(stat.st_mode):
+                raise FQDBError("Data path is not a regular Parquet file")
+            fingerprint = _fingerprint(stat, dataset)
+            result["observed"]["size_bytes"] = fingerprint[2]
+            evidence = None if deep else _cached(cache, fingerprint)
+            if evidence is not None:
+                break
+            try:
+                evidence = _evidence(path, dataset, package, fingerprint, deep)
+            except _ChangedDuringInspection:
+                # Dropping the staging hard link after BT activation changes ctime.
+                # Discard this observation and check the visible file afresh once.
+                if readonly and attempt == 0:
+                    continue
+                raise
             if not readonly:
                 try:
                     atomic_json(cache, evidence)
                 except OSError:
                     pass  # Verification remains usable with a read-only evidence cache.
+            break
     except (pa.ArrowException, OSError, ValueError) as exc:
         return result | {
             "local_status": "invalid",

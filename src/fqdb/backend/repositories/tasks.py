@@ -92,10 +92,52 @@ class TaskRepository(Database):
                 records.update((row["id"], self._task_record(row)) for row in rows)
         return records
 
+    def scheduled_tasks(self, authorized_ids, states, *, first_only=False):
+        if not authorized_ids:
+            return []
+        placeholders = ",".join("?" for _ in states)
+        order = "LIMIT 1" if first_only else "ORDER BY t.updated_at,t.id"
+        # Drive the lookup from the current authorization set, even with large histories.
+        with self.db() as connection:
+            return connection.execute(
+                "SELECT t.id,t.status,t.next_retry FROM json_each(?) AS a "
+                "CROSS JOIN tasks AS t ON t.id=a.value "
+                f"WHERE t.status IN ({placeholders}) {order}",
+                (json.dumps(list(authorized_ids)), *states),
+            ).fetchall()
+
+    def overview_tasks(self, catalog_ids):
+        """Read visible history and the tasks needed for package statuses in one snapshot."""
+        with self.db() as connection:
+            rows = connection.execute(
+                "SELECT t.*, h.id IS NULL AS history_visible FROM tasks t "
+                "LEFT JOIN hidden_task_history h ON h.id=t.id "
+                "WHERE h.id IS NULL OR t.id IN (SELECT value FROM json_each(?)) "
+                "ORDER BY t.updated_at DESC,t.id",
+                (json.dumps(list(catalog_ids)),),
+            ).fetchall()
+        for row in rows:
+            task = self._task_record(row)
+            visible = bool(task.pop("history_visible"))
+            yield task, visible
+
     def task(self, id):
         with self.db() as c:
             row = c.execute("SELECT * FROM tasks WHERE id=?", (id,)).fetchone()
         return self._task_record(row) if row is not None else None
+
+    def download_activity(self, *, include_failed):
+        """Read the live dashboard indicators without loading task bodies or metrics."""
+        with self.db() as connection:
+            connection.execute("BEGIN")
+            ids = [row[0] for row in connection.execute("SELECT id FROM tasks WHERE status='downloading'")]
+            result = {"ids": ids}
+            if include_failed:
+                result["failed"] = connection.execute(
+                    "SELECT count(*) FROM tasks WHERE status='failed' "
+                    "AND NOT EXISTS (SELECT 1 FROM hidden_task_history WHERE id=tasks.id)"
+                ).fetchone()[0]
+            return result
 
     def set_task(self, id, **values):
         if not values.keys() <= {"status", "reason", "progress", "attempts", "next_retry", "metrics"}:

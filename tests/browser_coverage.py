@@ -2,11 +2,13 @@
 
 import argparse
 from calendar import monthrange
+from copy import deepcopy
 from datetime import date, timedelta
 import hashlib
 import json
 from pathlib import Path
 import re
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -286,30 +288,41 @@ def check_group_buttons(row, details):
         expect(opener).to_be_focused()
 
 
+def rewrite_overview(route, rewrite):
+    response = route.fetch()
+    status = response.json()
+    if "summary" in status:
+        rewrite(status["summary"])
+    route.fulfill(response=response, json=status)
+
+
 def check_single_tick_caption(page, row, scope):
-    endpoint = "**/api/console/summary?**"
+    endpoint = "**/api/console/overview_status?**"
     ticks = {"month": ("202602", "2026-02", "2026.02"), "day": ("20260203", "2026-02-03", "2026.02.03")}
 
-    def single_tick(route):
-        result = route.fetch()
-        summary = result.json()
+    def single_tick(summary):
         dataset = next(item for item in summary["datasets"] if item["scope"] == scope)
         for level, (period, _, _) in ticks.items():
             dataset["coverage_timeline"][level] = [{"period": period, "status": "ready"}]
-        route.fulfill(response=result, json=summary)
 
-    page.route(endpoint, single_tick, times=1)
-    page.get_by_role("button", name="校验本地数据", exact=True).click()
-    for level, (period, date_value, display) in ticks.items():
-        band = row.locator(f'[data-coverage-level="{level}"]')
-        cells = band.locator("button[data-coverage-period]")
-        expect(cells).to_have_count(1)
-        expect(cells).to_have_attribute("data-coverage-period", period)
-        time = band.locator(".coverage-timeline-range time:visible")
-        expect(time).to_have_count(1)
-        expect(time).to_have_attribute("datetime", date_value)
-        expect(time).to_have_text(display, use_inner_text=True)
-        check_timeline_caption(band)
+    def respond(route):
+        rewrite_overview(route, single_tick)
+
+    page.route(endpoint, respond)
+    try:
+        page.get_by_role("button", name="校验本地数据", exact=True).click()
+        for level, (period, date_value, display) in ticks.items():
+            band = row.locator(f'[data-coverage-level="{level}"]')
+            cells = band.locator("button[data-coverage-period]")
+            expect(cells).to_have_count(1)
+            expect(cells).to_have_attribute("data-coverage-period", period)
+            time = band.locator(".coverage-timeline-range time:visible")
+            expect(time).to_have_count(1)
+            expect(time).to_have_attribute("datetime", date_value)
+            expect(time).to_have_text(display, use_inner_text=True)
+            check_timeline_caption(band)
+    finally:
+        page.unroute(endpoint, respond)
     page.get_by_role("button", name="校验本地数据", exact=True).click()
     expect(row.locator('[data-coverage-level="day"] button[data-coverage-period]')).to_have_count(date.today().day)
 
@@ -488,17 +501,22 @@ def check_downloading_day(page, client):
 def check_live_coverage_download(page):
     scope = "xx/market/calendar/daily"
     status = "missing"
+    baseline = page.request.get(urljoin(page.url, "/api/console/summary?include_runtime=false")).json()
+    generations = {"missing": baseline["snapshot"]["generation"], "downloading": "d" * 32, "ready": "e" * 32}
+    redundant = []
 
-    def activity(route):
-        route.fulfill(json={"ids": ["synthetic-2025"] if status == "downloading" else []})
-
-    def summary(route):
-        response = route.fetch()
-        payload = response.json()
-        dataset = next(row for row in payload["datasets"] if row["scope"] == scope)
-        year = next(row for row in dataset["coverage_timeline"]["year"] if row["period"] == "2025")
-        year["status"] = status
-        route.fulfill(response=response, json=payload)
+    def overview_status(route):
+        query = parse_qs(urlsplit(route.request.url).query)
+        projection = {"ids": ["synthetic-2025"] if status == "downloading" else [], "failed": 0}
+        snapshot = baseline["snapshot"] | {"generation": generations[status], "activity": projection}
+        body = snapshot.copy()
+        if query.get("generation") != [generations[status]]:
+            payload = deepcopy({key: value for key, value in baseline.items() if key != "snapshot"})
+            dataset = next(row for row in payload["datasets"] if row["scope"] == scope)
+            year = next(row for row in dataset["coverage_timeline"]["year"] if row["period"] == "2025")
+            year["status"] = status
+            body["summary"] = payload
+        route.fulfill(json=body)
 
     def detail(route):
         response = route.fetch()
@@ -512,12 +530,17 @@ def check_live_coverage_download(page):
         route.fulfill(response=response, json=payload)
 
     routes = {
-        "**/api/console/coverage_downloads": activity,
-        "**/api/console/summary?**": summary,
+        "**/api/console/overview_status?**": overview_status,
         "**/api/console/coverage?**": detail,
     }
+
+    def track(request):
+        if urlsplit(request.url).path in {"/api/console/summary", "/api/console/coverage_downloads"}:
+            redundant.append(request.url)
+
     for pattern, handler in routes.items():
         page.route(pattern, handler)
+    page.on("request", track)
     try:
         bar = timeline_cell(page.locator(f'[data-coverage-row="{scope}"]'), "year", "2025")
         expect(bar).to_have_attribute("data-coverage-status", "missing")
@@ -547,7 +570,9 @@ def check_live_coverage_download(page):
         expect_tile(day, "data", 1, download="ready")
         details.get_by_role("button", name="关闭", exact=True).click()
         expect(bar).to_be_focused()
+        assert not redundant
     finally:
+        page.remove_listener("request", track)
         for pattern, handler in routes.items():
             page.unroute(pattern, handler)
 
@@ -1245,13 +1270,13 @@ def check_daily_missing(page):
 
     missing = [events]
 
-    def respond(route):
-        response = route.fetch()
-        summary = response.json()
+    def update(summary):
         summary["latest_daily_magnets"].update(available=5 - len(missing), missing_scopes=missing)
-        route.fulfill(response=response, json=summary)
 
-    summary_url = "**/api/console/summary?**"
+    def respond(route):
+        rewrite_overview(route, update)
+
+    summary_url = "**/api/console/overview_status?**"
     refresh = page.get_by_role("button", name="校验本地数据", exact=True)
     page.route(summary_url, respond)
     try:
@@ -1282,9 +1307,7 @@ def check_daily_missing_batch(page):
     dialog = page.locator("#daily-missing-details")
     rows = dialog.locator("#daily-missing-list li[data-scope]")
 
-    def respond(route):
-        response = route.fetch()
-        summary = response.json()
+    def update(summary):
         template = next(row for row in summary["datasets"] if row["scope"] == "xx/stock/finance/events")
         scopes = []
         for n in range(1, 36):
@@ -1297,9 +1320,11 @@ def check_daily_missing_batch(page):
             })
         summary["latest_daily_magnets"].update(available=5, expected=40, missing_scopes=scopes)
         summary["totals"]["registered"] = 40
-        route.fulfill(response=response, json=summary)
 
-    summary_url = "**/api/console/summary?**"
+    def respond(route):
+        rewrite_overview(route, update)
+
+    summary_url = "**/api/console/overview_status?**"
     refresh = page.get_by_role("button", name="校验本地数据", exact=True)
     page.route(summary_url, respond)
     try:

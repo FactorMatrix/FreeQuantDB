@@ -1,4 +1,4 @@
-import { $, $$, bytes, esc, label, num, packageKind, packagePeriod, pill, table, empty } from "../ui.js";
+import { $, $$, bytes, coverageStatusLabels, esc, label, num, packageKind, packagePeriod, pill, table, empty } from "../ui.js";
 
 const values = {
   start_date: ["开始日期", (value) => value],
@@ -20,10 +20,6 @@ const localLabels = {
   missing: "未下载",
   invalid: "文件异常",
   new_version: "本地有旧版本",
-};
-export const coverageStatusLabels = {
-  ready: "就绪", missing: "未下载", downloading: "正在下载",
-  revision: label("revision"), empty: "无增量", no_data: "无数据",
 };
 const formatValue = (field, value) => {
   if (value == null) return "—";

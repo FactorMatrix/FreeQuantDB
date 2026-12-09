@@ -2,6 +2,10 @@
 
 import os
 import time
+from types import SimpleNamespace
+
+import libtorrent as lt
+import pytest
 
 from fqdb.bt.torrents import torrent_cache_path
 from fqdb.layout import runtime_path
@@ -9,6 +13,40 @@ from fqdb.publish.paths import immutable_file
 from fqdb.backend.services.core import Owner
 from gateway_helpers import loopback_config
 from test_contracts import setup_store
+
+
+@pytest.mark.parametrize("cleanup_error", [False, True])
+def test_completion_is_announced_after_staging_cleanup(data_root, monkeypatch, cleanup_error):
+    owner = Owner(loopback_config(data_root))
+    try:
+        store, _, _ = setup_store(data_root)
+        entry = store.entries()[0]
+        identity = owner.store.enqueue(entry)
+        final = immutable_file(data_root, entry)
+        staging = runtime_path(data_root, "staging") / identity / final.name
+        staging.parent.mkdir()
+        os.link(final, staging)
+        handle = SimpleNamespace(torrent_file=lambda: lt.torrent_info(str(torrent_cache_path(data_root, entry))))
+        monkeypatch.setattr(owner.seeding, "wants_seed", lambda _: False)
+        events = []
+
+        def remove(_):
+            events.append("cleanup")
+            if cleanup_error:
+                raise OSError("synthetic cleanup failure")
+
+        def completed():
+            assert owner.store.task(identity)["status"] == "complete"
+            assert staging.exists() == cleanup_error
+            events.append("complete")
+
+        monkeypatch.setattr(owner.engine, "remove", remove)
+        monkeypatch.setattr(owner, "invalidate_overview", completed)
+        owner.transfers.finish_file(owner.store.task(identity), handle, SimpleNamespace(save_path=str(staging.parent)))
+        assert events == ["cleanup", "complete"]
+        assert final.exists()
+    finally:
+        owner.close()
 
 
 def test_reconcile_keeps_promoted_download_while_seed_snapshot_is_stale(data_root):

@@ -75,6 +75,10 @@ def test_coverage_downloads_reports_only_currently_downloading_tasks(data_root, 
             assert response.status_code == 200
             assert response.json() == {"ids": [active, second]}
             assert owner.store.task(interrupted)["status"] == "downloading"
+            owner.store.set_task(complete, status="failed")
+            assert client.get(url, params={"activity": "true"}).json() == {"ids": [active, second], "failed": 1}
+            owner.store.remove_task_history(complete)
+            assert client.get(url, params={"activity": "true"}).json() == {"ids": [active, second], "failed": 0}
             owner.store.set_task(active, status="waiting_peers")
             assert client.get(url).json() == {"ids": [second]}
     finally:

@@ -77,6 +77,10 @@ class Transfers:
             }
         return task
 
+    def authorized_downloads(self, downloading_ids):
+        """Interrupted durable downloads remain paused until authorized by this owner."""
+        return sorted(self._authorized.intersection(downloading_ids))
+
     def states(self, ids):
         if not isinstance(ids, list) or any(not isinstance(identity, str) for identity in ids):
             raise FQDBError("Expected a list of transfer task IDs")
@@ -86,9 +90,7 @@ class Transfers:
         return [self.task_state(records[identity]) for identity in ids]
 
     def has_work(self):
-        return bool(self._authorized) and any(
-            task["id"] in self._authorized and task["status"] in WORK_STATES for task in self.store.tasks()
-        )
+        return bool(self.store.scheduled_tasks(self._authorized, WORK_STATES, first_only=True))
 
     def is_active(self, identity):
         if identity not in self._authorized:
@@ -148,21 +150,22 @@ class Transfers:
         source = Path(status.save_path) / Path(entry.file).name
         entry = self.store.activate_bt(entry, source, info.files().file_size(0))
         identity = task["id"]
-        self._complete(identity)
-        if self.owner.seeding.wants_seed(entry):
-            try:
-                self.owner.engine.promote(
-                    identity, source, resolve_file(self.config.root, entry, immutable=True)
-                )
-                return
-            except Exception:
-                # The complete local data can be restored from its final path.
-                log.exception("Could not transition completed torrent %s to its installed path", identity)
-        self.owner.engine.remove(identity)
         try:
+            if self.owner.seeding.wants_seed(entry):
+                try:
+                    self.owner.engine.promote(
+                        identity, source, resolve_file(self.config.root, entry, immutable=True)
+                    )
+                    return
+                except Exception:
+                    # The complete local data can be restored from its final path.
+                    log.exception("Could not transition completed torrent %s to its installed path", identity)
+            self.owner.engine.remove(identity)
             source.unlink(missing_ok=True)
-        except OSError:
-            log.warning("Could not remove completed staging file for %s", identity, exc_info=True)
+        except Exception:
+            log.warning("Could not finish staging cleanup for completed torrent %s", identity, exc_info=True)
+        finally:
+            self._complete(identity)
 
     def _complete(self, identity, **details):
         self.owner.seeding.storage_changed(identity)
@@ -210,25 +213,25 @@ class Transfers:
             self.last_peer_connect = time.monotonic()
 
     def _start_ready(self, cfg):
-        tasks = (
-            {t["id"]: t for t in self.store.tasks() if t["id"] in self._authorized}
-            if self._authorized
-            else {}
-        )
-        active = sum(t["status"] in ACTIVE_STATES for t in tasks.values())
+        tasks = self.store.scheduled_tasks(self._authorized, WORK_STATES)
+        active = sum(t["status"] in ACTIVE_STATES for t in tasks)
         waiting_metadata = []
-        for identity, task in tasks.items():
-            if task["status"] == "retry_wait" and time.time() >= task["next_retry"]:
+        for row in tasks:
+            identity, status = row["id"], row["status"]
+            if status == "retry_wait" and time.time() >= row["next_retry"]:
                 self.store.set_task(identity, status="queued")
-                task["status"] = "queued"
-            if task["status"] == "preparing" or (task["status"] == "queued" and active < cfg["max_active"]):
+                status = "queued"
+            if status == "preparing" or (status == "queued" and active < cfg["max_active"]):
+                task = self.store.task(identity)
+                if task is None or task["status"] != status:
+                    continue
                 try:
                     self.begin(task)
-                    if task["status"] == "queued":
+                    if status == "queued":
                         active += 1
                 except Exception as exc:
                     self.fail(task, str(exc), retry=False)
-            elif identity in self.owner.engine.metadata_pending and task["status"] in (
+            elif identity in self.owner.engine.metadata_pending and status in (
                 "queued",
                 "retry_wait",
             ):

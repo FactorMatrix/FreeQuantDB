@@ -6,7 +6,6 @@ import {
   label,
   empty,
 } from "./ui.js";
-import { bindCatalogRefresh } from "./components/catalog-refresh.js";
 import { routes } from "./routes.js";
 
 const state = {
@@ -25,10 +24,14 @@ let current = null,
   nextPoll = 0,
   summaryRequest = null,
   overviewSnapshot = null,
+  overviewActivity = null,
   summaryRenderPending = false;
+const overviewReads = new Map();
 let gatewaySession = new URLSearchParams(location.search).get("session"),
   gatewayClosed = false,
-  gatewayConnection = null;
+  gatewayConnection = null,
+  heartbeatRequest = null,
+  gatewayFallbackAt = Infinity;
 const shutdownDialog = $("#shutdown-dialog");
 const confirmShutdown = $("#confirm-shutdown");
 const cancelShutdown = $("#cancel-shutdown");
@@ -86,11 +89,13 @@ function updateGateway(session) {
 
 async function heartbeatGateway() {
   if (gatewayClosed) return;
-  const session = await request("/api/action/gateway_heartbeat", {
-    session_id: gatewaySession,
-    browser: true,
-  });
-  updateGateway(session);
+  if (!heartbeatRequest) {
+    heartbeatRequest = request("/api/action/gateway_heartbeat", {
+      session_id: gatewaySession,
+      browser: true,
+    }).then(updateGateway).finally(() => { heartbeatRequest = null; });
+  }
+  return heartbeatRequest;
 }
 
 if (shutdownChannel) shutdownChannel.onmessage = ({ data }) => {
@@ -329,63 +334,112 @@ function showSnapshotStatus() {
 }
 
 function acceptSnapshot(snapshot) {
+  const wasRefreshing = overviewSnapshot?.state === "refreshing";
   overviewSnapshot = snapshot;
+  if (snapshot?.state === "refreshing") nextPoll = Math.min(nextPoll, performance.now() + 1000);
+  else if (wasRefreshing && state.summary) postponeOverviewPoll();
   showSnapshotStatus();
+}
+
+function acceptSummaryResponse(data) {
+  const snapshot = data.snapshot ?? null;
+  if (!snapshot || snapshot.generation != null) {
+    summaryRenderPending ||= !state.summary || snapshot?.generation !== state.summary.snapshot?.generation;
+    acceptSummary(data);
+  }
+  overviewActivity = snapshot?.activity ?? data.activity ?? overviewActivity;
+  acceptSnapshot(snapshot);
+  return data;
 }
 
 function readSummary() {
   if (!summaryRequest) {
     summaryRequest = request("/api/console/summary?include_runtime=false")
-      .then((data) => {
-        const snapshot = data.snapshot ?? null;
-        if (!snapshot || snapshot.generation != null) {
-          summaryRenderPending ||= !state.summary ||
-            snapshot?.generation !== state.summary.snapshot?.generation;
-          acceptSummary(data);
-        }
-        acceptSnapshot(snapshot);
-        return data;
-      })
+      .then(acceptSummaryResponse)
       .finally(() => { summaryRequest = null; });
   }
   return summaryRequest;
 }
 
-async function reloadSummary() {
-  if (!overviewSnapshot) return readSummary();
-  let snapshot = await request("/api/action/overview_refresh", {});
-  const target = snapshot.request;
-  acceptSnapshot(snapshot);
-  while (!gatewayClosed && snapshot.completed < target) {
+function readOverview(path) {
+  if (!overviewReads.has(path)) {
+    overviewReads.set(path, request(path).finally(() => overviewReads.delete(path)));
+  }
+  return overviewReads.get(path);
+}
+
+function readOverviewStatus() {
+  const query = params({
+    activity: state.page === "overview" ? "true" : null,
+    generation: state.summary?.snapshot?.generation ?? "none",
+  });
+  return readOverview("/api/console/overview_status?" + query);
+}
+
+function acceptOverviewStatus({ summary, activity, ...snapshot }) {
+  if (summary) acceptSummaryResponse({ ...summary, snapshot });
+  else acceptSnapshot(snapshot);
+  overviewActivity = activity ?? overviewActivity;
+}
+
+function overviewPollDelay() {
+  return state.summary && overviewSnapshot?.state !== "refreshing" ? 5000 : 1000;
+}
+
+function postponeOverviewPoll() {
+  nextPoll = Math.max(nextPoll, performance.now() + overviewPollDelay());
+}
+
+async function reloadSummary({ force = false } = {}) {
+  if (force && !overviewSnapshot && !state.summary) await gatewayInitialization;
+  if (gatewayClosed) return;
+  if (!overviewSnapshot) {
+    const data = await readSummary();
+    postponeOverviewPoll();
+    return data;
+  }
+  // A status read already running before a mutation may describe the previous catalog.
+  if (!force) await Promise.allSettled(overviewReads.values());
+  const requested = force ? await request("/api/action/overview_refresh", {}) : await readOverviewStatus();
+  let result = requested;
+  acceptOverviewStatus(result);
+  while (!gatewayClosed && result.completed < requested.request) {
     await new Promise((resolve) => setTimeout(resolve, 1000));
     if (gatewayClosed) return;
-    snapshot = await request("/api/console/overview_status");
-    acceptSnapshot(snapshot);
+    result = await readOverviewStatus();
+    acceptOverviewStatus(result);
   }
   if (gatewayClosed) return;
-  if (snapshot.state === "failed" || snapshot.error) throw Error(snapshot.error || "无法校验本地数据。");
-  if (summaryRequest) await summaryRequest.catch(() => {});
-  return readSummary();
+  if (force && result === requested && !result.error) {
+    await Promise.allSettled(overviewReads.values());
+    result = await readOverviewStatus();
+    acceptOverviewStatus(result);
+  }
+  if (result.state === "failed" || result.error) throw Error(result.error || "无法校验本地数据。");
+  postponeOverviewPoll();
+  return state.summary;
+}
+
+async function syncOverview(canApply) {
+  if (overviewSnapshot) {
+    const status = await readOverviewStatus();
+    if (canApply()) acceptOverviewStatus(status);
+  } else if (state.summary) {
+    const activity = await readOverview("/api/console/coverage_downloads?activity=true");
+    if (canApply()) overviewActivity = activity;
+  } else await readSummary();
 }
 
 async function pollSummary() {
   try {
-    if (!overviewSnapshot) await readSummary();
-    else {
-      const snapshot = await request("/api/console/overview_status");
-      if (state.busy || gatewayClosed) return;
-      acceptSnapshot(snapshot);
-      if (snapshot.generation != null && snapshot.generation !== state.summary?.snapshot?.generation) {
-        await readSummary();
-      }
-    }
+    await syncOverview(() => !state.busy && !gatewayClosed);
   } catch {
     if (!state.summary && !gatewayClosed) summaryStatus("暂时无法读取看板数据，正在重试…");
   }
   if (!summaryRenderPending || state.busy || gatewayClosed || document.hidden || $("dialog[open]")) return;
   if (!current || (["overview", "datasets"].includes(state.page) &&
       !$("#view").hasAttribute("aria-busy") &&
-      !document.activeElement?.closest("#view :is(input, textarea, select, [contenteditable], [data-coverage-period])"))) {
+      !$("#view").contains(document.activeElement))) {
     await render();
   }
 }
@@ -414,6 +468,7 @@ async function render() {
     else parsed.searchParams.delete("tab");
     history.replaceState(null, "", `#/${requested}${parsed.search}`);
   }
+  const previousPage = state.page;
   state.page = Object.hasOwn(routes, requested) ? requested : "overview";
   showSnapshotStatus();
   const route = routes[state.page];
@@ -440,7 +495,8 @@ async function render() {
     );
   });
   $("#title").textContent = route.title;
-  $("#refresh-magnets").hidden = !route.catalogAction;
+  const refreshMagnets = $("#refresh-magnets");
+  refreshMagnets.hidden = !route.catalogAction;
   $(".page-heading").classList.toggle(
     "dataset-heading",
     state.page === "detail",
@@ -463,6 +519,9 @@ async function render() {
     routeChanged: changedRoute,
     get summary() {
       return state.summary;
+    },
+    get overviewActivity() {
+      return overviewActivity;
     },
     label,
     selection,
@@ -487,8 +546,31 @@ async function render() {
     poll: null,
   };
   current = ctx;
-  bindCatalogRefresh(ctx);
+  refreshMagnets.onclick = route.catalogAction ? () => {
+    if (refreshMagnets.disabled) return;
+    refreshMagnets.disabled = true;
+    return run(async () => {
+      try {
+        const { refreshCatalog } = await import("./components/catalog-refresh.js");
+        await refreshCatalog(ctx, refreshMagnets);
+      } finally {
+        refreshMagnets.disabled = false;
+      }
+    });
+  } : null;
   try {
+    if (state.page === "overview" && previousPage !== "overview") {
+      try {
+        await Promise.allSettled(overviewReads.values());
+        if (!ctx.live()) return;
+        await syncOverview(ctx.live);
+      } catch {
+        // The previous snapshot can still render after a failed refresh.
+      }
+      if (!ctx.live()) return;
+      summaryRenderPending = false;
+      postponeOverviewPoll();
+    }
     if (!state.selection.dataset && state.page === "detail")
       view.innerHTML = empty(
         "本地目录没有数据集",
@@ -510,11 +592,19 @@ async function render() {
     }
   }
 }
-$("#refresh").onclick = () =>
-  run(async () => {
-    await reloadSummary();
-    await render();
+$("#refresh").onclick = () => {
+  const button = $("#refresh");
+  if (button.hasAttribute("aria-busy")) return;
+  button.setAttribute("aria-busy", "true");
+  return run(async () => {
+    try {
+      await reloadSummary({ force: true });
+      await render();
+    } finally {
+      button.removeAttribute("aria-busy");
+    }
   });
+};
 $("#close-package").onclick = () => $("#package-detail").close();
 $("#package-detail").onclick = (e) => {
   if (
@@ -527,10 +617,10 @@ window.addEventListener("hashchange", () => run(render));
 setInterval(async () => {
   const now = performance.now();
   if (gatewayClosed || polling || now < nextPoll) return;
-  nextPoll = now + (state.summary ? 5000 : 1000);
+  nextPoll = now + overviewPollDelay();
   polling = true;
   try {
-    if (gatewaySession && gatewayConnection?.readyState !== EventSource.OPEN) {
+    if (gatewaySession && now >= gatewayFallbackAt && gatewayConnection?.readyState !== EventSource.OPEN) {
       try {
         await heartbeatGateway();
       } catch {
@@ -539,7 +629,9 @@ setInterval(async () => {
       }
     }
     if (gatewayClosed || state.busy || document.hidden) return;
-    if (overviewSnapshot || (gatewaySession && !state.summary)) await pollSummary();
+    if (overviewSnapshot || (state.summary && state.page === "overview") || (gatewaySession && !state.summary)) {
+      await pollSummary();
+    }
     const ctx = current;
     if (gatewayClosed || state.busy || document.hidden || !ctx?.poll) return;
     try {
@@ -551,21 +643,27 @@ setInterval(async () => {
     polling = false;
   }
 }, 1000);
-run(async () => {
+const gatewayInitialization = run(async () => {
   if (!gatewaySession) {
     const session = await request("/api/action/gateway_open", {});
     gatewaySession = session.session_id;
+    updateGateway(session);
     if (!session.background) {
       const address = new URL(location.href);
       address.searchParams.set("session", gatewaySession);
       history.replaceState(null, "", address);
     }
-  }
+  } else await heartbeatGateway();
+  if (gatewayClosed) return;
+  gatewayFallbackAt = performance.now() + 10000;
   gatewayConnection = new EventSource("/api/gateway/" + gatewaySession);
+  gatewayConnection.onopen = () => { gatewayFallbackAt = Infinity; };
   gatewayConnection.onmessage = (event) => updateGateway(JSON.parse(event.data));
   gatewayConnection.onerror = () => {
+    gatewayFallbackAt = 0;
     if (!gatewayClosed) setConnection("服务连接中断");
   };
-  await Promise.all([heartbeatGateway(), readSummary()]);
+  await readSummary();
   await render();
+  postponeOverviewPoll();
 });

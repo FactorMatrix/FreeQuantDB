@@ -47,6 +47,25 @@ def console(client, view, **params):
     return response.json()
 
 
+def test_workbench_revalidates_assets_and_compresses_large_summaries(console_client):
+    client, _ = console_client
+    asset = client.get("/static/app.js", headers={"Accept-Encoding": "gzip"})
+    assert asset.status_code == 200 and asset.headers["content-encoding"] == "gzip"
+    assert asset.headers["cache-control"] == "private, no-cache"
+    cached = client.get("/static/app.js", headers={"If-None-Match": asset.headers["etag"]})
+    assert cached.status_code == 304 and cached.content == b""
+    assert cached.headers["vary"] == "Accept-Encoding"
+    part = client.get("/static/app.js", headers={"Range": "bytes=0-15", "Accept-Encoding": "gzip"})
+    assert part.status_code == 206 and part.content == asset.content[:16] and "content-encoding" not in part.headers
+    path = "/api/console/summary?include_runtime=false"
+    plain = client.get(path, headers={"Accept-Encoding": "gzip;q=0, identity"})
+    assert "content-encoding" not in plain.headers
+    zipped = client.get(path, headers={"Accept-Encoding": "gzip"})
+    assert zipped.json() == plain.json()
+    assert zipped.headers["cache-control"] == "no-store" and zipped.headers["content-encoding"] == "gzip"
+    assert int(zipped.headers["content-length"]) < len(plain.content)
+
+
 def test_publishing_exposes_only_written_catalog_and_query_schema(console_client, monkeypatch):
     client, owner = console_client
     monkeypatch.setattr("fqdb.backend.dashboard.catalog.service_date", lambda: date(2026, 11, 14))
