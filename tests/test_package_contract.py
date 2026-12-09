@@ -67,15 +67,20 @@ def test_only_fqdb_is_shipped_and_installed(data_root):
         assert not any(name.startswith("tools/") for name in names)
         assert not any("/node_modules/" in name or name.startswith("scripts/frontend/") for name in names)
         assert "fqdb/catalog/__init__.py" in names and "fqdb/catalog/models.py" in names
-        assert "fqdb/web/__init__.py" in names and "fqdb/web/app.py" in names
+        assert "fqdb/web/__init__.py" in names
+        assert {
+            "fqdb/web/app.py", "fqdb/backend/controllers/app.py", "fqdb/backend/controllers/access.py",
+        }.isdisjoint(names)
         assert "fqdb/api.py" in names and "fqdb/service/daemon.py" in names
         assert static_files <= set(names)
         assert not any(name.startswith("fqdb/web/static/") for name in names)
         for name in static_files:
             assert archive.read(name) == (static / name.removeprefix("fqdb/frontend/static/")).read_bytes()
         metadata = next(name for name in names if name.endswith(".dist-info/METADATA"))
-        assert "\nName: fqdb\n" in archive.read(metadata).decode()
-        assert "\nRequires-Python: >=3.11\n" in archive.read(metadata).decode()
+        metadata = archive.read(metadata).decode()
+        assert "\nName: fqdb\n" in metadata
+        assert "\nRequires-Dist: starlette" not in metadata
+        assert "\nRequires-Python: >=3.11\n" in metadata
         assert [name.split("/", 1)[1] for name in names if ".dist-info/licenses/" in name] == [
             "licenses/LICENSE"
         ]
@@ -112,12 +117,12 @@ root = Path(sys.argv[1])
 sys.path.insert(0, str(root))
 import fqdb
 from fqdb.catalog import models
-from fqdb.web import app
 from fqdb import query
-for module in (fqdb, fqdb.catalog, fqdb.web, models, app, query):
+for module in (fqdb, fqdb.catalog, fqdb.web, models, query):
     assert Path(module.__file__).is_relative_to(root), module.__file__
 assert importlib.util.find_spec("free_quant_db") is None
 assert callable(fqdb.catalog.add) and callable(fqdb.web.run)
+assert importlib.util.find_spec("fqdb.web.app") is None
 assert callable(fqdb.download) and callable(fqdb.subscribe)
 print(json.dumps({"package":fqdb.__name__, "version":fqdb.__version__, "origin":fqdb.__file__}))
 """

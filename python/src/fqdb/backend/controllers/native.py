@@ -1,4 +1,4 @@
-"""Native worker ports used by the Spring listener and the embeddable ASGI adapter."""
+"""Native worker ports used by the Spring HTTP listener."""
 
 import asyncio
 import sys

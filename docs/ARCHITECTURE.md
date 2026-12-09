@@ -30,6 +30,6 @@
 
 ## 运行与持久化
 
-平台 wheel 带有该平台的 Java 运行环境、Spring Boot JAR 和网页。worker 与 Java 子进程通过带请求编号的私有管道双向通信。目录计算、下载调度、原生 I/O 各自使用独立的执行线程。Spring 持有原有的网页端口，BT 使用配置的 TCP/UDP 监听端口。`fqdb.web.app.create_app` 给已有 ASGI 应用提供嵌入接口。[Python 支持](PYTHON_SUPPORT.md)
+平台 wheel 带有该平台的 Java 运行环境、Spring Boot JAR 和网页。worker 与 Java 子进程通过带请求编号的私有管道双向通信。目录计算、下载调度、原生 I/O 各自使用独立的执行线程。Spring 持有原有的网页端口，BT 使用配置的 TCP/UDP 监听端口。原 ASGI 嵌入入口已退役。Python 仍可通过 `fqdb.web.run()` 打开 Spring 工作台。[Python 支持](PYTHON_SUPPORT.md)
 
 默认数据根为 `~/.fqdb`，可选自定义目录。公开的 `catalog/` 和 `data/` 保持相同的相对路径。`.state/` 保存本机 SQLite、文件证据、续传信息和覆盖快照。后台按同一个数据根恢复任务和做种状态。正常重启可先展示最近的校验结果，后台复核目录。独立的 EasyTier 种源桥使用稳定的 Python 接口读取公开配置和节点地址。[数据共享标准](DATA_SHARING_STANDARD.md) · [工作台与后台](DASHBOARD.md)

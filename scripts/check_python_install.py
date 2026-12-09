@@ -63,7 +63,9 @@ def installed_package():
     command = script_dir / ("fqdb.exe" if os.name == "nt" else "fqdb")
     require(command.is_file(), "fqdb console script is not installed in this interpreter")
     from fqdb.catalog import models
-    from fqdb.web import app
+    from fqdb import web
+
+    require(importlib.util.find_spec("fqdb.web.app") is None, "Removed ASGI workbench is still importable")
 
     return (
         fqdb,
@@ -74,7 +76,7 @@ def installed_package():
             "requires_python": distribution.metadata["Requires-Python"],
             "module": fqdb.__file__,
             "catalog_module": models.__file__,
-            "web_module": app.__file__,
+            "web_module": web.__file__,
             "console_scripts": entry_points,
             "console_path": str(command),
             "removed_package_absent": True,
