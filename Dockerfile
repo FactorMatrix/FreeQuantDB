@@ -13,7 +13,7 @@ FROM ${CORE_SOURCE} AS selected-core
 FROM jdk AS core-runtime
 COPY backend/runtime-modules.txt ./
 RUN jlink --add-modules "$(cat runtime-modules.txt)" --strip-debug --no-header-files \
-    --no-man-pages --compress=2 --output /core/runtime
+    --no-man-pages --compress=1 --output /core/runtime
 
 FROM python:3.11-slim-trixie
 

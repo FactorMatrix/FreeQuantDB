@@ -82,10 +82,15 @@ jobs:
       - name: Verify installation without a host Java runtime
         run: |
           python -m twine check --strict dist/*
-          python -m pip install --only-binary=:all: dist/*.whl
+          python scripts/measure_install.py dist/*.whl --dest "$RUNNER_TEMP/fqdb-wheelhouse" --report install-size.json
+          python -m pip install --no-cache-dir --no-index --find-links "$RUNNER_TEMP/fqdb-wheelhouse" dist/*.whl
           python -m pip check
           python scripts/check_bundled_runtime.py
           python scripts/check_python_install.py --data-dir "$RUNNER_TEMP/fqdb-release-test"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: install-size-${{ matrix.arch }}
+          path: install-size.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: dist-${{ matrix.arch }}

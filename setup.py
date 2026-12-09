@@ -57,7 +57,7 @@ def link_runtime(destination):
         subprocess.run([
             str(jlink), "--module-path", str(Path(jlink).resolve().parents[1] / "jmods"),
             "--add-modules", modules,
-            "--strip-debug", "--no-header-files", "--no-man-pages", "--compress=2", "--output", str(destination),
+            "--strip-debug", "--no-header-files", "--no-man-pages", "--compress=1", "--output", str(destination),
         ], check=True)
     if sys.platform == "linux":
         # Jackson uses java.beans from java.desktop. Our headless subprocess never opens X11 or ALSA.

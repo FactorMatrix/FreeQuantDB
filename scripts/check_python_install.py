@@ -148,7 +148,7 @@ def exercise(root, report):
             [str(command), "--help"],
             env=automatic_environment,
             capture_output=True,
-            text=True,
+            encoding="utf-8",
             timeout=20,
             check=True,
         )
@@ -159,14 +159,14 @@ def exercise(root, report):
             [sys.executable, "-c", "import fqdb"],
             env=automatic_environment,
             capture_output=True,
-            text=True,
+            encoding="utf-8",
             timeout=25,
             check=True,
         )
         require(not starter.stdout and not starter.stderr, "Python import printed service output")
         imported_owner = client.endpoint()
         require(imported_owner is not None, "Ordinary Python import did not start the background")
-        with gateway_log.open("w") as log:
+        with gateway_log.open("w", encoding="utf-8") as log:
             gateway = subprocess.Popen(
                 [sys.executable, "-m", "fqdb", "gateway", "--no-browser", "-d", str(root)],
                 stdout=log,
@@ -177,7 +177,7 @@ def exercise(root, report):
         endpoint = None
         with httpx.Client(trust_env=False, timeout=5) as browser:
             while time.monotonic() < deadline:
-                require(gateway.poll() is None, "Gateway exited: " + gateway_log.read_text())
+                require(gateway.poll() is None, "Gateway exited: " + gateway_log.read_text(encoding="utf-8"))
                 endpoint = client.endpoint()
                 if endpoint and browser.get(endpoint["url"]).status_code == 200:
                     break
@@ -189,7 +189,7 @@ def exercise(root, report):
         cli = subprocess.run(
             [str(command), "-d", str(root), "status"],
             capture_output=True,
-            text=True,
+            encoding="utf-8",
             timeout=30,
             check=True,
         )
@@ -231,7 +231,7 @@ def exercise(root, report):
             "console_summary_status": summary.status_code,
             "restored_seeds": len(ready),
         }
-        session = re.search(r"[?&]session=([A-Za-z0-9_-]+)", gateway_log.read_text())
+        session = re.search(r"[?&]session=([A-Za-z0-9_-]+)", gateway_log.read_text(encoding="utf-8"))
         require(session is not None, "Gateway did not print its session URL")
         client.call("gateway_close", {"session_id": session[1]})
         require(gateway.wait(timeout=15) == 0, "Foreground gateway did not exit normally")
@@ -245,7 +245,7 @@ def exercise(root, report):
             [str(command), "service", "stop"],
             env=automatic_environment,
             capture_output=True,
-            text=True,
+            encoding="utf-8",
             timeout=20,
             check=True,
         )
@@ -291,6 +291,7 @@ def main():
     os.environ["FQDB_USER_CONFIG"] = str(root / ".install-check-user.json")
     os.environ["FQDB_DATA_DIR"] = str(root)
     os.environ["FQDB_AUTOSTART"] = "0"
+    os.environ["PYTHONIOENCODING"] = "utf-8"
     report = {"status": "running", "synthetic": True, "data_root": str(root)}
     destination = (
         Path(args.report).expanduser().resolve() if args.report else root / "SYNTHETIC-install-result.json"
@@ -304,7 +305,7 @@ def main():
         report.update(status="failed", error=f"{type(exc).__name__}: {exc}")
     report["elapsed_seconds"] = time.perf_counter() - started
     destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_text(json.dumps(report, indent=2, ensure_ascii=False))
+    destination.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
     print(json.dumps(report, ensure_ascii=False), flush=True)
     return 0 if report["status"] == "passed" else 1
 
