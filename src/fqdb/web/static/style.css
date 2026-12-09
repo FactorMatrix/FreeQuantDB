@@ -668,7 +668,7 @@ th {
   padding: 8px 12px;
   font-size: 12px;
   font-weight: 600;
-  color: var(--muted);
+  color: var(--fg);
   border-bottom: 1px solid var(--line);
   background: var(--subtle);
 }

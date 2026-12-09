@@ -260,8 +260,8 @@
   }
 }
 
-#dataset-table th[aria-sort="ascending"] .sort-button,
-#dataset-table th[aria-sort="descending"] .sort-button {
+#dataset-table th[aria-sort="ascending"] .sort-button span,
+#dataset-table th[aria-sort="descending"] .sort-button span {
   color: var(--accent);
 }
 

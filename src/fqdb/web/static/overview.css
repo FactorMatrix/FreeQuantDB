@@ -152,7 +152,6 @@
 .coverage-matrix thead th {
   padding: 6px var(--cell-padding);
   background: var(--subtle);
-  color: var(--muted);
   font-size: 14px;
   font-weight: 700;
   text-align: center;
