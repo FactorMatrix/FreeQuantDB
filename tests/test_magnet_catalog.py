@@ -369,6 +369,48 @@ def test_official_refresh_updates_matching_descriptions_and_preserves_local_pack
     assert catalog.sync(OFFICIAL_SOURCE)["updated"] == []
 
 
+def test_official_refresh_retires_unchanged_descriptors_outside_provided_range(data_root, monkeypatch):
+    old = package_path(SCOPE, "2004")
+    edited = package_path(SCOPE, "2003")
+    manual = package_path(SCOPE, "2002")
+    still_in_range = package_path(SCOPE, "2006")
+    first = {
+        old: description("2004-01-02", "a"),
+        edited: description("2003-01-02", "b"),
+        ANNUAL: description(DAY, "c"),
+        still_in_range: description("2006-01-04", "d"),
+    }
+    catalog = MagnetCatalog(data_root / "client")
+    mirror = install_mirror(data_root / "official", first)
+    with monkeypatch.context() as patch:
+        serve_github_snapshot(
+            patch, {path: (mirror / path).read_bytes() for path in ("index.json", DATASET, *first)},
+            raw_unavailable=False,
+        )
+        catalog.sync(OFFICIAL_SOURCE)
+
+    catalog.write_package(SCOPE, "2002", description("2002-01-04", "e"))
+    changed = first[edited] | {"size_bytes": 401}
+    write(catalog.directory, edited, changed)
+    parquet = catalog.root / "data" / old.removesuffix(".json")
+    parquet.parent.mkdir(parents=True)
+    parquet.write_bytes(b"synthetic downloaded payload")
+    bounds = {"start_date": "2005-01-01", "end_date": "2006-12-31"}
+    install_mirror(mirror, {ANNUAL: first[ANNUAL]}, DATASET_BODY | {"provided_range": bounds})
+    serve_github_snapshot(
+        monkeypatch, {path: (mirror / path).read_bytes() for path in ("index.json", DATASET, ANNUAL)},
+        raw_unavailable=False,
+    )
+
+    result = catalog.sync(OFFICIAL_SOURCE)
+    assert result["removed"] == [old]
+    assert result["datasets"][0]["provided_range"] == bounds
+    assert {package["path"] for package in result["packages"]} == {edited, manual, ANNUAL, still_in_range}
+    assert json.loads((catalog.directory / edited).read_bytes()) == changed
+    assert parquet.read_bytes() == b"synthetic downloaded payload"
+    assert catalog.sync(OFFICIAL_SOURCE)["removed"] == []
+
+
 @pytest.mark.parametrize("raw_unavailable", [False, True])
 def test_github_catalog_labels_are_available_with_both_transports(data_root, monkeypatch, raw_unavailable):
     mirror = install_mirror(data_root / "mirror", {ANNUAL: description(DAY, "a")})

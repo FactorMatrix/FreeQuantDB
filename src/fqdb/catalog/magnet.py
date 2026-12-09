@@ -78,6 +78,20 @@ def _descriptor(path, payload, *, remote=False, strict_magnet=True):
         raise FQDBError(f"{path}: {exc}") from exc
 
 
+def _outside_published_range(path, payload, remote):
+    if not path.endswith(".parquet.json"):
+        return False
+    parent = remote.get(dataset_path("/".join(path.split("/")[:4])))
+    bounds = json_object(parent).get("provided_range") if parent is not None else None
+    if not bounds:
+        return False
+    try:
+        package = _descriptor(path, payload, strict_magnet=False)
+    except FQDBError:
+        return False
+    return package["end_date"] < bounds["start_date"] or package["start_date"] > bounds["end_date"]
+
+
 def _fetch_labels(fetch):
     payload = fetch(LABELS_PATH, optional=True)
     if payload is None:
@@ -370,20 +384,21 @@ class MagnetCatalog:
                 (added if current is None else updated).append(path)
             owner = record.get("source") if record and current == payload else None
             records[path] = {"digest": _digest(payload), "hidden": False, "source": owner or source}
-        if not official:
-            candidates = {
-                path for path in records.keys() - remote.keys()
-                if records[path].get("source") == source
-                and available[path] is not None and _digest(available[path]) == records[path]["digest"]
-            }
-            for path in candidates:
-                if path.endswith("/index.json") and any(
-                    child not in candidates for child in self._paths("*.parquet.json", path.removesuffix("/index.json"))
-                ):
-                    continue
-                changes[path] = None
-                removed.append(path)
-                del records[path]
+        candidates = {
+            path for path in records.keys() - remote.keys()
+            if records[path].get("source") == source
+            and available[path] is not None and _digest(available[path]) == records[path]["digest"]
+        }
+        for path in candidates:
+            if official and not _outside_published_range(path, available[path], remote):
+                continue
+            if path.endswith("/index.json") and any(
+                child not in candidates for child in self._paths("*.parquet.json", path.removesuffix("/index.json"))
+            ):
+                continue
+            changes[path] = None
+            removed.append(path)
+            del records[path]
         return changes, {"added": sorted(added), "updated": sorted(updated), "removed": sorted(removed)}
 
     def sync(self, source=None):
