@@ -4,7 +4,7 @@ FreeQuantDB 交付一个 Python 包 `fqdb`。浏览器从同一服务加载 Vue 
 
 ## 代码放在哪里
 
-仓库按运行职责划分为四个目录。Python wheel 集成三个平台对应的运行环境、工作台和原生传输适配，安装后仍通过 `fqdb` 访问。
+仓库按运行职责划分为四个目录。每个平台的 wheel 都包含该平台的 Java 运行环境、网页和 BT 适配。pip 安装原生 libtorrent 依赖。
 
 | 顶层目录 | 职责 |
 | --- | --- |
@@ -20,7 +20,7 @@ FreeQuantDB 交付一个 Python 包 `fqdb`。浏览器从同一服务加载 Vue 
 | Python 和 CLI 入口 | [api.py](../python/src/fqdb/api.py)、[cli](../python/src/fqdb/cli/)、[web](../python/src/fqdb/web/) | `import fqdb` 的公开接口、`fqdb` 命令和 `fqdb.web.run` 从这里进入。`startup.py` 处理数据根选择与后台激活。 |
 | HTTP 控制器 | [backend/controllers](../python/src/fqdb/backend/controllers/) | `app.py` 装配 FastAPI 与静态目录。`access.py` 校验访问权限和数据根。`gateway.py` 管理网页会话，`console.py` 接收视图和查询请求，`actions.py` 处理操作请求。 |
 | 看板读取 | [backend/dashboard](../python/src/fqdb/backend/dashboard/) | `Dashboard` 注册视图。`catalog.py` 汇总数据集、包和本地查询结果，`coverage_index.py` 在目录校验中为每个数据集生成带版本的快照，`operations.py` 提供任务和运行状态。 |
-| 业务服务 | [backend/services](../python/src/fqdb/backend/services/) | `core.py` 中的 `Owner` 为每个数据根装配服务。`actions.py` 声明动作、加锁和 worker 要求。`catalogs.py` 选包，`transfers.py` 运行下载，`seeding.py` 管理做种，`checks.py` 检查与修复，`subscriptions.py` 和 `jobs.py` 调度订阅与作业。 |
+| 本机执行 | [backend/services](../python/src/fqdb/backend/services/) | `Owner` 持有数据根的运行锁，`actions.py` 声明操作权限。`catalogs.py`、`transfers.py`、`seeding.py` 和 `subscriptions.py` 将目录与本机状态交给 Spring 作出决策，并通过 SQLite、文件或原生会话执行结果。`checks.py` 执行检查，`jobs.py` 跟踪后台作业。 |
 | 存储访问 | [backend/repositories](../python/src/fqdb/backend/repositories/) | `metadata.py` 提供按数据根使用的 `Store`。`database.py` 管理 SQLite 连接与建表，`registry.py` 管理数据集和订阅，`entries.py` 读写包版本，`snapshots.py` 管理活动文件与切换恢复。`tasks.py` 和 `jobs.py` 分别保存传输任务及后台作业。`market.py` 和 `descriptor_query.py` 读取 Parquet。 |
 | 目录、契约与发布 | [catalog](../python/src/fqdb/catalog/)、[schema](../python/src/fqdb/schema/)、[publish](../python/src/fqdb/publish/)、[validation](../python/src/fqdb/validation/) | 解析和核对公开目录，定义字段、交易日与标的契约，生成包、描述和归档，复检本机文件。`planning/` 按范围选择包。 |
 | 传输和系统接口 | [bt](../libtorrent/fqdb_bt/)、[easytier](../python/src/fqdb/easytier/)、[adapters](../python/src/fqdb/adapters/) | `bt/` 调用 libtorrent 的原生接口，`easytier/` 处理可选组网，`adapters/` 提供标准化输入接口。 |
@@ -52,7 +52,7 @@ FreeQuantDB 交付一个 Python 包 `fqdb`。浏览器从同一服务加载 Vue 
 
 ## 扩展入口
 
-- **增加操作**。先在所属业务服务实现规则，再在服务动作表声明是否需要 worker、运行锁及本机权限。按需接入控制器或 CLI，复用相同的服务方法。
-- **增加看板读接口**。在 `backend/dashboard/` 生成响应并注册视图。前端使用现有同源接口读取结果。纯展示变更在 `frontend/` 处理。
+- **增加管理操作**。在 Spring 的 `management/` 下实现对应业务规则，在 Python 服务动作表声明运行锁和本机权限。SDK、CLI 和工作台调用同一操作。[Spring 管理服务](../backend/src/main/java/org/freequantdb/core/management/) · [本机执行入口](../python/src/fqdb/backend/services/)
+- **增加看板读接口**。在 Python 的 `dashboard/` 生成响应并注册视图。覆盖计算和归档索引由 Spring 维护，页面和交互放在 `frontend/`。[看板视图](../python/src/fqdb/backend/dashboard/) · [覆盖服务](../backend/src/main/java/org/freequantdb/core/coverage/)
 - **增加存储能力**。在负责该记录的仓储中定义查询与事务。多个记录必须同步生效时，共用同一事务。新的持久化规则同时验证重启恢复和并发读写。
 - **增加数据契约**。通用数据按数据集索引声明标的列、时间列和字段。新增内置行情类型时同时核对 `schema/`、发布、离线查询和质量检查，使用合成数据验收。[行情契约](MARKET_DATA.md)
