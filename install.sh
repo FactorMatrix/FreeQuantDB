@@ -20,6 +20,9 @@ main() {
     cd -- "$install_dir"
     install_dir="$(pwd -P)"
     source_dir="$install_dir/source"
+    version="0.2.0rc1"
+    published_image="ghcr.io/factormatrix/freequantdb:$version"
+    release_url="https://github.com/FactorMatrix/FreeQuantDB/releases/download/v$version"
     lock_dir="$install_dir/.install-lock"
     work_dir=""
     if ! mkdir -- "$lock_dir"; then
@@ -37,7 +40,7 @@ main() {
 
     if [[ ! -e "$source_dir" ]]; then
         work_dir="$(mktemp -d "$install_dir/.install.XXXXXX")"
-        curl -fsSL 'https://raw.githubusercontent.com/FactorMatrix/FreeQuantDB/v0.2.0rc1/compose.yaml' \
+        curl -fsSL "https://raw.githubusercontent.com/FactorMatrix/FreeQuantDB/v$version/compose.yaml" \
             -o "$work_dir/compose.yaml"
         mkdir -p -- "$source_dir"
         mv -- "$work_dir/compose.yaml" "$source_dir/compose.yaml"
@@ -53,7 +56,36 @@ main() {
         compose+=(--env-file "$install_dir/.env")
     fi
     compose+=(-f "$source_dir/compose.yaml")
-    "${compose[@]}" up -d --pull missing --no-build --wait
+    if [[ "$("${compose[@]}" config --images fqdb)" == "$published_image" ]]; then
+        if ! docker image inspect "$published_image" >/dev/null 2>&1 && ! docker pull "$published_image"; then
+            case "$(docker info --format '{{.OSType}}/{{.Architecture}}')" in
+                linux/x86_64|linux/amd64) arch=amd64 ;;
+                linux/aarch64|linux/arm64) arch=arm64 ;;
+                *) printf '%s\n' '本版本提供 Linux amd64 和 arm64 镜像。' >&2; return 1 ;;
+            esac
+            if [[ -z "$work_dir" ]]; then
+                work_dir="$(mktemp -d "$install_dir/.install.XXXXXX")"
+            fi
+            archive="fqdb-$version-linux-$arch.tar.gz"
+            curl -fL --retry 2 "$release_url/$archive" -o "$work_dir/$archive"
+            curl -fsSL --retry 2 "$release_url/$archive.sha256" -o "$work_dir/$archive.sha256"
+            (
+                cd "$work_dir"
+                read -r checksum file < "$archive.sha256"
+                [[ "$checksum" =~ ^[a-f0-9]{64}$ && "$file" == "$archive" ]]
+                if command -v sha256sum >/dev/null; then
+                    sha256sum -c "$archive.sha256"
+                else
+                    shasum -a 256 -c "$archive.sha256"
+                fi
+                docker load --input "$archive"
+            )
+            [[ "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$published_image")" == "linux/$arch" ]]
+        fi
+        "${compose[@]}" up -d --pull never --no-build --wait
+    else
+        "${compose[@]}" up -d --wait
+    fi
     printf 'FreeQuantDB 已启动。请打开下方的管理地址。\n'
     "${compose[@]}" exec -T fqdb fqdb gateway --url-only </dev/null
 }

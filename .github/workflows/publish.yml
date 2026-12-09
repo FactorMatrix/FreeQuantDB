@@ -163,7 +163,7 @@ jobs:
   release:
     needs: publish
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 30
     permissions:
       contents: write
       packages: write
@@ -178,6 +178,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          set -euo pipefail
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           version="${GITHUB_REF_NAME#v}"
           tags=(--tag "$image:$version")
@@ -191,6 +192,20 @@ jobs:
           docker buildx imagetools create "${tags[@]}" \
             "$image@$(cat images/digest-amd64)" "$image@$(cat images/digest-arm64)"
           docker buildx imagetools inspect "$image:$version"
+          anonymous="$(mktemp -d)"
+          assets=()
+          if ! docker --config "$anonymous" manifest inspect "$image:$version" >/dev/null 2>&1; then
+            for arch in amd64 arm64; do
+              digest=$(cat "images/digest-$arch")
+              docker pull --platform "linux/$arch" "$image@$digest"
+              docker tag "$image@$digest" "$image:$version"
+              test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image:$version")" = "linux/$arch"
+              asset="fqdb-$version-linux-$arch.tar.gz"
+              docker save "$image:$version" | gzip -1 > "$asset"
+              sha256sum "$asset" > "$asset.sha256"
+              assets+=("$asset" "$asset.sha256")
+            done
+          fi
           if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             ref=$(gh api "repos/$GH_REPO/git/ref/tags/$GITHUB_REF_NAME" --jq '.object | [.type, .sha] | @tsv')
             read -r type object <<< "$ref"
@@ -200,5 +215,7 @@ jobs:
             else
               release+=(--generate-notes)
             fi
-            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" "${release[@]}"
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" "${release[@]}" "${assets[@]}"
+          elif (( ${#assets[@]} )); then
+            gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber
           fi
