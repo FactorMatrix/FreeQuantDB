@@ -1,27 +1,16 @@
-"""Common paginated outputs for dashboard table views."""
+"""Project only the stored task fields used by Spring's dashboard views."""
 
 
-def page(items, offset=0, limit=50):
-    offset, limit = max(0, int(offset)), min(200, max(1, int(limit)))
-    return {"items": items[offset : offset + limit], "total": len(items), "offset": offset, "limit": limit}
-
-
-def task_row(task):
-    entry = task["body"]["entry"]
-    file = entry.get("file", "")
+def task_facts(task):
+    if task is None:
+        return None
+    body = task["body"]
+    entry = body["entry"]
     return {
-        k: task[k] for k in ("id", "status", "reason", "progress", "attempts", "updated_at", "metrics")
-    } | {
-        "dataset": entry.get("dataset"),
-        "frequency": entry.get("frequency"),
-        "date": entry.get("trading_date"),
-        "period_kind": entry.get("period_kind", "day"),
-        "period": entry.get("period", ""),
-        "start_date": entry.get("start_date") or entry.get("trading_date"),
-        "end_date": entry.get("end_date") or entry.get("trading_date"),
-        "kind": task["body"]["kind"],
-        "origin": task["body"].get("origin"),
-        "size": entry.get("size") if entry.get("size") is not None else task["metrics"].get("native_size"),
-        "version": entry.get("version"),
-        "catalog_path": file.removeprefix("data/") + ".json" if file.startswith("data/") else None,
+        **{k: task[k] for k in ("id", "status", "reason", "progress", "attempts", "updated_at", "metrics")},
+        "kind": body["kind"], "origin": body.get("origin"),
+        "entry": {k: entry[k] for k in (
+            "file", "dataset", "frequency", "trading_date", "period_kind", "period", "start_date", "end_date",
+            "size", "version",
+        ) if k in entry},
     }

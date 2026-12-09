@@ -21,13 +21,14 @@ public class JobManagement implements ManagementDomain {
 
     @Override
     public Set<String> operations() {
-        return Set.of("jobs.transitions", "jobs.queue", "jobs.project", "jobs.progress", "jobs.submit");
+        return Set.of("jobs.transitions", "jobs.queue", "jobs.project", "jobs.progress", "jobs.submit", "jobs.wait_states");
     }
 
     @Override
     public Object handle(String operation, Map<String, Object> args) {
         return switch (operation) {
             case "jobs.transitions" -> TRANSITIONS;
+            case "jobs.wait_states" -> Set.of("complete", "failed", "cancelled", "paused");
             case "jobs.queue" -> queue(args);
             case "jobs.project" -> project(args);
             case "jobs.progress" -> progress(args);

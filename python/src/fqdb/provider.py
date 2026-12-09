@@ -1,5 +1,6 @@
-"""User-controlled data provision and actual native upload scheduling rules."""
+"""Python bridge for user-controlled seeding and upload priority."""
 
+from .backend.spring import manage
 from .layout import runtime_path
 from .startup import autostart_enabled
 
@@ -43,7 +44,9 @@ def run(datasets=None, upload_limit=None, *, data_dir=None, **scope):
     try:
         while client.endpoint() is not None:
             status = client.get("/api/status")
-            if not status["provider"] or status.get("provider_parent_pid") != parent_pid:
+            if not manage("seeding.foreground", {
+                "enabled": status["provider"], "parent": parent_pid, "owner": status.get("provider_parent_pid"),
+            }):
                 break
             time.sleep(1)
     except KeyboardInterrupt:
@@ -54,7 +57,7 @@ def run(datasets=None, upload_limit=None, *, data_dir=None, **scope):
     return result | {
         "provider": False,
         "enabled": False,
-        "provision": result["provision"] | {"status": "stopped", "message": "本次前台做种已结束。"},
+        "provision": result["provision"] | manage("seeding.foreground", {"closed": True}),
     }
 
 
@@ -69,14 +72,9 @@ def stop():
     while client.endpoint() is None:
         try:
             with FileLock(runtime_path(client.config.root, "state") / "service.lock", timeout=0):
-                settings = client.config.update(provider=False, auto_seed=False)
-                return {
-                    "provider": False,
-                    "enabled": False,
-                    "service_running": False,
-                    "transfers": [],
-                    "settings": settings,
-                }
+                view = manage("seeding.offline", {"stop": True})
+                change = view.pop("settings_change")
+                return view | {"settings": client.config.update(**change)}
         except Timeout:
             # A stopped HTTP server may still be releasing native BT resources.
             # Wait rather than letting Client.call create a replacement owner.
@@ -90,18 +88,7 @@ def status():
     client = api.client()
     if client.endpoint() is None:
         settings = client.config.read()
-        return {
-            "provider": False,
-            "enabled": False,
-            "service_running": False,
-            "transfers": [],
-            "settings": settings,
-            "priority": {
-                "rules": settings.get("priority_rules", []),
-                "effective": False,
-                "reason": "service_not_running",
-            },
-        }
+        return manage("seeding.offline", {"rules": settings.get("priority_rules", [])}) | {"settings": settings}
     raw = client.get("/api/status")
     status = {k: raw[k] for k in ("provider", "transfers", "settings")}
     return status | {

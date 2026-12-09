@@ -24,7 +24,7 @@ public class SeedingManagement implements ManagementDomain {
     public Set<String> operations() {
         return Set.of("seeding.history", "seeding.select", "seeding.classify", "seeding.restore",
                 "seeding.prepared", "seeding.state", "seeding.stop", "seeding.setup", "seeding.auto",
-                "seeding.validate_scope", "seeding.native_state");
+                "seeding.validate_scope", "seeding.native_state", "seeding.offline", "seeding.foreground");
     }
 
     @Override
@@ -41,6 +41,8 @@ public class SeedingManagement implements ManagementDomain {
             case "seeding.auto" -> auto(args);
             case "seeding.validate_scope" -> validateScope(args);
             case "seeding.native_state" -> nativeState(args);
+            case "seeding.offline" -> offline(args);
+            case "seeding.foreground" -> foreground(args);
             default -> throw new IllegalArgumentException("Unknown seeding operation");
         };
     }
@@ -48,6 +50,29 @@ public class SeedingManagement implements ManagementDomain {
     private record History(Set<String> active, Set<String> verified, Set<String> uploading, boolean keepOld) {}
 
     private record Stop(boolean scoped, boolean ownsSession, boolean automaticActivated) {}
+
+    private static Map<String, Object> offline(Map<String, Object> args) {
+        var view = new LinkedHashMap<String, Object>();
+        view.put("provider", false);
+        view.put("enabled", false);
+        view.put("service_running", false);
+        view.put("transfers", List.of());
+        if (Boolean.TRUE.equals(args.get("stop"))) {
+            view.put("settings_change", Map.of("provider", false, "auto_seed", false));
+        } else {
+            view.put("priority", Map.of("rules", args.getOrDefault("rules", List.of()), "effective", false,
+                    "reason", "service_not_running"));
+        }
+        return view;
+    }
+
+    private static Object foreground(Map<String, Object> args) {
+        if (Boolean.TRUE.equals(args.get("closed"))) {
+            return Map.of("status", "stopped", "message", "本次前台做种已结束。");
+        }
+        return Boolean.TRUE.equals(args.get("enabled")) && args.get("parent") != null
+                && args.get("parent").equals(args.get("owner"));
+    }
 
     private static boolean auto(Map<String, Object> args) {
         return Boolean.TRUE.equals(args.get("auto_seed")) && !Boolean.TRUE.equals(args.get("enabled"))

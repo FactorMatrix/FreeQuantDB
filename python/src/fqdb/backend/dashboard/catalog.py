@@ -16,7 +16,7 @@ from fqdb.util import FQDBError, day
 from .coverage import coverage_window, service_date
 from .coverage_index import CoverageIndex, CoverageSnapshot
 from ..spring import core, manage
-from .rows import task_row
+from .rows import task_facts
 
 _STATUS_FIELDS = ("local_status", "magnet_status", "version_status", "start_date", "end_date")
 
@@ -26,7 +26,7 @@ def _row_evidence(package, task, previous=None):
     if observed := package.get("observed"):
         evidence["observed"] = {k: observed[k] for k in ("start_date", "end_date", "size_bytes") if k in observed}
     if task:
-        evidence["task"] = {k: task.get(k) for k in ("status", "reason")}
+        evidence["task"] = task_facts(task)
     if previous is not None:
         evidence["previous_range"] = [previous.start, previous.end]
     return evidence
@@ -53,10 +53,9 @@ class CatalogViews:
         views = manage("catalog.rows", {"packages": evidence}) if evidence else []
         groups, rows = defaultdict(list), []
         for package, view in zip(packages, views, strict=True):
-            task = package.get("task")
             if not detail:
                 view.pop("coverage_download_status")
-            row = package | view | {"task": task_row(task) if task else None}
+            row = {"task": None} | package | view
             groups[row["scope"]].append(row)
             rows.append(row)
         return catalog["datasets"], rows, groups, catalog.get("issues", [])
@@ -70,8 +69,7 @@ class CatalogViews:
         return found
 
     def summary(self, runtime, include_runtime="true", *, include_activity=False):
-        if include_runtime not in ("true", "false"):
-            raise FQDBError("include_runtime must be true or false")
+        request = manage("workbench.summary", {"include_runtime": include_runtime})
         if self.coverage_index:
             core.warm()
         with self.coverage_index.overview_scan() if self.coverage_index else nullcontext() as publish:
@@ -96,10 +94,10 @@ class CatalogViews:
             rows.append(dataset | stats | view)
         result = manage("catalog.overview", {
             "scopes": scopes, "issues": issues, "tasks": [{k: t[k] for k in ("id", "status")} for t in tasks],
-            "include_activity": include_activity,
+            "include_activity": include_activity, "latestTask": task_facts(tasks[0]) if tasks else None,
         })
-        result.update(today=today.isoformat(), datasets=rows, latest_task=task_row(tasks[0]) if tasks else None)
-        if include_runtime == "true":
+        result.update(today=today.isoformat(), datasets=rows)
+        if request["runtime"]:
             result["runtime"] = runtime()
         if self.checkpoint_dir:
             result["_calendar_versions"] = {

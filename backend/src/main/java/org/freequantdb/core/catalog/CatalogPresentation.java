@@ -1,6 +1,7 @@
 package org.freequantdb.core.catalog;
 
 import org.freequantdb.core.coverage.CoverageService;
+import org.freequantdb.core.management.TaskView;
 import org.freequantdb.core.management.ManagementDomain;
 import org.springframework.stereotype.Service;
 
@@ -83,6 +84,7 @@ public class CatalogPresentation implements ManagementDomain {
         var result = new LinkedHashMap<String, Object>();
         result.put("status", status(p));
         result.put("local_range", range);
+        if (object(p, "task").containsKey("entry")) result.put("task", TaskView.project(p.get("task")));
         result.put("coverage_download_status", CoverageService.downloadStatus(p));
         return result;
     }
@@ -266,6 +268,7 @@ public class CatalogPresentation implements ManagementDomain {
         result.put("issues", issues.stream().limit(20).toList());
         result.put("issue_count", issues.size());
         result.put("task_counts", tasks);
+        result.put("latest_task", TaskView.project(args.get("latestTask")));
         if (Boolean.TRUE.equals(args.get("include_activity")))
             result.put("activity", Map.of("ids", receiving, "failed", number(tasks, "failed")));
         return result;

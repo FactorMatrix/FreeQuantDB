@@ -3,8 +3,7 @@
 from fqdb.catalog.magnet import default_catalog_source
 from fqdb.layout import runtime_path
 from fqdb.backend.spring import manage
-from fqdb.util import FQDBError
-from .rows import task_row
+from .rows import task_facts
 
 
 class OperationViews:
@@ -83,9 +82,10 @@ class OperationViews:
         }
 
     def coverage_downloads(self, activity="false"):
-        if activity not in ("true", "false"):
-            raise FQDBError("activity must be true or false")
-        result = self.store.download_activity(include_failed=activity == "true")
+        return self.download_activity(include_failed=manage("workbench.activity", {"activity": activity}))
+
+    def download_activity(self, *, include_failed):
+        result = self.store.download_activity(include_failed=include_failed)
         result["ids"] = self.owner.transfers.authorized_downloads(result["ids"])
         return result
 
@@ -94,9 +94,9 @@ class OperationViews:
         exact_month=None, status_group=None,
     ):
         tasks = self.store.tasks(newest_first=True, visible_only=True)
-        rows = [task_row(task) for task in self.owner.transfers.task_states(tasks)]
+        rows = [task_facts(task) for task in self.owner.transfers.task_states(tasks)]
         offset, limit = max(0, int(offset)), min(200, max(1, int(limit)))
-        return manage("downloads.list", {
+        return manage("workbench.tasks", {
             "rows": rows, "dataset": dataset, "frequency": frequency, "status": status,
             "month": month, "exact_month": exact_month, "status_group": status_group,
             "offset": min(offset, len(rows)), "limit": limit,

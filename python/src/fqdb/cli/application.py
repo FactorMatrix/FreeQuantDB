@@ -6,6 +6,7 @@ import argparse
 import json
 import sys
 
+from ..backend.spring import manage
 from ..startup import autostart_enabled, select_client
 from . import catalogs, local, sharing, transfers
 
@@ -62,29 +63,16 @@ class CommandLine:
                     except KeyboardInterrupt:
                         return
                 return
-            automatic = autostart_enabled()
-            stops_gateway = command == "gateway" and args["stop"]
-            explicit_service = (command == "gateway" and not stops_gateway) or (
-                command == "provider" and args["operation"] in {"start", "run"}
-            )
-            client, _ = select_client(
-                root.data_dir,
-                persist=(root.data_dir is not None and not stops_gateway) or command == "init",
-                activate=automatic and _activates_background(command, args),
-                opens_service=automatic and explicit_service,
-            )
+            selection = manage("worker.cli", {
+                "command": command, "operation": args.get("operation"), "stop": args.get("stop", False),
+                "root": root.data_dir is not None, "automatic": autostart_enabled(),
+            })
+            client, _ = select_client(root.data_dir, **selection)
             result = handler(client, args)
             if result is not None:
                 print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
         except Exception as exc:
             self.parser.exit(1, f"{self.parser.prog}: {exc}\n")
-
-
-def _activates_background(command, args):
-    operation = args.get("operation")
-    if command in {"gateway", "service", "status", "logs", "jobs", "provider", "settings"}:
-        return False
-    return command != "task" or operation in {"retry", "resume"}
 
 
 def main(argv=None):

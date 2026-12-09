@@ -14,7 +14,7 @@ public class WorkerManagement implements ManagementDomain {
 
     @Override
     public Set<String> operations() {
-        return Set.of("worker.activity", "worker.release", "worker.tick", "worker.activate");
+        return Set.of("worker.activity", "worker.release", "worker.tick", "worker.activate", "worker.cli", "worker.select");
     }
 
     @Override
@@ -24,12 +24,35 @@ public class WorkerManagement implements ManagementDomain {
             case "worker.release" -> release(args);
             case "worker.tick" -> tick(args);
             case "worker.activate" -> activate(args);
+            case "worker.cli" -> cli(args);
+            case "worker.select" -> select(args);
             default -> throw new IllegalArgumentException("Unknown worker policy operation");
         };
     }
 
     private static boolean on(Map<String, Object> args, String key) {
         return Boolean.TRUE.equals(args.get(key));
+    }
+
+    private static Map<String, Boolean> cli(Map<String, Object> args) {
+        String command = (String) args.get("command");
+        String operation = (String) args.getOrDefault("operation", "");
+        boolean stopGateway = "gateway".equals(command) && on(args, "stop");
+        boolean open = "gateway".equals(command) && !stopGateway ||
+                "provider".equals(command) && ("start".equals(operation) || "run".equals(operation));
+        boolean activate = switch (command) {
+            case "gateway", "service", "status", "logs", "jobs", "provider", "settings" -> false;
+            case "task" -> "retry".equals(operation) || "resume".equals(operation);
+            default -> true;
+        };
+        return Map.of("persist", "init".equals(command) || on(args, "root") && !stopGateway,
+                "activate", on(args, "automatic") && activate, "opens_service", on(args, "automatic") && open);
+    }
+
+    private static Map<String, Boolean> select(Map<String, Object> args) {
+        boolean save = on(args, "persist") || on(args, "activate") && !on(args, "saved") && !on(args, "envRoot");
+        return Map.of("save", save, "remember", save || on(args, "activate") || on(args, "opens_service"),
+                "explicit", on(args, "root") || on(args, "envRoot"));
     }
 
     private static Map<String, Object> activity(Map<String, Object> args) {

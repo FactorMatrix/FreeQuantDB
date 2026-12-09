@@ -4,6 +4,7 @@ from functools import partial
 
 from fqdb.layout import runtime_path
 from fqdb.util import FQDBError
+from ..spring import manage
 from .catalog import CatalogViews
 from .coverage import service_date
 from .operations import OperationViews
@@ -47,12 +48,13 @@ class Dashboard:
             self._views["overview_status"] = self.overview_status
 
     def overview_status(self, generation=None, activity="false"):
-        if activity not in ("true", "false"):
-            raise FQDBError("activity must be true or false")
         summary, status = self.overview.read()
-        if activity == "true":
-            status["activity"] = self.operations.coverage_downloads(activity="true")
-        if summary is not None and generation is not None and generation != status["generation"]:
+        plan = manage("workbench.overview_status", {
+            "activity": activity, "generation": generation, "current": status["generation"],
+        })
+        if plan["activity"]:
+            status["activity"] = self.operations.download_activity(include_failed=True)
+        if summary is not None and plan["summary"]:
             return status | {"summary": summary}
         return status
 
@@ -61,20 +63,16 @@ class Dashboard:
             return self.datasets.summary(
                 self.operations.runtime, include_runtime, include_activity=include_runtime == "false"
             )
-        if include_runtime not in ("true", "false"):
-            raise FQDBError("include_runtime must be true or false")
         summary, status = self.overview.read()
+        plan = manage("workbench.summary", {
+            "include_runtime": include_runtime, "today": service_date().isoformat() if summary is None else None,
+        })
         if summary is None:
-            summary = {
-                "today": service_date().isoformat(),
-                "latest_daily_magnets": None,
-                "totals": {"registered": 0, "published": 0, "local_files": 0, "bytes": 0},
-                "datasets": [], "issues": [], "issue_count": 0, "task_counts": {}, "latest_task": None,
-            }
-        if include_runtime == "false":
-            status["activity"] = self.operations.coverage_downloads(activity="true")
+            summary = plan["empty"]
+        if plan["activity"]:
+            status["activity"] = self.operations.download_activity(include_failed=True)
         result = summary | {"snapshot": status}
-        if include_runtime == "true":
+        if plan["runtime"]:
             result["runtime"] = self.operations.runtime()
         return result
 
