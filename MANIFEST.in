@@ -9,5 +9,6 @@ recursive-include frontend *.html *.css *.js *.png *.svg *.woff2 *.txt
 recursive-include libtorrent/fqdb_bt *.py
 
 recursive-include scripts *.py
+include scripts/frontend/build.mjs scripts/frontend/package.json scripts/frontend/package-lock.json scripts/frontend/workbench.css
 
 prune tools

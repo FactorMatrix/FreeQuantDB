@@ -15,6 +15,7 @@
 !frontend/**/*.js
 !frontend/*.html
 !frontend/*.css
+!frontend/assets/*.css
 !frontend/*.svg
 !frontend/*.png
 !frontend/*.woff2

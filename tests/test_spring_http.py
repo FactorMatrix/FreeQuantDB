@@ -1,5 +1,7 @@
 """Exercise the installed worker's public listener over loopback."""
 
+import re
+
 import httpx
 
 from fqdb.service.client import Client
@@ -16,11 +18,16 @@ def test_spring_serves_workbench_assets_and_native_views_on_one_port(data_root):
             root = http.get("/")
             assert root.is_success and "FreeQuantDB" in root.text
             assert root.headers["cache-control"] == "no-store"
-            js = http.get("/static/app.js", headers={"Accept-Encoding": "gzip"})
+            assets = set(re.findall(r'/static/assets/[a-z0-9-]+-[A-Z0-9]{8}\.(?:js|css)', root.text))
+            assert 3 <= len(assets) <= 6
+            js_path = next(path for path in assets if re.fullmatch(r"/static/assets/workbench-[A-Z0-9]{8}\.js", path))
+            js = http.get(js_path, headers={"Accept-Encoding": "gzip"})
             assert js.status_code == 200 and js.headers["content-encoding"] == "gzip"
-            assert http.get("/static/app.js", headers={"If-None-Match": js.headers["etag"]}).status_code == 304
-            part = http.get("/static/app.js", headers={"Range": "bytes=0-15"})
+            assert js.headers["cache-control"] == "private, max-age=31536000, immutable"
+            assert http.get(js_path, headers={"If-None-Match": js.headers["etag"]}).status_code == 304
+            part = http.get(js_path, headers={"Range": "bytes=0-15"})
             assert part.status_code == 206 and part.content == js.content[:16]
+            assert http.get("/static/app.js").headers["cache-control"] == "private, no-cache"
             assert http.get("/api/console/layout").json()["data_dir"] == str(data_root)
             assert http.get("/api/health").json()["status"] == "running"
             restricted = http.post("/api/action/local_delete_preview", json={}, headers={"Via": "test-proxy"})

@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 
 os.environ["FQDB_AUTOSTART"] = "0"
@@ -23,6 +24,8 @@ def main():
         assert (STATIC_DIR / name).read_bytes().startswith(b"\x89PNG\r\n\x1a\n"), name
     for name in ("vue.runtime.esm-browser.prod.js", "VUE-LICENSE.txt"):
         assert (STATIC_DIR / "vendor" / name).stat().st_size > 0, name
+    assets = re.findall(r'"/static/(assets/[^" ]+\.\w+)"', (STATIC_DIR / "index.html").read_text(encoding="utf-8"))
+    assert assets and all((STATIC_DIR / name).stat().st_size > 0 for name in assets)
     assert callable(engine.lt.session)
     requests = {
         "-1": {"generation": "SYNTHETIC-install", "today": "2025-01-02"},

@@ -6,7 +6,7 @@
  */
 @font-face {
   font-family: "FQDB Console Han";
-  src: url("./console-han.woff2") format("woff2");
+  src: url("/static/console-han.woff2") format("woff2");
   font-style: normal;
   font-weight: 100 900;
   font-display: swap;

@@ -8,6 +8,7 @@ __pycache__/
 build/
 dist/
 /backend/target/
+/scripts/frontend/node_modules/
 /python/src/fqdb/_jvm/
 *.parquet
 *.sqlite*

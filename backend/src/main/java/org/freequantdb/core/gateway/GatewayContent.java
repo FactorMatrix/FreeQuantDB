@@ -18,6 +18,7 @@ final class GatewayContent {
             "js", "text/javascript; charset=utf-8", "svg", "image/svg+xml", "png", "image/png",
             "woff2", "font/woff2", "txt", "text/plain; charset=utf-8");
     private static final Pattern RANGE = Pattern.compile("bytes=(\\d*)-(\\d*)");
+    private static final Pattern VERSIONED_ASSET = Pattern.compile("assets/[a-z0-9-]+-[A-Z0-9]{8}\\.(js|css)");
 
     static void headers(HttpExchange x, String path) {
         var h = x.getResponseHeaders();
@@ -38,7 +39,8 @@ final class GatewayContent {
         boolean text = type.startsWith("text/") || type.equals("image/svg+xml");
         if (text) headers.set("Vary", "Accept-Encoding");
         if (cached) {
-            headers.set("Cache-Control", "private, no-cache");
+            headers.set("Cache-Control", VERSIONED_ASSET.matcher(name).matches()
+                    ? "private, max-age=31536000, immutable" : "private, no-cache");
             String etag = "\"" + Long.toHexString(Files.size(candidate)) + "-" +
                     Long.toHexString(Files.getLastModifiedTime(candidate).toMillis()) + "\"";
             headers.set("ETag", etag);

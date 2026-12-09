@@ -46,12 +46,14 @@ def test_only_fqdb_is_shipped_and_installed(data_root):
     with tarfile.open(source_distributions[0]) as archive:
         names = archive.getnames()
         assert not any("/tools/" in name for name in names)
+        assert not any("/node_modules/" in name for name in names)
         assert {name.removeprefix("fqdb/frontend/static/") for name in static_files} <= {
             name.partition("/frontend/")[2] for name in names if "/frontend/" in name
         }
         assert any(name.endswith("/libtorrent/fqdb_bt/engine.py") for name in names)
         jar = archive.extractfile(next(n for n in names if n.endswith("/src/fqdb/_jvm/fqdb-core.jar"))).read()
         assert any(n.endswith("/backend/pom.xml") for n in names)
+        assert any(n.endswith("/scripts/frontend/package-lock.json") for n in names)
     wheels = list(distribution.glob("fqdb-*.whl"))
     assert len(wheels) == 1
     with zipfile.ZipFile(wheels[0]) as archive:
@@ -63,6 +65,7 @@ def test_only_fqdb_is_shipped_and_installed(data_root):
         assert not wheels[0].name.endswith("-any.whl")
         assert not any(name.startswith("free_quant_db/") for name in names)
         assert not any(name.startswith("tools/") for name in names)
+        assert not any("/node_modules/" in name or name.startswith("scripts/frontend/") for name in names)
         assert "fqdb/catalog/__init__.py" in names and "fqdb/catalog/models.py" in names
         assert "fqdb/web/__init__.py" in names and "fqdb/web/app.py" in names
         assert "fqdb/api.py" in names and "fqdb/service/daemon.py" in names

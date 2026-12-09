@@ -456,7 +456,7 @@ def check_theme_toggle(page, touch_page, addr):
     expect_green(page, "34c759")
 
     held = []
-    stylesheet = "**/static/style.css"
+    stylesheet = "**/static/assets/workbench-*.css"
     page.route(stylesheet, lambda route: held.append(route), times=1)
     with page.expect_request(stylesheet):
         page.reload(wait_until="commit")
@@ -1462,10 +1462,23 @@ def main():
             browser = pw.chromium.launch()
             page = browser.new_page(viewport={"width": 1366, "height": 900})
             errors = []
+            boot_assets = set()
+
+            def collect_boot_asset(request):
+                path = urlsplit(request.url).path
+                if path.startswith("/static/") and path.endswith((".js", ".css")):
+                    boot_assets.add(path)
+
             page.on("pageerror", lambda exc: errors.append(str(exc)))
+            page.on("request", collect_boot_asset)
             try:
                 page.goto(addr)
                 expect(page.locator("#fqdb-workbench")).to_have_attribute("data-vue-version", "3.5.13")
+                expect(page.locator("[data-coverage-row]").first).to_be_visible()
+                page.remove_listener("request", collect_boot_asset)
+                assert 3 <= len(boot_assets) <= 6, boot_assets
+                assert all(path.startswith("/static/assets/") for path in boot_assets), boot_assets
+                assert sum(path.endswith(".css") for path in boot_assets) == 1, boot_assets
                 check_daily_missing(page)
                 check_explicit_close(page)
                 check_loading_retry_and_stale_response(page)

@@ -1011,8 +1011,8 @@ def check_overview_snapshot(browser, client, data):
             redundant.append(request.url)
         if path in {"/api/action/gateway_open", "/api/action/gateway_heartbeat"}:
             gateway_calls.append(path)
-        if path.startswith("/static/components/"):
-            modules.add(path.rsplit("/", 1)[-1])
+        if path.startswith("/static/assets/") and path.endswith(".js"):
+            modules.add(path.rsplit("/", 1)[-1].rsplit("-", 1)[0])
 
     summary_url = "**/api/console/summary?include_runtime=false"
     status_url = "**/api/console/overview_status?**"
@@ -1034,7 +1034,7 @@ def check_overview_snapshot(browser, client, data):
         expect(notice).to_be_hidden()
         assert len(reads) == 1
         assert status_reads[-1] == {"activity": ["true"], "generation": ["none"]}
-        assert not {"packages.js", "catalog-refresh.js", "jobs.js"} & modules
+        assert not {"packages", "catalog-refresh", "jobs"} & modules
 
         snapshot.update(state="refreshing", request=2)
         expect(notice).to_have_text("正在更新看板数据，当前显示上次结果。", timeout=9000)
@@ -1098,7 +1098,7 @@ def check_overview_snapshot(browser, client, data):
         assert status_reads[-1] == {"activity": ["true"], "generation": ["fourth"]}
         assert refreshes == [{}]
         assert len(reads) == 1 and not redundant
-        assert {"catalog-refresh.js", "jobs.js"} <= modules
+        assert "catalog-refresh" in modules and "jobs" not in modules
         assert gateway_calls == ["/api/action/gateway_open"]
     finally:
         page.close()
