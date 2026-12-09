@@ -3,21 +3,20 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from itertools import islice
 from stat import S_ISREG
 import time
 
 import libtorrent as lt
 
 from fqdb.backend.spring import manage
-from fqdb.backend.transfer_policy import transfer_rules
 from fqdb.bt.listen import normalize_listen
 from fqdb.bt.torrents import torrent_cache_path, validate_daily
 from fqdb.publish.paths import resolve_file
 from fqdb.util import FQDBError, safe_path
-from .provision import selected, selected_ids
+from .provision import permits_seed_verification, selected, selected_ids
 
 SEED_RECONCILE_SECONDS = 2
-SEED_RESTORE_BATCH = 8
 
 
 @lru_cache(maxsize=32)
@@ -111,7 +110,7 @@ class Seeding:
         # Keep the owner polling native alerts while hashing runs in libtorrent.
         with self.lock:
             task = self.store.task(entry.info_hash)
-            if task and task["status"] not in (*transfer_rules()["finished"], "paused"):
+            if task and not permits_seed_verification(task["status"]):
                 raise FQDBError("Pause or cancel the active download before publishing the same content")
             # A cached native handle may still have open descriptors for damaged
             # bytes. Local publication must hash the newly validated snapshot.
@@ -374,15 +373,18 @@ class Seeding:
                     self.native_error(identity, "本地文件未通过 BT 分片检查。")
                     engine.remove(identity)
         blocked = set(engine.handles) | self.native_issues.keys()
-        blocked.update(identity for identity in wanted if identity not in blocked and self.owner.transfers.is_active(identity))
-        next_seeds = manage("seeding.restore", {
-            "wanted": list(wanted), "unavailable": sorted(blocked), "automatic": self.automatic,
-            "batchSize": SEED_RESTORE_BATCH,
-        }) if wanted.keys() - blocked else {"add": [], "pending": False}
-        self._restore_pending = next_seeds["pending"]
+        available = wanted.keys() - blocked
+        available.difference_update(self.owner.transfers.active_ids(available))
+        if not available:
+            self._restore_pending = False
+            return
+        plan = manage("seeding.restore", {"available": len(available), "automatic": self.automatic})
+        self._restore_pending = plan["pending"]
         if self._restore_pending:
             self._reconcile_after = 0
-        for identity in next_seeds["add"]:
+        # Preserve the verified inventory order. Only the count crosses the JVM pipe.
+        candidates = (identity for identity in wanted if identity in available)
+        for identity in islice(candidates, plan["count"]):
             entry = wanted[identity]
             metadata = torrent_cache_path(root, entry)
             try:

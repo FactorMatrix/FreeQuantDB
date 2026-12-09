@@ -20,6 +20,10 @@ public class DownloadManagement implements ManagementDomain {
     private static final List<String> WORK = Stream.concat(ACTIVE.stream(), Stream.of("queued", "retry_wait"))
             .sorted().toList();
 
+    static boolean permitsLocalVerification(Object status) {
+        return status == null || "paused".equals(status) || FINISHED.contains(status);
+    }
+
     static boolean inProgress(Object status) {
         return WORK.contains(status) || "validating".equals(status) || "moving".equals(status);
     }
@@ -27,7 +31,7 @@ public class DownloadManagement implements ManagementDomain {
     @Override
     public Set<String> operations() {
         return Set.of("downloads.list", "downloads.queue", "downloads.failure", "downloads.control",
-                "downloads.rules", "downloads.project", "downloads.observe", "downloads.plan_view",
+                "downloads.rules", "downloads.resume", "downloads.project", "downloads.observe", "downloads.plan_view",
                 "downloads.runtime_totals", "downloads.wait", "downloads.begin", "downloads.native_attempt",
                 "downloads.rollup_eligible", "downloads.rollup_authorize", "downloads.rollup_matches");
     }
@@ -40,6 +44,7 @@ public class DownloadManagement implements ManagementDomain {
             case "downloads.failure" -> failure(arguments);
             case "downloads.control" -> control((String) arguments.get("operation"));
             case "downloads.rules" -> Map.of("active", ACTIVE, "work", WORK, "finished", FINISHED);
+            case "downloads.resume" -> Map.of("from", ACTIVE, "status", "queued", "reason", "explicit_restart_resume");
             case "downloads.project" -> project(arguments);
             case "downloads.observe" -> rows(arguments).stream().map(row -> observe(row,
                     ((Number) arguments.get("peer_timeout")).doubleValue())).toList();

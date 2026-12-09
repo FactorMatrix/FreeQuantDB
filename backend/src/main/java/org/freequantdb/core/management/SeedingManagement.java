@@ -14,6 +14,7 @@ import java.util.Set;
 /** Authorize which verified identities may be offered and how a native session should restore them. */
 @Service
 public class SeedingManagement implements ManagementDomain {
+    private static final int AUTO_RESTORE_BATCH = 8;
     private final ObjectMapper mapper;
 
     public SeedingManagement(ObjectMapper mapper) {
@@ -225,18 +226,11 @@ public class SeedingManagement implements ManagementDomain {
         return p.nativeError() ? "data_invalid" : null;
     }
 
-    private record Restore(List<String> wanted, Set<String> unavailable, boolean automatic, int batchSize) {}
+    private record Restore(int available, boolean automatic) {}
 
     private static Map<String, Object> restore(Restore input) {
-        List<String> next = new ArrayList<>();
-        for (String id : input.wanted()) {
-            if (input.unavailable().contains(id)) continue;
-            if (input.automatic() && next.size() >= input.batchSize()) {
-                return Map.of("add", next, "pending", true);
-            }
-            next.add(id);
-        }
-        return Map.of("add", next, "pending", false);
+        int count = input.automatic() ? Math.min(input.available(), AUTO_RESTORE_BATCH) : input.available();
+        return Map.of("count", count, "pending", count < input.available());
     }
 
     private record Prepared(Set<String> ready, Set<String> active, boolean keepOld, Set<String> reasons) {}

@@ -1,6 +1,7 @@
 """Prepare explicitly requested local sharing using private native metadata."""
 
 from dataclasses import replace
+from functools import lru_cache
 from itertools import chain
 
 from fqdb.backend.spring import manage
@@ -11,6 +12,11 @@ from fqdb.publish.paths import current_hash, resolve_file
 from fqdb.schema.digest import readable_contract_hashes
 from fqdb.util import FQDBError, atomic_bytes, safe_path, sha256
 from fqdb.validation.files import validate_parquet
+
+
+@lru_cache(maxsize=32)
+def permits_seed_verification(status):
+    return manage("provider.task", {"status": status})
 
 
 def selected_ids(entries, settings):
@@ -141,7 +147,7 @@ def prepare(store, verify_seed, settings, *, cancelled):
             continue
         checked += 1
         task = store.task(entry.info_hash)
-        if task and not manage("provider.task", {"status": task["status"]}):
+        if task and not permits_seed_verification(task["status"]):
             issue("active_download", entry=entry)
             continue
         path = resolve_file(root, entry)

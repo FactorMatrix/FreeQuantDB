@@ -90,6 +90,21 @@ class TaskRepository(Database):
                 records.update((row["id"], self._task_record(row)) for row in rows)
         return records
 
+    def resume_tasks(self, identities, transition):
+        """Apply an explicit restart to eligible task rows and their history in one transaction."""
+        selected = (
+            "SELECT t.id FROM json_each(?) AS a CROSS JOIN tasks AS t ON t.id=a.value "
+            "WHERE t.status IN (SELECT value FROM json_each(?))"
+        )
+        params = (json.dumps(list(identities)), json.dumps(transition["from"]))
+        with self.db() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute("DELETE FROM hidden_task_history WHERE id IN (" + selected + ")", params)
+            connection.execute(
+                "UPDATE tasks SET status=?,reason=?,updated_at=? WHERE id IN (" + selected + ")",
+                (transition["status"], transition["reason"], now(), *params),
+            )
+
     def scheduled_tasks(self, authorized_ids, states, *, first_only=False):
         if not authorized_ids:
             return []

@@ -7,7 +7,6 @@ import java.util.*;
 /** Eligibility of a local file for admission as a verified provider package. */
 @Service
 public class ProviderAdmission implements ManagementDomain {
-    private static final Set<String> TERMINAL = Set.of("complete", "failed", "cancelled", "paused");
     private static final Set<String> EXPECTED =
             Set.of(
                     "pending_units",
@@ -64,7 +63,7 @@ public class ProviderAdmission implements ManagementDomain {
                             ? (Boolean.TRUE.equals(args.get("automatic")) ? 60 : 2)
                             : 0;
             case "provider.task" ->
-                    args.get("status") == null || TERMINAL.contains(args.get("status"));
+                    DownloadManagement.permitsLocalVerification(args.get("status"));
             case "provider.fresh" ->
                     args.get("visible") != null
                             && args.get("visible").equals(args.get("snapshot"))

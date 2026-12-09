@@ -31,6 +31,11 @@ def _preparation_plan(pending, has_preparation, job_status):
     })
 
 
+@lru_cache(maxsize=1)
+def _resume_transition():
+    return manage("downloads.resume", {})
+
+
 class Transfers:
     """Drive only downloads authorized by this data root's current owner."""
 
@@ -49,11 +54,7 @@ class Transfers:
             selected = set(task_ids)
             newly_authorized = selected - self._authorized
             if not queued and newly_authorized:
-                states = transfer_rules()["active"]
-                for identity in newly_authorized:
-                    task = self.store.task(identity)
-                    if task and task["status"] in states:
-                        self.store.set_task(identity, status="queued", reason="explicit_restart_resume")
+                self.store.resume_tasks(newly_authorized, _resume_transition())
             self._authorized.update(selected)
             if newly_authorized:
                 self.owner.invalidate_overview()
@@ -104,11 +105,14 @@ class Transfers:
             self._authorized, transfer_rules()["work"], first_only=True,
         ))
 
+    def active_ids(self, candidates):
+        identities = self._authorized.intersection(candidates)
+        if not identities:
+            return set()
+        return {row["id"] for row in self.store.scheduled_tasks(identities, transfer_rules()["work"])}
+
     def is_active(self, identity):
-        if identity not in self._authorized:
-            return False
-        task = self.store.task(identity)
-        return task is not None and task["status"] in transfer_rules()["work"]
+        return bool(self.active_ids((identity,)))
 
     @property
     def receiving(self):

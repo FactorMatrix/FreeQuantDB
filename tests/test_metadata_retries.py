@@ -27,6 +27,48 @@ def tick_until(owner, predicate, timeout=15):
     _until(tick, timeout=timeout)
 
 
+def test_explicit_resume_and_seed_exclusion_use_one_database_batch(data_root, monkeypatch):
+    owner = Owner(loopback_config(data_root))
+    try:
+        store = owner.store
+        ids = [f"{i:040x}" for i in range(10_000)]
+        paused, finished, separate = "paused", "finished", "other-owner"
+        with store.db() as db:
+            db.executemany(
+                "INSERT INTO tasks(id,status,body) VALUES(?,'checking','{}')",
+                ((identity,) for identity in [*ids, separate]),
+            )
+            db.executemany("INSERT INTO tasks(id,status,body) VALUES(?,?,'{}')",
+                           [(paused, "paused"), (finished, "complete")])
+            db.executemany("INSERT INTO hidden_task_history VALUES(?)", [(ids[0],), (finished,)])
+        original = store.db
+        connections = []
+
+        @contextmanager
+        def counted_db():
+            connections.append(None)
+            with original() as db:
+                yield db
+
+        with monkeypatch.context() as patch:
+            patch.setattr(store, "db", counted_db)
+            owner.transfers.activate([*ids, paused, finished])
+            assert len(connections) == 1
+            assert owner.transfers.active_ids([*ids, paused, finished, separate]) == set(ids)
+            assert len(connections) == 2
+            owner.transfers.activate(ids)
+            assert len(connections) == 2
+        with original() as db:
+            queued = db.execute(
+                "SELECT count(*) FROM tasks WHERE status='queued' AND reason='explicit_restart_resume'"
+            ).fetchone()[0]
+            assert queued == len(ids)
+            assert [r["id"] for r in db.execute("SELECT id FROM hidden_task_history")] == [finished]
+            assert db.execute("SELECT status FROM tasks WHERE id=?", (separate,)).fetchone()[0] == "checking"
+    finally:
+        owner.close()
+
+
 def test_scheduler_reads_only_authorized_candidates_and_opens_bodies_in_start_order(data_root, monkeypatch):
     owner = Owner(loopback_config(data_root))
     try:
