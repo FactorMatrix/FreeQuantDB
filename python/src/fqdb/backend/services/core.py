@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 import logging
 import threading
 import time
@@ -14,6 +15,7 @@ from fqdb.publish.publisher import Publisher
 from fqdb.schema.base import Dataset
 from fqdb.schema.registry import install_defaults
 from fqdb.backend.repositories.metadata import Store
+from fqdb.backend.spring import manage
 from fqdb.util import FQDBError
 from .actions import dispatch
 from .adapters import UpstreamSources
@@ -33,6 +35,11 @@ _OVERVIEW_CHANGES = {
     "check", "download_package", "local_delete", "publish", "repair", "scan", "sdk_download", "sync",
     "task", "task_history_clear", "task_history_remove", "update",
 }
+
+
+@lru_cache(maxsize=128)
+def _worker_plan(operation, **facts):
+    return manage(operation, facts)
 
 
 class Owner:
@@ -115,20 +122,24 @@ class Owner:
             self.activate_background(explicit=True)
             return
         with self.lock:
+            self._activation(False)
             self._activate_automatic()
 
     def activate_background(self, *, explicit=False):
-        if type(explicit) is not bool:
-            raise FQDBError("Explicit data directory activation must be boolean")
         with self.lock:
+            result = self._activation(explicit)
             self._activate_automatic()
             self.background_active = True
-            self.background_explicit |= explicit
-            return {"status": "active", "explicit": self.background_explicit}
+            self.background_explicit = result["explicit"]
+            return result
+
+    def _activation(self, explicit):
+        return manage("worker.activate", {
+            "explicit": explicit, "previously_explicit": self.background_explicit, "closing": self.closing,
+            "stopping": getattr(self, "lifecycle_stopping", False),
+        })
 
     def _activate_automatic(self):
-        if self.closing or getattr(self, "lifecycle_stopping", False):
-            raise FQDBError("The data worker has stopped")
         self.background_draining = False
         self.seeding.start_auto()
         self.subscriptions.activate_background()
@@ -137,41 +148,48 @@ class Owner:
         """Retire a default worker when its caller explicitly changes directories."""
         with self.lifecycle_lock:
             with self.lock:
-                if self.background_explicit:
-                    return {"status": "kept", "reason": "explicit_root"}
                 lifetime = getattr(self, "lifetime", None)
-                if self.gateway_enabled or (lifetime is not None and lifetime.background):
-                    return {"status": "kept", "reason": "active_gateway"}
-                if not self.background_active or (self.seeding.enabled and not self.seeding.automatic):
-                    return {"status": "kept", "reason": "active_work"}
-                if self.lifecycle_requests > 1 or self._active_operations():
+                facts = {
+                    "explicit": self.background_explicit,
+                    "gateway": self.gateway_enabled or bool(lifetime and lifetime.background),
+                    "background": self.background_active,
+                    "manual_seed": self.seeding.enabled and not self.seeding.automatic,
+                    "requests": self.lifecycle_requests,
+                }
+                decision = manage("worker.release", facts)
+                if decision["status"] == "inspect":
+                    decision = manage("worker.release", facts | {"work": self._active_operations()})
+                if decision["status"] == "kept":
+                    return decision
+                if decision["status"] == "draining":
                     self.background_draining = True
-                    return {"status": "draining", "reason": "active_work"}
+                    return decision
                 self.lifecycle_stopping = True
             self.shutdown()
-        return {"status": "stopping"}
+        return decision
 
     def has_work(self):
         with self.lock:
-            if self.background_draining:
-                return self._active_operations()
-            return (
-                self.background_active
-                or self.seeding.has_work()
-                or self.easytier_hosts.has_work()
-                or self.transfers.has_work()
-                or self.jobs.has_work()
-                or self.subscriptions.has_work()
+            plan = _worker_plan(
+                "worker.activity", draining=self.background_draining, background=self.background_active,
             )
+            return plan["keep"] or self._work_present(plan["checks"])
 
     def _active_operations(self):
-        return bool(
-            self.seeding.verifying_seeds
-            or (self.seeding.enabled and not self.seeding.automatic)
-            or self.easytier_hosts.has_work()
-            or self.transfers.has_work()
-            or self.jobs.has_work(exclude=("subscription_check",))
-        )
+        return self._work_present(_worker_plan("worker.activity", draining=True, background=False)["checks"])
+
+    def _work_present(self, checks):
+        observe = {
+            "seed_verification": lambda: bool(self.seeding.verifying_seeds),
+            "manual_seed": lambda: self.seeding.enabled and not self.seeding.automatic,
+            "seeding": self.seeding.has_work,
+            "easytier": self.easytier_hosts.has_work,
+            "transfers": self.transfers.has_work,
+            "jobs": self.jobs.has_work,
+            "manual_jobs": lambda: self.jobs.has_work(exclude=("subscription_check",)),
+            "subscriptions": self.subscriptions.has_work,
+        }
+        return any(observe[name]() for name in checks)
 
     def start(self):
         self.thread.start()
@@ -215,12 +233,15 @@ class Owner:
     def tick(self):
         if self._engine is not None:
             self._engine.poll()
-        if self.closing or getattr(self, "lifecycle_stopping", False):
+        plan = _worker_plan(
+            "worker.tick", closing=self.closing, stopping=getattr(self, "lifecycle_stopping", False),
+            native=self._engine is not None, gateway=self.gateway_enabled,
+            manual_seed=self.seeding.enabled and not self.seeding.automatic,
+        )
+        if not plan["schedule"]:
             return
-        self.subscriptions.schedule(manual_provider=self.seeding.enabled and not self.seeding.automatic)
-        if self._engine is None and not (
-            self.gateway_enabled or self.seeding.has_work() or self.transfers.has_work()
-        ):
+        self.subscriptions.schedule(manual_provider=plan["manual_provider"])
+        if not (plan["transfer"] or self._engine is not None or self._work_present(plan["checks"])):
             return
         self.transfers.tick(self.config.read())
         self.seeding.reconcile()

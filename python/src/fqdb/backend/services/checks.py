@@ -7,7 +7,7 @@ from fqdb.catalog.magnet import MagnetCatalog
 from fqdb.catalog.models import Entry
 from fqdb.planning.planner import plan
 from fqdb.publish.paths import resolve_file
-from fqdb.util import FQDBError, now
+from fqdb.util import now
 from fqdb.validation.coverage import coverage
 from fqdb.validation.files import inspect_file, passed
 

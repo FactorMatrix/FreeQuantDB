@@ -9,6 +9,7 @@ import time
 
 import libtorrent as lt
 
+from fqdb.backend.spring import manage
 from .listen import native_listen_interfaces, overlay_listen
 from .torrents import (
     MAX_METADATA,
@@ -34,13 +35,9 @@ DHT_DOWNLOAD_LOOKUP_SPACING = 2
 def discovery_settings(enabled, listen):
     """Map the native listening ports only when this session accepts discoverable peers."""
     hosts = (endpoint.rsplit(":", 1)[0].strip("[]") for endpoint in listen.split(",") if endpoint)
-    map_ports = enabled and any(not ip_address(host).is_loopback for host in hosts)
-    return {
-        "enable_dht": enabled,
-        "enable_lsd": enabled,
-        "enable_upnp": map_ports,
-        "enable_natpmp": map_ports,
-    }
+    return manage("bt.discovery", {"enabled": enabled, "non_loopback": enabled and any(
+        not ip_address(host).is_loopback for host in hosts
+    )})
 
 
 def _bound_tcp_endpoint(session, host):
@@ -130,6 +127,7 @@ class Engine:
         self.dht_seed_last_lookup = {}
         self.dht_seed_demand = set()
         self.dht_next_seed_lookup = 0
+        self.dht_seed_check_at = 0
         self.dht_retry_at = {}
         self.dht_next_download_lookup = 0
 
@@ -212,6 +210,7 @@ class Engine:
             self.uploads.add(identity)
             if self.discovery and not info.priv():
                 self.dht_seed_last_lookup[identity] = time.monotonic()
+                self.dht_seed_check_at = 0
             if not recheck:
                 self.resume_seeds.add(identity)
         if recheck:
@@ -262,13 +261,15 @@ class Engine:
     def _enable_validated_payload(self, identity, entry, handle, status):
         downloaded = max(status.total_payload_download, status.all_time_download)
         self.metadata_audit[identity]["payload_before_validation"] = downloaded
-        if downloaded:
-            raise FQDBError("Payload arrived before metadata validation")
-        info = validate_info(handle.torrent_file(), entry, self.root)
+        torrent_file = handle.torrent_file()
+        decision = manage("bt.metadata_guard", {
+            "downloaded": downloaded, "private": torrent_file.priv(), "guarded": identity in self.guarded_magnets,
+        })
+        info = validate_info(torrent_file, entry, self.root)
         # Cache only validated metadata. Raw info bytes keep the original swarm.
         target = torrent_cache_path(self.root, entry)
         trackers = handle.trackers()
-        if info.priv():
+        if decision["restrict_trackers"]:
             # BEP 9 first reveals the private bit here. Retire discovery
             # fallbacks and retain just the trusted magnet's own trackers.
             declared = set(parse_magnet(entry.magnet).trackers)
@@ -279,7 +280,7 @@ class Engine:
             # Another local operation may have cached the same info section
             # with different optional outer metadata.
             validate_daily(target.read_bytes(), entry, self.root)
-        if identity in self.guarded_magnets and not info.priv():
+        if decision["keep_connection"]:
             # Keep the established connection. File priorities are asynchronous;
             # keep the redundancy guard until the payload becomes wanted.
             handle.prioritize_files([4] * info.num_files())
@@ -313,6 +314,7 @@ class Engine:
         self.metadata_pending.discard(identity)
         self._release_metadata_peer(identity)
         self.dht_seed_last_lookup.pop(identity, None)
+        self.dht_seed_check_at = 0
         self.dht_seed_demand.discard(identity)
         self.dht_retry_at.pop(identity, None)
         self._release_staging(identity)
@@ -335,6 +337,7 @@ class Engine:
         self.resume_seeds.add(identity)
         if self.discovery and not handle.torrent_file().priv():
             self.dht_seed_last_lookup[identity] = time.monotonic() - DHT_IDLE_SEED_LOOKUP_SECONDS
+            self.dht_seed_check_at = 0
         self.dht_retry_at.pop(identity, None)
 
     def _release_staging(self, identity):
@@ -354,19 +357,21 @@ class Engine:
     def _refresh_seed_lookup(self, now):
         # A seed behind NAT may need to discover and dial a newly online
         # downloader. libtorrent's normal per-torrent DHT interval is 15 minutes.
-        if not self.dht_seed_last_lookup or now < self.dht_next_seed_lookup:
+        if not self.dht_seed_last_lookup or now < max(self.dht_next_seed_lookup, getattr(self, "dht_seed_check_at", 0)):
             return
-
-        def next_lookup(identity):
-            interval = DHT_LOOKUP_RETRY_SECONDS if identity in self.dht_seed_demand else DHT_IDLE_SEED_LOOKUP_SECONDS
-            return self.dht_seed_last_lookup[identity] + interval
-
-        identity = min(self.dht_seed_last_lookup, key=next_lookup)
-        if now < next_lookup(identity):
+        decision = manage("bt.seed_lookup", {
+            "rows": [{"id": item, "last": stamp, "demand": item in self.dht_seed_demand}
+                     for item, stamp in self.dht_seed_last_lookup.items()],
+            "now": now, "retry": DHT_LOOKUP_RETRY_SECONDS, "idle": DHT_IDLE_SEED_LOOKUP_SECONDS,
+        })
+        identity = decision["selected"]
+        if identity is None:
+            self.dht_seed_check_at = decision["check_at"] or 0
             return
         # Budget across the entire session and select the oldest deadline so a
         # busy catalog or repeated get_peers requests cannot crowd out older seeds.
         self.dht_next_seed_lookup = now + DHT_SEED_LOOKUP_SPACING
+        self.dht_seed_check_at = 0
         self.dht_seed_last_lookup[identity] = now
         demanded = identity in self.dht_seed_demand
         self.dht_seed_demand.discard(identity)
@@ -381,26 +386,30 @@ class Engine:
         now = time.monotonic()
         if self.discovery:
             self._refresh_seed_lookup(now)
-        due = []
+        observations = []
         for identity, handle in self.handles.items():
             if identity in self.uploads or not handle.is_valid():
                 continue
             status = handle.status()
-            if status.is_seeding and identity not in self.metadata_pending:
-                continue
-            # A connected peer may also have only a magnet and no BEP 9 metadata.
-            missing_metadata = identity in self.metadata_pending and not status.has_metadata
-            if self.discovery and (not status.num_peers or missing_metadata):
-                retry_at = self.dht_retry_at.setdefault(identity, now + DHT_LOOKUP_RETRY_SECONDS)
-                if now >= retry_at:
-                    due.append((retry_at, identity))
+            observations.append({
+                "id": identity, "seeding": status.is_seeding, "metadata_pending": identity in self.metadata_pending,
+                "has_metadata": status.has_metadata, "peers": status.num_peers, "retry_at": self.dht_retry_at.get(identity),
+            })
+        if not observations:
+            return
+        decision = manage("bt.download_lookup", {
+            "now": now, "retry": DHT_LOOKUP_RETRY_SECONDS, "next": self.dht_next_download_lookup,
+            "discovery": self.discovery, "rows": observations,
+        })
+        self.dht_retry_at.update(decision["retries"])
+        for identity in decision["connect"]:
+            handle = self.handles[identity]
             for host, port in peers:
                 # A configured endpoint supplies no uTP capability hint.
                 handle.connect_peer((host, int(port)), 0, PEX_ENCRYPTION)
 
         # Stagger DHT traversals across downloads, serving the oldest deadline first.
-        if due and now >= self.dht_next_download_lookup:
-            _, identity = min(due)
+        if identity := decision["announce"]:
             self.handles[identity].force_dht_announce()
             self.dht_retry_at[identity] = now + DHT_LOOKUP_RETRY_SECONDS
             self.dht_next_download_lookup = now + DHT_DOWNLOAD_LOOKUP_SPACING
@@ -417,10 +426,12 @@ class Engine:
                 # Seeds restored before the DHT started can miss the first announcement.
                 due = time.monotonic() - DHT_IDLE_SEED_LOOKUP_SECONDS
                 self.dht_seed_last_lookup = dict.fromkeys(self.dht_seed_last_lookup, due)
+                self.dht_seed_check_at = 0
             elif isinstance(alert, (lt.dht_get_peers_alert, lt.dht_announce_alert)):
                 identity = str(alert.info_hash)
                 if identity in self.dht_seed_last_lookup:
                     self.dht_seed_demand.add(identity)
+                    self.dht_seed_check_at = 0
             elif isinstance(alert, lt.save_resume_data_alert):
                 identity = str(alert.params.info_hashes.v1)
                 atomic_bytes(

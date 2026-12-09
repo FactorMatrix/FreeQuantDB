@@ -20,6 +20,10 @@ public class DownloadManagement implements ManagementDomain {
     private static final List<String> WORK = Stream.concat(ACTIVE.stream(), Stream.of("queued", "retry_wait"))
             .sorted().toList();
 
+    static boolean inProgress(Object status) {
+        return WORK.contains(status) || "validating".equals(status) || "moving".equals(status);
+    }
+
     @Override
     public Set<String> operations() {
         return Set.of("downloads.list", "downloads.queue", "downloads.failure", "downloads.control",

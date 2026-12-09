@@ -1,10 +1,7 @@
 """Preview and remove local package files without withdrawing catalog entries."""
 
 from collections import defaultdict
-from hashlib import sha256
-import json
 from pathlib import Path
-import re
 
 from filelock import FileLock
 
@@ -12,8 +9,8 @@ from fqdb.catalog.magnet_manifest import scope_identity
 from fqdb.catalog.models import period_bounds
 from fqdb.layout import runtime_path
 from fqdb.backend.repositories.local_delete import checked_path, file_stamp, remove_local_files
+from fqdb.backend.spring import manage
 from fqdb.util import FQDBError
-from fqdb.backend.transfer_policy import transfer_rules
 
 
 class LocalData:
@@ -43,7 +40,7 @@ class LocalData:
                 key: package[key] for key in ("period_kind", "period", "start_date", "end_date")
             })
 
-        plans = {}
+        observations, physical = [], {}
         for relative, description in descriptions.items():
             entries = revisions[relative]
             identities = sorted(entry.info_hash for entry in entries)
@@ -59,12 +56,17 @@ class LocalData:
                 # Unsafe files have no selectable deletion identity.
                 continue
             key = entries[0].key if entries else self._key(dataset, frequency, description)
-            fingerprint = json.dumps([key, identities, sorted(data.items())], separators=(",", ":")).encode()
-            identity = sha256(fingerprint).hexdigest()
-            content = {(value[0], value[1] or name): value[2] for name, value in (data | staging).items()}
-            item = description | {"id": identity, "size_bytes": sum(content.values())}
-            plans[identity] = (item, key, identities, files, relative)
-        return plans
+            observations.append({
+                "path": relative, "key": key, "description": description, "identities": identities,
+                "data": data, "staging": staging,
+            })
+            physical[relative] = key, identities, files, relative
+        if not observations:
+            return {}
+        return {
+            row["item"]["id"]: (row["item"], *physical[row["path"]])
+            for row in manage("local.preview", {"rows": observations})
+        }
 
     @staticmethod
     def _key(dataset, frequency, package):
@@ -78,22 +80,16 @@ class LocalData:
     def preview(self, dataset, frequency):
         with self.owner.config.pin(), self.owner.storage_lock:
             plans = self._packages(dataset, frequency)
-        return {"items": sorted((plan[0] for plan in plans.values()), key=lambda row: row["period"], reverse=True)}
+        return {"items": [plan[0] for plan in plans.values()]}
 
     def delete(self, dataset, frequency, ids):
-        if (
-            not isinstance(ids, list) or not ids
-            or any(not isinstance(value, str) or not re.fullmatch(r"[a-f0-9]{64}", value) for value in ids)
-            or len(ids) != len(set(ids))
-        ):
-            raise FQDBError("请选择要删除的本地数据包。")
+        ids = manage("local.validate_ids", {"ids": ids})
         owner = self.owner
         lock_path = runtime_path(self.root, "state") / "market-publish.lock"
         with owner.config.pin(), owner.storage_lock, owner.lock, FileLock(lock_path, timeout=30):
             plans = self._packages(dataset, frequency)
-            if any(identity not in plans for identity in ids):
-                raise FQDBError("本地数据已变化，请重新预览后再删除。")
-            selected = [plans[identity] for identity in ids]
+            chosen = manage("local.select", {"ids": ids, "observed": list(plans)})
+            selected = [plans[identity] for identity in chosen]
             keys = {plan[1] for plan in selected}
             identities = {identity for plan in selected for identity in plan[2]}
             paths = {plan[4] for plan in selected}
@@ -118,9 +114,11 @@ class LocalData:
     def _check_busy(self, paths, identities):
         owner = self.owner
         engine = owner._engine
-        if owner.seeding.verifying_seeds & identities or (engine is not None and identities.intersection(engine.moves)):
-            raise FQDBError("这些数据包正在校验或落盘，请稍后再删除。")
-        for task in self.store.tasks():
-            entry = task["body"].get("entry", {})
-            if task["status"] in (*transfer_rules()["work"], "validating", "moving") and entry.get("file") in paths:
-                raise FQDBError("这些数据包正在下载，请暂停或取消相关任务后再删除。")
+        manage("local.check_busy", {
+            "paths": list(paths), "identities": list(identities), "verifying": list(owner.seeding.verifying_seeds),
+            "moving": list(engine.moves) if engine is not None else [],
+            "rows": [
+                {"status": task["status"], "file": task["body"].get("entry", {}).get("file")}
+                for task in self.store.tasks()
+            ],
+        })

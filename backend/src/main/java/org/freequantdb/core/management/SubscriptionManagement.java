@@ -38,7 +38,7 @@ public class SubscriptionManagement implements ManagementDomain {
     public Set<String> operations() {
         return Set.of("subscriptions.configure", "subscriptions.next", "subscriptions.schedule", "subscriptions.select",
                 "subscriptions.enabled", "subscriptions.schedule_inputs", "subscriptions.owner_of_job",
-                "subscriptions.check", "subscriptions.current");
+                "subscriptions.check", "subscriptions.current", "subscriptions.schedule_allowed");
     }
 
     @Override
@@ -55,6 +55,9 @@ public class SubscriptionManagement implements ManagementDomain {
                     row -> Objects.equals(fields(row.get("body")).get("running_job"), arguments.get("job_id")));
             case "subscriptions.check" -> check(arguments);
             case "subscriptions.current" -> current(fields(arguments.get("row")), arguments.get("generation"));
+            case "subscriptions.schedule_allowed" -> !Boolean.TRUE.equals(arguments.get("draining"))
+                    && Boolean.TRUE.equals(arguments.get("due")) && (Boolean.TRUE.equals(arguments.get("background"))
+                    || Boolean.TRUE.equals(arguments.get("manual_provider")));
             default -> throw new IllegalArgumentException("Unknown subscription operation: " + operation);
         };
     }
@@ -245,7 +248,8 @@ public class SubscriptionManagement implements ManagementDomain {
         }
         body.put("generation", UUID.randomUUID().toString().replace("-", ""));
         boolean immediate = Boolean.TRUE.equals(args.get("background")) && Boolean.TRUE.equals(body.get("enabled"));
-        return Map.of("body", body, "next_run", immediate ? timestamp : scheduled, "reset_selection", !sameScope);
+        return Map.of("body", body, "next_run", immediate ? timestamp : scheduled, "reset_selection", !sameScope,
+                "resume", immediate);
     }
 
     private static void finish(Map<String, Object> body, Map<String, Object> job, String identity) {

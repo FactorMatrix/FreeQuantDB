@@ -1,5 +1,6 @@
 """Schedule catalog checks and scoped downloads in the shared worker."""
 
+from functools import lru_cache
 import time
 
 from fqdb.backend.spring import manage
@@ -12,6 +13,13 @@ DEFAULT_INTERVAL = 3 * 60 * 60
 def next_run(body, timestamp=None):
     timestamp = time.time() if timestamp is None else timestamp
     return manage("subscriptions.next", {"body": body, "timestamp": timestamp})
+
+
+@lru_cache(maxsize=16)
+def _schedule_allowed(background, manual_provider, draining, due):
+    return manage("subscriptions.schedule_allowed", {
+        "background": background, "manual_provider": manual_provider, "draining": draining, "due": due,
+    })
 
 
 class Subscriptions:
@@ -67,7 +75,7 @@ class Subscriptions:
         body, due = decision["body"], decision["next_run"]
         self.store.subscribe(body, next_run=due, reset_selection=decision["reset_selection"])
         self._cancel_unused(last.get("running_job"))
-        if self.background_active and body["enabled"]:
+        if decision["resume"]:
             self.resume_pending.add(identity)
         self._wake()
         return {"id": identity, "download": body["download"], "next_run": due}
@@ -77,10 +85,9 @@ class Subscriptions:
             return
         self.last_schedule = time.monotonic()
         self.jobs.tick()
-        if self.owner.background_draining:
-            return
         timestamp = time.time()
-        if not (self.background_active or manual_provider) or self.wake_at is None or self.wake_at > timestamp:
+        if not _schedule_allowed(self.background_active, manual_provider, self.owner.background_draining,
+                                 self.wake_at is not None and self.wake_at <= timestamp):
             return
         sources = self.owner.config.read()["sources"]
         default_source = sources[0] if sources else default_catalog_source()
