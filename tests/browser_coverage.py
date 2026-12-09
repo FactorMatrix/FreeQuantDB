@@ -764,7 +764,32 @@ def check_dialog_size(page, *, touch=False, short=False):
     expect(trigger).to_be_focused()
 
 
+def check_overview_alignment(page):
+    preview = page.locator("#overview-datasets")
+    expect(preview.locator("tbody td").first).to_be_visible()
+    assert preview.locator("th, td").evaluate_all(
+        "cells => cells.every(cell => getComputedStyle(cell).textAlign === 'left')"
+    )
+    matrix = page.locator("#coverage-matrix")
+    headers = matrix.get_by_role("columnheader")
+    expect(headers).to_have_text(["数据集", "年（往年）", "月（本年）", "日（本月）"])
+    expect(headers.first).to_have_css("text-align", "left")
+    for header in headers.all()[1:]:
+        expect(header).to_have_css("text-align", "center")
+    assert matrix.evaluate("""table => {
+        const textStart = el => {
+            const range = document.createRange();
+            range.selectNodeContents(el);
+            return range.getClientRects()[0].left;
+        };
+        const header = textStart(table.tHead.rows[0].cells[0]);
+        const names = table.querySelectorAll('tbody .coverage-row-button strong');
+        return names.length > 0 && [...names].every(name => Math.abs(textStart(name) - header) <= 1);
+    }"""), "Coverage dataset names should line up with the first header"
+
+
 def check_touch(page, root):
+    check_overview_alignment(page)
     check_record_counts(page, root, touch=True)
     trigger = page.locator('#coverage-matrix [data-coverage-select="cn/stock/base/1d"]')
     trigger.tap()
@@ -925,6 +950,7 @@ def check_calendar_stages(details, *, touch=False):
 
 
 def check_boards(page, root):
+    check_overview_alignment(page)
     matrix = page.locator("#coverage-matrix")
     details_panel = page.locator("dialog#coverage-details")
     coverage = details_panel.locator("#coverage-view")
@@ -974,7 +1000,6 @@ def check_boards(page, root):
 
     expect(matrix.locator("tr[data-coverage-row]")).to_have_count(5)
     expect(page.locator(".coverage-matrix-footer .coverage-key")).to_have_text(list(COVERAGE_LABELS.values()))
-    expect(matrix.get_by_role("columnheader")).to_have_text(["数据集", "年（往年）", "月（本年）", "日（本月）"])
     expect(matrix.locator("progress")).to_have_count(0)
     expect(matrix.locator("[data-coverage-year]")).to_have_count(0)
     expect(page.locator("#coverage-year-pages")).to_have_count(0)

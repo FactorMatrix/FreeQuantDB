@@ -189,10 +189,9 @@
   inset-inline-start: 0;
   z-index: 1;
   width: var(--name-width);
-  border-inline-end: 1px solid var(--line);
-}
-.coverage-matrix tbody .coverage-row-name {
   padding-inline: 14px 10px;
+  text-align: left;
+  border-inline-end: 1px solid var(--line);
 }
 .coverage-row-button {
   display: grid;
@@ -202,7 +201,7 @@
   border-radius: 3px;
   background: transparent;
   color: var(--fg);
-  text-align: start;
+  text-align: inherit;
 }
 .coverage-row-button strong {
   white-space: normal;
@@ -600,7 +599,7 @@
     display: block;
     font-size: 9px;
   }
-  .coverage-matrix tbody .coverage-row-name { padding-inline: 9px 7px; }
+  .coverage-matrix .coverage-row-name { padding-inline: 9px 7px; }
   .coverage-matrix .coverage-row-meta { font-size: 10px; }
   .coverage-timeline-group { padding-inline: 2px; }
   .coverage-timeline-range { font-size: 10px; white-space: normal; }

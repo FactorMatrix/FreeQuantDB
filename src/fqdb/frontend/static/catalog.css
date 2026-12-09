@@ -232,6 +232,9 @@
 #dataset-table th,
 #dataset-table td {
   padding-inline: 8px;
+}
+
+:is(#dataset-table, #overview-datasets) :is(th, td) {
   text-align: left;
 }
 
