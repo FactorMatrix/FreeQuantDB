@@ -1,17 +1,16 @@
 import { $, $$, categoryLabel, datasetLabel, empty, esc, label, num } from "../ui.js";
 import { matchesCatalogScope, mountCatalogTree } from "./catalog-tree.js";
-import { openPackage } from "./packages.js";
+import { localDownloadLabels, openPackage } from "./packages.js";
 
 const dataLabels = { data: "有数据", empty: "无增量", no_data: "无数据" };
-const downloadLabels = { ready: "就绪", missing: label("missing") };
 const revisionLabel = label("revision");
 const legend = (items) => items.map(([text, mark]) =>
   `<span class="coverage-key"><i class="coverage-mark is-${mark}" aria-hidden="true"></i>${esc(text)}</span>`,
 ).join("");
-export const coverageLegend = legend([[downloadLabels.ready, "local"], [downloadLabels.missing, "missing"]]);
+export const coverageLegend = legend([[localDownloadLabels.ready, "local"], [localDownloadLabels.missing, "missing"]]);
 const dayLegend = legend([
-  [`${dataLabels.data} · ${downloadLabels.ready}`, "local"],
-  [`${dataLabels.data} · ${downloadLabels.missing}`, "missing"],
+  [`${dataLabels.data} · ${localDownloadLabels.ready}`, "local"],
+  [`${dataLabels.data} · ${localDownloadLabels.missing}`, "missing"],
   [dataLabels.empty, "empty"],
   [dataLabels.no_data, "no-data"],
 ]);
@@ -29,14 +28,6 @@ function coverageYears(row, currentYear) {
 
 function countDescription(ready, total) {
   return `${num(ready)}/${num(total)} 个包就绪`;
-}
-
-function packageMarks(counts) {
-  const total = count(counts);
-  const ready = counts.local || 0;
-  if (total > 18) return packageProgress(ready, total);
-  return `<span class="coverage-marks" aria-hidden="true">${'<i class="coverage-mark is-local"></i>'.repeat(ready)
-  }${'<i class="coverage-mark is-missing"></i>'.repeat(total - ready)}</span>`;
 }
 
 function packageProgress(ready, total) {
@@ -84,45 +75,24 @@ function progressCell(row, years, level, title) {
   </button></td>`;
 }
 
-function dayButton(row, focus, today) {
+function periodButton(row, level, focus, today) {
   const { period, rows, data_status: data, download_status: download } = row;
   const date = periodDate(period);
+  const number = Number(date.slice(-2));
+  const dateText = level === "month" ? `${number}月` : level === "day" ? number : date;
   const records = data === "data" ? `${num(rows)} 条` : "";
-  const detail = [date, dataLabels[data], records, downloadLabels[download]].filter(Boolean).join(" · ");
-  return `<button class="coverage-period" type="button" data-coverage-day="${esc(period)}"
+  const downloadLabel = localDownloadLabels[download];
+  const detail = [date, dataLabels[data], records, downloadLabel].filter(Boolean).join(" · ");
+  return `<button class="coverage-period" type="button" data-coverage-${level}="${esc(period)}"
     data-data-status="${esc(data)}" ${download ? `data-download-status="${esc(download)}"` : ""}
+    ${level === "day" ? "" : `data-complete="${row.complete}"`}
+    ${row.revision_paths?.length ? "data-needs-overwrite" : ""}
     ${date === today ? 'aria-current="date"' : ""}
     aria-pressed="${focus === period}" aria-label="${esc(detail)}" title="${esc(detail)}">
-    <strong>${Number(date.slice(-2))}</strong>
-    <span class="coverage-period-state">${dataLabels[data]}</span>
-    ${records ? `<span class="coverage-period-records">${esc(records).replaceAll(",", ",<wbr>")}</span>` : ""}
-    ${download ? `<span class="coverage-period-download">${esc(downloadLabels[download])}</span>` : ""}
-  </button>`;
-}
-
-function periodButton(row, level, focus) {
-  const { period, counts, rows, data_status: data, complete, missing_days: missingDays } = row;
-  const total = count(counts);
-  const ready = counts.local || 0;
-  const needsOverwrite = Boolean(row.revision_paths?.length);
-  const kinds = ["year", "month", "day"].filter((kind) => row.kinds?.[kind]).map(
-    (kind) => `${num(row.kinds[kind])} ${nativeKinds[kind]}`,
-  ).join(" · ");
-  const date = periodDate(period);
-  const records = rows > 0 ? `${num(rows)} 条` : "";
-  const coverage = complete ? "逐日齐全" : missingDays && data !== "no_data" ? `缺 ${num(missingDays)} 天` : "";
-  const detail = [date, dataLabels[data], records, coverage, total && countDescription(ready, total),
-    kinds, needsOverwrite && revisionLabel].filter(Boolean).join(" · ");
-  const dateText = level === "month" ? `${Number(date.slice(-2))}月` : date;
-  return `<button class="coverage-period" type="button" data-coverage-${level}="${esc(period)}"
-    data-data-status="${esc(data)}" data-complete="${complete}" ${needsOverwrite ? "data-needs-overwrite" : ""}
-    aria-pressed="${focus === period}" aria-label="${esc(detail)}" title="${esc(detail)}">
     <strong>${dateText}</strong>
-    ${records ? `<span class="coverage-period-records">${esc(records).replaceAll(",", ",<wbr>")}</span>` : ""}
     <span class="coverage-period-state">${dataLabels[data]}</span>
-    ${coverage ? `<span class="coverage-period-state">${coverage}</span>` : ""}
-    ${total ? `<span class="coverage-period-download">${num(ready)}/${num(total)} 包</span>${packageMarks(counts)}` : ""}
-    ${needsOverwrite ? `<span class="coverage-period-state">${revisionLabel}</span>` : ""}
+    ${records ? `<span class="coverage-period-records">${esc(records).replaceAll(",", ",<wbr>")}</span>` : ""}
+    ${downloadLabel ? `<span class="coverage-period-download">${esc(downloadLabel)}</span>` : ""}
   </button>`;
 }
 
@@ -135,10 +105,14 @@ function panel(level, title, rows, focus, context, today) {
       (day) => `<span class="coverage-weekday" aria-hidden="true">周${day}</span>`,
     ).join("") + '<span class="coverage-day-spacer" aria-hidden="true"></span>'.repeat((firstWeekday + 6) % 7);
   }
-  const tiles = rows.map((row) => level === "day" ? dayButton(row, focus, today) : periodButton(row, level, focus));
+  const selected = rows.find((row) => row.period === focus);
+  const coverage = selected?.complete ? "逐日齐全"
+    : selected?.data_status === "data" && selected.missing_days ? `缺 ${num(selected.missing_days)} 天` : "";
+  const tiles = rows.map((row) => periodButton(row, level, focus, today));
   return `<section class="coverage-level coverage-stage" data-coverage-stage="${level}" aria-labelledby="coverage-${level}-heading" aria-describedby="${contextId}">
     <div class="coverage-level-heading"><h3 id="coverage-${level}-heading">${esc(title)}</h3>
-    <span class="coverage-stage-context" id="${contextId}">${esc(context)}</span></div>
+    <span class="coverage-stage-context" id="${contextId}">${esc(context)}</span>
+    ${coverage ? `<span class="coverage-stage-context" data-coverage-completeness>${coverage}</span>` : ""}</div>
     <div class="coverage-periods coverage-periods-${level}">${weekdays}${tiles.join("")}</div>
     ${level === "day" ? `<p id="coverage-day-detail" class="panel-note" aria-live="polite"></p>
       <div class="coverage-footer" role="group" aria-label="日期状态图例">${dayLegend}</div>` : ""}
@@ -250,7 +224,7 @@ export function bindOverviewCoverage(ctx, root) {
         <button class="text-link" id="coverage-open-dataset" type="button">查看数据集详情 →</button>
       </div>`;
     $$('[data-coverage-revision]', view).forEach((button) => {
-      button.onclick = () => ctx.run(() => openPackage(ctx, button.dataset.coverageRevision));
+      button.onclick = () => ctx.run(() => openPackage(ctx, button.dataset.coverageRevision, { coverage: true }));
     });
     const months = $(".coverage-periods-month", view);
     months.scrollLeft = previousMonth?.startsWith(yearScope) ? previousMonthScroll : 0;
@@ -271,7 +245,7 @@ export function bindOverviewCoverage(ctx, root) {
         const day = result.days.find((item) => item.period === button.dataset.coverageDay);
         for (const item of $$("[data-coverage-day]", view)) item.setAttribute("aria-pressed", String(item === button));
         $("#coverage-day-detail", view).textContent = button.getAttribute("aria-label");
-        if (day.path) ctx.run(() => openPackage(ctx, day.path));
+        if (day.path) ctx.run(() => openPackage(ctx, day.path, { coverage: true }));
       };
     });
     $("#coverage-open-dataset", view).onclick = () => {

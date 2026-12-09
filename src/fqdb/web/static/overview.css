@@ -20,8 +20,6 @@
   --coverage-empty-fg: #245338;
   --coverage-empty-border: #9bc0a7;
   --coverage-missing-border: color-mix(in srgb, var(--warn) 45%, var(--line));
-  --coverage-revision-bg: #a92933;
-  --coverage-revision-fg: #fff8f8;
 }
 .coverage-matrix-content {
   min-width: 0;
@@ -193,7 +191,6 @@
     --coverage-ready-bg: #104a34;
     --coverage-empty-bg: #add6ba;
     --coverage-empty-border: #83b994;
-    --coverage-revision-bg: #ad303a;
   }
 }
 .coverage-details[open] {
@@ -367,7 +364,7 @@
   font-size: 11px;
   font-weight: 500;
 }
-.coverage-periods-day [data-data-status="no_data"], .coverage-mark.is-no-data {
+.coverage-period[data-data-status="no_data"], .coverage-mark.is-no-data {
   border-style: dashed;
   border-color: var(--muted);
   background: var(--card);
@@ -386,33 +383,15 @@
   background: var(--coverage-empty-bg);
   color: var(--coverage-empty-fg);
 }
-.coverage-period[data-needs-overwrite] {
-  border-color: var(--coverage-revision-bg);
-  background: var(--coverage-revision-bg);
-  color: var(--coverage-revision-fg);
-}
-.coverage-period:is([data-download-status="ready"], [data-data-status="empty"], [data-needs-overwrite]) :is(.coverage-period-records, .coverage-period-state, .coverage-period-download) {
+.coverage-period:is([data-download-status="ready"], [data-data-status="empty"]) :is(.coverage-period-records, .coverage-period-state, .coverage-period-download) {
   color: inherit;
 }
 .coverage-period[aria-pressed="true"] {
   border-color: var(--blue);
   box-shadow: inset 0 0 0 1px var(--blue);
 }
-.coverage-periods-year [aria-pressed="true"]:not([data-data-status="empty"], [data-needs-overwrite]),
-.coverage-periods-month [aria-pressed="true"]:not([data-data-status="empty"], [data-needs-overwrite]) {
-  background: var(--blue-bg);
-}
-.coverage-periods-year [aria-pressed="true"]:not([data-data-status="empty"], [data-needs-overwrite]) strong,
-.coverage-periods-month [aria-pressed="true"]:not([data-data-status="empty"], [data-needs-overwrite]) strong {
-  color: var(--blue);
-}
 .coverage-period:hover {
   border-color: var(--blue);
-}
-.coverage-marks {
-  display: flex;
-  gap: 2px;
-  flex-wrap: wrap;
 }
 .coverage-mark {
   display: inline-block;
@@ -420,11 +399,6 @@
   height: 6px;
   border-radius: 1px;
   background: var(--muted);
-}
-.coverage-periods-year .coverage-marks { flex-wrap: nowrap; }
-.coverage-periods-year .coverage-mark {
-  flex: 0 1 6px;
-  min-width: 1px;
 }
 .coverage-mark.is-local { background: var(--coverage-ready-bg); }
 .coverage-mark.is-empty {

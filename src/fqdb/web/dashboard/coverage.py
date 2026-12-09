@@ -179,21 +179,25 @@ def dataset_coverage(store, index, packages, first_year=None, last_year=None, ye
 
     def bucket(period, start, end):
         rows = data_days = empty_days = missing_days = 0
+        ready = True
         for day in dates(max(start, range_start), min(end, range_end)):
-            _, count = daily_record(day)
+            package, count = daily_record(day)
             if count is None:
                 missing_days += 1
             elif count:
                 data_days += 1
                 rows += count
+                ready = ready and package["local_status"] == "available"
             else:
                 empty_days += 1
         all_declared = bool(data_days or empty_days) and not missing_days
+        download_status = "ready" if ready else "missing"
         row = {
             "period": period,
             "counts": dict(counts.get(period, {})),
             "rows": rows if data_days or all_declared else None,
             "data_status": "data" if data_days else "empty" if all_declared else "no_data",
+            "download_status": download_status if data_days else None,
             "complete": all_declared and end < cutoff,
             "data_days": data_days,
             "empty_days": empty_days,

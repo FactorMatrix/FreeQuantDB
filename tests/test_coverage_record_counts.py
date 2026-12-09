@@ -77,6 +77,8 @@ def test_calendar_sums_published_daily_counts_without_reading_parquet_rows(data_
         assert response.status_code == 200
         body = response.json()
         assert [m["rows"] for m in body["months"][:4]] == [3, 0, 5, None]
+        assert [m["download_status"] for m in body["months"][:4]] == ["ready", None, "ready", None]
+        assert next(y for y in body["years"] if y["period"] == "2025")["download_status"] == "ready"
         assert [d["rows"] for d in body["days"]] == [0] * 28
         assert body["months"][1]["complete"] and body["months"][1]["empty_days"] == 28
         assert all(d["data_status"] == "empty" and d["download_status"] is None for d in body["days"])
@@ -89,8 +91,10 @@ def test_calendar_sums_published_daily_counts_without_reading_parquet_rows(data_
         response = client.get("/api/console/coverage", params=params | {"month": 3})
         assert response.status_code == 200
         body = response.json()
-        assert next(y for y in body["years"] if y["period"] == "2025")["rows"] == 10
+        year = next(y for y in body["years"] if y["period"] == "2025")
+        assert (year["rows"], year["download_status"]) == (10, "missing")
         assert body["months"][2]["rows"] == 7
+        assert [m["download_status"] for m in body["months"][:4]] == ["ready", None, "missing", None]
         assert [d["rows"] for d in body["days"][:4]] == [6, 1, 0, None]
         assert [(d["data_status"], d["download_status"]) for d in body["days"][:4]] == [
             ("data", "missing"), ("data", "ready"), ("empty", None), ("no_data", None),
@@ -167,8 +171,9 @@ def test_download_status_depends_on_the_current_local_file(task_state):
     )
     task = {"status": task_state, "reason": "no_available_peers" if not current else None}
     result = annual | {"status": _package_status(annual, task), "task": task}
-    year, _, days = summary(store, [result])
-    assert days[2]["download_status"] == ("ready" if current else "missing")
+    year, months, days = summary(store, [result])
+    expected = "ready" if current else "missing"
+    assert year["download_status"] == months[1]["download_status"] == days[2]["download_status"] == expected
     assert days[0]["download_status"] is None
     assert ("revision_paths" in year) == (result["status"] == "revision")
 

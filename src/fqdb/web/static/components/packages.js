@@ -21,14 +21,15 @@ const localLabels = {
   invalid: "文件异常",
   new_version: "本地有旧版本",
 };
+export const localDownloadLabels = { ready: "就绪", missing: "未下载" };
 const formatValue = (field, value) => {
   if (value == null) return "—";
   return (values[field]?.[1] || String)(value);
 };
-function downloadButton(row, inDrawer = false) {
+function downloadButton(row, inDrawer = false, readyText = "已在本地") {
   let label = row.version_status === "new_version" ? "下载新版并覆盖" : "下载";
   let disabled = true;
-  if (row.version_status === "current") label = row.local_status === "invalid" ? "文件异常" : "已在本地";
+  if (row.version_status === "current") label = row.local_status === "invalid" ? "文件异常" : readyText;
   else if (row.magnet_status !== "available") label = magnetLabels[row.magnet_status] || magnetLabels.invalid;
   else if (["waiting_peers", "waiting_metadata_peers"].includes(row.task?.status)) label = "等待节点";
   else if (row.status === "downloading") label = "进行中";
@@ -108,7 +109,7 @@ export function downloadPackage(ctx, path, button) {
 
 let activePath = null;
 
-export async function openPackage(ctx, path) {
+export async function openPackage(ctx, path, { coverage = false } = {}) {
   const dialog = $("#package-detail");
   const target = $("#package-body");
   activePath = path;
@@ -125,16 +126,21 @@ export async function openPackage(ctx, path) {
       actual: observed[field],
     }));
     const messages = Array.isArray(data.issues) ? data.issues : [];
+    const local = data.local_status === "available" ? "ready" : "missing";
+    const fileStatus = coverage ? localDownloadLabels[local]
+      : data.local_status === "missing" && data.magnet_status === "available"
+        ? label("missing") : localLabels[data.local_status];
+    const statusLabel = coverage && ["local", "missing", "pending"].includes(data.status)
+      ? localDownloadLabels[local] : data.status === "no_peers" ? "暂未发现可用节点" : undefined;
     target.innerHTML = `
-      <div class="section-heading"><div><h2>${esc(fileLabel(data))} · ${packageKind(data)}</h2><p>${esc(data.scope)}</p></div>${pill(data.status, data.status === "no_peers" ? "暂未发现可用节点" : undefined)}</div>
-      <div class="action-row package-actions">${downloadButton(data, true)}<button class="button" id="package-check" type="button" ${data.local_status === "missing" ? "disabled" : ""}>校验本地哈希</button>${data.query_supported ? `<button class="button" id="package-query">查询本地数据</button>` : ""}</div>
+      <div class="section-heading"><div><h2>${esc(fileLabel(data))} · ${packageKind(data)}</h2><p>${esc(data.scope)}</p></div>${pill(data.status, statusLabel)}</div>
+      <div class="action-row package-actions">${downloadButton(data, true, coverage ? localDownloadLabels.ready : undefined)}<button class="button" id="package-check" type="button" ${data.local_status === "missing" ? "disabled" : ""}>校验本地哈希</button>${data.query_supported ? `<button class="button" id="package-query">查询本地数据</button>` : ""}</div>
       ${data.version_status === "new_version" ? '<p class="panel-note">新版通过校验后会替换本地旧文件。</p>' : ""}
       <div id="package-hash-result" class="callout" role="status" hidden></div>
       ${data.magnet_status === "available" ? `<details class="advanced package-magnet"><summary><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#magnet"/></svg> 磁力链接</summary><label>磁力链接<input readonly value="${esc(data.magnet)}"></label></details>` : ""}
       <dl class="facts">${[
         ["磁力状态", magnetLabels[data.magnet_status]],
-        ["本地文件", data.local_status === "missing" && data.magnet_status === "available"
-          ? label("missing") : localLabels[data.local_status]],
+        ["本地文件", fileStatus],
         ["版本", data.version_status === "new_version" ? "有新版本" : data.version_status === "current" ? "当前版本" : "—"],
         ["目录路径", "catalog/" + data.path],
         ["数据路径", data.file || data.data_file],
@@ -151,7 +157,7 @@ export async function openPackage(ctx, path) {
     const download = $("#package-download");
     download.onclick = async () => {
       await downloadPackage(ctx, path, download);
-      if (dialog.open && activePath === path) await openPackage(ctx, path);
+      if (dialog.open && activePath === path) await openPackage(ctx, path, { coverage });
     };
     $("#package-check").onclick = (event) => ctx.run(async () => {
       const button = event.currentTarget;
