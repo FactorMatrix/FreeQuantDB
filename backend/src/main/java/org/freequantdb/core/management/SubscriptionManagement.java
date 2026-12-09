@@ -8,6 +8,7 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -25,13 +26,19 @@ public class SubscriptionManagement implements ManagementDomain {
             "dataset", "frequency", "source", "download", "start_date", "end_date",
             "year", "month", "granularity", "allow_daily_fallback");
     private static final List<String> OUTCOME = List.of("last_check", "last_result", "last_error");
+    private static final Set<String> SCHEDULE = Set.of("interval", "at", "timezone", "enabled");
+    private static final List<String> SCOPED = List.of(
+            "dataset", "frequency", "start_date", "end_date", "year", "month", "granularity", "allow_daily_fallback");
+    private static final Set<String> GRANULARITIES = Set.of("auto", "day", "month", "year");
     private static final Set<String> TIMEZONES = ZoneId.getAvailableZoneIds();
     private static final Pattern LOCAL_TIME = Pattern.compile(
             "T?([0-9]{2})(?:(:?)([0-9]{2})(?:\\2([0-9]{2}))?)?(?:[.,]([0-9]+))?");
 
     @Override
     public Set<String> operations() {
-        return Set.of("subscriptions.configure", "subscriptions.next", "subscriptions.schedule");
+        return Set.of("subscriptions.configure", "subscriptions.next", "subscriptions.schedule", "subscriptions.select",
+                "subscriptions.enabled", "subscriptions.schedule_inputs", "subscriptions.owner_of_job",
+                "subscriptions.check", "subscriptions.current");
     }
 
     @Override
@@ -40,6 +47,14 @@ public class SubscriptionManagement implements ManagementDomain {
             case "subscriptions.configure" -> configure(arguments);
             case "subscriptions.next" -> next(fields(arguments.get("body")), number(arguments.get("timestamp")));
             case "subscriptions.schedule" -> schedule(arguments);
+            case "subscriptions.select" -> select(arguments);
+            case "subscriptions.enabled" -> rows(arguments).stream().filter(row -> enabled(fields(row.get("body"))))
+                    .map(row -> row.get("id")).toList();
+            case "subscriptions.schedule_inputs" -> scheduleInputs(arguments);
+            case "subscriptions.owner_of_job" -> rows(arguments).stream().anyMatch(
+                    row -> Objects.equals(fields(row.get("body")).get("running_job"), arguments.get("job_id")));
+            case "subscriptions.check" -> check(arguments);
+            case "subscriptions.current" -> current(fields(arguments.get("row")), arguments.get("generation"));
             default -> throw new IllegalArgumentException("Unknown subscription operation: " + operation);
         };
     }
@@ -51,6 +66,92 @@ public class SubscriptionManagement implements ManagementDomain {
 
     private static double number(Object value) {
         return ((Number) value).doubleValue();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> rows(Map<String, Object> args) {
+        return (List<Map<String, Object>>) args.get("rows");
+    }
+
+    private static boolean enabled(Map<String, Object> body) {
+        return Boolean.TRUE.equals(body.getOrDefault("enabled", true));
+    }
+
+    private static boolean downloads(Map<String, Object> body) {
+        return Boolean.TRUE.equals(body.get("download")) && body.get("dataset") instanceof String name
+                && !name.isEmpty();
+    }
+
+    private static Map<String, Object> select(Map<String, Object> args) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        fields(args.get("options")).forEach((key, value) -> {
+            if (SELECTION.contains(key) || SCHEDULE.contains(key)) body.put(key, value);
+        });
+        if (!body.containsKey("enabled")) body.put("enabled", true);
+        if (!body.containsKey("download")) body.put("download", false);
+        if (!(body.get("enabled") instanceof Boolean) || !(body.get("download") instanceof Boolean)) {
+            throw new IllegalArgumentException("Subscription enabled and download settings must be boolean");
+        }
+        Object dataset = body.get("dataset");
+        if (dataset != null && !(dataset instanceof String)) {
+            throw new IllegalArgumentException("A subscription requires a dataset identifier");
+        }
+        if (dataset == null || "".equals(dataset)) {
+            SCOPED.forEach(body::remove);
+            body.put("download", false);
+            return Map.of("id", "catalog", "body", body);
+        }
+        Object frequency = body.get("frequency");
+        if (frequency == null) {
+            return Map.of("lookup_frequency", dataset, "body", body);
+        }
+        ScopeBounds.resolve(body);
+        Object granularity = body.get("granularity");
+        if ((granularity != null && !GRANULARITIES.contains(granularity))
+                || !(body.getOrDefault("allow_daily_fallback", false) instanceof Boolean)) {
+            throw new IllegalArgumentException("Invalid download granularity or daily fallback option");
+        }
+        return Map.of("id", dataset + "/" + frequency, "body", body);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> scheduleInputs(Map<String, Object> args) {
+        Set<String> pending = Set.copyOf((List<String>) args.get("resume_pending"));
+        List<Object> resumed = new ArrayList<>();
+        List<Map<String, Object>> downloads = new ArrayList<>();
+        Set<String> jobs = new LinkedHashSet<>();
+        for (Map<String, Object> row : rows(args)) {
+            Map<String, Object> body = fields(row.get("body"));
+            if (!enabled(body)) continue;
+            if (pending.contains(row.get("id"))) {
+                resumed.add(row.get("id"));
+                if (downloads(body)) downloads.add(body);
+            }
+            if (body.get("running_job") instanceof String job && !job.isEmpty()) jobs.add(job);
+        }
+        return Map.of("resumed", resumed, "downloads", downloads, "jobs", jobs);
+    }
+
+    private static Map<String, Object> current(Map<String, Object> row, Object generation) {
+        Map<String, Object> body = fields(row.get("body"));
+        return !body.isEmpty() && enabled(body) && Objects.equals(body.get("generation"), generation)
+                ? body : null;
+    }
+
+    private static Map<String, Object> check(Map<String, Object> args) {
+        List<Map<String, Object>> downloads = new ArrayList<>();
+        Map<String, Object> generations = fields(args.get("generations"));
+        int count = 0;
+        for (Map<String, Object> row : rows(args)) {
+            Object identity = row.get("id");
+            Map<String, Object> body = current(row, generations.get(identity));
+            if (body == null) continue;
+            int offset = count++;
+            if (Boolean.TRUE.equals(args.get("download")) && downloads(body)) {
+                downloads.add(Map.of("id", identity, "offset", offset, "body", body));
+            }
+        }
+        return Map.of("count", count, "downloads", downloads);
     }
 
     private static long interval(Map<String, Object> body) {
@@ -121,7 +222,9 @@ public class SubscriptionManagement implements ManagementDomain {
     private static Map<String, Object> configure(Map<String, Object> args) {
         Map<String, Object> body = new LinkedHashMap<>(fields(args.get("body")));
         body.put("interval", interval(body));
-        if (Boolean.FALSE.equals(body.get("at")) || "".equals(body.get("at"))) {
+        Object at = body.get("at");
+        if (Boolean.FALSE.equals(at) || "".equals(at) || (at instanceof Number value && value.doubleValue() == 0)
+                || (at instanceof List<?> list && list.isEmpty()) || (at instanceof Map<?, ?> map && map.isEmpty())) {
             body.remove("at");
         }
         double timestamp = number(args.get("timestamp"));
@@ -180,7 +283,7 @@ public class SubscriptionManagement implements ManagementDomain {
         for (Map<String, Object> row : rows) {
             String identity = (String) row.get("id");
             Map<String, Object> body = new LinkedHashMap<>(fields(row.get("body")));
-            if (!Boolean.TRUE.equals(body.getOrDefault("enabled", true))) {
+            if (!enabled(body)) {
                 continue;
             }
             double due = number(row.get("next_run"));

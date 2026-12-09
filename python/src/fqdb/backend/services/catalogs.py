@@ -1,6 +1,5 @@
 """Connect the file catalog to explicit download and refresh operations."""
 
-from calendar import monthrange
 from dataclasses import replace
 from datetime import date
 from stat import S_ISREG
@@ -13,28 +12,19 @@ from fqdb.catalog.models import Entry
 from fqdb.catalog.remote import source_root
 from fqdb.catalog.verification import problem
 from fqdb.backend.repositories.market import local_sparse_dates
-from fqdb.util import FQDBError, day, now, safe_path, sha256
+from fqdb.util import FQDBError, now, safe_path, sha256
 from fqdb.validation.coverage import dates
 from fqdb.validation.files import inspect_file_stat
-from .transfers import WORK_STATES
+from fqdb.backend.transfer_policy import transfer_rules
 
 
 def scope_bounds(start_date=None, end_date=None, year=None, month=None):
-    if month is not None and year is None:
-        raise FQDBError("A download month requires a year")
-    first = day(start_date) if start_date else None
-    last = day(end_date) if end_date else None
-    if year is not None:
-        lower_month, upper_month = (1, 12) if month is None else (month, month)
-        try:
-            lower = date(year, lower_month, 1).isoformat()
-            upper = date(year, upper_month, monthrange(year, upper_month)[1]).isoformat()
-        except (TypeError, ValueError) as exc:
-            raise FQDBError("Invalid calendar year or month") from exc
-        first, last = max(first or lower, lower), min(last or upper, upper)
-    if first and last and first > last:
-        raise FQDBError("start_date must not exceed end_date")
-    return first, last
+    bounds = manage("dataset.bounds", {
+        "start_date": str(start_date) if start_date else None,
+        "end_date": str(end_date) if end_date else None,
+        "year": year, "month": month,
+    })
+    return bounds["first"], bounds["last"]
 
 
 def plan_periods(packages, first, last, **options):
@@ -109,18 +99,17 @@ class Catalogs:
         tasks = {}
         if include_task_history:
             history = []
-            for task, visible in self.store.overview_tasks(identities):
-                projected = self.owner.transfers.task_state(task)
+            recorded = list(self.store.overview_tasks(identities))
+            projected_rows = self.owner.transfers.task_states(task for task, _ in recorded)
+            for (task, visible), projected in zip(recorded, projected_rows):
                 if visible:
                     history.append(projected)
                 if task["id"] in identities:
                     tasks[task["id"]] = projected
             scanned["visible_tasks"] = history
         elif identities:
-            tasks = {
-                key: self.owner.transfers.task_state(task)
-                for key, task in self.store.tasks_by_ids(list(identities)).items()
-            }
+            records = self.store.tasks_by_ids(list(identities))
+            tasks = {task["id"]: task for task in self.owner.transfers.task_states(records.values())}
         if not scanned["packages"]:
             return scanned
         selected = scanned["datasets"][0] if scope is not None or catalog_path is not None else None
@@ -394,7 +383,7 @@ class Catalogs:
         """Recover this subscription's pending work after an explicit Gateway start."""
         identity = f"{body['dataset']}/{body['frequency']}"
         first, last = scope_bounds(*(body.get(key) for key in ("start_date", "end_date", "year", "month")))
-        tasks = self.store.subscription_tasks(identity, WORK_STATES)
+        tasks = self.store.subscription_tasks(identity, transfer_rules()["work"])
         _, expected, _ = plan_periods([], first, last, **_package_options(body))
         kinds = {expected, "day"} if body.get("allow_daily_fallback") else {expected}
         self.owner.transfers.activate(

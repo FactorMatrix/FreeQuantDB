@@ -5,9 +5,9 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 import json
 import threading
-import uuid
 
 from fqdb.backend.repositories.jobs import JobRepository
+from fqdb.backend.spring import manage
 from fqdb.util import FQDBError
 
 
@@ -15,7 +15,8 @@ class Jobs:
     def __init__(self, store, execute):
         self.repository = JobRepository(store)
         self.execute = execute
-        self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="fqdb-job")
+        self.capacity = 2
+        self.pool = ThreadPoolExecutor(max_workers=self.capacity, thread_name_prefix="fqdb-job")
         self.guard = threading.Lock()
         self.active = {}
         self.authorized = set()
@@ -28,22 +29,23 @@ class Jobs:
             return self.repository.has_unfinished(self.authorized, exclude)
 
     def submit(self, kind, args):
-        identity = uuid.uuid4().hex
         with self.guard:
-            if self.closed:
-                raise FQDBError("Service jobs are stopping; restart the service before submitting work")
+            job = manage("jobs.submit", {"closed": self.closed})
+            identity = job["job_id"]
             self.repository.create(identity, kind, args)
             self.authorized.add(identity)
         self.tick()
-        return {"job_id": identity, "status": "queued"}
+        return job
 
     def tick(self):
         with self.guard:
-            if self.closed:
+            slots = self.capacity - len(self.active)
+            if self.closed or not slots or not self.authorized:
                 return
-            for row in self.repository.queued():
-                identity = row["id"]
-                if identity in self.authorized and identity not in self.active and len(self.active) < 2:
+            rows = self.repository.queued(self.authorized, self.active)
+            if rows:
+                for row in manage("jobs.queue", {"rows": [dict(row) for row in rows], "slots": slots}):
+                    identity = row["id"]
                     self.active[identity] = row["kind"]
                     self.pool.submit(self._run, identity)
 
@@ -58,9 +60,8 @@ class Jobs:
                 return
 
             def progress(done, total, detail=""):
-                if self.get(identity)["status"] == "cancelled":
-                    raise FQDBError("Job cancelled; completed immutable files remain")
-                if not self.set(identity, progress=float(done / total) if total else 0, detail=detail):
+                update = manage("jobs.progress", {"done": done, "total": total, "detail": detail})
+                if not self.set(identity, **update):
                     raise FQDBError("Job cancelled; completed immutable files remain")
 
             result = self.execute(row["kind"], row["args"], progress)
@@ -71,16 +72,19 @@ class Jobs:
             with self.guard:
                 self.active.pop(identity, None)
 
-    def _state(self, record):
-        if record["id"] not in self.authorized and record["status"] in ("queued", "running"):
-            record.update(status="paused", detail="manual_resume_required")
-        return record
-
     def get(self, identity):
-        return self._state(self.repository.get(identity))
+        record = self.repository.get(identity)
+        return record if identity in self.authorized else self._project([record])[0]
 
     def list(self):
-        return [self._state(record) for record in self.repository.recent()]
+        return self._project(self.repository.recent())
+
+    def _project(self, rows):
+        if not rows:
+            return []
+        return manage("jobs.project", {
+            "rows": rows, "authorized": [row["id"] for row in rows if row["id"] in self.authorized],
+        })
 
     def set(self, identity, **values):
         return self.repository.update(identity, values)

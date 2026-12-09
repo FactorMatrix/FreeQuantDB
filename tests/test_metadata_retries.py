@@ -124,6 +124,7 @@ def test_full_native_queue_only_replans_when_observation_or_retry_deadline_chang
         monkeypatch.setattr(transfer_service, "time", SimpleNamespace(time=lambda: timestamp))
         monkeypatch.setattr(owner.store, "scheduled_tasks", lambda *args: rows)
         monkeypatch.setattr(owner.store, "set_task", set_task)
+        owner.transfers.activate([row["id"] for row in rows], queued=True)
         with monkeypatch.context() as native:
             native.setattr(owner, "_engine", SimpleNamespace(metadata_pending=set()))
             owner.transfers._start_ready({"max_active": 1})

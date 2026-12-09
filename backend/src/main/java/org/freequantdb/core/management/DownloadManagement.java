@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import org.springframework.stereotype.Service;
 
@@ -16,10 +17,14 @@ public class DownloadManagement implements ManagementDomain {
             "downloading", "checking", "waiting_peers", "fetching_metadata",
             "waiting_metadata_peers", "preparing");
     private static final Set<String> FINISHED = Set.of("complete", "failed", "cancelled");
+    private static final List<String> WORK = Stream.concat(ACTIVE.stream(), Stream.of("queued", "retry_wait"))
+            .sorted().toList();
 
     @Override
     public Set<String> operations() {
-        return Set.of("downloads.list", "downloads.queue", "downloads.failure", "downloads.control");
+        return Set.of("downloads.list", "downloads.queue", "downloads.failure", "downloads.control",
+                "downloads.rules", "downloads.project", "downloads.observe", "downloads.plan_view",
+                "downloads.runtime_totals");
     }
 
     @Override
@@ -29,6 +34,12 @@ public class DownloadManagement implements ManagementDomain {
             case "downloads.queue" -> queue(arguments);
             case "downloads.failure" -> failure(arguments);
             case "downloads.control" -> control((String) arguments.get("operation"));
+            case "downloads.rules" -> Map.of("active", ACTIVE, "work", WORK, "finished", FINISHED);
+            case "downloads.project" -> project(arguments);
+            case "downloads.observe" -> rows(arguments).stream().map(row -> observe(row,
+                    ((Number) arguments.get("peer_timeout")).doubleValue())).toList();
+            case "downloads.plan_view" -> planView(arguments);
+            case "downloads.runtime_totals" -> runtimeTotals(arguments);
             default -> throw new IllegalArgumentException("Unknown download operation: " + operation);
         };
     }
@@ -124,6 +135,84 @@ public class DownloadManagement implements ManagementDomain {
         int limit = ((Number) args.get("limit")).intValue();
         return Map.of("items", selected.subList(offset, Math.min(selected.size(), offset + limit)),
                 "total", selected.size(), "groups", reports, "counts", counts);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> planView(Map<String, Object> args) {
+        List<String> actions = (List<String>) args.get("actions");
+        int offset = Math.min(actions.size(), ((Number) args.get("offset")).intValue());
+        int limit = ((Number) args.get("limit")).intValue();
+        int ready = 0, revision = 0, download = 0, noMagnet = 0;
+        for (String action : actions) {
+            switch (action) {
+                case "ready" -> ready++;
+                case "revision" -> {
+                    revision++;
+                    download++;
+                }
+                case "verify_or_download" -> download++;
+                case "no_magnet" -> noMagnet++;
+                default -> { }
+            }
+        }
+        return Map.of("from", offset, "to", Math.min(actions.size(), offset + limit), "total", actions.size(),
+                "ready", ready, "revision", revision, "to_download", download, "no_magnet", noMagnet);
+    }
+
+    private static Map<String, Object> runtimeTotals(Map<String, Object> args) {
+        long download = 0, upload = 0, peers = 0;
+        for (Map<String, Object> row : rows(args)) {
+            download += ((Number) row.get("download_rate")).longValue();
+            upload += ((Number) row.get("upload_rate")).longValue();
+            peers += ((Number) row.get("peers")).longValue();
+        }
+        return Map.of("download_rate", download, "upload_rate", upload, "peer_connections", peers);
+    }
+
+    private static Map<String, Object> project(Map<String, Object> args) {
+        Map<String, Object> paused = new HashMap<>();
+        for (Map<String, Object> row : rows(args)) {
+            if (WORK.contains(row.get("status"))) {
+                paused.put((String) row.get("id"), Map.of("status", "paused", "reason", "manual_resume_required"));
+            }
+        }
+        return paused;
+    }
+
+    private static Map<String, Object> observe(Map<String, Object> row, double timeout) {
+        Map<String, Object> result = new HashMap<>();
+        result.put("id", row.get("id"));
+        boolean expired = ((Number) row.get("elapsed")).doubleValue() > timeout;
+        int peers = ((Number) row.get("peers")).intValue();
+        if (Boolean.TRUE.equals(row.get("metadata"))) {
+            if (Boolean.TRUE.equals(row.get("accepted"))) {
+                result.put("stage", "accepted");
+                result.put("status", "checking");
+            } else if (expired) {
+                result.put("retry", peers == 0 ? "no_metadata_peers" : "metadata_timeout");
+            } else {
+                result.put("status", peers == 0 ? "waiting_metadata_peers" : "fetching_metadata");
+                result.put("reason", peers == 0 ? "no_metadata_peers" : null);
+                result.put("progress", 0);
+            }
+        } else if (Boolean.TRUE.equals(row.get("complete"))) {
+            result.put("stage", "complete");
+        } else if (expired) {
+            result.put("retry", "no_available_peers_or_transfer_stalled");
+        } else {
+            String status = Boolean.TRUE.equals(row.get("checking")) ? "checking"
+                    : peers == 0 ? "waiting_peers" : "downloading";
+            result.put("status", status);
+            result.put("reason", "waiting_peers".equals(status) ? "no_available_peers" : null);
+            result.put("advance", ((Number) row.get("progress")).doubleValue() >
+                    ((Number) row.get("previous_progress")).doubleValue()
+                    || ((Number) row.get("rate")).longValue() > 0);
+            result.put("receiving", Boolean.TRUE.equals(row.get("authorized")) && peers > 0
+                    && Boolean.TRUE.equals(row.get("downloading"))
+                    && (((Number) row.get("payload_rate")).longValue() > 0 ||
+                    ((Number) row.get("downloaded")).longValue() > ((Number) row.get("previous_bytes")).longValue()));
+        }
+        return result;
     }
 
     private static Map<String, Object> queue(Map<String, Object> args) {

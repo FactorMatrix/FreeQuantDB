@@ -2,13 +2,11 @@
 
 import json
 
+from fqdb.backend.transfer_policy import transfer_rules
 from fqdb.catalog.models import Entry
 from fqdb.util import FQDBError, now
 from .database import Database
 from .entries import write_entry
-
-FINISHED_TASK_STATES = frozenset({"complete", "failed", "cancelled"})
-
 
 class TaskRepository(Database):
     def enqueue(self, entry, force=False, kind="day"):
@@ -145,32 +143,35 @@ class TaskRepository(Database):
         values["updated_at"] = now()
         if "metrics" in values:
             values["metrics"] = json.dumps(values["metrics"])
+        show_in_history = "status" in values and values["status"] not in transfer_rules()["finished"]
         with self.db() as c:
             c.execute(
                 "UPDATE tasks SET " + ",".join(f"{k}=?" for k in values) + " WHERE id=?",
                 (*values.values(), id),
             )
-            if "status" in values and values["status"] not in FINISHED_TASK_STATES:
+            if show_in_history:
                 c.execute("DELETE FROM hidden_task_history WHERE id=?", (id,))
 
     def remove_task_history(self, id):
         if not isinstance(id, str) or not id:
             raise FQDBError("缺少下载任务编号。")
+        finished = transfer_rules()["finished"]
         with self.db() as c:
             c.execute("BEGIN IMMEDIATE")
             task = c.execute("SELECT status FROM tasks WHERE id=?", (id,)).fetchone()
             if task is None:
                 raise FQDBError("找不到下载任务。")
-            if task["status"] not in FINISHED_TASK_STATES:
+            if task["status"] not in finished:
                 raise FQDBError("只能删除已结束的下载记录。")
             return {"removed": c.execute("INSERT OR IGNORE INTO hidden_task_history VALUES(?)", (id,)).rowcount}
 
     def clear_task_history(self):
         """Hide finished rows while retaining task decisions for scheduled downloads."""
+        finished = transfer_rules()["finished"]
         with self.db() as c:
             removed = c.execute(
                 "INSERT OR IGNORE INTO hidden_task_history SELECT id FROM tasks WHERE status IN (?,?,?)",
-                tuple(FINISHED_TASK_STATES),
+                finished,
             ).rowcount
         return {"removed": removed}
 

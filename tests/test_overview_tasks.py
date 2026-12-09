@@ -40,7 +40,7 @@ def test_overview_uses_one_post_scan_task_query_and_one_projection_per_task(data
         calls = []
         statements = []
         db = store.db
-        project = owner.transfers.task_state
+        project = owner.transfers.task_states
 
         def scan_and_start_transfer(**options):
             result = scan(**options)
@@ -54,18 +54,20 @@ def test_overview_uses_one_post_scan_task_query_and_one_projection_per_task(data
                 connection.set_trace_callback(statements.append)
                 yield connection
 
-        def project_once(task):
+        def project_once(tasks):
             assert calls[0] == "scanned"
-            calls.append(task["id"])
-            return project(task)
+            rows = list(tasks)
+            calls.append([task["id"] for task in rows])
+            return project(rows)
 
         monkeypatch.setattr(catalog, "scan", scan_and_start_transfer)
         monkeypatch.setattr(store, "db", traced_db)
-        monkeypatch.setattr(owner.transfers, "task_state", project_once)
+        monkeypatch.setattr(owner.transfers, "task_states", project_once)
         summary = CatalogViews(owner).summary(None, "false", include_activity=True)
         queries = [s.lower() for s in statements if s.lower().startswith("select") and "from tasks" in s.lower()]
         assert len(queries) == 1 and "hidden_task_history" in queries[0]
-        assert Counter(calls[1:]) == Counter([active, failed, interrupted] + ([hidden] if with_packages else []))
+        assert len(calls) == 2
+        assert Counter(calls[1]) == Counter([active, failed, interrupted] + ([hidden] if with_packages else []))
         assert summary["task_counts"] == {"downloading": 1, "failed": 1, "paused": 1}
         assert summary["latest_task"]["id"] == failed
         assert summary["activity"] == {"ids": [active], "failed": 1}
@@ -77,7 +79,7 @@ def test_overview_uses_one_post_scan_task_query_and_one_projection_per_task(data
             package = owner.catalogs.inspect(catalog_path=package_path(scope, "20261202"), readonly=True)["packages"][0]
             queries = [s.lower() for s in statements if s.lower().startswith("select") and "from tasks" in s.lower()]
             assert len(queries) == 1 and "where id in" in queries[0] and hidden in queries[0]
-            assert calls == ["scanned", hidden]
+            assert calls == ["scanned", [hidden]]
             assert package["task"]["id"] == hidden and "history_visible" not in package["task"]
     finally:
         owner.close()

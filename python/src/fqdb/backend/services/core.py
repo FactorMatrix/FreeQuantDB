@@ -331,7 +331,7 @@ class Owner:
                 **self.upload_policy_status(),
                 "last_error": self.last_error,
                 "datasets": self.store.datasets(),
-                "tasks": [self.transfers.task_state(task) for task in self.store.tasks()],
+                "tasks": self.transfers.task_states(self.store.tasks()),
                 "subscriptions": self.store.subscriptions(),
                 "management": self.management_status(),
                 "local": [e.to_dict() for e, _ in self.store.active()],

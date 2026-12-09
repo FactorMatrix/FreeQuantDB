@@ -1,8 +1,15 @@
 """SQLite records and atomic state transitions for bounded service jobs."""
 
 import json
+from functools import lru_cache
 
+from fqdb.backend.spring import manage
 from fqdb.util import FQDBError, now
+
+
+@lru_cache(maxsize=1)
+def _transition_sources():
+    return manage("jobs.transitions", {})
 
 
 class JobRepository:
@@ -18,10 +25,13 @@ class JobRepository:
             rows = connection.execute("SELECT id,kind FROM service_jobs WHERE status IN ('queued','running')")
             return any(row["id"] in identities and row["kind"] not in excluded_kinds for row in rows)
 
-    def queued(self):
+    def queued(self, authorized, active):
         with self.database.db() as connection:
             return connection.execute(
-                "SELECT id,kind FROM service_jobs WHERE status='queued' ORDER BY created_at"
+                "SELECT id,kind FROM service_jobs WHERE status='queued' "
+                "AND id IN (SELECT value FROM json_each(?)) "
+                "AND id NOT IN (SELECT value FROM json_each(?)) ORDER BY created_at",
+                (json.dumps(sorted(authorized)), json.dumps(sorted(active))),
             ).fetchall()
 
     def create(self, identity, kind, args):
@@ -53,16 +63,9 @@ class JobRepository:
     def update(self, identity, values):
         if not values.keys() <= {"status", "progress", "detail", "result", "error"}:
             raise FQDBError("Invalid job update")
-        transitions = {
-            "running": ("queued",),
-            "complete": ("running",),
-            "failed": ("running",),
-            "cancelled": ("queued", "running"),
-        }
-        target = values.get("status")
-        if target is not None and target not in transitions:
+        permitted = _transition_sources().get(values.get("status", ""))
+        if not permitted:
             raise FQDBError("Invalid job state transition")
-        permitted = transitions[target] if target else ("running",)
         updates = values | {"updated_at": now()}
         with self.database.db() as connection:
             changed = connection.execute(

@@ -2,9 +2,9 @@
 
 from .registry import RegistryRepository
 from .snapshots import SnapshotRepository
-from .tasks import FINISHED_TASK_STATES, TaskRepository
+from .tasks import TaskRepository
 
-__all__ = ["Store", "FINISHED_TASK_STATES"]
+__all__ = ["Store"]
 
 
 class Store(SnapshotRepository, RegistryRepository, TaskRepository):

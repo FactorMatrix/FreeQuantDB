@@ -27,7 +27,7 @@ def test_task_groups_separate_year_files_from_same_year_months_and_datasets():
     ]
     view = OperationViews(SimpleNamespace(
         store=SimpleNamespace(tasks=lambda newest_first, visible_only: rows),
-        transfers=SimpleNamespace(task_state=lambda row: row),
+        transfers=SimpleNamespace(task_states=lambda rows: rows),
     ))
     assert [r["id"] for r in view.tasks(exact_month="2025")["items"]] == ["2025"]
     assert [r["id"] for r in view.tasks(month="2025")["items"]] == ["2025", "202501", "20250102"]

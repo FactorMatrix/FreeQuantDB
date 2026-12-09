@@ -4,7 +4,7 @@ from fqdb.catalog.magnet import default_catalog_source
 from fqdb.layout import runtime_path
 from fqdb.backend.spring import manage
 from fqdb.util import FQDBError
-from .rows import page, task_row
+from .rows import task_row
 
 
 class OperationViews:
@@ -40,10 +40,8 @@ class OperationViews:
                 "provider_issues": self.owner.seeding.issues,
                 "settings": self.owner.config.read(),
                 "transfers": transfers,
-                "download_rate": sum(t["download_rate"] for t in transfers),
-                "upload_rate": sum(t["upload_rate"] for t in transfers),
+                **manage("downloads.runtime_totals", {"rows": transfers}),
                 **self.owner.upload_policy_status(),
-                "peer_connections": sum(t["peers"] for t in transfers),
                 "data_dir": str(self.store.root),
                 "last_error": self.owner.last_error,
                 "subscriptions": self.store.subscriptions(),
@@ -95,10 +93,8 @@ class OperationViews:
         self, dataset=None, frequency=None, status=None, month=None, offset=0, limit=50, *,
         exact_month=None, status_group=None,
     ):
-        rows = [
-            task_row(self.owner.transfers.task_state(task))
-            for task in self.store.tasks(newest_first=True, visible_only=True)
-        ]
+        tasks = self.store.tasks(newest_first=True, visible_only=True)
+        rows = [task_row(task) for task in self.owner.transfers.task_states(tasks)]
         offset, limit = max(0, int(offset)), min(200, max(1, int(limit)))
         return manage("downloads.list", {
             "rows": rows, "dataset": dataset, "frequency": frequency, "status": status,
@@ -110,13 +106,9 @@ class OperationViews:
         offset, limit = args.pop("offset", 0), args.pop("limit", 50)
         result = self.owner.dispatch("plan", args)
         items = result.pop("items")
-        return (
-            page(items, offset, limit)
-            | result
-            | {
-                "ready": sum(i["action"] == "ready" for i in items),
-                "revision": sum(i["action"] == "revision" for i in items),
-                "to_download": sum(i["action"] in ("revision", "verify_or_download") for i in items),
-                "no_magnet": sum(i["action"] == "no_magnet" for i in items),
-            }
-        )
+        offset, limit = max(0, int(offset)), min(200, max(1, int(limit)))
+        view = manage("downloads.plan_view", {
+            "actions": [item["action"] for item in items], "offset": min(offset, len(items)), "limit": limit,
+        })
+        visible = items[view.pop("from"):view.pop("to")]
+        return result | view | {"items": visible, "offset": offset, "limit": limit}

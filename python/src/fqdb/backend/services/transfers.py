@@ -13,6 +13,7 @@ import libtorrent as lt
 
 from fqdb.bt.torrents import torrent_cache_path, validate_daily, validate_info
 from fqdb.backend.spring import manage
+from fqdb.backend.transfer_policy import transfer_rules
 from fqdb.catalog.magnet_manifest import package_path
 from fqdb.catalog.models import Entry
 from fqdb.layout import runtime_path
@@ -20,17 +21,6 @@ from fqdb.publish.paths import resolve_file
 from fqdb.util import FQDBError, atomic_bytes
 
 log = logging.getLogger(__name__)
-
-ACTIVE_STATES = (
-    "downloading",
-    "checking",
-    "waiting_peers",
-    "fetching_metadata",
-    "waiting_metadata_peers",
-    "preparing",
-)
-WORK_STATES = (*ACTIVE_STATES, "queued", "retry_wait")
-
 
 class Transfers:
     """Drive only downloads authorized by this data root's current owner."""
@@ -49,17 +39,31 @@ class Transfers:
         with self.lock:
             selected = set(task_ids)
             newly_authorized = selected - self._authorized
-            if not queued:
+            if not queued and newly_authorized:
+                states = transfer_rules()["active"]
                 for identity in newly_authorized:
                     task = self.store.task(identity)
-                    if task and task["status"] in ACTIVE_STATES:
+                    if task and task["status"] in states:
                         self.store.set_task(identity, status="queued", reason="explicit_restart_resume")
             self._authorized.update(selected)
             if newly_authorized:
                 self.owner.invalidate_overview()
 
     def task_state(self, task):
+        return self.task_states([task])[0]
+
+    def task_states(self, tasks):
         """Project interrupted durable work without changing it during a read."""
+        tasks = list(tasks)
+        if not tasks:
+            return []
+        states = transfer_rules()["work"]
+        unauthorized = [{"id": task["id"], "status": task["status"]} for task in tasks
+                        if task["id"] not in self._authorized and task["status"] in states]
+        updates = manage("downloads.project", {"rows": unauthorized}) if unauthorized else {}
+        return [self._native_task(task) | updates.get(task["id"], {}) for task in tasks]
+
+    def _native_task(self, task):
         engine = self.owner._engine
         identity = task["id"]
         handle = engine.handles.get(identity) if engine is not None else None
@@ -72,11 +76,6 @@ class Transfers:
             metrics = self._metrics(identity, handle.status())
             metrics["downloaded"] = max(metrics["downloaded"], task["metrics"].get("downloaded", 0))
             task = task | {"metrics": task["metrics"] | metrics}
-        if identity not in self._authorized and task["status"] in WORK_STATES:
-            return task | {
-                "status": "paused",
-                "reason": "manual_resume_required",
-            }
         return task
 
     def authorized_downloads(self, downloading_ids):
@@ -89,16 +88,18 @@ class Transfers:
         records = self.store.tasks_by_ids(ids)
         if any(identity not in records for identity in ids):
             raise FQDBError("Selected transfer task no longer exists")
-        return [self.task_state(records[identity]) for identity in ids]
+        return self.task_states(records[identity] for identity in ids)
 
     def has_work(self):
-        return bool(self.store.scheduled_tasks(self._authorized, WORK_STATES, first_only=True))
+        return bool(self._authorized and self.store.scheduled_tasks(
+            self._authorized, transfer_rules()["work"], first_only=True,
+        ))
 
     def is_active(self, identity):
         if identity not in self._authorized:
             return False
         task = self.store.task(identity)
-        return task is not None and task["status"] in WORK_STATES
+        return task is not None and task["status"] in transfer_rules()["work"]
 
     @property
     def receiving(self):
@@ -206,11 +207,7 @@ class Transfers:
 
     def tick(self, cfg):
         self._start_ready(cfg)
-        self._receiving = {
-            identity
-            for identity, handle in list(self.owner.engine.handles.items())
-            if self._update_handle(identity, handle, cfg)
-        }
+        self._receiving = self._update_handles(cfg)
         self.owner.peers.apply_upload_limit(cfg["upload_limit"])
         if time.monotonic() - self.last_peer_connect >= 1:
             endpoints = [(node["ip"], node["port"]) for node in cfg["peer_nodes"] if node["enabled"]]
@@ -219,7 +216,10 @@ class Transfers:
             self.last_peer_connect = time.monotonic()
 
     def _start_ready(self, cfg):
-        tasks = self.store.scheduled_tasks(self._authorized, WORK_STATES)
+        if not self._authorized:
+            self._queue_plan = None
+            return
+        tasks = self.store.scheduled_tasks(self._authorized, transfer_rules()["work"])
         if not any(task["status"] in ("queued", "preparing", "retry_wait") for task in tasks):
             self._queue_plan = None
             return
@@ -265,7 +265,7 @@ class Transfers:
             "save_path": s.save_path,
         } | self.owner.engine.metadata_audit.get(identity, {})
 
-    def _update_handle(self, identity, handle, cfg):
+    def _observe_handle(self, identity, handle):
         engine = self.owner.engine
         if not handle.is_valid() or identity in self.owner.seeding.verifying_seeds:
             return
@@ -286,65 +286,66 @@ class Transfers:
             else:
                 engine.remove(identity)
             return
-        if not task or task["status"] not in ACTIVE_STATES:
+        if not task or task["status"] not in transfer_rules()["active"]:
             return
         s = handle.status()
         metrics = self._metrics(identity, s)
         self.store.set_task(identity, progress=float(s.progress), metrics=metrics)
-        if identity in self.owner.engine.metadata_pending:
+        metadata = identity in engine.metadata_pending
+        accepted = False
+        if metadata:
             try:
-                accepted = self.owner.engine.accept_metadata(identity, Entry(**task["body"]["entry"]))
+                accepted = engine.accept_metadata(identity, Entry(**task["body"]["entry"]))
             except Exception as exc:
                 self.fail(task, f"metadata_invalid: {exc}", retry=False)
                 return
-            if accepted:
+        timestamp = time.monotonic()
+        observation = {
+            "id": identity, "metadata": metadata, "accepted": accepted, "complete": s.is_seeding,
+            "elapsed": timestamp - self.started.get(identity, timestamp), "peers": s.num_peers,
+            "checking": s.state in (lt.torrent_status.checking_files, lt.torrent_status.checking_resume_data),
+            "downloading": s.state == lt.torrent_status.downloading, "authorized": identity in self._authorized,
+            "progress": s.progress, "previous_progress": task["progress"], "rate": s.download_rate,
+            "payload_rate": s.download_payload_rate, "downloaded": s.total_payload_download,
+            "previous_bytes": task["metrics"].get("downloaded", 0),
+        }
+        return observation, task, metrics, s
+
+    def _update_handles(self, cfg):
+        rows, native = [], {}
+        for identity, handle in list(self.owner.engine.handles.items()):
+            observed = self._observe_handle(identity, handle)
+            if observed:
+                row, task, metrics, status = observed
+                rows.append(row)
+                native[identity] = task, metrics, status, handle
+        if not rows:
+            return set()
+        receiving = set()
+        decisions = manage("downloads.observe", {"rows": rows, "peer_timeout": cfg["peer_timeout"]})
+        for decision in decisions:
+            identity = decision["id"]
+            task, metrics, status, handle = native[identity]
+            stage = decision.get("stage")
+            if retry := decision.get("retry"):
+                self.fail(task, retry, retry=True)
+            elif stage == "complete":
+                try:
+                    self.finish_file(task, handle, status)
+                except Exception as exc:
+                    self.fail(task, f"validation_or_storage_failed: {exc}", retry=False)
+            elif stage == "accepted":
                 self.started[identity] = time.monotonic()
-                self.store.set_task(
-                    identity,
-                    status="checking",
-                    reason=None,
-                    metrics=metrics | self.owner.engine.metadata_audit[identity],
-                )
-            elif time.monotonic() - self.started.get(identity, time.monotonic()) > cfg["peer_timeout"]:
-                self.fail(task, "no_metadata_peers" if s.num_peers == 0 else "metadata_timeout", retry=True)
+                self.store.set_task(identity, status=decision["status"], reason=None,
+                                    metrics=metrics | self.owner.engine.metadata_audit[identity])
             else:
-                self.store.set_task(
-                    identity,
-                    status="fetching_metadata" if s.num_peers else "waiting_metadata_peers",
-                    reason=None if s.num_peers else "no_metadata_peers",
-                    progress=0,
-                )
-            # Zero-priority files can look complete to libtorrent before
-            # acceptance. Never pass this phase into completion handling.
-            return
-        if s.is_seeding:
-            try:
-                self.finish_file(task, handle, s)
-            except Exception as exc:
-                self.fail(task, f"validation_or_storage_failed: {exc}", retry=False)
-        elif time.monotonic() - self.started.get(identity, time.monotonic()) > cfg["peer_timeout"]:
-            self.fail(task, "no_available_peers_or_transfer_stalled", retry=True)
-        else:
-            old_progress = task["progress"]
-            if s.progress > old_progress or s.download_rate > 0:
-                self.started[identity] = time.monotonic()
-            state = (
-                "checking"
-                if s.state in (lt.torrent_status.checking_files, lt.torrent_status.checking_resume_data)
-                else ("waiting_peers" if s.num_peers == 0 else "downloading")
-            )
-            self.store.set_task(
-                identity, status=state, reason="no_available_peers" if state == "waiting_peers" else None
-            )
-            return (
-                identity in self._authorized
-                and s.state == lt.torrent_status.downloading
-                and s.num_peers > 0
-                and (
-                    s.download_payload_rate > 0
-                    or s.total_payload_download > task["metrics"].get("downloaded", 0)
-                )
-            )
+                if decision.get("advance"):
+                    self.started[identity] = time.monotonic()
+                fields = {key: decision[key] for key in ("status", "reason", "progress") if key in decision}
+                self.store.set_task(identity, **fields)
+                if decision.get("receiving"):
+                    receiving.add(identity)
+        return receiving
 
     def control(self, identity, operation):
         if not self.store.task(identity):

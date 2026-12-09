@@ -5,13 +5,8 @@ import time
 from fqdb.backend.spring import manage
 from fqdb.catalog.magnet import default_catalog_source
 from fqdb.util import FQDBError
-from .catalogs import scope_bounds
 
 DEFAULT_INTERVAL = 3 * 60 * 60
-_SCOPE_OPTIONS = ("start_date", "end_date", "year", "month")
-_PACKAGE_OPTIONS = ("granularity", "allow_daily_fallback")
-_SELECTION_OPTIONS = ("dataset", "frequency", "source", "download", *_SCOPE_OPTIONS, *_PACKAGE_OPTIONS)
-_SCHEDULE_OPTIONS = ("interval", "at", "timezone", "enabled")
 
 
 def next_run(body, timestamp=None):
@@ -31,9 +26,8 @@ class Subscriptions:
     def activate_background(self):
         if not self.background_active:
             self.background_active = True
-            self.initial_checks = {
-                row["id"] for row in self.store.subscriptions() if row["body"].get("enabled", True)
-            }
+            rows = self.store.subscriptions()
+            self.initial_checks = set(manage("subscriptions.enabled", {"rows": rows})) if rows else set()
             self.resume_pending = self.initial_checks.copy()
             self.wake_at = 0 if self.initial_checks else None
             self.last_schedule = 0
@@ -46,7 +40,7 @@ class Subscriptions:
         self.last_schedule = 0
 
     def _cancel_unused(self, job_id):
-        if job_id and not any(row["body"].get("running_job") == job_id for row in self.store.subscriptions()):
+        if job_id and not manage("subscriptions.owner_of_job", {"rows": self.store.subscriptions(), "job_id": job_id}):
             self.jobs.set(job_id, status="cancelled")
 
     def unsubscribe(self, identity):
@@ -60,31 +54,11 @@ class Subscriptions:
         return {"removed": identity}
 
     def subscribe(self, options):
-        body = {key: options[key] for key in (*_SELECTION_OPTIONS, *_SCHEDULE_OPTIONS) if key in options}
-        body.setdefault("enabled", True)
-        body.setdefault("download", False)
-        if type(body["enabled"]) is not bool or type(body["download"]) is not bool:
-            raise FQDBError("Subscription enabled and download settings must be boolean")
-        if body.get("dataset") is not None and not isinstance(body["dataset"], str):
-            raise FQDBError("A subscription requires a dataset identifier")
-        if body.get("dataset"):
-            if body.get("frequency") is None:
-                body["frequency"] = self.owner.catalogs.catalog.resolve_scope(body["dataset"])["frequency"]
-            scope_bounds(**{key: body[key] for key in _SCOPE_OPTIONS if key in body})
-            if (
-                body.get("granularity") not in (None, "auto", "day", "month", "year")
-                or type(body.get("allow_daily_fallback", False)) is not bool
-            ):
-                raise FQDBError("Invalid download granularity or daily fallback option")
-            identity = f"{body['dataset']}/{body['frequency']}"
-        else:
-            for key in ("dataset", "frequency", *_SCOPE_OPTIONS, *_PACKAGE_OPTIONS):
-                body.pop(key, None)
-            body["download"] = False
-            identity = "catalog"
-
-        if body.get("at") is not None and not body["at"]:
-            body.pop("at", None)
+        selection = manage("subscriptions.select", {"options": options})
+        if dataset := selection.get("lookup_frequency"):
+            entry = self.owner.catalogs.catalog.resolve_scope(dataset)
+            selection = manage("subscriptions.select", {"options": selection["body"] | {"frequency": entry["frequency"]}})
+        body, identity = selection["body"], selection["id"]
         previous = self.store.subscription(identity)
         last = previous["body"] if previous else {}
         decision = manage("subscriptions.configure", {
@@ -110,18 +84,15 @@ class Subscriptions:
             return
         sources = self.owner.config.read()["sources"]
         default_source = sources[0] if sources else default_catalog_source()
-        rows, running_jobs = self.store.subscriptions(), {}
-        for row in rows:
-            identity, body = row["id"], row["body"]
-            if not body.get("enabled", True):
-                continue
-            if identity in self.resume_pending:
-                if body.get("download") and body.get("dataset"):
-                    self.owner.catalogs.resume_subscription(body)
-                self.resume_pending.discard(identity)
-            if running := body.get("running_job"):
-                if running not in running_jobs:
-                    running_jobs[running] = self.jobs.get(running)
+        rows = self.store.subscriptions()
+        if not rows:
+            self.wake_at = None
+            return
+        inputs = manage("subscriptions.schedule_inputs", {"rows": rows, "resume_pending": sorted(self.resume_pending)})
+        for body in inputs["downloads"]:
+            self.owner.catalogs.resume_subscription(body)
+        self.resume_pending.difference_update(inputs["resumed"])
+        running_jobs = {identity: self.jobs.get(identity) for identity in inputs["jobs"]}
         plan = manage("subscriptions.schedule", {
             "rows": rows, "jobs": running_jobs, "initial_checks": sorted(self.initial_checks),
             "default_source": default_source, "timestamp": timestamp,
@@ -148,26 +119,22 @@ class Subscriptions:
         if self.owner.closing or self.owner.background_draining or getattr(self.owner, "lifecycle_stopping", False):
             return None
         row = self.store.subscription(identity)
-        if row:
-            body = row["body"]
-            if body.get("enabled", True) and body.get("generation") == generation:
-                return body
-        return None
+        return manage("subscriptions.current", {"row": row, "generation": generation}) if row else None
 
     def check(self, args, progress):
         with self.owner.lock:
-            checks = {
-                identity: body
-                for identity, generation in args["checks"].items()
-                if (body := self._current(identity, generation)) is not None
-            }
-        if not checks:
+            if self.owner.closing or self.owner.background_draining or getattr(self.owner, "lifecycle_stopping", False):
+                return {"catalog": {}, "subscriptions": {}}
+            rows = [row for identity in args["checks"] if (row := self.store.subscription(identity))]
+            checks = manage("subscriptions.check", {
+                "rows": rows, "generations": args["checks"], "download": args["download"],
+            })
+        if not checks["count"]:
             return {"catalog": {}, "subscriptions": {}}
         refreshed = self.owner.catalogs.refresh({"source": args["source"]})
         outcomes = {}
-        for index, (identity, body) in enumerate(checks.items()):
-            if not (args["download"] and body.get("download") and body.get("dataset")):
-                continue
+        for selection in checks["downloads"]:
+            identity, body = selection["id"], selection["body"]
             try:
                 generation = body.get("generation")
                 with self.owner.lock:
@@ -177,7 +144,7 @@ class Subscriptions:
                 with self.owner.lock:
                     if self._current(identity, generation) is None:
                         continue
-                    progress(index, len(checks), "queueing subscribed packages")
+                    progress(selection["offset"], checks["count"], "queueing subscribed packages")
                     ids = self.owner.catalogs.enqueue_subscription(entries, identity)
                     if observation is not None:
                         self.store.save_subscription_packages(identity, observation)

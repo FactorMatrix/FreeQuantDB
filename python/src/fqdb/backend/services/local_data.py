@@ -13,7 +13,7 @@ from fqdb.catalog.models import period_bounds
 from fqdb.layout import runtime_path
 from fqdb.backend.repositories.local_delete import checked_path, file_stamp, remove_local_files
 from fqdb.util import FQDBError
-from .transfers import WORK_STATES
+from fqdb.backend.transfer_policy import transfer_rules
 
 
 class LocalData:
@@ -122,5 +122,5 @@ class LocalData:
             raise FQDBError("这些数据包正在校验或落盘，请稍后再删除。")
         for task in self.store.tasks():
             entry = task["body"].get("entry", {})
-            if task["status"] in (*WORK_STATES, "validating", "moving") and entry.get("file") in paths:
+            if task["status"] in (*transfer_rules()["work"], "validating", "moving") and entry.get("file") in paths:
                 raise FQDBError("这些数据包正在下载，请暂停或取消相关任务后再删除。")
