@@ -14,7 +14,8 @@ from filelock import FileLock, Timeout
 
 from fqdb.catalog.remote import MAX_CATALOG
 from .host_storage import host_directory_path, secure_host_directory
-from .public import _ISOLATION_NAT, _PRIVATE_SUBNETS, validate_bootstrap
+from .public import validate_bootstrap
+from fqdb.backend.spring import manage
 from fqdb.layout import runtime_path
 from fqdb.util import FQDBError, atomic_bytes
 
@@ -108,16 +109,7 @@ def _local_path(value):
 
 
 def _subnet(value):
-    try:
-        network = IPv4Network(value)
-    except (TypeError, ValueError):
-        raise FQDBError("请填写有效的 IPv4 子网，例如 10.77.0.0/24。") from None
-    if (
-        str(network) != value or not 16 <= network.prefixlen <= 30
-        or network.overlaps(_ISOLATION_NAT) or not any(network.subnet_of(private) for private in _PRIVATE_SUBNETS)
-    ):
-        raise FQDBError("请选择 /16 至 /30 的私有 IPv4 子网，并避开隔离 NAT 网段。")
-    return network
+    return IPv4Network(manage("network.subnet", {"value": value, "shared": False}))
 
 
 def _normalize(document):

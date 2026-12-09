@@ -13,6 +13,7 @@ from ..dashboard import Dashboard
 from ..services.lifetime import Lifetime
 from . import actions, console, gateway
 from .access import GatewayAccess
+from .native import WorkerPorts
 
 
 class WorkbenchCompression(GZipMiddleware):
@@ -51,7 +52,8 @@ def create_app(owner, token, *, require_gateway_session=False, background_overvi
     app.add_middleware(WorkbenchCompression, minimum_size=1024, compresslevel=3)
     app.middleware("http")(access.check_request)
     gateway.register(app, owner, access)
-    console.register(app, owner, dashboard, access)
-    actions.register(app, owner, access, dashboard)
+    ports = WorkerPorts(owner, dashboard, require_gateway_session)
+    console.register(app, ports)
+    actions.register(app, ports)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     return app

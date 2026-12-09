@@ -4,7 +4,8 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
-import re
+from functools import lru_cache
+from copy import deepcopy
 import uuid
 
 from filelock import FileLock
@@ -12,33 +13,16 @@ from filelock import FileLock
 from .layout import detect_layout, ensure_layout, runtime_path
 from .root_safety import DataRootUnavailable, check_configured_mount, directory_stamp, file_stamp, mount_info
 from .util import FQDBError, atomic_json
+from .backend.spring import manage
 
 _current_root: Path | None = None
 DEFAULT_UPLOAD_LIMIT = 500_000
-DEFAULTS = {
-    "listen": "0.0.0.0:0",
-    "discovery": True,
-    "max_active": 4,
-    "connections_limit": 80,
-    "download_limit": 0,
-    "upload_limit": DEFAULT_UPLOAD_LIMIT,
-    "peer_timeout": 60,
-    "max_retries": 2,
-    "retry_interval": 10,
-    "peer_nodes": [],
-    "easytier_public_enabled": False,
-    "easytier_profile_id": "public",
-    "provider": False,
-    "auto_seed": True,
-    "provider_scopes": [],
-    "provider_start": None,
-    "provider_end": None,
-    "seed_old_versions": False,
-    "sources": [],
-    "priority_rules": [],
-    "source_adapters": [],
-    "source_checks": {},
-}
+@lru_cache(maxsize=32)
+def _read_settings(raw):
+    saved = json.loads(raw)
+    if not isinstance(saved, dict):
+        raise ValueError("expected a configuration object")
+    return manage("settings.read", {"saved": saved})
 
 
 def user_config_path() -> Path:
@@ -209,8 +193,9 @@ class Config:
                 self.root.mkdir(parents=True, exist_ok=True)
             with self.pin():
                 self.layout, self.path = ensure_layout(self.root)
-                for path, value in ((self._marker, uuid.uuid4().hex), (self.path, DEFAULTS)):
+                for path in (self._marker, self.path):
                     if not path.exists():
+                        value = uuid.uuid4().hex if path == self._marker else _read_settings("{}")
                         try:
                             atomic_json(path, value, immutable=True)
                         except FileExistsError:
@@ -261,51 +246,22 @@ class Config:
     def read(self):
         if self._known or self._snapshot is not None:
             self.check_available()
-        saved = json.loads(self.path.read_text()) if self.path.exists() else {}
-        if not isinstance(saved, dict):
-            raise FQDBError(f"Invalid data root configuration: {self.path}")
-        return DEFAULTS | {key: saved[key] for key in DEFAULTS.keys() & saved.keys()}
+        try:
+            raw = self.path.read_text() if self.path.exists() else "{}"
+            return deepcopy(_read_settings(raw))
+        except ValueError as exc:
+            raise FQDBError(f"Invalid data root configuration: {self.path}") from exc
 
     def update(self, **values):
-        unknown = values.keys() - DEFAULTS.keys()
-        if unknown:
-            raise FQDBError(f"Unknown settings: {sorted(unknown)}")
-        for key in ("max_active", "connections_limit", "peer_timeout", "retry_interval"):
-            if key in values and (not isinstance(values[key], int) or values[key] < 1):
-                raise FQDBError(f"{key} must be a positive integer")
-        for key in ("upload_limit", "download_limit", "max_retries"):
-            if key in values and (not isinstance(values[key], int) or values[key] < 0):
-                raise FQDBError(f"{key} must be a nonnegative integer")
-        if "auto_seed" in values and type(values["auto_seed"]) is not bool:
-            raise FQDBError("auto_seed must be boolean")
-        if "easytier_public_enabled" in values and type(values["easytier_public_enabled"]) is not bool:
-            raise FQDBError("easytier_public_enabled must be boolean")
-        if "easytier_profile_id" in values:
-            profile_id = values["easytier_profile_id"]
-            if not isinstance(profile_id, str) or not re.fullmatch(r"public|[0-9a-f]{32}", profile_id):
-                raise FQDBError("EasyTier 组网配置编号无效。")
-        if "peer_nodes" in values:
+        nodes = values.get("peer_nodes")
+        if isinstance(nodes, list):
             from .bt.priority import canonical_ip
 
-            nodes = values["peer_nodes"]
-            if not isinstance(nodes, list):
-                raise FQDBError("Peer nodes must be a list of node records")
-            normalized = {}
-            for node in nodes:
-                if not isinstance(node, dict) or node.keys() != {"ip", "port", "enabled", "note"}:
-                    raise FQDBError("Invalid peer node fields")
-                address, port = canonical_ip(node["ip"]), node["port"]
-                if type(port) is not int or not 0 < port < 65536:
-                    raise FQDBError("Peer port must be 1..65535")
-                if type(node["enabled"]) is not bool:
-                    raise FQDBError("Peer enabled must be a boolean")
-                if not isinstance(node["note"], str) or len(node["note"]) > 240:
-                    raise FQDBError("Peer note must be a string of at most 240 characters")
-                if (address, port) in normalized:
-                    raise FQDBError("Duplicate peer node")
-                normalized[address, port] = node | {"ip": address}
-            values["peer_nodes"] = list(normalized.values())
-        result = self.read() | values
-        with self.pin():
+            values["peer_nodes"] = [
+                row | {"ip": canonical_ip(row["ip"])} if isinstance(row, dict) and "ip" in row else row
+                for row in nodes
+            ]
+        with self.pin(), FileLock(self.path.with_name(self.path.name + ".lock"), timeout=30):
+            result = manage("settings.update", {"saved": self.read(), "updates": values})
             atomic_json(self.path, result)
         return result

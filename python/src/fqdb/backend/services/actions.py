@@ -13,6 +13,7 @@ from fqdb.easytier.profile import (
 from fqdb.easytier.public import refresh_public_config
 from fqdb.util import FQDBError
 from .sdk_download import sdk_download
+from ..spring import manage
 
 if TYPE_CHECKING:
     from .core import Owner
@@ -22,8 +23,6 @@ if TYPE_CHECKING:
 class Action:
     run: Callable[[Owner, dict], Any]
     locked: bool = False
-    worker: bool | Callable[[dict], bool] = False
-    local_only: bool = False
 
 
 def _set_public_easytier(owner, args):
@@ -67,9 +66,8 @@ def _remove_client_profile(owner, args):
     profile_id = _client_profile_id(args)
     client = owner.public_easytier
     state = client.status()
-    if profile_id != "public" and state["profile_id"] == profile_id:
-        if state["enabled"]:
-            raise FQDBError("请切换或退出当前组网后再删除配置。")
+    if manage("network.profile_change", {"action": "remove", "id": profile_id,
+                                          "selected": state["profile_id"], "enabled": state["enabled"]}):
         client_profiles.get_profile(config, profile_id)
         client.set_enabled(False, "public")
     client_profiles.remove_profile(config, profile_id)
@@ -85,8 +83,7 @@ def _host_status(owner, args):
 def _save_host_profile(owner, args):
     if isinstance(args.get("id"), str):
         state = owner.easytier_hosts.status(args["id"])["state"]
-        if state in {"starting", "online", "stopping"}:
-            raise FQDBError("请先停止组网，再修改此网络的配置。")
+        manage("network.profile_change", {"action": "edit", "state": state})
     return save_gateway_network(owner.config, args)
 
 
@@ -116,14 +113,9 @@ def _host_shared_auth(owner, args):
 
 
 def _issue_host_credential(owner, args):
-    if args.keys() != {"id", "ttl", "reusable"}:
-        raise FQDBError("请填写组网、凭据有效期和使用方式。")
-    identity = _client_profile_id({"id": args["id"]})
-    ttl = args["ttl"]
-    if type(ttl) is not int or not 60 <= ttl <= 604800 or type(args["reusable"]) is not bool:
-        raise FQDBError("凭据有效期应在 1 分钟至 7 天之间。")
+    identity = manage("network.credential_request", {"args": args})
     network_name = load_native_host(owner.config, identity)["network_name"]
-    issued = owner.easytier_hosts.issue_credential(identity, ttl, args["reusable"])
+    issued = owner.easytier_hosts.issue_credential(identity, args["ttl"], args["reusable"])
     return {
         "credential": {key: issued[key] for key in ("id", "expires_at", "reusable") if key in issued},
         "auth": {"network_name": network_name, "credential": issued["credential"]},
@@ -140,13 +132,13 @@ def _revoke_host_credential(owner, args):
 
 
 ACTIONS = {
-    "background_activate": Action(lambda owner, args: owner.activate_background(**args), worker=True),
+    "background_activate": Action(lambda owner, args: owner.activate_background(**args)),
     "register": Action(lambda owner, args: owner.register(args), locked=True),
     "plan": Action(lambda owner, args: owner.catalogs.plan(args)),
-    "sync": Action(lambda owner, args: owner.catalogs.plan(args, download=True), worker=True),
-    "sdk_download": Action(sdk_download, worker=True),
+    "sync": Action(lambda owner, args: owner.catalogs.plan(args, download=True)),
+    "sdk_download": Action(sdk_download),
     "update": Action(lambda owner, args: owner.catalogs.refresh(args)),
-    "download_package": Action(lambda owner, args: owner.catalogs.download_package(**args), worker=True),
+    "download_package": Action(lambda owner, args: owner.catalogs.download_package(**args)),
     "source": Action(lambda owner, args: owner.catalogs.add(args["source"])),
     "source_remove": Action(lambda owner, args: owner.catalogs.remove(args["source"]), locked=True),
     "catalog_source_save": Action(lambda owner, args: owner.catalogs.save_source(**args), locked=True),
@@ -155,7 +147,6 @@ ACTIONS = {
     "source_configure": Action(lambda owner, args: owner.upstream.configure(args), locked=True),
     "source_fetch": Action(
         lambda owner, args: owner.upstream.fetch_action(args),
-        worker=lambda args: bool(args.get("background")) and not args.get("dry_run", True),
     ),
     "catalog_scan": Action(lambda owner, args: owner.catalogs.scan(**args)),
     "catalog_refresh": Action(lambda owner, args: owner.catalogs.refresh(args)),
@@ -169,53 +160,51 @@ ACTIONS = {
     "repair": Action(
         lambda owner, args: owner.checks.repair(**args),
         locked=True,
-        worker=lambda args: not args.get("dry_run", True),
     ),
     "publish": Action(lambda owner, args: owner.publish(args)),
     "aggregate": Action(lambda owner, args: owner.aggregate(args)),
-    "provider_start": Action(lambda owner, args: owner.seeding.start(args), worker=True),
+    "provider_start": Action(lambda owner, args: owner.seeding.start(args)),
     "provider_stop": Action(lambda owner, args: owner.seeding.stop(args), locked=True),
     "task": Action(
         lambda owner, args: owner.transfers.control(args["id"], args["operation"]),
         locked=True,
-        worker=lambda args: args.get("operation") in {"resume", "retry"},
     ),
     "task_history_remove": Action(lambda owner, args: owner.store.remove_task_history(**args), locked=True),
     "task_history_clear": Action(lambda owner, args: owner.store.clear_task_history(**args), locked=True),
-    "local_delete_preview": Action(lambda owner, args: owner.local_data.preview(**args), local_only=True),
-    "local_delete": Action(lambda owner, args: owner.local_data.delete(**args), local_only=True),
-    "easytier_profile_get": Action(lambda owner, args: gateway_profile(owner.config, args), locked=True, local_only=True),
+    "local_delete_preview": Action(lambda owner, args: owner.local_data.preview(**args)),
+    "local_delete": Action(lambda owner, args: owner.local_data.delete(**args)),
+    "easytier_profile_get": Action(lambda owner, args: gateway_profile(owner.config, args), locked=True),
     "easytier_profile_save": Action(
-        lambda owner, args: save_gateway_profile(owner.config, args), locked=True, local_only=True,
+        lambda owner, args: save_gateway_profile(owner.config, args), locked=True,
     ),
     "easytier_network_list": Action(
-        lambda owner, args: gateway_networks(owner.config, args), locked=True, local_only=True,
+        lambda owner, args: gateway_networks(owner.config, args), locked=True,
     ),
-    "easytier_network_get": Action(lambda owner, args: gateway_network(owner.config, args), locked=True, local_only=True),
-    "easytier_network_save": Action(_save_host_profile, locked=True, local_only=True),
-    "easytier_host_status": Action(_host_status, local_only=True),
-    "easytier_host_start": Action(_start_host, locked=True, local_only=True),
+    "easytier_network_get": Action(lambda owner, args: gateway_network(owner.config, args), locked=True),
+    "easytier_network_save": Action(_save_host_profile, locked=True),
+    "easytier_host_status": Action(_host_status),
+    "easytier_host_start": Action(_start_host, locked=True),
     "easytier_host_stop": Action(
-        lambda owner, args: {"host": owner.easytier_hosts.stop(_client_profile_id(args))}, locked=True, local_only=True,
+        lambda owner, args: {"host": owner.easytier_hosts.stop(_client_profile_id(args))}, locked=True,
     ),
-    "easytier_host_invite": Action(_host_invite, locked=True, local_only=True),
-    "easytier_host_shared_auth": Action(_host_shared_auth, locked=True, local_only=True),
+    "easytier_host_invite": Action(_host_invite, locked=True),
+    "easytier_host_shared_auth": Action(_host_shared_auth, locked=True),
     "easytier_host_credential_list": Action(
-        lambda owner, args: {"credentials": owner.easytier_hosts.list_credentials(_client_profile_id(args))}, local_only=True,
+        lambda owner, args: {"credentials": owner.easytier_hosts.list_credentials(_client_profile_id(args))},
     ),
-    "easytier_host_credential_issue": Action(_issue_host_credential, local_only=True),
-    "easytier_host_credential_revoke": Action(_revoke_host_credential, local_only=True),
-    "easytier_public_refresh": Action(lambda owner, args: refresh_public_config(owner.config, args), local_only=True),
-    "easytier_public_status": Action(lambda owner, args: owner.public_easytier.status(), local_only=True),
-    "easytier_public_set": Action(_set_public_easytier, locked=True, local_only=True),
-    "easytier_client_profiles": Action(_list_client_profiles, locked=True, local_only=True),
-    "easytier_client_profile_get": Action(_get_client_profile, locked=True, local_only=True),
-    "easytier_client_profile_save": Action(_save_client_profile, locked=True, local_only=True),
-    "easytier_client_profile_remove": Action(_remove_client_profile, locked=True, local_only=True),
+    "easytier_host_credential_issue": Action(_issue_host_credential),
+    "easytier_host_credential_revoke": Action(_revoke_host_credential),
+    "easytier_public_refresh": Action(lambda owner, args: refresh_public_config(owner.config, args)),
+    "easytier_public_status": Action(lambda owner, args: owner.public_easytier.status()),
+    "easytier_public_set": Action(_set_public_easytier, locked=True),
+    "easytier_client_profiles": Action(_list_client_profiles, locked=True),
+    "easytier_client_profile_get": Action(_get_client_profile, locked=True),
+    "easytier_client_profile_save": Action(_save_client_profile, locked=True),
+    "easytier_client_profile_remove": Action(_remove_client_profile, locked=True),
     "settings": Action(lambda owner, args: owner.peers.settings(args), locked=True),
     "subscribe": Action(lambda owner, args: owner.subscriptions.subscribe(args), locked=True),
     "unsubscribe": Action(lambda owner, args: owner.subscriptions.unsubscribe(args["id"]), locked=True),
-    "job_submit": Action(lambda owner, args: owner.submit_job(**args), locked=True, worker=True),
+    "job_submit": Action(lambda owner, args: owner.submit_job(**args), locked=True),
     "transfer_states": Action(lambda owner, args: owner.transfers.states(args["ids"]), locked=True),
     "job_status": Action(lambda owner, args: owner.jobs.get(args["id"]), locked=True),
     "job_cancel": Action(lambda owner, args: owner.cancel_job(args["id"]), locked=True),
@@ -231,11 +220,6 @@ ACTIONS = {
 }
 
 
-def is_local_only(name):
-    action = ACTIONS.get(name)
-    return action is not None and action.local_only
-
-
 def dispatch(owner, name, args):
     action = ACTIONS.get(name)
     if action is None:
@@ -247,9 +231,4 @@ def dispatch(owner, name, args):
 
 
 def starts_worker(name, args):
-    if name == "gateway_open":
-        return True
-    action = ACTIONS.get(name)
-    if action is None:
-        return False
-    return action.worker(args) if callable(action.worker) else action.worker
+    return manage("gateway.worker", {"name": name, "options": args})

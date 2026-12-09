@@ -2,6 +2,7 @@
 
 import os
 import signal
+from pathlib import Path
 import subprocess
 import sys
 from threading import Event
@@ -59,7 +60,14 @@ def test_passive_sdk_and_finite_configuration_do_not_start_native_or_service(dat
         raise AssertionError("Passive management must not start BT or a background process")
 
     monkeypatch.setattr(core, "Engine", forbidden)
-    monkeypatch.setattr(subprocess, "Popen", forbidden)
+    popen = subprocess.Popen
+
+    def finite_core_only(command, *args, **kwargs):
+        if "-jar" in command and Path(command[0]).name in {"java", "java.exe"}:
+            return popen(command, *args, **kwargs)
+        return forbidden(command, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", finite_core_only)
     client = Client(data_root)
     assert {dataset["id"] for dataset in fqdb.datasets()} == {
         "cn/stock/base",

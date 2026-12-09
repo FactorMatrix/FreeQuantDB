@@ -1,1 +1,1 @@
-java.base,java.desktop,java.instrument,java.logging,java.management,java.naming,java.sql,jdk.unsupported
+java.base,java.desktop,java.instrument,java.logging,java.management,java.naming,java.sql,jdk.httpserver,jdk.unsupported

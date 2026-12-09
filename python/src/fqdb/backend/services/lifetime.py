@@ -1,12 +1,9 @@
-"""Renewable dashboard access, separate from the lifetime of the BT session."""
+"""Bridge Spring gateway leases to the native data-root owner's lifecycle."""
 
-from __future__ import annotations
-
-import secrets
 import threading
 import time
 
-from fqdb.util import FQDBError
+from ..spring import manage
 
 
 class Lifetime:
@@ -14,110 +11,58 @@ class Lifetime:
 
     def __init__(self, owner, *, resident=False):
         self.owner = owner
-        self.resident = resident
-        self.background = False
-        self.sessions = {}
         self.lock = threading.RLock()
+        self._state = {"resident": resident}
+        self._available = resident
+        self._next_expiry = None
 
-    def _expire(self):
-        current = time.monotonic()
-        self.sessions = {k: v for k, v in self.sessions.items() if v["deadline"] > current}
-        enabled = bool(self.sessions)
-        if self.owner.gateway_enabled != enabled:
-            self.owner.set_gateway(enabled)
-        # A container can accept new browser sessions while sharing is paused.
-        # Only live sessions activate the owner's interactive work.
-        return self.resident or self.background or enabled
+    @property
+    def background(self):
+        return self._state.get("background", False)
+
+    def _request(self, action, **args):
+        with self.lock:
+            reply = manage("gateway.lease", dict(
+                action=action, state=self._state, now=time.monotonic(), ttl=self.ttl, **args,
+            ))
+            if reply["activate"]:
+                self.owner.activate_gateway(persistent=args["persistent"])
+            self._state = reply["state"]
+            self._available = reply["gateway"]
+            self._next_expiry = reply["next_expiry"]
+            if self.owner.gateway_enabled != reply["interactive"]:
+                self.owner.set_gateway(reply["interactive"])
+            return reply["result"]
 
     def has_gateway(self):
         with self.lock:
-            return self._expire()
+            if self._next_expiry is not None and time.monotonic() >= self._next_expiry:
+                return self._request("available")
+            return self._available
 
     def has_session(self, session_id):
-        with self.lock:
-            self._expire()
-            return session_id in self.sessions
+        return self._request("has", id=session_id)
 
     def set_background(self, enabled, *, persistent=False):
-        if type(persistent) is not bool:
-            raise FQDBError("Persistent Gateway activation must be boolean")
-        with self.lock, self.owner.lock:
-            if enabled and not self.background:
-                self.owner.activate_gateway(persistent=persistent)
-            self.background = enabled
-            return {"background": enabled, "gateway": self._expire()}
+        return self._request("background", enabled=enabled, persistent=persistent)
 
     def open(self, *, persistent=False):
-        if type(persistent) is not bool:
-            raise FQDBError("Persistent Gateway activation must be boolean")
-        with self.lock:
-            self.owner.activate_gateway(persistent=persistent)
-            session_id = secrets.token_urlsafe(24)
-            self.sessions[session_id] = {
-                "deadline": time.monotonic() + self.ttl,
-                "browser_seen": False,
-                "connections": set(),
-            }
-            self._expire()
-            return {
-                "session_id": session_id,
-                "active": True,
-                "browser_seen": False,
-                "background": self.background,
-            }
+        return self._request("open", persistent=persistent)
 
     def heartbeat(self, session_id, browser=False):
-        with self.lock:
-            self._expire()
-            session = self.sessions.get(session_id)
-            if session is None:
-                return {"session_id": session_id, "active": False}
-            # Once a page has opened, its heartbeat owns this lease. A terminal
-            # still waiting for the page must not keep a closed tab alive.
-            if browser or not session["browser_seen"]:
-                session["deadline"] = time.monotonic() + self.ttl
-            session["browser_seen"] |= browser
-            return {"session_id": session_id, "active": True, "browser_seen": session["browser_seen"]}
+        return self._request("heartbeat", id=session_id, browser=browser)
 
     def claim_browser_entry(self, session_id):
-        """Exchange an unused Gateway link for browser access only once."""
-        with self.lock:
-            self._expire()
-            session = self.sessions.get(session_id)
-            if session is None or session["browser_seen"] or session.get("claimed"):
-                return False
-            session["claimed"] = True
-            return True
+        return self._request("claim", id=session_id)
 
     def attach(self, session_id):
-        with self.lock:
-            self._expire()
-            if session_id not in self.sessions:
-                return None
-            connection_id = secrets.token_urlsafe(12)
-            self.sessions[session_id]["connections"].add(connection_id)
-            self.heartbeat(session_id, browser=True)
-            return connection_id
+        return self._request("attach", id=session_id)
 
     def detach(self, session_id, connection_id):
-        with self.lock:
-            session = self.sessions.get(session_id)
-            if session:
-                session["connections"].discard(connection_id)
-                if not session["connections"]:
-                    self.close(session_id, grace=3)
+        self._request("detach", id=session_id, connection=connection_id)
 
     def close(self, session_id, grace=0):
-        if not isinstance(grace, (float, int)) or not 0 <= grace <= 3:
-            raise FQDBError("Gateway close grace must be between 0 and 3 seconds")
-        with self.lock:
-            if session_id in self.sessions:
-                self.sessions[session_id]["deadline"] = time.monotonic() + grace
-            return {"status": "closed", "gateway": self._expire()}
+        return self._request("close", id=session_id, grace=grace)
 
     def close_all(self):
-        with self.lock:
-            self.resident = False
-            self.background = False
-            self.sessions.clear()
-            self._expire()
+        self._request("stop")

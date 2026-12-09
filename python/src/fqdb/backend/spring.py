@@ -1,13 +1,17 @@
 """One private Spring process per worker. The child exits on parent-pipe EOF."""
 
 import atexit
-from concurrent.futures import Future
+from concurrent.futures import Future, ThreadPoolExecutor
 from itertools import count
 import json
 import os
 from pathlib import Path
 from queue import Queue
 import subprocess
+import shutil
+import tempfile
+import time
+from zipfile import BadZipFile, ZipFile
 from threading import BoundedSemaphore, Lock, Thread
 
 from fqdb.util import FQDBError
@@ -17,11 +21,49 @@ class CoreUnavailable(FQDBError):
     """A missing or unusable dashboard runtime with an operator-facing remedy."""
 
 
+_source_cache = None
+_source_jars = {}
+
+
+def _clean_source_jars():
+    if _source_cache is not None:
+        shutil.rmtree(_source_cache, ignore_errors=True)
+
+
+atexit.register(_clean_source_jars)
+
+
+def _source_jar(path):
+    """Keep a development JVM's lazy class loads independent of subsequent Maven builds."""
+    global _source_cache
+    if _source_cache is None:
+        _source_cache = Path(tempfile.mkdtemp(prefix="fqdb-core-"))
+    for attempt in range(10):
+        try:
+            stat = path.stat()
+            key = (stat.st_ino, stat.st_mtime_ns, stat.st_size)
+            if key in _source_jars:
+                return _source_jars[key]
+            copy = _source_cache / f"core-{len(_source_jars)}.jar"
+            shutil.copyfile(path, copy)
+            with ZipFile(copy) as archive:
+                archive.getinfo("META-INF/MANIFEST.MF")
+            if path.stat().st_mtime_ns == stat.st_mtime_ns:
+                _source_jars[key] = copy
+                return copy
+        except (FileNotFoundError, BadZipFile, KeyError):
+            pass
+        time.sleep(0.15 * (attempt + 1))
+    raise CoreUnavailable("Maven 正在构建工作台，请等待构建结束后重试。")
+
+
 def _command():
     package = Path(__file__).resolve().parents[1]
     jar = package / "_jvm" / "fqdb-core.jar"
     if not jar.is_file() and package.parent.name == "src":
-        jar = package.parents[2] / "backend" / "target" / "fqdb-core.jar"
+        built = package.parents[2] / "backend" / "target" / "fqdb-core.jar"
+        if built.is_file():
+            jar = _source_jar(built)
     if not jar.is_file():
         raise CoreUnavailable("找不到 fqdb-core.jar。源码开发请先运行 mvn -f backend/pom.xml package。")
     executable = "java.exe" if os.name == "nt" else "java"
@@ -29,7 +71,6 @@ def _command():
     if not bundled.is_file():
         # An editable checkout uses the build toolchain. Installed distributions carry their own runtime.
         if package.parent.name == "src":
-            import shutil
             java = shutil.which(executable)
         else:
             java = None
@@ -43,7 +84,11 @@ def _command():
 class _Channel:
     """Multiplex reads and management decisions without holding the BT owner behind a calendar read."""
 
-    def __init__(self):
+    def __init__(self, native=None):
+        self.callbacks = None
+        self.native = None
+        if native is not None:
+            self.bind_native(native)
         self.process = subprocess.Popen(
             _command(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
@@ -57,6 +102,14 @@ class _Channel:
         self.reader = Thread(target=self._read, name="fqdb-spring-read", daemon=True)
         self.writer.start()
         self.reader.start()
+
+    def bind_native(self, native):
+        self.native = native
+        self.callbacks = ThreadPoolExecutor(max_workers=16, thread_name_prefix="fqdb-native")
+
+    def start_http(self, config):
+        response = self.request({"kind": "management", "operation": "http.listen", "args": config})
+        config["port"] = response["port"]
 
     def _write(self):
         try:
@@ -73,6 +126,9 @@ class _Channel:
                 for line in stream:
                     number, payload = line.split(b"\t", 1)
                     result = json.loads(payload)
+                    if number.startswith(b"!") and self.callbacks is not None:
+                        self.callbacks.submit(self._callback, number, result)
+                        continue
                     with self.lock:
                         reply = self.pending.pop(int(number))
                     reply.set_result(result)
@@ -85,6 +141,15 @@ class _Channel:
             for reply in pending.values():
                 reply.set_exception(ConnectionError("Spring service disconnected"))
             self.outgoing.put(None)
+
+    def _callback(self, number, request):
+        try:
+            status, value = self.native(request["operation"], request["args"])
+            reply = json.dumps({"status": status, "value": value}, ensure_ascii=False, allow_nan=False,
+                               separators=(",", ":")).encode()
+        except Exception as error:
+            reply = json.dumps({"status": 400, "value": {"error": str(error), "type": type(error).__name__}}).encode()
+        self.outgoing.put(number + b"\t" + reply + b"\n")
 
     def request(self, payload):
         wire = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
@@ -112,6 +177,8 @@ class _Channel:
         except subprocess.TimeoutExpired:
             self.process.kill()
             self.process.wait()
+        if self.callbacks is not None:
+            self.callbacks.shutdown(wait=False, cancel_futures=True)
         self.writer.join(timeout=2)
         self.reader.join(timeout=2)
 
@@ -121,9 +188,27 @@ class CoreProcess:
         self._lock = Lock()
         self._channel = None
         self._stopping = False
+        self._http = None
         self._management_capacity = BoundedSemaphore(8)
         self._catalog_capacity = BoundedSemaphore(8)
         self._calendars = [Lock() for _ in range(16)]
+
+    def after_fork(self):
+        # The JVM and its pipe threads belong to the parent. Keep inherited file objects
+        # inert without taking locks that a vanished parent thread might have held.
+        global _source_cache, _source_jars
+        channel = self._channel
+        if channel is not None:
+            null = os.open(os.devnull, os.O_RDWR)
+            try:
+                for stream in (channel.process.stdin, channel.process.stdout):
+                    if stream is not None and not stream.closed:
+                        os.dup2(null, stream.fileno())
+                channel.process.returncode = 0
+            finally:
+                os.close(null)
+        _source_cache, _source_jars = None, {}
+        self.__init__()
 
     def close(self):
         with self._lock:
@@ -139,8 +224,31 @@ class CoreProcess:
             if self._channel is None or self._channel.closed or self._channel.process.poll() is not None:
                 if self._channel is not None:
                     self._channel.close()
-                self._channel = _Channel()
+                if self._http is None:
+                    self._channel = _Channel()
+                else:
+                    native, config = self._http
+                    channel = _Channel(native)
+                    try:
+                        channel.start_http(config)
+                    except BaseException:
+                        channel.close()
+                        raise
+                    self._channel = channel
             return self._channel
+
+    def listen(self, native, config):
+        with self._lock:
+            if self._http is not None:
+                raise RuntimeError("This worker already has an HTTP listener")
+            self._http = native, config
+            channel = self._channel
+            if channel is not None and not channel.closed and channel.process.poll() is None:
+                channel.bind_native(native)
+                channel.start_http(config)
+                return config["port"]
+        self.warm()
+        return config["port"]
 
     def coverage(self, snapshot, today, window, receiving=None):
         generation = snapshot.version_for(receiving)
@@ -169,6 +277,8 @@ class CoreProcess:
 
 core = CoreProcess()
 atexit.register(core.close)
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=core.after_fork)
 
 
 def manage(operation, arguments):

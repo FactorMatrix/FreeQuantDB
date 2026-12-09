@@ -6,8 +6,9 @@ from fastapi import Request
 from fastapi.responses import JSONResponse
 
 from ...config import DataRootUnavailable
-from ...easytier.seed_admin import SeedAdmin, is_seed_admin
-from ..services.actions import is_local_only
+from ...easytier.seed_admin import SeedAdmin
+from starlette.concurrency import run_in_threadpool
+from ..spring import manage
 
 
 class GatewayAccess:
@@ -28,23 +29,11 @@ class GatewayAccess:
         )
         return secrets.compare_digest(supplied.encode(), self.token.encode())
 
-    @staticmethod
-    def direct_peer(request):
-        if request.client is not None and not any(
-            name in {"forwarded", "via", "x-real-ip"} or name.startswith("x-forwarded-")
-            for name in request.headers
-        ):
-            return request.client.host
-        return None
-
     def local_management(self, request):
-        return (
-            not self.require_gateway_session
-            and self.direct_peer(request) in {"127.0.0.1", "::1"}
-        )
+        return request.state.gateway_access["local"]
 
     def seed_management(self, request):
-        return self.seed_admin is not None and self.seed_admin.allows(self.direct_peer(request))
+        return request.state.gateway_access["seed"]
 
     async def check_request(self, request: Request, call_next):
         owner = self.owner
@@ -52,31 +41,26 @@ class GatewayAccess:
         root_path = request.scope.get("root_path", "").rstrip("/")
         if root_path and path.startswith(root_path + "/"):
             path = path[len(root_path):]
-        if path.startswith("/api/action/"):
-            action = path.removeprefix("/api/action/").rstrip("/")
-            if (is_local_only(action) and not self.local_management(request)) or (
-                is_seed_admin(action) and not self.seed_management(request)
-            ):
-                return JSONResponse({"detail": "Not Found"}, 404)
-        host = request.url.hostname
-        if host not in ("127.0.0.1", "localhost"):
-            return JSONResponse({"error": "Local host required"}, 403)
-        origin = request.headers.get("origin")
-        if origin and origin != str(request.base_url).rstrip("/"):
-            return JSONResponse({"error": "Cross-origin control is disabled"}, 403)
-        if request.headers.get("sec-fetch-site") == "cross-site":
-            return JSONResponse({"error": "Cross-site access is disabled"}, 403)
-        if path.startswith("/api/") and not self.authenticated(request):
-            return JSONResponse({"error": "Service token required"}, 401)
-        static_asset = path.startswith("/static/")
-        if not static_asset:
+        facts = {
+            "path": path, "host": request.url.hostname, "origin": request.headers.get("origin"),
+            "base": str(request.base_url).rstrip("/"), "fetchSite": request.headers.get("sec-fetch-site"),
+            "peer": request.client.host if request.client else None,
+            "forwarded": any(name in {"forwarded", "via", "x-real-ip"} or name.startswith("x-forwarded-")
+                             for name in request.headers),
+            "authenticated": self.authenticated(request), "container": self.require_gateway_session,
+            "seedPeers": sorted(self.seed_admin.peers) if self.seed_admin else [],
+        }
+        policy = await run_in_threadpool(manage, "gateway.access", facts)
+        if policy["status"] != 200:
+            return JSONResponse(policy["body"], policy["status"])
+        request.state.gateway_access = policy
+        static_asset = not policy["checkRoot"]
+        if policy["checkRoot"]:
             try:
                 owner.config.check_available()
             except DataRootUnavailable as exc:
                 return JSONResponse({"error": str(exc), "type": type(exc).__name__}, 503)
-        if path == "/" or path.startswith(
-            ("/static/", "/api/console/", "/api/query")
-        ):
+        if policy["needsGateway"]:
             if not owner.lifetime.has_gateway():
                 return JSONResponse({"error": "管理界面未开启，请运行 fqdb gateway"}, 403)
         with owner.lifecycle_lock:

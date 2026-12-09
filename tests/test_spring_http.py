@@ -1,0 +1,29 @@
+"""Exercise the installed worker's public listener over loopback."""
+
+import httpx
+
+from fqdb.service.client import Client
+
+
+def test_spring_serves_workbench_assets_and_native_views_on_one_port(data_root):
+    client = Client(data_root)
+    endpoint, _ = client.open_gateway()
+    try:
+        with httpx.Client(base_url=endpoint["url"], trust_env=False, timeout=10) as http:
+            assert http.get("/api/health").status_code == 401
+            assert http.get("/", headers={"Origin": "https://example.invalid"}).status_code == 403
+            assert http.get("/", headers={"Host": "example.invalid"}).status_code == 403
+            root = http.get("/")
+            assert root.is_success and "FreeQuantDB" in root.text
+            assert root.headers["cache-control"] == "no-store"
+            js = http.get("/static/app.js", headers={"Accept-Encoding": "gzip"})
+            assert js.status_code == 200 and js.headers["content-encoding"] == "gzip"
+            assert http.get("/static/app.js", headers={"If-None-Match": js.headers["etag"]}).status_code == 304
+            part = http.get("/static/app.js", headers={"Range": "bytes=0-15"})
+            assert part.status_code == 206 and part.content == js.content[:16]
+            assert http.get("/api/console/layout").json()["data_dir"] == str(data_root)
+            assert http.get("/api/health").json()["status"] == "running"
+            restricted = http.post("/api/action/local_delete_preview", json={}, headers={"Via": "test-proxy"})
+            assert restricted.status_code == 404
+    finally:
+        client.call("shutdown")

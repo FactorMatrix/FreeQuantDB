@@ -14,12 +14,14 @@ import threading
 import time
 
 from filelock import FileLock, Timeout
-import uvicorn
 
 from fqdb.config import Config, DataRootUnavailable
 from fqdb.layout import runtime_path
 from fqdb.util import atomic_json
-from fqdb.backend.controllers.app import create_app
+from fqdb.backend.controllers.native import WorkerPorts
+from fqdb.backend.dashboard import Dashboard
+from fqdb.backend.spring import core
+from fqdb.frontend import STATIC_DIR
 from fqdb.backend.services.core import Owner
 from fqdb.backend.services.lifetime import Lifetime
 
@@ -97,16 +99,14 @@ def _serve(config, port, *, bt_port=None):
         lock.acquire(timeout=0)
     except Timeout:
         raise SystemExit("A worker already owns this data directory; use fqdb status/gateway")
-    owner = sock = monitor = overview = None
+    owner = monitor = overview = None
+    stopping = threading.Event()
+    signals = {}
     stop_monitor = threading.Event()
     endpoint_path = runtime_path(config.root, "state") / "service.json"
     try:
         container = bt_port is not None
         host = "0.0.0.0" if container else "127.0.0.1"
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.bind((host, port))
-        sock.listen(128)
         if container:
             settings = config.read()
             if settings["auto_seed"]:
@@ -122,29 +122,26 @@ def _serve(config, port, *, bt_port=None):
         owner.lifecycle_lock = threading.RLock()
         owner.lifecycle_stopping = False
         token = secrets.token_urlsafe(32)
-        app = create_app(owner, token, require_gateway_session=container, background_overview=True)
-        overview = app.state.overview
-
-        class WorkerServer(uvicorn.Server):
-            def handle_exit(self, sig, frame):
-                if self.should_exit and sig == signal.SIGINT:
-                    self.force_exit = True
-                # Uvicorn's default re-raises captured signals before returning
-                # to our finally block. Own the shutdown so native resume data,
-                # endpoint metadata and the data-root lock are released first.
-                owner.shutdown()
-
-        # Local management checks the socket peer, never a client-supplied address.
-        server = WorkerServer(uvicorn.Config(app, host=host, port=port, log_level="warning", proxy_headers=False))
-        owner.lifecycle_exiting = lambda: server.should_exit
-        url = f"http://127.0.0.1:{sock.getsockname()[1]}"
+        dashboard = Dashboard(owner, background_overview=True)
+        owner.overview = overview = dashboard.overview
+        ports = WorkerPorts(owner, dashboard, container)
+        owner.lifecycle_exiting = stopping.is_set
 
         def shutdown():
             owner.lifecycle_stopping = True
             owner.lifetime.close_all()
-            server.should_exit = True
+            stopping.set()
 
         owner.shutdown = shutdown
+        if threading.current_thread() is threading.main_thread():
+            for signum in (signal.SIGINT, signal.SIGTERM):
+                signals[signum] = signal.getsignal(signum)
+                signal.signal(signum, lambda sig, frame: stopping.set())
+        port = core.listen(ports, {
+            "port": port, "token": token, "container": container, "assets": str(STATIC_DIR),
+            "seedPeers": sorted(ports.seed_admin.peers) if ports.seed_admin else [],
+        })
+        url = f"http://127.0.0.1:{port}"
         owner.start()
         if container:
             owner.activate_background(explicit=True)
@@ -162,6 +159,7 @@ def _serve(config, port, *, bt_port=None):
             while not stop_monitor.wait(0.2):
                 try:
                     config.check_available()
+                    core.warm()
                     with owner.lock:
                         parent_pid = owner.seeding.parent_pid
                         if parent_pid is not None and not process_alive(parent_pid):
@@ -194,7 +192,15 @@ def _serve(config, port, *, bt_port=None):
         monitor = threading.Thread(target=supervise, name="fqdb-lifecycle", daemon=True)
         monitor.start()
         print(f"FreeQuantDB worker: {url} | data: {config.root}", flush=True)
-        server.run(sockets=[sock])
+        stopping.wait()
+        owner.lifecycle_stopping = True
+        # Finish HTTP responses (including a shutdown acknowledgement) before closing native handles.
+        deadline = time.monotonic() + 4
+        while time.monotonic() < deadline:
+            with owner.lifecycle_lock:
+                if not owner.lifecycle_requests:
+                    break
+            time.sleep(0.02)
     finally:
         stop_monitor.set()
         if monitor:
@@ -208,11 +214,9 @@ def _serve(config, port, *, bt_port=None):
         except DataRootUnavailable as exc:
             storage_unavailable(exc)
         finally:
-            from fqdb.backend.spring import core
-
             core.close()
-            if sock:
-                sock.close()
+            for signum, previous in signals.items():
+                signal.signal(signum, previous)
             try:
                 config.check_available()
             except DataRootUnavailable as exc:

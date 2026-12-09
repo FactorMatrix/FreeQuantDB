@@ -15,6 +15,7 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import org.freequantdb.core.catalog.CatalogController;
+import org.freequantdb.core.gateway.NativeBridge;
 import org.freequantdb.core.management.ManagementController;
 import org.springframework.boot.Banner;
 import org.springframework.context.annotation.Bean;
@@ -41,6 +42,8 @@ public class CoreApplication {
                 .logStartupInfo(false).run(args);
              var input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8))) {
             var mapper = context.getBean(ObjectMapper.class);
+            var nativeBridge = context.getBean(NativeBridge.class);
+            nativeBridge.connect(responses);
             var catalog = context.getBean(CatalogController.class);
             var management = context.getBean(ManagementController.class);
             // Catalog calculations and native scheduling have independent capacity.
@@ -49,11 +52,16 @@ public class CoreApplication {
             try {
                 String line;
                 while ((line = input.readLine()) != null) {
+                    if (line.startsWith("!")) {
+                        nativeBridge.complete(line);
+                        continue;
+                    }
                     var message = line;
                     var workers = message.startsWith("-") ? reads : decisions;
                     workers.execute(() -> respond(message, mapper, catalog, management, responses));
                 }
             } finally {
+                nativeBridge.disconnect();
                 reads.shutdown();
                 decisions.shutdown();
                 if (!reads.awaitTermination(15, TimeUnit.SECONDS)) reads.shutdownNow();

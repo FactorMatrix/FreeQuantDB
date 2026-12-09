@@ -1,0 +1,234 @@
+package org.freequantdb.core.gateway;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import org.freequantdb.core.management.ManagementDomain;
+import org.springframework.beans.factory.DisposableBean;
+import org.springframework.stereotype.Controller;
+
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+
+/** The public worker listener. Only named native operations may cross the private worker pipe. */
+@Controller
+public final class GatewayHttp implements ManagementDomain, DisposableBean {
+    static final TypeReference<Map<String, Object>> OBJECT = new TypeReference<>() {};
+    private final ObjectMapper json;
+    private final NativeBridge bridge;
+    private final GatewayPolicy access;
+    private HttpServer server;
+    private ExecutorService requests;
+    private Path assets;
+    private String token;
+    private boolean container;
+    private List<?> seedPeers;
+
+    public GatewayHttp(ObjectMapper json, NativeBridge bridge, GatewayPolicy access) {
+        this.json = json;
+        this.bridge = bridge;
+        this.access = access;
+    }
+
+    @Override public Set<String> operations() { return Set.of("http.listen"); }
+
+    @Override public synchronized Object handle(String operation, Map<String, Object> args) {
+        if (server != null) throw new IllegalStateException("HTTP listener already active");
+        try {
+            assets = Path.of((String) args.get("assets")).toRealPath();
+            token = (String) args.get("token");
+            container = Boolean.TRUE.equals(args.get("container"));
+            seedPeers = (List<?>) args.get("seedPeers");
+            server = HttpServer.create(new InetSocketAddress(container ? "0.0.0.0" : "127.0.0.1",
+                    ((Number) args.get("port")).intValue()), 128);
+        } catch (IOException e) {
+            throw new IllegalArgumentException("Cannot start workbench listener: " + e.getMessage(), e);
+        }
+        requests = new ThreadPoolExecutor(2, 64, 60, TimeUnit.SECONDS, new SynchronousQueue<>(), r -> {
+            Thread thread = new Thread(r, "fqdb-http");
+            thread.setDaemon(true);
+            return thread;
+        }, new ThreadPoolExecutor.CallerRunsPolicy());
+        server.setExecutor(requests);
+        server.createContext("/", this::serve);
+        server.start();
+        return Map.of("port", server.getAddress().getPort());
+    }
+
+    @Override public synchronized void destroy() {
+        if (server != null) server.stop(1);
+        if (requests != null) requests.shutdownNow();
+    }
+
+    private void serve(HttpExchange exchange) {
+        boolean entered = false;
+        try (exchange) {
+            var headers = exchange.getRequestHeaders();
+            String path = exchange.getRequestURI().getPath();
+            var authority = URI.create("http://" + headers.getFirst("Host"));
+            String cookie = "fqdb_" + (authority.getPort() == -1 ? 80 : authority.getPort());
+            boolean authenticated = authenticated(exchange, cookie);
+            var facts = new HashMap<String, Object>();
+            facts.put("path", path);
+            facts.put("host", authority.getHost());
+            facts.put("base", "http://" + authority.getRawAuthority());
+            facts.put("origin", headers.getFirst("Origin"));
+            facts.put("fetchSite", headers.getFirst("Sec-Fetch-Site"));
+            var peer = exchange.getRemoteAddress().getAddress();
+            facts.put("peer", peer.isLoopbackAddress() && peer.getAddress().length == 16 ? "::1" : peer.getHostAddress());
+            facts.put("forwarded", headers.keySet().stream().map(String::toLowerCase)
+                    .anyMatch(s -> Set.of("via", "forwarded", "x-real-ip").contains(s) || s.startsWith("x-forwarded-")));
+            facts.put("container", container);
+            facts.put("authenticated", authenticated);
+            facts.put("seedPeers", seedPeers);
+            var gate = (Map<?, ?>) access.handle("gateway.access", facts);
+            int status = (int) gate.get("status");
+            if (status != 200) {
+                respond(exchange, new NativeBridge.Reply(status, gate.get("body")));
+                return;
+            }
+            var permit = bridge.invoke("enter", Map.of("root", gate.get("checkRoot"), "gateway", gate.get("needsGateway")));
+            if (permit.status() != 200) {
+                respond(exchange, permit);
+                return;
+            }
+            entered = true;
+            GatewayContent.headers(exchange, path);
+            try {
+                route(exchange, path, cookie, authenticated, gate);
+            } catch (IllegalArgumentException e) {
+                respond(exchange, new NativeBridge.Reply(400, Map.of("error", String.valueOf(e.getMessage()))));
+            }
+        } catch (IOException | IllegalArgumentException e) {
+            // Disconnected browsers release their native request lease in the same way as completed responses.
+        } finally {
+            if (entered) {
+                try { bridge.invoke("leave", Map.of()); } catch (IOException ignored) { }
+            }
+        }
+    }
+
+    private boolean authenticated(HttpExchange exchange, String name) {
+        String supplied = exchange.getRequestHeaders().getFirst("Authorization");
+        if (supplied != null && supplied.startsWith("Bearer ")) supplied = supplied.substring(7);
+        if (supplied == null || supplied.isEmpty()) {
+            for (String line : exchange.getRequestHeaders().getOrDefault("Cookie", List.of())) {
+                for (String part : line.split(";")) {
+                    String item = part.strip();
+                    if (item.startsWith(name + "=")) supplied = item.substring(name.length() + 1);
+                }
+            }
+        }
+        return supplied != null && MessageDigest.isEqual(token.getBytes(StandardCharsets.UTF_8),
+                supplied.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private void route(HttpExchange x, String path, String cookie, boolean authenticated, Map<?, ?> gate) throws IOException {
+        var params = parameters(x.getRequestURI().getRawQuery());
+        String method = x.getRequestMethod();
+        if (method.equals("GET") || method.equals("HEAD")) {
+            if (path.equals("/")) {
+                String session = (String) params.getOrDefault("session", "");
+                if (container && !authenticated && !Boolean.TRUE.equals(bridge.invoke("lease.claim", Map.of("id", session)).value())) {
+                    GatewayContent.text(x, 401, "text/plain; charset=utf-8",
+                            "请运行 docker compose exec fqdb fqdb gateway --url-only 获取管理链接。");
+                    return;
+                }
+                var entry = bridge.invoke("entry", Map.of("id", session, "supplied", params.containsKey("session")));
+                if (entry.status() == 303) {
+                    x.getResponseHeaders().set("Location", "/");
+                    x.sendResponseHeaders(303, -1);
+                    return;
+                }
+                x.getResponseHeaders().set("Set-Cookie", cookie + "=" + token + "; Path=/; HttpOnly; SameSite=Strict");
+                GatewayContent.file(x, assets, "index.html", false);
+            } else if (path.startsWith("/static/")) {
+                GatewayContent.file(x, assets, path.substring(8), true);
+            } else if (Set.of("/api/health", "/api/status", "/api/reports", "/api/logs").contains(path)) {
+                respond(x, bridge.invoke(path.substring(5), Map.of()));
+            } else if (path.startsWith("/api/console/")) {
+                respond(x, bridge.invoke("view", Map.of("name", path.substring(13), "params", params,
+                        "local", gate.get("local"), "seed", gate.get("seed"))));
+            } else if (path.startsWith("/api/gateway/")) {
+                events(x, path.substring(13));
+            } else {
+                respond(x, new NativeBridge.Reply(404, Map.of("detail", "Not Found")));
+            }
+            return;
+        }
+        if (method.equals("POST")) {
+            Map<String, Object> body;
+            try {
+                body = json.readValue(x.getRequestBody(), OBJECT);
+                if (body == null) throw new IllegalArgumentException();
+            } catch (IOException | IllegalArgumentException e) {
+                respond(x, new NativeBridge.Reply(422, Map.of("detail", "Expected a JSON object")));
+                return;
+            }
+            if (path.startsWith("/api/action/")) {
+                respond(x, bridge.invoke("action", Map.of("name", path.substring(12), "body", body)));
+                return;
+            }
+            if (path.equals("/api/console/plan") || path.equals("/api/query")) {
+                var reply = bridge.invoke(path.endsWith("/plan") ? "plan" : "query", body);
+                if (reply.status() == 200 && path.equals("/api/query") && Boolean.TRUE.equals(body.get("export"))) {
+                    x.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"data.csv\"");
+                    GatewayContent.text(x, 200, "text/csv; charset=utf-8", (String) reply.value());
+                } else respond(x, reply);
+                return;
+            }
+        }
+        respond(x, new NativeBridge.Reply(404, Map.of("detail", "Not Found")));
+    }
+
+    private void events(HttpExchange x, String session) throws IOException {
+        var attached = bridge.invoke("lease.attach", Map.of("id", session));
+        if (attached.value() == null) {
+            respond(x, new NativeBridge.Reply(410, Map.of("error", "Gateway session has ended")));
+            return;
+        }
+        try {
+            x.getResponseHeaders().set("Content-Type", "text/event-stream; charset=utf-8");
+            x.sendResponseHeaders(200, 0);
+            var out = x.getResponseBody();
+            while (!Thread.currentThread().isInterrupted()) {
+                var state = bridge.invoke("lease.heartbeat", Map.of("id", session));
+                out.write(("data: " + json.writeValueAsString(state.value()) + "\n\n").getBytes(StandardCharsets.UTF_8));
+                out.flush();
+                if (!(state.value() instanceof Map<?, ?> lease) || !Boolean.TRUE.equals(lease.get("active"))) break;
+                try { Thread.sleep(2000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            }
+        } finally {
+            bridge.invoke("lease.detach", Map.of("id", session, "connection", attached.value()));
+        }
+    }
+
+    private void respond(HttpExchange x, NativeBridge.Reply result) throws IOException {
+        GatewayContent.bytes(x, result.status(), "application/json", json.writeValueAsBytes(result.value()), true);
+    }
+
+    private static Map<String, Object> parameters(String value) {
+        var out = new LinkedHashMap<String, Object>();
+        if (value != null) for (String pair : value.split("&")) {
+            String[] parts = pair.split("=", 2);
+            out.put(URLDecoder.decode(parts[0], StandardCharsets.UTF_8),
+                    parts.length == 2 ? URLDecoder.decode(parts[1], StandardCharsets.UTF_8) : "");
+        }
+        return out;
+    }
+}
