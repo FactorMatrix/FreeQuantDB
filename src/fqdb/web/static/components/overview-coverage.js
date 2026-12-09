@@ -7,7 +7,11 @@ const revisionLabel = label("revision");
 const legend = (items) => items.map(([text, mark]) =>
   `<span class="coverage-key"><i class="coverage-mark is-${mark}" aria-hidden="true"></i>${esc(text)}</span>`,
 ).join("");
-export const coverageLegend = legend([[localDownloadLabels.ready, "local"], [localDownloadLabels.missing, "missing"]]);
+const timelineLabels = { ...dataLabels, ...localDownloadLabels };
+export const coverageLegend = legend([
+  [timelineLabels.ready, "local"], [timelineLabels.missing, "missing"], [timelineLabels.empty, "empty"],
+  [timelineLabels.no_data, "no-data"], [timelineLabels.no_magnet, "no-magnet"],
+]);
 const dayLegend = legend([
   [`${dataLabels.data} · ${localDownloadLabels.ready}`, "local"],
   [`${dataLabels.data} · ${localDownloadLabels.missing}`, "missing"],
@@ -26,53 +30,54 @@ function coverageYears(row, currentYear) {
   return Array.from({ length: currentYear - first + 1 }, (_, i) => String(first + i).padStart(4, "0"));
 }
 
-function countDescription(ready, total) {
-  return `${num(ready)}/${num(total)} 个包就绪`;
+function timelineTick(period) {
+  if (period.length === 4) return period;
+  return `${Number(period.slice(-2))}${period.length === 6 ? "月" : "日"}`;
 }
 
-function packageProgress(ready, total) {
-  return `<progress class="coverage-progress" value="${ready}" max="${total || 1}" aria-hidden="true"></progress>`;
+function syncTimelineRange(strip) {
+  const slots = Array.from(strip.children);
+  const start = strip.scrollLeft;
+  const end = start + strip.clientWidth;
+  const visible = [
+    slots.find((slot) => slot.offsetLeft + slot.offsetWidth > start),
+    slots.findLast((slot) => slot.offsetLeft < end),
+  ];
+  $$("time", strip.nextElementSibling).forEach((time, i) => {
+    const slot = visible[i];
+    if (!slot) return;
+    const period = slot.dataset.coveragePeriod || slot.dataset.period;
+    time.dateTime = periodDate(period);
+    time.textContent = timelineTick(period);
+  });
 }
 
-function progressCell(row, years, level, title) {
-  const counts = {};
-  let lastYear = "";
-  let latestRevisionYear = "";
-  let firstPeriod = "", lastPeriod = "";
-  for (const year of years) {
-    const bucket = row.progress_by_year?.[year]?.[level] || {};
-    if (bucket.revision) latestRevisionYear = year;
-    for (const [state, value] of Object.entries(bucket)) {
-      counts[state] = (counts[state] || 0) + value;
-      lastYear = year;
-    }
-    const span = row.progress_spans_by_year?.[year]?.[level];
-    if (span) {
-      firstPeriod ||= span[0];
-      lastPeriod = span[1];
-    }
-  }
-  const total = count(counts);
-  const ready = counts.local || 0;
-  const revisions = counts.revision || 0;
-  const ratio = total ? `${num(ready)}/${num(total)}` : "—";
-  const status = total ? countDescription(ready, total) : "暂无单独收录的数据包";
-  const firstDate = periodDate(firstPeriod);
-  const lastDate = periodDate(lastPeriod);
-  const dates = firstDate === lastDate ? [firstDate] : [firstDate, lastDate];
-  const range = dates.join(" 至 ");
-  const rangeMarkup = dates.map((date) => `<time datetime="${esc(date)}">${esc(date)}</time>`)
-    .join('<span aria-hidden="true">–</span>');
-  const summary = [datasetLabel(row), categoryLabel(row, "frequency"), title, range, status].filter(Boolean).join(" · ");
-  return `<td><button type="button" class="coverage-progress-button${total ? "" : " is-empty"}"
-    data-coverage-level="${level}" data-coverage-focus-year="${esc(latestRevisionYear || lastYear)}"
-    ${revisions ? `data-revision-count="${revisions}"` : ""}
-    aria-haspopup="dialog" aria-controls="coverage-details" aria-label="${esc(summary)}" title="${esc(summary)}">
-    ${range ? `<span class="coverage-progress-range">${rangeMarkup}</span>` : ""}
-    <span class="coverage-progress-count">${ratio}</span>
-    ${revisions ? `<span class="coverage-revision-count">${revisionLabel} ${num(revisions)}</span>` : ""}
-    ${packageProgress(ready, total)}
-  </button></td>`;
+function timelineCell(row, level, title, yearAxis) {
+  const units = row.coverage_timeline[level];
+  const axis = level === "year" ? yearAxis : units.map(({ period }) => period);
+  if (!axis.length) return `<td data-coverage-level="${level}"><span class="muted">—</span></td>`;
+
+  const byPeriod = new Map(units.map((unit) => [unit.period, unit]));
+  const lastPeriod = units.at(-1)?.period;
+  const cells = axis.map((period) => {
+    const unit = byPeriod.get(period);
+    if (!unit) return `<span class="coverage-timeline-spacer" aria-hidden="true" data-period="${esc(period)}"></span>`;
+    const detail = [periodDate(period), timelineLabels[unit.status], unit.revision && revisionLabel].filter(Boolean).join(" · ");
+    return `<button type="button" class="coverage-timeline-cell" data-coverage-period="${esc(period)}"
+      data-coverage-status="${esc(unit.status)}" ${unit.revision ? "data-coverage-revision" : ""}
+      ${period === lastPeriod ? "" : 'tabindex="-1"'} aria-haspopup="dialog" aria-controls="coverage-details"
+      aria-label="${esc(detail)}" title="${esc(detail)}"></button>`;
+  }).join("");
+  const first = axis[0];
+  const last = axis.at(-1);
+  const ticks = (first === last ? [first] : [first, last]).map((period) =>
+    `<time datetime="${esc(periodDate(period))}">${esc(timelineTick(period))}</time>`,
+  ).join("");
+  const name = `${datasetLabel(row)} · ${categoryLabel(row, "frequency")} · ${title}`;
+  return `<td data-coverage-level="${level}">
+    <div class="coverage-timeline" role="group" aria-label="${esc(name)}">${cells}</div>
+    <div class="coverage-timeline-range">${ticks}</div>
+  </td>`;
 }
 
 function periodButton(row, level, focus, today) {
@@ -149,6 +154,10 @@ export function bindOverviewCoverage(ctx, root) {
 
   const byScope = new Map(rows.map((row) => [row.scope, row]));
   const currentYear = Number(ctx.summary.today?.slice(0, 4)) || new Date().getFullYear();
+  const firstYear = rows.reduce(
+    (first, row) => Math.min(first, Number(row.coverage_timeline.year[0]?.period || currentYear)), currentYear,
+  );
+  const yearAxis = Array.from({ length: currentYear - firstYear }, (_, i) => String(firstYear + i).padStart(4, "0"));
   const coverageTotal = $("#coverage-total", root);
   const status = $("#coverage-status", root);
   const heading = $("#coverage-selected-name", root);
@@ -175,9 +184,7 @@ export function bindOverviewCoverage(ctx, root) {
     matrix.innerHTML = `<table class="coverage-matrix" id="coverage-matrix" aria-label="各数据集的年月日覆盖进度">
       <thead><tr><th class="coverage-row-name" scope="col">数据集</th>
       ${coverageLevels.map(([, title, period]) => `<th scope="col">${title}<span class="coverage-period-caption">（${period}）</span></th>`).join("")}</tr></thead>
-      <tbody>${filteredRows.map((row) => {
-        const years = coverageYears(row, currentYear);
-        return `<tr data-coverage-row="${esc(row.scope)}">
+      <tbody>${filteredRows.map((row) => `<tr data-coverage-row="${esc(row.scope)}">
           <th scope="row" class="coverage-row-name">
             <button class="coverage-row-button" type="button" data-coverage-select="${esc(row.scope)}"
               aria-haspopup="dialog" aria-controls="coverage-details">
@@ -185,9 +192,13 @@ export function bindOverviewCoverage(ctx, root) {
               <span class="coverage-row-meta">${esc(categoryLabel(row, "frequency"))}${row.latest_published ? ` · <span class="coverage-row-date">目录至 <time>${esc(row.latest_published)}</time></span>` : ""}</span>
             </button>
           </th>
-          ${coverageLevels.map(([level, title]) => progressCell(row, years, level, title)).join("")}
-        </tr>`;
-      }).join("")}</tbody></table>`;
+          ${coverageLevels.map(([level, title]) => timelineCell(row, level, title, yearAxis)).join("")}
+        </tr>`).join("")}</tbody></table>`;
+    $$(".coverage-timeline", matrix).forEach((strip) => {
+      strip.onscroll = () => syncTimelineRange(strip);
+      strip.scrollLeft = strip.scrollWidth;
+      syncTimelineRange(strip);
+    });
   }
 
   function drawDetail(result, focus) {
@@ -218,7 +229,7 @@ export function bindOverviewCoverage(ctx, root) {
       <div class="coverage-stages">
         ${panel("year", "年", result.years, result.year, yearScope, today)}
         ${panel("month", "月", result.months, month, monthScope, today)}
-        ${panel("day", "日", result.days, today.replaceAll("-", ""), monthScope, today)}
+        ${panel("day", "日", result.days, focus.day || today.replaceAll("-", ""), monthScope, today)}
       </div>
       <div class="coverage-footer">
         <button class="text-link" id="coverage-open-dataset" type="button">查看数据集详情 →</button>
@@ -248,6 +259,8 @@ export function bindOverviewCoverage(ctx, root) {
         if (day.path) ctx.run(() => openPackage(ctx, day.path, { coverage: true }));
       };
     });
+    const selectedDay = $("[data-coverage-day][aria-pressed=true]", view);
+    if (focus.day && selectedDay) $("#coverage-day-detail", view).textContent = selectedDay.getAttribute("aria-label");
     $("#coverage-open-dataset", view).onclick = () => {
       ctx.state.year = result.year;
       ctx.state.month = null;
@@ -267,7 +280,8 @@ export function bindOverviewCoverage(ctx, root) {
     try {
       const years = coverageYears(current, currentYear);
       const params = {
-        dataset: current.dataset, frequency: current.frequency, first_year: years[0], last_year: years.at(-1), ...focus,
+        dataset: current.dataset, frequency: current.frequency, first_year: years[0], last_year: years.at(-1),
+        year: focus.year, month: focus.month,
       };
       let data = await ctx.api("coverage", params);
       if (!ctx.live() || !details.open || sequence !== request) return;
@@ -296,14 +310,34 @@ export function bindOverviewCoverage(ctx, root) {
     details.showModal();
     heading.focus();
     $(".coverage-details-body", details).scrollTop = 0;
-    return load({ year: button.dataset.coverageFocusYear || String(currentYear) }, undefined, button.hasAttribute("data-revision-count"));
+    const period = button.dataset.coveragePeriod || String(currentYear);
+    const focus = { year: period.slice(0, 4), month: period.slice(4, 6) };
+    if (period.length === 8) focus.day = period;
+    return load(focus, undefined, period.length === 4 && button.hasAttribute("data-coverage-revision"));
   }
 
   matrix.onclick = (event) => {
-    const button = event.target.closest("[data-coverage-select], [data-coverage-level]");
+    const button = event.target.closest("[data-coverage-select], button[data-coverage-period]");
     if (!button) return;
     const row = byScope.get(button.closest("[data-coverage-row]").dataset.coverageRow);
     ctx.run(() => openDetails(row, button));
+  };
+  matrix.onfocusin = (event) => {
+    const cell = event.target.closest("[data-coverage-period]");
+    if (!cell) return;
+    const previous = $("[data-coverage-period]:not([tabindex='-1'])", cell.parentElement);
+    if (previous && previous !== cell) previous.tabIndex = -1;
+    cell.tabIndex = 0;
+  };
+  matrix.onkeydown = (event) => {
+    const current = event.target.closest("[data-coverage-period]");
+    if (!current || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    const cells = $$("[data-coverage-period]", current.parentElement);
+    const index = cells.indexOf(current);
+    const next = event.key === "Home" ? 0 : event.key === "End" ? cells.length - 1
+      : index + (event.key === "ArrowLeft" ? -1 : 1);
+    event.preventDefault();
+    cells[next]?.focus();
   };
   $("#coverage-close-details", root).onclick = () => details.close();
   details.oncancel = (event) => event.preventDefault();

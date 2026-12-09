@@ -11,7 +11,7 @@ import pyarrow as pa
 from ...storage.descriptor_query import descriptor_schema, query_descriptor
 from ...storage.query import get_price
 from ...util import FQDBError, day
-from .coverage import dataset_coverage, event_dataset, period_progress, service_date
+from .coverage import coverage_timeline, dataset_coverage, event_dataset, service_date
 from .rows import page, task_row
 
 _WAITING_PEERS = {"waiting_peers", "waiting_metadata_peers"}
@@ -192,23 +192,21 @@ class CatalogViews:
             for task in self.owner.store.tasks(newest_first=True, visible_only=True)
         ]
         rows = []
+        today = service_date()
         for dataset in datasets:
             scoped = groups[dataset["scope"]]
             years = defaultdict(Counter)
             for package in scoped:
                 years[package["period"][:4]][package["status"]] += 1
-            events = event_dataset(dataset)
-            counts, spans = period_progress(scoped, events=events)
             rows.append(_scope_stats(dataset, scoped) | {
                 "years": dict(years),
-                "event_dataset": events,
-                "progress_by_year": counts,
-                "progress_spans_by_year": spans,
+                "event_dataset": event_dataset(dataset),
+                "coverage_timeline": coverage_timeline(dataset, scoped, today=today),
             })
         counts = Counter(p["status"] for p in packages)
         issues = [issue for issue in issues if issue["code"] in ("dataset_descriptor", "package_descriptor")]
         result = {
-            "today": service_date().isoformat(),
+            "today": today.isoformat(),
             "latest_daily_magnets": _latest_daily_magnets(datasets, packages),
             "totals": {
                 "registered": len(rows),

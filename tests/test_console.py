@@ -47,16 +47,22 @@ def console(client, view, **params):
     return response.json()
 
 
-def test_publishing_exposes_only_written_catalog_and_query_schema(console_client):
+def test_publishing_exposes_only_written_catalog_and_query_schema(console_client, monkeypatch):
     client, owner = console_client
+    monkeypatch.setattr("fqdb.web.dashboard.catalog.service_date", lambda: date(2026, 11, 14))
     summary = console(client, "summary")
     assert summary["totals"]["registered"] == 1
     assert summary["totals"]["published_datasets"] == 1
     assert summary["totals"]["local_files"] == 2
     row = summary["datasets"][0]
     assert row["event_dataset"] is False
-    assert row["progress_by_year"] == {"2026": {"year": {}, "month": {}, "day": {"local": 2}}}
-    assert row["progress_spans_by_year"] == {"2026": {"day": ["20261112", "20261113"]}}
+    assert row["coverage_timeline"]["year"] == []
+    assert row["coverage_timeline"]["month"][-1] == {"period": "202611", "status": "ready"}
+    assert row["coverage_timeline"]["day"][-3:] == [
+        {"period": "20261112", "status": "ready"},
+        {"period": "20261113", "status": "ready"},
+        {"period": "20261114", "status": "no_data"},
+    ]
     assert (row["market"], row["asset"], row["data_type"]) == ("cn", "stock", "base")
     assert row["status"] == "local" and row["published_rows"] == 4
     assert row["published_instruments"] is None, "Distinct instruments cannot be summed across packages"

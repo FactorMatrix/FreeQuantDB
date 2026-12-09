@@ -8,90 +8,76 @@ import pytest
 from fqdb.catalog.magnet_manifest import dataset_path, package_path
 from fqdb.service.core import Owner
 from fqdb.util import atomic_json
-from fqdb.web.dashboard.coverage import dataset_coverage, period_progress
+from fqdb.web.dashboard.coverage import coverage_timeline, dataset_coverage
 from gateway_helpers import loopback_config
 from test_magnet_web import _description, _index, _open
 
 
-def progress_package(period, status="local", *, first=None, last=None):
-    kind = {4: "year", 6: "month", 8: "day"}[len(period)]
-    prefix = "-".join(filter(None, [period[:4], period[4:6], period[6:]]))
+def timeline_package(period, daily_rows, *, local="available", magnet="available", status="local"):
     return {
         "period": period,
-        "period_kind": kind,
+        "daily_rows": daily_rows,
+        "start_date": min(day for day, rows in daily_rows.items() if rows),
+        "local_status": local,
+        "magnet_status": magnet,
         "status": status,
-        "start_date": first or prefix + {"year": "-01-01", "month": "-01", "day": ""}[kind],
-        "end_date": last or prefix + {"year": "-12-31", "month": "-28", "day": ""}[kind],
     }
 
 
-def test_annual_progress_counts_years_and_keeps_current_months_separate():
-    months = [progress_package(f"2026{number:02}") for number in range(1, 10)]
-    packages = [progress_package("2025"), progress_package("202509"), progress_package("20250911"), *months]
-    result, spans = period_progress(reversed(packages), events=False, current_year=2026)
-    assert result == {
-        "2025": {"year": {"local": 1}, "month": {}, "day": {}},
-        "2026": {"year": {}, "month": {"local": 9}, "day": {}},
-    }
-    assert spans == {"2025": {"year": ["2025", "2025"]}, "2026": {"month": ["202601", "202609"]}}
-    months.extend(progress_package(f"2026{number:02}") for number in range(10, 13))
-    current, bounds = period_progress([*months, progress_package("2026")], events=False, current_year=2026)
-    assert bounds == {"2026": {"month": ["202601", "202612"]}}
-    assert current["2026"] == {"year": {}, "month": {"local": 12}, "day": {}}
-
-
-def test_closed_year_requires_twelve_distinct_ready_months():
-    months = [progress_package(f"2025{number:02}") for number in range(1, 13)]
-    days = [progress_package("20251120"), progress_package("20251229")]
-
-    def progress(packages):
-        return period_progress(packages, events=False, current_year=2026)[0]["2025"]
-
-    # The December day lies beyond that month's listed coverage.
-    assert progress(months + days) == {"year": {"local": 1}, "month": {}, "day": {"local": 1}}
-    _, spans = period_progress(months + days, events=False, current_year=2026)
-    assert spans == {"2025": {"year": ["2025", "2025"], "day": ["20251229", "20251229"]}}
-    assert progress(months + [progress_package("2025", "revision")])["year"] == {"revision": 1}
-    assert progress(months[:-1] + days) == {"year": {}, "month": {"local": 11}, "day": {"local": 1}}
-    months[-1] = progress_package("202512", "revision")
-    assert progress(months + days + [progress_package("20251215")]) == {
-        "year": {"revision": 1}, "month": {"local": 11, "revision": 1}, "day": {"local": 2},
-    }
-
-
-def test_month_suppresses_only_covered_days_and_events_keep_native_units():
+def test_timeline_orders_calendar_slots_and_uses_the_most_specific_package():
     packages = [
-        progress_package("202409", first="2024-09-07", last="2024-09-24"),
-        progress_package("20240906"),
-        progress_package("20240912", "missing"),
-        progress_package("20240925", "anomaly"),
+        timeline_package("20260306", {"2026-03-06": 1}),
+        timeline_package("20260302", {"2026-03-02": 1}, local="new_version", status="revision"),
+        timeline_package("202403", {"2024-03-07": 1}, local="missing", status="missing"),
+        timeline_package("2022", {"2022-05-09": 1}),
+        timeline_package("2026", {"2026-02-14": 1, "2026-03-01": 1, "2026-03-02": 1, "2026-03-03": 0}),
     ]
-    assert period_progress(packages, events=False, current_year=2026)[0]["2024"] == {
-        "year": {}, "month": {"local": 1}, "day": {"local": 1, "missing": 1, "anomaly": 1},
-    }
-    packages.extend(progress_package(f"2024{number:02}") for number in range(1, 13) if number != 9)
-    packages.append(progress_package("2024", "missing"))
-    assert period_progress(packages, events=True, current_year=2026)[0]["2024"] == {
-        "year": {"missing": 1}, "month": {"local": 12}, "day": {"local": 1, "missing": 1, "anomaly": 1},
+    index = {"period_states": {"2026-03-02": "empty", "2026-03-04": "empty"}}
+    assert coverage_timeline(index, packages, today=date(2026, 3, 5)) == {
+        "year": [
+            {"period": "2022", "status": "ready"},
+            {"period": "2023", "status": "no_data"},
+            {"period": "2024", "status": "missing"},
+            {"period": "2025", "status": "no_data"},
+        ],
+        "month": [
+            {"period": "202601", "status": "no_data"},
+            {"period": "202602", "status": "ready"},
+            {"period": "202603", "status": "missing", "revision": True},
+        ],
+        "day": [
+            {"period": "20260301", "status": "ready"},
+            {"period": "20260302", "status": "missing", "revision": True},
+            {"period": "20260303", "status": "empty"},
+            {"period": "20260304", "status": "empty"},
+            {"period": "20260305", "status": "no_data"},
+        ],
     }
 
 
-def test_progress_ranges_include_missing_units_and_exclude_absorbed_units():
+def test_timeline_distinguishes_missing_magnets_from_unpublished_and_empty_days():
     packages = [
-        progress_package("20260715", "missing"),
-        progress_package("202610", "anomaly"),
-        progress_package("20260731"),
-        progress_package("20260701"),
-        progress_package("20260924", "no_peers"),
-        progress_package("202607", first="2026-07-01", last="2026-07-31"),
-        progress_package("202601", "missing"),
+        timeline_package("202603", {"2026-03-01": 1, "2026-03-03": 1}),
+        timeline_package("20260303", {"2026-03-03": 1}, local="missing", magnet="missing", status="pending"),
     ]
-    _, spans = period_progress(packages, events=False, current_year=2026)
-    assert spans == {"2026": {"month": ["202601", "202610"], "day": ["20260715", "20260924"]}}
-    _, spans = period_progress(packages, events=True, current_year=2026)
-    assert spans["2026"]["day"] == ["20260701", "20260924"]
-    _, spans = period_progress([progress_package("2026")], events=False, current_year=2026)
-    assert spans == {}
+    index = {"provided_range": {"start_date": "2026-03-01", "end_date": "2026-03-03"}}
+    timeline = coverage_timeline(index, packages, today=date(2026, 3, 4))
+    assert timeline["year"] == []
+    assert [cell["status"] for cell in timeline["month"]] == ["no_data", "no_data", "no_magnet"]
+    assert [cell["status"] for cell in timeline["day"]] == ["ready", "no_data", "no_magnet", "no_data"]
+
+
+def test_timeline_empty_year_requires_confirmed_full_range_and_is_bounded():
+    index = {
+        "provided_range": {"start_date": "1900-01-01", "end_date": "2025-01-02"},
+        "period_states": {"2025-01-01": "empty"},
+    }
+    today = date(2026, 1, 1)
+    years = coverage_timeline(index, [], today=today)["year"]
+    assert (len(years), years[0]["period"]) == (99, "1927")
+    assert years[-1] == {"period": "2025", "status": "no_data"}
+    index["period_states"]["2025-01-02"] = "empty"
+    assert coverage_timeline(index, [], today=today)["year"][-1] == {"period": "2025", "status": "empty"}
 
 
 def test_coverage_api_reads_only_selected_scope_and_never_verifies_payload(data_root, monkeypatch):

@@ -9,6 +9,8 @@ from ...catalog.calendar import published_days
 from ...util import FQDBError
 from ...validation.coverage import dates
 
+_DOWNLOAD_PRIORITY = ("no_magnet", "missing", "ready")
+
 
 def service_date():
     return date.today()
@@ -27,71 +29,71 @@ def event_dataset(index):
     return index.get("kind") == "event"
 
 
-def _covers(parent, child):
-    return (
-        parent is not None
-        and parent["status"] == "local"
-        and child["status"] == "local"
-        and parent["start_date"] <= child["start_date"] <= child["end_date"] <= parent["end_date"]
-    )
-
-
-def _progress_units(year, periods, events, current_year):
-    if events:
-        for p in periods.values():
-            yield p["period_kind"], p["period"], p["status"]
-        return
-
-    closed = int(year) < current_year
-    annual = periods.get(year) if closed else None
-    months = [p for p in periods.values() if p["period_kind"] == "month"]
-    twelve_listed = closed and len(months) == 12
-    assembled = twelve_listed and all(p["status"] == "local" for p in months)
-    annual_revision = annual and (annual["status"] == "revision" or annual.get("version_status") == "new_version")
-    if annual and (not assembled or annual_revision):
-        yield "year", year, annual["status"]
-    elif assembled:
-        yield "year", year, "local"
-    elif twelve_listed:
-        states = {p["status"] for p in months}
-        priority = ("revision", "anomaly", "no_peers", "downloading", "missing")
-        yield "year", year, next((status for status in priority if status in states), "pending")
-
-    for p in months:
-        if not assembled and not _covers(annual, p):
-            yield "month", p["period"], p["status"]
-    for p in periods.values():
-        if p["period_kind"] == "day" and not (
-            _covers(annual, p) or _covers(periods.get(p["period"][:6]), p)
-        ):
-            yield "day", p["period"], p["status"]
-
-
-def period_progress(packages, *, events, current_year=None):
-    """Count displayed periods and bound each denominator by its first and last period."""
-    current_year = service_date().year if current_year is None else current_year
-    grouped = defaultdict(dict)
-    for p in packages:
-        grouped[p["period"][:4]][p["period"]] = p
-    counts_by_year = {}
-    spans_by_year = {}
-    for year, periods in grouped.items():
-        counts = {kind: Counter() for kind in ("year", "month", "day")}
-        spans = {}
-        for kind, period, status in _progress_units(year, periods, events, current_year):
-            counts[kind][status] += 1
-            first, last = spans.get(kind, (period, period))
-            spans[kind] = [min(first, period), max(last, period)]
-        counts_by_year[year] = counts
-        if spans:
-            spans_by_year[year] = spans
-    return counts_by_year, spans_by_year
-
-
 def _download_status(package):
     if package["local_status"] == "available":
         return "ready"
     return "missing" if package["magnet_status"] == "available" else "no_magnet"
+
+
+def _timeline_periods(today, first_year):
+    year, month = today.year, today.month
+    return {
+        "year": [(f"{y:04}", date(y, 1, 1), date(y, 12, 31)) for y in range(first_year, year)],
+        "month": [
+            (f"{year:04}{m:02}", date(year, m, 1), min(today, date(year, m, monthrange(year, m)[1])))
+            for m in range(1, month + 1)
+        ],
+        "day": [(f"{year:04}{month:02}{d:02}", date(year, month, d), date(year, month, d))
+                for d in range(1, today.day + 1)],
+    }
+
+
+def coverage_timeline(index, packages, *, today):
+    """Build calendar slots with the availability of the most specific declared records."""
+    states = index.get("period_states", {})
+    provided = index.get("provided_range", {})
+    declarations = [p["start_date"] for p in packages] + list(states) + list(provided.values())
+    earliest = min(declarations, default=today.isoformat())
+    first_year = max(today.year - 99, int(earliest[:4]))
+    slots = _timeline_periods(today, first_year)
+    counts = {period: Counter() for items in slots.values() for period, _, _ in items}
+    first_date = max(f"{min(first_year, today.year):04}-01-01", provided.get("start_date", "0001-01-01"))
+    last_date = min(today.isoformat(), provided.get("end_date", "9999-12-31"))
+    actual = published_days(packages, first_date, last_date)
+    daily_status = {
+        day: "empty" for day, state in states.items() if state == "empty" and first_date <= day <= last_date
+    }
+    daily_status.update({day: _download_status(p) if rows else "empty" for day, (p, rows) in actual.items()})
+
+    def displayed_periods(day):
+        compact = day.replace("-", "")
+        return (compact[:length] for length in (4, 6, 8) if compact[:length] in counts)
+
+    for day, status in daily_status.items():
+        for period in displayed_periods(day):
+            counts[period][status] += 1
+
+    revisions = {
+        period
+        for p in packages if p["status"] == "revision"
+        for day, rows in p["daily_rows"].items() if rows and first_date <= day <= last_date
+        for period in displayed_periods(day)
+    }
+    lower, upper = date.fromisoformat(first_date), date.fromisoformat(last_date)
+    result = {}
+    for kind, periods in slots.items():
+        cells = []
+        for period, start, end in periods:
+            tally = counts[period]
+            available = next((status for status in _DOWNLOAD_PRIORITY if tally[status]), None)
+            expected = (min(upper, end) - max(lower, start)).days + 1
+            status = available or ("empty" if expected > 0 and tally["empty"] == expected else "no_data")
+            cell = {"period": period, "status": status}
+            if period in revisions:
+                cell["revision"] = True
+            cells.append(cell)
+        result[kind] = cells
+    return result
 
 
 def _day_result(period, package, rows):
@@ -197,7 +199,7 @@ def dataset_coverage(store, index, packages, first_year=None, last_year=None, ye
             else:
                 empty_days += 1
         all_declared = bool(data_days or empty_days) and not missing_days
-        download_status = next((status for status in ("no_magnet", "missing", "ready") if status in downloads), None)
+        download_status = next((status for status in _DOWNLOAD_PRIORITY if status in downloads), None)
         row = {
             "period": period,
             "counts": dict(counts.get(period, {})),

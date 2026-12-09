@@ -101,16 +101,29 @@ def prepare_periods(root):
     )
     events_index = config.root / "catalog" / dataset_path("xx/stock/finance/events")
     atomic_json(events_index, json.loads(events_index.read_bytes()) | {"labels": {"frequency": "事件更新"}})
+    calendar_scope = "xx/market/calendar/daily"
+    today = date.today()
+    current_month = today.strftime("%Y%m")
     add_sparse_scope(
-        "xx/market/calendar/daily", "合成日历", "date",
+        calendar_scope, "合成日历", "date",
         {f"202405{n:02}": [f"2024-05-{n:02}"] for n in range(1, 19)}
-        | {"20030514": ["2003-05-14"], "20260203": ["2026-02-03"], "20260205": ["2026-02-05"]},
+        | {
+            "20030514": ["2003-05-14"],
+            "20260203": ["2026-02-03"],
+            "20260205": ["2026-02-05"],
+            current_month: [today.replace(day=1).isoformat()],
+        },
     )
+    if today.day >= 3:
+        archive_path = config.root / "catalog" / package_path(calendar_scope, current_month)
+        archive = json.loads(archive_path.read_bytes())
+        archive["daily_rows"][today.replace(day=3).isoformat()] = 0
+        atomic_json(archive_path, archive)
     atomic_json(
-        config.root / "catalog" / package_path("xx/market/calendar/daily", "20240519"),
+        config.root / "catalog" / package_path(calendar_scope, "20240519"),
         package("2024-05-19", "2024-05-19", 1200, "magnet:?xt=urn:btih:" + "66" * 20),
     )
-    calendar_index = config.root / "catalog" / dataset_path("xx/market/calendar/daily")
+    calendar_index = config.root / "catalog" / dataset_path(calendar_scope)
     calendar = json.loads(calendar_index.read_bytes())
     calendar["period_states"] = {
         day: "empty" for n in range(365)
@@ -148,6 +161,10 @@ def expect_tile(tile, state, rows=None, *, download=None):
         expect(local).to_have_text(download_labels[download])
         expect(tile).to_have_attribute("title", re.compile(f" · {download_labels[download]}$"))
         expect(tile).to_have_attribute("aria-label", re.compile(f" · {download_labels[download]}$"))
+
+
+def timeline_cell(row, level, period):
+    return row.locator(f'td[data-coverage-level="{level}"] button[data-coverage-period="{period}"]')
 
 
 def calendar_background(element):
@@ -232,7 +249,7 @@ def check_revision_download(browser, root):
         page.on("pageerror", lambda exc: errors.append(str(exc)))
         try:
             row = page.locator(f'#coverage-matrix [data-coverage-row="{scope}"]')
-            annual_progress = row.locator('[data-coverage-level="year"]')
+            annual_progress = timeline_cell(row, "year", archive)
             details = page.locator("#coverage-details:modal")
             year = details.locator('[data-coverage-year="2024"]')
             month = details.locator('[data-coverage-month="202402"]')
@@ -240,8 +257,8 @@ def check_revision_download(browser, root):
             package_detail = page.locator("#package-detail")
 
             page.goto(addr)
-            expect(annual_progress).to_have_attribute("data-revision-count", "1")
-            expect(annual_progress.locator(".coverage-revision-count")).to_have_text("需替换 1")
+            expect(annual_progress).to_have_attribute("data-coverage-status", "missing")
+            expect(annual_progress).to_have_attribute("data-coverage-revision", re.compile(".*"))
             annual_progress.click()
             expect(year).to_have_attribute("data-needs-overwrite", re.compile(".*"))
             expect(month).to_have_attribute("data-needs-overwrite", re.compile(".*"))
@@ -283,7 +300,8 @@ def check_revision_download(browser, root):
             assert sha256(local) == revised["sha256"]
 
             page.reload()
-            expect(annual_progress.locator(".coverage-revision-count")).to_have_count(0)
+            expect(annual_progress).to_have_attribute("data-coverage-status", "ready")
+            assert annual_progress.get_attribute("data-coverage-revision") is None
             annual_progress.click()
             expect_tile(year, "data", 6, download="ready")
             expect_tile(month, "data", 6, download="ready")
@@ -300,11 +318,12 @@ def check_revision_download(browser, root):
 
 def check_explicit_close(page):
     page.set_viewport_size({"width": 2000, "height": 900})
-    trigger = page.locator('#coverage-matrix [data-coverage-row="cn/stock/base/1d"] [data-coverage-level="day"]')
+    market = page.locator('#coverage-matrix [data-coverage-row="cn/stock/base/1d"]')
+    trigger = timeline_cell(market, "day", date.today().strftime("%Y%m%d"))
     details = page.locator("dialog#coverage-details")
     trigger.scroll_into_view_if_needed()
     button = trigger.bounding_box()
-    x, y = button["x"] + button["width"] - 3, button["y"] + button["height"] / 2
+    x, y = button["x"] + button["width"] / 2, button["y"] + button["height"] / 2
     page.mouse.click(x, y)
     previous = details.locator('[data-coverage-year="2025"]')
     expect(previous).to_be_visible()
@@ -344,7 +363,8 @@ def check_dialog_size(page, *, touch=False, short=False):
         else:
             button.click()
 
-    trigger = page.locator('#coverage-matrix [data-coverage-row="cn/stock/base/1d"] [data-coverage-level="month"]')
+    market = page.locator('#coverage-matrix [data-coverage-row="cn/stock/base/1d"]')
+    trigger = timeline_cell(market, "month", date.today().strftime("%Y%m"))
     details = page.locator("#coverage-details")
     status = details.locator("#coverage-status")
     held = []
@@ -552,33 +572,24 @@ def check_boards(page, root):
     events = "xx/stock/finance/events"
     calendar = "xx/market/calendar/daily"
     declared = "xx/stock/notices/daily"
-    archived_market = "1/1" if date.today().year > 2026 else "—"
+    today = date.today()
+    current_month = today.strftime("%Y%m")
 
     def row(scope):
         return matrix.locator(f'tr[data-coverage-row="{scope}"]')
 
-    def progress(scope, level):
-        return row(scope).locator(f'button[data-coverage-level="{level}"]')
+    def timeline(scope, level):
+        return row(scope).locator(f'td[data-coverage-level="{level}"] button[data-coverage-period]')
 
-    def expect_progress(scope, year, month, day):
-        for level, value in (("year", year), ("month", month), ("day", day)):
-            button = progress(scope, level)
-            expect(button.locator(".coverage-progress-count")).to_have_text(value)
-            bar = button.locator("progress")
-            expect(bar).to_be_visible()
-            if value != "—":
-                ready, total = value.split("/")
-                expect(bar).to_have_attribute("value", ready)
-                expect(bar).to_have_attribute("max", total)
+    def expect_periods(scope, level, periods):
+        buttons = timeline(scope, level)
+        expect(buttons).to_have_count(len(periods))
+        assert buttons.evaluate_all("items => items.map(button => button.dataset.coveragePeriod)") == periods
 
-    def expect_periods(scope, level, *periods):
-        dates = progress(scope, level).locator(".coverage-progress-range time")
-        expect(dates).to_have_count(len(periods))
-        for index, period in enumerate(periods):
-            date_label = dates.nth(index)
-            expect(date_label).to_be_visible()
-            expect(date_label).to_have_text(period)
-            expect(date_label).to_have_attribute("datetime", period)
+    def expect_cell(scope, level, period, status):
+        cell = timeline_cell(row(scope), level, period)
+        expect(cell).to_have_attribute("data-coverage-status", status)
+        return cell
 
     def scope_button(scope):
         return row(scope).locator(f'button[data-coverage-select="{scope}"]')
@@ -599,6 +610,7 @@ def check_boards(page, root):
 
     expect(matrix.locator("tr[data-coverage-row]")).to_have_count(5)
     expect(matrix.get_by_role("columnheader")).to_have_text(["数据集", "年（往年）", "月（本年）", "日（本月）"])
+    expect(matrix.locator("progress")).to_have_count(0)
     expect(matrix.locator("[data-coverage-year]")).to_have_count(0)
     expect(page.locator("#coverage-year-pages")).to_have_count(0)
     expect(details_panel).to_have_count(1)
@@ -607,7 +619,7 @@ def check_boards(page, root):
     expect(page.locator("#coverage-mode")).to_have_count(0)
     expect(page.locator("[data-coverage-settings], #coverage-settings-dialog")).to_have_count(0)
     expect(page.get_by_role("button", name=re.compile("显示范围"))).to_have_count(0)
-    expect_progress(declared, "—", "—", "—")
+    expect_cell(declared, "day", today.strftime("%Y%m%d"), "no_data")
     scope_button(declared).click()
     expect_years(2001)
     desktop_year_rows = check_year_layout(details_panel)
@@ -626,31 +638,59 @@ def check_boards(page, root):
     check_calendar_stages(details_panel)
     close_details(scope_button(market))
     check_record_counts(page, root)
+    this_year_months = [f"{today.year:04}{n:02}" for n in range(1, today.month + 1)]
+    this_month_days = [f"{current_month}{n:02}" for n in range(1, today.day + 1)]
     for scope in (market, events, calendar):
         expect(row(scope)).to_be_visible()
-        levels = row(scope).locator("button[data-coverage-level]")
-        assert levels.evaluate_all("items => items.map(button => button.dataset.coverageLevel)") == [
+        levels = row(scope).locator("td[data-coverage-level]")
+        assert levels.evaluate_all("items => items.map(cell => cell.dataset.coverageLevel)") == [
             "year", "month", "day",
         ]
-    year = progress(market, "year")
-    expect_progress(market, archived_market, "0/1", "2/2")
-    expect_progress(events, "1/1", "—", "2/2")
-    expect_progress(calendar, "—", "—", "21/22")
-    expect_periods(market, "year", *(["2026"] if archived_market != "—" else []))
-    expect_periods(market, "month", "2026-11")
-    expect_periods(market, "day", "2024-05-14", "2026-11-18")
-    expect_periods(events, "year", "2024")
-    expect_periods(events, "month")
-    expect_periods(events, "day", "2026-03-18", "2026-11-03")
-    expect_periods(calendar, "day", "2003-05-14", "2026-02-05")
-    # Different levels on a single row open the latest year contributing to that level.
-    for level, focus in (("year", "2024"), ("month", "2026"), ("day", "2026")):
-        button = progress(events, level)
-        button.click()
-        expect(tile("year", focus)).to_have_attribute("aria-pressed", "true")
-        close_details(button)
+        expect_periods(scope, "month", this_year_months)
+        expect_periods(scope, "day", this_month_days)
+    expect_periods(calendar, "year", [str(year) for year in range(2003, today.year)])
+    old = expect_cell(calendar, "year", "2003", "ready")
+    gap = expect_cell(calendar, "year", "2004", "no_data")
+    newer = expect_cell(calendar, "year", "2024", "missing")
+    assert old.bounding_box()["x"] < gap.bounding_box()["x"] < newer.bounding_box()["x"]
+    assert len({tuple(calendar_background(cell)) for cell in (old, gap, newer)}) == 3
+    expect_cell(market, "year", "2024", "ready")
+    expect_cell(market, "year", "2025", "no_data")
+    if today.year == 2026:
+        expect_cell(market, "month", "202602", "ready")
+        expect_cell(market, "month", "202609", "no_data")
+        expect_cell(market, "month", "202611", "missing")
+    expect_cell(calendar, "month", current_month, "ready")
+    first_day = expect_cell(calendar, "day", current_month + "01", "ready")
+    if today.day >= 2:
+        second_day = expect_cell(calendar, "day", current_month + "02", "no_data")
+    if today.day >= 3:
+        expect_cell(calendar, "day", current_month + "03", "empty")
+    calendar_days = timeline_cell(row(calendar), "day", today.strftime("%Y%m%d"))
+    calendar_days.focus()
+    calendar_days.press("Home")
+    expect(first_day).to_be_focused()
+    if today.day >= 2:
+        first_day.press("ArrowRight")
+        expect(second_day).to_be_focused()
+        second_day.press("End")
+        expect(calendar_days).to_be_focused()
+    first_day.click()
+    expect(tile("year", str(today.year))).to_have_attribute("aria-pressed", "true")
+    expect(tile("month", current_month)).to_have_attribute("aria-pressed", "true")
+    expect(tile("day", current_month + "01")).to_have_attribute("aria-pressed", "true")
+    close_details(first_day)
+    calendar_month = timeline_cell(row(calendar), "month", current_month)
+    calendar_month.click()
+    expect(tile("month", current_month)).to_have_attribute("aria-pressed", "true")
+    close_details(calendar_month)
+    event_year = expect_cell(events, "year", "2024", "ready")
+    event_year.click()
+    expect(tile("year", "2024")).to_have_attribute("aria-pressed", "true")
+    close_details(event_year)
     page.screenshot(path=str(root / "matrix-all-scopes.png"), full_page=True)
-    year.click()
+    market_details = timeline_cell(row(market), "year", "2026") if today.year > 2026 else scope_button(market)
+    market_details.click()
     expect(page.locator("#coverage-details:modal")).to_be_visible()
     expect(coverage.locator('[data-coverage-stage="year"] h3')).to_be_visible()
     expect_years(2024)
@@ -694,7 +734,7 @@ def check_boards(page, root):
     for period in ("20260203", "20260205"):
         expect_tile(tile("day", period), "data", 3, download="ready")
     expect_tile(tile("day", "20260204"), "empty")
-    close_details(year)
+    close_details(market_details)
 
     scope_button(events).click()
     expect(page.locator("#coverage-details:modal")).to_be_visible()
@@ -719,12 +759,13 @@ def check_boards(page, root):
     expect(tile("year", "2025")).to_have_attribute("aria-pressed", "true")
     expect(tile("month", "202501").locator(".coverage-period-state")).to_have_text("无数据")
     close_details(scope_button(events))
-    calendar_days = progress(calendar, "day")
     calendar_days.click()
     expect_years(2003)
-    expect(tile("year", "2026")).to_have_attribute("aria-pressed", "true")
+    expect(tile("day", today.strftime("%Y%m%d"))).to_have_attribute("aria-pressed", "true")
     expect_tile(tile("year", "2024"), "data", 19, download="missing")
     expect(page.locator("#coverage-selected-name")).to_contain_text("合成日历")
+    if today.year != 2026:
+        tile("year", "2026").click()
     tile("month", "202602").click()
     expect_tile(tile("day", "20260203"), "data", 1, download="ready")
     expect_tile(tile("day", "20260205"), "data", 1, download="ready")
@@ -732,13 +773,9 @@ def check_boards(page, root):
     close_details(calendar_days)
     page.set_viewport_size({"width": 390, "height": 844})
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-    assert row(calendar).locator("[data-coverage-level]").evaluate_all("""buttons =>
-        buttons.every(button => button.getBoundingClientRect().left >= 0
-            && button.getBoundingClientRect().right <= innerWidth)""")
-    assert row(calendar).locator(".coverage-progress-range time").evaluate_all("""dates => dates.every(date => {
-        const cell = date.closest('button').getBoundingClientRect(), text = date.getBoundingClientRect();
-        return text.left >= cell.left - 1 && text.right <= cell.right + 1;
-    })""")
+    for cell in (old, calendar_days):
+        cell.scroll_into_view_if_needed()
+        expect(cell).to_be_in_viewport()
     page.screenshot(path=str(root / "coverage-matrix-mobile.png"), full_page=True)
     # A saved range from an earlier workbench session must not hide historical packages.
     page.evaluate(
@@ -748,6 +785,14 @@ def check_boards(page, root):
     page.reload()
     expect(details_panel).to_be_hidden()
     expect(matrix.locator("tr[data-coverage-row]")).to_have_count(5)
+    year_band = row(calendar).locator('[data-coverage-level="year"]')
+    year_strip = year_band.locator(".coverage-timeline")
+    ticks = year_band.locator(".coverage-timeline-range time")
+    assert year_strip.evaluate("el => el.scrollLeft > 0")
+    expect(ticks.last).to_have_text(str(today.year - 1))
+    assert int(ticks.first.inner_text()) > 2001
+    year_strip.evaluate("el => { el.scrollLeft = 0; }")
+    expect(ticks.first).to_have_text("2001")
     scope_button(calendar).click()
     expect_years(2003)
     assert check_year_layout(details_panel) > desktop_year_rows

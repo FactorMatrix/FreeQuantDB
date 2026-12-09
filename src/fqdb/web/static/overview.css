@@ -98,7 +98,6 @@
 .coverage-matrix {
   --name-width: 28%;
   --cell-padding: 6px;
-  --progress-padding: 8px;
   table-layout: fixed;
   width: 100%;
   border-collapse: separate;
@@ -112,7 +111,7 @@
   border-bottom: 1px solid var(--line);
 }
 .coverage-matrix thead th {
-  padding: 6px calc(var(--cell-padding) + var(--progress-padding) + 1px);
+  padding: 6px var(--cell-padding);
   background: var(--subtle);
   color: var(--muted);
   font-size: 11px;
@@ -170,66 +169,62 @@
 .coverage-row-date time {
   white-space: nowrap;
 }
-.coverage-progress-button {
+.coverage-timeline {
+  position: relative;
   display: flex;
-  flex-wrap: wrap;
-  align-content: center;
-  align-items: baseline;
-  gap: 3px 7px;
-  width: 100%;
-  min-height: 38px;
-  padding: 4px var(--progress-padding);
-  border: 1px solid transparent;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--fg);
-  text-align: start;
+  gap: 1px;
+  padding-block: 2px;
+  overflow-x: auto;
+  scrollbar-width: thin;
 }
-.coverage-progress-count {
-  margin-inline-start: auto;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.2;
-  text-align: end;
-  white-space: normal;
-  overflow-wrap: anywhere;
+.coverage-timeline-cell, .coverage-timeline-spacer {
+  flex: 1 0 4px;
+  height: 13px;
 }
-.coverage-progress-button.is-empty .coverage-progress-count {
-  color: var(--muted);
-  font-weight: 400;
+.coverage-timeline-cell {
+  min-height: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  background: var(--card);
 }
-.coverage-progress-range {
+.coverage-timeline-cell[data-coverage-status="ready"] {
+  border-color: var(--coverage-ready-bg);
+  background: var(--coverage-ready-bg);
+}
+.coverage-timeline-cell[data-coverage-status="missing"], .coverage-matrix-footer .coverage-mark.is-missing {
+  border-color: var(--coverage-download-border);
+  background: var(--coverage-download-border);
+}
+.coverage-timeline-cell[data-coverage-status="empty"] {
+  border-color: var(--coverage-empty-border);
+  background: var(--coverage-empty-bg);
+}
+.coverage-timeline-cell[data-coverage-status="no_data"] {
+  border-color: var(--muted);
+  border-style: dashed;
+}
+.coverage-timeline-cell[data-coverage-status="no_magnet"], .coverage-mark.is-no-magnet {
+  border-color: var(--muted);
+  background: var(--muted);
+}
+.coverage-timeline-cell:hover, .coverage-timeline-cell:focus-visible {
+  outline: 1px solid var(--blue);
+  outline-offset: -1px;
+}
+.coverage-timeline-range {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0 3px;
-  max-width: 100%;
+  justify-content: space-between;
+  gap: 1px;
   color: var(--muted);
-  font-size: 11px;
-  line-height: 1.35;
+  font-size: 10px;
+  line-height: 1.4;
 }
-.coverage-progress-range time {
+.coverage-timeline-range time {
   white-space: nowrap;
 }
-.coverage-progress-button .coverage-progress {
-  display: block;
-  flex: 0 0 100%;
-  min-width: 0;
-  height: 5px;
-  margin-top: 2px;
-  border-radius: 3px;
-  overflow: hidden;
-}
-.coverage-revision-count {
-  flex-basis: 100%;
-  color: var(--bad);
-  font-size: 11px;
-  font-weight: 600;
-  text-align: end;
-}
-.coverage-progress-button:hover, .coverage-progress-button:focus-visible {
-  border-color: var(--blue-border);
-  background: var(--blue-bg);
-  color: var(--blue);
+.coverage-timeline-range time:only-child {
+  margin-inline-start: auto;
 }
 .coverage-details {
   --coverage-week-height: 3.5rem;
@@ -467,18 +462,6 @@
 }
 .coverage-mark.is-no-data, .coverage-mark.is-missing { border-width: 1px; }
 .coverage-mark.is-missing { border-style: solid; }
-.coverage-progress {
-  appearance: none;
-  width: 100%;
-  height: 6px;
-  border: 0;
-  border-radius: 2px;
-  background: var(--line);
-  accent-color: var(--cell-local);
-}
-.coverage-progress::-webkit-progress-bar { background: var(--line); }
-.coverage-progress::-webkit-progress-value { background: var(--cell-local); }
-.coverage-progress::-moz-progress-bar { background: var(--cell-local); }
 .coverage-footer {
   display: flex;
   align-items: center;
@@ -574,7 +557,6 @@
   .coverage-matrix {
     --name-width: 37%;
     --cell-padding: 2px;
-    --progress-padding: 4px;
   }
   .coverage-matrix thead th:nth-child(2) { width: 15%; }
   .coverage-matrix thead th:nth-child(3) { width: 22%; }
@@ -584,12 +566,10 @@
   }
   .coverage-matrix .coverage-row-name { padding-inline: 9px 7px; }
   .coverage-matrix .coverage-row-meta { font-size: 10px; }
-  .coverage-progress-count { font-size: 11px; }
+  .coverage-timeline-range { font-size: 9px; }
 }
 @media (max-width: 360px) {
   .coverage-matrix {
     --cell-padding: 1px;
-    --progress-padding: 0px;
   }
-  .coverage-progress-range { column-gap: 1px; }
 }
