@@ -337,5 +337,18 @@ def test_provider_status_excludes_uploads_from_unrelated_download_handles(data_r
         owner.seeding.refresh_candidates()
         result = owner.seeding.status()
         assert result["eligible"] == 2 and result["status"] == "waiting_peers"
+
+        current, moved = owner.seeding._candidates
+        owner._engine.moves[moved] = True
+        snapshots = [
+            {"id": current, "seeding": True, "peers": 0, "upload_rate": 0},
+            {"id": moved, "seeding": True, "peers": 2, "upload_rate": 1},
+            {"id": "SYNTHETIC-unrelated-download", "seeding": True, "peers": 3, "upload_rate": 500},
+        ]
+        for item in owner._engine.handles.values():
+            item.status = lambda: pytest.fail("native handle was read twice in the same view")
+        assert owner.seeding.status(snapshots)["status"] == "waiting_peers"
+        snapshots[0].update(peers=1, upload_rate=2)
+        assert owner.seeding.status(snapshots)["status"] == "sharing"
     finally:
         owner.close()

@@ -334,7 +334,8 @@ class Owner:
 
     def status(self):
         with self.lock:
-            provision = self.seeding.status()
+            transfers = self.transfer_status()
+            provision = self.seeding.status(transfers)
             return {
                 "data_dir": str(self.config.root),
                 "background_active": self.background_active,
@@ -347,7 +348,7 @@ class Owner:
                 "listen_port": self._engine.session.listen_port()
                 if self._engine is not None and self._engine.session is not None
                 else None,
-                "transfers": self.transfer_status(),
+                "transfers": transfers,
                 "settings": self.config.read(),
                 **self.upload_policy_status(),
                 "last_error": self.last_error,

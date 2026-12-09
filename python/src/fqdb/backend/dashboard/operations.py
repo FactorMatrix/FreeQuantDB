@@ -35,7 +35,7 @@ class OperationViews:
                     )
             return {
                 "provider": self.owner.seeding.enabled,
-                "provision": self.owner.seeding.status(),
+                "provision": self.owner.seeding.status(transfers),
                 "provider_issues": self.owner.seeding.issues,
                 "settings": self.owner.config.read(),
                 "transfers": transfers,

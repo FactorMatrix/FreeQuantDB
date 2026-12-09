@@ -240,21 +240,37 @@ class Seeding:
             issues.append(issue)
         return ready, issues
 
-    def status(self):
-        candidates = self._candidates
+    def _upload_activity(self, transfers):
         engine = self.owner._engine
-        states = [
-            h.status() for identity, h in engine.handles.items()
-            if identity in candidates and h.is_valid() and identity not in engine.moves
-        ] if self.enabled and candidates is not None and engine is not None else []
-        seeding = [state for state in states if state.is_seeding]
+        candidates = self._candidates
+        if not self.enabled or not candidates or engine is None:
+            return {}
+        if transfers is None:
+            states = (
+                handle.status() for identity, handle in engine.handles.items()
+                if identity in candidates and identity not in engine.moves and handle.is_valid()
+            )
+            observations = ((s.upload_rate, s.num_peers) for s in states if s.is_seeding)
+        else:
+            observations = (
+                (row["upload_rate"], row["peers"]) for row in transfers
+                if row["id"] in candidates and row["id"] not in engine.moves and row["seeding"]
+            )
+        uploading = connected = seeding = False
+        for rate, peers in observations:
+            seeding = True
+            uploading = uploading or rate > 0
+            connected = connected or peers > 0
+            if uploading and connected:
+                break
+        return {"uploading": uploading, "connected": connected, "seeding": seeding}
+
+    def status(self, transfers=None):
+        candidates = self._candidates
         return manage("seeding.native_state", {
             "state": self.state, "issues": self.issues, "enabled": self.enabled, "auto_activated": self.auto_activated,
             "eligible": len(candidates) if candidates is not None else None,
-            "observed": {
-                "uploading": any(state.upload_rate > 0 for state in seeding),
-                "connected": any(state.num_peers > 0 for state in seeding), "seeding": bool(seeding),
-            },
+            "observed": self._upload_activity(transfers),
         })
 
     def start(self, args):
