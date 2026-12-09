@@ -844,7 +844,7 @@ def check_storage_settings(browser, root):
         field.fill("relative-folder")
         save.click()
         expect(page.locator("#error")).to_contain_text("绝对路径")
-        page.get_by_role("button", name="刷新本地").click()
+        page.get_by_role("button", name="校验本地数据").click()
         expect(field).to_have_value("relative-folder")
 
         layout_overrides.update(desktop_choose=True, desktop_open=True)

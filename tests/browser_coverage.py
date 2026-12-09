@@ -299,7 +299,7 @@ def check_single_tick_caption(page, row, scope):
         route.fulfill(response=result, json=summary)
 
     page.route(endpoint, single_tick, times=1)
-    page.get_by_role("button", name="刷新本地", exact=True).click()
+    page.get_by_role("button", name="校验本地数据", exact=True).click()
     for level, (period, date_value, display) in ticks.items():
         band = row.locator(f'[data-coverage-level="{level}"]')
         cells = band.locator("button[data-coverage-period]")
@@ -310,7 +310,7 @@ def check_single_tick_caption(page, row, scope):
         expect(time).to_have_attribute("datetime", date_value)
         expect(time).to_have_text(display, use_inner_text=True)
         check_timeline_caption(band)
-    page.get_by_role("button", name="刷新本地", exact=True).click()
+    page.get_by_role("button", name="校验本地数据", exact=True).click()
     expect(row.locator('[data-coverage-level="day"] button[data-coverage-period]')).to_have_count(date.today().day)
 
 
@@ -1227,7 +1227,7 @@ def check_daily_missing(page):
         route.fulfill(response=response, json=summary)
 
     summary_url = "**/api/console/summary?**"
-    refresh = page.get_by_role("button", name="刷新本地", exact=True)
+    refresh = page.get_by_role("button", name="校验本地数据", exact=True)
     page.route(summary_url, respond)
     try:
         refresh.click()
@@ -1275,7 +1275,7 @@ def check_daily_missing_batch(page):
         route.fulfill(response=response, json=summary)
 
     summary_url = "**/api/console/summary?**"
-    refresh = page.get_by_role("button", name="刷新本地", exact=True)
+    refresh = page.get_by_role("button", name="校验本地数据", exact=True)
     page.route(summary_url, respond)
     try:
         refresh.click()

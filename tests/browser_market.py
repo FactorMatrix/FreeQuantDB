@@ -1076,7 +1076,7 @@ def main():
             )
             page.get_by_role("button", name="更新磁力链接").click()
             expect(page.locator("#catalog-refresh-result")).to_contain_text("目录已同步，页面刷新失败")
-            page.get_by_role("button", name="刷新本地").click()
+            page.get_by_role("button", name="校验本地数据").click()
             page.locator('.sidebar [data-page="overview"]').click()
             expect(page.locator("#overview-datasets")).to_contain_text("合成镜像行情")
             expect(attention).to_have_count(0)

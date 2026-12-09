@@ -184,7 +184,7 @@ export async function mountCatalogSource(ctx, panel, onSettings) {
       const diagnosis = catalogError(error.message);
       let message;
       if (!refresh) message = `测试链接失败。${diagnosis || "无法读取或校验目录索引。"}`;
-      else if (jobStatus === "complete") message = "目录已同步，页面刷新失败。请点击「刷新本地」重试。";
+      else if (jobStatus === "complete") message = "目录已同步，页面刷新失败。请点击「校验本地数据」重试。";
       else if (jobStatus === "paused" || jobStatus === "cancelled") message = "目录同步已中断。";
       else if (jobStatus === "failed") message = `刷新磁力链接失败。${diagnosis || "请在「下载管理 → 后台作业」查看。"}`;
       else message = jobId ? "已提交刷新。请在「下载管理 → 后台作业」查看结果。" : "无法确认刷新作业是否提交。";

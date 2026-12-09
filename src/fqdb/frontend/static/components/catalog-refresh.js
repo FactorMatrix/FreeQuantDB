@@ -44,7 +44,7 @@ export function bindCatalogRefresh(ctx, button = $("#refresh-magnets")) {
     } catch (error) {
       output.classList.add("error-callout");
       if (jobStatus === "complete") {
-        showResult("目录已同步，页面刷新失败。请点击「刷新本地」重试。");
+        showResult("目录已同步，页面刷新失败。请点击「校验本地数据」重试。");
       } else if (jobStatus === "failed") {
         const retained = ctx.summary.datasets.length ? "继续使用本地目录。" : "本地目录为空。";
         const detail = error.message.startsWith("Catalog index:")
