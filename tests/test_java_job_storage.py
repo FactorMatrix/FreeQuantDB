@@ -1,5 +1,6 @@
 """Background job records and transitions are owned by Java."""
 
+import sqlite3
 import pytest
 
 from fqdb.backend.repositories.metadata import Store
@@ -9,10 +10,10 @@ from fqdb.util import FQDBError
 def test_job_queue_and_transitions_do_not_use_python_sqlite(data_root, monkeypatch):
     store = Store(data_root / "SYNTHETIC-jobs")
 
-    def unexpected_python_db():
+    def unexpected_python_db(*args, **kwargs):
         raise AssertionError("Job persistence must use Java")
 
-    monkeypatch.setattr(store, "db", unexpected_python_db)
+    monkeypatch.setattr(sqlite3, "connect", unexpected_python_db)
     def call(operation, **args):
         return store._storage("job." + operation, **args)
     call("initialize")

@@ -3,7 +3,6 @@
 from contextlib import closing
 import sqlite3
 
-from fqdb.backend.repositories.database import Database
 from fqdb.backend.repositories.metadata import Store
 from test_contracts import sample_schema
 
@@ -12,15 +11,16 @@ def test_java_initializes_and_reopens_database_without_python_sqlite(data_root, 
     def unexpected_python_db(*args, **kwargs):
         raise AssertionError("Database initialization must use Java")
 
-    monkeypatch.setattr(Database, "db", unexpected_python_db)
+    connect = sqlite3.connect
+    monkeypatch.setattr(sqlite3, "connect", unexpected_python_db)
     root = data_root / "SYNTHETIC-init"
     store = Store(root)
-    with closing(sqlite3.connect(store.path)) as connection:
+    with closing(connect(store.path)) as connection:
         connection.execute("INSERT INTO reports(created_at,body) VALUES('synthetic', '{}')")
         connection.commit()
     reopened = Store(root)
     assert reopened.reports()[0]["created_at"] == "synthetic"
-    with closing(sqlite3.connect(store.path)) as connection:
+    with closing(connect(store.path)) as connection:
         assert connection.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
 
 
@@ -28,10 +28,10 @@ def test_registry_and_subscriptions_do_not_use_python_sqlite(data_root, monkeypa
     store = Store(data_root / "SYNTHETIC-registry")
     schema = sample_schema()
 
-    def unexpected_python_db():
+    def unexpected_python_db(*args, **kwargs):
         raise AssertionError("Registry persistence must use Java")
 
-    monkeypatch.setattr(store, "db", unexpected_python_db)
+    monkeypatch.setattr(sqlite3, "connect", unexpected_python_db)
     store.register(schema)
     assert store.dataset(schema.id).id == schema.id
     assert [item["id"] for item in store.datasets()] == [schema.id]

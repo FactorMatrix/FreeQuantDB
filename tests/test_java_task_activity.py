@@ -1,6 +1,7 @@
 """SQLite task activity is read by Java from the existing per-root database."""
 
 import os
+import sqlite3
 
 import pytest
 
@@ -19,10 +20,10 @@ def test_java_reads_committed_task_states_and_hidden_failures(data_root, monkeyp
         store.set_task(identity, status=state)
     store.remove_task_history("hidden")
 
-    def unexpected_python_db():
+    def unexpected_python_db(*args, **kwargs):
         raise AssertionError("Task activity must be read by Java")
 
-    monkeypatch.setattr(store, "db", unexpected_python_db)
+    monkeypatch.setattr(sqlite3, "connect", unexpected_python_db)
     assert store.enqueue({"info_hash": "second"}) == "second"
     store.set_task("second", status="downloading", metrics={"received": 4})
     assert store.task("second")["metrics"] == {"received": 4}
