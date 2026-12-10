@@ -1,3 +1,4 @@
+from database_helpers import database_connection
 import json
 import time
 import threading
@@ -36,7 +37,7 @@ def test_persistent_bounded_jobs_progress_failure_and_restart(data_root):
         assert jobs.get(failed)["error"] == "synthetic failure"
     finally:
         jobs.close()
-    with store.db() as c:
+    with database_connection(store) as c:
         c.execute("UPDATE service_jobs SET status='running',result=NULL WHERE id=?", (first,))
     restarted = Jobs(store, execute)
     try:
@@ -65,7 +66,7 @@ def test_recent_jobs_read_one_snapshot_and_apply_owner_state(data_root):
     try:
         authorized = jobs.submit("check", {})["job_id"]
         assert entered.wait(5)
-        with store.db() as connection:
+        with database_connection(store) as connection:
             for i in range(52):
                 identity = f"synthetic-{i:02d}"
                 stamp = f"2026-01-01T00:00:{i:02d}Z"

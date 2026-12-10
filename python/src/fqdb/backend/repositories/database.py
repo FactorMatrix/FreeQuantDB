@@ -1,7 +1,4 @@
-"""SQLite connection, schema and transaction lifetime for one data root."""
-
-from contextlib import contextmanager
-import sqlite3
+"""Bridge data-root storage requests to Java."""
 
 from fqdb.layout import runtime_path
 from fqdb.backend.spring import manage
@@ -15,18 +12,6 @@ class Database:
         if self._check_available is not None:
             self._check_available()
         self._storage("registry.initialize")
-
-    @contextmanager
-    def db(self):
-        if self._check_available is not None:
-            self._check_available()
-        c = sqlite3.connect(self.path, timeout=30)
-        c.row_factory = sqlite3.Row
-        try:
-            yield c
-            c.commit()
-        finally:
-            c.close()
 
     def _storage(self, operation, **args):
         if self._check_available is not None:

@@ -9,6 +9,7 @@ import java.sql.SQLException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /** Atomically record verified bytes and activate only the current package revision. */
@@ -18,10 +19,11 @@ public class InventoryVerificationStorage implements ManagementDomain {
 
     public InventoryVerificationStorage(InventoryRevisions revisions) { this.revisions = revisions; }
 
-    @Override public Set<String> operations() { return Set.of("inventory.record_verification"); }
+    @Override public Set<String> operations() { return Set.of("inventory.record_verification", "inventory.rollback"); }
 
     @Override public Object handle(String operation, Map<String, Object> args) {
-        return SqliteAccess.transaction(args.get("path"), false, connection -> record(connection, args));
+        return SqliteAccess.transaction(args.get("path"), false, connection ->
+                operation.equals("inventory.rollback") ? rollback(connection, args) : record(connection, args));
     }
 
     private Object record(Connection connection, Map<String, Object> args) throws SQLException {
@@ -60,6 +62,47 @@ public class InventoryVerificationStorage implements ManagementDomain {
             for (int i = 0; i < key.size(); i++) statement.setObject(i + 1, key.get(i));
             statement.setObject(4, id); statement.setString(5, SqliteAccess.now());
             statement.setObject(6, mtime); statement.setObject(7, size); statement.executeUpdate();
+        }
+        return true;
+    }
+
+    private Object rollback(Connection connection, Map<String, Object> args) throws SQLException {
+        if (!(args.get("key") instanceof List<?> key) || key.size() != 3 || !(args.get("id") instanceof String id))
+            throw new IllegalArgumentException("Invalid package rollback");
+        Object previous = args.get("previous");
+        String current = null;
+        try (var statement = connection.prepareStatement("SELECT hash FROM active WHERE dataset=? AND frequency=? AND day=?")) {
+            for (int i = 0; i < 3; i++) statement.setObject(i + 1, key.get(i));
+            try (var rows = statement.executeQuery()) { if (rows.next()) current = rows.getString(1); }
+        }
+        if (current != null && !current.equals(id) && !Objects.equals(current, previous))
+            throw new IllegalArgumentException("Publication advanced concurrently; cannot roll it back");
+        if (id.equals(current)) {
+            try (var statement = connection.prepareStatement("DELETE FROM active WHERE dataset=? AND frequency=? AND day=?")) {
+                for (int i = 0; i < 3; i++) statement.setObject(i + 1, key.get(i));
+                statement.executeUpdate();
+            }
+            if (previous != null) {
+                if (!(args.get("mtime_ns") instanceof Number) || !(args.get("size") instanceof Number))
+                    throw new IllegalArgumentException("Invalid rollback file evidence");
+                try (var statement = connection.prepareStatement("INSERT INTO active VALUES(?,?,?,?,?,?,?)")) {
+                    for (int i = 0; i < 3; i++) statement.setObject(i + 1, key.get(i));
+                    statement.setObject(4, previous); statement.setString(5, SqliteAccess.now());
+                    statement.setObject(6, args.get("mtime_ns")); statement.setObject(7, args.get("size"));
+                    statement.executeUpdate();
+                }
+            }
+        }
+        for (String table : List.of("verified_versions", "bt_verified_versions")) {
+            try (var statement = connection.prepareStatement("DELETE FROM " + table + " WHERE hash=?")) {
+                statement.setString(1, id); statement.executeUpdate();
+            }
+        }
+        if (!Boolean.TRUE.equals(args.get("keep_entry"))) {
+            try (var statement = connection.prepareStatement(
+                    "DELETE FROM entries WHERE hash=? AND NOT EXISTS(SELECT 1 FROM active WHERE hash=?)")) {
+                statement.setString(1, id); statement.setString(2, id); statement.executeUpdate();
+            }
         }
         return true;
     }

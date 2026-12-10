@@ -1,3 +1,4 @@
+from database_helpers import database_connection
 import os
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from fqdb.publish.publisher import Publisher
 from fqdb.backend.services.core import Owner
 from fqdb.backend.repositories import local_delete
 from fqdb.backend.repositories.metadata import Store
+from fqdb.util import FQDBError
 from workbench_http import Workbench
 from test_contracts import DAYS, sample_frame, setup_store
 
@@ -178,6 +180,20 @@ def test_delete_restores_already_staged_payload_when_later_rename_fails(local_pa
     assert owner.store.active_revision(first.key) is not None
     assert first.info_hash in owner.store.verified_versions()
     assert not list((root / ".state" / "commits").glob("local-delete-*.json"))
+
+
+def test_removal_database_failure_rolls_back_all_changes(data_root):
+    store, _, _ = setup_store(data_root)
+    entry = store.active(**SCOPE)[0][0]
+    operation = "a" * 32
+    before = store.verified_versions()[entry.info_hash]
+    with database_connection(store) as connection:
+        connection.execute("INSERT INTO local_removals VALUES(?)", (operation,))
+    with pytest.raises(FQDBError):
+        store._storage("removal.commit", id=operation, keys=[entry.key], identities=[entry.info_hash])
+    assert store.active_revision(entry.key)[0].info_hash == entry.info_hash
+    assert store.verified_versions()[entry.info_hash] == before
+    assert store._storage("removal.committed", id=operation)
 
 
 def test_delete_resumes_deferred_unlink_on_restart(local_packages, monkeypatch):

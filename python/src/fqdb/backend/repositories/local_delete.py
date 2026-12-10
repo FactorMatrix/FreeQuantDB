@@ -5,7 +5,7 @@ import re
 import stat
 from uuid import uuid4
 
-from fqdb.util import FQDBError, atomic_json, now, safe_path
+from fqdb.util import FQDBError, atomic_json, safe_path
 
 
 def checked_path(root, relative):
@@ -42,8 +42,7 @@ def recover_local_deletion(store, journal, body):
     operation = journal.stem.removeprefix("local-delete-")
     if not re.fullmatch(r"[a-f0-9]{32}", operation):
         raise FQDBError("无效的本地删除记录。")
-    with store.db() as connection:
-        committed = connection.execute("SELECT 1 FROM local_removals WHERE id=?", (operation,)).fetchone()
+    committed = store._storage("removal.committed", id=operation)
     pending = False
     for number, (relative, expected) in enumerate(body["files"]):
         path = checked_path(store.root, relative)
@@ -66,8 +65,7 @@ def recover_local_deletion(store, journal, body):
         return False
     journal.unlink()
     if committed:
-        with store.db() as connection:
-            connection.execute("DELETE FROM local_removals WHERE id=?", (operation,))
+        store._storage("removal.forget", id=operation)
     return True
 
 
@@ -88,18 +86,7 @@ def remove_local_files(store, files, keys, identities):
             if current is None or current[:4] != expected[:4]:
                 raise FQDBError("本地文件已变化，请重新预览后再删除。")
             os.replace(path, _destination(path, operation, number))
-        with store.db() as connection:
-            connection.execute("BEGIN IMMEDIATE")
-            connection.executemany("DELETE FROM active WHERE dataset=? AND frequency=? AND day=?", keys)
-            records = [(identity,) for identity in identities]
-            connection.executemany("DELETE FROM verified_versions WHERE hash=?", records)
-            connection.executemany("DELETE FROM bt_verified_versions WHERE hash=?", records)
-            connection.executemany(
-                "UPDATE tasks SET status='cancelled',reason='local_data_deleted',progress=0,"
-                "attempts=0,next_retry=0,metrics='{}',updated_at=? WHERE id=?",
-                [(now(), identity) for identity in identities],
-            )
-            connection.execute("INSERT INTO local_removals VALUES(?)", (operation,))
+        store._storage("removal.commit", id=operation, keys=sorted(keys), identities=sorted(identities))
     except BaseException:
         recover_local_deletion(store, journal, body)
         raise

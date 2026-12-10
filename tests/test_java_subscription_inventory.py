@@ -1,4 +1,5 @@
 """Exercise Java subscription registration against the inventory contract."""
+from database_helpers import database_connection
 
 from dataclasses import replace
 import json
@@ -20,7 +21,7 @@ def register(store, item):
 
 
 def recorded(store, identity):
-    with store.db() as connection:
+    with database_connection(store) as connection:
         row = connection.execute("SELECT version, body FROM entries WHERE hash=?", (identity,)).fetchone()
     return None if row is None else (row["version"], json.loads(row["body"]))
 

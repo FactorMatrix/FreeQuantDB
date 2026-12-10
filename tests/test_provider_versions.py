@@ -1,15 +1,18 @@
 """Historical synthetic versions remain eligible only with fresh verification."""
 
 import time
+import pytest
 
 from fqdb.config import Config
 from fqdb.bt.torrents import torrent_cache_path
 from fqdb.publish.paths import immutable_file
 from test_contracts import sample_frame, sample_schema
+from test_contracts import setup_store
 from fqdb.publish.publisher import Publisher
 from fqdb.backend.services.core import Owner
 from fqdb.backend.repositories.metadata import Store
 from fqdb.backend.repositories.query import get_price
+from fqdb.util import FQDBError
 
 
 def until(predicate):
@@ -24,6 +27,23 @@ def until(predicate):
 
 def seeding(owner):
     return {r["id"] for r in owner.status()["transfers"] if r["seeding"]}
+
+
+def test_publication_rollback_restores_previous_bytes_and_evidence(data_root):
+    store, schema, source = setup_store(data_root)
+    first = store.active()[0][0]
+    sample_frame(days=[first.start], correction=10).to_csv(source, index=False)
+    Publisher(store).publish(schema.id, "1d", source, version=2)
+    second = store.active_revision(first.key)[0]
+    assert second.info_hash != first.info_hash
+    with pytest.raises(FQDBError, match="advanced concurrently"):
+        store.rollback_market_entry(first)
+    assert store.active_revision(first.key)[0].info_hash == second.info_hash
+    store.rollback_market_entry(second, first)
+    assert store.active_revision(first.key)[0].info_hash == first.info_hash
+    assert (data_root / first.file).read_bytes() == immutable_file(data_root, first).read_bytes()
+    assert first.info_hash in store.verified_versions() and second.info_hash not in store.verified_versions()
+    assert second.info_hash not in store.entries_by_hash([second.info_hash])
 
 
 def test_historical_seed_evidence_invalidation_and_deep_revalidation(data_root):

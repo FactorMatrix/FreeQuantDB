@@ -1,4 +1,5 @@
 """A canonical name can change safely while its former immutable seed survives."""
+from database_helpers import database_connection
 
 import pytest
 
@@ -136,7 +137,7 @@ def test_pending_atomic_switch_recovers_old_bytes_after_interruption(data_root):
         **Publisher(store).publish(schema.id, "1d", market_frame(days=days, correction=1))["entries"][0]
     )
     # Reconstruct the precise interruption window: visible new bytes, old DB pointer.
-    with store.db() as c:
+    with database_connection(store) as c:
         stat = immutable_file(data_root, first).stat()
         c.execute(
             "UPDATE active SET hash=?,mtime_ns=?,size=? WHERE dataset=? AND frequency=? AND day=?",

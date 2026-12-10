@@ -1,5 +1,5 @@
 """Native discovery can finish while an authorized magnet is waiting to retry."""
-from contextlib import contextmanager
+from database_helpers import database_connection
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import socket
@@ -34,7 +34,7 @@ def test_explicit_resume_and_seed_exclusion_use_one_database_batch(data_root, mo
         store = owner.store
         ids = [f"{i:040x}" for i in range(10_000)]
         paused, finished, separate = "paused", "finished", "other-owner"
-        with store.db() as db:
+        with database_connection(store) as db:
             db.executemany(
                 "INSERT INTO tasks(id,status,body) VALUES(?,'checking','{}')",
                 ((identity,) for identity in [*ids, separate]),
@@ -42,29 +42,21 @@ def test_explicit_resume_and_seed_exclusion_use_one_database_batch(data_root, mo
             db.executemany("INSERT INTO tasks(id,status,body) VALUES(?,?,'{}')",
                            [(paused, "paused"), (finished, "complete")])
             db.executemany("INSERT INTO hidden_task_history VALUES(?)", [(ids[0],), (finished,)])
-        original = store.db
-        connections = []
+        original = lambda: database_connection(store)
         operations = []
         task_storage = store._task_storage
 
-        @contextmanager
-        def counted_db():
-            connections.append(None)
-            with original() as db:
-                yield db
-
         with monkeypatch.context() as patch:
-            patch.setattr(store, "db", counted_db)
             def counted_storage(operation, **args):
                 operations.append(operation)
                 return task_storage(operation, **args)
             patch.setattr(store, "_task_storage", counted_storage)
             owner.transfers.activate([*ids, paused, finished])
-            assert not connections and operations == ["task_resume"]
+            assert operations == ["task_resume"]
             assert owner.transfers.active_ids([*ids, paused, finished, separate]) == set(ids)
-            assert not connections and operations == ["task_resume", "task_scheduled"]
+            assert operations == ["task_resume", "task_scheduled"]
             owner.transfers.activate(ids)
-            assert not connections and operations == ["task_resume", "task_scheduled"]
+            assert operations == ["task_resume", "task_scheduled"]
         with original() as db:
             queued = db.execute(
                 "SELECT count(*) FROM tasks WHERE status='queued' AND reason='explicit_restart_resume'"
@@ -83,7 +75,7 @@ def test_scheduler_reads_only_authorized_candidates_and_opens_bodies_in_start_or
         old, due, fresh, blocked, preparing, active, delayed, other = [
             store.enqueue({"info_hash": f"{i:040x}"}) for i in range(8)
         ]
-        with store.db() as db:
+        with database_connection(store) as db:
             db.executemany(
                 "INSERT INTO tasks(id,status,body) VALUES(?,'complete','{}')",
                 [(f"{i:040x}",) for i in range(100, 10_100)],
@@ -96,7 +88,7 @@ def test_scheduler_reads_only_authorized_candidates_and_opens_bodies_in_start_or
             ])
         transfers.activate([old, due, fresh, blocked, preparing, active, delayed], queued=True)
         queries, decoded, started, failed, removed = [], [], [], [], []
-        db_context, read_task, task_storage = store.db, store.task, store._task_storage
+        db_context, read_task, task_storage = lambda: database_connection(store), store.task, store._task_storage
 
         def traced_storage(operation, **args):
             if operation == "task_scheduled":

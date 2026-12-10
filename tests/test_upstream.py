@@ -1,3 +1,4 @@
+from database_helpers import database_connection
 from pathlib import Path
 import errno
 
@@ -29,7 +30,7 @@ def test_synthetic_and_local_upstream_publish_query_scan(data_root):
     assert len(get_price(store, "000100.SZ", "2024-01-02", "2024-01-03")) == 2
     first = store.entries()[0]
     original = (data_root / first.file).read_bytes()
-    with store.db() as c:
+    with database_connection(store) as c:
         c.execute("DELETE FROM active")
         c.execute("DELETE FROM entries")
     result = MagnetCatalog(data_root).scan(deep=True)

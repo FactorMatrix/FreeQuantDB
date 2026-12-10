@@ -28,18 +28,22 @@ def check(owner, descriptor):
     return owner.dispatch("catalog_verify_hash", {"catalog_path": descriptor})
 
 
+def durable_snapshot(root):
+    # SQLite uses this transient shared-memory index even for read-only WAL transactions.
+    return {p: p.stat().st_mtime_ns for p in root.rglob("*") if p.is_file() and p.name != "index.sqlite3-shm"}
+
+
 def test_current_manifest_hashes_visible_bytes_without_writing_evidence(publication):
     owner, entry, descriptor = publication
     path = owner.store.root / entry.file
 
-    def snapshot():
-        return {p: p.stat().st_mtime_ns for p in owner.store.root.rglob("*") if p.is_file()}
-
-    before = snapshot()
+    evidence = owner.store.verified_versions()
+    before = durable_snapshot(owner.store.root)
     assert check(owner, descriptor) == {
         "status": "verified", "method": "sha256", "actual": entry.sha256, "expected": entry.sha256,
     }
-    assert snapshot() == before
+    assert owner.store.verified_versions() == evidence
+    assert durable_snapshot(owner.store.root) == before
     # Replace the visible file without modifying the original immutable snapshot.
     path.unlink()
     path.write_bytes(b"changed visible bytes")
@@ -72,9 +76,11 @@ def test_missing_manifest_uses_only_the_current_original_metadata(publication):
         metadata.write_bytes(b"invalid torrent")
         assert check(receiver, descriptor) == {"status": "unavailable", "method": None}
         metadata.write_bytes(torrent_cache_path(root, entry).read_bytes())
-        before = {f: f.stat().st_mtime_ns for f in local.rglob("*") if f.is_file()}
+        evidence = receiver.store.verified_versions()
+        before = durable_snapshot(local)
         assert check(receiver, descriptor) == {"status": "verified", "method": "bt_pieces"}
-        assert {f: f.stat().st_mtime_ns for f in local.rglob("*") if f.is_file()} == before
+        assert receiver.store.verified_versions() == evidence
+        assert durable_snapshot(local) == before
         path.write_bytes(source[:-1] + bytes([source[-1] ^ 1]))
         assert check(receiver, descriptor) == {"status": "mismatch", "method": "bt_pieces"}
         assert path.read_bytes() == source[:-1] + bytes([source[-1] ^ 1])

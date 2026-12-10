@@ -1,4 +1,5 @@
 """Observe native evidence work for a whole range, including revisions outside the requested days."""
+from database_helpers import database_connection
 from collections import Counter
 from hashlib import sha256
 import os
@@ -17,7 +18,7 @@ def test_archive_evidence_uses_one_range_query_and_checks_outside_request(data_r
     scope = ("cn/stock/base", "1m")
     jan, feb = "2025-01-02", "2025-02-03"
 
-    with store.db() as connection:
+    with database_connection(store) as connection:
         for day, slot, kind, digest in [
             (jan, 1, RICH_ENTRY_VERSION, "jan"),
             (feb, 1, RICH_ENTRY_VERSION, "old"),

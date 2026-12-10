@@ -1,4 +1,5 @@
 """Synthetic lifecycle checks: work runs only after an explicit activation."""
+from database_helpers import database_connection
 
 import os
 import signal
@@ -337,7 +338,7 @@ def test_new_download_does_not_activate_other_interrupted_work(data_root):
     old_identity = store.enqueue(old_entry)
     Jobs(store, lambda *_: {}).close()
     stamp = "2026-11-17T00:00:00Z"
-    with store.db() as db:
+    with database_connection(store) as db:
         db.execute(
             "INSERT INTO service_jobs VALUES(?,?,?,'running',0,NULL,NULL,NULL,?,?)",
             ("SYNTHETIC-unrelated-job", "check", "{}", stamp, stamp),
@@ -364,7 +365,7 @@ def test_new_download_does_not_activate_other_interrupted_work(data_root):
         assert displayed["status"] == "paused" and displayed["reason"] == "manual_resume_required"
         interrupted = owner.jobs.get("SYNTHETIC-unrelated-job")
         assert interrupted["status"] == "paused" and interrupted["detail"] == "manual_resume_required"
-        with store.db() as db:
+        with database_connection(store) as db:
             assert (
                 db.execute(
                     "SELECT status FROM service_jobs WHERE id=?", ("SYNTHETIC-unrelated-job",)

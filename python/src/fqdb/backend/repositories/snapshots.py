@@ -9,7 +9,7 @@ from filelock import FileLock
 from fqdb.catalog.models import Entry
 from fqdb.layout import runtime_path
 from fqdb.publish.paths import atomic_link, immutable_file, install_bt_snapshot, install_snapshot, journal_path
-from fqdb.util import FQDBError, atomic_json, now, safe_path
+from fqdb.util import FQDBError, atomic_json, safe_path
 from .entries import EntryRepository
 
 
@@ -27,13 +27,10 @@ class SnapshotRepository(EntryRepository):
                     recover_local_deletion(self, path, body)
                     continue
                 candidate = Entry(**body["new"]).validate(self.root)
-                with self.db() as c:
-                    active = c.execute(
-                        "SELECT hash FROM active WHERE dataset=? AND frequency=? AND day=?", candidate.key
-                    ).fetchone()
+                active = self.active_revision(candidate.key)
                 current = (
                     candidate
-                    if active and active[0] == candidate.info_hash
+                    if active and active[0].info_hash == candidate.info_hash
                     else Entry(**body["old"])
                     if body.get("old")
                     else None
@@ -154,31 +151,17 @@ class SnapshotRepository(EntryRepository):
     def rollback_market_entry(self, entry, previous=None, *, keep_entry=False):
         """Restore the former active market snapshot after publication failure."""
         with FileLock(runtime_path(self.root, "state") / "market-publish.lock", timeout=30):
-            with self.db() as c:
-                row = c.execute(
-                    "SELECT hash FROM active WHERE dataset=? AND frequency=? AND day=?", entry.key
-                ).fetchone()
-            if row and row[0] not in (entry.info_hash, previous.info_hash if previous else None):
+            current = self.active_revision(entry.key)
+            if current and current[0].info_hash not in (entry.info_hash, previous.info_hash if previous else None):
                 raise FQDBError("Publication advanced concurrently; cannot roll it back")
-            if row and row[0] == entry.info_hash:
+            stat = None
+            if current and current[0].info_hash == entry.info_hash:
                 visible = safe_path(self.root, entry.file)
                 if previous:
                     atomic_link(immutable_file(self.root, previous), visible)
+                    stat = visible.stat()
                 else:
                     visible.unlink(missing_ok=True)
-                with self.db() as c:
-                    c.execute("DELETE FROM active WHERE dataset=? AND frequency=? AND day=?", entry.key)
-                    if previous:
-                        stat = visible.stat()
-                        c.execute(
-                            "INSERT INTO active VALUES(?,?,?,?,?,?,?)",
-                            (*previous.key, previous.info_hash, now(), stat.st_mtime_ns, stat.st_size),
-                        )
-            with self.db() as c:
-                c.execute("DELETE FROM verified_versions WHERE hash=?", (entry.info_hash,))
-                c.execute("DELETE FROM bt_verified_versions WHERE hash=?", (entry.info_hash,))
-                if not keep_entry:
-                    c.execute(
-                        "DELETE FROM entries WHERE hash=? AND NOT EXISTS(SELECT 1 FROM active WHERE hash=?)",
-                        (entry.info_hash, entry.info_hash),
-                    )
+            self._storage("inventory.rollback", key=entry.key, id=entry.info_hash,
+                          previous=previous.info_hash if previous else None, keep_entry=keep_entry,
+                          mtime_ns=stat.st_mtime_ns if stat else None, size=stat.st_size if stat else None)

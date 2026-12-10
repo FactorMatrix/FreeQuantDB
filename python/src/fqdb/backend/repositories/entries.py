@@ -7,8 +7,6 @@ from fqdb.backend.spring import manage
 from fqdb.catalog.models import Entry, period_bounds
 from .database import Database
 
-_VERIFICATION_COLUMN = "CASE WHEN b.hash IS NULL THEN 'full' ELSE 'bt' END AS verification"
-
 @lru_cache(maxsize=6)
 def _checks_children(kind, sparse):
     return manage("inventory.stale", {"kind": kind, "sparse": sparse, "needs_children": True})
@@ -68,53 +66,19 @@ class EntryRepository(Database):
         return self._storage("inventory.verified", id=identity)
 
     def active(self, dataset=None, frequency=None, start_date=None, end_date=None):
-        sql = (
-            f"SELECT e.body,a.verified_at,a.mtime_ns,a.size,{_VERIFICATION_COLUMN} "
-            "FROM active a JOIN entries e ON e.hash=a.hash "
-            "LEFT JOIN bt_verified_versions b ON b.hash=a.hash"
-        )
-        predicates, parameters = [], []
-        if dataset:
-            predicates.append("a.dataset=?")
-            parameters.append(dataset)
-        if frequency:
-            predicates.append("a.frequency=?")
-            parameters.append(frequency)
-        if predicates:
-            sql += " WHERE " + " AND ".join(predicates)
-        with self.db() as c:
-            rows = c.execute(sql + " ORDER BY a.day", parameters).fetchall()
-        result = []
-        for r in rows:
-            e = Entry(**json.loads(r[0]))
-            if (not start_date or e.end >= start_date) and (not end_date or e.start <= end_date):
-                result.append((e, dict(r)))
-        return result
+        rows = self._storage("inventory.active", dataset=dataset, frequency=frequency,
+                             first=start_date, last=end_date)
+        return [(Entry(**json.loads(row["body"])), row) for row in rows]
 
     def active_file_evidence(self, scope=None):
         """Read current file identities and stat evidence without expanding entries."""
-        sql = (
-            "SELECT json_extract(e.body, '$.file') AS file,a.hash,a.size,a.mtime_ns "
-            "FROM active a JOIN entries e ON e.hash=a.hash"
-        )
-        if scope is not None:
-            sql += " WHERE a.dataset=? AND a.frequency=?"
-        with self.db() as c:
-            return {
-                row["file"]: (row["hash"], row["size"], row["mtime_ns"])
-                for row in c.execute(sql, scope or ())
-            }
+        return {path: tuple(evidence) for path, evidence in
+                self._storage("inventory.active_files", scope=scope).items()}
 
     def revisions(self, key):
         rows = self._storage("inventory.entries", dataset=key[0], frequency=key[1], day=key[2], latest=False)
         return [Entry(**row) for row in rows]
 
     def active_revision(self, key):
-        with self.db() as c:
-            row = c.execute(
-                f"SELECT e.body,a.verified_at,a.mtime_ns,a.size,{_VERIFICATION_COLUMN} FROM active a "
-                "JOIN entries e ON e.hash=a.hash LEFT JOIN bt_verified_versions b ON b.hash=a.hash "
-                "WHERE a.dataset=? AND a.frequency=? AND a.day=?",
-                key,
-            ).fetchone()
-        return (Entry(**json.loads(row[0])), dict(row)) if row is not None else None
+        rows = self._storage("inventory.active", dataset=key[0], frequency=key[1], day=key[2])
+        return (Entry(**json.loads(rows[0]["body"])), rows[0]) if rows else None

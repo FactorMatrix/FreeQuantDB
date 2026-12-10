@@ -1,3 +1,4 @@
+from database_helpers import database_connection
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 import json
@@ -67,7 +68,7 @@ def test_inventory_queries_handle_large_revision_sets(data_root):
         identity = f"{number:040x}"
         body = replace(reference, info_hash=identity, version=number).to_dict()
         records.append((identity, *reference.key, number, json.dumps(body)))
-    with target.db() as connection:
+    with database_connection(target) as connection:
         connection.executemany("INSERT INTO entries VALUES(?,?,?,?,?,?)", records)
     identities = [row[0] for row in records]
     found = target.entries_by_hash(identities + identities[:1] + ["f" * 40])

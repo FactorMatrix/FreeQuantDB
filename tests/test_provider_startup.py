@@ -1,4 +1,5 @@
 """Explicit one-click sharing prepares actual, isolated synthetic local packages."""
+from database_helpers import database_connection
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -64,7 +65,7 @@ def test_missing_private_metadata_is_rebuilt_without_changing_original_identitie
     original = {e.info_hash: immutable_file(data_root, e).read_bytes() for e in entries}
     for entry in entries:
         torrent_cache_path(data_root, entry).unlink()
-    with store.db() as db:
+    with database_connection(store) as db:
         db.execute("DELETE FROM verified_versions")
     owner = Owner(Config(data_root))
     owner.start()

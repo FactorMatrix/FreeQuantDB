@@ -6,10 +6,10 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import sqlite3
 import tempfile
 
 from ..layout import runtime_path
+from ..backend.spring import manage
 from ..util import FQDBError, install_immutable, safe_path, sha256
 
 
@@ -25,11 +25,7 @@ def current_hash(root, entry):
     db = runtime_path(root, "state") / "index.sqlite3"
     if not db.exists():
         return None
-    with sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=30) as connection:
-        row = connection.execute(
-            "SELECT hash FROM active WHERE dataset=? AND frequency=? AND day=?", entry.key
-        ).fetchone()
-    return row[0] if row else None
+    return manage("inventory.active_hash", {"path": str(db), "key": entry.key})
 
 
 def resolve_file(root, entry, *, immutable=False):

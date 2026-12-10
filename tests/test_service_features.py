@@ -1,4 +1,5 @@
 """Offline synthetic service integration, including persistent background work."""
+from database_helpers import database_connection
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
@@ -167,7 +168,7 @@ def test_persisted_interrupted_job_requires_new_explicit_request(data_root):
     store, _, _ = setup_store(data_root)
     # An interrupted job is visible after restart without being replayed.
     jobs = Jobs(store, lambda *_: {})
-    with store.db() as c:
+    with database_connection(store) as c:
         c.execute(
             "INSERT INTO service_jobs VALUES(?,?,?,'running',0,NULL,NULL,NULL,?,?)",
             (
@@ -190,7 +191,7 @@ def test_persisted_interrupted_job_requires_new_explicit_request(data_root):
         owner.start()
         time.sleep(0.2)
         assert owner.jobs.get("SYNTHETIC-interrupted")["status"] == "paused"
-        with store.db() as db:
+        with database_connection(store) as db:
             assert (
                 db.execute(
                     "SELECT status FROM service_jobs WHERE id=?", ("SYNTHETIC-interrupted",)
@@ -218,7 +219,7 @@ def test_interrupted_check_resumes_subscription_only_after_gateway_activation(da
     stamp = "2026-11-17T00:00:00Z"
     body = {"dataset": schema.id, "frequency": "1d", "download": False, "running_job": identity}
     subscription = store.subscribe(body)
-    with store.db() as db:
+    with database_connection(store) as db:
         db.execute(
             "INSERT INTO service_jobs VALUES(?,?,?,'running',0,NULL,NULL,NULL,?,?)",
             (identity, "catalog_refresh", json.dumps(body), stamp, stamp),

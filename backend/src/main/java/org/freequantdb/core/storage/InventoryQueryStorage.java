@@ -26,7 +26,8 @@ public class InventoryQueryStorage implements ManagementDomain {
     }
 
     @Override public Set<String> operations() {
-        return Set.of("inventory.entries", "inventory.by_hash", "inventory.day_facts", "inventory.verified");
+        return Set.of("inventory.entries", "inventory.by_hash", "inventory.day_facts", "inventory.verified",
+                "inventory.active", "inventory.active_files", "inventory.active_hash");
     }
 
     @Override public Object handle(String operation, Map<String, Object> args) {
@@ -35,6 +36,9 @@ public class InventoryQueryStorage implements ManagementDomain {
             case "inventory.by_hash" -> byHash(connection, args.get("ids"));
             case "inventory.day_facts" -> dayFacts(connection, args);
             case "inventory.verified" -> verified(connection, args.get("id"));
+            case "inventory.active" -> active(connection, args);
+            case "inventory.active_files" -> activeFiles(connection, args);
+            case "inventory.active_hash" -> activeHash(connection, args);
             default -> throw new IllegalArgumentException("Unknown inventory query");
         });
     }
@@ -124,5 +128,73 @@ public class InventoryQueryStorage implements ManagementDomain {
             }
         }
         return id == null ? result : result.get(id);
+    }
+
+    private Object active(Connection connection, Map<String, Object> args) throws SQLException, JsonProcessingException {
+        var sql = new StringBuilder("SELECT e.body,a.verified_at,a.mtime_ns,a.size,"
+                + "CASE WHEN b.hash IS NULL THEN 'full' ELSE 'bt' END AS verification "
+                + "FROM active a JOIN entries e ON e.hash=a.hash "
+                + "LEFT JOIN bt_verified_versions b ON b.hash=a.hash WHERE 1=1");
+        var parameters = new ArrayList<Object>();
+        for (String key : List.of("dataset", "frequency", "day")) {
+            if (args.get(key) instanceof String value && !value.isEmpty()) {
+                sql.append(" AND a.").append(key).append("=?");
+                parameters.add(value);
+            }
+        }
+        sql.append(" ORDER BY a.day");
+        var result = new ArrayList<Map<String, Object>>();
+        try (var statement = connection.prepareStatement(sql.toString())) {
+            for (int i = 0; i < parameters.size(); i++) statement.setObject(i + 1, parameters.get(i));
+            try (var rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    String body = rows.getString("body");
+                    var entry = mapper.readTree(body);
+                    String first = entry.path("start_date").asText(), last = entry.path("end_date").asText();
+                    if (args.get("first") instanceof String after && !after.isEmpty() && last.compareTo(after) < 0
+                            || args.get("last") instanceof String before && !before.isEmpty() && first.compareTo(before) > 0)
+                        continue;
+                    var row = new LinkedHashMap<String, Object>();
+                    row.put("body", body);
+                    for (String key : List.of("verified_at", "mtime_ns", "size", "verification"))
+                        row.put(key, rows.getObject(key));
+                    result.add(row);
+                }
+            }
+        }
+        return result;
+    }
+
+    private Object activeFiles(Connection connection, Map<String, Object> args) throws SQLException {
+        var result = new LinkedHashMap<String, Object>();
+        String sql = "SELECT json_extract(e.body, '$.file') AS file,a.hash,a.size,a.mtime_ns "
+                + "FROM active a JOIN entries e ON e.hash=a.hash";
+        boolean scoped = args.get("scope") instanceof List<?>;
+        if (scoped) sql += " WHERE a.dataset=? AND a.frequency=?";
+        try (var statement = connection.prepareStatement(sql)) {
+            if (scoped) {
+                var scope = (List<?>) args.get("scope");
+                if (scope.size() != 2) throw new IllegalArgumentException("Invalid dataset scope");
+                statement.setObject(1, scope.get(0)); statement.setObject(2, scope.get(1));
+            }
+            try (var rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    var evidence = new ArrayList<Object>();
+                    evidence.add(rows.getObject("hash")); evidence.add(rows.getObject("size"));
+                    evidence.add(rows.getObject("mtime_ns"));
+                    result.put(rows.getString("file"), evidence);
+                }
+            }
+        }
+        return result;
+    }
+
+    private Object activeHash(Connection connection, Map<String, Object> args) throws SQLException {
+        if (!(args.get("key") instanceof List<?> key) || key.size() != 3)
+            throw new IllegalArgumentException("Invalid package partition");
+        try (var statement = connection.prepareStatement("SELECT hash FROM active WHERE dataset=? AND frequency=? AND day=?")) {
+            for (int i = 0; i < 3; i++) statement.setObject(i + 1, key.get(i));
+            try (var rows = statement.executeQuery()) { return rows.next() ? rows.getString(1) : null; }
+        }
     }
 }

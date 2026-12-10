@@ -1,4 +1,5 @@
 """Deterministic lifecycle interleavings against the real SQLite job queue."""
+from database_helpers import database_connection
 
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -84,7 +85,7 @@ def test_restart_does_not_replay_public_or_unbound_internal_jobs(data_root):
     jobs = Jobs(store, lambda *_: {})
     jobs.close()
     stamp = "2026-11-17T00:00:00Z"
-    with store.db() as c:
+    with database_connection(store) as c:
         for identity, kind, state in (
             ("SYNTHETIC-preparation", "transfer_prepare", "running"),
             ("SYNTHETIC-validation", "download_validate", "queued"),

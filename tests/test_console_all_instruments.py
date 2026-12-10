@@ -1,3 +1,4 @@
+from database_helpers import database_connection
 import csv
 from datetime import datetime
 from io import StringIO
@@ -134,7 +135,7 @@ def _prepare_legacy_stock_reader(data_root):
     old_body["frequency_fields"]["1m"] = {
         "trading_time" if key == "datetime" else key: value for key, value in schema.fields_for("1m").items()
     }
-    with receiver.db() as database:
+    with database_connection(receiver) as database:
         database.execute("INSERT INTO datasets VALUES (?, ?)", (DATASET, json.dumps(old_body)))
     return config, schema, days[-1]
 

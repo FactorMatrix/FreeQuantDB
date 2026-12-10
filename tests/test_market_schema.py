@@ -1,4 +1,5 @@
 """Synthetic acceptance of the physical daily/minute market contract."""
+from database_helpers import database_connection
 
 from dataclasses import replace
 from datetime import date
@@ -112,7 +113,7 @@ def test_historical_daily_digest_remains_bound_to_unchanged_daily_contract(data_
     minute["trading_time"] = minute.pop("datetime")
     signed = {k: v for k, v in saved.items() if k not in ("calendars", "instruments", "sessions")}
     old_hash = hashlib.sha256(json.dumps(signed, sort_keys=True).encode()).hexdigest()
-    with store.db() as c:
+    with database_connection(store) as c:
         c.execute("UPDATE datasets SET body=? WHERE id=?", (json.dumps(saved), original.id))
         c.execute("UPDATE entries SET body=json_set(body,'$.schema_hash',?) WHERE hash=?", (old_hash, entry["info_hash"]))
 
@@ -131,7 +132,7 @@ def test_unrecognized_minute_declaration_is_still_rejected(data_root):
     minute = saved["frequency_fields"]["1m"]
     minute["trading_time"] = minute.pop("datetime")
     minute["close"] = "string"
-    with store.db() as c:
+    with database_connection(store) as c:
         c.execute("INSERT INTO datasets VALUES(?,?)", (saved["id"], json.dumps(saved)))
     with pytest.raises(FQDBError, match="Invalid frequency-specific market contract: 1m"):
         store.dataset(saved["id"])
@@ -146,7 +147,7 @@ def test_worker_refreshes_only_unchanged_default_field_declarations(data_root, c
     former["frequency_fields"]["1d"] = DAILY_FIELDS
     if custom:
         former["source"] = "Synthetic user registry"
-    with store.db() as connection:
+    with database_connection(store) as connection:
         connection.execute("INSERT INTO datasets VALUES (?, ?)", (former["id"], json.dumps(former)))
 
     owner = Owner(config)

@@ -1,3 +1,4 @@
+from database_helpers import database_connection
 from collections import Counter
 import pytest
 
@@ -23,7 +24,7 @@ def test_overview_uses_one_post_scan_task_query_and_one_projection_per_task(data
         store.set_task(unrelated, status="cancelled")
         for identity in (hidden, unrelated):
             store.remove_task_history(identity)
-        with store.db() as connection:
+        with database_connection(store) as connection:
             connection.execute("UPDATE tasks SET updated_at='2099-01-01' WHERE id IN (?,?)", (failed, interrupted))
 
         catalog = owner.catalogs.catalog
