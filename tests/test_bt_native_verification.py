@@ -7,7 +7,7 @@ import libtorrent as lt
 from fqdb.bt.torrents import verify_pieces
 
 
-def test_native_piece_check_uses_original_geometry_and_accepts_a_local_filename(data_root):
+def test_native_piece_check_uses_original_geometry_and_accepts_a_local_filename(data_root, monkeypatch):
     # An imported v1 torrent can have a piece length the creator would reject.
     # Keep the original geometry, including the last partial piece.
     piece_length = 12_288
@@ -29,6 +29,9 @@ def test_native_piece_check_uses_original_geometry_and_accepts_a_local_filename(
     )
     local = data_root / "SYNTHETIC-local.parquet"
     local.write_bytes(payload)
+    def unexpected_python_session(*args, **kwargs):
+        raise AssertionError("The v1 checker must use the Java libtorrent session")
+    monkeypatch.setattr(lt, "session", unexpected_python_session)
     assert verify_pieces(info, local)
     assert local.read_bytes() == payload
     assert info.files().file_path(0) == "SYNTHETIC-advertised.parquet"

@@ -33,22 +33,27 @@ def info_hash(info):
     return str(info.info_hashes().v1)
 
 
-def create_metadata(path, piece_size=256 * 1024):
-    """Hash a local file and return its v1 identity and encoded metadata."""
+def _run_torrent_job(operation, arguments):
     from fqdb.backend.spring import manage
 
+    job = manage(operation, arguments)
+    while True:
+        result = manage("torrent.result", {"id": job["id"]})
+        if result["ready"]:
+            return result
+        time.sleep(0.1)
+
+
+def create_metadata(path, piece_size=256 * 1024):
+    """Hash a local file and return its v1 identity and encoded metadata."""
     path = Path(path)
     path.stat()
-    job = manage("torrent.create", {
+    result = _run_torrent_job("torrent.create", {
         "path": str(path.absolute()),
         "piece_size": piece_size,
         "creator": f"FreeQuantDB/{__version__}",
     })
-    while True:
-        result = manage("torrent.create_result", {"id": job["id"]})
-        if result["ready"]:
-            return result["identity"], base64.b64decode(result["metadata"], validate=True)
-        time.sleep(0.1)
+    return result["identity"], base64.b64decode(result["metadata"], validate=True)
 
 
 def create(path, output, piece_size=256 * 1024):
@@ -216,24 +221,26 @@ def verify_pieces(info, path):
     if info.num_files() != 1 or path.stat().st_size != info.total_size():
         return False
 
-    # A short-lived offline check leaves active peers and their resume state alone.
+    if info.info_hashes().has_v2():
+        return _verify_v2_pieces(info, path)
+
+    result = _run_torrent_job("torrent.verify_pieces", {
+        "path": str(path.absolute()),
+        "metadata": base64.b64encode(metadata_torrent(info)).decode("ascii"),
+    })
+    return result["valid"]
+
+
+def _verify_v2_pieces(info, path):
+    # Python's torrent_info does not expose v2 piece layers for the Java bridge.
     categories = lt.alert.category_t
-    session = lt.session(
-        {
-            "listen_interfaces": "",
-            "enable_dht": False,
-            "enable_lsd": False,
-            "enable_upnp": False,
-            "enable_natpmp": False,
-            "enable_outgoing_tcp": False,
-            "enable_outgoing_utp": False,
-            "alert_mask": int(
-                categories.error_notification
-                | categories.status_notification
-                | categories.storage_notification
-            ),
-        }
-    )
+    session = lt.session({
+        "listen_interfaces": "", "enable_dht": False, "enable_lsd": False,
+        "enable_upnp": False, "enable_natpmp": False, "enable_outgoing_tcp": False,
+        "enable_outgoing_utp": False,
+        "alert_mask": int(categories.error_notification | categories.status_notification |
+                          categories.storage_notification),
+    })
     flags = lt.torrent_flags
     params = lt.add_torrent_params()
     params.ti = info
@@ -242,7 +249,6 @@ def verify_pieces(info, path):
     params.flags &= ~(flags.auto_managed | flags.paused | flags.seed_mode)
     params.flags |= flags.upload_mode | flags.disable_pex | flags.override_trackers | flags.override_web_seeds
     session.add_torrent(params)
-    # With no resume data, the native session checks the original piece hashes.
     while True:
         session.wait_for_alert(500)
         for alert in session.pop_alerts():

@@ -28,13 +28,17 @@ def main():
     assets = re.findall(r'"/static/(assets/[^" ]+\.\w+)"', (STATIC_DIR / "index.html").read_text(encoding="utf-8"))
     assert assets and all((STATIC_DIR / name).stat().st_size > 0 for name in assets)
     assert callable(engine.lt.session)
-    from fqdb.bt.torrents import create_metadata, info_hash
+    from fqdb.bt.torrents import create_metadata, info_hash, verify_pieces
 
     with tempfile.TemporaryDirectory(prefix="fqdb-java-torrent-") as directory:
         sample = Path(directory) / "synthetic.parquet"
         sample.write_bytes(b"synthetic native runtime" * 1024)
         identity, metadata = create_metadata(sample)
-        assert info_hash(engine.lt.torrent_info(metadata)) == identity
+        info = engine.lt.torrent_info(metadata)
+        assert info_hash(info) == identity
+        assert verify_pieces(info, sample)
+        sample.write_bytes(b"X" + sample.read_bytes()[1:])
+        assert not verify_pieces(info, sample)
 
     requests = {
         "-1": {"generation": "SYNTHETIC-install", "today": "2025-01-02"},
