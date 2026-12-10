@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -74,3 +75,19 @@ def test_inventory_queries_handle_large_revision_sets(data_root):
     assert [entry.info_hash for entry in target.revisions(reference.key)] == identities
     assert [entry.info_hash for entry in target.entries()] == [identities[-1]]
     assert not target.entries(end_date="1900-01-01")
+
+
+def test_concurrent_verification_never_activates_an_older_revision(data_root):
+    producer, _, _ = setup_store(data_root / "producer")
+    reference = producer.entries()[0]
+    target = Store(Config(data_root / "peer").ensure().root)
+    entries = [target.add_magnet(magnet(reference, digit * 40)) for digit in "abc"]
+    stat = SimpleNamespace(st_mtime_ns=1234567890123456789, st_size=1234)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        list(pool.map(lambda entry: target._activate_record(entry, stat, "bt"), reversed(entries)))
+    assert target.active_revision(reference.key)[0].info_hash == entries[-1].info_hash
+    evidence = target.verified_versions()
+    assert set(evidence) == {entry.info_hash for entry in entries}
+    assert all(row["verification"] == "bt" and row["mtime_ns"] == stat.st_mtime_ns for row in evidence.values())
+    target._record_verification(entries[0], stat, "full")
+    assert target.verified_versions()[entries[0].info_hash]["verification"] == "full"

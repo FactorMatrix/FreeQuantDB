@@ -5,7 +5,6 @@ import json
 
 from fqdb.backend.spring import manage
 from fqdb.catalog.models import Entry, period_bounds
-from fqdb.util import now
 from .database import Database
 
 _VERIFICATION_COLUMN = "CASE WHEN b.hash IS NULL THEN 'full' ELSE 'bt' END AS verification"
@@ -38,38 +37,14 @@ class EntryRepository(Database):
         rows = self._storage("inventory.by_hash", ids=list(identities))
         return {identity: Entry(**body) for identity, body in rows.items()}
 
-    @staticmethod
-    def _write_verification(connection, entry, stat, verification):
-        connection.execute(
-            "INSERT INTO verified_versions VALUES(?,?,?,?) ON CONFLICT(hash) DO UPDATE SET "
-            "verified_at=excluded.verified_at,mtime_ns=excluded.mtime_ns,size=excluded.size",
-            (entry.info_hash, now(), stat.st_mtime_ns, stat.st_size),
-        )
-        if verification == "bt":
-            connection.execute("INSERT OR IGNORE INTO bt_verified_versions VALUES(?)", (entry.info_hash,))
-        else:
-            connection.execute("DELETE FROM bt_verified_versions WHERE hash=?", (entry.info_hash,))
-
     def _record_verification(self, entry, stat, verification):
-        with self.db() as c:
-            self._write_verification(c, entry, stat, verification)
+        self._storage("inventory.record_verification", id=entry.info_hash, mtime_ns=stat.st_mtime_ns,
+                      size=stat.st_size, verification=verification)
 
     def _activate_record(self, entry, stat, verification):
-        with self.db() as c:
-            self._write_verification(c, entry, stat, verification)
-            current = c.execute(
-                "SELECT e.body FROM active a JOIN entries e ON e.hash=a.hash "
-                "WHERE a.dataset=? AND a.frequency=? AND a.day=?",
-                entry.key,
-            ).fetchone()
-            if current and Entry(**json.loads(current[0])).compare_revision(entry) > 0:
-                return
-            c.execute(
-                "INSERT INTO active VALUES(?,?,?,?,?,?,?) ON CONFLICT(dataset,frequency,day) "
-                "DO UPDATE SET hash=excluded.hash,verified_at=excluded.verified_at,"
-                "mtime_ns=excluded.mtime_ns,size=excluded.size",
-                (*entry.key, entry.info_hash, now(), stat.st_mtime_ns, stat.st_size),
-            )
+        self._storage("inventory.record_verification", id=entry.info_hash, mtime_ns=stat.st_mtime_ns,
+                      size=stat.st_size, verification=verification, activate=True, key=entry.key,
+                      version=entry.version, sparse=entry.sparse, published_version=entry.published_version)
 
     def day_revision_facts(self, dataset, frequency, spans):
         """Read day partitions and their source digest for all requested archive spans in one query."""
