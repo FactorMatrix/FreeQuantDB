@@ -1,6 +1,5 @@
 """Observe native evidence work for a whole range, including revisions outside the requested days."""
 from collections import Counter
-from contextlib import contextmanager
 from hashlib import sha256
 import os
 import json
@@ -36,21 +35,15 @@ def test_archive_evidence_uses_one_range_query_and_checks_outside_request(data_r
                                    "candidates": [archive, month, stale, superseded]})
     assert not plan["source"] and plan["spans"] == [["2025-01-01", "2025-12-31"]]
     assert plan["archives"] == ["year", "month"] and not plan["stat"]
-    connection = store.db
-    statements = []
-    @contextmanager
-    def traced_db():
-        with connection() as db:
-            db.set_trace_callback(statements.append)
-            yield db
-    monkeypatch.setattr(store, "db", traced_db)
+    storage = store._storage
+    calls = []
+    def traced_storage(operation, **args):
+        calls.append((operation, args))
+        return storage(operation, **args)
+    monkeypatch.setattr(store, "_storage", traced_storage)
     facts = store.day_revision_facts(*scope, plan["spans"])
     assert len(facts) == 4
-    queries = [s for s in statements if "FROM json_each" in s]
-    assert len(queries) == 1
-    with connection() as conn:
-        assert any("SEARCH e USING INDEX" in row["detail"] and "day>?" in row["detail"]
-                   for row in conn.execute("EXPLAIN QUERY PLAN " + queries[0]))
+    assert calls == [("inventory.day_facts", {"dataset": scope[0], "frequency": scope[1], "spans": plan["spans"]})]
     candidates = [{"hash": "year", "period": "2025", "sources": {jan: "jan", feb: "old"}},
                   {"hash": "month", "period": "202501", "sources": {jan: "jan"}}]
     # At the same numerical version a published sparse day wins over the local rich day.

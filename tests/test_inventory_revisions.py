@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+import json
 
 import pytest
 
@@ -54,3 +55,22 @@ def test_concurrent_magnet_inserts_allocate_one_slot_per_distinct_hash(data_root
     revisions = target.revisions(reference.key)
     assert [e.version for e in revisions] == [1, 2, 3]
     assert target.entries()[0].info_hash == revisions[-1].info_hash
+
+
+def test_inventory_queries_handle_large_revision_sets(data_root):
+    producer, _, _ = setup_store(data_root / "producer")
+    reference = producer.entries()[0]
+    target = Store(Config(data_root / "peer").ensure().root)
+    records = []
+    for number in range(1, 1201):
+        identity = f"{number:040x}"
+        body = replace(reference, info_hash=identity, version=number).to_dict()
+        records.append((identity, *reference.key, number, json.dumps(body)))
+    with target.db() as connection:
+        connection.executemany("INSERT INTO entries VALUES(?,?,?,?,?,?)", records)
+    identities = [row[0] for row in records]
+    found = target.entries_by_hash(identities + identities[:1] + ["f" * 40])
+    assert set(found) == set(identities)
+    assert [entry.info_hash for entry in target.revisions(reference.key)] == identities
+    assert [entry.info_hash for entry in target.entries()] == [identities[-1]]
+    assert not target.entries(end_date="1900-01-01")

@@ -34,10 +34,21 @@ class NativeTransferTest {
         new Random(123).nextBytes(expected);
         Path source = Files.write(sourceDirectory.resolve("synthetic.parquet"), expected);
 
-        SessionManager sender = new SessionManager();
+        SessionManager sender = null;
         SessionManager receiver = new SessionManager();
         try {
-            sender.start(new SessionParams(loopbackSettings()));
+            // Windows can reserve an ephemeral UDP port even after libtorrent picks it.
+            // Retry with a fresh session, but still require a real listening TCP endpoint.
+            for (int attempt = 0; attempt < 5; attempt++) {
+                sender = new SessionManager();
+                sender.start(new SessionParams(loopbackSettings()));
+                long listenDeadline = System.nanoTime() + Duration.ofSeconds(4).toNanos();
+                while (sender.listenPort() <= 0 && System.nanoTime() < listenDeadline) Thread.sleep(50);
+                if (sender.listenPort() > 0) break;
+                sender.stop();
+                sender = null;
+            }
+            assertNotNull(sender, "Source TCP listener did not start after retries");
             receiver.start(new SessionParams(loopbackSettings()));
             byte[] metadata = new TorrentBuilder()
                     .path(source.toFile())
@@ -79,7 +90,7 @@ class NativeTransferTest {
             }
         } finally {
             receiver.stop();
-            sender.stop();
+            if (sender != null) sender.stop();
         }
     }
 

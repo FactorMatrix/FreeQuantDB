@@ -4,38 +4,11 @@ from functools import lru_cache
 import json
 
 from fqdb.backend.spring import manage
-from fqdb.catalog.models import MAGNET_ENTRY_VERSION, Entry, period_bounds
+from fqdb.catalog.models import Entry, period_bounds
 from fqdb.util import now
 from .database import Database
 
 _VERIFICATION_COLUMN = "CASE WHEN b.hash IS NULL THEN 'full' ELSE 'bt' END AS verification"
-
-def _selected_entries(connection, where, parameters, start=None, end=None, *, latest=False):
-    rows = connection.execute(
-        "SELECT hash,dataset,frequency,day,version AS slot,COALESCE(json_extract(body,'$.start_date'),'') AS start,"
-        "COALESCE(json_extract(body,'$.end_date'),'') AS end FROM entries WHERE " + where, parameters,
-    ).fetchall()
-    if not rows:
-        return []
-    positions = manage("inventory.select", {
-        "entries": [{k: row[k] for k in ("dataset", "frequency", "day", "slot", "start", "end")} for row in rows],
-        "first": start, "last": end, "latest": latest,
-    })
-    selected = [rows[i]["hash"] for i in positions]
-    bodies = _entries_by_hash(connection, selected)
-    return [bodies[identity] for identity in selected]
-
-
-def _entries_by_hash(connection, identities):
-    entries = {}
-    hashes = list(dict.fromkeys(identities))
-    for start in range(0, len(hashes), 500):
-        batch = hashes[start : start + 500]
-        placeholders = ",".join("?" for _ in batch)
-        for row in connection.execute(f"SELECT hash,body FROM entries WHERE hash IN ({placeholders})", batch):
-            entries[row["hash"]] = Entry(**json.loads(row["body"]))
-    return entries
-
 
 @lru_cache(maxsize=6)
 def _checks_children(kind, sparse):
@@ -57,15 +30,13 @@ class EntryRepository(Database):
         return self.add_entry(entry)
 
     def entries(self, dataset=None, frequency=None, start_date=None, end_date=None, latest=True):
-        predicates = {k: v for k, v in (("dataset", dataset), ("frequency", frequency)) if v}
-        where = " AND ".join(f"{name}=?" for name in predicates) or "1=1"
-        with self.db() as c:
-            c.execute("BEGIN")
-            return _selected_entries(c, where, list(predicates.values()), start_date, end_date, latest=latest)
+        rows = self._storage("inventory.entries", dataset=dataset, frequency=frequency,
+                             first=start_date, last=end_date, latest=latest)
+        return [Entry(**row) for row in rows]
 
     def entries_by_hash(self, identities):
-        with self.db() as db:
-            return _entries_by_hash(db, identities)
+        rows = self._storage("inventory.by_hash", ids=list(identities))
+        return {identity: Entry(**body) for identity, body in rows.items()}
 
     @staticmethod
     def _write_verification(connection, entry, stat, verification):
@@ -102,18 +73,7 @@ class EntryRepository(Database):
 
     def day_revision_facts(self, dataset, frequency, spans):
         """Read day partitions and their source digest for all requested archive spans in one query."""
-        with self.db() as db:
-            rows = db.execute(
-                """SELECT e.day, e.version AS slot,
-                          json_extract(e.body, '$.schema_version') AS schema_version,
-                          json_extract(e.body, '$.daily_sources."' || e.day || '"') AS digest
-                   FROM json_each(?) AS span CROSS JOIN entries AS e
-                   WHERE e.dataset=? AND e.frequency=?
-                     AND e.day BETWEEN json_extract(span.value,'$[0]') AND json_extract(span.value,'$[1]')""",
-                (json.dumps(spans), dataset, frequency),
-            )
-            return [{"day": row["day"], "slot": row["slot"], "sparse": row["schema_version"] == MAGNET_ENTRY_VERSION,
-                     "digest": row["digest"]} for row in rows]
+        return self._storage("inventory.day_facts", dataset=dataset, frequency=frequency, spans=spans)
 
     def aggregate_stale(self, entry):
         if not _checks_children(entry.period_kind, entry.sparse):
@@ -127,23 +87,10 @@ class EntryRepository(Database):
         })
 
     def verified_versions(self):
-        with self.db() as c:
-            return {
-                r["hash"]: dict(r)
-                for r in c.execute(
-                    f"SELECT v.*,{_VERIFICATION_COLUMN} FROM verified_versions v "
-                    "LEFT JOIN bt_verified_versions b ON b.hash=v.hash"
-                )
-            }
+        return self._storage("inventory.verified")
 
     def _verified_version(self, identity):
-        with self.db() as c:
-            row = c.execute(
-                f"SELECT v.*,{_VERIFICATION_COLUMN} FROM verified_versions v "
-                "LEFT JOIN bt_verified_versions b ON b.hash=v.hash WHERE v.hash=?",
-                (identity,),
-            ).fetchone()
-        return dict(row) if row else None
+        return self._storage("inventory.verified", id=identity)
 
     def active(self, dataset=None, frequency=None, start_date=None, end_date=None):
         sql = (
@@ -184,9 +131,8 @@ class EntryRepository(Database):
             }
 
     def revisions(self, key):
-        with self.db() as c:
-            c.execute("BEGIN")
-            return _selected_entries(c, "dataset=? AND frequency=? AND day=?", key)
+        rows = self._storage("inventory.entries", dataset=key[0], frequency=key[1], day=key[2], latest=False)
+        return [Entry(**row) for row in rows]
 
     def active_revision(self, key):
         with self.db() as c:
