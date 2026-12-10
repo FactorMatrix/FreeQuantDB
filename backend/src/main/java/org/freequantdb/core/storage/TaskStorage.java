@@ -8,9 +8,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.sql.SQLException;
 import java.sql.Connection;
 import java.sql.ResultSet;
-import java.time.Instant;
-import java.time.ZoneOffset;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -19,8 +16,6 @@ import java.util.Set;
 /** Read task activity and manage finished history in the existing data-root database. */
 @Service
 public class TaskStorage implements ManagementDomain {
-    private static final DateTimeFormatter TIMESTAMP = DateTimeFormatter
-            .ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSSSS'+00:00'").withZone(ZoneOffset.UTC);
     private final ObjectMapper mapper;
     private final InventoryStorage inventory;
 
@@ -166,7 +161,7 @@ public class TaskStorage implements ManagementDomain {
     private Object report(Connection connection, Map<String, Object> args)
             throws SQLException, com.fasterxml.jackson.core.JsonProcessingException {
         try (var statement = connection.prepareStatement("INSERT INTO reports(created_at,body) VALUES(?,?) RETURNING id")) {
-            statement.setString(1, TIMESTAMP.format(Instant.now()));
+            statement.setString(1, SqliteAccess.now());
             statement.setString(2, mapper.writeValueAsString(args.get("body")));
             try (var rows = statement.executeQuery()) {
                 if (!rows.next()) throw new SQLException("Report ID was not returned");
@@ -185,13 +180,13 @@ public class TaskStorage implements ManagementDomain {
                 "INSERT OR IGNORE INTO tasks(id,body,status,updated_at) VALUES(?,?,'queued',?)")) {
             statement.setString(1, id);
             statement.setString(2, mapper.writeValueAsString(body));
-            statement.setString(3, TIMESTAMP.format(Instant.now()));
+            statement.setString(3, SqliteAccess.now());
             statement.executeUpdate();
         }
         if (Boolean.TRUE.equals(args.get("force"))) {
             try (var statement = connection.prepareStatement("UPDATE tasks SET status='queued',reason=NULL,progress=0,"
                     + "attempts=0,next_retry=0,updated_at=? WHERE id=?")) {
-                statement.setString(1, TIMESTAMP.format(Instant.now()));
+                statement.setString(1, SqliteAccess.now());
                 statement.setString(2, id);
                 statement.executeUpdate();
             }
@@ -227,7 +222,7 @@ public class TaskStorage implements ManagementDomain {
                 body.put("subscription_id", args.get("subscription_id"));
                 insert.setString(1, identity);
                 insert.setString(2, mapper.writeValueAsString(body));
-                insert.setString(3, TIMESTAMP.format(Instant.now()));
+                insert.setString(3, SqliteAccess.now());
                 insert.executeUpdate();
                 inserted.add(identity);
             }
@@ -243,7 +238,7 @@ public class TaskStorage implements ManagementDomain {
         if (!Set.of("status", "reason", "progress", "attempts", "next_retry", "metrics").containsAll(values.keySet()))
             throw new IllegalArgumentException("Invalid task update");
         if (values.containsKey("metrics")) values.put("metrics", mapper.writeValueAsString(values.get("metrics")));
-        values.put("updated_at", TIMESTAMP.format(Instant.now()));
+        values.put("updated_at", SqliteAccess.now());
         String assignments = String.join(",", values.keySet().stream().map(key -> key + "=?").toList());
         try (var statement = connection.prepareStatement("UPDATE tasks SET " + assignments + " WHERE id=?")) {
             int i = 1;
@@ -278,7 +273,7 @@ public class TaskStorage implements ManagementDomain {
                 "UPDATE tasks SET status=?,reason=?,updated_at=? WHERE id IN (" + selected + ")")) {
             statement.setObject(1, transition.get("status"));
             statement.setObject(2, transition.get("reason"));
-            statement.setString(3, TIMESTAMP.format(Instant.now()));
+            statement.setString(3, SqliteAccess.now());
             statement.setString(4, ids);
             statement.setString(5, states);
             statement.executeUpdate();

@@ -95,6 +95,13 @@ def main():
         manage("registry.subscription_put", {"path": str(database), "id": "synthetic", "body": {"enabled": True},
                                               "next_run": 1, "reset_selection": False})
         assert manage("registry.subscription", {"path": str(database), "id": "synthetic"})["body"] == {"enabled": True}
+        initialized = Path(directory) / "新目录" / "state.sqlite3"
+        assert manage("registry.initialize", {"path": str(initialized)}) is True
+        assert manage("registry.datasets", {"path": str(initialized)}) == []
+        manage("job.initialize", {"path": str(initialized)})
+        manage("job.create", {"path": str(initialized), "id": "job", "kind": "check", "args": {}})
+        assert manage("job.update", {"path": str(initialized), "id": "job", "values": {"status": "running"}})
+        assert manage("job.get", {"path": str(initialized), "id": "job"})["status"] == "running"
 
     requests = {
         "-1": {"generation": "SYNTHETIC-install", "today": "2025-01-02"},

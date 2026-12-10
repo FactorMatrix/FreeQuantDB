@@ -1,7 +1,27 @@
 """Dataset and subscription persistence use Java and retain transaction semantics."""
 
+from contextlib import closing
+import sqlite3
+
+from fqdb.backend.repositories.database import Database
 from fqdb.backend.repositories.metadata import Store
 from test_contracts import sample_schema
+
+
+def test_java_initializes_and_reopens_database_without_python_sqlite(data_root, monkeypatch):
+    def unexpected_python_db(*args, **kwargs):
+        raise AssertionError("Database initialization must use Java")
+
+    monkeypatch.setattr(Database, "db", unexpected_python_db)
+    root = data_root / "SYNTHETIC-init"
+    store = Store(root)
+    with closing(sqlite3.connect(store.path)) as connection:
+        connection.execute("INSERT INTO reports(created_at,body) VALUES('synthetic', '{}')")
+        connection.commit()
+    reopened = Store(root)
+    assert reopened.reports()[0]["created_at"] == "synthetic"
+    with closing(sqlite3.connect(store.path)) as connection:
+        assert connection.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
 
 
 def test_registry_and_subscriptions_do_not_use_python_sqlite(data_root, monkeypatch):

@@ -30,13 +30,14 @@ public class RegistryStorage implements ManagementDomain {
 
     @Override
     public Set<String> operations() {
-        return Set.of("registry.dataset", "registry.datasets", "registry.register", "registry.register_default",
+        return Set.of("registry.initialize", "registry.dataset", "registry.datasets", "registry.register", "registry.register_default",
                 "registry.subscription", "registry.subscriptions", "registry.subscription_put", "registry.subscription_update",
                 "registry.subscription_delete", "registry.subscription_packages", "registry.subscription_packages_put");
     }
 
     @Override
     public Object handle(String operation, Map<String, Object> args) {
+        if (operation.equals("registry.initialize")) return SqliteAccess.initialize(args.get("path"));
         return SqliteAccess.transaction(args.get("path"), READS.contains(operation), connection -> switch (operation) {
             case "registry.dataset" -> dataset(connection, args.get("id"));
             case "registry.datasets" -> datasets(connection);
