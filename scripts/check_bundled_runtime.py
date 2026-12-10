@@ -53,6 +53,8 @@ def main():
                     updated_at TEXT, next_retry REAL DEFAULT 0, metrics TEXT DEFAULT '{}');
                 CREATE TABLE hidden_task_history(id TEXT PRIMARY KEY);
                 CREATE TABLE reports(id INTEGER PRIMARY KEY, created_at TEXT, body TEXT);
+                CREATE TABLE entries(hash TEXT PRIMARY KEY, dataset TEXT, frequency TEXT, day TEXT,
+                    version INTEGER, body TEXT NOT NULL, UNIQUE(dataset, frequency, day, version));
                 INSERT INTO tasks(id, status) VALUES ('active', 'downloading'), ('visible', 'failed'), ('hidden', 'failed');
                 INSERT INTO hidden_task_history VALUES ('hidden');
             """)
@@ -75,6 +77,14 @@ def main():
         assert len(scheduled) == 1 and scheduled[0]["id"] == "queued"
         report_id = manage("storage.report_create", {"path": str(database), "body": {"synthetic": True}})
         assert manage("storage.reports", {"path": str(database)})[0]["id"] == report_id
+        entry = {"dataset": "xx/test/base", "frequency": "1d", "trading_date": "2025-01-02",
+                 "period_kind": "day", "period": "20250102", "schema_version": 2, "version": 1,
+                 "info_hash": "e" * 40, "file": "data/synthetic.parquet", "size": None,
+                 "magnet": "magnet:?xt=urn:btih:" + "e" * 40}
+        assert manage("storage.task_subscribe", {
+            "path": str(database), "entries": [entry], "subscription_id": "synthetic",
+        }) == [entry["info_hash"]]
+        assert manage("storage.task_get", {"path": str(database), "id": entry["info_hash"]})["body"]["entry"] == entry
 
     requests = {
         "-1": {"generation": "SYNTHETIC-install", "today": "2025-01-02"},

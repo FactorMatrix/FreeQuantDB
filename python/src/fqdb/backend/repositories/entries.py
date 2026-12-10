@@ -1,8 +1,6 @@
 """Immutable package identities, revisions and local verification records."""
 
-from dataclasses import replace
 from functools import lru_cache
-from hashlib import sha256
 import json
 
 from fqdb.backend.spring import manage
@@ -11,50 +9,6 @@ from fqdb.util import now
 from .database import Database
 
 _VERIFICATION_COLUMN = "CASE WHEN b.hash IS NULL THEN 'full' ELSE 'bt' END AS verification"
-
-def _identity_evidence(entry):
-    return {
-        "id": entry.info_hash, "key": entry.key, "file": entry.file, "size": entry.size, "sparse": entry.sparse,
-        "version": entry.version, "published_version": entry.published_version, "magnet": entry.magnet,
-    }
-
-
-def _field_digests(entry):
-    # Keep an annual package's Arrow group map and producer metadata off the worker pipe.
-    return {
-        key: sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-        for key, value in entry.to_dict().items()
-    }
-
-
-def _resolve_entry(connection, entry):
-    rows = connection.execute(
-        "SELECT hash AS id,version AS slot,json_extract(body,'$.schema_version') AS schema_version,"
-        "json_extract(body,'$.version') AS version,json_extract(body,'$.published_version') AS published_version "
-        "FROM entries WHERE dataset=? AND frequency=? AND day=?", entry.key,
-    )
-    partition = [{k: row[k] for k in ("id", "slot", "version", "published_version")}
-                 | {"sparse": row["schema_version"] == MAGNET_ENTRY_VERSION} for row in rows]
-    previous = connection.execute("SELECT body FROM entries WHERE hash=?", (entry.info_hash,)).fetchone()
-    prior = Entry(**json.loads(previous[0])) if previous else None
-    facts = {"incoming": _identity_evidence(entry), "prior": _identity_evidence(prior) if prior else None,
-             "partition": partition}
-    if prior and not prior.sparse and not entry.sparse:
-        facts.update(old_rich=_field_digests(prior), new_rich=_field_digests(entry))
-    plan = manage("inventory.resolve", facts)
-    original = prior if plan["base"] == "prior" else entry
-    return replace(original, **plan["changes"]) if plan["changes"] else original, plan["slot"]
-
-
-def write_entry(connection, entry):
-    entry, slot = _resolve_entry(connection, entry)
-    connection.execute(
-        "INSERT INTO entries VALUES(?,?,?,?,?,?) ON CONFLICT(hash) DO UPDATE SET "
-        "version=excluded.version, body=excluded.body",
-        (entry.info_hash, *entry.key, slot, json.dumps(entry.to_dict())),
-    )
-    return entry
-
 
 def _selected_entries(connection, where, parameters, start=None, end=None, *, latest=False):
     rows = connection.execute(
@@ -92,15 +46,11 @@ class EntryRepository(Database):
     def validate_entry(self, entry):
         """Check the immutable identity and resolve its local revision without writing."""
         entry.validate(self.root)
-        with self.db() as connection:
-            connection.execute("BEGIN")
-            return _resolve_entry(connection, entry)[0]
+        return Entry(**self._storage("inventory_validate", entry=entry.to_dict()))
 
     def add_entry(self, entry):
         entry.validate(self.root)
-        with self.db() as connection:
-            connection.execute("BEGIN IMMEDIATE")
-            return write_entry(connection, entry)
+        return Entry(**self._storage("inventory_write", entry=entry.to_dict()))
 
     def add_magnet(self, entry):
         manage("inventory.magnet", {"sparse": entry.sparse})

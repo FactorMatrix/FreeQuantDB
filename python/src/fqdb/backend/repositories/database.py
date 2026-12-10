@@ -4,6 +4,7 @@ from contextlib import contextmanager
 import sqlite3
 
 from fqdb.layout import runtime_path
+from fqdb.backend.spring import manage
 
 
 class Database:
@@ -49,3 +50,8 @@ class Database:
             c.commit()
         finally:
             c.close()
+
+    def _storage(self, operation, **args):
+        if self._check_available is not None:
+            self._check_available()
+        return manage("storage." + operation, {"path": str(self.path), **args})

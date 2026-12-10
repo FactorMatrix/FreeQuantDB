@@ -27,15 +27,20 @@ public class TaskStorage implements ManagementDomain {
     private static final DateTimeFormatter TIMESTAMP = DateTimeFormatter
             .ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSSSS'+00:00'").withZone(ZoneOffset.UTC);
     private final ObjectMapper mapper;
+    private final InventoryStorage inventory;
 
-    public TaskStorage(ObjectMapper mapper) { this.mapper = mapper; }
+    public TaskStorage(ObjectMapper mapper, InventoryStorage inventory) {
+        this.mapper = mapper;
+        this.inventory = inventory;
+    }
 
     @Override
     public Set<String> operations() {
         return Set.of("storage.task_activity", "storage.remove_task_history", "storage.clear_task_history",
-                "storage.task_get", "storage.task_set", "storage.task_enqueue", "storage.task_resume",
+                "storage.task_get", "storage.task_set", "storage.task_enqueue", "storage.task_resume", "storage.task_subscribe",
                 "storage.task_list", "storage.task_by_ids", "storage.task_overview", "storage.task_scheduled",
-                "storage.task_subscription", "storage.report_create", "storage.reports");
+                "storage.task_subscription", "storage.report_create", "storage.reports",
+                "storage.inventory_validate", "storage.inventory_write");
     }
 
     @Override
@@ -44,7 +49,8 @@ public class TaskStorage implements ManagementDomain {
             throw new IllegalArgumentException("Invalid task activity request");
         }
         boolean read = Set.of("storage.task_activity", "storage.task_get", "storage.task_list", "storage.task_by_ids",
-                "storage.task_overview", "storage.task_scheduled", "storage.task_subscription", "storage.reports")
+                "storage.task_overview", "storage.task_scheduled", "storage.task_subscription", "storage.reports",
+                "storage.inventory_validate")
                 .contains(operation);
         if (operation.equals("storage.task_activity") && !(args.get("include_failed") instanceof Boolean))
             throw new IllegalArgumentException("Invalid task activity request");
@@ -63,6 +69,9 @@ public class TaskStorage implements ManagementDomain {
                     case "storage.task_set" -> set(connection, args);
                     case "storage.task_enqueue" -> enqueue(connection, args);
                     case "storage.task_resume" -> resume(connection, args);
+                    case "storage.task_subscribe" -> subscribe(connection, args);
+                    case "storage.inventory_validate" -> inventory.resolve(connection, entry(args)).entry();
+                    case "storage.inventory_write" -> inventory.write(connection, entry(args));
                     case "storage.task_list", "storage.task_by_ids", "storage.task_overview",
                             "storage.task_scheduled", "storage.task_subscription", "storage.reports" ->
                             query(connection, operation, args);
@@ -93,6 +102,12 @@ public class TaskStorage implements ManagementDomain {
         } catch (SQLException | com.fasterxml.jackson.core.JsonProcessingException error) {
             throw new IllegalArgumentException("Task database operation failed: " + error.getMessage(), error);
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> entry(Map<String, Object> args) {
+        if (!(args.get("entry") instanceof Map<?, ?> entry)) throw new IllegalArgumentException("Invalid package entry");
+        return (Map<String, Object>) entry;
     }
 
     private Map<String, Object> record(ResultSet row) throws SQLException, com.fasterxml.jackson.core.JsonProcessingException {
@@ -207,6 +222,38 @@ public class TaskStorage implements ManagementDomain {
             }
         }
         return id;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Object subscribe(Connection connection, Map<String, Object> args)
+            throws SQLException, com.fasterxml.jackson.core.JsonProcessingException {
+        if (!(args.get("entries") instanceof java.util.List<?> entries))
+            throw new IllegalArgumentException("Invalid subscription packages");
+        var inserted = new ArrayList<String>();
+        try (var exists = connection.prepareStatement("SELECT 1 FROM tasks WHERE id=?");
+                var insert = connection.prepareStatement("INSERT INTO tasks(id,body,status,updated_at) VALUES(?,?,'queued',?)")) {
+            for (Object item : entries) {
+                if (!(item instanceof Map<?, ?>)) throw new IllegalArgumentException("Invalid subscription package");
+                var entry = (Map<String, Object>) item;
+                String identity = (String) entry.get("info_hash");
+                exists.setString(1, identity);
+                try (var rows = exists.executeQuery()) {
+                    if (rows.next()) continue;
+                }
+                var resolved = inventory.write(connection, entry);
+                var body = new LinkedHashMap<String, Object>();
+                body.put("kind", "day");
+                body.put("entry", resolved);
+                body.put("origin", "subscription");
+                body.put("subscription_id", args.get("subscription_id"));
+                insert.setString(1, identity);
+                insert.setString(2, mapper.writeValueAsString(body));
+                insert.setString(3, TIMESTAMP.format(Instant.now()));
+                insert.executeUpdate();
+                inserted.add(identity);
+            }
+        }
+        return inserted;
     }
 
     @SuppressWarnings("unchecked")

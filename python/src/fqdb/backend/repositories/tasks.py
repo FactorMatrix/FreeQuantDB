@@ -1,12 +1,7 @@
 """Transfer queue, visible task history and audit reports."""
 
-import json
-
-from fqdb.backend.spring import manage
 from fqdb.catalog.models import Entry
-from fqdb.util import now
 from .database import Database
-from .entries import write_entry
 
 class TaskRepository(Database):
     def enqueue(self, entry, force=False, kind="day"):
@@ -19,26 +14,8 @@ class TaskRepository(Database):
         """Create only unseen tasks, preserving every existing task decision."""
         if not entries:
             return []
-        inserted = []
-        with self.db() as c:
-            c.execute("BEGIN IMMEDIATE")
-            for entry in entries:
-                identity = entry.info_hash
-                if c.execute("SELECT 1 FROM tasks WHERE id=?", (identity,)).fetchone():
-                    continue
-                entry = write_entry(c, entry)
-                body = {
-                    "kind": "day",
-                    "entry": entry.to_dict(),
-                    "origin": "subscription",
-                    "subscription_id": subscription_id,
-                }
-                c.execute(
-                    "INSERT INTO tasks(id,body,status,updated_at) VALUES(?,?,'queued',?)",
-                    (identity, json.dumps(body), now()),
-                )
-                inserted.append(identity)
-        return inserted
+        return self._task_storage("task_subscribe", entries=[entry.to_dict() for entry in entries],
+                                  subscription_id=subscription_id)
 
     def subscription_tasks(self, subscription_id, statuses):
         return self._task_storage("task_subscription", id=subscription_id, states=list(statuses))
@@ -67,9 +44,7 @@ class TaskRepository(Database):
         return self._task_storage("task_get", id=id)
 
     def _task_storage(self, operation, **args):
-        if self._check_available is not None:
-            self._check_available()
-        return manage("storage." + operation, {"path": str(self.path), **args})
+        return self._storage(operation, **args)
 
     def download_activity(self, *, include_failed):
         """Read the live dashboard indicators without loading task bodies or metrics."""
