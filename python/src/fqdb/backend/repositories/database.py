@@ -54,4 +54,4 @@ class Database:
     def _storage(self, operation, **args):
         if self._check_available is not None:
             self._check_available()
-        return manage("storage." + operation, {"path": str(self.path), **args})
+        return manage(operation if "." in operation else "storage." + operation, {"path": str(self.path), **args})

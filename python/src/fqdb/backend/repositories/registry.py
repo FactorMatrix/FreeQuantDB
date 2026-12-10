@@ -1,8 +1,6 @@
 """Registered dataset schemas and saved subscription selections."""
 
-import json
-
-from fqdb.backend.query_rules import market_kind, minute_contract_view
+from fqdb.backend.query_rules import market_kind
 from fqdb.backend.spring import manage
 from fqdb.catalog.magnet import MagnetCatalog
 from fqdb.schema.base import Dataset
@@ -12,33 +10,16 @@ from .database import Database
 
 class RegistryRepository(Database):
     def register(self, dataset):
-        with self.db() as c:
-            c.execute(
-                "INSERT INTO datasets VALUES(?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body",
-                (dataset.id, json.dumps(dataset.to_dict())),
-            )
+        self._storage("registry.register", id=dataset.id, body=dataset.to_dict())
 
     def register_default(self, dataset):
         """Install or refresh generated fields on an uncustomized registry entry."""
-        current = dataset.to_dict()
-        encoded = json.dumps(current)
-        with self.db() as c:
-            row = c.execute("SELECT body FROM datasets WHERE id=?", (dataset.id,)).fetchone()
-            if row is None:
-                c.execute("INSERT OR IGNORE INTO datasets VALUES(?,?)", (dataset.id, encoded))
-                return
-            saved = json.loads(row[0])
-            if saved == current:
-                return
-            changes = sorted(k for k in saved.keys() | current.keys() if saved.get(k) != current.get(k))
-            if manage("schema.refresh", {"changes": changes}):
-                c.execute("UPDATE datasets SET body=? WHERE id=? AND body=?", (encoded, dataset.id, row[0]))
+        self._storage("registry.register_default", id=dataset.id, body=dataset.to_dict())
 
     def dataset(self, id, required=True):
-        with self.db() as c:
-            row = c.execute("SELECT body FROM datasets WHERE id=?", (id,)).fetchone()
+        row = self._storage("registry.dataset", id=id)
         if row:
-            return Dataset(**minute_contract_view(json.loads(row[0])))
+            return Dataset(**row)
         if required:
             raise FQDBError(f"Unregistered dataset: {id}")
 
@@ -55,8 +36,7 @@ class RegistryRepository(Database):
         return compatible.for_frequency(frequency) if compatible else None
 
     def datasets(self):
-        with self.db() as c:
-            return [minute_contract_view(json.loads(r[0])) for r in c.execute("SELECT body FROM datasets ORDER BY id")]
+        return self._storage("registry.datasets")
 
     def subscribe(self, body, *, next_run=0, reset_selection=False):
         dataset = body.get("dataset")
@@ -69,48 +49,25 @@ class RegistryRepository(Database):
         if decision["lookup"]:
             found = self.subscription(identity) is not None or MagnetCatalog(self.root).dataset_descriptor(identity) is not None
             manage("subscriptions.registry", facts | {"found": found})
-        with self.db() as c:
-            c.execute(
-                "INSERT INTO subscriptions VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET "
-                "body=excluded.body,next_run=excluded.next_run",
-                (identity, json.dumps(body), next_run),
-            )
-            if reset_selection:
-                c.execute("DELETE FROM subscription_packages WHERE id=?", (identity,))
+        self._storage("registry.subscription_put", id=identity, body=body, next_run=next_run,
+                      reset_selection=reset_selection)
         return identity
 
     def update_subscription(self, identity, body, due):
-        with self.db() as db:
-            db.execute(
-                "UPDATE subscriptions SET body=?,next_run=? WHERE id=?",
-                (json.dumps(body), due, identity),
-            )
+        self._storage("registry.subscription_update", id=identity, body=body, due=due)
 
     def unsubscribe(self, identity):
-        with self.db() as c:
-            c.execute("DELETE FROM subscriptions WHERE id=?", (identity,))
-            c.execute("DELETE FROM subscription_packages WHERE id=?", (identity,))
+        self._storage("registry.subscription_delete", id=identity)
 
     def subscription(self, identity):
-        with self.db() as c:
-            row = c.execute("SELECT * FROM subscriptions WHERE id=?", (identity,)).fetchone()
-        return dict(row) | {"body": json.loads(row["body"])} if row else None
+        return self._storage("registry.subscription", id=identity)
 
     def subscriptions(self):
-        with self.db() as c:
-            return [
-                dict(r) | {"body": json.loads(r["body"])} for r in c.execute("SELECT * FROM subscriptions")
-            ]
+        return self._storage("registry.subscriptions")
 
     def subscription_packages(self, identity):
-        with self.db() as c:
-            row = c.execute("SELECT body FROM subscription_packages WHERE id=?", (identity,)).fetchone()
-        return json.loads(row[0]) if row is not None else None
+        return self._storage("registry.subscription_packages", id=identity)
 
     def save_subscription_packages(self, identity, packages):
         if packages is not None:
-            with self.db() as c:
-                c.execute(
-                    "INSERT INTO subscription_packages VALUES(?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body",
-                    (identity, json.dumps(packages, separators=(",", ":"))),
-                )
+            self._storage("registry.subscription_packages_put", id=identity, packages=packages)

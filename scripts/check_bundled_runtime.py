@@ -55,6 +55,9 @@ def main():
                 CREATE TABLE reports(id INTEGER PRIMARY KEY, created_at TEXT, body TEXT);
                 CREATE TABLE entries(hash TEXT PRIMARY KEY, dataset TEXT, frequency TEXT, day TEXT,
                     version INTEGER, body TEXT NOT NULL, UNIQUE(dataset, frequency, day, version));
+                CREATE TABLE datasets(id TEXT PRIMARY KEY, body TEXT NOT NULL);
+                CREATE TABLE subscriptions(id TEXT PRIMARY KEY, body TEXT, next_run REAL DEFAULT 0);
+                CREATE TABLE subscription_packages(id TEXT PRIMARY KEY, body TEXT NOT NULL);
                 INSERT INTO tasks(id, status) VALUES ('active', 'downloading'), ('visible', 'failed'), ('hidden', 'failed');
                 INSERT INTO hidden_task_history VALUES ('hidden');
             """)
@@ -85,6 +88,13 @@ def main():
             "path": str(database), "entries": [entry], "subscription_id": "synthetic",
         }) == [entry["info_hash"]]
         assert manage("storage.task_get", {"path": str(database), "id": entry["info_hash"]})["body"]["entry"] == entry
+        schema = {"fields": {"instrument": "str", "date": "date"}, "primary_key": ["instrument", "date"],
+                  "frequencies": ["1d"], "frequency_fields": {}}
+        manage("registry.register", {"path": str(database), "id": "synthetic", "body": schema})
+        assert manage("registry.dataset", {"path": str(database), "id": "synthetic"}) == schema
+        manage("registry.subscription_put", {"path": str(database), "id": "synthetic", "body": {"enabled": True},
+                                              "next_run": 1, "reset_selection": False})
+        assert manage("registry.subscription", {"path": str(database), "id": "synthetic"})["body"] == {"enabled": True}
 
     requests = {
         "-1": {"generation": "SYNTHETIC-install", "today": "2025-01-02"},

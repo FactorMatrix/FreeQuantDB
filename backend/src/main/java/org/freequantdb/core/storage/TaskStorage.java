@@ -2,14 +2,9 @@ package org.freequantdb.core.storage;
 
 import org.freequantdb.core.management.ManagementDomain;
 import org.freequantdb.core.management.DownloadManagement;
-import org.sqlite.SQLiteConfig;
-import org.sqlite.SQLiteOpenMode;
 import org.springframework.stereotype.Service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Connection;
 import java.sql.ResultSet;
@@ -45,26 +40,15 @@ public class TaskStorage implements ManagementDomain {
 
     @Override
     public Object handle(String operation, Map<String, Object> args) {
-        if (!(args.get("path") instanceof String name) || name.isEmpty()) {
-            throw new IllegalArgumentException("Invalid task activity request");
-        }
         boolean read = Set.of("storage.task_activity", "storage.task_get", "storage.task_list", "storage.task_by_ids",
                 "storage.task_overview", "storage.task_scheduled", "storage.task_subscription", "storage.reports",
                 "storage.inventory_validate")
                 .contains(operation);
         if (operation.equals("storage.task_activity") && !(args.get("include_failed") instanceof Boolean))
             throw new IllegalArgumentException("Invalid task activity request");
-        Path path = Path.of(name).toAbsolutePath();
-        if (!Files.isRegularFile(path)) throw new IllegalArgumentException("Task database is unavailable");
-        SQLiteConfig config = new SQLiteConfig();
-        config.setReadOnly(read);
-        config.resetOpenMode(SQLiteOpenMode.CREATE);
-        config.setBusyTimeout(30_000);
-        if (!read) config.setTransactionMode(SQLiteConfig.TransactionMode.IMMEDIATE);
-        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + path, config.toProperties())) {
-            connection.setAutoCommit(false);
+        return SqliteAccess.transaction(args.get("path"), read, connection -> {
             if (!operation.equals("storage.task_activity")) {
-                Object result = switch (operation) {
+                return switch (operation) {
                     case "storage.task_get" -> get(connection, args.get("id"));
                     case "storage.task_set" -> set(connection, args);
                     case "storage.task_enqueue" -> enqueue(connection, args);
@@ -78,8 +62,6 @@ public class TaskStorage implements ManagementDomain {
                     case "storage.report_create" -> report(connection, args);
                     default -> changeHistory(connection, operation, args);
                 };
-                connection.commit();
-                return result;
             }
             var ids = new ArrayList<String>();
             try (var statement = connection.prepareStatement("SELECT id FROM tasks WHERE status='downloading'");
@@ -97,11 +79,8 @@ public class TaskStorage implements ManagementDomain {
                     result.put("failed", rows.getLong(1));
                 }
             }
-            connection.commit();
             return result;
-        } catch (SQLException | com.fasterxml.jackson.core.JsonProcessingException error) {
-            throw new IllegalArgumentException("Task database operation failed: " + error.getMessage(), error);
-        }
+        });
     }
 
     @SuppressWarnings("unchecked")
