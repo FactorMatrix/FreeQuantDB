@@ -6,7 +6,7 @@
 | --- | --- |
 | [frontend/](../frontend/) | Vue 3 管理网页。页面按路由加载，覆盖弹窗、目录树和任务状态在浏览器内更新。 |
 | [backend/](../backend/src/main/java/org/freequantdb/core/) | Java 17、Spring Boot。提供工作台 HTTP 监听、访问控制、会话、管理服务、查询规划、目录和覆盖索引。 |
-| [python/](../python/src/fqdb/) | Python SDK、CLI、本机操作桥接。处理 Python 参数、DataFrame、平台文件、SQLite、PyArrow 及操作系统进程。 |
+| [python/](../python/src/fqdb/) | Python SDK、CLI 和尚未迁移的本机操作。处理 Python 参数、DataFrame，以及部分平台文件、SQLite、PyArrow 和操作系统进程。 |
 | [libtorrent/](../libtorrent/fqdb_bt/) | 原生 libtorrent 适配。执行磁力解析、连接、分片传输和校验、限速、续传和做种。Python 仍可通过 `fqdb.bt` 调用。 |
 
 ## 从哪里改业务
@@ -17,13 +17,13 @@
 | --- | --- | --- |
 | 网页与会话 | [gateway/](../backend/src/main/java/org/freequantdb/core/gateway/) 管理 HTTP 路由、静态文件、Cookie、访问权限、事件流和浏览器租约。 | [daemon.py](../python/src/fqdb/service/daemon.py) 持有目录锁，启动监听并公布端口。 |
 | 看板与目录 | [catalog/](../backend/src/main/java/org/freequantdb/core/catalog/) 和 [coverage/](../backend/src/main/java/org/freequantdb/core/coverage/) 处理目录声明、逐日状态、封档、分页和包选择。 | 目录与 Parquet 适配读取本机证据。一次校验更新首页和展开页的索引，切换月份复用同一份结果。 |
-| 数据集、下载、订阅、作业和做种 | [management/](../backend/src/main/java/org/freequantdb/core/management/) 决定入队、重试、订阅检查、上传策略、候选种子和状态展示。 | [services/](../python/src/fqdb/backend/services/) 持锁执行命令，[repositories/](../python/src/fqdb/backend/repositories/) 将状态原子写入 SQLite。 |
+| 数据集、下载、订阅、作业和做种 | [management/](../backend/src/main/java/org/freequantdb/core/management/) 决定入队、后台作业调度、重试、订阅检查、上传策略、候选种子和状态展示。 | [services/](../python/src/fqdb/backend/services/) 暂时持锁执行尚未迁移的命令；[repositories/](../python/src/fqdb/backend/repositories/) 中其余数据库操作仍待迁移。 |
 | 行情查询与检查 | [query/](../backend/src/main/java/org/freequantdb/core/query/) 处理合约、日期窗口、选列与标的、所需包和检查结果。 | 原生 Arrow 执行筛选与投影，SDK 在本地构建 DataFrame。Java 与 Python 之间传递查询计划和汇总证据。 |
 | 组网 | [network/](../backend/src/main/java/org/freequantdb/core/network/) 和管理服务决定组网配置、角色、权限和节点策略。 | [easytier/](../python/src/fqdb/easytier/) 操作平台进程、网卡、凭据文件和监听套接字。 |
 
 ## Java 迁移进度
 
-发布用的种子元数据、单文件种子与可信目录的一致性检查，以及 v1 分片校验由 Java 直接调用 libtorrent 完成。文件内容计算使用独立执行线程；现有 Python 调用端等待结果，路径安全检查仍在 Python。SQLite 初始化、下载任务、后台作业记录、报告、数据集登记和订阅配置的存取由 Java 执行；订阅新增任务与对应的内容身份、版本登记在同一事务中提交。看板下载活动及失败任务数由 Java 在同一个 SQLite 只读事务内获取。包含 v2 哈希的种子校验、BT 下载和做种会话、后台作业执行与下载调度、其余 SQLite 操作、行情数据读取和 EasyTier 进程管理仍在迁移中。
+发布用的种子元数据、单文件种子与可信目录的一致性检查，以及 v1 分片校验由 Java 直接调用 libtorrent 完成。文件内容计算使用独立执行线程；现有 Python 调用端等待结果，路径安全检查仍在 Python。SQLite 初始化、下载任务、后台作业记录、报告、数据集登记和订阅配置的存取由 Java 执行；订阅新增任务与对应的内容身份、版本登记在同一事务中提交。看板下载活动及失败任务数由 Java 在同一个 SQLite 只读事务内获取。后台作业的并发调度和状态流转由 Java 管理，未迁移的实际作业执行暂时经内部桥接调用 Python。包含 v2 哈希的种子校验、BT 下载和做种会话、作业具体执行与下载调度、其余 SQLite 操作、行情数据读取和 EasyTier 进程管理仍在迁移中。
 
 ## 一次请求怎样执行
 

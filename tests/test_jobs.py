@@ -1,5 +1,6 @@
 import json
 import time
+import threading
 
 from fqdb.config import Config
 from fqdb.backend.services.jobs import Jobs
@@ -54,8 +55,16 @@ def test_recent_jobs_read_one_snapshot_and_apply_owner_state(data_root):
         checks.append(True)
 
     store = Store(Config(data_root).ensure().root, check_available=check_root)
-    jobs = Jobs(store, lambda *_: {})
+    entered, release = threading.Event(), threading.Event()
+    def execute(*_):
+        entered.set()
+        assert release.wait(10)
+        return {}
+
+    jobs = Jobs(store, execute)
     try:
+        authorized = jobs.submit("check", {})["job_id"]
+        assert entered.wait(5)
         with store.db() as connection:
             for i in range(52):
                 identity = f"synthetic-{i:02d}"
@@ -67,14 +76,14 @@ def test_recent_jobs_read_one_snapshot_and_apply_owner_state(data_root):
                         None if i % 2 else json.dumps({"value": i}), stamp, stamp,
                     ),
                 )
-        jobs.authorized.add("synthetic-51")
-        expected = [jobs.get(f"synthetic-{i:02d}") for i in range(51, 1, -1)]
+        expected = [jobs.get(authorized)] + [jobs.get(f"synthetic-{i:02d}") for i in range(51, 2, -1)]
         checks.clear()
         recent = jobs.list()
         assert len(checks) == 1
         assert recent == expected
         assert recent[0]["status"] == "running"
-        assert recent[1]["result"] == {"value": 50}
-        assert recent[2]["status"] == "paused" and recent[2]["detail"] == "manual_resume_required"
+        assert recent[1]["status"] == "paused" and recent[1]["detail"] == "manual_resume_required"
+        assert recent[2]["result"] == {"value": 50}
     finally:
+        release.set()
         jobs.close()

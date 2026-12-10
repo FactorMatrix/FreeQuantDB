@@ -17,35 +17,26 @@ from test_contracts import sample_frame
 def settled(jobs, identity):
     end = time.monotonic() + 5
     while time.monotonic() < end:
-        with jobs.guard:
-            active = identity in jobs.active
-        if not active:
+        if not jobs.has_work():
             return jobs.get(identity)
         time.sleep(0.01)
     raise AssertionError("Synthetic job did not settle")
 
 
-@pytest.mark.parametrize("transition", ["running", "complete", "failed"])
-def test_cancel_wins_against_worker_state_transition(data_root, monkeypatch, transition):
+@pytest.mark.parametrize("transition", ["complete", "failed"])
+def test_cancel_wins_against_worker_state_transition(data_root, transition):
     store = Store(Config(data_root).ensure().root)
     entered, release, executed = threading.Event(), threading.Event(), threading.Event()
 
     def execute(*_):
         executed.set()
+        entered.set()
+        assert release.wait(5), "Synthetic barrier was not released"
         if transition == "failed":
             raise ValueError("SYNTHETIC worker failure")
         return {"synthetic": True}
 
     jobs = Jobs(store, execute)
-    original = jobs.set
-
-    def before_transition(identity, **values):
-        if values.get("status") == transition:
-            entered.set()
-            assert release.wait(5), "Synthetic barrier was not released"
-        return original(identity, **values)
-
-    monkeypatch.setattr(jobs, "set", before_transition)
     try:
         identity = jobs.submit("check", {})["job_id"]
         assert entered.wait(5)
@@ -54,8 +45,35 @@ def test_cancel_wins_against_worker_state_transition(data_root, monkeypatch, tra
         release.set()
         row = settled(jobs, identity)
         assert row["status"] == "cancelled" and row["result"] is None and row["error"] is None
-        if transition == "running":
-            assert not executed.is_set()
+        assert executed.is_set()
+    finally:
+        release.set()
+        jobs.close()
+
+
+def test_cancelled_queued_job_never_starts(data_root):
+    store = Store(Config(data_root).ensure().root)
+    entered, release = threading.Event(), threading.Event()
+    started, guard = [], threading.Lock()
+
+    def execute(kind, *_):
+        with guard:
+            started.append(kind)
+            if len(started) == 2:
+                entered.set()
+        assert release.wait(5)
+        return {}
+
+    jobs = Jobs(store, execute)
+    try:
+        jobs.submit("first", {})
+        jobs.submit("second", {})
+        assert entered.wait(5)
+        queued = jobs.submit("never", {})["job_id"]
+        assert jobs.set(queued, status="cancelled")
+        release.set()
+        assert settled(jobs, queued)["status"] == "cancelled"
+        assert "never" not in started
     finally:
         release.set()
         jobs.close()
@@ -88,6 +106,40 @@ def test_restart_does_not_replay_public_or_unbound_internal_jobs(data_root):
         assert not restarted.has_work() and not executed
     finally:
         restarted.close()
+
+
+def test_java_restart_keeps_inflight_jobs_and_queue_without_replay(data_root):
+    from fqdb.backend.spring import core
+
+    store = Store(Config(data_root).ensure().root)
+    entered, release = threading.Event(), threading.Event()
+    started, guard = [], threading.Lock()
+
+    def execute(kind, *_):
+        with guard:
+            started.append(kind)
+            if len(started) == 2:
+                entered.set()
+        assert release.wait(15)
+        return {"kind": kind}
+
+    jobs = Jobs(store, execute)
+    try:
+        ids = [jobs.submit(kind, {})["job_id"] for kind in ("first", "second")]
+        assert entered.wait(10)
+        ids.append(jobs.submit("third", {})["job_id"])
+        process = core.warm().process
+        process.kill()
+        process.wait(timeout=5)
+        jobs.tick()
+        assert started == ["first", "second"] or started == ["second", "first"]
+        release.set()
+        assert settled(jobs, ids[-1])["status"] == "complete"
+        assert sorted(started) == ["first", "second", "third"]
+        assert all(jobs.get(identity)["status"] == "complete" for identity in ids)
+    finally:
+        release.set()
+        jobs.close()
 
 
 def test_stopping_queue_rejects_new_work_while_finishing_existing_job(data_root):

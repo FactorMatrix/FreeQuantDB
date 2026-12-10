@@ -13,6 +13,7 @@ import tempfile
 import time
 from zipfile import BadZipFile, ZipFile
 from threading import BoundedSemaphore, Lock, Thread
+from uuid import uuid4
 
 from fqdb.util import FQDBError
 
@@ -189,6 +190,7 @@ class CoreProcess:
         self._channel = None
         self._stopping = False
         self._http = None
+        self._job_callbacks = {}
         self._management_capacity = BoundedSemaphore(8)
         self._catalog_capacity = BoundedSemaphore(8)
         self._calendars = [Lock() for _ in range(16)]
@@ -224,11 +226,11 @@ class CoreProcess:
             if self._channel is None or self._channel.closed or self._channel.process.poll() is not None:
                 if self._channel is not None:
                     self._channel.close()
+                channel = _Channel(self._dispatch)
                 if self._http is None:
-                    self._channel = _Channel()
+                    self._channel = channel
                 else:
-                    native, config = self._http
-                    channel = _Channel(native)
+                    _, config = self._http
                     try:
                         channel.start_http(config)
                     except BaseException:
@@ -244,11 +246,32 @@ class CoreProcess:
             self._http = native, config
             channel = self._channel
             if channel is not None and not channel.closed and channel.process.poll() is None:
-                channel.bind_native(native)
                 channel.start_http(config)
                 return config["port"]
         self.warm()
         return config["port"]
+
+    def register_job_callback(self, callback):
+        identity = uuid4().hex
+        with self._lock:
+            self._job_callbacks[identity] = callback
+        return identity
+
+    def unregister_job_callback(self, identity):
+        with self._lock:
+            self._job_callbacks.pop(identity, None)
+
+    def _dispatch(self, operation, args):
+        if operation == "job.execute":
+            with self._lock:
+                callback = self._job_callbacks.get(args.get("callback"))
+            if callback is None:
+                return 410, {"error": "Job execution bridge is unavailable"}
+            return 200, callback(args)
+        http = self._http
+        if http is None:
+            return 503, {"error": "Worker HTTP bridge is unavailable"}
+        return http[0](operation, args)
 
     def coverage(self, snapshot, today, window, receiving=None):
         generation = snapshot.version_for(receiving)
