@@ -40,7 +40,8 @@ def _metadata(root, entry, path):
     cached = torrent_cache_path(root, entry)
     if cached.exists():
         try:
-            return validate_daily(cached.read_bytes(), entry, root), False
+            payload = cached.read_bytes()
+            return validate_daily(payload, entry, root), False, payload
         except Exception as exc:
             raise FQDBError(f"invalid_torrent_metadata: {exc}") from exc
     identity, payload = create_metadata(path)
@@ -49,8 +50,9 @@ def _metadata(root, entry, path):
     try:
         atomic_bytes(cached, payload, immutable=True)
     except FileExistsError:
-        info = validate_daily(cached.read_bytes(), entry, root)
-    return info, True
+        payload = cached.read_bytes()
+        info = validate_daily(payload, entry, root)
+    return info, True, payload
 
 
 def _fresh(path, snapshot, entry, evidence):
@@ -77,8 +79,8 @@ def _prepare_rich(store, entry, path, fresh, verify_seed):
         if before.st_size != entry.size or sha256(path) != entry.sha256:
             raise FQDBError("data_invalid: local bytes differ from the trusted publication")
         validate_parquet(path, entry, schema)
-    info, rebuilt = _metadata(store.root, entry, path)
-    if (not fresh or rebuilt) and not verify_pieces(info, path):
+    _, rebuilt, payload = _metadata(store.root, entry, path)
+    if (not fresh or rebuilt) and not verify_pieces(payload, path):
         raise FQDBError("data_invalid: local BT piece hashes differ")
     after = path.stat()
     if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
@@ -160,9 +162,9 @@ def prepare(store, verify_seed, settings, *, cancelled):
             evidence = cached.get(entry.info_hash)
             fresh = _fresh(path, resolve_file(root, entry, immutable=True), entry, evidence)
             if entry.sparse:
-                info, rebuilt = _metadata(root, entry, path)
+                info, rebuilt, payload = _metadata(root, entry, path)
                 if not fresh:
-                    if not verify_pieces(info, path):
+                    if not verify_pieces(payload, path):
                         raise FQDBError("data_invalid: local BT piece hashes differ")
                     store.activate_bt(entry, path, info.files().file_size(0))
             else:

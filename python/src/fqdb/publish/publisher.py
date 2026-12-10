@@ -307,8 +307,8 @@ class Publisher:
 
     def _stage(self, entry, path, payload):
         root = self.store.root
-        info = validate_daily(payload, entry, root)
-        if not verify_pieces(info, path):
+        validate_daily(payload, entry, root)
+        if not verify_pieces(payload, path):
             raise FQDBError("Market file failed native torrent piece verification")
         install_snapshot(root, entry, path)
         cached = torrent_cache_path(root, entry)

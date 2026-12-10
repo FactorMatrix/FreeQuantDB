@@ -193,44 +193,10 @@ def magnet_hash(uri):
     return str(parse_magnet(uri).info_hashes.v1)
 
 
-def verify_pieces(info, path):
-    """Check local bytes against the original torrent using libtorrent's disk checker."""
-    path = Path(path)
-    if info.num_files() != 1 or path.stat().st_size != info.total_size():
-        return False
-
-    if info.info_hashes().has_v2():
-        return _verify_v2_pieces(info, path)
-
+def verify_pieces(metadata, path):
+    """Check local bytes against the complete original torrent in Java libtorrent."""
     result = _run_torrent_job("torrent.verify_pieces", {
-        "path": str(path.absolute()),
-        "metadata": base64.b64encode(metadata_torrent(info)).decode("ascii"),
+        "path": str(Path(path).absolute()),
+        "metadata": base64.b64encode(metadata).decode("ascii"),
     })
     return result["valid"]
-
-
-def _verify_v2_pieces(info, path):
-    # Python's torrent_info does not expose v2 piece layers for the Java bridge.
-    categories = lt.alert.category_t
-    session = lt.session({
-        "listen_interfaces": "", "enable_dht": False, "enable_lsd": False,
-        "enable_upnp": False, "enable_natpmp": False, "enable_outgoing_tcp": False,
-        "enable_outgoing_utp": False,
-        "alert_mask": int(categories.error_notification | categories.status_notification |
-                          categories.storage_notification),
-    })
-    flags = lt.torrent_flags
-    params = lt.add_torrent_params()
-    params.ti = info
-    params.save_path = str(path.parent.resolve())
-    params.renamed_files = {0: path.name}
-    params.flags &= ~(flags.auto_managed | flags.paused | flags.seed_mode)
-    params.flags |= flags.upload_mode | flags.disable_pex | flags.override_trackers | flags.override_web_seeds
-    session.add_torrent(params)
-    while True:
-        session.wait_for_alert(500)
-        for alert in session.pop_alerts():
-            if isinstance(alert, lt.torrent_checked_alert):
-                return alert.handle.status().is_seeding
-            if isinstance(alert, (lt.file_error_alert, lt.torrent_error_alert)):
-                raise FQDBError(alert.message())

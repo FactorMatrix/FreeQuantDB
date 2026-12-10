@@ -175,10 +175,11 @@ class Catalogs:
                 if not metadata.is_file():
                     return {"status": "unavailable", "method": None}
                 with metadata.open("rb") as stream:
-                    info = validate_daily(stream.read(MAX_METADATA + 1), entry, root)
+                    payload = stream.read(MAX_METADATA + 1)
+                    validate_daily(payload, entry, root)
             except (FileNotFoundError, RuntimeError, FQDBError):
                 return {"status": "unavailable", "method": None}
-            valid = verify_pieces(info, path)
+            valid = verify_pieces(payload, path)
             result = {"method": "bt_pieces"}
         if (
             stamp(safe_path(root, package["file"])) != before

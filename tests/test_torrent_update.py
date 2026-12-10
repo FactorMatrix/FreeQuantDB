@@ -37,7 +37,8 @@ def test_revision_preserves_previous_swarm_and_marks_aggregates_stale(data_root)
     assert second.version == 2 and ".v" not in second.file
     assert immutable_file(data_root, first).read_bytes() == old_bytes
     assert torrent_cache_path(data_root, first).read_bytes() == old_torrent
-    assert verify_pieces(validate_daily(old_torrent, first, data_root), resolve_file(data_root, first))
+    validate_daily(old_torrent, first, data_root)
+    assert verify_pieces(old_torrent, resolve_file(data_root, first))
     assert store.aggregate_stale(month)
     rebuilt = Entry(**Publisher(store).aggregate(schema.id, "1d", "month", "202611")["entries"][0])
     assert rebuilt.info_hash != month.info_hash and not store.aggregate_stale(rebuilt)

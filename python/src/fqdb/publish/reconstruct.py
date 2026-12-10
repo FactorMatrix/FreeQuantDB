@@ -119,8 +119,8 @@ def reconstruct_rollup(store, package, path):
             identity, metadata = create_metadata(rebuilt, piece_size=recipe["piece_size"])
             if identity != entry.info_hash:
                 raise FQDBError("Rebuilt torrent info-hash does not match the catalog magnet")
-            info = validate_daily(metadata, replace(entry, size=size), store.root)
-            if not verify_pieces(info, rebuilt):
+            validate_daily(metadata, replace(entry, size=size), store.root)
+            if not verify_pieces(metadata, rebuilt):
                 raise FQDBError("Rebuilt Parquet failed native BT piece verification")
             os.replace(rebuilt, path)
             return metadata

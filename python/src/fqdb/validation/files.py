@@ -163,8 +163,9 @@ def inspect_file(root, entry, schema, deep=True, cached=None):
         try:
             metadata = torrent_cache_path(root, entry)
             if metadata.exists():
-                ti = validate_daily(metadata.read_bytes(), entry, root)
-                pieces = "verified" if stat.st_size == ti.total_size() and verify_pieces(ti, path) else "damaged"
+                payload = metadata.read_bytes()
+                ti = validate_daily(payload, entry, root)
+                pieces = "verified" if stat.st_size == ti.total_size() and verify_pieces(payload, path) else "damaged"
         except Exception as exc:
             pieces = f"torrent_invalid: {exc}"
     evidence = {"baseline": baseline, "digestMatch": digest, "pieces": pieces, "sparse": entry.sparse,

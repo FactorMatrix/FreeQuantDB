@@ -2,6 +2,7 @@ package org.freequantdb.core.torrent;
 
 import com.frostwire.jlibtorrent.AddTorrentParams;
 import com.frostwire.jlibtorrent.AlertListener;
+import com.frostwire.jlibtorrent.FileStorage;
 import com.frostwire.jlibtorrent.SessionManager;
 import com.frostwire.jlibtorrent.SessionParams;
 import com.frostwire.jlibtorrent.SettingsPack;
@@ -112,7 +113,15 @@ public class TorrentJobs implements ManagementDomain {
 
     private static Map<String, Object> verify(Path path, byte[] metadata) {
         try (TorrentInfo info = new TorrentInfo(metadata)) {
-            if (info.numFiles() != 1 || Files.size(path) != info.totalSize()) {
+            var files = info.files();
+            int contentIndex = -1;
+            for (int index = 0; index < files.numFiles(); index++) {
+                if (files.padFileAt(index)) continue;
+                if (contentIndex != -1 || files.fileFlags(index).and_(FileStorage.FLAG_SYMLINK).nonZero())
+                    return Map.of("valid", false);
+                contentIndex = index;
+            }
+            if (contentIndex < 0 || Files.size(path) != files.fileSize(contentIndex)) {
                 return Map.of("valid", false);
             }
             // Checking runs in an isolated native session with all discovery and connections disabled.
@@ -146,7 +155,7 @@ public class TorrentJobs implements ManagementDomain {
                 params.torrentInfo(info);
                 params.savePath(path.getParent().toString());
                 var names = new int_string_map();
-                names.put(0, path.getFileName().toString());
+                names.put(contentIndex, path.getFileName().toString());
                 params.swig().set_renamed_files(names);
                 params.flags(params.flags()
                         .and_(TorrentFlags.AUTO_MANAGED.or_(TorrentFlags.PAUSED).or_(TorrentFlags.SEED_MODE).inv())

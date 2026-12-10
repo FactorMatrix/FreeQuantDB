@@ -84,8 +84,8 @@ def describe_public_package(store, catalog_path, input_path):
         stats["daily_rows"] = daily_rows(counts, first, last, index, approved_empty=_confirmed_zeros(previous))
         descriptor = stats | {"size_bytes": entry.size, "sha256": sha256(path), "magnet": entry.magnet}
         parse_package(catalog_path, descriptor, require_magnet=True)
-        info = validate_daily(payload, entry, store.root)
-        if not verify_pieces(info, path):
+        validate_daily(payload, entry, store.root)
+        if not verify_pieces(payload, path):
             raise FQDBError("Authored package failed native torrent piece verification")
         current = store.validate_entry(entry)
         visible = safe_path(store.root, entry.file)

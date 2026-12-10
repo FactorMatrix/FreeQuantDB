@@ -106,10 +106,9 @@ def test_rollup_completes_original_parent_without_downloading(rollup_pair, opera
     assert task["metrics"]["reconstructed"] and task["metrics"]["downloaded"] == 0
     file = immutable_file(receiver.store.root, parent)
     assert sha256(file) == parent.sha256
-    info = validate_daily(
-        torrent_cache_path(receiver.store.root, parent).read_bytes(), parent, receiver.store.root
-    )
-    assert verify_pieces(info, file)
+    metadata = torrent_cache_path(receiver.store.root, parent).read_bytes()
+    validate_daily(metadata, parent, receiver.store.root)
+    assert verify_pieces(metadata, file)
     assert receiver.catalogs.verify_hash(relative) == {
         "method": "sha256",
         "expected": parent.sha256,

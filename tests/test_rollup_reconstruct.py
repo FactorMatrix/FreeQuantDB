@@ -76,7 +76,8 @@ def test_day_and_month_inputs_rebuild_original_bytes_offline(data_root, asset, f
             sha256(rebuilt) == target.sha256
             and rebuilt.read_bytes() == (producer.root / target.file).read_bytes()
         )
-        assert verify_pieces(validate_daily(payload, target, consumer.root), rebuilt)
+        validate_daily(payload, target, consumer.root)
+        assert verify_pieces(payload, rebuilt)
         assert consumer.entries() == [] and consumer.active() == [] and consumer.tasks() == []
         assert not (consumer.root / target.file).exists()
 

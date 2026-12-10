@@ -47,9 +47,17 @@ def main():
         rewrapped = engine.lt.torrent_info(metadata_torrent(info))
         assert bytes(rewrapped.info_section()) == bytes(info.info_section())
         assert info_hash(validate_daily(metadata, entry, sample.parent)) == identity
-        assert verify_pieces(info, sample)
+        assert verify_pieces(metadata, sample)
+        files = engine.lt.file_storage()
+        files.add_file(sample.name, sample.stat().st_size)
+        v2 = engine.lt.create_torrent(files, 16_384, flags=engine.lt.create_torrent.v2_only)
+        engine.lt.set_piece_hashes(v2, str(sample.parent))
+        v2_metadata = engine.lt.bencode(v2.generate())
+        assert engine.lt.torrent_info(v2_metadata).info_hashes().has_v2()
+        assert verify_pieces(v2_metadata, sample)
         sample.write_bytes(b"X" + sample.read_bytes()[1:])
-        assert not verify_pieces(info, sample)
+        assert not verify_pieces(metadata, sample)
+        assert not verify_pieces(v2_metadata, sample)
         database = Path(directory) / "任务 test.sqlite3"
         with closing(sqlite3.connect(database)) as connection:
             connection.executescript("""
