@@ -99,13 +99,13 @@ def validate_daily(payload, entry, root):
 
 
 def metadata_torrent(info, trackers=()):
-    # The native writer retains the original encoded info dictionary.
-    params = lt.add_torrent_params()
-    params.ti = info
-    ordered = sorted(trackers, key=lambda tracker: tracker["tier"])
-    params.trackers = [tracker["url"] for tracker in ordered]
-    params.tracker_tiers = [tracker["tier"] for tracker in ordered]
-    return lt.bencode(lt.write_torrent_file(params))
+    from fqdb.backend.spring import manage
+
+    result = manage("torrent.wrap_metadata", {
+        "info": base64.b64encode(bytes(info.info_section())).decode("ascii"),
+        "trackers": [{"url": tracker["url"], "tier": tracker["tier"]} for tracker in trackers],
+    })
+    return base64.b64decode(result["metadata"])
 
 
 def use_public_trackers_if_missing(params):

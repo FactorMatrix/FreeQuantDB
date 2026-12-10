@@ -11,6 +11,9 @@ import java.nio.ByteBuffer;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -20,10 +23,11 @@ public class TorrentValidation implements ManagementDomain {
     private static final int MAX_METADATA = 16 * 1024 * 1024;
 
     @Override
-    public Set<String> operations() { return Set.of("torrent.validate_info"); }
+    public Set<String> operations() { return Set.of("torrent.validate_info", "torrent.wrap_metadata"); }
 
     @Override
     public Object handle(String operation, Map<String, Object> args) {
+        if (operation.equals("torrent.wrap_metadata")) return wrapMetadata(args);
         if (!(args.get("info") instanceof String encoded) || !(args.get("identity") instanceof String identity)
                 || !(args.get("name") instanceof String expectedName)) {
             throw new IllegalArgumentException("Invalid torrent metadata arguments");
@@ -81,6 +85,37 @@ public class TorrentValidation implements ManagementDomain {
             }
         }
         return Map.of("name", name);
+    }
+
+    private Object wrapMetadata(Map<String, Object> args) {
+        if (!(args.get("info") instanceof String encoded) || !(args.get("trackers") instanceof List<?> values))
+            throw new IllegalArgumentException("Invalid torrent metadata arguments");
+        byte[] raw = Base64.getDecoder().decode(encoded);
+        if (raw.length > MAX_METADATA) throw new IllegalArgumentException("Torrent metadata too large");
+        byte[] prefix = "d4:info".getBytes(StandardCharsets.US_ASCII);
+        byte[] metadata = new byte[prefix.length + raw.length + 1];
+        System.arraycopy(prefix, 0, metadata, 0, prefix.length);
+        System.arraycopy(raw, 0, metadata, prefix.length, raw.length);
+        metadata[metadata.length - 1] = 'e';
+        var trackers = new ArrayList<Map<?, ?>>();
+        for (Object value : values) {
+            if (!(value instanceof Map<?, ?> tracker) || !(tracker.get("url") instanceof String)
+                    || !(tracker.get("tier") instanceof Number))
+                throw new IllegalArgumentException("Invalid tracker metadata");
+            trackers.add(tracker);
+        }
+        trackers.sort(Comparator.comparingInt(tracker -> ((Number) tracker.get("tier")).intValue()));
+        try (TorrentInfo info = new TorrentInfo(metadata)) {
+            String identity = info.infoHashV1().toHex();
+            for (var tracker : trackers)
+                info.addTracker((String) tracker.get("url"), ((Number) tracker.get("tier")).intValue());
+            byte[] result = info.bencode();
+            try (TorrentInfo restored = new TorrentInfo(result)) {
+                if (!identity.equals(restored.infoHashV1().toHex()))
+                    throw new IllegalArgumentException("Torrent metadata changed its original info-hash");
+            }
+            return Map.of("metadata", Base64.getEncoder().encodeToString(result));
+        }
     }
 
     private static Entry get(Entry body, String key) { return body.get(key.getBytes(StandardCharsets.US_ASCII)); }

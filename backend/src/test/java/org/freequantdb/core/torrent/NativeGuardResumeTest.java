@@ -22,8 +22,12 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.Random;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
@@ -33,6 +37,32 @@ import static org.junit.jupiter.api.Assertions.*;
 /** Actual local BT: gate untrusted metadata, then restore the verified file from resume data. */
 class NativeGuardResumeTest {
     @TempDir Path directory;
+
+    @Test
+    void removingUntrustedWebSeedsPreservesTheOriginalInfoHash() throws Exception {
+        var info = new ByteArrayOutputStream();
+        // The original dictionary deliberately has noncanonical key order.
+        info.writeBytes("d4:name17:synthetic.parquet6:lengthi9e12:piece lengthi16384e6:pieces20:".getBytes(StandardCharsets.US_ASCII));
+        info.writeBytes(MessageDigest.getInstance("SHA-1").digest("synthetic".getBytes(StandardCharsets.US_ASCII)));
+        info.write('e');
+        var torrent = new ByteArrayOutputStream();
+        torrent.writeBytes("d8:announce20:https://example.test4:info".getBytes(StandardCharsets.US_ASCII));
+        torrent.writeBytes(info.toByteArray());
+        torrent.writeBytes("8:url-list20:https://example.teste".getBytes(StandardCharsets.US_ASCII));
+        try (var original = new TorrentInfo(torrent.toByteArray())) {
+            assertFalse(original.webSeeds().isEmpty());
+            assertFalse(original.trackers().isEmpty());
+            var hash = original.infoHashV1();
+            assertEquals("65c333ca662e80b01b0e2adad7cd5a6097d553e7", hash.toHex());
+            original.setWebSeeds(List.of());
+            original.clearTrackers();
+            try (var sanitized = new TorrentInfo(original.bencode())) {
+                assertEquals(hash, sanitized.infoHashV1());
+                assertTrue(sanitized.webSeeds().isEmpty());
+                assertTrue(sanitized.trackers().isEmpty());
+            }
+        }
+    }
 
     @Test
     void magnetCannotReceivePayloadUntilValidatedAndResumeRestoresSeeding() throws Exception {
