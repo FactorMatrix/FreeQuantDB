@@ -8,7 +8,7 @@ import time
 
 from filelock import FileLock
 
-from fqdb.catalog.magnet import MagnetCatalog, _request_failed, default_catalog_source
+from fqdb.catalog.magnet import MagnetCatalog, _encode, _request_failed, default_catalog_source
 from fqdb.catalog.magnet_manifest import json_object
 from fqdb.catalog.remote import MAX_CATALOG, source_root
 from fqdb.layout import runtime_path
@@ -34,7 +34,9 @@ def public_summary(config):
 
 def read_public_cache(directory):
     """Read the cache beside a profile. Missing or unreadable caches are unavailable."""
-    path = Path(directory) / _CACHE_NAME
+    directory = Path(directory)
+    catalog = directory.parent / "catalog" / _SOURCE_NAME if directory.name == ".state" else None
+    path = catalog if catalog is not None and catalog.exists() else directory / _CACHE_NAME
     try:
         before = path.lstat()
         if not stat.S_ISREG(before.st_mode) or getattr(before, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
@@ -79,5 +81,8 @@ def refresh_public_config(config, args):
             source = source_root(default_catalog_source())
             result = _fetch_public_config(source)
             config.check_available()
+            catalog = MagnetCatalog(config.root)
+            with catalog._locked():
+                catalog._commit({_SOURCE_NAME: _encode(result)})
             atomic_json(path, result)
     return {"public_config": public_summary(result)}

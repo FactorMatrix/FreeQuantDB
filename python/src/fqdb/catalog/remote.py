@@ -50,7 +50,7 @@ def github_archive_reader(client, url, prefix):
                 members = {}
                 for member in archive.infolist():
                     name = member.orig_filename
-                    if name.startswith(prefix) and name.endswith(".json"):
+                    if name.startswith(prefix) and (name.endswith(".json") or name == prefix + "README.md"):
                         members[name] = None if name in members else member
                 total = 0
 

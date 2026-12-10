@@ -234,6 +234,35 @@ def test_same_http_source_discovers_added_packages_and_offline_mirror(data_root)
     assert MagnetCatalog(data_root / "fresh-mirror-client").sync(root)["packages"][0]["info_hash"] == "a" * 40
 
 
+def test_default_catalog_preserves_editable_root_files_and_applies_local_labels(data_root, monkeypatch):
+    source = install_mirror(data_root / "SYNTHETIC-source", {ANNUAL: description(DAY, "a")})
+    write(source, "labels.json", {"market": {"cn": "原始名称"}})
+    write(source, "easytier.json", {"schema_version": 1, "bootstrap": ["tcp://relay.example:443"]})
+    (source / "README.md").write_text("Synthetic catalog documentation.\n", encoding="utf-8")
+    monkeypatch.setenv("FQDB_DEFAULT_CATALOG_SOURCE", str(source / "index.json"))
+    catalog = MagnetCatalog(data_root / "reader")
+    assert catalog.sync()["datasets"][0]["labels"]["market"] == "原始名称"
+    for name in ("index.json", "labels.json", "easytier.json", "README.md", DATASET, ANNUAL):
+        assert (catalog.directory / name).read_bytes() == (source / name).read_bytes()
+
+    write(source, "labels.json", {"market": {"cn": "新发布名称"}})
+    assert catalog.sync()["datasets"][0]["labels"]["market"] == "新发布名称"
+    assert (catalog.directory / "labels.json").read_bytes() == (source / "labels.json").read_bytes()
+
+    write(catalog.directory, "labels.json", {"market": {"cn": "本地修改"}})
+    write(catalog.directory, "easytier.json", {"schema_version": 1, "bootstrap": ["tcp://local.example:1234"]})
+    assert catalog.scan(readonly=True)["datasets"][0]["labels"]["market"] == "本地修改"
+    assert catalog.dataset_descriptor(SCOPE)["labels"]["market"] == "本地修改"
+    from fqdb.easytier.public import read_public_cache
+    assert read_public_cache(catalog.root / ".state")["bootstrap"] == ["tcp://local.example:1234"]
+
+    write(source, "labels.json", {"market": {"cn": "更新后的远端名称"}})
+    write(source, "easytier.json", {"schema_version": 1, "bootstrap": ["tcp://remote.example:1234"]})
+    catalog.sync()
+    assert json.loads((catalog.directory / "labels.json").read_bytes())["market"]["cn"] == "本地修改"
+    assert read_public_cache(catalog.root / ".state")["bootstrap"] == ["tcp://local.example:1234"]
+
+
 def test_catalog_labels_follow_their_source_and_disappear_when_removed(data_root):
     first = install_mirror(data_root / "first", {ANNUAL: description(DAY, "a")},
                            DATASET_BODY | {"labels": {"asset": "发布者定义品类"}})

@@ -763,8 +763,10 @@ def check_loading_retry_and_stale_response(page):
         held.append(route)
 
     def waiting():
-        expect(status).to_have_text("正在读取覆盖…")
+        expect(status).to_have_text("正在核对覆盖和本机状态…")
         expect(view).to_have_attribute("aria-busy", "true")
+        expect(view).not_to_have_attribute("inert", "")
+        expect(details.locator("[data-coverage-year]").first).to_be_enabled()
         expect(close).to_be_visible()
 
     page.route(endpoint, intercept)
@@ -806,7 +808,7 @@ def check_loading_retry_and_stale_response(page):
             held[2].fulfill(status=503, json={"error": "合成覆盖读取失败"})
         expect(status).to_contain_text("合成覆盖读取失败")
         expect(close).to_be_focused()
-        expect(january).to_have_attribute("aria-pressed", "true")
+        expect(february).to_have_attribute("aria-pressed", "true")
         expect(view).not_to_have_attribute("aria-busy", "true")
         with page.expect_request(endpoint) as repeated:
             status.get_by_role("button", name="重试", exact=True).click()
@@ -822,6 +824,34 @@ def check_loading_retry_and_stale_response(page):
         expect(calendar_year).to_be_focused()
     finally:
         page.unroute(endpoint, intercept)
+
+
+def check_calendar_remains_interactive_while_status_is_delayed(page):
+    endpoint = "**/api/console/coverage?**"
+    trigger = page.locator('[data-coverage-select="cn/stock/base/1d"]')
+    dialog = page.locator("#coverage-details:modal")
+    pending = []
+    page.route(endpoint, lambda route: pending.append(route))
+    try:
+        with page.expect_request(endpoint):
+            trigger.click()
+        year = dialog.locator('[data-coverage-year="2024"]')
+        expect(year).to_be_visible()
+        with page.expect_request(endpoint):
+            year.click()
+        expect(year).to_have_attribute("aria-pressed", "true")
+        expect(dialog.locator('[data-coverage-month="202401"]')).to_be_enabled()
+        assert len(pending) == 2
+        with page.expect_response(endpoint):
+            pending[1].continue_()
+        expect(dialog.locator("#coverage-status")).to_be_hidden()
+        with page.expect_response(endpoint) as stale:
+            pending[0].continue_()
+        stale.value.finished()
+        expect(year).to_have_attribute("aria-pressed", "true")
+        dialog.get_by_role("button", name="关闭", exact=True).click()
+    finally:
+        page.unroute(endpoint)
 
 
 def check_dialog_size(page, *, touch=False, short=False):
@@ -1482,6 +1512,7 @@ def main():
                 check_daily_missing(page)
                 check_explicit_close(page)
                 check_loading_retry_and_stale_response(page)
+                check_calendar_remains_interactive_while_status_is_delayed(page)
                 page.set_viewport_size({"width": 1440, "height": 1100})
                 check_dialog_size(page)
                 page.set_viewport_size({"width": 1366, "height": 900})

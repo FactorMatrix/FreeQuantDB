@@ -22,7 +22,7 @@ from fqdb.backend.spring import manage
 from fqdb.catalog.magnet import default_catalog_source
 from fqdb.catalog.remote import source_root
 from fqdb.config import user_config_path
-from .public import _fetch_public_config
+from .public import _fetch_public_config, read_public_cache
 from .windows_profiles import get_profile, load_profile
 from .windows_runtime import ensure_linux_runtime, ensure_runtime
 from fqdb.util import FQDBError, now
@@ -479,7 +479,9 @@ class WindowsPublicEasyTier:
         try:
             if profile_id == _PUBLIC_PROFILE:
                 try:
-                    profile = _fetch_public_config(source_root(default_catalog_source()))
+                    profile = read_public_cache(self.config.root / ".state") or _fetch_public_config(
+                        source_root(default_catalog_source())
+                    )
                 except (ValueError, OSError):
                     raise FQDBError("读取公开组网配置失败，请稍后重试。") from None
             elif profile is None:

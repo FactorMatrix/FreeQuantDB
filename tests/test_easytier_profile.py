@@ -407,6 +407,8 @@ def test_refresh_public_nodes_updates_enabled_profiles_at_launch(empty_data_root
             assert unavailable["public_config"] == empty | relay_only and unavailable["command"] is None
 
             cache.unlink()
+            # The visible catalog is now the authoritative editable copy.
+            (owner.config.root / "catalog" / "easytier.json").unlink()
             assert _profile(host)[0]["bootstrap"] == manual
             with pytest.raises(FQDBError, match="暂无公共组网入口"):
                 _profile(join)

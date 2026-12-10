@@ -72,7 +72,7 @@ data/demo-venue/otc-note/disclosures/by-event/2025/03/20250303.parquet
 }
 ```
 
-例如路径 `demo-venue/otc-note/disclosures/by-event/index.json` 会在目录树显示为「示例市场 / 场外票据 / 披露 / 按事件」。只修改对照表后，下载端刷新对应数据源即可更新显示名。整目录导入本地镜像时也会读取这份表。
+例如路径 `demo-venue/otc-note/disclosures/by-event/index.json` 会在目录树显示为「示例市场 / 场外票据 / 披露 / 按事件」。默认源同步后，根索引、名称表、公开组网配置和随附说明分别保存在数据根的 `catalog/index.json`、`catalog/labels.json`、`catalog/easytier.json` 和 `catalog/README.md`；数据集与包说明沿用发布目录的相对路径。默认数据根为 `~/.fqdb`，也可选择其他数据根。来源未提供可选文件时不会凭空生成。默认源下次刷新会更新未修改过的副本，手工修改过的根文件会保留；修改本地名称表后，重新校验本地数据可更新显示。其他数据源仍使用各自的名称对照，不覆盖默认源的根文件。
 
 ## 从空目录自建与验证
 

@@ -45,6 +45,7 @@ __all__ = [
 
 OFFICIAL_SOURCE = "https://raw.githubusercontent.com/FactorMatrix/FreeQuantDB/main/catalog/index.json"
 LABELS_PATH = "labels.json"
+ROOT_FILES = ("index.json", LABELS_PATH, "easytier.json", "README.md")
 _SCAN_WORKERS = 8
 _SAMPLE_SECONDS = 0.004
 
@@ -303,10 +304,13 @@ class MagnetCatalog:
     def _scan_datasets(self, paths, *, parallel=False, shared=None, stamp=None):
         issues = []
         datasets = {}
+        records = self._records()
+        defaults = self._local_labels()
 
         def read(relative):
             try:
-                return _descriptor(relative, self._path(relative).read_bytes()), None
+                dataset = _descriptor(relative, self._path(relative).read_bytes())
+                return self._display_labels(dataset, defaults, records), None
             except (OSError, FQDBError) as exc:
                 return None, problem(relative, "dataset_descriptor", str(exc))
 
@@ -319,6 +323,19 @@ class MagnetCatalog:
             else:
                 datasets[dataset["scope"]] = dataset
         return datasets, issues
+
+    def _local_labels(self):
+        payload = _read(self._path(LABELS_PATH))
+        return parse_catalog_labels(json_object(payload)) if payload is not None else {}
+
+    def _display_labels(self, dataset, defaults=None, records=None):
+        records = self._records() if records is None else records
+        source = records.get(dataset["path"], {}).get("source")
+        if source and source != source_root(default_catalog_source()):
+            return dataset
+        defaults = self._local_labels() if defaults is None else defaults
+        labels = manage("catalog.labels", {"index": dataset, "defaults": defaults}) if defaults else {}
+        return dataset | {"labels": labels} if labels else dataset
 
     def _scan(self, *, deep=False, path=None, scope=None, changed=(), readonly=False, include_file_stat=False,
               shared=None, stamp=None):
@@ -433,7 +450,7 @@ class MagnetCatalog:
         relative = dataset_path(scope)
         before = self._read_stamp()
         payload = _read(self._path(relative))
-        descriptor = None if payload is None else _descriptor(relative, payload)
+        descriptor = None if payload is None else self._display_labels(_descriptor(relative, payload))
         if self._read_stamp() != before:
             raise FQDBError("磁力目录正在更新，请稍后刷新。")
         return descriptor
@@ -443,7 +460,7 @@ class MagnetCatalog:
         before = self._read_stamp()
         index_path = dataset_path(scope)
         payload = _read(self._path(index_path))
-        index = None if payload is None else _descriptor(index_path, payload)
+        index = None if payload is None else self._display_labels(_descriptor(index_path, payload))
         packages = []
         latest = None
         if index is not None:
@@ -544,14 +561,29 @@ class MagnetCatalog:
             raise FQDBError(f"Catalog index: {exc}") from exc
 
     @classmethod
-    def _fetch_snapshot(cls, fetch):
-        index = cls._fetch_index(fetch)
-        labels = _fetch_labels(fetch)
+    def _fetch_snapshot(cls, fetch, *, primary=False):
+        root = fetch("index.json")
+        try:
+            index = parse_root(json_object(root))
+        except FQDBError as exc:
+            raise FQDBError(f"Catalog index: {exc}") from exc
+        labels_raw = fetch(LABELS_PATH, optional=True)
+        try:
+            labels = parse_catalog_labels(json_object(labels_raw)) if labels_raw is not None else {}
+        except FQDBError as exc:
+            raise FQDBError(f"{LABELS_PATH}: {exc}") from exc
+        root_files = {"index.json": root, LABELS_PATH: labels_raw}
+        if primary:
+            easytier = fetch("easytier.json", optional=True)
+            if easytier is not None:
+                manage("network.public_config", {"config": json_object(easytier)})
+            root_files["easytier.json"] = easytier
+            root_files["README.md"] = fetch("README.md", optional=True)
         payloads = {}
         for path in index["datasets"]:
             payload = fetch(path)
             descriptor = _descriptor(path, payload, remote=True)
-            payloads[path] = _with_catalog_labels(payload, descriptor, labels)
+            payloads[path] = payload if primary else _with_catalog_labels(payload, descriptor, labels)
         identities = []
         for offset in range(0, len(index["packages"]), 128):
             batch = [(path, fetch(path)) for path in index["packages"][offset:offset + 128]]
@@ -559,7 +591,7 @@ class MagnetCatalog:
             identities.extend({"path": p["path"], "id": p["info_hash"]} for p in packages)
             payloads.update(batch)
         manage("catalog.identities", {"packages": identities})
-        return payloads
+        return payloads, root_files
 
     def test_source(self, source):
         """Read and validate a fresh root index without modifying the catalog or HTTP cache."""
@@ -575,6 +607,7 @@ class MagnetCatalog:
         return json_object(content)["files"] if content is not None else {}
 
     def _sync_changes(self, remote, records, *, source, official):
+        root_records = {path: records.pop(path) for path in ROOT_FILES if path in records}
         available = {path: _read(self._path(path)) for path in records.keys() | remote.keys()}
         plan = manage("catalog.merge", {
             "source": source, "official": official, "records": records,
@@ -602,6 +635,7 @@ class MagnetCatalog:
         }) if candidates else []
         records.clear()
         records.update(plan["records"])
+        records.update(root_records)
         for path in removed:
             del records[path]
         changes = {p: remote[p] for p in plan["added"] + plan["updated"]}
@@ -612,13 +646,25 @@ class MagnetCatalog:
         """Apply a validated snapshot using official or mirror merge rules."""
         source = source_root(default_catalog_source() if source is None else source)
         official = source == source_root(OFFICIAL_SOURCE)
+        primary = source == source_root(default_catalog_source())
         self.state.mkdir(parents=True, exist_ok=True)
         # Serialize syncs without preventing offline readers from scanning while HTTP is in flight.
         with FileLock(self.state / "sync.lock", timeout=30):
-            remote, transport = self._read_remote(source, self._fetch_snapshot, cache_dir=self.state / "http")
+            (remote, root_files), transport = self._read_remote(
+                source, partial(self._fetch_snapshot, primary=primary), cache_dir=self.state / "http"
+            )
             with self._locked():
                 records = self._records()
                 changes, result = self._sync_changes(remote, records, source=source, official=official)
+                if primary:
+                    previous = {path: records.get(path, {}) for path in ROOT_FILES}
+                    existing = {path: _digest(_read(self._path(path))) for path in ROOT_FILES}
+                    plan = manage("catalog.root_files", {
+                        "source": source, "records": previous, "current": existing,
+                        "remote": {path: _digest(root_files.get(path)) for path in ROOT_FILES},
+                    })
+                    changes.update({path: root_files[path] for path in plan["write"]})
+                    records.update({path: record for path, record in plan["records"].items() if record})
                 if changes or records != self._records():
                     self._commit(changes, records)
                 scan = self._scan(changed=set(result["added"] + result["updated"]))

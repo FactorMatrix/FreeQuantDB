@@ -14,6 +14,7 @@ public class CatalogSyncPolicy implements ManagementDomain {
     public Set<String> operations() {
         return Set.of(
                 "catalog.merge",
+                "catalog.root_files",
                 "catalog.retire",
                 "catalog.labels",
                 "catalog.identities",
@@ -24,6 +25,7 @@ public class CatalogSyncPolicy implements ManagementDomain {
     public Object handle(String op, Map<String, Object> a) {
         return switch (op) {
             case "catalog.merge" -> merge(a);
+            case "catalog.root_files" -> rootFiles(a);
             case "catalog.retire" -> retire(a);
             case "catalog.labels" -> labels(a);
             case "catalog.identities" -> {
@@ -56,6 +58,26 @@ public class CatalogSyncPolicy implements ManagementDomain {
             default ->
                     throw new IllegalArgumentException("Unknown catalog synchronization operation");
         };
+    }
+
+    /** Track editable default-source root files without overwriting local edits. */
+    private static Object rootFiles(Map<String, Object> args) {
+        var current = object(args, "current");
+        var remote = object(args, "remote");
+        var previous = object(args, "records");
+        var records = new TreeMap<String, Object>(previous);
+        var write = new TreeSet<String>();
+        for (var item : remote.entrySet()) {
+            String path = item.getKey();
+            Object desired = item.getValue(), local = current.get(path);
+            if (desired == null) continue;
+            var record = object(previous, path);
+            if (local != null && !Objects.equals(local, desired)
+                    && (record.isEmpty() || !Objects.equals(local, record.get("digest")))) continue;
+            if (!Objects.equals(local, desired)) write.add(path);
+            records.put(path, Map.of("digest", desired, "source", args.get("source"), "hidden", false));
+        }
+        return Map.of("write", write, "records", records);
     }
 
     private static Map<String, Object> labels(Map<String, Object> a) {
