@@ -17,6 +17,7 @@ public class DownloadManagement implements ManagementDomain {
             "downloading", "checking", "waiting_peers", "fetching_metadata",
             "waiting_metadata_peers", "preparing");
     private static final Set<String> FINISHED = Set.of("complete", "failed", "cancelled");
+    public static Set<String> finishedStates() { return FINISHED; }
     private static final List<String> WORK = Stream.concat(ACTIVE.stream(), Stream.of("queued", "retry_wait"))
             .sorted().toList();
 

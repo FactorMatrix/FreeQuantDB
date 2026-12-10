@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 import subprocess
 import tempfile
 from types import SimpleNamespace
@@ -30,6 +31,7 @@ def main():
     assert assets and all((STATIC_DIR / name).stat().st_size > 0 for name in assets)
     assert callable(engine.lt.session)
     from fqdb.bt.torrents import create_metadata, info_hash, validate_daily, verify_pieces
+    from fqdb.backend.spring import manage
 
     with tempfile.TemporaryDirectory(prefix="fqdb-java-torrent-") as directory:
         sample = Path(directory) / "synthetic.parquet"
@@ -42,6 +44,21 @@ def main():
         assert verify_pieces(info, sample)
         sample.write_bytes(b"X" + sample.read_bytes()[1:])
         assert not verify_pieces(info, sample)
+        database = Path(directory) / "任务 test.sqlite3"
+        with sqlite3.connect(database) as connection:
+            connection.executescript("""
+                CREATE TABLE tasks(id TEXT PRIMARY KEY, status TEXT);
+                CREATE TABLE hidden_task_history(id TEXT PRIMARY KEY);
+                INSERT INTO tasks VALUES ('active', 'downloading'), ('visible', 'failed'), ('hidden', 'failed');
+                INSERT INTO hidden_task_history VALUES ('hidden');
+            """)
+        assert manage("storage.task_activity", {"path": str(database), "include_failed": True}) == {
+            "ids": ["active"], "failed": 1,
+        }
+        assert manage("storage.remove_task_history", {"path": str(database), "id": "visible"}) == {"removed": 1}
+        assert manage("storage.task_activity", {"path": str(database), "include_failed": True}) == {
+            "ids": ["active"], "failed": 0,
+        }
 
     requests = {
         "-1": {"generation": "SYNTHETIC-install", "today": "2025-01-02"},

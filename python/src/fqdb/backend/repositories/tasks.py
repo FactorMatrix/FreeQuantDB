@@ -3,6 +3,7 @@
 import json
 
 from fqdb.backend.transfer_policy import transfer_rules
+from fqdb.backend.spring import manage
 from fqdb.catalog.models import Entry
 from fqdb.util import FQDBError, now
 from .database import Database
@@ -141,16 +142,9 @@ class TaskRepository(Database):
 
     def download_activity(self, *, include_failed):
         """Read the live dashboard indicators without loading task bodies or metrics."""
-        with self.db() as connection:
-            connection.execute("BEGIN")
-            ids = [row[0] for row in connection.execute("SELECT id FROM tasks WHERE status='downloading'")]
-            result = {"ids": ids}
-            if include_failed:
-                result["failed"] = connection.execute(
-                    "SELECT count(*) FROM tasks WHERE status='failed' "
-                    "AND NOT EXISTS (SELECT 1 FROM hidden_task_history WHERE id=tasks.id)"
-                ).fetchone()[0]
-            return result
+        if self._check_available is not None:
+            self._check_available()
+        return manage("storage.task_activity", {"path": str(self.path), "include_failed": include_failed})
 
     def set_task(self, id, **values):
         if not values.keys() <= {"status", "reason", "progress", "attempts", "next_retry", "metrics"}:
@@ -168,27 +162,15 @@ class TaskRepository(Database):
                 c.execute("DELETE FROM hidden_task_history WHERE id=?", (id,))
 
     def remove_task_history(self, id):
-        if not isinstance(id, str) or not id:
-            raise FQDBError("缺少下载任务编号。")
-        finished = transfer_rules()["finished"]
-        with self.db() as c:
-            c.execute("BEGIN IMMEDIATE")
-            task = c.execute("SELECT status FROM tasks WHERE id=?", (id,)).fetchone()
-            if task is None:
-                raise FQDBError("找不到下载任务。")
-            if task["status"] not in finished:
-                raise FQDBError("只能删除已结束的下载记录。")
-            return {"removed": c.execute("INSERT OR IGNORE INTO hidden_task_history VALUES(?)", (id,)).rowcount}
+        if self._check_available is not None:
+            self._check_available()
+        return manage("storage.remove_task_history", {"path": str(self.path), "id": id})
 
     def clear_task_history(self):
         """Hide finished rows while retaining task decisions for scheduled downloads."""
-        finished = transfer_rules()["finished"]
-        with self.db() as c:
-            removed = c.execute(
-                "INSERT OR IGNORE INTO hidden_task_history SELECT id FROM tasks WHERE status IN (?,?,?)",
-                finished,
-            ).rowcount
-        return {"removed": removed}
+        if self._check_available is not None:
+            self._check_available()
+        return manage("storage.clear_task_history", {"path": str(self.path)})
 
     def report(self, body):
         with self.db() as c:
