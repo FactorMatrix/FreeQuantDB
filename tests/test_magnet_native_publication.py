@@ -215,3 +215,34 @@ def test_mirror_lists_completed_archive_and_uses_smaller_packages_after_correcti
     publisher.publish(schema.id, "1d", market_frame(days=days[:1], correction=1))
     export_public_catalog(store, destination)
     assert json.loads(index.read_text())["packages"] == [package_path(scope, e["period"]) for e in entries]
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_java_metadata_preserves_libtorrent_v1_identity(tmp_path, linked):
+    original = tmp_path / "original.parquet"
+    original.write_bytes(bytes(range(256)) * 1024)
+    path = tmp_path / "标的数据.parquet"
+    if linked:
+        try:
+            path.symlink_to(original)
+        except OSError:
+            pytest.skip("Creating symlinks requires platform support")
+    else:
+        original.rename(path)
+    piece_size = 16 * 1024
+
+    identity, payload = create_metadata(path, piece_size=piece_size)
+    actual = lt.torrent_info(payload)
+
+    storage = lt.file_storage()
+    storage.add_file(path.name, path.stat().st_size)
+    native = lt.create_torrent(storage, piece_size, flags=lt.create_torrent.v1_only)
+    lt.set_piece_hashes(native, str(path.parent))
+    reference = lt.torrent_info(lt.bencode(native.generate()))
+
+    assert identity == str(reference.info_hashes().v1)
+    assert str(actual.info_hashes().v1) == identity
+    assert actual.num_pieces() == reference.num_pieces()
+    assert actual.files().file_path(0) == path.name
+    for index in range(reference.num_pieces()):
+        assert actual.hash_for_piece(index) == reference.hash_for_piece(index)

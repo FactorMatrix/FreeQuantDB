@@ -21,6 +21,10 @@
 | 行情查询与检查 | [query/](../backend/src/main/java/org/freequantdb/core/query/) 处理合约、日期窗口、选列与标的、所需包和检查结果。 | 原生 Arrow 执行筛选与投影，SDK 在本地构建 DataFrame。Java 与 Python 之间传递查询计划和汇总证据。 |
 | 组网 | [network/](../backend/src/main/java/org/freequantdb/core/network/) 和管理服务决定组网配置、角色、权限和节点策略。 | [easytier/](../python/src/fqdb/easytier/) 操作平台进程、网卡、凭据文件和监听套接字。 |
 
+## Java 迁移进度
+
+发布用的种子元数据由 Java 直接调用 libtorrent 生成，生成期间使用独立的执行线程。Python 调用端等待结果并交付给现有发布流程。BT 会话、下载调度、SQLite、行情数据读取和 EasyTier 进程管理仍在迁移中。
+
 ## 一次请求怎样执行
 
 - **打开覆盖弹窗**。同源 HTTP 请求进入 Java，读取当前数据根已校验的覆盖索引，叠加本地下载活动。首页和展开页共用六种状态及逐日条数。[覆盖规则](BUSINESS_RULES.md)

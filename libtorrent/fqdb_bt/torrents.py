@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+import base64
 import re
+import time
 from urllib.parse import unquote_plus, urlparse
 
 import libtorrent as lt
@@ -33,14 +35,20 @@ def info_hash(info):
 
 def create_metadata(path, piece_size=256 * 1024):
     """Hash a local file and return its v1 identity and encoded metadata."""
+    from fqdb.backend.spring import manage
+
     path = Path(path)
-    files = lt.file_storage()
-    files.add_file(path.name, path.stat().st_size)
-    torrent = lt.create_torrent(files, piece_size, flags=lt.create_torrent.v1_only)
-    torrent.set_creator(f"FreeQuantDB/{__version__}")
-    lt.set_piece_hashes(torrent, str(path.parent))
-    payload = lt.bencode(torrent.generate())
-    return info_hash(lt.torrent_info(payload)), payload
+    path.stat()
+    job = manage("torrent.create", {
+        "path": str(path.absolute()),
+        "piece_size": piece_size,
+        "creator": f"FreeQuantDB/{__version__}",
+    })
+    while True:
+        result = manage("torrent.create_result", {"id": job["id"]})
+        if result["ready"]:
+            return result["identity"], base64.b64decode(result["metadata"], validate=True)
+        time.sleep(0.1)
 
 
 def create(path, output, piece_size=256 * 1024):

@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 
 os.environ["FQDB_AUTOSTART"] = "0"
 
@@ -27,6 +28,14 @@ def main():
     assets = re.findall(r'"/static/(assets/[^" ]+\.\w+)"', (STATIC_DIR / "index.html").read_text(encoding="utf-8"))
     assert assets and all((STATIC_DIR / name).stat().st_size > 0 for name in assets)
     assert callable(engine.lt.session)
+    from fqdb.bt.torrents import create_metadata, info_hash
+
+    with tempfile.TemporaryDirectory(prefix="fqdb-java-torrent-") as directory:
+        sample = Path(directory) / "synthetic.parquet"
+        sample.write_bytes(b"synthetic native runtime" * 1024)
+        identity, metadata = create_metadata(sample)
+        assert info_hash(engine.lt.torrent_info(metadata)) == identity
+
     requests = {
         "-1": {"generation": "SYNTHETIC-install", "today": "2025-01-02"},
         "2": {"kind": "management", "operation": "seeding.history",
