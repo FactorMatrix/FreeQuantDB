@@ -41,43 +41,13 @@ class TaskRepository(Database):
         return inserted
 
     def subscription_tasks(self, subscription_id, statuses):
-        placeholders = ",".join("?" for _ in statuses)
-        with self.db() as c:
-            return [
-                self._task_record(row)
-                for row in c.execute(
-                    f"SELECT * FROM tasks WHERE status IN ({placeholders}) "
-                    "AND json_extract(body,'$.subscription_id')=?",
-                    (*statuses, subscription_id),
-                )
-            ]
-
-    @staticmethod
-    def _task_record(row):
-        return dict(row) | {"body": json.loads(row["body"]), "metrics": json.loads(row["metrics"])}
+        return self._task_storage("task_subscription", id=subscription_id, states=list(statuses))
 
     def tasks(self, *, newest_first=False, visible_only=False, status=None):
-        direction = "DESC" if newest_first else "ASC"
-        conditions = []
-        if status is not None:
-            conditions.append("status=?")
-        if visible_only:
-            conditions.append("NOT EXISTS (SELECT 1 FROM hidden_task_history WHERE id=tasks.id)")
-        where = " WHERE " + " AND ".join(conditions) if conditions else ""
-        args = () if status is None else (status,)
-        with self.db() as c:
-            rows = c.execute(f"SELECT * FROM tasks{where} ORDER BY updated_at {direction},id", args).fetchall()
-        return [self._task_record(row) for row in rows]
+        return self._task_storage("task_list", newest_first=newest_first, visible_only=visible_only, status=status)
 
     def tasks_by_ids(self, identities):
-        records = {}
-        with self.db() as connection:
-            for start in range(0, len(identities), 500):
-                batch = identities[start:start + 500]
-                placeholders = ",".join("?" for _ in batch)
-                rows = connection.execute(f"SELECT * FROM tasks WHERE id IN ({placeholders})", batch)
-                records.update((row["id"], self._task_record(row)) for row in rows)
-        return records
+        return {row["id"]: row for row in self._task_storage("task_by_ids", ids=list(identities))}
 
     def resume_tasks(self, identities, transition):
         """Apply an explicit restart to eligible task rows and their history in one transaction."""
@@ -86,31 +56,12 @@ class TaskRepository(Database):
     def scheduled_tasks(self, authorized_ids, states, *, first_only=False):
         if not authorized_ids:
             return []
-        placeholders = ",".join("?" for _ in states)
-        order = "LIMIT 1" if first_only else "ORDER BY t.updated_at,t.id"
-        # Drive the lookup from the current authorization set, even with large histories.
-        with self.db() as connection:
-            return connection.execute(
-                "SELECT t.id,t.status,t.next_retry FROM json_each(?) AS a "
-                "CROSS JOIN tasks AS t ON t.id=a.value "
-                f"WHERE t.status IN ({placeholders}) {order}",
-                (json.dumps(list(authorized_ids)), *states),
-            ).fetchall()
+        return self._task_storage("task_scheduled", ids=list(authorized_ids), states=list(states), first_only=first_only)
 
     def overview_tasks(self, catalog_ids):
         """Read visible history and the tasks needed for package statuses in one snapshot."""
-        with self.db() as connection:
-            rows = connection.execute(
-                "SELECT t.*, h.id IS NULL AS history_visible FROM tasks t "
-                "LEFT JOIN hidden_task_history h ON h.id=t.id "
-                "WHERE h.id IS NULL OR t.id IN (SELECT value FROM json_each(?)) "
-                "ORDER BY t.updated_at DESC,t.id",
-                (json.dumps(list(catalog_ids)),),
-            ).fetchall()
-        for row in rows:
-            task = self._task_record(row)
-            visible = bool(task.pop("history_visible"))
-            yield task, visible
+        for task in self._task_storage("task_overview", ids=list(catalog_ids)):
+            yield task, bool(task.pop("history_visible"))
 
     def task(self, id):
         return self._task_storage("task_get", id=id)
@@ -135,13 +86,7 @@ class TaskRepository(Database):
         return self._task_storage("clear_task_history")
 
     def report(self, body):
-        with self.db() as c:
-            cur = c.execute("INSERT INTO reports(created_at,body) VALUES(?,?)", (now(), json.dumps(body)))
-            return cur.lastrowid
+        return self._task_storage("report_create", body=body)
 
     def reports(self):
-        with self.db() as c:
-            return [
-                dict(r) | {"body": json.loads(r["body"])}
-                for r in c.execute("SELECT * FROM reports ORDER BY id DESC LIMIT 50")
-            ]
+        return self._task_storage("reports")

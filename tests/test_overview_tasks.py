@@ -1,6 +1,4 @@
 from collections import Counter
-from contextlib import contextmanager
-
 import pytest
 
 from fqdb.backend.dashboard.catalog import CatalogViews
@@ -38,8 +36,8 @@ def test_overview_uses_one_post_scan_task_query_and_one_projection_per_task(data
 
         scan = catalog.scan
         calls = []
-        statements = []
-        db = store.db
+        operations = []
+        task_storage = store._task_storage
         project = owner.transfers.task_states
 
         def scan_and_start_transfer(**options):
@@ -48,11 +46,9 @@ def test_overview_uses_one_post_scan_task_query_and_one_projection_per_task(data
             calls.append("scanned")
             return result
 
-        @contextmanager
-        def traced_db():
-            with db() as connection:
-                connection.set_trace_callback(statements.append)
-                yield connection
+        def traced_storage(operation, **args):
+            operations.append(operation)
+            return task_storage(operation, **args)
 
         def project_once(tasks):
             assert calls[0] == "scanned"
@@ -61,11 +57,10 @@ def test_overview_uses_one_post_scan_task_query_and_one_projection_per_task(data
             return project(rows)
 
         monkeypatch.setattr(catalog, "scan", scan_and_start_transfer)
-        monkeypatch.setattr(store, "db", traced_db)
+        monkeypatch.setattr(store, "_task_storage", traced_storage)
         monkeypatch.setattr(owner.transfers, "task_states", project_once)
         summary = CatalogViews(owner).summary(None, "false", include_activity=True)
-        queries = [s.lower() for s in statements if s.lower().startswith("select") and "from tasks" in s.lower()]
-        assert len(queries) == 1 and "hidden_task_history" in queries[0]
+        assert operations.count("task_overview") == 1
         assert len(calls) == 2
         assert Counter(calls[1]) == Counter([active, failed, interrupted] + ([hidden] if with_packages else []))
         assert summary["task_counts"] == {"downloading": 1, "failed": 1, "paused": 1}
@@ -74,11 +69,10 @@ def test_overview_uses_one_post_scan_task_query_and_one_projection_per_task(data
         assert summary["totals"]["no_peers"] == int(with_packages)
 
         if with_packages:
-            statements.clear()
+            operations.clear()
             calls.clear()
             package = owner.catalogs.inspect(catalog_path=package_path(scope, "20261202"), readonly=True)["packages"][0]
-            queries = [s.lower() for s in statements if s.lower().startswith("select") and "from tasks" in s.lower()]
-            assert len(queries) == 1 and "where id in" in queries[0] and hidden in queries[0]
+            assert operations.count("task_by_ids") == 1
             assert calls == ["scanned", [hidden]]
             assert package["task"]["id"] == hidden and "history_visible" not in package["task"]
     finally:

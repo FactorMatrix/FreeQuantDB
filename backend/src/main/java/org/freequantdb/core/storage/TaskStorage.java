@@ -33,7 +33,9 @@ public class TaskStorage implements ManagementDomain {
     @Override
     public Set<String> operations() {
         return Set.of("storage.task_activity", "storage.remove_task_history", "storage.clear_task_history",
-                "storage.task_get", "storage.task_set", "storage.task_enqueue", "storage.task_resume");
+                "storage.task_get", "storage.task_set", "storage.task_enqueue", "storage.task_resume",
+                "storage.task_list", "storage.task_by_ids", "storage.task_overview", "storage.task_scheduled",
+                "storage.task_subscription", "storage.report_create", "storage.reports");
     }
 
     @Override
@@ -41,7 +43,9 @@ public class TaskStorage implements ManagementDomain {
         if (!(args.get("path") instanceof String name) || name.isEmpty()) {
             throw new IllegalArgumentException("Invalid task activity request");
         }
-        boolean read = operation.equals("storage.task_activity") || operation.equals("storage.task_get");
+        boolean read = Set.of("storage.task_activity", "storage.task_get", "storage.task_list", "storage.task_by_ids",
+                "storage.task_overview", "storage.task_scheduled", "storage.task_subscription", "storage.reports")
+                .contains(operation);
         if (operation.equals("storage.task_activity") && !(args.get("include_failed") instanceof Boolean))
             throw new IllegalArgumentException("Invalid task activity request");
         Path path = Path.of(name).toAbsolutePath();
@@ -59,6 +63,10 @@ public class TaskStorage implements ManagementDomain {
                     case "storage.task_set" -> set(connection, args);
                     case "storage.task_enqueue" -> enqueue(connection, args);
                     case "storage.task_resume" -> resume(connection, args);
+                    case "storage.task_list", "storage.task_by_ids", "storage.task_overview",
+                            "storage.task_scheduled", "storage.task_subscription", "storage.reports" ->
+                            query(connection, operation, args);
+                    case "storage.report_create" -> report(connection, args);
                     default -> changeHistory(connection, operation, args);
                 };
                 connection.commit();
@@ -104,6 +112,72 @@ public class TaskStorage implements ManagementDomain {
         try (var statement = connection.prepareStatement("SELECT * FROM tasks WHERE id=?")) {
             statement.setObject(1, id);
             try (var rows = statement.executeQuery()) { return rows.next() ? record(rows) : null; }
+        }
+    }
+
+    private Object query(Connection connection, String operation, Map<String, Object> args)
+            throws SQLException, com.fasterxml.jackson.core.JsonProcessingException {
+        String sql;
+        var parameters = new ArrayList<Object>();
+        switch (operation) {
+            case "storage.task_list" -> {
+                var predicates = new ArrayList<String>();
+                if (args.get("status") != null) {
+                    predicates.add("status=?");
+                    parameters.add(args.get("status"));
+                }
+                if (Boolean.TRUE.equals(args.get("visible_only")))
+                    predicates.add("NOT EXISTS (SELECT 1 FROM hidden_task_history WHERE id=tasks.id)");
+                sql = "SELECT * FROM tasks" + (predicates.isEmpty() ? "" : " WHERE " + String.join(" AND ", predicates))
+                        + " ORDER BY updated_at " + (Boolean.TRUE.equals(args.get("newest_first")) ? "DESC" : "ASC") + ",id";
+            }
+            case "storage.task_by_ids" -> {
+                sql = "SELECT * FROM tasks WHERE id IN (SELECT value FROM json_each(?))";
+                parameters.add(mapper.writeValueAsString(args.get("ids")));
+            }
+            case "storage.task_overview" -> {
+                sql = "SELECT t.*, h.id IS NULL AS history_visible FROM tasks t "
+                        + "LEFT JOIN hidden_task_history h ON h.id=t.id "
+                        + "WHERE h.id IS NULL OR t.id IN (SELECT value FROM json_each(?)) "
+                        + "ORDER BY t.updated_at DESC,t.id";
+                parameters.add(mapper.writeValueAsString(args.get("ids")));
+            }
+            case "storage.task_scheduled" -> {
+                sql = "SELECT t.id,t.status,t.next_retry FROM json_each(?) AS a "
+                        + "CROSS JOIN tasks AS t ON t.id=a.value "
+                        + "WHERE t.status IN (SELECT value FROM json_each(?)) "
+                        + (Boolean.TRUE.equals(args.get("first_only")) ? "LIMIT 1" : "ORDER BY t.updated_at,t.id");
+                parameters.add(mapper.writeValueAsString(args.get("ids")));
+                parameters.add(mapper.writeValueAsString(args.get("states")));
+            }
+            case "storage.task_subscription" -> {
+                sql = "SELECT * FROM tasks WHERE status IN (SELECT value FROM json_each(?)) "
+                        + "AND json_extract(body,'$.subscription_id')=?";
+                parameters.add(mapper.writeValueAsString(args.get("states")));
+                parameters.add(args.get("id"));
+            }
+            case "storage.reports" -> sql = "SELECT * FROM reports ORDER BY id DESC LIMIT 50";
+            default -> throw new IllegalArgumentException("Invalid task query");
+        }
+        var result = new ArrayList<Map<String, Object>>();
+        try (var statement = connection.prepareStatement(sql)) {
+            for (int i = 0; i < parameters.size(); i++) statement.setObject(i + 1, parameters.get(i));
+            try (var rows = statement.executeQuery()) {
+                while (rows.next()) result.add(record(rows));
+            }
+        }
+        return result;
+    }
+
+    private Object report(Connection connection, Map<String, Object> args)
+            throws SQLException, com.fasterxml.jackson.core.JsonProcessingException {
+        try (var statement = connection.prepareStatement("INSERT INTO reports(created_at,body) VALUES(?,?) RETURNING id")) {
+            statement.setString(1, TIMESTAMP.format(Instant.now()));
+            statement.setString(2, mapper.writeValueAsString(args.get("body")));
+            try (var rows = statement.executeQuery()) {
+                if (!rows.next()) throw new SQLException("Report ID was not returned");
+                return rows.getLong(1);
+            }
         }
     }
 

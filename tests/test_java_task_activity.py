@@ -32,6 +32,13 @@ def test_java_reads_committed_task_states_and_hidden_failures(data_root, monkeyp
     assert store.remove_task_history("failed") == {"removed": 1}
     assert store.download_activity(include_failed=True) == {"ids": ["active"], "failed": 0}
     assert store.clear_task_history() == {"removed": 1}
+    assert {row["id"] for row in store.tasks(visible_only=True)} == {"active", "queued"}
+    assert set(store.tasks_by_ids(["active", "hidden"])) == {"active", "hidden"}
+    assert [row["id"] for row in store.scheduled_tasks(["queued", "active"], ["downloading"])] == ["active"]
+    visible = {row["id"]: shown for row, shown in store.overview_tasks(["hidden"])}
+    assert visible == {"active": True, "hidden": False, "queued": True}
+    report_id = store.report({"result": "synthetic"})
+    assert store.reports()[0]["id"] == report_id and store.reports()[0]["body"] == {"result": "synthetic"}
 
 
 def test_java_does_not_create_a_missing_database(data_root):

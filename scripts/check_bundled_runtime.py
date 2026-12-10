@@ -52,6 +52,7 @@ def main():
                     reason TEXT, progress REAL DEFAULT 0, attempts INTEGER DEFAULT 0,
                     updated_at TEXT, next_retry REAL DEFAULT 0, metrics TEXT DEFAULT '{}');
                 CREATE TABLE hidden_task_history(id TEXT PRIMARY KEY);
+                CREATE TABLE reports(id INTEGER PRIMARY KEY, created_at TEXT, body TEXT);
                 INSERT INTO tasks(id, status) VALUES ('active', 'downloading'), ('visible', 'failed'), ('hidden', 'failed');
                 INSERT INTO hidden_task_history VALUES ('hidden');
             """)
@@ -68,6 +69,12 @@ def main():
         }) == "queued"
         manage("storage.task_set", {"path": str(database), "id": "queued", "values": {"status": "downloading"}})
         assert manage("storage.task_get", {"path": str(database), "id": "queued"})["status"] == "downloading"
+        scheduled = manage("storage.task_scheduled", {
+            "path": str(database), "ids": ["queued"], "states": ["downloading"], "first_only": False,
+        })
+        assert len(scheduled) == 1 and scheduled[0]["id"] == "queued"
+        report_id = manage("storage.report_create", {"path": str(database), "body": {"synthetic": True}})
+        assert manage("storage.reports", {"path": str(database)})[0]["id"] == report_id
 
     requests = {
         "-1": {"generation": "SYNTHETIC-install", "today": "2025-01-02"},

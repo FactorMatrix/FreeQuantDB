@@ -1,6 +1,7 @@
 """Native discovery can finish while an authorized magnet is waiting to retry."""
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
 import socket
 import struct
 from threading import Event, Thread
@@ -61,9 +62,9 @@ def test_explicit_resume_and_seed_exclusion_use_one_database_batch(data_root, mo
             owner.transfers.activate([*ids, paused, finished])
             assert not connections and operations == ["task_resume"]
             assert owner.transfers.active_ids([*ids, paused, finished, separate]) == set(ids)
-            assert len(connections) == 1
+            assert not connections and operations == ["task_resume", "task_scheduled"]
             owner.transfers.activate(ids)
-            assert len(connections) == 1 and operations == ["task_resume"]
+            assert not connections and operations == ["task_resume", "task_scheduled"]
         with original() as db:
             queued = db.execute(
                 "SELECT count(*) FROM tasks WHERE status='queued' AND reason='explicit_restart_resume'"
@@ -94,14 +95,13 @@ def test_scheduler_reads_only_authorized_candidates_and_opens_bodies_in_start_or
                 ("queued", "00", 0, other),
             ])
         transfers.activate([old, due, fresh, blocked, preparing, active, delayed], queued=True)
-        statements, decoded, started, failed, removed = [], [], [], [], []
-        db_context, read_task = store.db, store.task
+        queries, decoded, started, failed, removed = [], [], [], [], []
+        db_context, read_task, task_storage = store.db, store.task, store._task_storage
 
-        @contextmanager
-        def traced_db():
-            with db_context() as db:
-                db.set_trace_callback(statements.append)
-                yield db
+        def traced_storage(operation, **args):
+            if operation == "task_scheduled":
+                queries.append(args)
+            return task_storage(operation, **args)
 
         def track_decode(identity):
             decoded.append(identity)
@@ -120,30 +120,34 @@ def test_scheduler_reads_only_authorized_candidates_and_opens_bodies_in_start_or
             failed.append(task["id"])
             store.set_task(task["id"], status="failed", reason=reason)
 
-        monkeypatch.setattr(store, "db", traced_db)
+        monkeypatch.setattr(store, "_task_storage", traced_storage)
         monkeypatch.setattr(store, "task", track_decode)
         monkeypatch.setattr(transfers, "begin", begin)
         monkeypatch.setattr(transfers, "fail", fail)
         with monkeypatch.context() as native:
             native.setattr(owner, "_engine", SimpleNamespace(metadata_pending={delayed}, remove=removed.append))
             assert transfers.has_work() and not decoded
-            assert len(statements) == 1 and "LIMIT 1" in statements[0] and "ORDER BY" not in statements[0]
+            assert len(queries) == 1 and queries[0]["first_only"]
             transfers._start_ready({"max_active": 3})
             assert decoded == started == [old, due, preparing]
             assert failed == [old] and removed == [delayed]
-            schedule = next(s for s in statements if "ORDER BY t.updated_at,t.id" in s)
+            assert any(not query["first_only"] for query in queries)
+            schedule = ("SELECT t.id,t.status,t.next_retry FROM json_each(?) AS a "
+                        "CROSS JOIN tasks AS t ON t.id=a.value "
+                        "WHERE t.status IN (SELECT value FROM json_each(?)) ORDER BY t.updated_at,t.id")
             with db_context() as db:
                 assert db.execute("SELECT status FROM tasks WHERE id=?", (blocked,)).fetchone()[0] == "queued"
-                plan = [r["detail"] for r in db.execute("EXPLAIN QUERY PLAN " + schedule)]
+                plan = [r["detail"] for r in db.execute("EXPLAIN QUERY PLAN " + schedule,
+                                                        (json.dumps([old, due]), json.dumps(["queued"])))]
             assert any("SEARCH t " in row and "id=?" in row for row in plan)
             decoded.clear()
             transfers._start_ready({"max_active": 3})
             assert decoded == [preparing]
         transfers._authorized.clear()
-        statements.clear()
+        queries.clear()
         assert not transfers.has_work()
         transfers._start_ready({"max_active": 3})
-        assert statements == []
+        assert queries == []
     finally:
         owner.close()
 
