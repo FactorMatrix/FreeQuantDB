@@ -1,12 +1,16 @@
 package org.freequantdb.core.torrent;
 
 import com.frostwire.jlibtorrent.SessionManager;
+import com.frostwire.jlibtorrent.AlertListener;
 import com.frostwire.jlibtorrent.SessionParams;
 import com.frostwire.jlibtorrent.SettingsPack;
 import com.frostwire.jlibtorrent.TcpEndpoint;
 import com.frostwire.jlibtorrent.TorrentBuilder;
 import com.frostwire.jlibtorrent.TorrentHandle;
 import com.frostwire.jlibtorrent.TorrentInfo;
+import com.frostwire.jlibtorrent.alerts.Alert;
+import com.frostwire.jlibtorrent.alerts.AlertType;
+import com.frostwire.jlibtorrent.swig.settings_pack;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -14,6 +18,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Random;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -60,7 +66,14 @@ class NativeTransferTest {
                 receiverHandle.connectPeer(new TcpEndpoint("127.0.0.1", sender.listenPort()));
                 while (System.nanoTime() < deadline && !receiverHandle.status().isSeeding()) Thread.sleep(50);
                 assertTrue(receiverHandle.status().isSeeding(), "Transfer did not finish");
+                var flushed = new CompletableFuture<Void>();
+                receiver.addListener(new AlertListener() {
+                    public int[] types() { return AlertType.codes(AlertType.CACHE_FLUSHED); }
+                    public void alert(Alert<?> alert) { flushed.complete(null); }
+                });
                 receiverHandle.flushCache();
+                // flushCache is asynchronous; seeding can start before bytes reach the filesystem.
+                flushed.get(15, TimeUnit.SECONDS);
                 assertArrayEquals(expected, Files.readAllBytes(targetDirectory.resolve(source.getFileName())));
                 assertEquals(19, info.numPieces());
             }
@@ -74,6 +87,8 @@ class NativeTransferTest {
         SettingsPack settings = new SettingsPack().listenInterfaces("127.0.0.1:0");
         settings.setEnableDht(false);
         settings.setEnableLsd(false);
+        settings.setInteger(settings_pack.int_types.alert_mask.swigValue(),
+                Alert.STORAGE_NOTIFICATION.or_(Alert.STATUS_NOTIFICATION).or_(Alert.ERROR_NOTIFICATION).to_int());
         return settings;
     }
 }
