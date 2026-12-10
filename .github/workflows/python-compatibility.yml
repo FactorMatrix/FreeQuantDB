@@ -49,7 +49,7 @@ jobs:
           java-version: '17'
       - name: Verify native Java BitTorrent on the target architecture
         shell: bash
-        run: mvn --batch-mode --no-transfer-progress -f backend/pom.xml -Dtest=NativeTransferTest test
+        run: mvn --batch-mode --no-transfer-progress -f backend/pom.xml -Dtest=NativeTransferTest,NativeGuardResumeTest test
       - name: Install Windows wheel and bundled Java runtime
         if: runner.os == 'Windows'
         shell: bash
