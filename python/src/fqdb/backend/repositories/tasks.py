@@ -2,30 +2,18 @@
 
 import json
 
-from fqdb.backend.transfer_policy import transfer_rules
 from fqdb.backend.spring import manage
 from fqdb.catalog.models import Entry
-from fqdb.util import FQDBError, now
+from fqdb.util import now
 from .database import Database
 from .entries import write_entry
 
 class TaskRepository(Database):
     def enqueue(self, entry, force=False, kind="day"):
-        body = {"kind": kind, "entry": entry.to_dict() if isinstance(entry, Entry) else entry}
         identity = entry.info_hash if isinstance(entry, Entry) else entry["info_hash"]
-        with self.db() as c:
-            c.execute(
-                "INSERT OR IGNORE INTO tasks(id,body,status,updated_at) VALUES(?,?,'queued',?)",
-                (identity, json.dumps(body), now()),
-            )
-            if force:
-                c.execute(
-                    "UPDATE tasks SET status='queued',reason=NULL,progress=0,attempts=0,next_retry=0,"
-                    "updated_at=? WHERE id=?",
-                    (now(), identity),
-                )
-                c.execute("DELETE FROM hidden_task_history WHERE id=?", (identity,))
-        return identity
+        return self._task_storage("task_enqueue", id=identity,
+                                  entry=entry.to_dict() if isinstance(entry, Entry) else entry,
+                                  force=force, kind=kind)
 
     def enqueue_subscription(self, entries, subscription_id):
         """Create only unseen tasks, preserving every existing task decision."""
@@ -93,18 +81,7 @@ class TaskRepository(Database):
 
     def resume_tasks(self, identities, transition):
         """Apply an explicit restart to eligible task rows and their history in one transaction."""
-        selected = (
-            "SELECT t.id FROM json_each(?) AS a CROSS JOIN tasks AS t ON t.id=a.value "
-            "WHERE t.status IN (SELECT value FROM json_each(?))"
-        )
-        params = (json.dumps(list(identities)), json.dumps(transition["from"]))
-        with self.db() as connection:
-            connection.execute("BEGIN IMMEDIATE")
-            connection.execute("DELETE FROM hidden_task_history WHERE id IN (" + selected + ")", params)
-            connection.execute(
-                "UPDATE tasks SET status=?,reason=?,updated_at=? WHERE id IN (" + selected + ")",
-                (transition["status"], transition["reason"], now(), *params),
-            )
+        self._task_storage("task_resume", ids=list(identities), transition=transition)
 
     def scheduled_tasks(self, authorized_ids, states, *, first_only=False):
         if not authorized_ids:
@@ -136,41 +113,26 @@ class TaskRepository(Database):
             yield task, visible
 
     def task(self, id):
-        with self.db() as c:
-            row = c.execute("SELECT * FROM tasks WHERE id=?", (id,)).fetchone()
-        return self._task_record(row) if row is not None else None
+        return self._task_storage("task_get", id=id)
+
+    def _task_storage(self, operation, **args):
+        if self._check_available is not None:
+            self._check_available()
+        return manage("storage." + operation, {"path": str(self.path), **args})
 
     def download_activity(self, *, include_failed):
         """Read the live dashboard indicators without loading task bodies or metrics."""
-        if self._check_available is not None:
-            self._check_available()
-        return manage("storage.task_activity", {"path": str(self.path), "include_failed": include_failed})
+        return self._task_storage("task_activity", include_failed=include_failed)
 
     def set_task(self, id, **values):
-        if not values.keys() <= {"status", "reason", "progress", "attempts", "next_retry", "metrics"}:
-            raise FQDBError("Invalid task update")
-        values["updated_at"] = now()
-        if "metrics" in values:
-            values["metrics"] = json.dumps(values["metrics"])
-        show_in_history = "status" in values and values["status"] not in transfer_rules()["finished"]
-        with self.db() as c:
-            c.execute(
-                "UPDATE tasks SET " + ",".join(f"{k}=?" for k in values) + " WHERE id=?",
-                (*values.values(), id),
-            )
-            if show_in_history:
-                c.execute("DELETE FROM hidden_task_history WHERE id=?", (id,))
+        self._task_storage("task_set", id=id, values=values)
 
     def remove_task_history(self, id):
-        if self._check_available is not None:
-            self._check_available()
-        return manage("storage.remove_task_history", {"path": str(self.path), "id": id})
+        return self._task_storage("remove_task_history", id=id)
 
     def clear_task_history(self):
         """Hide finished rows while retaining task decisions for scheduled downloads."""
-        if self._check_available is not None:
-            self._check_available()
-        return manage("storage.clear_task_history", {"path": str(self.path)})
+        return self._task_storage("clear_task_history")
 
     def report(self, body):
         with self.db() as c:

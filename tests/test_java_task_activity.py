@@ -23,11 +23,15 @@ def test_java_reads_committed_task_states_and_hidden_failures(data_root, monkeyp
         raise AssertionError("Task activity must be read by Java")
 
     monkeypatch.setattr(store, "db", unexpected_python_db)
+    assert store.enqueue({"info_hash": "second"}) == "second"
+    store.set_task("second", status="downloading", metrics={"received": 4})
+    assert store.task("second")["metrics"] == {"received": 4}
+    store.set_task("second", status="complete")
     assert store.download_activity(include_failed=False) == {"ids": ["active"]}
     assert store.download_activity(include_failed=True) == {"ids": ["active"], "failed": 1}
     assert store.remove_task_history("failed") == {"removed": 1}
     assert store.download_activity(include_failed=True) == {"ids": ["active"], "failed": 0}
-    assert store.clear_task_history() == {"removed": 0}
+    assert store.clear_task_history() == {"removed": 1}
 
 
 def test_java_does_not_create_a_missing_database(data_root):

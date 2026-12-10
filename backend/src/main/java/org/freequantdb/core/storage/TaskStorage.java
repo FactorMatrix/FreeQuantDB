@@ -5,11 +5,17 @@ import org.freequantdb.core.management.DownloadManagement;
 import org.sqlite.SQLiteConfig;
 import org.sqlite.SQLiteOpenMode;
 import org.springframework.stereotype.Service;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.DriverManager;
 import java.sql.SQLException;
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -18,9 +24,16 @@ import java.util.Set;
 /** Read task activity and manage finished history in the existing data-root database. */
 @Service
 public class TaskStorage implements ManagementDomain {
+    private static final DateTimeFormatter TIMESTAMP = DateTimeFormatter
+            .ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSSSS'+00:00'").withZone(ZoneOffset.UTC);
+    private final ObjectMapper mapper;
+
+    public TaskStorage(ObjectMapper mapper) { this.mapper = mapper; }
+
     @Override
     public Set<String> operations() {
-        return Set.of("storage.task_activity", "storage.remove_task_history", "storage.clear_task_history");
+        return Set.of("storage.task_activity", "storage.remove_task_history", "storage.clear_task_history",
+                "storage.task_get", "storage.task_set", "storage.task_enqueue", "storage.task_resume");
     }
 
     @Override
@@ -28,8 +41,8 @@ public class TaskStorage implements ManagementDomain {
         if (!(args.get("path") instanceof String name) || name.isEmpty()) {
             throw new IllegalArgumentException("Invalid task activity request");
         }
-        boolean read = operation.equals("storage.task_activity");
-        if (read && !(args.get("include_failed") instanceof Boolean))
+        boolean read = operation.equals("storage.task_activity") || operation.equals("storage.task_get");
+        if (operation.equals("storage.task_activity") && !(args.get("include_failed") instanceof Boolean))
             throw new IllegalArgumentException("Invalid task activity request");
         Path path = Path.of(name).toAbsolutePath();
         if (!Files.isRegularFile(path)) throw new IllegalArgumentException("Task database is unavailable");
@@ -40,8 +53,14 @@ public class TaskStorage implements ManagementDomain {
         if (!read) config.setTransactionMode(SQLiteConfig.TransactionMode.IMMEDIATE);
         try (var connection = DriverManager.getConnection("jdbc:sqlite:" + path, config.toProperties())) {
             connection.setAutoCommit(false);
-            if (!read) {
-                Object result = changeHistory(connection, operation, args);
+            if (!operation.equals("storage.task_activity")) {
+                Object result = switch (operation) {
+                    case "storage.task_get" -> get(connection, args.get("id"));
+                    case "storage.task_set" -> set(connection, args);
+                    case "storage.task_enqueue" -> enqueue(connection, args);
+                    case "storage.task_resume" -> resume(connection, args);
+                    default -> changeHistory(connection, operation, args);
+                };
                 connection.commit();
                 return result;
             }
@@ -63,9 +82,108 @@ public class TaskStorage implements ManagementDomain {
             }
             connection.commit();
             return result;
-        } catch (SQLException error) {
+        } catch (SQLException | com.fasterxml.jackson.core.JsonProcessingException error) {
             throw new IllegalArgumentException("Task database operation failed: " + error.getMessage(), error);
         }
+    }
+
+    private Map<String, Object> record(ResultSet row) throws SQLException, com.fasterxml.jackson.core.JsonProcessingException {
+        var value = new LinkedHashMap<String, Object>();
+        var meta = row.getMetaData();
+        for (int i = 1; i <= meta.getColumnCount(); i++) {
+            String name = meta.getColumnLabel(i);
+            Object data = row.getObject(i);
+            if ((name.equals("body") || name.equals("metrics")) && data != null)
+                data = mapper.readValue(data.toString(), Object.class);
+            value.put(name, data);
+        }
+        return value;
+    }
+
+    private Object get(Connection connection, Object id) throws SQLException, com.fasterxml.jackson.core.JsonProcessingException {
+        try (var statement = connection.prepareStatement("SELECT * FROM tasks WHERE id=?")) {
+            statement.setObject(1, id);
+            try (var rows = statement.executeQuery()) { return rows.next() ? record(rows) : null; }
+        }
+    }
+
+    private Object enqueue(Connection connection, Map<String, Object> args)
+            throws SQLException, com.fasterxml.jackson.core.JsonProcessingException {
+        String id = (String) args.get("id");
+        var body = new LinkedHashMap<String, Object>();
+        body.put("kind", args.get("kind"));
+        body.put("entry", args.get("entry"));
+        try (var statement = connection.prepareStatement(
+                "INSERT OR IGNORE INTO tasks(id,body,status,updated_at) VALUES(?,?,'queued',?)")) {
+            statement.setString(1, id);
+            statement.setString(2, mapper.writeValueAsString(body));
+            statement.setString(3, TIMESTAMP.format(Instant.now()));
+            statement.executeUpdate();
+        }
+        if (Boolean.TRUE.equals(args.get("force"))) {
+            try (var statement = connection.prepareStatement("UPDATE tasks SET status='queued',reason=NULL,progress=0,"
+                    + "attempts=0,next_retry=0,updated_at=? WHERE id=?")) {
+                statement.setString(1, TIMESTAMP.format(Instant.now()));
+                statement.setString(2, id);
+                statement.executeUpdate();
+            }
+            try (var statement = connection.prepareStatement("DELETE FROM hidden_task_history WHERE id=?")) {
+                statement.setString(1, id);
+                statement.executeUpdate();
+            }
+        }
+        return id;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Object set(Connection connection, Map<String, Object> args)
+            throws SQLException, com.fasterxml.jackson.core.JsonProcessingException {
+        if (!(args.get("values") instanceof Map<?, ?> raw)) throw new IllegalArgumentException("Invalid task update");
+        var values = new LinkedHashMap<>((Map<String, Object>) raw);
+        if (!Set.of("status", "reason", "progress", "attempts", "next_retry", "metrics").containsAll(values.keySet()))
+            throw new IllegalArgumentException("Invalid task update");
+        if (values.containsKey("metrics")) values.put("metrics", mapper.writeValueAsString(values.get("metrics")));
+        values.put("updated_at", TIMESTAMP.format(Instant.now()));
+        String assignments = String.join(",", values.keySet().stream().map(key -> key + "=?").toList());
+        try (var statement = connection.prepareStatement("UPDATE tasks SET " + assignments + " WHERE id=?")) {
+            int i = 1;
+            for (Object value : values.values()) statement.setObject(i++, value);
+            statement.setObject(i, args.get("id"));
+            statement.executeUpdate();
+        }
+        Object status = values.get("status");
+        if (values.containsKey("status") && (status == null || !DownloadManagement.finishedStates().contains(status))) {
+            try (var statement = connection.prepareStatement("DELETE FROM hidden_task_history WHERE id=?")) {
+                statement.setObject(1, args.get("id"));
+                statement.executeUpdate();
+            }
+        }
+        return true;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Object resume(Connection connection, Map<String, Object> args)
+            throws SQLException, com.fasterxml.jackson.core.JsonProcessingException {
+        if (!(args.get("transition") instanceof Map<?, ?> raw)) throw new IllegalArgumentException("Invalid transition");
+        var transition = (Map<String, Object>) raw;
+        String selected = "SELECT t.id FROM json_each(?) AS a CROSS JOIN tasks AS t ON t.id=a.value "
+                + "WHERE t.status IN (SELECT value FROM json_each(?))";
+        String ids = mapper.writeValueAsString(args.get("ids")), states = mapper.writeValueAsString(transition.get("from"));
+        try (var statement = connection.prepareStatement("DELETE FROM hidden_task_history WHERE id IN (" + selected + ")")) {
+            statement.setString(1, ids);
+            statement.setString(2, states);
+            statement.executeUpdate();
+        }
+        try (var statement = connection.prepareStatement(
+                "UPDATE tasks SET status=?,reason=?,updated_at=? WHERE id IN (" + selected + ")")) {
+            statement.setObject(1, transition.get("status"));
+            statement.setObject(2, transition.get("reason"));
+            statement.setString(3, TIMESTAMP.format(Instant.now()));
+            statement.setString(4, ids);
+            statement.setString(5, states);
+            statement.executeUpdate();
+        }
+        return true;
     }
 
     private static Object changeHistory(java.sql.Connection connection, String operation, Map<String, Object> args)

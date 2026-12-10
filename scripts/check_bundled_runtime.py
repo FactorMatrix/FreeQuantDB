@@ -1,6 +1,7 @@
 """Verify an installed wheel's offline core and browser assets without a host JRE."""
 
 import json
+from contextlib import closing
 import os
 from pathlib import Path
 import re
@@ -45,11 +46,13 @@ def main():
         sample.write_bytes(b"X" + sample.read_bytes()[1:])
         assert not verify_pieces(info, sample)
         database = Path(directory) / "任务 test.sqlite3"
-        with sqlite3.connect(database) as connection:
+        with closing(sqlite3.connect(database)) as connection:
             connection.executescript("""
-                CREATE TABLE tasks(id TEXT PRIMARY KEY, status TEXT);
+                CREATE TABLE tasks(id TEXT PRIMARY KEY, body TEXT DEFAULT '{}', status TEXT,
+                    reason TEXT, progress REAL DEFAULT 0, attempts INTEGER DEFAULT 0,
+                    updated_at TEXT, next_retry REAL DEFAULT 0, metrics TEXT DEFAULT '{}');
                 CREATE TABLE hidden_task_history(id TEXT PRIMARY KEY);
-                INSERT INTO tasks VALUES ('active', 'downloading'), ('visible', 'failed'), ('hidden', 'failed');
+                INSERT INTO tasks(id, status) VALUES ('active', 'downloading'), ('visible', 'failed'), ('hidden', 'failed');
                 INSERT INTO hidden_task_history VALUES ('hidden');
             """)
         assert manage("storage.task_activity", {"path": str(database), "include_failed": True}) == {
@@ -59,6 +62,12 @@ def main():
         assert manage("storage.task_activity", {"path": str(database), "include_failed": True}) == {
             "ids": ["active"], "failed": 0,
         }
+        assert manage("storage.task_enqueue", {
+            "path": str(database), "id": "queued", "kind": "day", "entry": {"info_hash": "queued"},
+            "force": False,
+        }) == "queued"
+        manage("storage.task_set", {"path": str(database), "id": "queued", "values": {"status": "downloading"}})
+        assert manage("storage.task_get", {"path": str(database), "id": "queued"})["status"] == "downloading"
 
     requests = {
         "-1": {"generation": "SYNTHETIC-install", "today": "2025-01-02"},

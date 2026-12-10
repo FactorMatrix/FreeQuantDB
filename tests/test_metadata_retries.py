@@ -43,6 +43,8 @@ def test_explicit_resume_and_seed_exclusion_use_one_database_batch(data_root, mo
             db.executemany("INSERT INTO hidden_task_history VALUES(?)", [(ids[0],), (finished,)])
         original = store.db
         connections = []
+        operations = []
+        task_storage = store._task_storage
 
         @contextmanager
         def counted_db():
@@ -52,12 +54,16 @@ def test_explicit_resume_and_seed_exclusion_use_one_database_batch(data_root, mo
 
         with monkeypatch.context() as patch:
             patch.setattr(store, "db", counted_db)
+            def counted_storage(operation, **args):
+                operations.append(operation)
+                return task_storage(operation, **args)
+            patch.setattr(store, "_task_storage", counted_storage)
             owner.transfers.activate([*ids, paused, finished])
-            assert len(connections) == 1
+            assert not connections and operations == ["task_resume"]
             assert owner.transfers.active_ids([*ids, paused, finished, separate]) == set(ids)
-            assert len(connections) == 2
+            assert len(connections) == 1
             owner.transfers.activate(ids)
-            assert len(connections) == 2
+            assert len(connections) == 1 and operations == ["task_resume"]
         with original() as db:
             queued = db.execute(
                 "SELECT count(*) FROM tasks WHERE status='queued' AND reason='explicit_restart_resume'"
@@ -89,7 +95,7 @@ def test_scheduler_reads_only_authorized_candidates_and_opens_bodies_in_start_or
             ])
         transfers.activate([old, due, fresh, blocked, preparing, active, delayed], queued=True)
         statements, decoded, started, failed, removed = [], [], [], [], []
-        db_context, decode = store.db, store._task_record
+        db_context, read_task = store.db, store.task
 
         @contextmanager
         def traced_db():
@@ -97,9 +103,9 @@ def test_scheduler_reads_only_authorized_candidates_and_opens_bodies_in_start_or
                 db.set_trace_callback(statements.append)
                 yield db
 
-        def track_decode(row):
-            decoded.append(row["id"])
-            return decode(row)
+        def track_decode(identity):
+            decoded.append(identity)
+            return read_task(identity)
 
         def begin(task):
             identity = task["body"]["entry"]["info_hash"]
@@ -115,7 +121,7 @@ def test_scheduler_reads_only_authorized_candidates_and_opens_bodies_in_start_or
             store.set_task(task["id"], status="failed", reason=reason)
 
         monkeypatch.setattr(store, "db", traced_db)
-        monkeypatch.setattr(store, "_task_record", track_decode)
+        monkeypatch.setattr(store, "task", track_decode)
         monkeypatch.setattr(transfers, "begin", begin)
         monkeypatch.setattr(transfers, "fail", fail)
         with monkeypatch.context() as native:
