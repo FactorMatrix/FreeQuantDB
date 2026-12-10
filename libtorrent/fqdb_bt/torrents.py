@@ -131,11 +131,10 @@ def use_public_trackers_if_missing(params):
 
 
 def make_magnet(entry, trackers=()):
-    params = lt.add_torrent_params()
-    params.info_hashes = lt.info_hash_t(lt.sha1_hash(bytes.fromhex(entry.info_hash)))
-    params.name = Path(entry.file).name
-    params.trackers = list(dict.fromkeys(trackers))
-    return lt.make_magnet_uri(params)
+    from fqdb.backend.spring import manage
+
+    return manage("torrent.make_magnet", {"identity": entry.info_hash, "name": Path(entry.file).name,
+                                          "trackers": list(trackers)})
 
 
 def torrent_cache_path(root, entry):

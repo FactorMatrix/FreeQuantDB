@@ -31,7 +31,7 @@ def main():
     assets = re.findall(r'"/static/(assets/[^" ]+\.\w+)"', (STATIC_DIR / "index.html").read_text(encoding="utf-8"))
     assert assets and all((STATIC_DIR / name).stat().st_size > 0 for name in assets)
     assert callable(engine.lt.session)
-    from fqdb.bt.torrents import create_metadata, info_hash, validate_daily, verify_pieces
+    from fqdb.bt.torrents import create_metadata, info_hash, make_magnet, metadata_torrent, validate_daily, verify_pieces
     from fqdb.backend.spring import manage
 
     with tempfile.TemporaryDirectory(prefix="fqdb-java-torrent-") as directory:
@@ -41,6 +41,11 @@ def main():
         info = engine.lt.torrent_info(metadata)
         assert info_hash(info) == identity
         entry = SimpleNamespace(file=sample.name, size=sample.stat().st_size, info_hash=identity)
+        magnet = make_magnet(entry, ["udp://127.0.0.1:9001/announce"] * 2)
+        parsed = engine.lt.parse_magnet_uri(magnet)
+        assert str(parsed.info_hashes.v1) == identity and len(parsed.trackers) == 1
+        rewrapped = engine.lt.torrent_info(metadata_torrent(info))
+        assert bytes(rewrapped.info_section()) == bytes(info.info_section())
         assert info_hash(validate_daily(metadata, entry, sample.parent)) == identity
         assert verify_pieces(info, sample)
         sample.write_bytes(b"X" + sample.read_bytes()[1:])

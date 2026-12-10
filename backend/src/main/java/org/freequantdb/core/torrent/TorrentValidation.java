@@ -1,9 +1,13 @@
 package org.freequantdb.core.torrent;
 
 import com.frostwire.jlibtorrent.Entry;
+import com.frostwire.jlibtorrent.AddTorrentParams;
 import com.frostwire.jlibtorrent.FileStorage;
+import com.frostwire.jlibtorrent.InfoHash;
+import com.frostwire.jlibtorrent.Sha1Hash;
 import com.frostwire.jlibtorrent.TorrentInfo;
 import com.frostwire.jlibtorrent.swig.entry;
+import com.frostwire.jlibtorrent.swig.libtorrent;
 import org.freequantdb.core.management.ManagementDomain;
 import org.springframework.stereotype.Service;
 
@@ -13,6 +17,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HexFormat;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -23,11 +29,12 @@ public class TorrentValidation implements ManagementDomain {
     private static final int MAX_METADATA = 16 * 1024 * 1024;
 
     @Override
-    public Set<String> operations() { return Set.of("torrent.validate_info", "torrent.wrap_metadata"); }
+    public Set<String> operations() { return Set.of("torrent.validate_info", "torrent.wrap_metadata", "torrent.make_magnet"); }
 
     @Override
     public Object handle(String operation, Map<String, Object> args) {
         if (operation.equals("torrent.wrap_metadata")) return wrapMetadata(args);
+        if (operation.equals("torrent.make_magnet")) return makeMagnet(args);
         if (!(args.get("info") instanceof String encoded) || !(args.get("identity") instanceof String identity)
                 || !(args.get("name") instanceof String expectedName)) {
             throw new IllegalArgumentException("Invalid torrent metadata arguments");
@@ -85,6 +92,24 @@ public class TorrentValidation implements ManagementDomain {
             }
         }
         return Map.of("name", name);
+    }
+
+    private Object makeMagnet(Map<String, Object> args) {
+        if (!(args.get("identity") instanceof String identity) || !(args.get("name") instanceof String name)
+                || !(args.get("trackers") instanceof List<?> values))
+            throw new IllegalArgumentException("Invalid magnet metadata arguments");
+        byte[] hash = HexFormat.of().parseHex(identity);
+        if (hash.length != 20) throw new IllegalArgumentException("Invalid v1 torrent identity");
+        var trackers = new LinkedHashSet<String>();
+        for (Object value : values) {
+            if (!(value instanceof String tracker)) throw new IllegalArgumentException("Invalid tracker");
+            trackers.add(tracker);
+        }
+        var params = new AddTorrentParams();
+        params.setInfoHashes(new InfoHash(new Sha1Hash(hash)));
+        params.name(name);
+        params.trackers(new ArrayList<>(trackers));
+        return libtorrent.make_magnet_uri(params.swig());
     }
 
     private Object wrapMetadata(Map<String, Object> args) {
