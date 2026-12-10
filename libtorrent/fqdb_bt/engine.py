@@ -120,6 +120,8 @@ class Engine:
         self.resume_seeds = set()
         self.saved_at = 0
         self.errors = {}
+        self.flush_pending = {}
+        self.flush_ready = set()
         self.metadata_pending = set()
         self.metadata_audit = {}
         self.guarded_magnets = set()
@@ -312,12 +314,30 @@ class Engine:
         self.uploads.discard(identity)
         self.resume_seeds.discard(identity)
         self.metadata_pending.discard(identity)
+        self.flush_pending.pop(identity, None)
+        self.flush_ready.discard(identity)
         self._release_metadata_peer(identity)
         self.dht_seed_last_lookup.pop(identity, None)
         self.dht_seed_check_at = 0
         self.dht_seed_demand.discard(identity)
         self.dht_retry_at.pop(identity, None)
         self._release_staging(identity)
+
+    def flushed_for_read(self, identity, handle):
+        """Wait for native storage to finish writing before publishing a download."""
+        if identity in self.flush_ready:
+            return True
+        started = self.flush_pending.get(identity)
+        if started is None:
+            self.flush_pending[identity] = time.monotonic()
+            try:
+                handle.flush_cache()
+            except Exception:
+                self.flush_pending.pop(identity, None)
+                raise
+        elif time.monotonic() - started > 60:
+            raise FQDBError("Timed out waiting for completed torrent data to flush")
+        return False
 
     def promote(self, identity, source, final):
         """Keep the live torrent and point it at the installed local snapshot."""
@@ -438,6 +458,11 @@ class Engine:
                     runtime_path(self.root, "state") / f"{identity}.fastresume",
                     bytes(lt.write_resume_data_buf(alert.params)),
                 )
+            elif isinstance(alert, lt.cache_flushed_alert):
+                identity = str(alert.handle.info_hashes().v1)
+                if identity in self.flush_pending and alert.handle == self.handles.get(identity):
+                    self.flush_pending.pop(identity, None)
+                    self.flush_ready.add(identity)
             elif isinstance(alert, lt.storage_moved_alert):
                 identity = str(alert.handle.info_hashes().v1)
                 if identity in self.moves and alert.handle == self.handles.get(identity):

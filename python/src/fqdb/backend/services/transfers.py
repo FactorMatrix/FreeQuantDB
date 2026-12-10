@@ -345,7 +345,10 @@ class Transfers:
                 self.fail(task, retry, retry=True)
             elif stage == "complete":
                 try:
+                    if not self.owner.engine.flushed_for_read(identity, handle):
+                        continue
                     self.finish_file(task, handle, status)
+                    self.owner.engine.flush_ready.discard(identity)
                 except Exception as exc:
                     self.fail(task, f"validation_or_storage_failed: {exc}", retry=False)
             elif stage == "accepted":

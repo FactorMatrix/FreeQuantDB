@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
+from threading import Event
 import time
 
 import numpy as np
@@ -269,6 +270,15 @@ def test_public_catalog_download_activates_native_bytes_without_a_second_scan(no
     consumer = Owner(loopback_config(data_root / "v4-receiver"))
     consumer.catalogs.add(str(source))
     consumer.peers.add("127.0.0.1", producer.get("/api/status")["listen_port"])
+    engine = consumer.engine
+    flush_confirmed, allow_activation = Event(), Event()
+    original_flush = engine.flushed_for_read
+
+    def delay_activation_until_released(identity, handle):
+        ready = original_flush(identity, handle)
+        if ready:
+            flush_confirmed.set()
+        return ready and allow_activation.is_set()
 
     def unexpected_scan(*args, **kwargs):
         raise AssertionError("Ordinary download must only use libtorrent for payload integrity")
@@ -276,6 +286,7 @@ def test_public_catalog_download_activates_native_bytes_without_a_second_scan(no
     consumer.start()
     try:
         with monkeypatch.context() as guard:
+            guard.setattr(engine, "flushed_for_read", delay_activation_until_released)
             for module in (paths, util, files):
                 guard.setattr(module, "sha256", unexpected_scan)
             guard.setattr(torrents, "verify_pieces", unexpected_scan)
@@ -291,6 +302,10 @@ def test_public_catalog_download_activates_native_bytes_without_a_second_scan(no
                 download=True,
             )
             assert planned["task_ids"] == [entry.info_hash] and planned["plan"]["bytes"] == entry.size
+            until(flush_confirmed.is_set)
+            assert not consumer.store.active(), "Downloaded bytes must not be published before the flush barrier"
+            assert consumer.store.task(entry.info_hash)["status"] != "complete"
+            allow_activation.set()
 
             def settled():
                 task = consumer.store.task(entry.info_hash)
