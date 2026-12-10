@@ -29,12 +29,16 @@ public class TorrentValidation implements ManagementDomain {
     private static final int MAX_METADATA = 16 * 1024 * 1024;
 
     @Override
-    public Set<String> operations() { return Set.of("torrent.validate_info", "torrent.wrap_metadata", "torrent.make_magnet"); }
+    public Set<String> operations() { return Set.of("torrent.validate_info", "torrent.wrap_metadata", "torrent.make_magnet", "torrent.parse_magnet"); }
 
     @Override
     public Object handle(String operation, Map<String, Object> args) {
         if (operation.equals("torrent.wrap_metadata")) return wrapMetadata(args);
         if (operation.equals("torrent.make_magnet")) return makeMagnet(args);
+        if (operation.equals("torrent.parse_magnet")) {
+            var result = MagnetParser.parse(args.get("uri"));
+            return Map.of("normalized", result.normalized(), "identity", result.identity());
+        }
         if (!(args.get("info") instanceof String encoded) || !(args.get("identity") instanceof String identity)
                 || !(args.get("name") instanceof String expectedName)) {
             throw new IllegalArgumentException("Invalid torrent metadata arguments");

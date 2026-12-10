@@ -2,9 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 import base64
-import re
+from functools import lru_cache
 import time
-from urllib.parse import unquote_plus, urlparse
 
 import libtorrent as lt
 
@@ -144,53 +143,30 @@ def torrent_cache_path(root, entry):
     return immutable_metadata(root, entry)
 
 
-_TOPIC = re.compile(r"xt(?:\.[0-9]*)?", flags=re.IGNORECASE | re.ASCII)
-_V1_TOPIC = re.compile(r"urn:btih:([0-9a-f]{40}|[a-z2-7]{32})", flags=re.IGNORECASE | re.ASCII)
+@lru_cache(maxsize=32768)
+def _validated_magnet(uri):
+    from fqdb.backend.spring import manage
+
+    return manage("torrent.parse_magnet", {"uri": uri})
 
 
 def parse_magnet(uri):
-    """Pass magnet decoding to libtorrent after enforcing a single v1 identity."""
-    if not isinstance(uri, str) or len(uri) > 16384:
-        raise FQDBError("Invalid or oversized magnet link")
+    """Bridge the Java-validated magnet to the remaining Python native session."""
+    normalized = _magnet_evidence(uri)["normalized"]
     try:
-        value = urlparse(uri)
-    except ValueError as exc:
-        raise FQDBError("Invalid magnet link") from exc
-    if value.scheme != "magnet" or value.netloc or value.path or value.fragment:
-        raise FQDBError("Invalid magnet link")
-    topics = []
-    options = []
-    for field in value.query.split("&"):
-        name, _, payload = field.partition("=")
-        if not _TOPIC.fullmatch(unquote_plus(name)):
-            if field:
-                options.append(field)
-            continue
-        topic = _V1_TOPIC.fullmatch(unquote_plus(payload))
-        if not topic:
-            raise FQDBError("Only valid v1 btih magnet hashes are supported")
-        topics.append(topic[1])
-    if not topics:
-        raise FQDBError("Magnet requires one unambiguous v1 info-hash")
-    # Some supported libtorrent versions accept conflicting xt fields by
-    # retaining the last one. Give the parser one topic at a time.
-    normalized = "&".join([f"magnet:?xt=urn:btih:{topics[0]}", *options])
-    try:
-        params = lt.parse_magnet_uri(normalized)
-        identity = params.info_hashes
-        if not identity.has_v1() or identity.has_v2():
-            raise FQDBError("Invalid magnet hash")
-        for topic in topics[1:]:
-            other = lt.parse_magnet_uri(f"magnet:?xt=urn:btih:{topic}").info_hashes
-            if other.v1 != identity.v1:
-                raise FQDBError("Magnet requires one unambiguous v1 info-hash")
+        return lt.parse_magnet_uri(normalized)
     except RuntimeError as exc:
         raise FQDBError("Invalid magnet link") from exc
-    return params
 
 
 def magnet_hash(uri):
-    return str(parse_magnet(uri).info_hashes.v1)
+    return _magnet_evidence(uri)["identity"]
+
+
+def _magnet_evidence(uri):
+    if not isinstance(uri, str):
+        raise FQDBError("Invalid or oversized magnet link")
+    return _validated_magnet(uri)
 
 
 def verify_pieces(metadata, path):

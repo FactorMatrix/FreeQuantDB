@@ -1,6 +1,7 @@
 package org.freequantdb.core.catalog;
 
 import org.freequantdb.core.management.ManagementDomain;
+import org.freequantdb.core.torrent.MagnetParser;
 import org.springframework.stereotype.Service;
 
 import java.math.BigInteger;
@@ -429,7 +430,14 @@ public class CatalogManifest implements ManagementDomain {
                         && end.equals(last)
                         && rows.equals(total),
                 "Package daily_rows must match its positive-date coverage and row statistics");
-        Object hash = a.get("hash"), error = a.get("magnet_error");
+        Object hash = null, error = null;
+        if (p.containsKey("magnet") || Boolean.TRUE.equals(a.get("required"))) {
+            try {
+                hash = MagnetParser.parse(p.get("magnet")).identity();
+            } catch (IllegalArgumentException exception) {
+                error = exception.getMessage();
+            }
+        }
         if (error != null
                 && (Boolean.TRUE.equals(a.get("strict")) || Boolean.TRUE.equals(a.get("required"))))
             throw new IllegalArgumentException("Invalid package magnet: " + error);

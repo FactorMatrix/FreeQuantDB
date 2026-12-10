@@ -3,7 +3,6 @@
 from functools import lru_cache
 import json
 
-from ..bt.torrents import magnet_hash
 from ..util import FQDBError
 from ..backend.spring import manage
 
@@ -65,13 +64,7 @@ def validate_rollup(parent_period, rollup):
 
 
 def package_input(path, payload, *, required=False, strict=True):
-    evidence = {"path": path, "payload": payload, "strict": strict, "required": required}
-    if isinstance(payload, dict) and ("magnet" in payload or required):
-        try:
-            evidence["hash"] = magnet_hash(payload.get("magnet"))
-        except (FQDBError, ValueError) as exc:
-            evidence["magnet_error"] = str(exc)
-    return evidence
+    return {"path": path, "payload": payload, "strict": strict, "required": required}
 
 
 def validate_packages(items):
