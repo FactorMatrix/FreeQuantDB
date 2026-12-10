@@ -78,40 +78,19 @@ def inspect(payload, root):
 
 
 def validate_info(info, entry, root):
+    from fqdb.backend.spring import manage
+
     raw = bytes(info.info_section())
     if len(raw) > MAX_METADATA:
         raise FQDBError("Torrent metadata too large")
-    body = lt.bdecode(raw)
-    if not isinstance(body, dict) or b"files" in body or b"file tree" in body or b"meta version" in body:
-        raise FQDBError("Daily torrent must contain exactly one v1 file")
-    try:
-        name = body[b"name"].decode("utf-8", errors="strict")
-    except (KeyError, AttributeError, UnicodeError) as exc:
-        raise FQDBError("Invalid torrent filename encoding") from exc
+    result = manage("torrent.validate_info", {
+        "info": base64.b64encode(raw).decode("ascii"),
+        "identity": entry.info_hash,
+        "name": Path(entry.file).name,
+        "size": entry.size,
+    })
+    name = result["name"]
     safe_path(root, name)
-    if b"symlink path" in body or b"l" in body.get(b"attr", b""):
-        raise FQDBError("Symlinks in torrents are forbidden")
-    size = body.get(b"length")
-    if type(size) is not int or size <= 0 or (entry.size is not None and size != entry.size):
-        raise FQDBError("Torrent metadata does not match trusted daily manifest")
-    piece_length = body.get(b"piece length", 0)
-    pieces = body.get(b"pieces", b"")
-    if not isinstance(piece_length, int) or not 0 < piece_length <= MAX_METADATA:
-        raise FQDBError("Invalid or unsupported piece length")
-    piece_count = (size + piece_length - 1) // piece_length
-    if not isinstance(pieces, bytes) or len(pieces) != piece_count * 20:
-        raise FQDBError("Invalid daily piece-hash coverage")
-    fs = info.files()
-    if (
-        info_hash(info) != entry.info_hash
-        or fs.num_files() != 1
-        or name != Path(entry.file).name
-        or fs.file_path(0) != name
-        or fs.file_size(0) != size
-    ):
-        raise FQDBError("Torrent metadata does not match trusted daily manifest")
-    if fs.file_flags(0) & lt.file_storage.flag_symlink:
-        raise FQDBError("Symlinks in torrents are forbidden")
     return info
 
 

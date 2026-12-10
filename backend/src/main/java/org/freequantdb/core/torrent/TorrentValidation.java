@@ -1,0 +1,88 @@
+package org.freequantdb.core.torrent;
+
+import com.frostwire.jlibtorrent.Entry;
+import com.frostwire.jlibtorrent.FileStorage;
+import com.frostwire.jlibtorrent.TorrentInfo;
+import com.frostwire.jlibtorrent.swig.entry;
+import org.freequantdb.core.management.ManagementDomain;
+import org.springframework.stereotype.Service;
+
+import java.nio.ByteBuffer;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import java.util.Map;
+import java.util.Set;
+
+/** Check the original info dictionary against a trusted single-file manifest. */
+@Service
+public class TorrentValidation implements ManagementDomain {
+    private static final int MAX_METADATA = 16 * 1024 * 1024;
+
+    @Override
+    public Set<String> operations() { return Set.of("torrent.validate_info"); }
+
+    @Override
+    public Object handle(String operation, Map<String, Object> args) {
+        if (!(args.get("info") instanceof String encoded) || !(args.get("identity") instanceof String identity)
+                || !(args.get("name") instanceof String expectedName)) {
+            throw new IllegalArgumentException("Invalid torrent metadata arguments");
+        }
+        byte[] raw = Base64.getDecoder().decode(encoded);
+        if (raw.length > MAX_METADATA) throw new IllegalArgumentException("Torrent metadata too large");
+        Entry body = Entry.bdecode(raw);
+        if (body == null || body.swig().type() != entry.data_type.dictionary_t
+                || get(body, "files") != null || get(body, "file tree") != null || get(body, "meta version") != null) {
+            throw new IllegalArgumentException("Daily torrent must contain exactly one v1 file");
+        }
+        Entry nameValue = get(body, "name");
+        String name;
+        try {
+            if (!isType(nameValue, entry.data_type.string_t)) throw new IllegalArgumentException();
+            name = StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(nameValue.bytes())).toString();
+        } catch (Exception error) {
+            throw new IllegalArgumentException("Invalid torrent filename encoding");
+        }
+        Entry attr = get(body, "attr");
+        if (get(body, "symlink path") != null || (isType(attr, entry.data_type.string_t)
+                && new String(attr.bytes(), StandardCharsets.ISO_8859_1).contains("l"))) {
+            throw new IllegalArgumentException("Symlinks in torrents are forbidden");
+        }
+        Entry length = get(body, "length");
+        Object expectedSize = args.get("size");
+        if (!isType(length, entry.data_type.int_t) || length.integer() <= 0
+                || (expectedSize != null && (!(expectedSize instanceof Number number) || number.longValue() != length.integer()))) {
+            throw new IllegalArgumentException("Torrent metadata does not match trusted daily manifest");
+        }
+        long size = length.integer();
+        Entry pieceLength = get(body, "piece length");
+        if (!isType(pieceLength, entry.data_type.int_t) || pieceLength.integer() <= 0 || pieceLength.integer() > MAX_METADATA) {
+            throw new IllegalArgumentException("Invalid or unsupported piece length");
+        }
+        Entry pieces = get(body, "pieces");
+        long count = 1 + (size - 1) / pieceLength.integer();
+        if (!isType(pieces, entry.data_type.string_t) || count > MAX_METADATA / 20 || count * 20 != pieces.bytes().length) {
+            throw new IllegalArgumentException("Invalid daily piece-hash coverage");
+        }
+        byte[] prefix = "d4:info".getBytes(StandardCharsets.US_ASCII);
+        byte[] metadata = new byte[prefix.length + raw.length + 1];
+        System.arraycopy(prefix, 0, metadata, 0, prefix.length);
+        System.arraycopy(raw, 0, metadata, prefix.length, raw.length);
+        metadata[metadata.length - 1] = 'e';
+        try (TorrentInfo info = new TorrentInfo(metadata)) {
+            var fs = info.files();
+            if (!info.infoHashV1().toHex().equals(identity) || fs.numFiles() != 1 || !name.equals(expectedName)
+                    || !fs.filePath(0).equals(name) || fs.fileSize(0) != size) {
+                throw new IllegalArgumentException("Torrent metadata does not match trusted daily manifest");
+            }
+            if (fs.fileFlags(0).and_(FileStorage.FLAG_SYMLINK).nonZero()) {
+                throw new IllegalArgumentException("Symlinks in torrents are forbidden");
+            }
+        }
+        return Map.of("name", name);
+    }
+
+    private static Entry get(Entry body, String key) { return body.get(key.getBytes(StandardCharsets.US_ASCII)); }
+    private static boolean isType(Entry value, entry.data_type type) { return value != null && value.swig().type() == type; }
+}

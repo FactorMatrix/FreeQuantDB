@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+from types import SimpleNamespace
 
 os.environ["FQDB_AUTOSTART"] = "0"
 
@@ -28,7 +29,7 @@ def main():
     assets = re.findall(r'"/static/(assets/[^" ]+\.\w+)"', (STATIC_DIR / "index.html").read_text(encoding="utf-8"))
     assert assets and all((STATIC_DIR / name).stat().st_size > 0 for name in assets)
     assert callable(engine.lt.session)
-    from fqdb.bt.torrents import create_metadata, info_hash, verify_pieces
+    from fqdb.bt.torrents import create_metadata, info_hash, validate_daily, verify_pieces
 
     with tempfile.TemporaryDirectory(prefix="fqdb-java-torrent-") as directory:
         sample = Path(directory) / "synthetic.parquet"
@@ -36,6 +37,8 @@ def main():
         identity, metadata = create_metadata(sample)
         info = engine.lt.torrent_info(metadata)
         assert info_hash(info) == identity
+        entry = SimpleNamespace(file=sample.name, size=sample.stat().st_size, info_hash=identity)
+        assert info_hash(validate_daily(metadata, entry, sample.parent)) == identity
         assert verify_pieces(info, sample)
         sample.write_bytes(b"X" + sample.read_bytes()[1:])
         assert not verify_pieces(info, sample)
