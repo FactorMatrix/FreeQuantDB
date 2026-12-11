@@ -10,10 +10,16 @@
   "instrument_column": "instrument",
   "time_column": "effective_date",
   "provided_range": {
-    "start_date": "2026-12-02",
+    "start_date": "2005-01-04",
     "end_date": "2026-12-11"
   },
   "period_states": {
+    "2026-12-01": "empty",
+    "2026-12-05": "empty",
+    "2026-12-06": "empty",
+    "2026-12-07": "empty",
+    "2026-12-08": "empty",
+    "2026-12-10": "empty",
     "2026-12-11": "empty"
   }
 }

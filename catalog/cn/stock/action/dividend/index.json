@@ -14,7 +14,11 @@
   "instrument_column": "instrument",
   "time_column": "ex_dividend_date",
   "provided_range": {
-    "start_date": "2026-12-01",
+    "start_date": "2005-01-04",
     "end_date": "2026-12-11"
+  },
+  "period_states": {
+    "2026-12-05": "empty",
+    "2026-12-06": "empty"
   }
 }
