@@ -33,7 +33,7 @@ public class DownloadManagement implements ManagementDomain {
     @Override
     public Set<String> operations() {
         return Set.of("downloads.list", "downloads.failure", "downloads.control",
-                "downloads.rules", "downloads.resume", "downloads.project", "downloads.observe", "downloads.plan_view",
+                "downloads.rules", "downloads.resume", "downloads.project", "downloads.plan_view",
                 "downloads.runtime_totals", "downloads.wait", "downloads.begin", "downloads.native_attempt",
                 "downloads.rollup_eligible", "downloads.rollup_authorize", "downloads.rollup_matches");
     }
@@ -47,8 +47,6 @@ public class DownloadManagement implements ManagementDomain {
             case "downloads.rules" -> Map.of("active", ACTIVE, "work", WORK, "finished", FINISHED);
             case "downloads.resume" -> Map.of("from", ACTIVE, "status", "queued", "reason", "explicit_restart_resume");
             case "downloads.project" -> project(arguments);
-            case "downloads.observe" -> rows(arguments).stream().map(row -> observe(row,
-                    ((Number) arguments.get("peer_timeout")).doubleValue())).toList();
             case "downloads.plan_view" -> planView(arguments);
             case "downloads.runtime_totals" -> runtimeTotals(arguments);
             case "downloads.wait" -> waitStatus((List<?>) arguments.get("statuses"));
@@ -245,7 +243,8 @@ public class DownloadManagement implements ManagementDomain {
         return paused;
     }
 
-    private static Map<String, Object> observe(Map<String, Object> row, double timeout) {
+    public static Map<String, Object> observe(Map<String, Object> row, double timeout,
+                                              double previousProgress, long previousBytes) {
         Map<String, Object> result = new HashMap<>();
         result.put("id", row.get("id"));
         boolean expired = ((Number) row.get("elapsed")).doubleValue() > timeout;
@@ -270,13 +269,12 @@ public class DownloadManagement implements ManagementDomain {
                     : peers == 0 ? "waiting_peers" : "downloading";
             result.put("status", status);
             result.put("reason", "waiting_peers".equals(status) ? "no_available_peers" : null);
-            result.put("advance", ((Number) row.get("progress")).doubleValue() >
-                    ((Number) row.get("previous_progress")).doubleValue()
+            result.put("advance", ((Number) row.get("progress")).doubleValue() > previousProgress
                     || ((Number) row.get("rate")).longValue() > 0);
             result.put("receiving", Boolean.TRUE.equals(row.get("authorized")) && peers > 0
                     && Boolean.TRUE.equals(row.get("downloading"))
                     && (((Number) row.get("payload_rate")).longValue() > 0 ||
-                    ((Number) row.get("downloaded")).longValue() > ((Number) row.get("previous_bytes")).longValue()));
+                    ((Number) row.get("downloaded")).longValue() > previousBytes));
         }
         return result;
     }

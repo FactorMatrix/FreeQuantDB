@@ -53,6 +53,9 @@ class TaskRepository(Database):
     def set_task(self, id, **values):
         self._task_storage("task_set", id=id, values=values)
 
+    def observe_downloads(self, rows, peer_timeout):
+        return self._task_storage("task_observe", rows=rows, peer_timeout=peer_timeout)
+
     def remove_task_history(self, id):
         return self._task_storage("remove_task_history", id=id)
 

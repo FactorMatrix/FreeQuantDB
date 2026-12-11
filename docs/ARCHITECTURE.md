@@ -17,7 +17,7 @@ SDK、命令行、网页和后台作业复用 Spring 域服务。Java 直接管�
 | --- | --- | --- |
 | 网页与会话 | [gateway/](../backend/src/main/java/org/freequantdb/core/gateway/) 管理 HTTP 路由、静态文件、Cookie、访问权限、事件流和浏览器租约。 | [daemon.py](../python/src/fqdb/service/daemon.py) 持有目录锁，启动监听并公布端口。 |
 | 看板与目录 | [catalog/](../backend/src/main/java/org/freequantdb/core/catalog/) 和 [coverage/](../backend/src/main/java/org/freequantdb/core/coverage/) 处理目录镜像、目录声明、逐日状态、封档、分页和包选择。 | 一次校验更新首页和展开页的索引，切换月份复用同一份结果。 |
-| 数据集、下载、订阅、作业和做种 | [management/](../backend/src/main/java/org/freequantdb/core/management/) 决定入队、后台作业调度、重试、订阅检查、上传策略、候选种子和状态展示。 | Java 持有 SQLite 事务，每批选择最多 32 个下载动作。[services/](../python/src/fqdb/backend/services/) 仍负责调用这些动作和派发部分本机作业。 |
+| 数据集、下载、订阅、作业和做种 | [management/](../backend/src/main/java/org/freequantdb/core/management/) 决定入队、后台作业调度、重试、订阅检查、上传策略、候选种子和状态展示。 | Java 每批选择最多 32 个下载动作，在一个 SQLite 事务内记录本轮下载进度、流量和状态。[services/](../python/src/fqdb/backend/services/) 仍负责调用这些动作和派发部分本机作业。 |
 | 行情查询与检查 | [query/](../backend/src/main/java/org/freequantdb/core/query/) 处理合约、所需包、投影、标的与时间过滤、分页、排序、通用数据集查询和目录校验。 | Java 按需读取 Parquet 行组，通过 Arrow 交付行情结果，Python SDK 转为 DataFrame。 |
 | 组网 | [network/](../backend/src/main/java/org/freequantdb/core/network/) 和管理服务决定组网配置、角色、权限和节点策略。 | Java 管理 EasyTier 进程、私有配置、路由、转发和 Linux 网络隔离。[easytier/](../python/src/fqdb/easytier/) 保留命令入口和平台参数适配。 |
 

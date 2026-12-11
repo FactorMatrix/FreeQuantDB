@@ -10,6 +10,7 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -29,7 +30,7 @@ public class TaskStorage implements ManagementDomain {
     @Override
     public Set<String> operations() {
         return Set.of("storage.task_activity", "storage.remove_task_history", "storage.clear_task_history",
-                "storage.task_get", "storage.task_set", "storage.task_enqueue", "storage.task_resume", "storage.task_subscribe",
+                "storage.task_get", "storage.task_set", "storage.task_observe", "storage.task_enqueue", "storage.task_resume", "storage.task_subscribe",
                 "storage.task_list", "storage.task_by_ids", "storage.task_overview", "storage.task_scheduled",
                 "storage.task_subscription", "storage.task_queue", "storage.task_queue_page", "storage.report_create", "storage.reports",
                 "storage.inventory_validate", "storage.inventory_write");
@@ -50,6 +51,7 @@ public class TaskStorage implements ManagementDomain {
                 return switch (operation) {
                     case "storage.task_get" -> get(connection, args.get("id"));
                     case "storage.task_set" -> set(connection, args);
+                    case "storage.task_observe" -> observe(connection, args);
                     case "storage.task_enqueue" -> enqueue(connection, args);
                     case "storage.task_resume" -> resume(connection, args);
                     case "storage.task_subscribe" -> subscribe(connection, args);
@@ -106,6 +108,62 @@ public class TaskStorage implements ManagementDomain {
             statement.setObject(1, id);
             try (var rows = statement.executeQuery()) { return rows.next() ? record(rows) : null; }
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    private Object observe(Connection connection, Map<String, Object> args)
+            throws SQLException, com.fasterxml.jackson.core.JsonProcessingException {
+        var observations = new LinkedHashMap<String, Map<String, Object>>();
+        for (var row : (List<Map<String, Object>>) args.get("rows")) {
+            observations.put((String) row.get("id"), row);
+        }
+        if (observations.isEmpty()) return List.of();
+        double timeout = ((Number) args.get("peer_timeout")).doubleValue();
+        var decisions = new ArrayList<Map<String, Object>>();
+        var visible = new ArrayList<String>();
+        try (var select = connection.prepareStatement("""
+                SELECT t.id, t.status, t.progress, json_extract(t.metrics,'$.downloaded')
+                FROM json_each(?) AS observed CROSS JOIN tasks AS t ON t.id=observed.value
+                ORDER BY observed.key
+                """); var update = connection.prepareStatement("""
+                UPDATE tasks SET progress=?, metrics=?, status=coalesce(?,status),
+                                 reason=CASE WHEN ? THEN ? ELSE reason END, updated_at=? WHERE id=?
+                """)) {
+            select.setString(1, mapper.writeValueAsString(observations.keySet()));
+            try (var tasks = select.executeQuery()) {
+                while (tasks.next()) {
+                    String priorStatus = tasks.getString(2);
+                    if (priorStatus == null || !DownloadManagement.activeStates().contains(priorStatus)) continue;
+                    String id = tasks.getString(1);
+                    var row = observations.get(id);
+                    var decision = DownloadManagement.observe(row, timeout, tasks.getDouble(3), tasks.getLong(4));
+                    boolean accepted = "accepted".equals(decision.get("stage"));
+                    String status = (String) decision.get("status");
+                    update.setDouble(1, ((Number) decision.getOrDefault("progress", row.get("progress"))).doubleValue());
+                    update.setString(2, mapper.writeValueAsString(row.get("metrics")));
+                    update.setString(3, status);
+                    update.setBoolean(4, accepted || decision.containsKey("reason"));
+                    update.setString(5, (String) decision.get("reason"));
+                    update.setString(6, SqliteAccess.now());
+                    update.setString(7, id);
+                    update.addBatch();
+                    if (status != null) visible.add(id);
+                    if (decision.containsKey("retry") || decision.containsKey("stage")
+                            || Boolean.TRUE.equals(decision.get("receiving")) || Boolean.TRUE.equals(decision.get("advance"))) {
+                        decisions.add(decision);
+                    }
+                }
+            }
+            update.executeBatch();
+        }
+        if (!visible.isEmpty()) {
+            try (var show = connection.prepareStatement(
+                    "DELETE FROM hidden_task_history WHERE id IN (SELECT value FROM json_each(?))")) {
+                show.setString(1, mapper.writeValueAsString(visible));
+                show.executeUpdate();
+            }
+        }
+        return decisions;
     }
 
     private Object query(Connection connection, String operation, Map<String, Object> args)

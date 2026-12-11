@@ -191,10 +191,13 @@ class Transfers:
         self._authorized.discard(identity)
         self.owner.invalidate_overview()
 
-    def fail(self, task, reason, retry):
+    def fail(self, identity, reason, retry):
         cfg = self.config.read()
-        self.preparation_jobs.pop(task["id"], None)
-        current = self.store.task(task["id"])
+        self.preparation_jobs.pop(identity, None)
+        current = self.store.task(identity)
+        if current is None:
+            self.owner.engine.remove(identity)
+            return
         decision = manage("downloads.failure", {
             "retry": retry, "attempts": current["attempts"], "max_retries": cfg["max_retries"],
             "timestamp": time.time(), "retry_interval": cfg["retry_interval"],
@@ -202,20 +205,20 @@ class Transfers:
         can_retry = decision["retry"]
         # Let a delayed tracker response, BEP 9 exchange or WebRTC handshake
         # finish during backoff. The metadata-only handle cannot request pieces.
-        if not can_retry or task["id"] not in self.owner.engine.metadata_pending:
-            self.owner.engine.remove(task["id"])
+        if not can_retry or identity not in self.owner.engine.metadata_pending:
+            self.owner.engine.remove(identity)
         if not can_retry:
-            self._authorized.discard(task["id"])
-            self.started.pop(task["id"], None)
+            self._authorized.discard(identity)
+            self.started.pop(identity, None)
         self.store.set_task(
-            task["id"],
+            identity,
             status=decision["status"],
             reason=reason,
             next_retry=decision["next_retry"],
         )
         if not can_retry:
             self.owner.invalidate_overview()
-        log.warning("Task %s: %s", task["id"], reason)
+        log.warning("Task %s: %s", identity, reason)
 
     def tick(self, cfg):
         self._start_ready(cfg)
@@ -266,7 +269,7 @@ class Transfers:
                         if status == "queued":
                             slots -= 1
                     except Exception as exc:
-                        self.fail(task, str(exc), retry=False)
+                        self.fail(identity, str(exc), retry=False)
                 elif action["pending"]:
                     waiting_metadata.append(identity)
             if "cursor" not in page or (not slots and not page["tail_required"]):
@@ -290,89 +293,77 @@ class Transfers:
             "save_path": s.save_path,
         } | self.owner.engine.metadata_audit.get(identity, {})
 
-    def _observe_handle(self, identity, handle):
-        engine = self.owner.engine
-        if not handle.is_valid() or identity in self.owner.seeding.verifying_seeds:
-            return
+    def _native_error(self, engine, identity, reason):
         if identity in engine.uploads:
-            reason = engine.errors.pop(identity, None)
-            if reason:
-                if identity in engine.moves:
-                    self.owner.seeding.storage_changed(identity)
-                else:
-                    self.owner.seeding.native_error(identity, reason)
-                engine.remove(identity)
-            return
-        task = self.store.task(identity)
-        reason = engine.errors.pop(identity, None)
-        if reason:
-            if task:
-                self.fail(task, reason, retry=False)
+            if identity in engine.moves:
+                self.owner.seeding.storage_changed(identity)
             else:
-                engine.remove(identity)
-            return
-        if not task or task["status"] not in transfer_rules()["active"]:
-            return
-        s = handle.status()
-        metrics = self._metrics(identity, s)
-        self.store.set_task(identity, progress=float(s.progress), metrics=metrics)
+                self.owner.seeding.native_error(identity, reason)
+            engine.remove(identity)
+        else:
+            self.fail(identity, reason, retry=False)
+
+    def _observe_handle(self, engine, identity, s, ready):
         metadata = identity in engine.metadata_pending
         accepted = False
-        if metadata:
+        if metadata and identity in ready:
             try:
-                accepted = engine.accept_metadata(identity, Entry(**task["body"]["entry"]))
+                accepted = engine.accept_metadata(identity, Entry(**ready[identity]["body"]["entry"]))
             except Exception as exc:
-                self.fail(task, f"metadata_invalid: {exc}", retry=False)
+                self.fail(identity, f"metadata_invalid: {exc}", retry=False)
                 return
         timestamp = time.monotonic()
         state = native_state(s.state)
-        observation = {
+        return {
             "id": identity, "metadata": metadata, "accepted": accepted, "complete": s.is_seeding,
             "elapsed": timestamp - self.started.get(identity, timestamp), "peers": s.num_peers,
             "checking": state in CHECKING,
             "downloading": state == "downloading", "authorized": identity in self._authorized,
-            "progress": s.progress, "previous_progress": task["progress"], "rate": s.download_rate,
+            "progress": s.progress, "metrics": self._metrics(identity, s), "rate": s.download_rate,
             "payload_rate": s.download_payload_rate, "downloaded": s.total_payload_download,
-            "previous_bytes": task["metrics"].get("downloaded", 0),
         }
-        return observation, task, metrics, s
 
     def _update_handles(self, cfg):
-        rows, native = [], {}
-        for identity, handle in list(self.owner.engine.handles.items()):
-            observed = self._observe_handle(identity, handle)
-            if observed:
-                row, task, metrics, status = observed
-                rows.append(row)
-                native[identity] = task, metrics, status, handle
+        engine = self.owner.engine
+        native = {}
+        for identity, handle in list(engine.handles.items()):
+            if identity in engine.uploads and identity not in engine.errors:
+                continue
+            if identity in self.owner.seeding.verifying_seeds or not handle.is_valid():
+                continue
+            if reason := engine.errors.pop(identity, None):
+                self._native_error(engine, identity, reason)
+            elif identity not in engine.uploads:
+                native[identity] = handle, handle.status()
+        metadata_ready = [identity for identity, (_, status) in native.items()
+                          if identity in engine.metadata_pending and status.has_metadata]
+        ready = {}
+        if metadata_ready:
+            ready = {identity: task for identity, task in self.store.tasks_by_ids(metadata_ready).items()
+                     if task["status"] in transfer_rules()["active"]}
+        rows = [row for identity, (_, status) in native.items()
+                if (row := self._observe_handle(engine, identity, status, ready)) is not None]
         if not rows:
             return set()
         receiving = set()
-        decisions = manage("downloads.observe", {"rows": rows, "peer_timeout": cfg["peer_timeout"]})
+        decisions = self.store.observe_downloads(rows, cfg["peer_timeout"])
         for decision in decisions:
             identity = decision["id"]
-            task, metrics, status, handle = native[identity]
+            handle, status = native[identity]
             stage = decision.get("stage")
             if retry := decision.get("retry"):
-                self.fail(task, retry, retry=True)
+                self.fail(identity, retry, retry=True)
             elif stage == "complete":
                 try:
-                    if not self.owner.engine.flushed_for_read(identity, handle):
+                    if not engine.flushed_for_read(identity, handle):
                         continue
-                    self.finish_file(task, handle, status)
+                    self.finish_file(self.store.task(identity), handle, status)
                 except Exception as exc:
-                    self.fail(task, f"validation_or_storage_failed: {exc}", retry=False)
-            elif stage == "accepted":
+                    self.fail(identity, f"validation_or_storage_failed: {exc}", retry=False)
+            elif stage == "accepted" or decision.get("advance"):
                 self.started[identity] = time.monotonic()
-                self.store.set_task(identity, status=decision["status"], reason=None,
-                                    metrics=metrics | self.owner.engine.metadata_audit[identity])
-            else:
-                if decision.get("advance"):
-                    self.started[identity] = time.monotonic()
-                fields = {key: decision[key] for key in ("status", "reason", "progress") if key in decision}
-                self.store.set_task(identity, **fields)
-                if decision.get("receiving"):
-                    receiving.add(identity)
+            if decision.get("receiving"):
+                receiving.add(identity)
         return receiving
 
     def control(self, identity, operation):

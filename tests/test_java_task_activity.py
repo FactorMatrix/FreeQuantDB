@@ -48,3 +48,32 @@ def test_java_does_not_create_a_missing_database(data_root):
     with pytest.raises(FQDBError, match="unavailable"):
         store.download_activity(include_failed=True)
     assert not store.path.exists()
+
+
+def test_native_observations_commit_metrics_and_state_without_reviving_paused_tasks(data_root):
+    store = Store(data_root / "SYNTHETIC-observations")
+    for identity, state in (("receiving", "waiting_peers"), ("paused", "paused"),
+                            ("metadata", "fetching_metadata"), ("stalled", "checking")):
+        store.enqueue({"info_hash": identity})
+        store.set_task(identity, status=state, progress=0.5, metrics={"downloaded": 10}, reason="original")
+    observation = {
+        "elapsed": 1, "peers": 1, "authorized": True, "downloading": True,
+        "progress": 0.5, "rate": 0, "payload_rate": 0, "downloaded": 15,
+        "metrics": {"downloaded": 15},
+    }
+    actions = store.observe_downloads([
+        observation | {"id": "receiving"},
+        observation | {"id": "paused"},
+        observation | {"id": "metadata", "metadata": True, "peers": 0},
+        observation | {"id": "stalled", "elapsed": 12},
+    ], peer_timeout=10)
+
+    assert [(row["id"], row.get("receiving"), row.get("retry")) for row in actions] == [
+        ("receiving", True, None), ("stalled", None, "no_available_peers_or_transfer_stalled"),
+    ]
+    states = store.tasks_by_ids(["receiving", "metadata", "paused", "stalled"])
+    assert states["receiving"]["status"] == "downloading" and states["receiving"]["reason"] is None
+    assert states["receiving"]["metrics"] == {"downloaded": 15}
+    assert states["paused"]["status"] == "paused" and states["paused"]["metrics"] == {"downloaded": 10}
+    assert states["metadata"]["status"] == "waiting_metadata_peers" and states["metadata"]["progress"] == 0
+    assert states["stalled"]["status"] == "checking" and states["stalled"]["reason"] == "original"
