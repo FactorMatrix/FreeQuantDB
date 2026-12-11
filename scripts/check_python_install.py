@@ -87,7 +87,6 @@ def installed_package():
 
 def exercise(root, report):
     import httpx
-    import libtorrent as lt
     import pandas as pd
     import pyarrow as pa
     from filelock import FileLock
@@ -99,8 +98,17 @@ def exercise(root, report):
     previous_path = os.environ.get("PYTHONPATH")
     os.environ["PYTHONPATH"] = installed_root + (os.pathsep + previous_path if previous_path else "")
     from fqdb.demo import market_frame, market_schema
+    from fqdb.backend.spring import manage
     from fqdb.layout import runtime_path
     from fqdb.service.client import Client
+
+    java_bt = manage("bt.session.capabilities", {})["peer_classes"]
+    binding_version = binding_distribution = None
+    if not java_bt:
+        import libtorrent as lt
+
+        binding_version = lt.__version__
+        binding_distribution = importlib.metadata.version("libtorrent")
 
     report.update(
         package=package,
@@ -110,8 +118,9 @@ def exercise(root, report):
             "abi": sys.implementation.cache_tag,
             "gil_disabled_build": bool(sysconfig.get_config_var("Py_GIL_DISABLED")),
             "sqlite": sqlite3.sqlite_version,
-            "libtorrent": lt.__version__,
-            "libtorrent_distribution": importlib.metadata.version("libtorrent"),
+            "bt_runtime": "java" if java_bt else "python",
+            "libtorrent": binding_version,
+            "libtorrent_distribution": binding_distribution,
             "pandas": pd.__version__,
             "numpy": importlib.metadata.version("numpy"),
             "pyarrow": pa.__version__,
