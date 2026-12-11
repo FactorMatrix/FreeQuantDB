@@ -37,6 +37,7 @@ public class CatalogManifest implements ManagementDomain {
     public Set<String> operations() {
         return Set.of(
                 "manifest.scope",
+                "manifest.cli_scope",
                 "manifest.path",
                 "manifest.bounds",
                 "manifest.identity",
@@ -50,6 +51,7 @@ public class CatalogManifest implements ManagementDomain {
     public Object handle(String operation, Map<String, Object> a) {
         return switch (operation) {
             case "manifest.scope" -> identity(a.get("scope"));
+            case "manifest.cli_scope" -> cliScope(a.get("scope"), Boolean.TRUE.equals(a.get("dailyDefault")));
             case "manifest.path" -> location(a.get("scope"), a.get("period")).path;
             case "manifest.bounds" -> {
                 var range = bounds(a.get("period"));
@@ -157,6 +159,22 @@ public class CatalogManifest implements ManagementDomain {
                 parts[2],
                 "frequency",
                 parts[3]);
+    }
+
+    private static Map<String, Object> cliScope(Object raw, boolean dailyDefault) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        if (raw == null) {
+            result.put("dataset", null);
+            result.put("frequency", null);
+            return result;
+        }
+        require(raw instanceof String, "Dataset must be a catalog path such as cn/stock/base/1d");
+        String scope = (String) raw;
+        boolean datasetOnly = scope.split("/", -1).length == 3;
+        var qualified = identity(datasetOnly ? scope + "/1d" : scope);
+        result.put("dataset", qualified.get("dataset"));
+        result.put("frequency", datasetOnly && !dailyDefault ? null : qualified.get("frequency"));
+        return result;
     }
 
     static LocalDate date(Object v) {

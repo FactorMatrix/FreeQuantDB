@@ -8,8 +8,7 @@ from fqdb.backend.services.subscriptions import DEFAULT_INTERVAL
 
 def _scope_args(parser, *, subscription=False):
     dataset = {"nargs": "?"} if subscription else {}
-    parser.add_argument("dataset", help="Dataset identifier from the catalog (market/asset/data_type)", **dataset)
-    parser.add_argument("--frequency", help="Catalog frequency. May be omitted when only one scope matches")
+    parser.add_argument("dataset", help="Catalog path such as cn/stock/base/1d or cn/stock/base/1m", **dataset)
     parser.add_argument("--start-date")
     parser.add_argument("--end-date")
     if not subscription:

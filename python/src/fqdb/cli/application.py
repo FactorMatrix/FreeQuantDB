@@ -63,6 +63,10 @@ class CommandLine:
                     except KeyboardInterrupt:
                         return
                 return
+            if "dataset" in args:
+                args.update(manage("manifest.cli_scope", {
+                    "scope": args["dataset"], "dailyDefault": command in {"publish", "sources"},
+                }))
             selection = manage("worker.cli", {
                 "command": command, "operation": args.get("operation"), "stop": args.get("stop", False),
                 "root": root.data_dir is not None, "automatic": autostart_enabled(),
