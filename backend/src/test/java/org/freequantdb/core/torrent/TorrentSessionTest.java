@@ -1,0 +1,129 @@
+package org.freequantdb.core.torrent;
+
+import com.frostwire.jlibtorrent.TorrentBuilder;
+import com.frostwire.jlibtorrent.TorrentInfo;
+import org.freequantdb.core.management.TorrentPolicy;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.function.BooleanSupplier;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class TorrentSessionTest {
+    @TempDir Path directory;
+
+    @Test
+    void trustedDownloadFlushPromotionAndRestartKeepTheOriginalSwarm() throws Exception {
+        Path sourceRoot = Files.createDirectory(directory.resolve("source"));
+        Path targetRoot = Files.createDirectory(directory.resolve("target"));
+        Path staging = Files.createDirectories(targetRoot.resolve(".state/staging"));
+        byte[] expected = new byte[100_000];
+        new Random(42).nextBytes(expected);
+        Path payload = Files.write(sourceRoot.resolve("synthetic.parquet"), expected);
+        byte[] metadata = new TorrentBuilder().path(payload.toFile()).flags(TorrentBuilder.V1_ONLY)
+                .pieceSize(16 * 1024).generate().entry().bencode();
+        Path original = Files.write(sourceRoot.resolve("original.btmeta"), metadata);
+
+        try (var info = new TorrentInfo(metadata);
+             var seed = session(sourceRoot);
+             var receiver = session(targetRoot)) {
+            String identity = info.infoHashV1().toHex(), magnet = info.makeMagnetUri();
+            seed.add(identity, original, sourceRoot, false, true, magnet);
+            await(() -> seeding(seed, identity), "source has not checked its pieces");
+            await(() -> endpoint(seed) > 0, "source TCP listener did not bind");
+
+            receiver.addMagnet(identity, magnet, staging);
+            assertEquals(Boolean.FALSE, receiver.settings().get("close_redundant_connections"));
+            var peers = List.of(new TorrentSession.Endpoint("127.0.0.1", endpoint(seed)));
+            await(() -> {
+                receiver.connect(peers);
+                return Boolean.TRUE.equals(receiver.status(identity).get("has_metadata"));
+            }, "metadata did not arrive");
+            assertEquals(0L, receiver.status(identity).get("total_payload_download"));
+            assertFalse(Files.exists(staging.resolve(payload.getFileName())));
+
+            var manifest = new TorrentSession.Manifest(identity, payload.getFileName().toString(), (long) expected.length, magnet);
+            assertTrue(receiver.acceptMetadata(manifest));
+            await(() -> {
+                receiver.connect(peers);
+                receiver.poll();
+                return seeding(receiver, identity);
+            }, "validated payload did not complete");
+            var rows = (Map<?, ?>) receiver.snapshot(true).get("torrents");
+            var bulkStatus = (Map<?, ?>) ((Map<?, ?>) rows.get(identity)).get("status");
+            assertEquals(true, bulkStatus.get("is_seeding"));
+            assertEquals(staging.toString(), bulkStatus.get("save_path"));
+            await(() -> {
+                receiver.poll();
+                return receiver.flushed(identity);
+            }, "native cache did not flush");
+            assertEquals(Boolean.TRUE, receiver.settings().get("close_redundant_connections"));
+
+            var cache = targetRoot.resolve(".state/history").resolve(identity).resolve("synthetic.parquet.btmeta");
+            try (var cached = new TorrentInfo(Files.readAllBytes(cache))) {
+                assertEquals(identity, cached.infoHashV1().toHex());
+            }
+            var local = staging.resolve(payload.getFileName());
+            var installed = Files.createLink(cache.resolveSibling("synthetic.parquet"), local);
+            receiver.promote(identity, local, installed);
+            await(() -> {
+                receiver.poll();
+                return !Files.exists(local);
+            }, "completed staging file has not been released");
+            assertArrayEquals(expected, Files.readAllBytes(installed));
+            receiver.close();
+            assertTrue(Files.isRegularFile(targetRoot.resolve(".state/state").resolve(identity + ".fastresume")));
+
+            try (var restored = session(targetRoot)) {
+                restored.add(identity, cache, installed.getParent(), false, true, magnet);
+                await(() -> seeding(restored, identity), "resume did not restore seeding");
+                assertEquals(installed.getParent().toString(), restored.status(identity).get("save_path"));
+            }
+        }
+    }
+
+    @Test
+    void overlayUsesAConfirmedTcpPortAndCannotEnableClearnetDiscovery() throws Exception {
+        var overlay = "127.0.0.1";
+        var settings = TorrentSessionSettings.startup("0.0.0.0:0", true, overlay, "", 0, 0, 64);
+        try (var session = new TorrentSession(new TorrentPolicy(), directory, true, overlay, settings)) {
+            var endpoint = (List<?>) session.snapshot(false).get("overlay_endpoint");
+            assertEquals(overlay, endpoint.get(0));
+            assertEquals(session.snapshot(false).get("listen_port"), endpoint.get(1));
+            assertEquals(Boolean.FALSE, session.settings().get("enable_dht"));
+            assertEquals(Boolean.FALSE, session.settings().get("enable_outgoing_utp"));
+            assertThrows(IllegalArgumentException.class,
+                    () -> session.apply(java.util.Map.of("enable_dht", true), null));
+        }
+    }
+
+    private TorrentSession session(Path root) throws Exception {
+        var settings = TorrentSessionSettings.startup("127.0.0.1:0", false, null, "", 0, 0, 64);
+        return new TorrentSession(new TorrentPolicy(), root, false, null, settings);
+    }
+
+    private static int endpoint(TorrentSession session) {
+        session.poll();
+        return session.snapshot(false).get("loopback_tcp_port") instanceof Number port ? port.intValue() : 0;
+    }
+
+    private static boolean seeding(TorrentSession session, String identity) {
+        return Boolean.TRUE.equals(session.status(identity).get("is_seeding"));
+    }
+
+    private static void await(BooleanSupplier condition, String message) throws InterruptedException {
+        long end = System.nanoTime() + Duration.ofSeconds(25).toNanos();
+        while (System.nanoTime() < end) {
+            if (condition.getAsBoolean()) return;
+            Thread.sleep(40);
+        }
+        fail(message);
+    }
+}

@@ -1,0 +1,85 @@
+name: Verify native peer-class candidate
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/jlibtorrent-candidate.yml
+      - libtorrent/jlibtorrent-peer-classes.patch
+      - scripts/build_jlibtorrent_peer_classes.sh
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [linux-x86_64, linux-arm64, windows-x86_64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Make space for the pinned native toolchain
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Compile candidate Java and native jars
+        run: bash scripts/build_jlibtorrent_peer_classes.sh "${{ matrix.target }}" native-jars
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: native-${{ matrix.target }}
+          path: native-jars/*.jar
+          if-no-files-found: error
+
+  verify:
+    needs: native
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2025]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: native-*
+          path: native-jars
+      - name: Install candidate dependencies into the runner Maven cache
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=2.1.3.3.1
+          group=org.freequantdb.native
+          for artifact in jlibtorrent jlibtorrent-linux-x86_64 jlibtorrent-linux-arm64 jlibtorrent-windows; do
+            case "$artifact" in
+              jlibtorrent|jlibtorrent-linux-x86_64) platform=linux-x86_64 ;;
+              jlibtorrent-linux-arm64) platform=linux-arm64 ;;
+              jlibtorrent-windows) platform=windows-x86_64 ;;
+            esac
+            mvn --batch-mode --no-transfer-progress org.apache.maven.plugins:maven-install-plugin:3.1.4:install-file \
+              "-Dfile=native-jars/native-$platform/$artifact-$version.jar" \
+              "-DgroupId=$group" "-DartifactId=$artifact" "-Dversion=$version" -Dpackaging=jar -DgeneratePom=true
+          done
+      - name: Exercise the actual patched native calls
+        shell: bash
+        run: >-
+          mvn --batch-mode --no-transfer-progress -f backend/pom.xml
+          -Dfqdb.jlibtorrent.group=org.freequantdb.native -Dfqdb.jlibtorrent.version=2.1.3.3.1
+          -Dfqdb.requirePatchedPeerClasses=true
+          -Dtest=TorrentPeerClassesTest,TorrentSessionTest,NativeTransferTest,NativeGuardResumeTest test

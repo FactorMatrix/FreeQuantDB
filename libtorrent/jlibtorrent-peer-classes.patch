@@ -1,0 +1,34 @@
+diff --git a/swig/includes/libtorrent_session_handle.i b/swig/includes/libtorrent_session_handle.i
+--- a/swig/includes/libtorrent_session_handle.i
++++ b/swig/includes/libtorrent_session_handle.i
+@@ -3,4 +3,29 @@
+ namespace libtorrent {
+     %extend session_handle {
++        int fqdb_create_peer_class(char const* name) {
++            return static_cast<int>($self->create_peer_class(name));
++        }
++
++        void fqdb_delete_peer_class(int id) {
++            $self->delete_peer_class(libtorrent::peer_class_t{static_cast<std::uint32_t>(id)});
++        }
++
++        int fqdb_global_peer_class() {
++            return static_cast<int>(libtorrent::session_handle::global_peer_class_id);
++        }
++
++        int fqdb_upload_priority(int id) {
++            return $self->get_peer_class(libtorrent::peer_class_t{static_cast<std::uint32_t>(id)}).upload_priority;
++        }
++
++        void fqdb_set_upload_priority(int id, int priority) {
++            auto cid = libtorrent::peer_class_t{static_cast<std::uint32_t>(id)};
++            auto info = $self->get_peer_class(cid);
++            info.upload_priority = priority;
++            info.download_priority = 1;
++            info.upload_limit = 0;
++            info.download_limit = 0;
++            $self->set_peer_class(cid, info);
++        }
+-
++
+         void dht_get_item(std::vector<std::int8_t>& key, std::vector<std::int8_t>& salt) {

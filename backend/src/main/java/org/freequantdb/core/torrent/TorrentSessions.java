@@ -1,0 +1,153 @@
+package org.freequantdb.core.torrent;
+
+import jakarta.annotation.PreDestroy;
+import org.freequantdb.core.management.ManagementDomain;
+import org.freequantdb.core.management.PeerPolicy;
+import org.freequantdb.core.management.TorrentPolicy;
+import org.springframework.stereotype.Service;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.Base64;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+
+@Service
+public class TorrentSessions implements ManagementDomain {
+    private final TorrentPolicy policy;
+    private final PeerPolicy peerPolicy;
+    private final Map<String, TorrentSession> sessions = new ConcurrentHashMap<>();
+
+    public TorrentSessions(TorrentPolicy policy, PeerPolicy peerPolicy) {
+        this.policy = policy;
+        this.peerPolicy = peerPolicy;
+    }
+
+    @Override public Set<String> operations() {
+        return Set.of("bt.session.open", "bt.session.close", "bt.session.add", "bt.session.add_magnet",
+                "bt.session.accept_metadata", "bt.session.poll", "bt.session.snapshot", "bt.session.remove",
+                "bt.session.flush", "bt.session.promote", "bt.session.connect", "bt.session.connect_peer",
+                "bt.session.save_resume", "bt.session.metadata", "bt.session.status", "bt.session.settings",
+                "bt.session.apply", "bt.session.priority_set", "bt.session.priority_view");
+    }
+
+    @Override public Object handle(String operation, Map<String, Object> args) {
+        try {
+            if (operation.equals("bt.session.open")) return open(args);
+            String key = string(args, "session");
+            var runtime = sessions.get(key);
+            if (runtime == null) throw new IllegalArgumentException("Unknown BitTorrent session");
+            synchronized (runtime) {
+                if (sessions.get(key) != runtime) throw new IllegalArgumentException("BitTorrent session is closed");
+                return invoke(operation, args, key, runtime);
+            }
+        } catch (IOException error) {
+            throw new IllegalArgumentException("BitTorrent storage operation failed: " + error.getMessage(), error);
+        }
+    }
+
+    private Object invoke(String operation, Map<String, Object> args, String key, TorrentSession runtime) throws IOException {
+        switch (operation) {
+            case "bt.session.close" -> {
+                if (sessions.remove(key, runtime)) runtime.close();
+            }
+            case "bt.session.add" -> runtime.add(string(args, "identity"), path(args, "torrent"), path(args, "save"),
+                    enabled(args, "recheck"), enabled(args, "upload"), optionalString(args, "magnet"));
+            case "bt.session.add_magnet" -> runtime.addMagnet(string(args, "identity"), string(args, "magnet"), path(args, "save"));
+            case "bt.session.accept_metadata" -> {
+                var item = new TorrentSession.Manifest(string(args, "identity"), string(args, "name"),
+                        args.get("size") instanceof Number size ? size.longValue() : null, string(args, "magnet"));
+                return runtime.acceptMetadata(item);
+            }
+            case "bt.session.poll" -> runtime.poll();
+            case "bt.session.snapshot" -> { return runtime.snapshot(enabled(args, "status")); }
+            case "bt.session.remove" -> runtime.remove(string(args, "identity"));
+            case "bt.session.flush" -> { return runtime.flushed(string(args, "identity")); }
+            case "bt.session.promote" -> runtime.promote(string(args, "identity"), path(args, "source"), path(args, "destination"));
+            case "bt.session.connect" -> runtime.connect(peers(args.get("peers")));
+            case "bt.session.connect_peer" -> runtime.connectPeer(string(args, "identity"), endpoint(args.get("peer")));
+            case "bt.session.save_resume" -> runtime.saveResume(enabled(args, "modified"));
+            case "bt.session.metadata" -> { return Base64.getEncoder().encodeToString(runtime.metadata(string(args, "identity"))); }
+            case "bt.session.status" -> { return runtime.status(string(args, "identity")); }
+            case "bt.session.settings" -> { return runtime.settings(); }
+            case "bt.session.apply" -> runtime.apply(settings(args.get("settings")),
+                    args.get("discovery") instanceof Boolean discovery ? discovery : null);
+            case "bt.session.priority_set" -> {
+                return runtime.configurePriority(peerPolicy, priorityRules(args));
+            }
+            case "bt.session.priority_view" -> { return runtime.priorityStatus(); }
+            default -> throw new IllegalArgumentException("Unknown BitTorrent session operation");
+        }
+        return null;
+    }
+
+    private String open(Map<String, Object> args) throws IOException {
+        boolean discovery = enabled(args, "discovery");
+        String overlay = optionalString(args, "overlay");
+        var settings = TorrentSessionSettings.startup(string(args, "listen"), discovery, overlay,
+                args.get("bootstrap") instanceof String bootstrap ? bootstrap : TorrentSessionSettings.DHT_BOOTSTRAP,
+                number(args, "upload_limit"), number(args, "download_limit"), number(args, "connections_limit"));
+        var runtime = new TorrentSession(policy, path(args, "root"), discovery, overlay, settings);
+        try {
+            if (args.containsKey("priority_rules")) runtime.configurePriority(peerPolicy, priorityRules(args));
+        } catch (RuntimeException error) {
+            runtime.close();
+            throw new IllegalArgumentException(error.getMessage(), error);
+        }
+        String id = UUID.randomUUID().toString();
+        sessions.put(id, runtime);
+        return id;
+    }
+
+    private static Path path(Map<String, Object> args, String key) { return Path.of(string(args, key)); }
+    private static boolean enabled(Map<String, Object> args, String key) { return Boolean.TRUE.equals(args.get(key)); }
+
+    private static int number(Map<?, ?> args, String key) {
+        if (!(args.get(key) instanceof Number value) || value.longValue() < 0 || value.longValue() > Integer.MAX_VALUE)
+            throw new IllegalArgumentException("Invalid BitTorrent session " + key);
+        return value.intValue();
+    }
+
+    private static String optionalString(Map<String, Object> args, String key) {
+        return args.get(key) == null ? null : string(args, key);
+    }
+
+    private static String string(Map<?, ?> args, String key) {
+        if (!(args.get(key) instanceof String value) || value.isBlank())
+            throw new IllegalArgumentException("Invalid BitTorrent session " + key);
+        return value;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> settings(Object input) {
+        if (!(input instanceof Map<?, ?> values)) throw new IllegalArgumentException("Invalid BitTorrent session settings");
+        return (Map<String, Object>) values;
+    }
+
+    private static List<TorrentSession.Endpoint> peers(Object input) {
+        if (!(input instanceof List<?> values)) throw new IllegalArgumentException("Invalid BitTorrent peers");
+        return values.stream().map(TorrentSessions::endpoint).toList();
+    }
+
+    private static List<?> priorityRules(Map<String, Object> args) {
+        if (!(args.get("priority_rules") instanceof List<?> rules))
+            throw new IllegalArgumentException("Invalid peer-class rules");
+        return rules;
+    }
+
+    private static TorrentSession.Endpoint endpoint(Object input) {
+        if (!(input instanceof Map<?, ?> value)) throw new IllegalArgumentException("Invalid BitTorrent endpoint");
+        int port = number(value, "port");
+        if (port == 0 || port > 65535) throw new IllegalArgumentException("Invalid BitTorrent endpoint port");
+        return new TorrentSession.Endpoint(string(value, "host"), port);
+    }
+
+    @PreDestroy void close() {
+        for (var entry : sessions.entrySet()) {
+            if (sessions.remove(entry.getKey(), entry.getValue())) entry.getValue().close();
+        }
+    }
+}
