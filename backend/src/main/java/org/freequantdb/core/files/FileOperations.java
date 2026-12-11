@@ -5,8 +5,10 @@ import org.freequantdb.core.management.ManagementDomain;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
+import java.nio.channels.Channels;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
@@ -109,12 +111,18 @@ public class FileOperations implements ManagementDomain {
     }
 
     public static void writeAtomic(Path path, byte[] value, boolean immutable) throws IOException {
+        writeAtomic(path, immutable, output -> output.write(value));
+    }
+
+    @FunctionalInterface
+    public interface FileWriter { void write(OutputStream output) throws IOException; }
+
+    public static void writeAtomic(Path path, boolean immutable, FileWriter writer) throws IOException {
         Files.createDirectories(path.getParent());
         Path temporary = Files.createTempFile(path.getParent(), ".fqdb-write-", "");
         try {
             try (var output = FileChannel.open(temporary, StandardOpenOption.WRITE)) {
-                var data = ByteBuffer.wrap(value);
-                while (data.hasRemaining()) output.write(data);
+                writer.write(Channels.newOutputStream(output));
                 output.force(true);
             }
             if (immutable) Files.createLink(path, temporary);

@@ -1,6 +1,5 @@
 """Filesystem catalog discovery, local publication and transactional remote synchronization."""
 
-from base64 import b64decode, b64encode
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from functools import partial
@@ -9,14 +8,15 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from threading import Lock
 from time import monotonic
 
 from filelock import FileLock
 import httpx
 
-from ..backend.spring import manage
-from ..util import FQDBError, atomic_bytes, atomic_json, safe_path
+from ..backend.spring import manage, wait_native_job
+from ..util import FQDBError, safe_path
 from .magnet_manifest import (
     SCHEMA_VERSION,
     dataset_path,
@@ -79,13 +79,6 @@ def _encode(payload):
 
 def _digest(payload):
     return hashlib.sha256(payload).hexdigest() if payload is not None else None
-
-
-def _set(path, payload):
-    if payload is None:
-        path.unlink(missing_ok=True)
-    else:
-        atomic_bytes(path, payload)
 
 
 def _read(path):
@@ -225,39 +218,29 @@ class MagnetCatalog:
 
     def _recover(self):
         if self.journal.exists():
-            journal = json_object(self.journal.read_bytes())
-            for relative, encoded in journal["files"].items():
-                _set(self._path(relative), b64decode(encoded) if encoded is not None else None)
-            sync = journal["sync"]
-            if journal["restore_sync"]:
-                _set(self.sync_state, b64decode(sync) if sync is not None else None)
-            self.journal.unlink()
+            wait_native_job("catalog.recover_files", {"root": str(self.root)})
 
     def _commit(self, changes, records=None):
         if not changes and records is None:
             return
-        files = {relative: _read(self._path(relative)) for relative in changes}
-        previous = _read(self.sync_state) if records is not None else None
-        atomic_json(
-            self.journal,
-            {
-                "files": {
-                    path: b64encode(data).decode() if data is not None else None
-                    for path, data in files.items()
-                },
-                "restore_sync": records is not None,
-                "sync": b64encode(previous).decode() if previous is not None else None,
-            },
-        )
+        with NamedTemporaryFile(dir=self.state, prefix="upload-", suffix=".bin", delete=False) as upload:
+            staged = Path(upload.name)
+            extents = []
+            try:
+                for relative, payload in changes.items():
+                    extents.append([relative, upload.tell(), len(payload) if payload is not None else -1])
+                    if payload is not None:
+                        upload.write(payload)
+            except BaseException:
+                upload.close()
+                staged.unlink(missing_ok=True)
+                raise
         try:
-            for relative, payload in changes.items():
-                _set(self._path(relative), payload)
-            if records is not None:
-                atomic_json(self.sync_state, {"files": records})
-            self.journal.unlink()
-        except BaseException:
-            self._recover()
-            raise
+            wait_native_job("catalog.commit_files", {
+                "root": str(self.root), "upload": staged.name, "changes": extents, "records": records,
+            })
+        finally:
+            staged.unlink(missing_ok=True)
 
     def _paths(self, pattern, scope=None):
         directory = self.directory / scope if scope else self.directory
@@ -654,7 +637,8 @@ class MagnetCatalog:
                 source, partial(self._fetch_snapshot, primary=primary), cache_dir=self.state / "http"
             )
             with self._locked():
-                records = self._records()
+                prior_records = self._records()
+                records = dict(prior_records)
                 changes, result = self._sync_changes(remote, records, source=source, official=official)
                 if primary:
                     previous = {path: records.get(path, {}) for path in ROOT_FILES}
@@ -665,7 +649,7 @@ class MagnetCatalog:
                     })
                     changes.update({path: root_files[path] for path in plan["write"]})
                     records.update({path: record for path, record in plan["records"].items() if record})
-                if changes or records != self._records():
+                if changes or records != prior_records:
                     self._commit(changes, records)
                 scan = self._scan(changed=set(result["added"] + result["updated"]))
             if transport is not None:

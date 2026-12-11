@@ -1,6 +1,7 @@
 """Synthetic filesystem catalog and mirror checks without production seeds."""
 
 from contextlib import contextmanager
+from base64 import b64encode
 from datetime import date
 from functools import partial
 import hashlib
@@ -599,7 +600,7 @@ def test_configured_github_default_can_use_archive_and_keeps_mirror_merge_rules(
     assert requests == [source, archive_url, source, archive_url]
 
 
-def test_failed_refresh_and_partial_disk_write_retain_last_success(data_root, monkeypatch):
+def test_failed_refresh_and_interrupted_commit_retain_last_success(data_root):
     root = data_root / "synthetic-mirror"
     catalog = MagnetCatalog(data_root / "client")
     annual = description(DAY, "a")
@@ -613,17 +614,15 @@ def test_failed_refresh_and_partial_disk_write_retain_last_success(data_root, mo
     assert catalog.sync_state.read_bytes() == original_state
     assert catalog.scan()["packages"][0]["info_hash"] == "a" * 40
 
-    install_mirror(root, {ANNUAL: revised, MONTHLY: description("2026-01-05", "c")})
-    real_set = magnet._set
-
-    def fail_second_write(path, payload):
-        if path.name == "202601.parquet.json" and payload is not None:
-            raise OSError("synthetic interrupted write")
-        real_set(path, payload)
-
-    monkeypatch.setattr(magnet, "_set", fail_second_write)
-    with pytest.raises(OSError, match="synthetic interrupted write"):
-        catalog.sync(root)
+    original = (catalog.directory / ANNUAL).read_bytes()
+    catalog.journal.write_text(json.dumps({
+        "files": {ANNUAL: b64encode(original).decode(), MONTHLY: None},
+        "restore_sync": True, "sync": b64encode(original_state).decode(),
+    }))
+    write(catalog.directory, ANNUAL, revised)
+    write(catalog.directory, MONTHLY, description("2026-01-05", "c"))
+    catalog.sync_state.write_text('{"files": {}}')
+    assert catalog.scan()["packages"][0]["info_hash"] == "a" * 40
     assert not catalog.journal.exists() and not (catalog.directory / MONTHLY).exists()
     assert catalog.sync_state.read_bytes() == original_state
     assert catalog.scan()["packages"][0]["info_hash"] == "a" * 40
@@ -686,14 +685,13 @@ def test_readonly_inspection_rechecks_file_that_changed_during_read(data_root, m
     staging = data_root / "staging-copy"
     os.link(path, staging)
     install_mirror(catalog.directory, {ANNUAL: description(DAY, "a", size_bytes=path.stat().st_size)})
-    reader = pq.ParquetFile
+    reader = verification.wait_native_job
     reads = []
 
-    @contextmanager
-    def file_during_handoff(file):
-        reads.append(file)
-        with reader(file) as opened:
-            yield opened
+    def file_during_handoff(operation, args):
+        assert operation == "parquet.evidence"
+        reads.append(Path(args["path"]))
+        observed = reader(operation, args)
         if change == "unstable":
             stat = path.stat()
             os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
@@ -704,8 +702,9 @@ def test_readonly_inspection_rechecks_file_that_changed_during_read(data_root, m
             staging.unlink()
             if before.st_ctime_ns == path.stat().st_ctime_ns:
                 pytest.skip("This filesystem does not change ctime on hard-link removal")
+        return observed
 
-    monkeypatch.setattr(verification.pq, "ParquetFile", file_during_handoff)
+    monkeypatch.setattr(verification, "wait_native_job", file_during_handoff)
     result = catalog.scan(readonly=True, include_file_stat=True)["packages"][0]
     assert reads == [path, path]
     assert result["local_status"] == expected

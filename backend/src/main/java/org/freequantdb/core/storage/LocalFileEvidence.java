@@ -18,13 +18,13 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 /** Observe package names without following symlinks or Windows reparse points. */
-final class LocalFileEvidence {
+public final class LocalFileEvidence {
     private static final boolean WINDOWS = System.getProperty("os.name").startsWith("Windows");
     private static final LinkOption NO_FOLLOW = LinkOption.NOFOLLOW_LINKS;
 
     private LocalFileEvidence() {}
 
-    static Path checked(Path root, String relative) throws IOException {
+    public static Path checked(Path root, String relative) throws IOException {
         if (relative.isEmpty() || relative.contains("\\") || relative.contains(":"))
             throw new IllegalArgumentException("无效的本地文件路径。");
         Path path = root;
