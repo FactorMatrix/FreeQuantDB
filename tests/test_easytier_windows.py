@@ -1,4 +1,7 @@
 import asyncio
+import json
+import shlex
+import sys
 from ipaddress import IPv4Address, IPv4Network
 import struct
 import threading
@@ -145,45 +148,86 @@ def test_seed_route_telemetry_only_uses_selected_routed_peers():
     assert not windows._seed_nodes(routes, subnet, local, "SYNTHETIC-join", ("10.189.0.6", 34000))
 
 
-def test_ready_local_core_only_reports_connected_when_it_can_route_to_another_peer(monkeypatch):
+@pytest.mark.skipif(sys.platform != "linux", reason="uses a synthetic Linux runtime executable")
+def test_java_process_routes_and_drain_on_peer_loss(tmp_path):
     async def run():
         service = windows.WindowsPublicEasyTier({})
         local = {"ipv4": "10.189.0.2/24", "hostname": "SYNTHETIC-join", "path_len": 0}
-        remote = {"ipv4": "10.189.0.3/24", "hostname": "SYNTHETIC-relay", "path_len": 1}
-        snapshots = iter(([local], [local, remote], [local]))
-        reported = []
-        update = service._update
+        remote = {"ipv4": "10.189.0.3/24", "hostname": "fqdb-bt-v1-43021", "path_len": 1}
+        routes = tmp_path / "routes.json"
+        routes.write_text(json.dumps([local]))
+        core = tmp_path / "SYNTHETIC easytier-core"
+        core.write_text("#!/bin/sh\nexec sleep 90\n")
+        cli = tmp_path / "SYNTHETIC easytier-cli"
+        cli.write_text(f"#!/bin/sh\nexec cat {shlex.quote(str(routes))}\n")
+        core.chmod(0o700)
+        cli.chmod(0o700)
+        config = tmp_path / "runtime.toml"
+        config.write_text('instance_name = "SYNTHETIC"')
+        _, rpc = windows._private_ports()
 
-        async def noop():
-            pass
+        requests = []
 
-        async def reply(length):
-            assert length == 2
-            return b"\x05\x00"
+        async def proxy(reader, writer):
+            try:
+                assert await reader.readexactly(3) == b"\x05\x01\x00"
+                writer.write(b"\x05\x00")
+                await writer.drain()
+                request = await reader.readexactly(10)
+                requests.append(request)
+                writer.write(b"\x05\x00\x00\x01" + b"\x00" * 6)
+                await writer.drain()
+                writer.write(await reader.readexactly(10))
+                await writer.drain()
+                await reader.read()
+            except asyncio.IncompleteReadError:
+                pass
+            finally:
+                writer.close()
 
-        async def socks_proxy(host, port):
-            assert host == "127.0.0.1" and port == 31234
-            return SimpleNamespace(readexactly=reply), SimpleNamespace(write=lambda data: None, drain=noop, close=lambda: None)
+        async def until(predicate):
+            for _ in range(75):
+                observed = service.status()
+                if predicate(observed):
+                    return observed
+                await asyncio.sleep(0.1)
+            raise AssertionError(service.status())
 
-        def record(stop, **changes):
-            update(stop, **changes)
-            reported.append(service.status())
-            if len(reported) == 3:
-                stop.set()
+        server = await asyncio.start_server(proxy, "127.0.0.1", 0)
+        async with server:
+            proxy_port = server.sockets[0].getsockname()[1]
+            subnet = IPv4Network("10.189.0.0/24")
+            with windows._run_core(core, config, rpc, subnet) as process:
+                task = asyncio.create_task(service._discover(
+                    service.stop, process, cli, rpc, proxy_port, local["hostname"], subnet, None,
+                ))
+                try:
+                    before = await until(lambda state: state["waiting"])
+                    routes.write_text(json.dumps([local, remote]))
+                    joined = await until(lambda state: state["connected"])
+                    ((host, port),) = service.endpoints()
+                    assert host == "127.0.0.1"
+                    reader, writer = await asyncio.open_connection(host, port)
+                    try:
+                        writer.write(b"BitTorrent")
+                        await writer.drain()
+                        assert await reader.readexactly(10) == b"BitTorrent"
+                        assert requests == [b"\x05\x01\x00\x01" + IPv4Address("10.189.0.3").packed + struct.pack("!H", 43021)]
+                        routes.write_text(json.dumps([local]))
+                        after = await until(lambda state: state["waiting"])
+                        assert await reader.read() == b""
+                        assert not service.endpoints()
+                    finally:
+                        writer.close()
+                    assert all(state["virtual_ip"] == "10.189.0.2" and state["updated_at"] for state in (before, joined, after))
+                    assert not before["seed_nodes"] and not after["seed_nodes"]
+                    assert joined["seed_nodes"][0]["port"] == 43021
+                finally:
+                    service.stop.set()
+                    await task
+            assert process.poll() is not None
 
-        monkeypatch.setattr(windows, "_ROUTE_INTERVAL", 0)
-        monkeypatch.setattr(windows, "_read_routes", lambda *_: next(snapshots))
-        monkeypatch.setattr(windows.asyncio, "open_connection", socks_proxy)
-        monkeypatch.setattr(service, "_update", record)
-        await service._discover(service.stop, SimpleNamespace(poll=lambda: None), None, 30454, 31234,
-                                "SYNTHETIC-join", IPv4Network("10.189.0.0/24"), None)
-        assert [(state["waiting"], state["connected"]) for state in reported] == [
-            (True, False), (False, True), (True, False),
-        ]
-        assert all(state["virtual_ip"] == "10.189.0.2" and state["updated_at"] for state in reported)
-        assert all(not state["seed_nodes"] for state in reported)
-
-    asyncio.run(asyncio.wait_for(run(), timeout=5))
+    asyncio.run(asyncio.wait_for(run(), timeout=25))
 
 
 def test_generic_settings_cannot_persist_a_public_easytier_opt_in(data_root):
@@ -194,50 +238,3 @@ def test_generic_settings_cannot_persist_a_public_easytier_opt_in(data_root):
         assert owner.config.read()["easytier_public_enabled"] is False
     finally:
         owner.close()
-
-
-def test_loopback_forward_only_connects_the_advertised_peer_and_closes_on_removal():
-    async def run():
-        endpoint = "10.189.0.7", 43021
-        seen = []
-
-        async def fake_socks(reader, writer):
-            try:
-                seen.append(await reader.readexactly(3))
-                writer.write(b"\x05\x00")
-                await writer.drain()
-                seen.append(await reader.readexactly(10))
-                writer.write(b"\x05\x00\x00\x01" + b"\x00" * 6)
-                await writer.drain()
-                writer.write(await reader.readexactly(10))
-                await writer.drain()
-                await reader.read()
-            finally:
-                writer.close()
-
-        proxy = await asyncio.start_server(fake_socks, "127.0.0.1", 0)
-        forwards = windows._Forwarders(proxy.sockets[0].getsockname()[1])
-        async with proxy:
-            try:
-                ((host, port),) = await forwards.set_routes((endpoint,))
-                assert host == "127.0.0.1"
-                assert await forwards.set_routes((endpoint,)) == ((host, port),)
-                reader, writer = await asyncio.open_connection(host, port)
-                try:
-                    writer.write(b"BitTorrent")
-                    await writer.drain()
-                    assert await reader.readexactly(10) == b"BitTorrent"
-                    assert forwards.active_clients
-                    assert seen == [
-                        b"\x05\x01\x00",
-                        b"\x05\x01\x00\x01" + IPv4Address(endpoint[0]).packed + struct.pack("!H", endpoint[1]),
-                    ]
-                    assert await forwards.set_routes(()) == ()
-                    assert await reader.read() == b""
-                    assert not forwards.active_clients
-                finally:
-                    writer.close()
-            finally:
-                await forwards.set_routes(())
-
-    asyncio.run(asyncio.wait_for(run(), timeout=5))

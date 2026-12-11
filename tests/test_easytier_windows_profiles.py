@@ -101,22 +101,21 @@ def test_imported_connection_auth_is_private_replaceable_and_never_returned(prof
     assert not Path(updated["credentials"]).exists() and external.is_file()
 
 
-def test_connection_import_preserves_previous_auth_after_failed_registry_write(profile_files, monkeypatch):
+@pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0, reason="requires non-root POSIX permissions")
+def test_connection_import_preserves_previous_auth_after_failed_registry_write(profile_files):
     config, settings, _, _ = profile_files
     request = {key: value for key, value in settings.items() if key != "credentials"}
     auth_toml = 'network_name = "synthetic"\nnetwork_secret = "synthetic-import"\n'
     original = profiles.save_profile(config, request | {"auth_toml": auth_toml})
     stored = Path(original["credentials"])
-    write = profiles.atomic_bytes
-
-    def fail_registry_write(path, contents, immutable=False):
-        if path.name == "easytier-windows-profiles.json":
-            raise OSError("synthetic registry failure")
-        return write(path, contents, immutable)
-
-    monkeypatch.setattr(profiles, "atomic_bytes", fail_registry_write)
-    with pytest.raises(FQDBError, match="无法访问本机组网连接配置"):
-        profiles.save_profile(config, request | {"id": original["id"], "auth_toml": auth_toml + "\n"})
+    registry_dir = config.path.parent
+    mode = registry_dir.stat().st_mode
+    try:
+        registry_dir.chmod(0o500)
+        with pytest.raises(FQDBError, match="无法访问本机组网连接配置"):
+            profiles.save_profile(config, request | {"id": original["id"], "auth_toml": auth_toml + "\n"})
+    finally:
+        registry_dir.chmod(mode)
     assert profiles.get_profile(config, original["id"]) == original
     assert list(stored.parent.glob("*.toml")) == [stored]
     assert profiles.load_profile(config, original["id"])["network_secret"] == "synthetic-import"

@@ -1,0 +1,39 @@
+{
+  "version": "v2.7.1",
+  "assets": {
+    "easytier-windows-x86_64": {
+      "directory": "v2.7.1-x86_64",
+      "sha256": "6279ce18906f345345780b2f0c507125fcae861a54c45cc62efe58d5312de46b",
+      "files": {
+        "easytier-core.exe": "f0ebba93149fad5f520b9f35486f97459e5cbc949a70b9617b051e7e5260daa9",
+        "easytier-cli.exe": "f37c5232d00a06a261eab22d048128f4f3300179ec37d5c7fde311880345a85a",
+        "Packet.dll": "c7c03a87eac7243ccbe331554624b18803010b740e311fc8cfddb573096eacac"
+      }
+    },
+    "easytier-windows-arm64": {
+      "directory": "v2.7.1-arm64",
+      "sha256": "5f6f72024df93c17fa98719569b769298cb72cf528e74378f343ac4d136a4003",
+      "files": {
+        "easytier-core.exe": "c7775a91b5b9074ec79a96b0c61db682fb974572c209a711eda925e240300571",
+        "easytier-cli.exe": "8a3a8aa57a03324039b29e29da299247e60203eb6fd5ab340b9ab34f71395f0a",
+        "Packet.dll": "fe56bf638c1f05751a4f36377d71f48fb7f43446e92475eda32dc0f4f2ebd60c"
+      }
+    },
+    "easytier-linux-x86_64": {
+      "directory": "v2.7.1-linux-x86_64",
+      "sha256": "8dc4f8576c7a4978c1f000630014b75ec88d172f6cb10935e72092ddd5ec7a9a",
+      "files": {
+        "easytier-core": "442d846bae32b644b42e69edbc15080c31ca0c5ae078e8e593d61b5ecf38114f",
+        "easytier-cli": "3e251c060ba574cf124b9a36caf2663a63e4ea30ba746e96aee080905a2d9c5b"
+      }
+    },
+    "easytier-linux-aarch64": {
+      "directory": "v2.7.1-linux-aarch64",
+      "sha256": "7f4d78aefe7437d7f213089ac7184988665e9c4d1ff163b8ad08637c1c88bb0a",
+      "files": {
+        "easytier-core": "ad9f26230ba5150af17be16e715522dbac2758995362f74bc413c89ba242a726",
+        "easytier-cli": "6f26453d0beccb6f253840305278e5049047ba9c9205c3d6231752ef951d339e"
+      }
+    }
+  }
+}

@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import time
 
-from .supervisor import _signals, _start_core, _stop, _worker
+from .supervisor import _signals, _start_core, _worker
 from .network import isolated_network
 from fqdb.backend.spring import manage
 from fqdb.util import FQDBError, atomic_json
@@ -46,7 +46,7 @@ class _Swarm:
     def publish(self, core, port):
         # The first core obtains the IPv4 address. The second advertises the actual
         # verified BT socket in its route without running a discovery listener.
-        _stop(core)
+        core.stop()
         subprocess.run(
             [*self.net.prefix, "ip", "-4", "address", "flush", "dev", self.net.interface],
             check=True, timeout=5,

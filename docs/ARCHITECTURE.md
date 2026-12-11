@@ -6,7 +6,7 @@
 | --- | --- |
 | [frontend/](../frontend/) | Vue 3 管理网页。页面按路由加载，覆盖弹窗、目录树和任务状态在浏览器内更新。 |
 | [backend/](../backend/src/main/java/org/freequantdb/core/) | Java 17、Spring Boot。提供工作台 HTTP 监听、访问控制、会话、管理服务、查询规划、目录和覆盖索引。 |
-| [python/](../python/src/fqdb/) | Python SDK、CLI 和尚未迁移的本机操作。处理 Python 参数、DataFrame，以及部分平台文件、SQLite、PyArrow 和操作系统进程。 |
+| [python/](../python/src/fqdb/) | Python SDK、CLI、DataFrame 转换，以及尚未迁移的文件、PyArrow 写入和平台桥接。 |
 | [libtorrent/](../libtorrent/fqdb_bt/) | 原生 libtorrent 适配。执行磁力解析、连接、分片传输和校验、限速、续传和做种。Python 仍可通过 `fqdb.bt` 调用。 |
 
 ## 从哪里改业务
@@ -18,7 +18,7 @@
 | 网页与会话 | [gateway/](../backend/src/main/java/org/freequantdb/core/gateway/) 管理 HTTP 路由、静态文件、Cookie、访问权限、事件流和浏览器租约。 | [daemon.py](../python/src/fqdb/service/daemon.py) 持有目录锁，启动监听并公布端口。 |
 | 看板与目录 | [catalog/](../backend/src/main/java/org/freequantdb/core/catalog/) 和 [coverage/](../backend/src/main/java/org/freequantdb/core/coverage/) 处理目录声明、逐日状态、封档、分页和包选择。 | 目录与 Parquet 适配读取本机证据。一次校验更新首页和展开页的索引，切换月份复用同一份结果。 |
 | 数据集、下载、订阅、作业和做种 | [management/](../backend/src/main/java/org/freequantdb/core/management/) 决定入队、后台作业调度、重试、订阅检查、上传策略、候选种子和状态展示。 | [services/](../python/src/fqdb/backend/services/) 暂时持锁执行尚未迁移的命令；[repositories/](../python/src/fqdb/backend/repositories/) 中其余数据库操作仍待迁移。 |
-| 行情查询与检查 | [query/](../backend/src/main/java/org/freequantdb/core/query/) 处理合约、所需包、投影、标的与时间过滤、分页和结果排序。 | Java 按需读取 Parquet 行组，通过 Arrow 交付选中的结果，Python SDK 转为 DataFrame。 |
+| 行情查询与检查 | [query/](../backend/src/main/java/org/freequantdb/core/query/) 处理合约、所需包、投影、标的与时间过滤、分页、排序、通用数据集查询和目录校验。 | Java 按需读取 Parquet 行组，通过 Arrow 交付行情结果，Python SDK 转为 DataFrame。 |
 | 组网 | [network/](../backend/src/main/java/org/freequantdb/core/network/) 和管理服务决定组网配置、角色、权限和节点策略。 | [easytier/](../python/src/fqdb/easytier/) 操作平台进程、网卡、凭据文件和监听套接字。 |
 
 ## Java 迁移进度

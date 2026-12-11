@@ -1,11 +1,9 @@
 """One Linux network namespace and outbound-only IPv4 NAT for an EasyTier instance."""
 
 from contextlib import ExitStack, contextmanager
-from ipaddress import IPv4Address, IPv4Network, collapse_addresses, ip_network
 import json
 import os
 from pathlib import Path
-import re
 import secrets
 import select
 import shutil
@@ -13,6 +11,7 @@ import subprocess
 import sys
 import time
 
+from fqdb.backend.spring import manage
 from fqdb.util import FQDBError
 
 
@@ -20,46 +19,15 @@ _TUN = "fqdbtun0"
 _TAP = "fqdbwan0"
 _TABLE = "fqdb_easytier"
 _PRIVATE_MOUNT = ["unshare", "--mount", "--propagation", "private"]
-# Underlay connections go to Internet peers. DNS is handled by slirp's virtual resolver.
-_NON_PUBLIC = (
-    "0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 "
-    "192.0.0.0/24 192.0.2.0/24 192.88.99.0/24 192.168.0.0/16 198.18.0.0/15 "
-    "198.51.100.0/24 203.0.113.0/24 224.0.0.0/4 240.0.0.0/4"
-)
-
 
 def _underlay_exclusions():
-    routes = json.loads(_command(["ip", "-j", "-4", "route", "show", "scope", "link"]))
-    # Include directly attached public LANs, as well as private/reserved address space.
-    networks = [ip_network(row["dst"], strict=False) for row in routes if row.get("dst") != "default"]
-    networks.extend(IPv4Network(cidr) for cidr in _NON_PUBLIC.split())
-    return ", ".join(str(n) for n in collapse_addresses(networks))
+    return manage("easytier.isolation_exclusions", {
+        "routes": json.loads(_command(["ip", "-j", "-4", "route", "show", "scope", "link"])),
+    })
 
 
 def _policy(ip, exclusions):
-    return f"""table inet {_TABLE} {{
-    set bt {{ type inet_service; }}
-    set peer {{ type ipv4_addr . inet_service; }}
-    chain input {{ type filter hook input priority filter; policy drop;
-        iifname "lo" accept
-        iifname "{_TAP}" ct direction reply ct state established,related accept
-        iifname "{_TUN}" ip daddr {ip} tcp dport @bt ct direction original counter accept
-        iifname "{_TUN}" ip daddr {ip} ip saddr . tcp sport @peer ct direction reply ct state established accept
-        iifname "{_TUN}" counter drop
-    }}
-    chain forward {{ type filter hook forward priority filter; policy drop;
-        iifname "{_TUN}" counter drop
-    }}
-    chain output {{ type filter hook output priority filter; policy drop;
-        oifname "lo" accept
-        oifname "{_TUN}" ip saddr {ip} tcp sport @bt ct direction reply ct state established accept
-        oifname "{_TUN}" ip saddr {ip} ip daddr . tcp dport @peer ct direction original accept
-        oifname "{_TAP}" meta skuid 0 ip daddr 10.0.2.3 meta l4proto {{ tcp, udp }} th dport 53 accept
-        oifname "{_TAP}" ip daddr {{ {exclusions} }} drop
-        oifname "{_TAP}" meta skuid 0 meta nfproto ipv4 meta l4proto {{ tcp, udp }} accept
-    }}
-}}
-"""
+    return manage("easytier.isolation_rules", {"address": ip, "excluded": exclusions})
 
 
 def _command(argv, *, rules=None):
@@ -71,12 +39,7 @@ def _command(argv, *, rules=None):
 
 
 def _address(value):
-    address = IPv4Address(value)
-    if address.is_unspecified or address.is_loopback or address.is_multicast or address.is_link_local:
-        raise FQDBError("An explicit unicast EasyTier IPv4 address is required")
-    if address in IPv4Network("10.0.2.0/24"):
-        raise FQDBError("The EasyTier address overlaps the isolated NAT subnet")
-    return str(address)
+    return manage("easytier.isolation_address", {"address": str(value)})
 
 
 def _port(value):
@@ -112,25 +75,11 @@ class _IsolatedNetwork:
         while True:
             self.check()
             listing = _command([*self.prefix, "ss", "-Hlnpt", f"sport = :{port}"])
-            sockets = listing.splitlines()
-            if sockets:
-                expected = {f"127.0.0.1:{port}", f"127.0.0.1%lo:{port}"}
-                if all(
-                    line.split()[3] in expected and re.search(rf"\bpid={int(owner_pid)},", line)
-                    for line in sockets
-                ):
-                    return
-                raise FQDBError("EasyTier management must listen exclusively on the namespace loopback")
+            if manage("easytier.isolation_confirm_rpc", {"listing": listing, "port": port, "owner": owner_pid}):
+                return
             if time.monotonic() >= deadline:
                 raise FQDBError("No loopback management listener from the EasyTier core")
             time.sleep(0.1)
-
-    def _replace(self, name, element=None):
-        # One netlink transaction; established flows also match the current set on every packet.
-        commands = f"flush set inet {_TABLE} {name}\n"
-        if element is not None:
-            commands += f"add element inet {_TABLE} {name} {{ {element} }}\n"
-        self._nft(commands)
 
     def revoke(self):
         try:
@@ -148,8 +97,7 @@ class _IsolatedNetwork:
         """Atomically replace the allowed overlay TCP destinations and their replies."""
         try:
             self.check()
-            elements = ", ".join(f"{_address(ip)} . {_port(port)}" for ip, port in peers)
-            self._replace("peer", elements or None)
+            self._nft(manage("easytier.isolation_peers", {"peers": peers}))
         except BaseException:
             self.revoke()
             raise
@@ -166,27 +114,15 @@ class _IsolatedNetwork:
             self.check()
             port = _port(port)
             devices = json.loads(_command([*self.prefix, "ip", "-j", "-4", "address", "show", "dev", _TUN]))
-            if not any(a["local"] == self.ip for dev in devices for a in dev["addr_info"]):
-                raise FQDBError("EasyTier virtual address is absent from the dedicated TUN interface")
             sockets = _command([*self.prefix, "ss", "-4Hlnpt"])
-            for line in sockets.splitlines():
-                columns = line.split(None, 5)
-                if columns[3] in (f"{self.ip}:{port}", f"{self.ip}%{_TUN}:{port}") and (
-                    owner_pid is None or re.search(rf"\bpid={int(owner_pid)},", line)
-                ):
-                    break
-            else:
-                raise FQDBError("The BT worker has no TCP listener at the announced EasyTier endpoint")
-            self._replace("bt", port)
+            manage("easytier.isolation_confirm_listener", {
+                "devices": devices, "listing": sockets, "address": self.ip, "port": port, "owner": owner_pid,
+            })
+            self._nft(manage("easytier.isolation_port", {"port": port}))
             objects = json.loads(
                 _command([*self.prefix, "nft", "-n", "-j", "list", "table", "inet", _TABLE])
             )["nftables"]
-            policies = {obj["chain"]["hook"]: obj["chain"]["policy"] for obj in objects if "chain" in obj}
-            ports = next(
-                obj["set"].get("elem", []) for obj in objects if obj.get("set", {}).get("name") == "bt"
-            )
-            if ports != [port] or policies != dict.fromkeys(("input", "forward", "output"), "drop"):
-                raise FQDBError("The isolated firewall does not match the requested one-port policy")
+            manage("easytier.isolation_confirm_policy", {"objects": objects, "port": port})
         except BaseException:
             self.revoke()
             raise

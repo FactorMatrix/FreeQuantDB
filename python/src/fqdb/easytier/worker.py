@@ -52,7 +52,7 @@ def run(options, ready_fd):
                 # supervisor verifies that the same listener still owns the port.
                 owner.engine.session.apply_settings({"enable_ip_notifier": False})
             with os.fdopen(ready_fd, "w") as ready:
-                print(json.dumps({"ip": ip, "port": port}), file=ready)
+                print(json.dumps({"ip": ip, "port": port, "listener_pid": owner.engine.listener_pid}), file=ready)
             # The parent opens the firewall and authorizes only this peer before acknowledging.
             line = sys.stdin.readline()
             if not line:

@@ -151,6 +151,23 @@ def main():
         manage("job.create", {"path": str(initialized), "id": "job", "kind": "check", "args": {}})
         assert manage("job.update", {"path": str(initialized), "id": "job", "values": {"status": "running"}})
         assert manage("job.get", {"path": str(initialized), "id": "job"})["status"] == "running"
+
+        # Exercise the installed native file layer without joining a network.
+        state = Path(directory) / ".state"
+        state.mkdir()
+        profile_paths = {"directory": str(state), "connections": str(state / "easytier-connections")}
+        profile = wait_native_job("easytier.profile_save", profile_paths | {"profile": {
+            "name": "Synthetic isolated profile",
+            "auth_toml": 'network_name = "synthetic"\nnetwork_secret = "synthetic-secret"\n',
+            "bootstrap": ["tcp://bootstrap.example.invalid:11010"], "ipv4_subnet": "10.254.0.0/24",
+        }})["value"]
+        credential = Path(profile["credentials"])
+        assert credential.is_file() and "auth_toml" not in profile
+        assert "synthetic-secret" not in (state / "easytier-windows-profiles.json").read_text(encoding="utf-8")
+        runtime_profile = wait_native_job("easytier.profile_load", profile_paths | {"id": profile["id"]})["value"]
+        assert runtime_profile["network_name"] == "synthetic" and runtime_profile["network_secret"] == "synthetic-secret"
+        wait_native_job("easytier.profile_remove", profile_paths | {"id": profile["id"]})
+        assert not credential.exists()
         removal = Path(directory) / "本地删除"
         manage("registry.initialize", {"path": str(removal / ".state/state/index.sqlite3")})
         payload = removal / "data/synthetic.parquet"

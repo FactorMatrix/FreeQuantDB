@@ -20,6 +20,7 @@ from filelock import FileLock, Timeout
 
 from . import _CREDENTIAL_CORE_BUILD
 from .profile import load_profile as _profile
+from .windows import _CoreController
 from fqdb.backend.spring import manage
 from fqdb.util import FQDBError, atomic_json
 
@@ -90,44 +91,14 @@ def _core_config(profile, interface, *, credential_file=None, dhcp=None, hostnam
     auth_field = "credential" if joining else "network_secret"
     auth = profile.get("public_config") or _local_auth(profile, auth_field)
 
-    def dump(value):
-        return json.dumps(value, ensure_ascii=False)
-
-    persistent_store = []
-    if secure_mode and not joining:
-        if credential_file is None:
-            raise FQDBError("独立入网凭据的开启端需要持久化凭据库。")
-        persistent_store = [f"credential_file = {dump(str(credential_file))}"]
-    identity = ["[network_identity]", f"network_name = {dump(auth['network_name'])}"]
-    if not joining:
-        identity.append(f"network_secret = {dump(auth['network_secret'])}")
-    secure = ["[secure_mode]", "enabled = true"] if secure_mode else []
-    if joining:
-        secure.append(f"local_private_key = {dump(auth['credential'])}")
-    address = [f"dhcp = {dump(str(dhcp))}"] if dhcp else [
-        "dhcp = false", f"ipv4 = {dump(profile['virtual_ip'])}",
-    ]
-    return "\n".join(
-        [
-            'instance_name = "fqdb"',
-            f"hostname = {dump(hostname or 'fqdb')}",
-            "listeners = []",
-            *address,
-            *persistent_store,
-            *identity,
-            *secure,
-            *(f"[[peer]]\nuri = {dump(uri)}" for uri in profile["bootstrap"]),
-            "[flags]",
-            f"dev_name = {dump(interface)}",
-            "private_mode = true",
-            "enable_exit_node = false",
-            "enable_ipv6 = false",
-            "disable_kcp_input = true",
-            "disable_quic_input = true",
-            'relay_network_whitelist = ""',
-            "",
-        ]
-    )
+    choices = {key: profile[key] for key in ("auth_mode", "virtual_ip", "bootstrap") if key in profile}
+    if "peer_file" in profile:
+        choices["peer_file"] = True
+    return manage("easytier.config_isolated", {
+        "profile": choices, "auth": auth, "interface": interface, "hostname": hostname or "fqdb",
+        "credentialFile": str(credential_file) if credential_file is not None else None,
+        "dhcp": str(dhcp) if dhcp else None,
+    })
 
 
 def _stop(proc):
@@ -159,6 +130,19 @@ def _signals():
     finally:
         for sig, handler in old.items():
             signal.signal(sig, handler)
+
+
+def _worker_listener(worker, pid):
+    if type(pid) is not int or pid <= 0:
+        return False
+    if pid == worker.pid:
+        return worker.poll() is None
+    try:
+        info = Path(f"/proc/{pid}/stat").read_text()
+        parent = int(info[info.rindex(")") + 1:].split()[1])
+    except (OSError, ValueError, IndexError):
+        return False
+    return parent == worker.pid and worker.poll() is None
 
 
 def _worker(net, profile, peer, user, state, core, *, swarm=None):
@@ -195,12 +179,15 @@ def _worker(net, profile, peer, user, state, core, *, swarm=None):
         if not select.select([ready], [], [], 45)[0] or not (line := ready.readline()):
             raise FQDBError("BT worker did not bind its EasyTier listener")
         endpoint = json.loads(line)
-        if endpoint["ip"] != net.ip or core.poll() is not None:
+        listener = endpoint.pop("listener_pid", None)
+        if endpoint["ip"] != net.ip or core.poll() is not None or not _worker_listener(worker, listener):
             raise FQDBError("EasyTier endpoint or process changed during startup")
-        net.allow_port(endpoint["port"], owner_pid=worker.pid)
+        net.allow_port(endpoint["port"], owner_pid=listener)
         if swarm is not None:
             core = swarm.publish(core, endpoint["port"])
-            net.allow_port(endpoint["port"], owner_pid=worker.pid)
+            if not _worker_listener(worker, listener):
+                raise FQDBError("EasyTier BT listener process changed during startup")
+            net.allow_port(endpoint["port"], owner_pid=listener)
         if peer:
             net.allow_peer(peer["ip"], peer["port"])
         worker.stdin.write(json.dumps(peer) + "\n")
@@ -227,19 +214,11 @@ def _start_core(stack, net, binary, state, profile, subnet, *, credential_file=N
             profile, net.interface, credential_file=credential_file, dhcp=subnet if dhcp else None,
             hostname=hostname,
         ))
-    clean = {k: os.environ[k] for k in ("PATH", "LD_LIBRARY_PATH") if k in os.environ}
-    clean.update(HOME=str(state), XDG_CONFIG_HOME=str(state), XDG_DATA_HOME=str(state))
-    core = subprocess.Popen(
-        [
-            *net.prefix, "setpriv", "--pdeathsig", "KILL", binary, "-c", str(cfg), "--no-listener",
-            "--rpc-portal", "127.0.0.1:15888", "--rpc-portal-whitelist", "127.0.0.1/32",
-            "--disable-upnp", "true", "--disable-env-parsing", "--manual-routes", str(subnet),
-            "--console-log-level", "off", "--file-log-level", "off",
-        ],
-        cwd=state, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        env=clean, umask=0o077,
-    )
-    stack.callback(_stop, core)
+    launched = manage("easytier.isolated_core_start", {
+        "namespace": net.name, "binary": str(Path(binary).absolute()), "config": str(cfg), "subnet": str(subnet),
+    })
+    core = _CoreController(launched["id"], launched["pid"])
+    stack.callback(core.stop)
     deadline = time.monotonic() + 35
     while core.poll() is None:
         result = subprocess.run(
@@ -260,7 +239,7 @@ def _start_core(stack, net, binary, state, profile, subnet, *, credential_file=N
         if time.monotonic() >= deadline:
             raise FQDBError("EasyTier did not configure the requested virtual address")
         time.sleep(0.2)
-    raise FQDBError(f"EasyTier exited before configuring the tunnel (status {core.returncode})")
+    raise FQDBError(f"EasyTier exited before configuring the tunnel (status {core.poll()})")
 
 
 def run(path, worker_user=None):
