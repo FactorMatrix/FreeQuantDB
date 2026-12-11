@@ -108,10 +108,10 @@ def test_scheduler_reads_only_authorized_candidates_and_opens_bodies_in_start_or
             if task["status"] == "queued":
                 store.set_task(identity, status="checking")
 
-        def fail(task, reason, retry):
+        def fail(identity, reason, retry):
             assert not retry
-            failed.append(task["id"])
-            store.set_task(task["id"], status="failed", reason=reason)
+            failed.append(identity)
+            store.set_task(identity, status="failed", reason=reason)
 
         monkeypatch.setattr(store, "_task_storage", traced_storage)
         monkeypatch.setattr(store, "task", track_decode)
@@ -239,9 +239,9 @@ def test_queue_page_continues_after_launch_failures_and_preserves_late_preparati
             if task["status"] == "queued":
                 store.set_task(task["id"], status="checking")
 
-        def fail(task, reason, retry):
+        def fail(identity, reason, retry):
             assert not retry and reason == "synthetic launch failure"
-            store.set_task(task["id"], status="failed", reason=reason)
+            store.set_task(identity, status="failed", reason=reason)
 
         def count(operation, **args):
             result = original(operation, **args)
