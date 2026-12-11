@@ -1,0 +1,16 @@
+{
+  "schema_version": 5,
+  "name": "A-Share Trading Suspensions",
+  "kind": "event",
+  "fields": [
+    "instrument",
+    "effective_date",
+    "is_suspended"
+  ],
+  "instrument_column": "instrument",
+  "time_column": "effective_date",
+  "provided_range": {
+    "start_date": "2026-12-01",
+    "end_date": "2026-12-11"
+  }
+}

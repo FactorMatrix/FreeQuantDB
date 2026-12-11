@@ -1,0 +1,21 @@
+{
+  "schema_version": 5,
+  "name": "A-Share Split Factors",
+  "kind": "event",
+  "fields": [
+    "instrument",
+    "ex_date",
+    "split_factor",
+    "split_coefficient_from",
+    "split_coefficient_to"
+  ],
+  "instrument_column": "instrument",
+  "time_column": "ex_date",
+  "provided_range": {
+    "start_date": "2026-11-10",
+    "end_date": "2026-12-11"
+  },
+  "period_states": {
+    "2026-12-11": "empty"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "schema_version": 5,
+  "name": "A-Share ST Status",
+  "kind": "event",
+  "fields": [
+    "instrument",
+    "effective_date",
+    "is_st"
+  ],
+  "instrument_column": "instrument",
+  "time_column": "effective_date",
+  "provided_range": {
+    "start_date": "2026-12-02",
+    "end_date": "2026-12-11"
+  },
+  "period_states": {
+    "2026-12-11": "empty"
+  }
+}

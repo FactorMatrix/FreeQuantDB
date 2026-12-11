@@ -1,0 +1,20 @@
+{
+  "schema_version": 5,
+  "name": "A-Share Cash Dividends",
+  "kind": "event",
+  "fields": [
+    "instrument",
+    "announcement_date",
+    "book_closure_date",
+    "ex_dividend_date",
+    "payable_date",
+    "dividend_cash_before_tax",
+    "round_lot"
+  ],
+  "instrument_column": "instrument",
+  "time_column": "ex_dividend_date",
+  "provided_range": {
+    "start_date": "2026-12-01",
+    "end_date": "2026-12-11"
+  }
+}
