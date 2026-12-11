@@ -8,10 +8,10 @@ import subprocess
 import sys
 import tomllib
 
-import httpx
 import pytest
 
 from fqdb.config import Config
+from fqdb.catalog.remote import MirrorRequestError
 from fqdb.catalog.magnet import OFFICIAL_SOURCE, MagnetCatalog
 from fqdb.easytier.supervisor import _core_config, _node, _profile
 from fqdb.easytier.public import _public_config
@@ -19,7 +19,7 @@ from fqdb.easytier.worker import initialize
 from fqdb.backend.services.core import Owner
 from fqdb.util import FQDBError
 from workbench_http import Workbench
-from test_magnet_catalog import serve_github_snapshot
+from test_magnet_catalog import serve_github_snapshot as serve_github_snapshot
 
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="isolated EasyTier requires Linux")
@@ -421,7 +421,9 @@ def test_refresh_public_nodes_updates_enabled_profiles_at_launch(empty_data_root
 
 
 @pytest.mark.parametrize("network_failures", [0, 2])
-def test_public_configuration_uses_github_archive_fallback(empty_data_root, monkeypatch, network_failures):
+def test_public_configuration_uses_github_archive_fallback(
+    empty_data_root, monkeypatch, network_failures, serve_github_snapshot,
+):
     public = {"schema_version": 1, "bootstrap": ["tcp://relay.example:11010"]}
     requests = serve_github_snapshot(
         monkeypatch, {"easytier.json": json.dumps(public).encode()}, raw_unavailable=True,
@@ -432,7 +434,7 @@ def test_public_configuration_uses_github_archive_fallback(empty_data_root, monk
     def interrupted(source, read):
         attempts.append(source)
         if len(attempts) <= network_failures:
-            raise FQDBError("GitHub archive fallback failed") from httpx.ConnectError("TLS connection closed")
+            raise FQDBError("GitHub archive fallback failed") from MirrorRequestError("TLS connection closed")
         return read_remote(source, read)
 
     monkeypatch.setattr(MagnetCatalog, "_read_remote", staticmethod(interrupted))

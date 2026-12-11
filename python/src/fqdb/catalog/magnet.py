@@ -13,7 +13,6 @@ from threading import Lock
 from time import monotonic
 
 from filelock import FileLock
-import httpx
 
 from ..backend.spring import manage, wait_native_job
 from ..util import FQDBError, safe_path
@@ -29,7 +28,9 @@ from .magnet_manifest import (
     parse_package,
     parse_root,
 )
-from .remote import MAX_CATALOG, github_archive_location, github_archive_reader, read_source, source_root
+from .remote import (
+    MAX_CATALOG, MirrorRequestError, github_archive_location, github_archive_reader, read_source, read_sources, source_root,
+)
 from .verification import classify_observations, inspect_package, problem
 
 __all__ = [
@@ -143,7 +144,7 @@ def _with_catalog_labels(payload, dataset, defaults):
 
 def _request_failed(error):
     while error is not None:
-        if isinstance(error, httpx.RequestError):
+        if isinstance(error, MirrorRequestError):
             return True
         error = error.__cause__
     return False
@@ -515,26 +516,26 @@ class MagnetCatalog:
 
     @staticmethod
     def _read_remote(source, read, *, cache_dir=None):
-        with httpx.Client() as client:
-            def fetch(relative, *, optional=False):
-                try:
-                    return read_source(source, relative, cache_dir=cache_dir, client=client, optional=optional)
-                except (OSError, ValueError, httpx.HTTPError) as exc:
-                    raise FQDBError(f"Cannot read catalog object {relative}: {exc}") from exc
-
+        def fetch(relative, *, optional=False):
             try:
-                return read(fetch), None
-            except FQDBError as raw_error:
-                if not _request_failed(raw_error):
-                    raise
-                archive = github_archive_location(source)
-                if archive is None:
-                    raise
-                try:
-                    with github_archive_reader(client, *archive) as archive_read:
-                        return read(archive_read), "github_archive"
-                except (ValueError, OSError, httpx.HTTPError) as exc:
-                    raise FQDBError(f"{raw_error}. GitHub archive fallback failed: {exc}") from exc
+                return read_source(source, relative, cache_dir=cache_dir, optional=optional)
+            except (OSError, ValueError) as exc:
+                raise FQDBError(f"Cannot read catalog object {relative}: {exc}") from exc
+        fetch.many = lambda paths: read_sources(source, paths, cache_dir=cache_dir)
+
+        try:
+            return read(fetch), None
+        except FQDBError as raw_error:
+            if not _request_failed(raw_error):
+                raise
+            archive = github_archive_location(source)
+            if archive is None:
+                raise
+            try:
+                with github_archive_reader(*archive) as archive_read:
+                    return read(archive_read), "github_archive"
+            except (ValueError, OSError) as exc:
+                raise FQDBError(f"{raw_error}. GitHub archive fallback failed: {exc}") from exc
 
     @staticmethod
     def _fetch_index(fetch):
@@ -569,7 +570,8 @@ class MagnetCatalog:
             payloads[path] = payload if primary else _with_catalog_labels(payload, descriptor, labels)
         identities = []
         for offset in range(0, len(index["packages"]), 128):
-            batch = [(path, fetch(path)) for path in index["packages"][offset:offset + 128]]
+            paths = index["packages"][offset:offset + 128]
+            batch = list(zip(paths, fetch.many(paths), strict=True))
             packages = _package_descriptors(batch, remote=True)
             identities.extend({"path": p["path"], "id": p["info_hash"]} for p in packages)
             payloads.update(batch)

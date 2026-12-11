@@ -13,13 +13,12 @@ from pathlib import Path
 import threading
 from zipfile import ZipFile
 
-import httpx
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
 from fqdb.catalog import magnet
-from fqdb.catalog import verification
+from fqdb.catalog import remote, verification
 from fqdb.catalog.magnet import OFFICIAL_SOURCE, MagnetCatalog, dataset_path, package_path
 from fqdb.config import Config
 from fqdb.backend.services.core import Owner
@@ -177,7 +176,7 @@ def test_readonly_scan_overlaps_light_reads_and_checks_transaction_after_workers
 
 
 @contextmanager
-def http_mirror(root):
+def http_mirror(root, *, failures=()):
     requests = []
 
     class Handler(SimpleHTTPRequestHandler):
@@ -189,6 +188,9 @@ def http_mirror(root):
             self.etag = '"' + hashlib.sha256(path.read_bytes()).hexdigest() + '"' if path.is_file() else None
             current = self.headers.get("If-None-Match")
             requests.append((self.path, current))
+            if self.path in failures:
+                self.send_error(failures[self.path])
+                return None
             if self.etag and current == self.etag:
                 self.send_response(304)
                 self.end_headers()
@@ -323,22 +325,15 @@ def test_invalid_catalog_labels_reject_the_snapshot(data_root, invalid):
     assert "labels" not in catalog.dataset_descriptor(SCOPE)
 
 
-def test_catalog_labels_http_failure_preserves_previous_snapshot(data_root, monkeypatch):
+def test_catalog_labels_http_failure_preserves_previous_snapshot(data_root):
     mirror = install_mirror(data_root / "mirror", {ANNUAL: description(DAY, "a")})
     catalog = MagnetCatalog(data_root / "reader")
     catalog.sync(mirror)
     saved = catalog.sync_state.read_bytes()
 
-    def handle(request):
-        if request.url.path == "/index.json":
-            return httpx.Response(200, content=(mirror / "index.json").read_bytes())
-        assert request.url.path == "/labels.json"
-        return httpx.Response(503)
-
-    client = httpx.Client
-    monkeypatch.setattr(magnet.httpx, "Client", lambda: client(transport=httpx.MockTransport(handle)))
-    with pytest.raises(FQDBError, match=r"labels\.json.*503"):
-        catalog.sync("https://mirror.test/index.json")
+    with http_mirror(mirror, failures={"/labels.json": 503}) as (address, _):
+        with pytest.raises(FQDBError, match=r"labels\.json.*503"):
+            catalog.sync(address)
     assert catalog.sync_state.read_bytes() == saved
 
 
@@ -443,36 +438,78 @@ def test_manually_edited_and_deleted_objects_survive_mirror_updates(data_root):
     assert catalog.sync(root)["packages"][1]["period"] == "202601"
 
 
-def serve_github_snapshot(
-    monkeypatch, files, *, raw_unavailable, source=OFFICIAL_SOURCE,
-    archive_url=GITHUB_ARCHIVE_URL, prefix="FreeQuantDB-main/catalog/",
-):
-    buffer = BytesIO()
-    with ZipFile(buffer, "w") as archive:
-        for path, payload in files.items():
-            archive.writestr(prefix + path, payload)
-    raw_root = source.removesuffix("index.json")
-    requests = []
+@pytest.fixture
+def serve_github_snapshot(request):
+    def serve(monkeypatch, files, *, raw_unavailable, source=OFFICIAL_SOURCE,
+              archive_url=GITHUB_ARCHIVE_URL, prefix="FreeQuantDB-main/catalog/"):
+        buffer = BytesIO()
+        with ZipFile(buffer, "w") as archive:
+            for path, payload in files.items():
+                archive.writestr(prefix + path, payload)
+        raw_root = source.removesuffix("index.json")
+        requests = []
 
-    def handle(request):
-        url = str(request.url)
-        requests.append(url)
-        if url.startswith(raw_root):
-            if raw_unavailable:
-                raise httpx.ConnectError("UNEXPECTED_EOF_WHILE_READING", request=request)
-            payload = files.get(url.removeprefix(raw_root))
-            return httpx.Response(404) if payload is None else httpx.Response(200, content=payload)
-        assert url == archive_url
-        return httpx.Response(200, content=buffer.getvalue())
+        class Handler(SimpleHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
 
-    client = httpx.Client
-    monkeypatch.setattr(magnet.httpx, "Client", lambda: client(transport=httpx.MockTransport(handle)))
-    return requests
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                if self.path == "/archive":
+                    payload = buffer.getvalue()
+                elif self.path.startswith("/raw/"):
+                    if raw_unavailable:
+                        # Simulate a lost HTTP transport, rather than a 404/503.
+                        self.close_connection = True
+                        return
+                    payload = files.get(self.path.removeprefix("/raw/"))
+                else:
+                    payload = None
+                self.send_response(404 if payload is None else 200)
+                payload = payload or b""
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        worker = threading.Thread(target=server.serve_forever)
+        worker.start()
+
+        def close():
+            server.shutdown()
+            server.server_close()
+            worker.join()
+
+        request.addfinalizer(close)
+        address = f"http://127.0.0.1:{server.server_port}"
+
+        def read(root, relative, **options):
+            assert root == raw_root.rstrip("/")
+            requests.append(raw_root + relative)
+            return remote.read_source(address + "/raw", relative, **options)
+
+        def archive(url, actual_prefix):
+            assert url == archive_url and actual_prefix == prefix
+            requests.append(url)
+            return remote.github_archive_reader(address + "/archive", actual_prefix)
+
+        def read_many(root, relatives, **options):
+            assert root == raw_root.rstrip("/")
+            requests.extend(raw_root + relative for relative in relatives)
+            return remote.read_sources(address + "/raw", relatives, **options)
+
+        monkeypatch.setattr(magnet, "read_source", read)
+        monkeypatch.setattr(magnet, "read_sources", read_many)
+        monkeypatch.setattr(magnet, "github_archive_reader", archive)
+        return requests
+
+    return serve
 
 
 @pytest.mark.parametrize("raw_unavailable", [False, True])
 def test_official_refresh_updates_matching_descriptions_and_preserves_local_packages(
-    data_root, monkeypatch, raw_unavailable
+    data_root, monkeypatch, raw_unavailable, serve_github_snapshot
 ):
     annual = description(DAY, "a")
     monthly = description("2026-01-05", "b")
@@ -505,7 +542,7 @@ def test_official_refresh_updates_matching_descriptions_and_preserves_local_pack
     assert catalog.sync(OFFICIAL_SOURCE)["updated"] == []
 
 
-def test_official_refresh_retires_unchanged_descriptors_outside_provided_range(data_root, monkeypatch):
+def test_official_refresh_retires_unchanged_descriptors_outside_provided_range(data_root, monkeypatch, serve_github_snapshot):
     old = package_path(SCOPE, "2004")
     edited = package_path(SCOPE, "2003")
     manual = package_path(SCOPE, "2002")
@@ -548,7 +585,7 @@ def test_official_refresh_retires_unchanged_descriptors_outside_provided_range(d
 
 
 @pytest.mark.parametrize("raw_unavailable", [False, True])
-def test_github_catalog_labels_are_available_with_both_transports(data_root, monkeypatch, raw_unavailable):
+def test_github_catalog_labels_are_available_with_both_transports(data_root, monkeypatch, raw_unavailable, serve_github_snapshot):
     mirror = install_mirror(data_root / "mirror", {ANNUAL: description(DAY, "a")})
     write(mirror, "labels.json", {"market": {"cn": "中文市场"}})
     files = {path: (mirror / path).read_bytes() for path in ("index.json", "labels.json", DATASET, ANNUAL)}
@@ -558,7 +595,7 @@ def test_github_catalog_labels_are_available_with_both_transports(data_root, mon
     assert result["packages"][0]["info_hash"] == "a" * 40
 
 
-def test_incomplete_official_archive_leaves_catalog_unchanged(data_root, monkeypatch):
+def test_incomplete_official_archive_leaves_catalog_unchanged(data_root, monkeypatch, serve_github_snapshot):
     original = install_mirror(data_root / "mirror", {ANNUAL: description(DAY, "a")})
     catalog = MagnetCatalog(data_root / "client")
     catalog.sync(original)
@@ -577,7 +614,7 @@ def test_incomplete_official_archive_leaves_catalog_unchanged(data_root, monkeyp
     assert not catalog.journal.exists()
 
 
-def test_configured_github_default_can_use_archive_and_keeps_mirror_merge_rules(data_root, monkeypatch):
+def test_configured_github_default_can_use_archive_and_keeps_mirror_merge_rules(data_root, monkeypatch, serve_github_snapshot):
     source = "https://raw.githubusercontent.com/another-publisher/open-data/stable/feeds/market/index.json"
     archive_url = "https://codeload.github.com/another-publisher/open-data/zip/stable"
     mirror = install_mirror(data_root / "mirror", {ANNUAL: description(DAY, "a")})
