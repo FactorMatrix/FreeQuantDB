@@ -1,6 +1,6 @@
 from database_helpers import database_connection
+import json
 import os
-from pathlib import Path
 
 import pytest
 
@@ -9,8 +9,8 @@ from fqdb.config import Config
 from fqdb.publish.paths import immutable_file, immutable_metadata
 from fqdb.publish.publisher import Publisher
 from fqdb.backend.services.core import Owner
-from fqdb.backend.repositories import local_delete
 from fqdb.backend.repositories.metadata import Store
+from fqdb.backend.spring import wait_native_job
 from fqdb.util import FQDBError
 from workbench_http import Workbench
 from test_contracts import DAYS, sample_frame, setup_store
@@ -155,7 +155,7 @@ def test_delete_refuses_forwarded_request_and_contained_symlink(local_packages):
     assert sibling.read_bytes() == original
 
 
-def test_delete_restores_already_staged_payload_when_later_rename_fails(local_packages, monkeypatch):
+def test_delete_restores_staged_payload_when_inventory_commit_fails(local_packages):
     client, owner = local_packages
     root = owner.config.root
     first = owner.store.active(**SCOPE)[0][0]
@@ -163,20 +163,12 @@ def test_delete_restores_already_staged_payload_when_later_rename_fails(local_pa
     historical = immutable_file(root, first)
     original = canonical.read_bytes()
     identity = preview(client)[first.period]["id"]
-    replace = os.replace
-    staged = []
-
-    def fail_second_rename(source, target):
-        if os.path.basename(target).startswith(".fqdb-delete-"):
-            if staged:
-                raise OSError("synthetic staged rename failure")
-            staged.append(source)
-        return replace(source, target)
-
-    monkeypatch.setattr(local_delete.os, "replace", fail_second_rename)
+    with database_connection(owner.store) as connection:
+        connection.execute("""CREATE TRIGGER reject_synthetic_removal BEFORE INSERT ON local_removals
+            BEGIN SELECT RAISE(ABORT, 'synthetic inventory commit failure'); END""")
     response = delete(client, identity)
-    assert response.status_code == 400 and "synthetic staged rename failure" in response.json()["error"]
-    assert staged and canonical.read_bytes() == historical.read_bytes() == original
+    assert response.status_code == 400 and "synthetic inventory commit failure" in response.json()["error"]
+    assert canonical.read_bytes() == historical.read_bytes() == original
     assert owner.store.active_revision(first.key) is not None
     assert first.info_hash in owner.store.verified_versions()
     assert not list((root / ".state" / "commits").glob("local-delete-*.json"))
@@ -196,26 +188,25 @@ def test_removal_database_failure_rolls_back_all_changes(data_root):
     assert store._storage("removal.committed", id=operation)
 
 
-def test_delete_resumes_deferred_unlink_on_restart(local_packages, monkeypatch):
-    client, owner = local_packages
+@pytest.mark.parametrize("committed", [False, True])
+def test_restart_recovers_staged_removal(local_packages, committed):
+    _, owner = local_packages
     root = owner.config.root
     first = owner.store.active(**SCOPE)[0][0]
-    identity = preview(client)[first.period]["id"]
-    unlink = Path.unlink
-
-    def sharing_violation(path, *args, **kwargs):
-        if path.name.startswith(".fqdb-delete-"):
-            raise PermissionError("synthetic sharing violation")
-        return unlink(path, *args, **kwargs)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(Path, "unlink", sharing_violation)
-        response = delete(client, identity)
-        assert response.status_code == 200 and response.json() == {"deleted": 1, "cleanup_pending": True}
-        assert not (root / first.file).exists()
-        assert owner.store.active_revision(first.key) is None
-        assert list((root / ".state" / "commits").glob("local-delete-*.json"))
-        assert Store(root).active_revision(first.key) is None
-    assert Store(root).active_revision(first.key) is None
+    payload = root / first.file
+    original = payload.read_bytes()
+    operation = "a" * 32
+    evidence, = wait_native_job("removal.observe", {"root": str(root), "groups": [[first.file]]})["groups"]
+    journal = root / ".state" / "commits" / f"local-delete-{operation}.json"
+    journal.parent.mkdir(exist_ok=True)
+    journal.write_text(json.dumps({"kind": "local_delete", "files": list(evidence.items())}))
+    payload.rename(payload.with_name(f".fqdb-delete-{operation}-0"))
+    if committed:
+        owner.store._storage("removal.commit", id=operation, keys=[first.key], identities=[first.info_hash])
+    restored = Store(root).active_revision(first.key)
+    if committed:
+        assert restored is None and not payload.exists()
+    else:
+        assert restored[0].info_hash == first.info_hash and payload.read_bytes() == original
     assert not list(root.rglob(".fqdb-delete-*"))
     assert not list((root / ".state" / "commits").glob("local-delete-*.json"))

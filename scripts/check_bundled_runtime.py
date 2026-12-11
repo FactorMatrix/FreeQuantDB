@@ -32,7 +32,8 @@ def main():
     assert assets and all((STATIC_DIR / name).stat().st_size > 0 for name in assets)
     assert callable(engine.lt.session)
     from fqdb.bt.torrents import create_metadata, info_hash, magnet_hash, make_magnet, metadata_torrent, validate_daily, verify_pieces
-    from fqdb.backend.spring import manage
+    from fqdb.backend.spring import manage, wait_native_job
+    from fqdb.util import install_immutable
 
     with tempfile.TemporaryDirectory(prefix="fqdb-java-torrent-") as directory:
         sample = Path(directory) / "synthetic.parquet"
@@ -115,6 +116,19 @@ def main():
         manage("job.create", {"path": str(initialized), "id": "job", "kind": "check", "args": {}})
         assert manage("job.update", {"path": str(initialized), "id": "job", "values": {"status": "running"}})
         assert manage("job.get", {"path": str(initialized), "id": "job"})["status"] == "running"
+        removal = Path(directory) / "本地删除"
+        manage("registry.initialize", {"path": str(removal / ".state/state/index.sqlite3")})
+        payload = removal / "data/synthetic.parquet"
+        payload.parent.mkdir()
+        payload.write_bytes(b"synthetic removal")
+        version = removal / ".state/history/synthetic.parquet"
+        install_immutable(payload, version)
+        names = [path.relative_to(removal).as_posix() for path in (payload, version)]
+        observed, = wait_native_job("removal.observe", {"root": str(removal), "groups": [names]})["groups"]
+        assert observed[names[0]][:2] == observed[names[1]][:2]
+        assert wait_native_job("removal.execute", {"root": str(removal), "files": list(observed.items()),
+                                                  "keys": [], "identities": []})["cleaned"]
+        assert not payload.exists() and not version.exists()
 
     requests = {
         "-1": {"generation": "SYNTHETIC-install", "today": "2025-01-02"},

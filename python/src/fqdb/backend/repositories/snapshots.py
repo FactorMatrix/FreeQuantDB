@@ -6,6 +6,7 @@ from pathlib import Path
 
 from filelock import FileLock
 
+from fqdb.backend.spring import wait_native_job
 from fqdb.catalog.models import Entry
 from fqdb.layout import runtime_path
 from fqdb.publish.paths import atomic_link, immutable_file, install_bt_snapshot, install_snapshot, journal_path
@@ -20,12 +21,10 @@ class SnapshotRepository(EntryRepository):
             return
         with FileLock(runtime_path(self.root, "state") / "market-publish.lock", timeout=30):
             for path in commits.glob("*.json"):
-                body = json.loads(path.read_text())
-                if body.get("kind") == "local_delete":
-                    from .local_delete import recover_local_deletion
-
-                    recover_local_deletion(self, path, body)
+                if path.name.startswith("local-delete-"):
+                    wait_native_job("removal.recover", {"root": str(self.root), "journal": path.name})
                     continue
+                body = json.loads(path.read_text())
                 candidate = Entry(**body["new"]).validate(self.root)
                 active = self.active_revision(candidate.key)
                 current = (

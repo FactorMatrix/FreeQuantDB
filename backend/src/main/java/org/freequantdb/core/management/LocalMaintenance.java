@@ -19,7 +19,7 @@ import java.util.regex.Pattern;
 
 import org.springframework.stereotype.Service;
 
-/** Plans local deletions; filesystem stamps, native teardown and SQLite writes are observed or applied by Python. */
+/** Plan authorized local deletions from current filesystem and transfer evidence. */
 @Service
 public class LocalMaintenance implements ManagementDomain {
     private static final Pattern ID = Pattern.compile("[a-f0-9]{64}");

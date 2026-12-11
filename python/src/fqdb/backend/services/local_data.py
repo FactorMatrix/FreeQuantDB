@@ -8,8 +8,7 @@ from filelock import FileLock
 from fqdb.catalog.magnet_manifest import scope_identity
 from fqdb.catalog.models import period_bounds
 from fqdb.layout import runtime_path
-from fqdb.backend.repositories.local_delete import checked_path, file_stamp, remove_local_files
-from fqdb.backend.spring import manage
+from fqdb.backend.spring import manage, wait_native_job
 from fqdb.util import FQDBError
 
 
@@ -40,22 +39,26 @@ class LocalData:
                 key: package[key] for key in ("period_kind", "period", "start_date", "end_date")
             })
 
-        observations, physical = [], {}
+        groups = []
         for relative, description in descriptions.items():
             entries = revisions[relative]
             identities = sorted(entry.info_hash for entry in entries)
             basename = Path(relative).name
             names = [relative, *(f".state/history/{identity}/{basename}" for identity in identities)]
-            try:
-                data = self._existing(names)
-                if not data:
-                    continue
-                staging = self._existing(f".state/staging/{identity}/{basename}" for identity in identities)
-                files = data | staging | self._existing(f".state/state/{identity}.fastresume" for identity in identities)
-            except FQDBError:
-                # Unsafe files have no selectable deletion identity.
-                continue
+            staging = [f".state/staging/{identity}/{basename}" for identity in identities]
+            resume = [f".state/state/{identity}.fastresume" for identity in identities]
             key = entries[0].key if entries else self._key(dataset, frequency, description)
+            groups.append((relative, description, key, identities, names, staging, resume))
+        if not groups:
+            return {}
+        snapshots = wait_native_job("removal.observe", {
+            "root": str(self.root), "groups": [data + stage + resume for *_, data, stage, resume in groups],
+        })["groups"]
+        observations, physical = [], {}
+        for (relative, description, key, identities, names, stage, _), files in zip(groups, snapshots, strict=True):
+            if not files or not (data := {name: files[name] for name in names if name in files}):
+                continue
+            staging = {name: files[name] for name in stage if name in files}
             observations.append({
                 "path": relative, "key": key, "description": description, "identities": identities,
                 "data": data, "staging": staging,
@@ -73,9 +76,6 @@ class LocalData:
         kind, period = package["period_kind"], package["period"]
         partition = period_bounds(kind, period)[0] if kind == "day" else f"{kind}:{period}"
         return dataset, frequency, partition
-
-    def _existing(self, names):
-        return {name: stamp for name in names if (stamp := file_stamp(checked_path(self.root, name))) is not None}
 
     def preview(self, dataset, frequency):
         with self.owner.config.pin(), self.owner.storage_lock:
@@ -102,10 +102,10 @@ class LocalData:
                 owner.seeding.storage_changed(identity)
             files = {name: stamp for plan in selected for name, stamp in plan[3].items()}
             owner.config.check_available()
-            try:
-                cleaned = remove_local_files(self.store, files, keys, identities)
-            except PermissionError as exc:
-                raise FQDBError("本地文件正在被占用，请关闭正在读取它的程序后重试。") from exc
+            cleaned = wait_native_job("removal.execute", {
+                "root": str(self.root), "files": list(files.items()),
+                "keys": sorted(keys), "identities": sorted(identities),
+            })["cleaned"]
         result = {"deleted": len(selected)}
         if not cleaned:
             result["cleanup_pending"] = True

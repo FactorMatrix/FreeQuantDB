@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
+from zipfile import ZipFile
 
 from setuptools import Distribution, find_packages, setup
 from setuptools.command.bdist_wheel import bdist_wheel
@@ -18,7 +19,7 @@ ROOT = Path(__file__).resolve().parent
 PACKAGE_JAR = Path("fqdb/_jvm/fqdb-core.jar")
 
 
-def copy_core(package_root):
+def copy_core(package_root, *, wheel=False):
     jar = ROOT / "python/src" / PACKAGE_JAR
     if not jar.is_file():
         maven = shutil.which("mvn")
@@ -36,7 +37,42 @@ def copy_core(package_root):
     destination = Path(package_root) / PACKAGE_JAR
     destination.parent.mkdir(parents=True, exist_ok=True)
     if not destination.exists() or not destination.samefile(jar):
+        if wheel:
+            copy_platform_core(jar, destination)
+        else:
+            shutil.copyfile(jar, destination)
+
+
+def copy_platform_core(jar, destination):
+    machine = platform.machine().lower()
+    if sys.platform == "win32" and machine in ("amd64", "x86_64"):
+        torrent, sqlite = "windows", "windows"
+    elif sys.platform == "linux" and machine in ("amd64", "x86_64"):
+        torrent, sqlite = "linux-x86_64", "linux"
+    elif sys.platform == "linux" and machine in ("arm64", "aarch64"):
+        torrent, sqlite = "linux-arm64", "linux"
+    else:
         shutil.copyfile(jar, destination)
+        return
+    native_torrent = re.compile(r"BOOT-INF/lib/jlibtorrent-(windows|linux-arm64|linux-x86_64)-.+\.jar")
+    native_sqlite = re.compile(r"BOOT-INF/lib/sqlite-jdbc-.+-natives-(linux|windows)\.jar")
+    with ZipFile(jar) as source:
+        excluded = set()
+        for name in source.namelist():
+            torrent_match = native_torrent.fullmatch(name)
+            sqlite_match = native_sqlite.fullmatch(name)
+            if (torrent_match and torrent_match[1] != torrent) or (sqlite_match and sqlite_match[1] != sqlite):
+                excluded.add(name)
+        with ZipFile(destination, "w") as output:
+            for member in source.infolist():
+                if member.filename in excluded:
+                    continue
+                body = source.read(member)
+                if member.filename == "BOOT-INF/classpath.idx":
+                    remove_lines = {f'- "{name}"'.encode() for name in excluded}
+                    body = b"".join(line for line in body.splitlines(keepends=True) if line.strip() not in remove_lines)
+                # Spring Boot opens nested dependencies in place. Preserve stored entries.
+                output.writestr(member, body)
 
 
 def link_runtime(destination):
@@ -87,7 +123,7 @@ class BuildPy(build_py):
                 destination = Path(self.build_lib) / "fqdb/frontend/static" / source.relative_to(assets)
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(source, destination)
-        copy_core(self.build_lib)
+        copy_core(self.build_lib, wheel=not self.editable_mode)
         if not self.editable_mode:
             link_runtime((Path(self.build_lib) / PACKAGE_JAR).parent / "runtime")
 
