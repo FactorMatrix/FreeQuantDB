@@ -1,16 +1,20 @@
-from datetime import date
 from functools import lru_cache
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from fqdb.backend.spring import manage
+from fqdb.backend.query_rules import symbol_patterns
+from fqdb.backend.spring import manage, wait_native_job
 
+import pandas as pd
+import pyarrow as pa
 import pyarrow.compute as pc
-import pyarrow.parquet as pq
 
 from ..bt.torrents import torrent_cache_path, validate_daily, verify_pieces
 from ..publish.paths import resolve_file
-from ..schema.trading_days import minute_day_groups
+from ..schema.assets import asset_contract, market_contract
+from ..schema.digest import logical_digest
 from ..util import FQDBError, sha256
-from .quality import validate
+from .quality import RULES
 
 
 def parquet_days(parquet, start=None, end=None, *, ordered_mixed_groups=None):
@@ -44,86 +48,61 @@ def parquet_days(parquet, start=None, end=None, *, ordered_mixed_groups=None):
     return groups
 
 
-def _validate_physical_order(parquet, columns):
-    previous = None
-    for batch in parquet.iter_batches(batch_size=65536, columns=columns):
-        keys = list(batch.to_pandas()[columns].itertuples(index=False, name=None))
-        if (
-            keys != sorted(keys)
-            or any(a == b for a, b in zip(keys, keys[1:]))
-            or (keys and previous is not None and keys[0] <= previous)
-        ):
-            raise FQDBError("Physical market primary keys must be globally sorted and unique")
-        if keys:
-            previous = keys[-1]
+def _spec(schema, entry):
+    contract = asset_contract(schema.asset, market=schema.market)
+    sessions = {
+        date: [{"start": pd.Timestamp(item["start"]).isoformat(), "end": pd.Timestamp(item["end"]).isoformat()}
+               for item in items]
+        for date, items in schema.sessions.items()
+        if entry.frequency == "1m" and entry.start <= date <= entry.end
+    }
+    return {
+        "asset": schema.asset, "nullable": contract.nullable_fields, "checkUnits": not entry.sparse or schema.units_confirmed,
+        "confirmed": schema.units_confirmed, "units": schema.units, "volumeUnits": contract.volume_units,
+        "amountUnits": contract.amount_units or market_contract(schema.market).amount_units,
+        "priceUnits": contract.price_units, "positiveFields": contract.positive_fields,
+        "calendar": schema.calendars.get(entry.frequency) or [], "sessions": sessions,
+        "symbolPatterns": symbol_patterns(schema.asset, schema.market), "rules": schema.rules, "plugins": list(RULES),
+    }
 
 
 def _validate_parquet(path, entry, schema):
-    from ..schema.market import arrow_schema
-
     specific = schema.for_frequency(entry.frequency)
-    parquet = pq.ParquetFile(path)
-    if not parquet.schema_arrow.remove_metadata().equals(arrow_schema(specific)):
-        raise FQDBError("Physical market column order/types do not match the declared contract")
-    if entry.sparse:
-        groups = (
-            parquet_days(parquet)
-            if entry.frequency == "1d"
-            else minute_day_groups(parquet, entry.start, entry.end)
-        )
-        if groups is None:
-            return None, []
-        if not groups or min(groups) < entry.start or max(groups) > entry.end:
-            raise FQDBError("Observed trading dates must fall within the package period")
-    else:
-        groups = entry.day_groups
-        flattened = [g for indexes in groups.values() for g in indexes]
-        if set(groups) != set(entry.days) or sorted(flattened) != list(range(parquet.num_row_groups)):
-            raise FQDBError("Trading-day index must cover each row group exactly once")
-    indexed_minute = entry.sparse and entry.frequency == "1m"
-    if not indexed_minute:
-        order = ["trading_date", "instrument"] if entry.frequency == "1d" else specific.primary_key
-        _validate_physical_order(parquet, order)
-    rows = 0
-    previous_times = None
-    from ..schema.digest import logical_digest
+    request = {
+        "path": str(path), "frequency": entry.frequency, "timezone": specific.timezone, "fields": specific.fields,
+        "sparse": entry.sparse, "rows": entry.rows, "first": entry.start, "last": entry.end, "days": entry.days,
+        "groups": entry.day_groups, "spec": _spec(specific, entry),
+    }
+    if entry.sparse and not set(specific.rules).intersection(RULES):
+        result = wait_native_job("file_quality.inspect", request)
+        return (None, []) if result.get("unindexed") else (result["rows"], result["days"])
 
-    for d, indexes in sorted(groups.items()):
-        # One trading day bounds memory even for a multi-year client catalogue.
-        raw = parquet.read_row_groups(indexes)
-        if entry.sparse and entry.frequency == "1d":
-            raw = raw.filter(pc.equal(raw["trading_date"], date.fromisoformat(d)))
-        raw = raw.to_pandas()
-        data = validate(
-            raw,
-            specific,
-            d,
-            frequency=entry.frequency,
-            trading_dates=[d] * len(raw),
-            check_units=not entry.sparse or schema.units_confirmed,
-        )
-        if len(data) != len(raw):
-            raise FQDBError("Duplicate keys stored in physical market data")
-        if list(raw[specific.primary_key].itertuples(index=False, name=None)) != list(
-            data[specific.primary_key].itertuples(index=False, name=None)
-        ):
-            raise FQDBError("Physical market primary keys are not sorted within a trading day")
-        if indexed_minute:
-            # Row groups can be ordered by trading day. A symbol's time ranges must still be disjoint.
-            bounds = data.groupby("instrument", sort=False)[specific.primary_key[1]].agg(["first", "last"])
-            if previous_times is not None and bounds["first"].le(previous_times.reindex(bounds.index)).any():
-                raise FQDBError("Duplicate or conflicting trading-day primary keys in minute Parquet")
-            previous_times = (
-                bounds["last"] if previous_times is None else bounds["last"].combine_first(previous_times)
-            )
-        if not entry.sparse and logical_digest(data, specific) != entry.daily_sources[d]:
-            raise FQDBError("Trading-day row-group index or source digest contradicts physical content")
-        rows += len(data)
-    if entry.rows is not None and rows != entry.rows:
-        raise FQDBError("Manifest row count does not match physical market data")
-    if entry.sparse and rows != parquet.metadata.num_rows:
-        raise FQDBError("Observed trading dates do not account for all physical rows")
-    return rows, sorted(groups)
+    opened = wait_native_job("file_quality.open", request)
+    if opened.get("unindexed"):
+        return None, []
+    handle = {"id": opened["id"]}
+    try:
+        with TemporaryDirectory(prefix="fqdb-quality-") as temporary:
+            output = Path(temporary) / "day.arrow"
+            while True:
+                result = wait_native_job("file_quality.next", handle | {"output": str(output)})
+                if result.get("complete"):
+                    return result["rows"], result["days"]
+                with pa.OSFile(str(output)) as source, pa.ipc.open_stream(source) as ipc:
+                    data = ipc.read_all().to_pandas()
+                output.unlink()
+                data["instrument"] = data.instrument.astype("string")
+                date = result["date"]
+                data.attrs = {"trading_dates": [date] * len(data)}
+                failures = [error for plugin in result["plugins"] for error in RULES[plugin["name"]](data)]
+                if failures:
+                    raise FQDBError("; ".join(failures))
+                # This is the existing canonical PyArrow IPC digest. Java Arrow IPC is
+                # only the transport for the already decoded day and cannot sign manifests.
+                if not entry.sparse and logical_digest(data, specific) != entry.daily_sources[date]:
+                    raise FQDBError("Trading-day row-group index or source digest contradicts physical content")
+    finally:
+        wait_native_job("file_quality.close", handle)
 
 
 def validate_parquet(path, entry, schema):

@@ -122,3 +122,33 @@ def test_explicit_repair_replaces_only_corrupt_current_snapshot(data_root):
     with pytest.raises(FQDBError, match="trusted manifest"):
         store.stage_entry(entry, bad)
     assert visible.read_bytes() == history.read_bytes() == original
+
+
+def test_java_quality_keeps_exact_nullable_digest_and_python_check_callback(data_root, monkeypatch):
+    import pyarrow.parquet as pq
+
+    from fqdb.validation.quality import RULES
+
+    store = Store(Config(data_root).ensure().root)
+    day = "2026-11-13"
+    schema = market_schema("index", days=[day], symbols=["SYNTH.INDX"])
+    schema.rules = [*schema.rules, "synthetic_callback"]
+    calls = []
+
+    def user_check(frame):
+        calls.append((frame.instrument.tolist(), frame.attrs["trading_dates"]))
+        return []
+
+    monkeypatch.setitem(RULES, "synthetic_callback", user_check)
+    store.register(schema)
+    frame = market_frame("index", days=[day], symbols=["SYNTH.INDX"]).assign(prev_close=float("nan"))
+    Publisher(store).publish(schema.id, "1d", frame)
+    entry, = store.entries()
+    calls.clear()
+
+    def no_python_parquet(*args, **kwargs):
+        pytest.fail("The verifier must not decode the package a second time with PyArrow")
+
+    monkeypatch.setattr(pq.ParquetFile, "__init__", no_python_parquet)
+    assert validate_parquet(store.root / entry.file, entry, schema) == 1
+    assert calls == [(["SYNTH.INDX"], [day])]
