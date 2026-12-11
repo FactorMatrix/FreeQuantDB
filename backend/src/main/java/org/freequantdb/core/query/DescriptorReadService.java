@@ -1,7 +1,5 @@
 package org.freequantdb.core.query;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import jakarta.annotation.PreDestroy;
 import org.apache.arrow.vector.types.pojo.Field;
 import org.apache.parquet.example.data.simple.convert.GroupRecordConverter;
 import org.apache.parquet.hadoop.ParquetFileReader;
@@ -11,12 +9,9 @@ import org.apache.parquet.io.SeekableInputStream;
 import org.apache.parquet.schema.LogicalTypeAnnotation;
 import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.schema.Type;
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.management.ManagementDomain;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -32,42 +27,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 /** Read independently defined public schemas without relying on a built-in market contract. */
 @Service
-public class DescriptorReadService implements ManagementDomain {
-    private final ObjectMapper mapper;
-    private final AsyncOperations jobs;
-    private final ExecutorService readers = Executors.newFixedThreadPool(2);
-
-    public DescriptorReadService(ObjectMapper mapper, AsyncOperations jobs) {
-        this.mapper = mapper;
-        this.jobs = jobs;
-    }
-
-    @Override
-    public Set<String> operations() { return Set.of("descriptor.parquet_page", "descriptor.parquet_instruments", "descriptor.parquet_schema"); }
-
-    @Override
-    public Object handle(String operation, Map<String, Object> args) {
-        return jobs.submit(readers, () -> {
-            try {
-                return switch (operation) {
-                    case "descriptor.parquet_page" -> page(mapper.convertValue(args, Query.class));
-                    case "descriptor.parquet_instruments" -> instruments(mapper.convertValue(args, Instruments.class));
-                    default -> schema(mapper.convertValue(args, Schemas.class));
-                };
-            } catch (IOException error) {
-                throw new UncheckedIOException(error.getMessage(), error);
-            }
-        });
-    }
-
-    @PreDestroy void close() { readers.shutdownNow(); }
-
+public class DescriptorReadService {
     record Descriptor(List<String> fields, String instrument, String time) {}
     record Evidence(String root, String file, String identity, Long size, Long modified, String sha256, boolean changed) {}
     record Package(Evidence evidence, Set<LocalDate> days) {}
@@ -76,7 +40,7 @@ public class DescriptorReadService implements ManagementDomain {
     record Instruments(Descriptor descriptor, Evidence evidence, List<String> known) {}
     record Schemas(Descriptor descriptor, String root, List<String> files) {}
 
-    private Map<String, Object> schema(Schemas request) throws IOException {
+    Map<String, Object> schema(Schemas request) throws IOException {
         var root = Path.of(request.root()).toRealPath();
         var descriptor = request.descriptor();
         for (String file : request.files()) {
@@ -88,8 +52,20 @@ public class DescriptorReadService implements ManagementDomain {
                 if (!physical.getFields().stream().map(Type::getName).toList().equals(descriptor.fields())) continue;
                 var arrow = ParquetAccess.arrowFields(header);
                 if (ParquetAccess.stringKey(physical.getType(descriptor.instrument()), arrow.get(descriptor.instrument()))
-                        && ParquetAccess.timeKey(physical.getType(descriptor.time()), arrow.get(descriptor.time())))
-                    return Map.of("schema", ParquetAccess.serializedSchema(header));
+                        && ParquetAccess.timeKey(physical.getType(descriptor.time()), arrow.get(descriptor.time()))) {
+                    var fields = arrow.isEmpty()
+                            ? new org.apache.parquet.arrow.schema.SchemaConverter(true).fromParquet(physical).getArrowSchema().getFields()
+                            : List.copyOf(arrow.values());
+                    var types = new LinkedHashMap<String,String>();
+                    var result = new LinkedHashMap<String,Object>();
+                    for (var field : fields) {
+                        types.put(field.getName(),ArrowFieldLabels.label(field));
+                        if (field.getName().equals(descriptor.time()) && field.getType() instanceof org.apache.arrow.vector.types.pojo.ArrowType.Timestamp stamp)
+                            result.put("timezone",stamp.getTimezone());
+                    }
+                    result.put("fields",types);
+                    return result;
+                }
             } catch (IOException | RuntimeException ignored) {
                 // A stale package should not hide an available schema from a different package.
             }
@@ -97,7 +73,7 @@ public class DescriptorReadService implements ManagementDomain {
         return Map.of();
     }
 
-    private Map<String, Object> instruments(Instruments request) throws IOException {
+    Map<String, Object> instruments(Instruments request) throws IOException {
         var symbols = new TreeSet<String>();
         String instrument = request.descriptor().instrument();
         try (var source = Snapshot.open(request.descriptor(), request.evidence())) {
@@ -119,10 +95,10 @@ public class DescriptorReadService implements ManagementDomain {
                 }
             }
         }
-        return Map.of("symbols", symbols);
+        return Map.of("symbols", symbols, "projection", List.of(instrument));
     }
 
-    private Map<String, Object> page(Query in) throws IOException {
+    Map<String, Object> page(Query in) throws IOException {
         var rows = new ArrayList<Map<String, Object>>();
         long skips = in.offset();
         String instrumentName = in.descriptor().instrument(), timeName = in.descriptor().time();

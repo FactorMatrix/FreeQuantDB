@@ -23,7 +23,7 @@ import java.util.List;
 import java.util.Map;
 
 /** Writes only projected query results, with the exact timezone and nullable types. */
-final class ArrowMarketOutput implements AutoCloseable {
+final class ArrowMarketOutput implements MarketOutput {
     private static final int BATCH_ROWS = 8192;
     private final RootAllocator allocator = new RootAllocator();
     private final VectorSchemaRoot root;
@@ -60,14 +60,14 @@ final class ArrowMarketOutput implements AutoCloseable {
         });
     }
 
-    void project(List<String> projection) {
+    public void project(List<String> projection) {
         if (!projection.equals(scanColumns)) {
             scanColumns = projection;
             positions = columns.stream().mapToInt(projection::indexOf).toArray();
         }
     }
 
-    void append(Group row) throws IOException {
+    public void append(Group row) throws IOException {
         if (rows == BATCH_ROWS) flush();
         var vectors = root.getFieldVectors();
         for (int i = 0; i < positions.length; i++) {
@@ -93,7 +93,7 @@ final class ArrowMarketOutput implements AutoCloseable {
         rows = 0;
     }
 
-    void finish() throws IOException {
+    public void finish() throws IOException {
         flush();
         writer.end();
     }

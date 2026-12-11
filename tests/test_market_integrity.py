@@ -152,3 +152,26 @@ def test_java_quality_keeps_exact_nullable_digest_and_python_check_callback(data
     monkeypatch.setattr(pq.ParquetFile, "__init__", no_python_parquet)
     assert validate_parquet(store.root / entry.file, entry, schema) == 1
     assert calls == [(["SYNTH.INDX"], [day])]
+
+    from fqdb.backend.services.checks import Checks
+
+    calls.clear()
+    monkeypatch.setattr(store, "dataset", lambda *_: pytest.fail("Audit codec queried the registry again"))
+    audit = Checks(store, None, None).check(schema.id, "1d", deep=True)
+    assert audit["files"][0]["quality"] == "verified"
+    assert calls == [(["SYNTH.INDX"], [day])]
+
+
+def test_repair_rejects_whole_batch_with_untrusted_second_entry(data_root):
+    from fqdb.backend.services.checks import Checks
+
+    _, store, schema, _ = prepared(data_root, periods=False)
+    checks = Checks(store, None, lambda _: pytest.fail("A rejected repair scheduled a download"))
+    for entry in store.entries():
+        (data_root / entry.file).unlink()
+    report = checks.check(schema.id, "1m")
+    assert len(report["files"]) == 2
+    report["files"][1]["entry"]["magnet"] = "SYNTHETIC-untrusted"
+    with pytest.raises(FQDBError, match="Repair entry is not trusted"):
+        checks.repair(report, dry_run=False)
+    assert store.tasks() == []

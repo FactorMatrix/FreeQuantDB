@@ -21,7 +21,7 @@ class Checks:
             "deep": deep, "plugins": list(RULES), "contract": quality_contract(dataset), **scope,
         })
         cursor = {"id": begin["cursor"]}
-        request, schema = cursor, None
+        request = cursor
         try:
             if progress:
                 progress(0, begin["total"], "checking local packages")
@@ -33,10 +33,8 @@ class Checks:
                     progress(reply["done"], reply["total"], "checking local packages")
                 request = cursor
                 if "callback" in reply:
-                    if schema is None:
-                        schema = self.store.dataset(dataset).for_frequency(frequency)
                     entry = Entry(**reply["entry"])
-                    answer = codec_answer(reply["callback"], entry, schema, self.store.root)
+                    answer = codec_answer(reply["callback"], entry, self.store.root)
                     request = cursor | {"answer": answer}
         finally:
             manage("quality.audit_close", cursor)

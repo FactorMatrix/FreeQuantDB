@@ -83,6 +83,10 @@ public class MarketReadService implements ManagementDomain {
                        Long startTime, Long endTime, Long limit, long offset, String output) {}
 
     Map<String, Object> read(ReadRequest in) throws IOException {
+        return read(in, null);
+    }
+
+    Map<String,Object> read(ReadRequest in, Boolean csv) throws IOException {
         boolean daily = in.frequency().equals("1d");
         String time = daily ? "trading_date" : "datetime";
         boolean fast = in.all() && in.limit() != null;
@@ -96,7 +100,8 @@ public class MarketReadService implements ManagementDomain {
         var output = in.selected();
         var state = new ReadState(in, daily, fast);
 
-        try (var arrow = new ArrowMarketOutput(Path.of(in.output()), output, in.fields(), in.timezone());
+        try (MarketOutput arrow = csv == null ? new ArrowMarketOutput(Path.of(in.output()), output, in.fields(), in.timezone())
+                : new MarketPageOutput(in, csv);
              var sources = new SourceReader(in.fields(), in.timezone())) {
             for (var day : in.days().stream().sorted(Comparator.comparing(TradingDay::date)).toList()) {
                 var file = sources.open(day.path());
@@ -157,9 +162,11 @@ public class MarketReadService implements ManagementDomain {
             arrow.finish();
             var metadata = state.report();
             boolean reorder = state.order != null && state.order.write(Path.of(in.output()).resolveSibling("order.i64"));
-            return Map.of("hasMore", state.hasMore, "metadata", metadata, "groupsRead", state.groupsRead,
+            var result = new java.util.LinkedHashMap<String,Object>(Map.of("hasMore", state.hasMore, "metadata", metadata, "groupsRead", state.groupsRead,
                     "filesOpened", sources.opens, "projection", output, "rowsRead", state.rowsRead,
-                    "reorder", reorder);
+                    "reorder", reorder));
+            if (arrow instanceof MarketPageOutput page) result.put("records",page.records);
+            return result;
         }
     }
 
@@ -208,7 +215,7 @@ public class MarketReadService implements ManagementDomain {
         }
 
         boolean accept(Group row, TradingDay day, long epoch, int timeColumn, int instrument, boolean filterDay,
-                       Set<String> seen, Map<String, Long> counts, ArrowMarketOutput arrow) throws IOException {
+                       Set<String> seen, Map<String, Long> counts, MarketOutput arrow) throws IOException {
             if (filterDay && (row.getFieldRepetitionCount(timeColumn) == 0 || row.getInteger(timeColumn, 0) != epoch))
                 return false;
             long stamp = 0;

@@ -64,6 +64,7 @@ final class TorrentSession implements AutoCloseable {
     private int nextSeed;
     private double checkUploadsAt;
     private Integer overlayPort;
+    private String lastListenEvent;
     private TorrentSessionPriority priority;
     private boolean closed;
 
@@ -132,7 +133,9 @@ final class TorrentSession implements AutoCloseable {
             }
         }
         if (overlayPort == null)
-            throw new IllegalArgumentException("No confirmed overlay TCP listener on " + overlay);
+            throw new IllegalArgumentException("No confirmed overlay TCP listener on " + overlay + " (port="
+                    + nativeSession.listen_port() + ", listening=" + nativeSession.is_listening() + ", configured="
+                    + settings().get("listen_interfaces") + ", event=" + lastListenEvent + ")");
     }
 
     synchronized boolean confirmBoundOverlay() throws IOException {
@@ -615,6 +618,8 @@ final class TorrentSession implements AutoCloseable {
         nativeSession.pop_alerts(nativeAlerts);
         for (var base : nativeAlerts) {
             var alert = Alerts.cast(base);
+            if (overlay != null && alert instanceof ListenSucceededAlert listen)
+                lastListenEvent = listen.socketType() + " " + listen.address() + ":" + listen.port();
             if (alert instanceof ListenSucceededAlert listen && listen.socketType() == SocketType.TCP) {
                 var ip = listen.address().toString();
                 if (ip.equals("127.0.0.1") || ip.equals("0.0.0.0")) loopbackPort = listen.port();

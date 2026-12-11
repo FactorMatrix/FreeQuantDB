@@ -125,13 +125,18 @@ public class TorrentValidation implements ManagementDomain {
                 throw new IllegalArgumentException("Could not read cached torrent metadata: " + error.getMessage(), error);
             }
         } else if (args.get("metadata") instanceof String encoded) {
-            if (encoded.length() > (MAX_METADATA + 2) / 3 * 4)
-                throw new IllegalArgumentException("Torrent metadata too large");
-            metadata = Base64.getDecoder().decode(encoded);
+            metadata = decodeMetadata(encoded);
         } else {
             throw new IllegalArgumentException("Missing torrent metadata");
         }
         return checkedMetadata(metadata, identity, name, args.get("size"), Boolean.TRUE.equals(args.get("trackers")));
+    }
+
+    public static byte[] decodeMetadata(String encoded) {
+        if (encoded == null) throw new IllegalArgumentException("Missing torrent metadata");
+        if (encoded.length() > (MAX_METADATA + 2) / 3 * 4)
+            throw new IllegalArgumentException("Torrent metadata too large");
+        return Base64.getDecoder().decode(encoded);
     }
 
     public static Map<String, Object> checkedMetadata(byte[] metadata, String identity, String expectedName,

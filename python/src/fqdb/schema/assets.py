@@ -60,6 +60,18 @@ MARKET_CONTRACTS = {
 }
 
 
+_BUILTIN_ASSETS = {(market, asset): contract for market, geo in MARKET_CONTRACTS.items()
+                   for asset, contract in geo.assets.items()}
+
+
+def symbol_overrides():
+    """Marshal process-local symbol contracts when a caller extends the bundled registry."""
+    return {f"{market}/{asset}": {venue: spec.exchange_patterns.get(venue, spec.symbol_pattern).pattern
+                                  for venue in spec.exchanges}
+            for market, geo in MARKET_CONTRACTS.items() for asset, spec in geo.assets.items()
+            if spec is not _BUILTIN_ASSETS.get((market, asset))}
+
+
 def dataset_parts(dataset: str) -> tuple[str, str, str]:
     return _parts(dataset if isinstance(dataset, str) else None)
 

@@ -20,6 +20,9 @@ import static org.freequantdb.core.catalog.CatalogPresentation.objects;
 /** Join published packages with local inventory and the worker's authorized transfer session in one JVM. */
 @Service
 public class CatalogInspection implements ManagementDomain {
+    private final java.util.concurrent.ExecutorService queryWorkers = java.util.concurrent.Executors.newFixedThreadPool(2);
+    @jakarta.annotation.PreDestroy void stopQueries() { queryWorkers.shutdownNow(); }
+
     private final LocalCatalogScan scanner;
     private final InventoryQueryStorage inventory;
     private final TransferWorker transfers;
@@ -27,9 +30,12 @@ public class CatalogInspection implements ManagementDomain {
     private final AsyncOperations jobs;
     private final CoverageService coverage;
     private final CatalogPresentation presentation;
+    private final LocalCatalogFiles files;
+    private final org.freequantdb.core.query.WorkbenchQueries queries;
 
     public CatalogInspection(LocalCatalogScan scanner, InventoryQueryStorage inventory, TransferWorker transfers,
-                             TaskStorage tasks, AsyncOperations jobs, CoverageService coverage, CatalogPresentation presentation) {
+                             TaskStorage tasks, AsyncOperations jobs, CoverageService coverage, CatalogPresentation presentation,
+                             LocalCatalogFiles files, org.freequantdb.core.query.WorkbenchQueries queries) {
         this.scanner = scanner;
         this.inventory = inventory;
         this.transfers = transfers;
@@ -37,6 +43,8 @@ public class CatalogInspection implements ManagementDomain {
         this.jobs = jobs;
         this.coverage = coverage;
         this.presentation = presentation;
+        this.files = files;
+        this.queries = queries;
     }
 
     private final Map<String,WorkbenchScopeCache> workspaces = new LinkedHashMap<>(8, .75f, true);
@@ -47,7 +55,8 @@ public class CatalogInspection implements ManagementDomain {
         return cache;
     }
     public Set<String> operations() { return Set.of("catalog.inspect_files", "workbench.catalog_rows", "workbench.catalog_summary",
-            "workbench.scope_read", "workbench.scope_browse", "workbench.invalidate_scopes"); }
+            "workbench.scope_read", "workbench.scope_browse", "workbench.invalidate_scopes",
+            "workbench.dataset", "workbench.instruments", "workbench.package", "workbench.query"); }
 
     public Object handle(String op, Map<String,Object> args) {
         var cache = workspace(args);
@@ -55,30 +64,61 @@ public class CatalogInspection implements ManagementDomain {
             if (cache != null) cache.invalidate();
             return true;
         }
-        return jobs.submit(() -> {
+        java.util.function.Supplier<Map<String,Object>> view = () -> {
             try {
                 long version = cache == null ? 0 : cache.generation();
-                if (op.equals("workbench.scope_read") || op.equals("workbench.scope_browse")) {
-                    var name = (String) args.get("scope");
-                    WorkbenchScopeCache.Loader load = () -> {
-                        var inspected = inspect(args);
-                        project(inspected, args);
-                        var index = objects(inspected, "datasets").stream().filter(i -> name.equals(i.get("scope"))).findFirst()
-                                .orElseThrow(() -> new IllegalArgumentException("数据集目录中没有 " + name));
-                        return new WorkbenchScopeCache.Scope(index, objects(inspected, "packages"));
+                String root = (String)args.get("root");
+                if (op.equals("workbench.query")) {
+                    var options = object(args,"query");
+                    var path = Path.of(root);
+                    var generation = LocalCatalogFiles.stamp(path);
+                    var index = files.queryIndex(path,(String)args.get("primary"),options);
+                    var scoped = new HashMap<>(args);
+                    scoped.put("scope",index.get("scope"));
+                    var result = queries.query(root,Path.of(database(args)),index,options,() -> scope(scoped,null).packages());
+                    if (!Objects.equals(generation,LocalCatalogFiles.stamp(path)))
+                        throw new IllegalArgumentException("磁力目录正在更新，请稍后刷新。");
+                    return result;
+                }
+                if (Set.of("workbench.scope_read", "workbench.scope_browse", "workbench.dataset", "workbench.instruments").contains(op)) {
+                    var item = scope(args,cache);
+                    if (op.equals("workbench.instruments"))
+                        return queries.instruments(root,Path.of(database(args)),item.index(),item.packages());
+                    Object value = switch(op) {
+                        case "workbench.scope_browse" -> browse(item,args);
+                        case "workbench.dataset" -> queries.dataset(root,Path.of(database(args)),item.index(),item.packages(),object(item.catalog().summary(),"stats"));
+                        default -> Map.of("index",item.index(),"packages",item.packages(),"stats",item.catalog().summary().get("stats"));
                     };
-                    var item = cache == null ? load.read() : cache.read(name, load);
-                    if (op.equals("workbench.scope_browse")) return Map.of("value", browse(item, args));
-                    return Map.of("value", Map.of("index", item.index(), "packages", item.packages(),
-                            "stats", item.catalog().summary().get("stats")));
+                    return Map.of("value",value);
                 }
                 var inspected = inspect(args);
                 if ("catalog.inspect_files".equals(op)) return Map.of("value", inspected);
                 project(inspected, args);
+                if (op.equals("workbench.package")) {
+                    var row = objects(inspected,"packages").stream().filter(p -> Objects.equals(p.get("path"),args.get("path")))
+                            .findFirst().orElseThrow(() -> new IllegalArgumentException("当前目录中没有数据包 " + args.get("path")));
+                    var index = objects(inspected,"datasets").stream().filter(i -> Objects.equals(row.get("scope"),i.get("scope")))
+                            .findFirst().orElseThrow();
+                    return Map.of("value",queries.pack(root,Path.of(database(args)),index,row));
+                }
                 if ("workbench.catalog_rows".equals(op)) return Map.of("value", inspected);
                 return Map.of("value", summary(inspected, args, cache, version));
             } catch (IOException error) { throw new UncheckedIOException(error.getMessage(), error); }
-        });
+        };
+        return op.equals("workbench.query") || op.equals("workbench.instruments")
+                ? jobs.submit(queryWorkers,view) : jobs.submit(view);
+    }
+
+    private WorkbenchScopeCache.Scope scope(Map<String,Object> args, WorkbenchScopeCache cache) throws IOException {
+        String name = (String)args.get("scope");
+        WorkbenchScopeCache.Loader load = () -> {
+            var inspected = inspect(args);
+            project(inspected,args);
+            var index = objects(inspected,"datasets").stream().filter(i -> name.equals(i.get("scope"))).findFirst()
+                    .orElseThrow(() -> new IllegalArgumentException("数据集目录中没有 " + name));
+            return new WorkbenchScopeCache.Scope(index,objects(inspected,"packages"));
+        };
+        return cache == null ? load.read() : cache.read(name,load);
     }
 
     Map<String,Object> buildOverview(Map<String,Object> args) throws IOException {
@@ -182,17 +222,29 @@ public class CatalogInspection implements ManagementDomain {
     @SuppressWarnings("unchecked")
     private static Map<String,Object> browse(WorkbenchScopeCache.Scope scope, Map<String,Object> args) {
         var input = object(args, "filters");
-        long offset = ((Number) input.get("offset")).longValue();
-        int limit = ((Number) input.get("limit")).intValue();
-        var filters = new PackageCatalog.Filters((String)input.get("year"), (String)input.get("month"),
-                (String)input.get("status"), (String)input.get("start"), (String)input.get("end"),
-                (int)Math.min(offset, scope.packages().size()), limit);
+        long offset = bounded(input.get("offset"),0,Long.MAX_VALUE);
+        int limit = (int)bounded(input.get("limit"),1,200);
+        String first = filterDate(input.get("start")), last = filterDate(input.get("end"));
+        if (first != null && last != null && first.compareTo(last)>0) throw new IllegalArgumentException("开始日期不能晚于结束日期");
+        String month = Objects.toString(input.get("month"),"");
+        if (month.length()==1) month="0" + month;
+        var filters = new PackageCatalog.Filters(Objects.toString(input.get("year"),null), month.isEmpty()?null:month,
+                (String)input.get("status"),first,last,(int)Math.min(offset,scope.packages().size()),limit);
         Map<String,Object> page;
         synchronized (scope.catalog()) { page = new LinkedHashMap<>(scope.catalog().page(filters)); }
         var positions = (List<Integer>) page.remove("positions");
         page.put("items", positions.stream().map(scope.packages()::get).toList());
         page.put("offset", offset);
         return page;
+    }
+
+    private static long bounded(Object value,long min,long max) {
+        return new java.math.BigInteger(value.toString()).min(java.math.BigInteger.valueOf(max)).max(java.math.BigInteger.valueOf(min)).longValue();
+    }
+    private static String filterDate(Object raw) {
+        String date=Objects.toString(raw,"");
+        return date.isEmpty() ? null : LocalDate.parse(date,date.matches("[0-9]{8}") ?
+                java.time.format.DateTimeFormatter.BASIC_ISO_DATE : java.time.format.DateTimeFormatter.ISO_LOCAL_DATE).toString();
     }
 
     private Map<String,Object> summary(Map<String,Object> inspected, Map<String,Object> args,

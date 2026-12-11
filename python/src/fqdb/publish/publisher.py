@@ -1,9 +1,7 @@
 """Publish and aggregate market packages for a single local store."""
 
 from base64 import b64encode
-from dataclasses import replace
 from pathlib import Path
-import shutil
 import tempfile
 
 from filelock import FileLock
@@ -11,7 +9,6 @@ import pyarrow as pa
 
 from .. import __version__
 from ..backend.spring import manage, wait_native_job
-from ..bt.torrents import make_magnet, check_metadata
 from ..catalog.magnet_manifest import ROLLUP_FORMAT, ROLLUP_PIECE_SIZE, ROLLUP_PYARROW, package_path
 from ..catalog.models import Entry
 from ..layout import runtime_path
@@ -179,30 +176,10 @@ class Publisher:
     def _publication_lock(self):
         return FileLock(runtime_path(self.store.root, "state") / "publication.lock", timeout=60)
 
-    def _stage(self, entry, path, payload):
-        wait_native_job("publication.stage", {
-            "root": str(self.store.root), "entry": entry.to_dict(), "source": str(path.absolute()),
-            "metadata": b64encode(payload).decode("ascii"),
-        })
-        if self.verify_seed is not None:
-            self.verify_seed(entry)
-
 
 def import_native_publication(store, entry, source, metadata):
-    """Explicitly import verified legacy native metadata without changing its swarm."""
-    source = Path(source)
-    entry.validate(store.root)
-    if entry.sparse or source.is_symlink() or not source.is_file() or source.name != Path(entry.file).name:
-        raise FQDBError("Migration needs a rich publication and its original single Parquet file")
-    trackers = check_metadata(metadata, entry, store.root, trackers=True)["trackers"]
-    entry = replace(entry, magnet=make_magnet(entry, trackers), torrent="")
-    publisher = Publisher(store)
-    staging = runtime_path(store.root, "staging")
-    staging.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=staging, prefix="native-import-") as directory:
-        local = Path(directory) / source.name
-        shutil.copy2(source, local)
-        with publisher._publication_lock():
-            publisher._stage(entry, local, metadata)
-            schema = store.dataset(entry.dataset).for_frequency(entry.frequency)
-            return publisher._finish(schema, {"action": "register", "entry": entry.to_dict()})
+    """Import an explicit single-file release while preserving its exact swarm identity."""
+    return wait_native_job("publication.import_native", {
+        "root": str(store.root), "entry": entry.to_dict(), "source": str(Path(source).absolute()),
+        "metadata": b64encode(metadata).decode("ascii"),
+    })["value"]

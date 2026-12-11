@@ -208,7 +208,7 @@ public final class CatalogEnrollment implements ManagementDomain {
         object(a, "days")
                 .forEach(
                         (i, days) -> {
-                            if (!covered.containsAll((List<?>) days))
+                            if (!covered.containsAll((Collection<?>) days))
                                 selected.add(Integer.parseInt(i));
                         });
         return selected;

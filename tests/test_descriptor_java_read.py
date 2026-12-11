@@ -1,5 +1,7 @@
 """Read an independently defined, verified catalog describes a native Java Parquet query."""
 
+import csv
+from io import StringIO
 from datetime import datetime
 from decimal import Decimal
 from zoneinfo import ZoneInfo
@@ -44,6 +46,9 @@ def test_descriptor_java_page_uses_local_time_and_preserves_projected_value_type
                  "start_time": "2026-11-17T15:01:00Z", "end_time": "2026-11-17T15:03:00Z",
                  "instruments": ["SYNTH-A"], "limit": 1,
                  "fields": ["reported", "integer", "attachments", "amount", "metadata"]}
+        details = client.get("/api/console/dataset", params={"dataset": dataset, "frequency": frequency})
+        assert details.status_code == 200, details.text
+        assert details.json()["schema"]["fields"] == {name: str(values.type) for name, values in fields.items()}
         first = client.post("/api/query", json=query)
         assert first.status_code == 200, first.text
         assert first.json()["records"] == [{
@@ -58,6 +63,12 @@ def test_descriptor_java_page_uses_local_time_and_preserves_projected_value_type
             "amount": "-1.20", "metadata": {"reviewed": False},
         }]
         assert second.json()["next_offset"] is None
+        exported = client.post("/api/query", json=query | {"export": True})
+        assert exported.status_code == 200, exported.text
+        header, row = list(csv.reader(StringIO(exported.text)))
+        assert header == query["fields"]
+        assert row == ["2026-11-18T00:01:00+09:00", str(2**53), '["base64:AAE=", null]', "1.20", '{"reviewed": true}']
+
     finally:
         client.close()
         owner.close()

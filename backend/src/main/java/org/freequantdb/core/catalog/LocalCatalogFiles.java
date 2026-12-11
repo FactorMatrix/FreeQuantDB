@@ -55,13 +55,7 @@ public class LocalCatalogFiles implements ManagementDomain {
                     case "catalog.read_package" -> visiblePackage(root, (String) args.get("path"));
                     case "catalog.read_range" -> range(root, scope, primary, args);
                     case "catalog.read_indexes" -> indexes(root, primary, new ArrayList<>());
-                    case "catalog.read_scope" -> {
-                        var all = indexes(root, primary, new ArrayList<>());
-                        var query = new HashMap<>(args);
-                        query.put("indexes", all);
-                        var selected = policy.handle("catalog.resolve", query);
-                        yield all.stream().filter(row -> selected.equals(row.get("scope"))).findFirst().orElseThrow();
-                    }
+                    case "catalog.read_scope" -> queryIndex(root, primary, args);
                     default -> throw new IllegalArgumentException("Unknown local catalog read");
                 };
                 if (!Objects.equals(before, stamp(root))) throw new IllegalArgumentException(CHANGING);
@@ -70,6 +64,20 @@ public class LocalCatalogFiles implements ManagementDomain {
                 throw new UncheckedIOException(e.getMessage(), e);
             }
         });
+    }
+
+    Map<String,Object> queryIndex(Path root,String primary,Map<String,Object> args) throws IOException {
+        if (args.get("dataset") instanceof String dataset && args.get("frequency") instanceof String frequency) {
+            String scope = dataset + "/" + frequency;
+            var row = index(root,indexPath(scope),primary);
+            if (row == null) throw new IllegalArgumentException("数据集目录中没有 " + scope);
+            return row;
+        }
+        var all = indexes(root,primary,new ArrayList<>());
+        var options = new HashMap<>(args);
+        options.put("indexes",all);
+        var selected = policy.handle("catalog.resolve",options);
+        return all.stream().filter(row -> selected.equals(row.get("scope"))).findFirst().orElseThrow();
     }
 
     private record Stamp(Object identity, Object modified, Object changed) {}

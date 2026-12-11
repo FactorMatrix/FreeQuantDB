@@ -41,7 +41,7 @@ public class VerifiedMarketRead implements ManagementDomain {
     public Object handle(String op, Map<String, Object> args) {
         var request = mapper.convertValue(args, Request.class);
         return jobs.submit(() -> {
-            try { return read(request); }
+            try { return read(request, null); }
             catch (IOException e) { throw new UncheckedIOException(e.getMessage(), e); }
         });
     }
@@ -75,7 +75,7 @@ public class VerifiedMarketRead implements ManagementDomain {
     record Supply(Local local, Path path, Map<String, List<Integer>> groups) {}
 
     @SuppressWarnings("unchecked")
-    private Map<String, Object> read(Request in) throws IOException {
+    Map<String, Object> read(Request in, Boolean csv) throws IOException {
         QuerySelection.checkBounds(in.first, in.last);
         if (!in.all && in.symbols.isEmpty()) throw new IllegalArgumentException("At least one instrument is required");
         var wanted = new TreeSet<String>();
@@ -158,7 +158,7 @@ public class VerifiedMarketRead implements ManagementDomain {
                     supply.groups.get(date), entry.sparse(), in.instruments.getOrDefault(date, Map.of())));
         }
         var scanned = parquet.read(new MarketReadService.ReadRequest(days, in.frequency, in.fields, in.timezone,
-                in.selected, in.symbols, in.all, in.partial, in.startTime, in.endTime, in.limit, in.offset, in.output));
+                in.selected, in.symbols, in.all, in.partial, in.startTime, in.endTime, in.limit, in.offset, in.output), csv);
         for (var hash : new HashSet<>(chosen.values())) {
             var supply = supplies.get(hash);
             if (!supply.local.matches(supply.path)) return Map.of("type", "data", "error", "Market file changed while reading: " + supply.path);
@@ -187,7 +187,7 @@ public class VerifiedMarketRead implements ManagementDomain {
         return first != null && first.compareTo(e.end_date) <= 0;
     }
 
-    private static boolean stale(Entry entry, NavigableMap<String, RangeEvidence.Child> children) {
+    static boolean stale(Entry entry, NavigableMap<String, RangeEvidence.Child> children) {
         if (!InventoryRevisions.needsChildDigests(entry.period_kind, entry.sparse())) return false;
         var range = CatalogManifest.bounds(entry.period);
         return children.subMap(range.start().toString(), true, range.end().toString(), true).values().stream()

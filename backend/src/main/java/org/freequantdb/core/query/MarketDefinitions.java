@@ -45,7 +45,8 @@ public final class MarketDefinitions implements ManagementDomain {
 
     @SuppressWarnings("unchecked")
     Map<String,String> symbolPatterns(String market, String asset) {
-        var spec = (Map<String,Object>) ((Map<?,?>)((Map<?,?>)markets.get(market)).get("assets")).get(asset);
+        if (!(markets.get(market) instanceof Map<?,?> geo) || !(geo.get("assets") instanceof Map<?,?> assets)
+                || !(assets.get(asset) instanceof Map<?,?> spec)) return Map.of();
         var overrides = (Map<String,String>) spec.get("exchange_patterns");
         var patterns = new LinkedHashMap<String,String>();
         for (var venue : (List<String>)spec.get("exchanges"))
@@ -70,11 +71,7 @@ public final class MarketDefinitions implements ManagementDomain {
         return (Map<String, String>) fields.get(form(frequency, asset, limits));
     }
 
-    Map<String,Object> qualityRequest(Path path,Map<String,Object> entry,Map<String,Object> schema,List<String> plugins,Map<String,Object> contract) {
-        String dataset = (String)entry.get("dataset"), frequency = (String)entry.get("frequency");
-        var parts = dataset.split("/");
-        var geo = AuditCoverage.map(markets.get(parts[0]));
-        var asset = AuditCoverage.map(AuditCoverage.map(geo.get("assets")).get(parts[1]));
+    public Map<String,Object> fieldsFor(Map<String,Object> schema,String dataset,String frequency) {
         var current = AuditCoverage.map(schema.get("fields"));
         var selected = new java.util.HashMap<String,Object>();
         selected.put("active",schema.get("active_frequency"));
@@ -83,7 +80,16 @@ public final class MarketDefinitions implements ManagementDomain {
         selected.put("requested",frequency);
         var fields = frequency.equals(handle("schema.frequency",selected)) ? current
                 : AuditCoverage.map(AuditCoverage.map(schema.get("frequency_fields")).get(frequency));
-        if (fields.isEmpty()) fields = new java.util.LinkedHashMap<>(columns(frequency,parts[1],false));
+        if (fields.isEmpty()) fields = new java.util.LinkedHashMap<>(columns(frequency,dataset.split("/")[1],false));
+        return fields;
+    }
+
+    Map<String,Object> qualityRequest(Path path,Map<String,Object> entry,Map<String,Object> schema,List<String> plugins,Map<String,Object> contract) {
+        String dataset = (String)entry.get("dataset"), frequency = (String)entry.get("frequency");
+        var parts = dataset.split("/");
+        var geo = AuditCoverage.map(markets.get(parts[0]));
+        var asset = AuditCoverage.map(AuditCoverage.map(geo.get("assets")).get(parts[1]));
+        var fields = fieldsFor(schema,dataset,frequency);
         var patterns = new java.util.HashMap<String,Object>();
         for(String venue : AuditCoverage.strings(asset.get("exchanges")))
             patterns.put(venue,AuditCoverage.map(asset.get("exchange_patterns")).getOrDefault(venue,asset.get("symbol_pattern")));

@@ -20,7 +20,7 @@ from fqdb.backend.repositories.metadata import Store
 from fqdb.backend.services.core import Owner
 from fqdb.util import atomic_bytes
 from gateway_helpers import loopback_config
-from test_market_range_read import _native_reads
+from fqdb.catalog import magnet
 from test_magnet_web import _index, _open
 
 
@@ -52,7 +52,16 @@ def test_blank_instrument_request_reads_only_the_projected_page(query_client, mo
     owner.store.register(schema)
     Publisher(owner.store).publish(DATASET, "1d", market_frame(days=days, symbols=SYMBOLS))
 
-    reads = _native_reads(monkeypatch)
+    reads = []
+    native_request = magnet.wait_native_job
+
+    def observed(operation, args):
+        result = native_request(operation, args)
+        if operation == "workbench.query":
+            reads.append(result)
+        return result
+
+    monkeypatch.setattr(magnet, "wait_native_job", observed)
     fields = ["close", "trading_date"]
     options = {"start_date": days[0], "end_date": days[-1], "fields": fields, "limit": 1}
     first = request(client, **options).json()
@@ -217,3 +226,24 @@ def test_blank_sparse_daily_request_filters_mixed_groups_before_applying_offset(
     assert [row["instrument"] for row in last["records"]] == SYMBOLS
     assert all(row["trading_date"].startswith(days[-1]) for row in last["records"])
     assert last["next_offset"] is None
+
+
+def test_workbench_keeps_a_registered_external_market_symbol_contract(query_client, monkeypatch):
+    import re
+    from dataclasses import replace
+
+    from fqdb.schema.assets import AssetContract, MarketContract, MARKET_CONTRACTS
+    from fqdb.schema.registry import base_dataset
+
+    client, owner = query_client
+    rules = AssetContract(("XNYS",), re.compile(r"[A-Z]+"), ("shares",), ("USD",))
+    monkeypatch.setitem(MARKET_CONTRACTS, "test", MarketContract("America/New_York", ("USD",), {"stock": rules}))
+    registered = replace(base_dataset("stock", market="test"), synthetic=True, units_confirmed=True)
+    owner.store.register(registered)
+    day = "2026-11-13"
+    frame = market_frame(days=[day], symbols=SYMBOLS).assign(instrument=["ALFA.XNYS", "BETA.XNYS"])
+    Publisher(owner.store).publish(registered.id, "1d", frame)
+    options = {"dataset": registered.id, "start_date": day, "end_date": day, "fields": ["instrument"]}
+    assert request(client, **options, instruments="ALFA.XNYS").json()["records"] == [{"instrument": "ALFA.XNYS"}]
+    rejected = client.post("/api/query", json=options | {"frequency": "1d", "instruments": "12345.XNYS"})
+    assert rejected.status_code == 400 and "instrument" in rejected.text

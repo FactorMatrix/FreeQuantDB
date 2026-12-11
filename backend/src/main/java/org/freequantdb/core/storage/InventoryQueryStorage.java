@@ -69,6 +69,30 @@ public class InventoryQueryStorage implements ManagementDomain {
         });
     }
 
+    /** Return the UI's first page of known symbols without decoding full entry bodies. */
+    @SuppressWarnings("unchecked")
+    public List<String> suggestedSymbols(Path db, String dataset, String frequency, Set<String> ids) {
+        if (ids.isEmpty()) return List.of();
+        return (List<String>) SqliteAccess.transaction(db.toString(),true,connection -> {
+            try (var sql = connection.prepareStatement("""
+                    SELECT DISTINCT symbol.value FROM json_each(?) AS requested
+                    CROSS JOIN entries AS e ON e.hash=requested.value
+                    CROSS JOIN json_each(e.body,'$.symbols') AS symbol
+                    WHERE e.dataset=? AND e.frequency=? AND symbol.type='text'
+                      AND NOT EXISTS (
+                        SELECT 1 FROM entries AS newer
+                        WHERE newer.dataset=e.dataset AND newer.frequency=e.frequency AND newer.day=e.day
+                          AND (abs(newer.version)>abs(e.version) OR newer.version=-e.version AND newer.version<0))
+                    ORDER BY symbol.value LIMIT 100
+                    """)) {
+                sql.setString(1,mapper.writeValueAsString(ids)); sql.setString(2,dataset); sql.setString(3,frequency);
+                var symbols = new ArrayList<String>();
+                try (var rows=sql.executeQuery()) { while (rows.next()) symbols.add(rows.getString(1)); }
+                return symbols;
+            }
+        });
+    }
+
     /** Query and planning use the same active, published and child revisions even during replacement. */
     public record MarketInventory(List<Map<String, Object>> published, List<Map<String, Object>> active,
                                   List<Map<String, Object>> children) {}
@@ -80,6 +104,16 @@ public class InventoryQueryStorage implements ManagementDomain {
 
     @SuppressWarnings("unchecked")
     public MarketInventory marketInventory(Path database,String dataset,String frequency,String first,String last,boolean publishedArchives) {
+        return marketInventory(database,dataset,frequency,first,last,publishedArchives,true);
+    }
+
+    public MarketInventory instrumentInventory(Path database,String dataset,String frequency) {
+        return marketInventory(database,dataset,frequency,null,null,false,false);
+    }
+
+    @SuppressWarnings("unchecked")
+    private MarketInventory marketInventory(Path database,String dataset,String frequency,String first,String last,
+                                            boolean publishedArchives,boolean includePublished) {
         var args = new LinkedHashMap<String, Object>();
         args.put("dataset", dataset);
         args.put("frequency", frequency);
@@ -87,7 +121,7 @@ public class InventoryQueryStorage implements ManagementDomain {
         args.put("last", last);
         args.put("latest", true);
         return (MarketInventory) SqliteAccess.transaction(database.toString(), true, connection -> {
-            var published = (List<Map<String, Object>>) entries(connection, args);
+            var published = includePublished ? (List<Map<String, Object>>) entries(connection, args) : List.<Map<String,Object>>of();
             var active = (List<Map<String, Object>>) active(connection, args);
             var ranges = new java.util.TreeMap<String, String>();
             var archives = new ArrayList<Map<String,Object>>();

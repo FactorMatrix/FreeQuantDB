@@ -39,23 +39,16 @@ public class PublicationReceipts implements ManagementDomain {
         this.jobs = jobs;
     }
 
-    @Override public Set<String> operations() { return Set.of("publication.write_receipts", "publication.stage"); }
+    @Override public Set<String> operations() { return Set.of("publication.write_receipts"); }
 
     @Override public Object handle(String op, Map<String,Object> args) {
         return jobs.submit(() -> {
             try {
                 Path root = Path.of((String) args.get("root")).toRealPath();
-                if (op.equals("publication.stage")) stage(root, args);
-                else try (var ignored = transactions.lock(root)) { write(root, args); }
+                try (var ignored = transactions.lock(root)) { write(root, args); }
                 return Map.of("done", true);
             } catch (IOException e) { throw new UncheckedIOException(e.getMessage(), e); }
         });
-    }
-
-    private static void stage(Path root, Map<String,Object> args) throws IOException {
-        var entry = object(args, "entry");
-        Path source = Path.of((String)args.get("source"));
-        install(root,entry,source,Base64.getDecoder().decode((String)args.get("metadata")));
     }
 
     static void install(Path root, Map<String,Object> entry, Path source, byte[] metadata) throws IOException {

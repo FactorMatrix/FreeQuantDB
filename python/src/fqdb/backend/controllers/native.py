@@ -7,7 +7,6 @@ from ...config import DataRootUnavailable, default_data_root
 from ...easytier.seed_admin import SeedAdmin, SeedAdminUnavailable
 from ..dashboard import UnknownView
 from ..desktop import capabilities, choose_directory, open_directory
-from ..query_rules import page_bounds
 from ..services.storage import list_directory, switch_directory
 from ..spring import manage
 
@@ -80,7 +79,7 @@ class WorkerPorts:
 
     def query(self, **args):
         export = args.pop("export", False)
-        limit, offset = page_bounds(args.pop("limit", 100), args.pop("offset", 0))
+        limit, offset = args.pop("limit", 100), args.pop("offset", 0)
         return self.dashboard.datasets.query(args, limit=limit, offset=offset, export=export)
 
     def action(self, name, body, bridge=None):

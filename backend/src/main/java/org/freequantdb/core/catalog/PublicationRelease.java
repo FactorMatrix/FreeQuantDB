@@ -7,6 +7,9 @@ import org.freequantdb.core.query.MarketDefinitions;
 import org.freequantdb.core.storage.InventoryQueryStorage;
 import org.freequantdb.core.storage.LocalFileEvidence;
 import org.freequantdb.core.storage.SnapshotFiles;
+import org.freequantdb.core.storage.RegistryStorage;
+import org.freequantdb.core.storage.RootFileLock;
+import org.freequantdb.core.storage.WorkerRoot;
 import org.freequantdb.core.torrent.TorrentJobs;
 import org.freequantdb.core.torrent.TorrentValidation;
 import org.springframework.stereotype.Service;
@@ -27,6 +30,7 @@ public class PublicationRelease implements ManagementDomain {
     private final PublicationSources sources;
     private final PublicationPolicy policy;
     private final InventoryQueryStorage inventory;
+    private final RegistryStorage registry;
     private final MarketDefinitions market;
     private final TorrentValidation torrents;
     private final SnapshotFiles snapshots;
@@ -34,44 +38,96 @@ public class PublicationRelease implements ManagementDomain {
 
     public PublicationRelease(LocalCatalogFiles files, CatalogTransactions catalog, PublicationReceipts receipts,
                               PublicationSources sources, PublicationPolicy policy, InventoryQueryStorage inventory,
-                              MarketDefinitions market, TorrentValidation torrents, SnapshotFiles snapshots, AsyncOperations jobs) {
+                              MarketDefinitions market, TorrentValidation torrents, SnapshotFiles snapshots, RegistryStorage registry, AsyncOperations jobs) {
         this.files = files;
         this.catalog = catalog;
         this.receipts = receipts;
         this.sources = sources;
         this.policy = policy;
         this.inventory = inventory;
+        this.registry = registry;
         this.market = market;
         this.torrents = torrents;
         this.snapshots = snapshots;
         this.jobs = jobs;
     }
 
-    @Override public Set<String> operations() { return Set.of("publication.prepare_release", "publication.finish_release"); }
+    @Override public Set<String> operations() { return Set.of("publication.prepare_release", "publication.finish_release", "publication.import_native"); }
 
     @Override public Object handle(String op, Map<String,Object> args) {
         return jobs.submit(() -> {
             try {
                 Path root = Path.of((String)args.get("root")).toRealPath();
                 if (op.equals("publication.prepare_release")) return prepare(root,args);
-                var entry = object(args, "entry");
-                String action = (String)args.get("action");
-                if (action.equals("retain")) return Map.of("value",entry);
-                try (var ignored = catalog.lock(root)) {
-                    if (action.equals("publish")) {
-                        receipts.write(root,args);
-                        return Map.of("value",entry);
-                    }
-                    if (!action.equals("register") && !action.equals("activate")) throw new IllegalArgumentException("Invalid publication action");
-                    var result = snapshots.commitPublication(root,entry,action.equals("register"), published -> {
-                        var receipt = new HashMap<>(args);
-                        receipt.put("entry",published);
-                        receipts.write(root,receipt);
-                    });
-                    return Map.of("value",result);
-                }
+                if (op.equals("publication.import_native")) return importNative(root,args);
+                return finish(root,args);
             } catch (IOException error) { throw new UncheckedIOException(error.getMessage(),error); }
         });
+    }
+
+    private Map<String,Object> finish(Path root, Map<String,Object> args) throws IOException {
+        var entry = object(args, "entry");
+        String action = (String)args.get("action");
+        if (action.equals("retain")) return Map.of("value",entry);
+        try (var ignored = catalog.lock(root)) {
+            if (action.equals("publish")) {
+                receipts.write(root,args);
+                return Map.of("value",entry);
+            }
+            if (!action.equals("register") && !action.equals("activate")) throw new IllegalArgumentException("Invalid publication action");
+            var result = snapshots.commitPublication(root,entry,action.equals("register"), published -> {
+                var receipt = new HashMap<>(args);
+                receipt.put("entry",published);
+                receipts.write(root,receipt);
+            });
+            return Map.of("value",result);
+        }
+    }
+
+    private Map<String,Object> importNative(Path root, Map<String,Object> args) throws IOException {
+        var guard = WorkerRoot.forNativeSession(root);
+        var entry = new LinkedHashMap<>(object(args,"entry"));
+        String database = LocalFileEvidence.checked(root,".state/state/index.sqlite3").toString();
+        String dataset = (String)entry.get("dataset"), frequency = (String)entry.get("frequency");
+        EntryContract.validate(entry,market,database);
+        Path source = Path.of((String)args.get("source"));
+        String name = SnapshotFiles.immutable(root,entry).getFileName().toString();
+        if (Integer.valueOf(2).equals(entry.get("schema_version")) || !Files.isRegularFile(source,LinkOption.NOFOLLOW_LINKS)
+                || !name.equals(source.getFileName().toString()))
+            throw new IllegalArgumentException("Migration needs a rich publication and its original single Parquet file");
+        byte[] metadata = TorrentValidation.decodeMetadata((String)args.get("metadata"));
+        var info = TorrentValidation.checkedMetadata(metadata,(String)entry.get("info_hash"),name,entry.get("size"),true);
+        entry.put("magnet",torrents.handle("torrent.make_magnet",Map.of("identity",entry.get("info_hash"),"name",name,"trackers",info.get("trackers"))));
+        entry.put("torrent","");
+        var schema = CatalogManifest.map(registry.handle("registry.dataset",Map.of("path",database,"id",dataset)));
+        if (schema == null || schema.isEmpty()) throw new IllegalArgumentException("Unregistered dataset: " + dataset);
+        var request = new LinkedHashMap<String,Object>();
+        request.put("action","register"); request.put("entry",entry);
+        request.put("fields",List.copyOf(market.fieldsFor(schema,dataset,frequency).keySet()));
+        request.put("keys",List.of("instrument","1d".equals(frequency) ? "trading_date" : "datetime"));
+        request.put("timezone",schema.get("timezone"));
+        request.put("calendar",object(schema,"calendars").getOrDefault(frequency,List.of()));
+
+        Path staging = LocalFileEvidence.checked(root,".state/staging");
+        Files.createDirectories(staging);
+        Path temporary = Files.createTempDirectory(staging,"native-import-");
+        Path local = temporary.resolve(name);
+        try {
+            // External originals must remain independent of the immutable snapshot installed by hard link.
+            try (var input = Files.newInputStream(source,StandardOpenOption.READ,LinkOption.NOFOLLOW_LINKS)) {
+                Files.copy(input,local);
+            }
+            guard.checked();
+            try (var ignored = RootFileLock.acquire(LocalFileEvidence.checked(root,".state/state/publication.lock"))) {
+                PublicationReceipts.install(root,entry,local,metadata);
+                return finish(guard.checked(),request);
+            }
+        } finally {
+            if (guard.available()) {
+                Files.deleteIfExists(local);
+                Files.deleteIfExists(temporary);
+            }
+        }
     }
 
     private Map<String,Object> prepare(Path root, Map<String,Object> args) throws IOException {

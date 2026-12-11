@@ -38,6 +38,10 @@ public class MarketRegistryView implements ManagementDomain {
     }
 
     public Contract resolve(Path database, Map<String,Object> index) {
+        return resolve(database,index,Map.of());
+    }
+
+    public Contract resolve(Path database, Map<String,Object> index, Map<String,Map<String,String>> patternOverrides) {
         String dataset = (String)index.get("dataset"), frequency = (String)index.get("frequency");
         if ("event".equals(index.get("kind"))) return null;
         var body = (Map<String,Object>)registry.handle("registry.dataset", Map.of("path", database.toString(), "id", dataset));
@@ -67,7 +71,7 @@ public class MarketRegistryView implements ManagementDomain {
             body.put("frequency_fields", per);
             if (frequency.equals(current)) body.put("fields",canonical);
         }
-        return new Contract(body, canonical, definitions.symbolPatterns(parts[0], asset));
+        return new Contract(body, canonical, patternOverrides.getOrDefault(parts[0]+"/"+asset,definitions.symbolPatterns(parts[0], asset)));
     }
 
     public Set<String> readableHashes(Map<String,Object> body, String frequency) {
@@ -129,6 +133,13 @@ public class MarketRegistryView implements ManagementDomain {
             if (!Double.isFinite(floating)) throw new IllegalArgumentException("Invalid floating point registry value");
             var decimal = new java.math.BigDecimal(com.fasterxml.jackson.core.io.schubfach.DoubleToDecimal.toString(floating))
                     .stripTrailingZeros();
+            // Schubfach's Java wire format requires at least two significant digits for tiny subnormals.
+            // Older signatures use the shortest round-tripping decimal, including one-digit subnormals.
+            if (Math.abs(floating) < Double.MIN_NORMAL && decimal.precision() > 1) {
+                var oneDigit = new java.math.BigDecimal(floating).round(
+                        new java.math.MathContext(1,java.math.RoundingMode.HALF_EVEN));
+                if (oneDigit.doubleValue() == floating) decimal = oneDigit.stripTrailingZeros();
+            }
             int exponent = decimal.precision() - decimal.scale() - 1;
             if (exponent < -4 || exponent >= 16) return decimal.movePointLeft(exponent).toPlainString()
                     + String.format(Locale.ROOT,"e%+03d",exponent);

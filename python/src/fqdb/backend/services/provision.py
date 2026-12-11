@@ -31,7 +31,7 @@ def prepare(service, settings, *, cancelled):
             return True
         descriptor = schema(entry.dataset)
         if action == "quality":
-            validate_parquet(Path(request["file"]), entry, descriptor)
+            validate_parquet(Path(request["file"]), entry, descriptor, root=service.store.root)
             return True
         if action == "contract":
             return {"units": descriptor.units_confirmed, "timezone": descriptor.timezone, "source": descriptor.source,

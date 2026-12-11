@@ -11,7 +11,6 @@ from fqdb.backend.repositories.market import local_sparse_dates
 from fqdb.util import FQDBError, now, safe_path
 from fqdb.validation.coverage import dates
 from fqdb.validation.files import inspect_file_stat
-from fqdb.backend.transfer_policy import transfer_rules
 
 
 def scope_bounds(start_date=None, end_date=None, year=None, month=None):
@@ -166,73 +165,10 @@ class Catalogs:
         return ids
 
     def subscription_candidates(self, body, refreshed):
-        """Plan automatic enrollment from the same snapshot as the catalog check."""
-        dataset, frequency = body["dataset"], body["frequency"]
-        identity = f"{dataset}/{frequency}"
-        first, last = scope_bounds(*(body.get(key) for key in ("start_date", "end_date", "year", "month")))
-        candidates, descriptor, _, _ = _scope_snapshot(refreshed, dataset, frequency, first, last)
-        packages = [p for p in candidates if p["magnet_status"] == "available"]
-        previous = self.store.subscription_packages(identity)
-        selected, _, _ = plan_periods(packages, first, last, **_package_options(body))
-        changes = manage("catalog.enroll_changes", {
-            "first": first, "last": last, "previous": previous,
-            "packages": [{k: p[k] for k in ("path", "info_hash")} for p in packages],
-            "selected": [{k: p[k] for k in ("path", "info_hash", "end_date")} for p in selected],
-            "added": refreshed.get("added", []), "updated": refreshed.get("updated", []),
-        })
-        if changes["unchanged"]:
-            return [], None
-        observed = changes["observed"]
-        selected = [selected[i] for i in changes["positions"]]
-        if not selected:
-            return [], observed
+        from fqdb.backend.spring import wait_native_job
 
-        matches = self._missing_subscription_packages(descriptor, selected, first, last, previous or {})
-        return [self._entry(package).validate(self.store.root) for package in matches], observed
-
-    def _missing_subscription_packages(self, descriptor, selected, first, last, previous):
-        dataset, frequency = descriptor["dataset"], descriptor["frequency"]
-        start = max(min(p["start_date"] for p in selected), first or "")
-        end = min(max(p["end_date"] for p in selected), last or "9999-12-31")
-        active = self.store.active(dataset, frequency, start, end)
-        if not active:
-            return selected
-
-        local = {e.file: e.info_hash for e, _ in active}
-        verified = []
-        for entry, evidence in active:
-            try:
-                stat = safe_path(self.store.root, entry.file).stat()
-            except FileNotFoundError:
-                continue
-            if inspect_file_stat(stat, entry, evidence)["file"] == "verified_cached":
-                verified.append((entry, evidence))
-        ready = {entry.info_hash for entry, _ in verified}
-        schema = self.store.catalog_market_schema(descriptor)
-        proof = manage("catalog.enroll_proof", {
-            "local": local, "ready": sorted(ready), "previous": previous, "market": schema is not None,
-            "first": first, "last": last,
-            "packages": [{k: p[k] for k in ("info_hash", "file", "path", "daily_rows")} | {"rollup": bool(p.get("rollup"))}
-                         for p in selected],
-        })
-        wanted = set(proof["wanted"])
-        if not wanted:
-            positions = manage("catalog.uncovered", proof | {"covered": []})
-            return [selected[i] for i in positions]
-        covered = set()
-        for entry, evidence in verified:
-            if entry.sparse:
-                if not any(d in wanted for d in dates(max(start, entry.start), min(end, entry.end))):
-                    continue
-                try:
-                    covered.update(local_sparse_dates(self.store, schema, frequency, [(entry, evidence)]))
-                except (OSError, ValueError):
-                    # Unreadable local dates cannot establish package coverage.
-                    continue
-            else:
-                covered.update(entry.days)
-        positions = manage("catalog.uncovered", proof | {"covered": sorted(covered)})
-        return [selected[i] for i in positions]
+        result = wait_native_job("subscriptions.packages", {"root": str(self.store.root), "body": body, "snapshot": refreshed})
+        return [Entry(**row) for row in result["entries"]], result["observed"]
 
     def enqueue_subscription(self, entries, identity):
         with self.owner.lock:
@@ -241,16 +177,7 @@ class Catalogs:
         return tasks
 
     def resume_subscription(self, body):
-        """Recover this subscription's pending work after an explicit Gateway start."""
-        identity = f"{body['dataset']}/{body['frequency']}"
-        first, last = scope_bounds(*(body.get(key) for key in ("start_date", "end_date", "year", "month")))
-        tasks = self.store.subscription_tasks(identity, transfer_rules()["work"])
-        _, expected, _ = plan_periods([], first, last, **_package_options(body))
-        ids = manage("catalog.resume", {
-            "first": first, "last": last, "expected": expected, "allow_fallback": body.get("allow_daily_fallback"),
-            "tasks": [{key: task["body"]["entry"][key] for key in ("start_date", "end_date", "period_kind")}
-                      | {"id": task["id"]} for task in tasks],
-        })
+        ids = manage("subscriptions.resume_ids", {"root": str(self.store.root), "body": body})
         self.owner.transfers.activate(ids)
 
     def plan(self, scope, *, download=False):

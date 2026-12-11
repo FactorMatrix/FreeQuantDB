@@ -1,6 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 
 from fqdb.backend.query_rules import symbol_patterns
 from fqdb.backend.spring import manage, wait_native_job
@@ -41,10 +42,11 @@ def _validate_parquet(path, entry, schema, root=None):
     if entry.sparse and not set(schema.rules).intersection(RULES):
         result = wait_native_job("file_quality.inspect", request)
         return (None, []) if result.get("unindexed") else (result["rows"], result["days"])
-    return _codec(request, entry, schema.for_frequency(entry.frequency), root)
+    return _codec(request, entry, root)
 
 
-def _codec(request, entry, specific, root):
+def _codec(request, entry, root):
+    physical = SimpleNamespace(fields=request["fields"], timezone=request["timezone"])
     opened = wait_native_job("file_quality.open", request)
     if opened.get("unindexed"):
         return None, []
@@ -70,23 +72,23 @@ def _codec(request, entry, specific, root):
                     raise FQDBError("; ".join(failures))
                 # This is the existing canonical PyArrow IPC digest. Java Arrow IPC is
                 # only the transport for the already decoded day and cannot sign manifests.
-                if not entry.sparse and logical_digest(data, specific) != entry.daily_sources[date]:
+                if not entry.sparse and logical_digest(data, physical) != entry.daily_sources[date]:
                     raise FQDBError("Trading-day row-group index or source digest contradicts physical content")
     finally:
         wait_native_job("file_quality.close", handle)
 
 
-def codec_answer(request, entry, schema, root):
+def codec_answer(request, entry, root):
     try:
-        rows, days = _codec(request, entry, schema, root)
+        rows, days = _codec(request, entry, root)
         return {"rows": rows, "days": days}
     except Exception as exc:
         return {"error": str(exc)}
 
 
-def validate_parquet(path, entry, schema):
+def validate_parquet(path, entry, schema, *, root=None):
     """Validate physical columns, row keys and the available date evidence."""
-    return _validate_parquet(path, entry, schema)[0]
+    return _validate_parquet(path, entry, schema, root)[0]
 
 
 def _cached_stat(cached):

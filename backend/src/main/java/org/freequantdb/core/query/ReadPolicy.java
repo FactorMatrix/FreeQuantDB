@@ -52,12 +52,13 @@ public class ReadPolicy implements ManagementDomain {
             case "query.readiness" -> readiness(mapper.convertValue(args, Files.class));
             case "query.external" -> external(mapper.convertValue(args, External.class));
             case "query.candidate" ->
-                    "available".equals(args.get("local"))
-                            && ("current".equals(args.get("version"))
-                                    || (Boolean.FALSE.equals(args.get("localHash"))
-                                            && Boolean.TRUE.equals(args.get("sha"))));
+                    candidate(args.get("local"), args.get("version"), Boolean.TRUE.equals(args.get("localHash")), Boolean.TRUE.equals(args.get("sha")));
             default -> throw new IllegalArgumentException("Unknown read policy");
         };
+    }
+
+    static boolean candidate(Object local, Object version, boolean localHash, boolean sha) {
+        return "available".equals(local) && ("current".equals(version) || !localHash && sha);
     }
 
     @SuppressWarnings("unchecked")

@@ -550,7 +550,7 @@ def test_native_contract_hash_matches_original_signed_unicode_and_numbers():
 
     body = base_dataset("index").to_dict()
     body["source"] = "场外🔏\\uABCD控制\x0b\x7f"
-    body["units"] = {"🔬": [1e23, 0.0001, -0.0, 1e-7, -142.0], "\ue000": "自定义", "quoted": '\"\\'}
+    body["units"] = {"🔬": [1e23, 0.0001, -0.0, 1e-7, -142.0, 5e-324, -9e-323], "\ue000": "自定义", "quoted": '\"\\'}
     former = copy.deepcopy(body)
     former["frequency_fields"]["1m"] = {
         ("trading_time" if name == "datetime" else name): value for name, value in body["frequency_fields"]["1m"].items()

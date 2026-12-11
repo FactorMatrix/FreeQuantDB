@@ -153,7 +153,7 @@ public class LocalRangePlan implements ManagementDomain {
     }
 
     @SuppressWarnings("unchecked")
-    private Contract contract(Map<String,Object> schema, String frequency, Map<String,Object> index) {
+    Contract contract(Map<String,Object> schema, String frequency, Map<String,Object> index) {
         if (schema == null || !(schema.get("frequencies") instanceof List<?> freqs) || !freqs.contains(frequency)) return null;
         var declared = (Map<String,String>) schema.get("fields");
         String active = text(schema.get("active_frequency"));
