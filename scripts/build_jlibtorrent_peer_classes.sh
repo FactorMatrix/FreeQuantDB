@@ -54,6 +54,7 @@ fi
 
 docker run --rm \
     --env "CONTINUE_BUILD=1" --env "RELEASE_VERSION=$version" \
+    --env LANG=C.UTF-8 --env LC_ALL=C.UTF-8 \
     --env "FQDB_NATIVE_TARGET=$target" --env "FQDB_NATIVE_JAR=$native_jar" \
     --env "FQDB_BUILD_UID=$(id -u)" --env "FQDB_BUILD_GID=$(id -g)" \
     --volume "$source_dir:/frostwire-jlibtorrent" \
@@ -64,7 +65,7 @@ docker run --rm \
         test "$(git -C /src/libtorrent rev-parse HEAD)" = 5a3b1433d5201c06b03593309858d35d9356a847
         "./build-${FQDB_NATIVE_TARGET}.sh"
         cd ..
-        ./gradlew --no-daemon jar
+        ./gradlew --no-daemon jar -x javadocJar -x javadoc -x sourcesJar
         test -s "build/libs/${FQDB_NATIVE_JAR}-${RELEASE_VERSION}.jar"
         test -s "build/libs/jlibtorrent-${RELEASE_VERSION}.jar"
     '
