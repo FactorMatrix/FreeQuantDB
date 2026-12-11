@@ -645,9 +645,13 @@ def check_revision_download(browser, root):
             month = details.locator('[data-coverage-month="202402"]')
             day = details.locator('[data-coverage-day="20240206"]')
             package_detail = page.locator("#package-detail")
+            dataset_link = f'[data-open-dataset="{schema.id}"][data-frequency="1d"]'
+            preview_link = page.locator("#overview-datasets").locator(dataset_link)
+            preview_status = page.locator("#overview-datasets tbody tr", has=page.locator(dataset_link)).locator(".status-pill")
 
             page.goto(addr)
             expect(annual_progress).to_have_attribute("data-coverage-status", "revision")
+            expect(preview_status).to_have_text("需替换")
             expect(annual_progress).to_have_accessible_name("2024 · 需替换")
             expect(annual_progress).to_have_attribute("data-coverage-revision", re.compile(".*"))
             annual_progress.click()
@@ -685,14 +689,20 @@ def check_revision_download(browser, root):
             page.reload()
             annual_progress.click()
             expect_tile(day, "data", 3, download="revision")
+            details.get_by_role("button", name="关闭", exact=True).click()
+            expect(details).to_be_hidden()
+            expect(annual_progress).to_be_focused()
+            preview_link.focus()
+            expect(preview_link).to_be_focused()
             connect_sender()
             finished = receiver.wait(pending, timeout=45)
             assert finished["status"] == "complete", finished
             assert finished["tasks"][0]["metrics"]["downloaded"] > 0
             assert sha256(local) == revised["sha256"]
 
-            page.reload()
-            expect(annual_progress).to_have_attribute("data-coverage-status", "ready")
+            expect(annual_progress).to_have_attribute("data-coverage-status", "ready", timeout=15000)
+            expect(preview_status).to_have_text("本地就绪", timeout=15000)
+            expect(preview_link).to_be_focused()
             assert annual_progress.get_attribute("data-coverage-revision") is None
             annual_progress.click()
             expect_archive(year, "ready", 6)

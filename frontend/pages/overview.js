@@ -155,6 +155,31 @@ export function overview(ctx) {
   const area = $("#overview-table", view);
   renderMarkup(area, table(datasetCols, datasets.slice(0, previewLength), "本地目录暂无数据集。", "overview-datasets"));
   bindDatasetLinks(ctx, area);
+  let displayedDatasets = datasets;
+  function refreshDatasetPreview() {
+    const nextDatasets = ctx.summary.datasets;
+    if (nextDatasets === displayedDatasets) return;
+    const before = displayedDatasets.slice(0, previewLength);
+    const rows = nextDatasets.slice(0, previewLength);
+    const focused = area.contains(document.activeElement) ? document.activeElement : null;
+    if (rows.length === before.length && rows.every((row, i) => row.scope === before[i].scope)) {
+      const renderedRows = $$("tbody tr", area);
+      rows.forEach((row, i) => {
+        datasetCols.forEach(({ render }, column) => {
+          const markup = render(row);
+          if (markup !== render(before[i])) renderMarkup(renderedRows[i].cells[column], markup);
+        });
+      });
+    } else {
+      renderMarkup(area, table(datasetCols, rows, "本地目录暂无数据集。", "overview-datasets"));
+    }
+    bindDatasetLinks(ctx, area);
+    if (focused && !focused.isConnected) {
+      $$('[data-open-dataset]', area).find(({ dataset }) => dataset.openDataset === focused.dataset.openDataset &&
+        dataset.frequency === focused.dataset.frequency)?.focus({ preventScroll: true });
+    }
+    displayedDatasets = nextDatasets;
+  }
   bindDailyMissing(view, datasets, missingScopes);
   $$("[data-go]", view).forEach((button) => (button.onclick = () => {
     const { go, status } = button.dataset;
@@ -177,6 +202,7 @@ export function overview(ctx) {
   showFailedDownloads();
   ctx.poll = async () => {
     showFailedDownloads();
+    refreshDatasetPreview();
     await refreshCoverage?.();
   };
 }
