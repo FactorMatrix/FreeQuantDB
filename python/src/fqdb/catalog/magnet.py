@@ -47,7 +47,9 @@ __all__ = [
 
 OFFICIAL_SOURCE = "https://raw.githubusercontent.com/FactorMatrix/FreeQuantDB/main/catalog/index.json"
 LABELS_PATH = "labels.json"
-ROOT_FILES = ("index.json", LABELS_PATH, "easytier.json", "README.md")
+EASYTIER_PATH = "easytier.json"
+ROOT_FILES = ("index.json", LABELS_PATH, EASYTIER_PATH, "README.md")
+_EDITABLE_COMPONENTS = {LABELS_PATH, EASYTIER_PATH}
 _SCAN_WORKERS = 8
 _SCAN_BATCH = 128
 _SAMPLE_SECONDS = 0.004
@@ -589,10 +591,7 @@ class MagnetCatalog:
             raise FQDBError(f"{LABELS_PATH}: {exc}") from exc
         root_files = {"index.json": root, LABELS_PATH: labels_raw}
         if primary:
-            easytier = fetch("easytier.json", optional=True)
-            if easytier is not None:
-                manage("network.public_config", {"config": json_object(easytier)})
-            root_files["easytier.json"] = easytier
+            root_files[EASYTIER_PATH] = fetch(EASYTIER_PATH, optional=True)
             root_files["README.md"] = fetch("README.md", optional=True)
         payloads = {}
         for path in index["datasets"]:
@@ -680,6 +679,8 @@ class MagnetCatalog:
                         "source": source, "records": previous, "current": existing,
                         "remote": {path: _digest(root_files.get(path)) for path in ROOT_FILES},
                     })
+                    if EASYTIER_PATH in plan["write"]:
+                        manage("network.public_config", {"config": json_object(root_files[EASYTIER_PATH])})
                     changes.update({path: root_files[path] for path in plan["write"]})
                     records.update({path: record for path, record in plan["records"].items() if record})
                 if changes or records != prior_records:
@@ -736,6 +737,15 @@ class MagnetCatalog:
         incoming = Path(source).expanduser().resolve()
         with self._locked():
             descriptors, directory = self._manual_descriptors(incoming, relative)
+            if len(descriptors) == 1 and (path := next(iter(descriptors))) in _EDITABLE_COMPONENTS:
+                payload = descriptors[path]
+                content = json_object(payload)
+                if path == LABELS_PATH:
+                    parse_catalog_labels(content)
+                else:
+                    manage("network.public_config", {"config": content})
+                self._replace_root_component(path, payload)
+                return self._scan(changed=()) | {"imported": [path]}
             labels = _fetch_labels(partial(read_source, directory)) if directory is not None else {}
             parents = {}
             for path, payload in descriptors.items():
@@ -747,6 +757,12 @@ class MagnetCatalog:
                     parents[path] = {"parent": parent, "parent_visible": parent in descriptors or self._path(parent).is_file()}
             self._write_manual(descriptors, parents=parents)
             return self._scan(changed=descriptors) | {"imported": sorted(descriptors)}
+
+    def _replace_root_component(self, path, payload, *, source=None):
+        previous = self._records()
+        records = manage("catalog.manual_root", {"path": path, "records": previous, "source": source})
+        current = _read(self._path(path))
+        self._commit({path: payload} if current != payload else {}, records if records != previous else None)
 
     def _manual_descriptors(self, incoming, relative):
         if incoming.is_dir():
@@ -761,6 +777,9 @@ class MagnetCatalog:
                     for path in sorted(incoming.rglob(pattern))
                 }, incoming
             incoming /= "index.json"
+        component = relative if relative is not None else incoming.name
+        if component in _EDITABLE_COMPONENTS:
+            return {component: read_source(incoming.parent, incoming.name)}, None
         payload = incoming.read_bytes()
         if relative is None and incoming.name == "index.json" and "datasets" in json_object(payload):
             index = parse_root(json_object(payload))

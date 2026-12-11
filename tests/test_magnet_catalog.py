@@ -256,14 +256,44 @@ def test_default_catalog_preserves_editable_root_files_and_applies_local_labels(
     write(catalog.directory, "easytier.json", {"schema_version": 1, "bootstrap": ["tcp://local.example:1234"]})
     assert catalog.scan(readonly=True)["datasets"][0]["labels"]["market"] == "本地修改"
     assert catalog.dataset_descriptor(SCOPE)["labels"]["market"] == "本地修改"
-    from fqdb.easytier.public import read_public_cache
-    assert read_public_cache(catalog.root / ".state")["bootstrap"] == ["tcp://local.example:1234"]
+    from fqdb.easytier.public import read_public_config
+    assert read_public_config(catalog.root / ".state")["bootstrap"] == ["tcp://local.example:1234"]
 
     write(source, "labels.json", {"market": {"cn": "更新后的远端名称"}})
     write(source, "easytier.json", {"schema_version": 1, "bootstrap": ["tcp://remote.example:1234"]})
     catalog.sync()
     assert json.loads((catalog.directory / "labels.json").read_bytes())["market"]["cn"] == "本地修改"
-    assert read_public_cache(catalog.root / ".state")["bootstrap"] == ["tcp://local.example:1234"]
+    assert read_public_config(catalog.root / ".state")["bootstrap"] == ["tcp://local.example:1234"]
+
+
+def test_explicit_root_components_stay_local_when_catalog_sources_sync(data_root, monkeypatch):
+    from fqdb.easytier.public import read_public_config
+
+    source = install_mirror(data_root / "source", {ANNUAL: description(DAY, "a")})
+    mirror = install_mirror(data_root / "third-party", {MONTHLY: description("2026-01-05", "b")})
+    initial = {"schema_version": 1, "bootstrap": ["tcp://initial.example:443"]}
+    write(source, "easytier.json", initial)
+    write(source, "labels.json", {"market": {"cn": "本地选定"}})
+    write(mirror, "easytier.json", {"schema_version": 1, "bootstrap": ["tcp://mirror.example:443"]})
+    write(mirror, "labels.json", {"market": {"cn": "第三方目录"}})
+    monkeypatch.setenv("FQDB_DEFAULT_CATALOG_SOURCE", str(source))
+    catalog = MagnetCatalog(data_root / "reader")
+    catalog.sync()
+
+    # The same bytes also establish an explicitly selected local configuration.
+    assert catalog.import_local(source / "easytier.json")["imported"] == ["easytier.json"]
+    assert catalog.import_local(source / "labels.json")["imported"] == ["labels.json"]
+    (source / "easytier.json").write_text('{"schema_version": 1, "bootstrap": [], "bootstrap": []}')
+    with pytest.raises(FQDBError, match="Duplicate JSON key"):
+        catalog.import_local(source / "easytier.json")
+    write(source, "labels.json", {"market": {"cn": "远端更新"}})
+    catalog.sync()
+    assert catalog.dataset_descriptor(SCOPE)["labels"]["market"] == "本地选定"
+    catalog.sync(mirror)
+    assert catalog.package_descriptor(MONTHLY)["rows"] == 2
+    assert read_public_config(catalog.root / ".state") == initial
+    assert json.loads((catalog.directory / "labels.json").read_bytes()) == {"market": {"cn": "本地选定"}}
+    assert catalog.dataset_descriptor(SCOPE)["labels"]["market"] == "第三方目录"
 
 
 def test_catalog_labels_follow_their_source_and_disappear_when_removed(data_root):

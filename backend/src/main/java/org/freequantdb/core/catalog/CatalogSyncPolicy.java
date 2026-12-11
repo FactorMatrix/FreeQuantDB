@@ -15,6 +15,7 @@ public class CatalogSyncPolicy implements ManagementDomain {
         return Set.of(
                 "catalog.merge",
                 "catalog.root_files",
+                "catalog.manual_root",
                 "catalog.retire",
                 "catalog.labels",
                 "catalog.identities",
@@ -26,6 +27,7 @@ public class CatalogSyncPolicy implements ManagementDomain {
         return switch (op) {
             case "catalog.merge" -> merge(a);
             case "catalog.root_files" -> rootFiles(a);
+            case "catalog.manual_root" -> manualRoot(a);
             case "catalog.retire" -> retire(a);
             case "catalog.labels" -> labels(a);
             case "catalog.identities" -> {
@@ -72,12 +74,23 @@ public class CatalogSyncPolicy implements ManagementDomain {
             Object desired = item.getValue(), local = current.get(path);
             if (desired == null) continue;
             var record = object(previous, path);
+            if (Boolean.TRUE.equals(record.get("manual"))) continue;
             if (local != null && !Objects.equals(local, desired)
                     && (record.isEmpty() || !Objects.equals(local, record.get("digest")))) continue;
             if (!Objects.equals(local, desired)) write.add(path);
             records.put(path, Map.of("digest", desired, "source", args.get("source"), "hidden", false));
         }
         return Map.of("write", write, "records", records);
+    }
+
+    private static Object manualRoot(Map<String, Object> args) {
+        Object path = args.get("path");
+        require("easytier.json".equals(path) || "labels.json".equals(path), "Invalid local catalog component");
+        var records = new TreeMap<String, Object>(object(args, "records"));
+        var record = new TreeMap<String, Object>(Map.of("manual", true, "hidden", false));
+        if (args.get("source") instanceof String source) record.put("refresh_source", source);
+        records.put((String) path, record);
+        return records;
     }
 
     private static Map<String, Object> labels(Map<String, Object> a) {

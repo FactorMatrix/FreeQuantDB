@@ -14,7 +14,7 @@ from fqdb.config import Config
 from fqdb.catalog.remote import MirrorRequestError
 from fqdb.catalog.magnet import OFFICIAL_SOURCE, MagnetCatalog
 from fqdb.easytier.supervisor import _core_config, _node, _profile
-from fqdb.easytier.public import _public_config
+from fqdb.easytier.public import _public_config, read_public_config
 from fqdb.easytier.worker import initialize
 from fqdb.backend.services.core import Owner
 from fqdb.util import FQDBError
@@ -336,6 +336,7 @@ def test_refresh_public_nodes_updates_enabled_profiles_at_launch(empty_data_root
     monkeypatch.setenv("FQDB_DEFAULT_CATALOG_SOURCE", str(mirror / "index.json"))
     owner = Owner(Config(empty_data_root / "reader"))
     directory = owner.config.root / ".state"
+    configuration = owner.config.root / "catalog" / "easytier.json"
     cache = directory / "easytier-public.json"
     manual = ["wss://RELAY.example:0443", "tcp://private-node.example:443"]
     common = {
@@ -354,10 +355,10 @@ def test_refresh_public_nodes_updates_enabled_profiles_at_launch(empty_data_root
             assert client.post(get, json={"role": "host"}).json()["public_config"] is None
             assert not cache.exists()
             assert client.post(save, json={"role": "join", "profile": profiles["join"]}).status_code == 400
-            assert client.post(refresh, json={"source": "https://untrusted.invalid"}).status_code == 400
+            assert client.post(refresh, json={"source": 42}).status_code == 400
             owner.config.update(sources=[str(empty_data_root / "untrusted-magnet-source")])
             assert client.post(refresh, json={}).json() == {"public_config": first | relay_only}
-            assert json.loads(cache.read_bytes()) == first and stat.S_IMODE(cache.stat().st_mode) == 0o600
+            assert json.loads(configuration.read_bytes()) == first and not cache.exists()
             for role, profile in profiles.items():
                 response = client.post(save, json={"role": role, "profile": profile})
                 assert response.status_code == 200, response.text
@@ -399,16 +400,15 @@ def test_refresh_public_nodes_updates_enabled_profiles_at_launch(empty_data_root
             empty = first | {"bootstrap": []}
             published.write_text(json.dumps(empty))
             assert client.post(refresh, json={}).json() == {"public_config": empty | relay_only}
-            assert json.loads(cache.read_bytes()) == empty
+            assert json.loads(configuration.read_bytes()) == empty
             assert _profile(host)[0]["bootstrap"] == manual
             with pytest.raises(FQDBError, match="暂无公共组网入口"):
                 _profile(join)
             unavailable = client.post(get, json={"role": "join"}).json()
             assert unavailable["public_config"] == empty | relay_only and unavailable["command"] is None
 
-            cache.unlink()
-            # The visible catalog is now the authoritative editable copy.
-            (owner.config.root / "catalog" / "easytier.json").unlink()
+            cache.write_text(json.dumps(first))
+            configuration.unlink()
             assert _profile(host)[0]["bootstrap"] == manual
             with pytest.raises(FQDBError, match="暂无公共组网入口"):
                 _profile(join)
@@ -418,6 +418,48 @@ def test_refresh_public_nodes_updates_enabled_profiles_at_launch(empty_data_root
             assert owner._engine is None and not owner.background_active
     finally:
         owner.close()
+
+
+def test_explicit_public_configuration_source_stays_selected(empty_data_root, monkeypatch):
+    default_source = empty_data_root / "default-catalog"
+    selected_source = empty_data_root / "selected-catalog"
+    default_source.mkdir()
+    selected_source.mkdir()
+    default = {"schema_version": 1, "bootstrap": ["tcp://default.example:443"]}
+    selected = {"schema_version": 1, "bootstrap": ["tcp://selected.example:443"]}
+    (default_source / "easytier.json").write_text(json.dumps(default))
+    published = selected_source / "easytier.json"
+    published.write_text(json.dumps(selected))
+    monkeypatch.setenv("FQDB_DEFAULT_CATALOG_SOURCE", str(default_source))
+    owner = Owner(Config(empty_data_root / "reader"))
+    try:
+        def refresh(**args):
+            return owner.dispatch("easytier_public_refresh", args)["public_config"]
+
+        assert refresh(source=str(selected_source)) == selected | {"join_supported": False}
+        selected["bootstrap"] = ["tcp://updated.example:443"]
+        published.write_text(json.dumps(selected))
+        assert refresh() == selected | {"join_supported": False}
+        owner.catalogs.import_local(default_source / "easytier.json")
+        assert refresh() == default | {"join_supported": False}
+        assert json.loads((owner.config.root / "catalog" / "easytier.json").read_bytes()) == default
+    finally:
+        owner.close()
+
+
+def test_standalone_public_configuration_is_validated_by_java(tmp_path):
+    config = {"schema_version": 1, "bootstrap": ["tcp://local.example:443"]}
+    cache = tmp_path / "easytier-public.json"
+    cache.write_text(json.dumps(config))
+    assert read_public_config(tmp_path) == config
+    for invalid in (json.dumps(config) + " {}", '{"schema_version": 1, "bootstrap": [], "bootstrap": []}'):
+        cache.write_text(invalid)
+        assert read_public_config(tmp_path) is None
+    source = tmp_path / "valid.json"
+    cache.unlink()
+    source.write_text(json.dumps(config))
+    cache.symlink_to(source)
+    assert read_public_config(tmp_path) is None
 
 
 @pytest.mark.parametrize("network_failures", [0, 2])
@@ -623,7 +665,7 @@ def test_public_join_uses_current_catalog_configuration_without_private_inputs(e
             assert client.post(refresh, json={}).json() == {
                 "public_config": public_view | {"bootstrap": [], "join_supported": False},
             }
-            assert json.loads((directory / "easytier-public.json").read_bytes()) == empty
+            assert json.loads((owner.config.root / "catalog" / "easytier.json").read_bytes()) == empty
             assert tomllib.loads(path.read_text()) == profile
             disabled = client.post(get, json=args).json()
             assert disabled["profile"] == profile and disabled["command"] is None

@@ -16,7 +16,7 @@ from uuid import uuid4
 from fqdb.catalog.magnet_manifest import _package_identity
 from fqdb.catalog.remote import MAX_CATALOG
 from .host_storage import secure_host_directory
-from .public import public_summary, read_public_cache, validate_bootstrap
+from .public import public_summary, read_public_config, validate_bootstrap
 from .windows_profiles import _is_reparse_point, _load_auth, _local_path, _read_regular
 from fqdb.layout import runtime_path
 from fqdb.backend.spring import manage
@@ -115,7 +115,7 @@ def load_profile(path):
     with path.open("rb") as f:
         profile, _ = _profile_document(f)
     use_public = any(profile.get(key) is True for key in ("public_bootstrap", "public_network"))
-    public = read_public_cache(path.parent) if use_public else None
+    public = read_public_config(path.parent) if use_public else None
     return _validate(profile, path.parent, public_config=public)
 
 
@@ -175,7 +175,7 @@ def gateway_profile(config, args=None):
         path = directory / _ROLE_FILENAMES.get(role, "easytier.toml")
         if sys.platform != "linux":
             return _response(path)
-        public = read_public_cache(path.parent)
+        public = read_public_config(path.parent)
         candidates = (path, directory / "easytier.toml") if role else (path,)
         for candidate in candidates:
             try:
@@ -200,7 +200,7 @@ def save_gateway_profile(config, args):
         path = _managed_directory(config) / _ROLE_FILENAMES.get(role, "easytier.toml")
         if isinstance(profile, dict) and (error := _role_error(profile, role)):
             raise FQDBError(error)
-        public = read_public_cache(path.parent)
+        public = read_public_config(path.parent)
         _validate(profile, path.parent, public_config=public)
         try:
             _, name = _read_managed_profile(path)
@@ -251,7 +251,7 @@ def gateway_networks(config, args):
         return {"networks": [], "supported": False}
     with config.pin():
         directory = _managed_directory(config)
-        public = read_public_cache(directory)
+        public = read_public_config(directory)
         identities = ["legacy"]
         for path in directory.glob(f"{_NETWORK_FILE_PREFIX}*.toml"):
             network_id = path.stem.removeprefix(_NETWORK_FILE_PREFIX)
@@ -278,7 +278,7 @@ def gateway_network(config, args):
     with config.pin():
         directory = _managed_directory(config)
         path, name, profile = _read_network(directory, network_id)
-        return _network_response(network_id, path, name, profile, read_public_cache(directory))
+        return _network_response(network_id, path, name, profile, read_public_config(directory))
 
 
 def _host_auth_document(auth):
@@ -302,7 +302,7 @@ def load_native_host(config, network_id):
         _, _, profile = _read_network(directory, _network_id(network_id))
         settings, interface = _validate(
             _host_profile_defaults(profile, directory), directory,
-            public_config=read_public_cache(directory), resolve_paths=os.name != "nt",
+            public_config=read_public_config(directory), resolve_paths=os.name != "nt",
         )
         path = settings["credentials"]
         if os.name == "nt":
@@ -334,7 +334,7 @@ def save_gateway_network(config, args):
             path = _network_path(directory, network_id)
         else:
             path, _, _ = _read_network(directory, network_id)
-        public = read_public_cache(directory)
+        public = read_public_config(directory)
         auth_name = f"easytier-auth-{network_id}.toml"
         settings = profile if auth is None else profile | {"credentials": auth_name}
         _validate(

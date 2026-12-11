@@ -14,10 +14,8 @@ import time
 from pathlib import Path
 
 from fqdb.backend.spring import manage, wait_native_job
-from fqdb.catalog.magnet import default_catalog_source
-from fqdb.catalog.remote import source_root
 from fqdb.config import user_config_path
-from .public import _fetch_public_config, read_public_cache
+from .public import read_public_config
 from .windows_profiles import get_profile, load_profile
 from .windows_runtime import ensure_linux_runtime, ensure_runtime
 from fqdb.util import FQDBError, now
@@ -237,12 +235,9 @@ class WindowsPublicEasyTier:
     def _worker(self, stop, profile_id, profile):
         try:
             if profile_id == _PUBLIC_PROFILE:
-                try:
-                    profile = read_public_cache(self.config.root / ".state") or _fetch_public_config(
-                        source_root(default_catalog_source())
-                    )
-                except (ValueError, OSError):
-                    raise FQDBError("读取公开组网配置失败，请稍后重试。") from None
+                profile = read_public_config(self.config.root / ".state")
+                if profile is None:
+                    raise FQDBError("当前数据目录没有可用的公开组网配置，请先刷新公共节点或导入 easytier.json。")
             elif profile is None:
                 profile = load_profile(self.config, profile_id)
             if not profile.get("ipv4_subnet") or not profile.get("bootstrap"):

@@ -55,7 +55,9 @@ network_secret = "replace-with-network-secret"
 
 勾选「使用公共备用节点」，点击「刷新公共节点」，然后保存配置。工作台从默认发布目录读取公共节点清单，在当前数据根的 `catalog/easytier.json` 保存可编辑副本，两种角色共用。启动时读取本地清单，将公共节点追加到手填入口之后；修改清单会在下次启动时生效。刷新失败时沿用上次配置。发布方撤回全部节点后，再刷新会显示零个公共节点，手填入口仍可使用。独立 CLI 配置仍可读取配置文件同级的 `easytier-public.json`。[公共节点配置](../catalog/easytier.json)
 
-配置页会显示缓存中的节点数量和清单提供的公共网名。自定义组网使用本地凭据文件中的网名和凭据。WSS 入口可通过 TCP 443 连接。BT 做种端使用启动时分配的虚拟网 TCP 端口。社区节点的中继策略和可用性见[公共节点目录](https://ruixuan.online/uptime/easytierv2/)。
+用 `fqdb catalog import /path/to/easytier.json` 选用自己的公开组网配置。普通磁力目录同步会保留显式导入的配置，点击「刷新公共节点」会重新读取本地文件。
+
+配置页会显示清单中的节点数量和公共网名。自定义组网使用本地凭据文件中的网名和凭据。WSS 入口可通过 TCP 443 连接。BT 做种端使用启动时分配的虚拟网 TCP 端口。社区节点的中继策略和可用性见[公共节点目录](https://ruixuan.online/uptime/easytierv2/)。
 
 ## 加入公开组网
 
