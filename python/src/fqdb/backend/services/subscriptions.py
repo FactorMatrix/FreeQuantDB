@@ -91,35 +91,16 @@ class Subscriptions:
             return
         sources = self.owner.config.read()["sources"]
         default_source = sources[0] if sources else default_catalog_source()
-        rows = self.store.subscriptions()
-        if not rows:
-            self.wake_at = None
-            return
-        inputs = manage("subscriptions.schedule_inputs", {"rows": rows, "resume_pending": sorted(self.resume_pending)})
-        for body in inputs["downloads"]:
-            self.owner.catalogs.resume_subscription(body)
-        self.resume_pending.difference_update(inputs["resumed"])
-        running_jobs = {identity: self.jobs.get(identity) for identity in inputs["jobs"]}
-        plan = manage("subscriptions.schedule", {
-            "rows": rows, "jobs": running_jobs, "initial_checks": sorted(self.initial_checks),
-            "default_source": default_source, "timestamp": timestamp,
-        })
-        for row in plan["finished"]:
-            self.store.update_subscription(row["id"], row["body"], row["next_run"])
-        for source, checks in plan["batches"].items():
-            job = self.jobs.submit(
-                "subscription_check",
-                {
-                    "source": source,
-                    "checks": {row["id"]: row["body"].get("generation") for row in checks},
-                    "download": self.background_active,
-                },
-            )
-            for row in checks:
-                self.store.update_subscription(
-                    row["id"], row["body"] | {"running_job": job["job_id"]}, row["next_run"],
-                )
-                self.initial_checks.discard(row["id"])
+        if self.resume_pending:
+            inputs = self.store._storage("subscriptions.resume_work", pending=sorted(self.resume_pending))
+            for body in inputs["downloads"]:
+                self.owner.catalogs.resume_subscription(body)
+            self.resume_pending.difference_update(inputs["resumed"])
+        plan = self.store._storage(
+            "subscriptions.run_due", scheduler=self.jobs.scheduler, initial_checks=sorted(self.initial_checks),
+            default_source=default_source, timestamp=timestamp, background=self.background_active,
+        )
+        self.initial_checks.difference_update(plan["started"])
         self.wake_at = plan["wake_at"]
 
     def _current(self, identity, generation):

@@ -32,7 +32,8 @@ public class RegistryStorage implements ManagementDomain {
     public Set<String> operations() {
         return Set.of("registry.initialize", "registry.dataset", "registry.datasets", "registry.register", "registry.register_default",
                 "registry.subscription", "registry.subscriptions", "registry.subscription_put", "registry.subscription_update",
-                "registry.subscription_delete", "registry.subscription_packages", "registry.subscription_packages_put");
+                "registry.subscription_delete", "registry.subscription_packages", "registry.subscription_packages_put",
+                "registry.subscription_schedule");
     }
 
     @Override
@@ -46,6 +47,7 @@ public class RegistryStorage implements ManagementDomain {
             case "registry.subscriptions" -> subscriptions(connection);
             case "registry.subscription_put" -> subscriptionPut(connection, args);
             case "registry.subscription_update" -> subscriptionUpdate(connection, args);
+            case "registry.subscription_schedule" -> subscriptionSchedule(connection, (java.util.List<?>) args.get("rows"));
             case "registry.subscription_delete" -> subscriptionDelete(connection, args);
             case "registry.subscription_packages" -> packageSelection(connection, args.get("id"));
             case "registry.subscription_packages_put" -> packageSelectionPut(connection, args);
@@ -175,6 +177,20 @@ public class RegistryStorage implements ManagementDomain {
         try (var statement = connection.prepareStatement("UPDATE subscriptions SET body=?,next_run=? WHERE id=?")) {
             statement.setString(1, mapper.writeValueAsString(args.get("body")));
             statement.setObject(2, args.get("due")); statement.setObject(3, args.get("id")); statement.executeUpdate();
+        }
+        return true;
+    }
+
+    private Object subscriptionSchedule(Connection connection, java.util.List<?> rows) throws SQLException, JsonProcessingException {
+        try (var statement = connection.prepareStatement("UPDATE subscriptions SET body=?,next_run=? WHERE id=?")) {
+            for (Object row : rows) {
+                var item = (Map<?, ?>) row;
+                statement.setString(1, mapper.writeValueAsString(item.get("body")));
+                statement.setObject(2, item.get("next_run"));
+                statement.setObject(3, item.get("id"));
+                statement.addBatch();
+            }
+            statement.executeBatch();
         }
         return true;
     }
