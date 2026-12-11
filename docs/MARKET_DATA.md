@@ -24,10 +24,14 @@ data/cn/stock/base/1d/2005/2005.parquet
 | --- | --- |
 | 日线通用 | `instrument`、`trading_date`、`open`、`high`、`low`、`close`、`volume`、`amount`、`prev_close` |
 | 股票、ETF、LOF、期货日线的涨/跌停价 | `limit_up`、`limit_down` |
-| 期货日线专有 | `settlement`、`prev_settlement`、`open_interest` |
+| 期货日线扩展 | `settlement`、`prev_settlement`、`open_interest` |
 | 分钟 | `instrument`、`datetime`、`open`、`high`、`low`、`close`、`volume`、`amount` |
+| ETF 分钟扩展 | `iopv`，份额参考净值，可为空 |
+| 期货分钟扩展 | `open_interest`，该分钟的持仓量 |
 
 `instrument` 是字符串，`trading_date` 是日期，`datetime` 含时区，量价字段是双精度数值。Python 的 `fqdb.load` 优先读本地文件，按请求的日期范围补齐已发布的包。`auto_download=False` 可用于离线读取。分钟包通过 Parquet 文件中的行组索引记录交易日归属，交易日内按 `instrument` 和 `datetime` 排序。缺少可信交易日证据时，所属交易日显示为待核对。
+
+各市场分钟包的实际字段以其数据集索引为准。ETF 和期货的扩展列排在基础八列之后，指数和 LOF 分钟使用基础八列。夜盘的 `datetime` 保存实际时间戳。按交易日查询时使用已声明的行组归属，例如跨零点后的一行可以继续属于夜盘开盘当日。
 
 股票分钟从 2005 年开始提供，首个有记录的交易日为 2005-01-04。`instrument` 与股票日线采用相同的命名规则，例如 `000001.SZ` 与 `600000.SH`。分钟包只包含已有的分钟记录，停牌时已有的 K 线保留原值。
 

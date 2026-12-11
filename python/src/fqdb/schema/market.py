@@ -25,10 +25,15 @@ def market_fields(frequency, *, asset="stock", price_limits=False):
     return dict(_FIELDS[form])
 
 
+def market_field_variants(frequency, asset):
+    from fqdb.backend.query_rules import contract_variants
+
+    return [dict(fields) for fields in contract_variants(frequency, asset)]
+
+
 def declared_market_fields(frequency, asset, fields):
     """Validate a declared shape and restore its canonical physical order."""
-    for variant in (False, True):
-        expected = market_fields(frequency, asset=asset, price_limits=variant)
+    for expected in market_field_variants(frequency, asset):
         if fields == expected:
             return expected
     return None

@@ -30,6 +30,12 @@ def readable_contract_hashes(schema, frequency):
     historical = minute_contract_view(body, hash_for=frequency)
     if historical is not body:
         hashes.add(_contract_hash(historical))
+    if frequency == "1d" and schema.asset == "index" and "1m" in body["frequencies"]:
+        # Existing daily archives may have signed the registry before it offered index minutes.
+        hashes.add(_contract_hash(body | {
+            "frequencies": [item for item in body["frequencies"] if item != "1m"],
+            "frequency_fields": {key: value for key, value in body["frequency_fields"].items() if key != "1m"},
+        }))
     return hashes
 
 

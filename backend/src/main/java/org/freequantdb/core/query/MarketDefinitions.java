@@ -19,16 +19,20 @@ public final class MarketDefinitions implements ManagementDomain {
     private static final Pattern FREQUENCY = Pattern.compile("[a-z0-9_-]+");
     private final List<?> limitAssets;
     private final Map<?, ?> fields;
+    private final Map<?, ?> minuteExtensions;
 
     public MarketDefinitions(ObjectMapper mapper) throws IOException {
         try (var resource = MarketDefinitions.class.getResourceAsStream("/org/freequantdb/core/market-contracts.json")) {
             Map<String, Object> data = mapper.readValue(resource, new TypeReference<>() {});
             limitAssets = (List<?>) data.get("price_limit_assets");
             fields = (Map<?, ?>) data.get("fields");
+            minuteExtensions = (Map<?, ?>) data.get("minute_extensions");
         }
     }
 
     boolean supportsLimits(String asset) { return limitAssets.contains(asset); }
+
+    boolean hasMinuteExtensions(String asset) { return minuteExtensions.containsKey(asset); }
 
     private String form(String frequency, String asset, boolean limits) {
         if ("1m".equals(frequency)) return "minute";
@@ -38,13 +42,14 @@ public final class MarketDefinitions implements ManagementDomain {
     }
 
     @Override public Set<String> operations() {
-        return Set.of("query.contract", "schema.parts", "schema.base", "schema.version", "schema.frequency",
+        return Set.of("query.contract", "query.contractVariants", "schema.parts", "schema.base", "schema.version", "schema.frequency",
                 "schema.minute_view", "schema.refresh");
     }
 
     @Override public Object handle(String operation, Map<String, Object> args) {
         return switch (operation) {
             case "query.contract" -> form((String) args.get("frequency"), (String) args.get("asset"), Boolean.TRUE.equals(args.get("limits")));
+            case "query.contractVariants" -> contractVariants((String) args.get("frequency"), (String) args.get("asset"));
             case "schema.parts" -> {
                 if (!(args.get("id") instanceof String id) || !DATASET.matcher(id).matches())
                     throw new IllegalArgumentException("Dataset id must be market/asset/data_type");
@@ -68,10 +73,26 @@ public final class MarketDefinitions implements ManagementDomain {
             case "schema.minute_view" -> minuteView(args);
             case "schema.refresh" -> {
                 var changes = (List<?>) args.get("changes");
-                yield Set.of("fields", "frequency_fields").containsAll(changes);
+                if (Set.of("fields", "frequency_fields").containsAll(changes)) yield true;
+                yield "cn/index/base".equals(args.get("id"))
+                        && List.of("1d").equals(args.get("previousFrequencies"))
+                        && List.of("1d", "1m").equals(args.get("frequencies"))
+                        && Set.of("fields", "frequency_fields", "frequencies").containsAll(changes);
             }
             default -> throw new IllegalArgumentException("Unknown market definition operation");
         };
+    }
+
+    private List<?> contractVariants(String frequency, String asset) {
+        var basic = (Map<?, ?>) fields.get(form(frequency, asset, false));
+        if ("1m".equals(frequency) && minuteExtensions.get(asset) instanceof Map<?, ?> extension) {
+            var extended = new LinkedHashMap<Object, Object>(basic);
+            extended.putAll(extension);
+            return List.of(basic, extended);
+        }
+        if ("1d".equals(frequency) && supportsLimits(asset))
+            return List.of(basic, fields.get(form(frequency, asset, true)));
+        return List.of(basic);
     }
 
     private Map<String, Object> minuteView(Map<String, Object> args) {

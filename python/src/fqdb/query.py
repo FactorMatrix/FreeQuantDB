@@ -51,7 +51,9 @@ def dataset_schema(dataset, *, data_dir=None):
     aliases = _aliases(store)
     identity = aliases.get(dataset, {}).get("dataset", dataset)
     descriptor = store.dataset(identity)
-    return published_market_schema(store, descriptor, "1d").to_dict()
+    for frequency in descriptor.frequencies:
+        descriptor = published_market_schema(store, descriptor, frequency)
+    return descriptor.to_dict()
 
 
 def _aliases(store):

@@ -12,7 +12,7 @@ from ..util import FQDBError, atomic_json, safe_path
 from .magnet_manifest import PACKAGE_STATS
 from .models import period_bounds
 from ..schema.assets import dataset_contract
-from ..schema.market import market_fields, market_primary_key
+from ..schema.market import market_field_variants, market_primary_key
 
 _LIGHT = ("size_bytes", "fields", "rows")
 
@@ -49,7 +49,7 @@ def _minute_index(name, frequency, kind, asset, fields, keys):
     supported = contract is not None and "1m" in contract.frequencies
     return manage("publication.minute_index", {
         "frequency": frequency, "kind": kind, "supported": supported, "fields": fields, "keys": keys,
-        "market_fields": list(market_fields("1m", asset=asset)) if supported else None,
+        "market_fields": [list(shape) for shape in market_field_variants("1m", asset)] if supported else None,
         "market_keys": market_primary_key("1m") if supported else None,
     })
 

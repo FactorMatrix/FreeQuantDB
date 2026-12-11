@@ -43,7 +43,7 @@ public class MarketContract implements ManagementDomain {
                 "query.catalogShape",
                 "query.priceFields",
                 "query.marketKeys",
-                "query.probePriceIndex",
+                "query.probeMarketIndex",
                 "query.marketKind");
     }
 
@@ -55,10 +55,12 @@ public class MarketContract implements ManagementDomain {
                 return List.of(
                         "instrument",
                         "1d".equals(args.get("frequency")) ? "trading_date" : "datetime");
-            case "query.probePriceIndex":
-                return "1d".equals(args.get("frequency"))
-                        && Boolean.TRUE.equals(args.get("declared"))
-                        && definitions.supportsLimits((String) args.get("asset"));
+            case "query.probeMarketIndex":
+                return Boolean.TRUE.equals(args.get("declared"))
+                        && (("1m".equals(args.get("frequency"))
+                                        && definitions.hasMinuteExtensions((String) args.get("asset")))
+                                || ("1d".equals(args.get("frequency"))
+                                        && definitions.supportsLimits((String) args.get("asset"))));
             case "query.priceFields":
                 {
                     Object names = args.get("names");
@@ -128,8 +130,7 @@ public class MarketContract implements ManagementDomain {
             List<String> expectedKeys,
             List<String> published,
             List<String> current,
-            List<String> basic,
-            List<String> limits) {}
+            List<List<String>> alternatives) {}
 
 
     private static boolean marketKind(String kind) {
@@ -141,10 +142,8 @@ public class MarketContract implements ManagementDomain {
                 || !marketKind(c.kind())
                 || (c.keys() != null && !c.keys().equals(c.expectedKeys()))) return "descriptor";
         if (c.published().equals(c.current())) return "current";
-        if (c.adapt() && "1d".equals(c.frequency())) {
-            if (c.published().equals(c.basic())) return "basic";
-            if (c.published().equals(c.limits())) return "limits";
-        }
+        if ((c.adapt() || "1m".equals(c.frequency())) && c.alternatives().contains(c.published()))
+            return "variant";
         return "descriptor";
     }
 
