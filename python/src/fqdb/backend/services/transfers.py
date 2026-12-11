@@ -5,7 +5,6 @@ from __future__ import annotations
 from functools import lru_cache
 import logging
 from pathlib import Path
-import shutil
 import tempfile
 import time
 import uuid
@@ -13,7 +12,7 @@ import uuid
 import libtorrent as lt
 
 from fqdb.bt.torrents import torrent_cache_path, validate_daily
-from fqdb.backend.spring import manage
+from fqdb.backend.spring import manage, wait_native_job
 from fqdb.backend.transfer_policy import transfer_rules
 from fqdb.catalog.magnet_manifest import package_path
 from fqdb.catalog.models import Entry
@@ -388,24 +387,16 @@ class Transfers:
 
     def prepare(self, args, progress):
         entry = Entry(**args["entry"])
-        staging = runtime_path(self.store.root, "staging")
-        staging.mkdir(parents=True, exist_ok=True)
-        if manage("downloads.rollup_eligible", {"kind": entry.period_kind}) and self._try_rollup(
-            entry, staging, args["attempt_token"], progress,
-        ):
-            return {"reconstructed": True}
-        cached = torrent_cache_path(self.store.root, entry)
-        if cached.is_file():
-            validate_daily(cached.read_bytes(), entry, self.store.root)
-        save = staging / entry.info_hash
-        save.mkdir(parents=True, exist_ok=True)
-        candidate = save / Path(entry.file).name
-        existing = resolve_file(self.store.root, entry)
+        request = {"root": str(self.store.root), "entry": entry.to_dict()}
+        if manage("downloads.rollup_eligible", {"kind": entry.period_kind}):
+            staging = Path(wait_native_job("transfer.stage_directory", {"root": request["root"]})["path"])
+            if self._try_rollup(entry, staging, args["attempt_token"], progress):
+                return {"reconstructed": True}
         with self.owner.storage_lock:
-            if existing.is_file() and not candidate.exists():
-                progress(0, 1, "copying existing pieces into isolated staging")
-                shutil.copy2(existing, candidate)
-        return {"save_path": str(save)}
+            result = wait_native_job("transfer.prepare", request)
+        if result["copied"]:
+            progress(1, 1, "copied existing pieces into isolated staging")
+        return {"save_path": result["save_path"]}
 
     def _try_rollup(self, entry, staging, token, progress):
         catalog = self.owner.catalogs.catalog
