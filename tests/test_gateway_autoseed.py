@@ -3,7 +3,6 @@
 from contextlib import ExitStack
 import os
 from pathlib import Path
-import time
 
 import libtorrent as lt
 import pytest
@@ -14,19 +13,9 @@ from fqdb.publish.paths import immutable_file
 from fqdb.service.client import Client
 from fqdb.backend.services.core import Owner
 from fqdb.backend.repositories.metadata import Store
-from gateway_helpers import gateway_session, loopback_config
+from gateway_helpers import gateway_session, loopback_config, wait_for
 from magnet_helpers import mirror
 from test_contracts import setup_store
-
-
-def wait_for(predicate, timeout=20):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        result = predicate()
-        if result:
-            return result
-        time.sleep(0.1)
-    raise AssertionError("Synthetic BT transition did not finish")
 
 
 def download_magnet(root, magnet, port, filename, ip="127.0.0.1"):

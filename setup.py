@@ -1,5 +1,6 @@
 """Build the Java core from a checkout and ship it in both Python distributions."""
 
+import json
 import os
 from io import BytesIO
 from pathlib import Path
@@ -18,11 +19,17 @@ from setuptools.command.sdist import sdist
 
 ROOT = Path(__file__).resolve().parent
 PACKAGE_JAR = Path("fqdb/_jvm/fqdb-core.jar")
+JAVA_BT_ONLY = os.environ.get("FQDB_BUILD_JAVA_BT_ONLY") == "1"
+REQUIREMENTS = [
+    "pyarrow>=18,<27", "numpy>=2,<3", "pandas>=2.2,<4", "httpx>=0.28,<1", "filelock>=3.16,<4",
+]
 
 
 def copy_core(package_root, *, wheel=False):
     jar = ROOT / "python/src" / PACKAGE_JAR
     if not jar.is_file():
+        if JAVA_BT_ONLY:
+            raise RuntimeError("A Java BT candidate wheel requires the prebuilt patched Java core")
         maven = shutil.which("mvn")
         if not maven:
             raise RuntimeError(
@@ -150,7 +157,12 @@ def link_runtime(destination):
 
 class BuildPy(build_py):
     def run(self):
+        if JAVA_BT_ONLY and self.editable_mode:
+            raise RuntimeError("The Java BT candidate build flag applies only to an installed wheel")
         super().run()
+        if JAVA_BT_ONLY:
+            for module in ("engine.py", "priority.py"):
+                (Path(self.build_lib) / "fqdb/bt" / module).unlink(missing_ok=True)
         assets = ROOT / "frontend"
         for source in assets.rglob("*"):
             if source.suffix in {".html", ".css", ".js", ".png", ".svg", ".woff2", ".txt"} and source.is_file():
@@ -159,7 +171,21 @@ class BuildPy(build_py):
                 shutil.copyfile(source, destination)
         copy_core(self.build_lib, wheel=not self.editable_mode)
         if not self.editable_mode:
-            link_runtime((Path(self.build_lib) / PACKAGE_JAR).parent / "runtime")
+            jar = Path(self.build_lib) / PACKAGE_JAR
+            runtime = jar.parent / "runtime"
+            link_runtime(runtime)
+            if JAVA_BT_ONLY:
+                verify_java_bt_candidate(jar, runtime)
+
+
+def verify_java_bt_candidate(jar, runtime):
+    executable = runtime / "bin" / ("java.exe" if os.name == "nt" else "java")
+    request = {"kind": "management", "operation": "bt.session.capabilities", "args": {}}
+    result = subprocess.run([str(executable), "-jar", str(jar)], input=f"1\t{json.dumps(request)}\n",
+                            text=True, encoding="utf-8", capture_output=True, timeout=60)
+    response = result.stdout.strip().partition("\t")[2]
+    if result.returncode or not response or json.loads(response).get("result") != {"peer_classes": True}:
+        raise RuntimeError("The candidate wheel must bundle runtime-verified Java peer-class support")
 
 
 class PlatformDistribution(Distribution):
@@ -176,12 +202,15 @@ class PlatformWheel(bdist_wheel):
 
 class SourceDistribution(sdist):
     def make_release_tree(self, base_dir, files):
+        if JAVA_BT_ONLY:
+            raise RuntimeError("The Java BT candidate build flag does not produce a source distribution")
         super().make_release_tree(base_dir, files)
         copy_core(Path(base_dir) / "python/src")
 
 
 setup(
     packages=[*find_packages("python/src"), "fqdb.bt"],
+    install_requires=REQUIREMENTS if JAVA_BT_ONLY else ["libtorrent>=2.0.11,<3", *REQUIREMENTS],
     package_dir={"": "python/src", "fqdb.bt": "libtorrent/fqdb_bt"},
     distclass=PlatformDistribution,
     cmdclass={"build_py": BuildPy, "bdist_wheel": PlatformWheel, "sdist": SourceDistribution},

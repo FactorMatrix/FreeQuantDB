@@ -2,10 +2,21 @@
 
 from contextlib import contextmanager
 import threading
+import time
 
 import httpx
 
 from fqdb.config import Config
+
+
+def wait_for(predicate, timeout=20):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        result = predicate()
+        if result:
+            return result
+        time.sleep(0.1)
+    raise AssertionError("Synthetic BT transition did not finish")
 
 
 def loopback_config(root):

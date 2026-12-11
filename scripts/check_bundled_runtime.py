@@ -1,7 +1,9 @@
 """Verify an installed wheel's offline core and browser assets without a host JRE."""
 
 import json
+from base64 import b64decode
 from contextlib import closing
+from importlib.util import find_spec
 import os
 from pathlib import Path
 import re
@@ -9,12 +11,21 @@ import sqlite3
 import subprocess
 import tempfile
 from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
 
 os.environ["FQDB_AUTOSTART"] = "0"
 
 from fqdb.backend.spring import _command
-from fqdb.bt import engine
 from fqdb.frontend import STATIC_DIR
+
+
+# v2-only, 16 KiB pieces, generated from the synthetic test payload below.
+V2_SAMPLE = b64decode(
+    "ZDQ6aW5mb2Q5OmZpbGUgdHJlZWQxNzpzeW50aGV0aWMucGFycXVldGQwOmQ2Omxlbmd0aGkyNDU3NmUxMTpwaWVjZXMgcm9vdDMy"
+    "OplPMjTVa9ZaSADfLQTxwH+fRIbtIeoDmU1qwgahkCfdZWVlMTI6bWV0YSB2ZXJzaW9uaTJlNDpuYW1lMTc6c3ludGhldGljLnBh"
+    "cnF1ZXQxMjpwaWVjZSBsZW5ndGhpMTYzODRlZTEyOnBpZWNlIGxheWVyc2QzMjqZTzI01WvWWkgA3y0E8cB/n0SG7SHqA5lNasIGo"
+    "ZAn3TY0OnaGpkeq9mm3Kbh9VpcTmpHEymeSk6KioZGnzg1vDIlCzqjV2iw/r6UYelmEycjK28jZzQ6iQhpxCjAGbYb5asJlZQ=="
+)
 
 
 def check_market_parquet(directory, run_job):
@@ -64,36 +75,29 @@ def main():
         assert (STATIC_DIR / "vendor" / name).stat().st_size > 0, name
     assets = re.findall(r'"/static/(assets/[^" ]+\.\w+)"', (STATIC_DIR / "index.html").read_text(encoding="utf-8"))
     assert assets and all((STATIC_DIR / name).stat().st_size > 0 for name in assets)
-    assert callable(engine.lt.session)
-    from fqdb.bt.torrents import create_metadata, info_hash, magnet_hash, make_magnet, metadata_torrent, validate_daily, verify_pieces
+    from fqdb.bt.torrents import check_metadata, create_metadata, magnet_hash, make_magnet, verify_pieces
     from fqdb.backend.spring import manage, wait_native_job
     from fqdb.util import install_immutable
+
+    if os.environ.get("FQDB_TEST_REQUIRE_PATCHED_BT") == "1":
+        assert manage("bt.session.capabilities", {}) == {"peer_classes": True}
+        assert find_spec("libtorrent") is None
+        assert find_spec("fqdb.bt.engine") is None and find_spec("fqdb.bt.priority") is None
 
     with tempfile.TemporaryDirectory(prefix="fqdb-java-torrent-") as directory:
         check_market_parquet(Path(directory), wait_native_job)
         sample = Path(directory) / "synthetic.parquet"
         sample.write_bytes(b"synthetic native runtime" * 1024)
         identity, metadata = create_metadata(sample)
-        info = engine.lt.torrent_info(metadata)
-        assert info_hash(info) == identity
         entry = SimpleNamespace(file=sample.name, size=sample.stat().st_size, info_hash=identity)
         magnet = make_magnet(entry, ["udp://127.0.0.1:9001/announce"] * 2)
-        parsed = engine.lt.parse_magnet_uri(magnet)
-        assert str(parsed.info_hashes.v1) == identity and magnet_hash(magnet) == identity and len(parsed.trackers) == 1
-        rewrapped = engine.lt.torrent_info(metadata_torrent(info))
-        assert bytes(rewrapped.info_section()) == bytes(info.info_section())
-        assert info_hash(validate_daily(metadata, entry, sample.parent)) == identity
+        assert magnet_hash(magnet) == identity and parse_qs(urlsplit(magnet).query)["tr"] == ["udp://127.0.0.1:9001/announce"]
+        assert check_metadata(metadata, entry, sample.parent)["size"] == entry.size
         assert verify_pieces(metadata, sample)
-        files = engine.lt.file_storage()
-        files.add_file(sample.name, sample.stat().st_size)
-        v2 = engine.lt.create_torrent(files, 16_384, flags=engine.lt.create_torrent.v2_only)
-        engine.lt.set_piece_hashes(v2, str(sample.parent))
-        v2_metadata = engine.lt.bencode(v2.generate())
-        assert engine.lt.torrent_info(v2_metadata).info_hashes().has_v2()
-        assert verify_pieces(v2_metadata, sample)
+        assert verify_pieces(V2_SAMPLE, sample)
         sample.write_bytes(b"X" + sample.read_bytes()[1:])
         assert not verify_pieces(metadata, sample)
-        assert not verify_pieces(v2_metadata, sample)
+        assert not verify_pieces(V2_SAMPLE, sample)
         database = Path(directory) / "任务 test.sqlite3"
         with closing(sqlite3.connect(database)) as connection:
             connection.executescript("""

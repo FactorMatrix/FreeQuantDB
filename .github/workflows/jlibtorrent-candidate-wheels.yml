@@ -85,6 +85,8 @@ jobs:
           -Dfqdb.jlibtorrent.group=org.freequantdb.native -Dfqdb.jlibtorrent.version=2.1.3.3.1
           -DskipTests package
       - name: Build a candidate wheel with the verified core and bundled Java
+        env:
+          FQDB_BUILD_JAVA_BT_ONLY: '1'
         shell: bash
         run: |
           mkdir -p python/src/fqdb/_jvm
@@ -111,6 +113,7 @@ jobs:
           files = sorted(Path(sys.argv[1]).glob('*.whl'))
           sizes = {file.name: file.stat().st_size for file in files}
           wheel, = (name for name in sizes if name.startswith('fqdb-'))
+          assert not any(name.startswith('libtorrent-') for name in sizes)
           print(json.dumps({'platform': sys.argv[2], 'commit': os.environ['GITHUB_SHA'],
                             'native_run_id': os.environ['NATIVE_RUN_ID'],
                             'wheel_bytes': sizes[wheel], 'first_install_bytes': sum(sizes.values()),

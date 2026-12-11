@@ -10,15 +10,14 @@ import sys
 
 import pytest
 
-from fqdb.bt.engine import discovery_settings
-from fqdb.bt.listen import native_listen_interfaces, normalize_listen
+from fqdb.bt.listen import discovery_settings, native_listen_interfaces, normalize_listen
 from fqdb.config import Config
 from fqdb.service.client import Client
 from fqdb.backend.services.core import Owner
 from fqdb.util import FQDBError, sha256
+from gateway_helpers import wait_for
 from magnet_helpers import mirror
 from test_contracts import setup_store
-from test_gateway_autoseed import download_magnet, wait_for
 
 
 @pytest.mark.parametrize(
@@ -68,6 +67,8 @@ def test_idle_worker_rebinds_wildcard_when_discovery_changes(data_root, monkeypa
 
 
 def test_saved_wildcard_seeds_magnet_on_ipv4_and_ipv6(data_root, monkeypatch):
+    from test_gateway_autoseed import download_magnet
+
     # Exercise actual native sockets while keeping synthetic discovery traffic off the Internet.
     monkeypatch.setattr("fqdb.bt.torrents.PUBLIC_TRACKERS", ())
     monkeypatch.setattr("fqdb.bt.torrents.WEBTORRENT_TRACKERS", ())
@@ -175,6 +176,9 @@ def test_overlay_transfer_preserves_the_magnet_and_piece_checks(data_root, monke
             monkeypatch.setattr(java_engine, "JavaEngine", partial(java_engine.JavaEngine, require_priority=False))
             monkeypatch.setattr(PeerSettings, "apply_priority", lambda self: {})
             monkeypatch.setattr(PeerSettings, "priority_status", lambda self: {})
+        # The Java-compatible application flow must not import Python libtorrent,
+        # even to validate a producer file or activate a trusted download.
+        monkeypatch.setitem(sys.modules, "libtorrent", None)
     store, _, _ = setup_store(data_root / "publisher")
     entry = store.entries()[0]
     source = Owner(Config(store.root), overlay_ip="127.0.0.1")
