@@ -76,6 +76,52 @@ def test_windows_connection_loads_only_safe_fields_for_runtime(profile_files):
     assert "network_secret" not in runtime
 
 
+def test_connection_files_under_data_root_survive_a_root_move(profile_files):
+    config, settings, auth, peer = profile_files
+    saved = profiles.save_profile(config, settings)
+    registry = config.path.with_name("easytier-windows-profiles.json")
+    row = json.loads(registry.read_text(encoding="utf-8"))[saved["id"]]
+    assert row["credentials"] == auth.relative_to(config.root).as_posix()
+    assert row["peer_file"] == peer.relative_to(config.root).as_posix()
+
+    moved = Config(config.root.rename(config.root.with_name("moved-root"))).ensure()
+    assert profiles.get_profile(moved, saved["id"]) == saved | {
+        "credentials": str(moved.root / row["credentials"]),
+        "peer_file": str(moved.root / row["peer_file"]),
+    }
+    assert profiles.load_profile(moved, saved["id"])["peer_endpoint"] == ("10.77.48.6", 20281)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows managed credentials are stored on a host-private local drive")
+def test_legacy_managed_connection_auth_survives_a_root_move(profile_files):
+    config, settings, _, _ = profile_files
+    request = {key: value for key, value in settings.items() if key != "credentials"}
+    auth_toml = 'network_name = "synthetic"\nnetwork_secret = "synthetic-import"\n'
+    saved = profiles.save_profile(config, request | {"auth_toml": auth_toml})
+    registry = config.path.with_name("easytier-windows-profiles.json")
+    previous = json.loads(registry.read_text(encoding="utf-8"))
+    previous[saved["id"]]["credentials"] = saved["credentials"]
+    registry.write_text(json.dumps(previous), encoding="utf-8")
+
+    moved = Config(config.root.rename(config.root.with_name("moved-root"))).ensure()
+    credential = moved.root / Path(saved["credentials"]).relative_to(config.root)
+    assert profiles.load_profile(moved, saved["id"])["network_secret"] == "synthetic-import"
+    assert profiles.get_profile(moved, saved["id"])["credentials"] == str(credential)
+    profiles.remove_profile(moved, saved["id"])
+    assert not credential.exists()
+
+
+def test_connection_registry_rejects_relative_paths_outside_root(profile_files):
+    config, settings, _, _ = profile_files
+    saved = profiles.save_profile(config, settings)
+    registry = config.path.with_name("easytier-windows-profiles.json")
+    data = json.loads(registry.read_text(encoding="utf-8"))
+    data[saved["id"]]["credentials"] = "../outside.toml"
+    registry.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(FQDBError, match="组网连接配置无法读取"):
+        profiles.get_profile(config, saved["id"])
+
+
 def test_imported_connection_auth_is_private_replaceable_and_never_returned(profile_files):
     config, settings, external, _ = profile_files
     auth_toml = 'network_name = "synthetic"\ncredential = "synthetic-member-secret"\n'

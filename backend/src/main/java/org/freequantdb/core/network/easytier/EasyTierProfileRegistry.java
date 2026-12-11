@@ -41,6 +41,7 @@ public class EasyTierProfileRegistry implements ManagementDomain {
     private static final int MAX_REGISTRY = 32 * 1024 * 1024;
     private static final int MAX_AUTH = 65536;
     private static final String REGISTRY = "easytier-windows-profiles";
+    private static final List<String> LOCAL_FILES = List.of("credentials", "peer_file");
     private final ObjectMapper mapper;
     private final NetworkProfiles profiles;
     private final EasyTierRoutes routes;
@@ -101,7 +102,7 @@ public class EasyTierProfileRegistry implements ManagementDomain {
         }
         try (var channel = FileChannel.open(lock, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
              var ignored = lock(channel)) {
-            Map<String, Map<String, Object>> saved = read(path);
+            Map<String, Map<String, Object>> saved = read(path, connections);
             return switch (operation) {
                 case "easytier.profile_list" -> summaries(saved);
                 case "easytier.profile_get" -> selected(saved, id(args.get("id")));
@@ -187,19 +188,67 @@ public class EasyTierProfileRegistry implements ManagementDomain {
         return normalized;
     }
 
-    private Map<String, Map<String, Object>> read(Path path) {
+    private static Path storedFile(Path root, Object value) {
+        if (printable(value) && value instanceof String text) {
+            Path relative = Path.of(text);
+            if (relative.getRoot() == null && text.indexOf('\\') < 0) {
+                return localPath(root.resolve(relative).toString());
+            }
+        }
+        return localPath(value);
+    }
+
+    private static Path relocatedCredential(Path root, Path connections, String identity, Path file) {
+        if (file.getFileName() == null || !connections.startsWith(root)) return file;
+        Path candidate = connections.resolve(identity).resolve(file.getFileName());
+        // Older registries wrote absolute paths for imported credentials.
+        if (!file.equals(candidate) && imported(connections, candidate) && file.endsWith(root.relativize(candidate))
+                && Files.isRegularFile(candidate, LinkOption.NOFOLLOW_LINKS)) return candidate;
+        return file;
+    }
+
+    private Map<String, Map<String, Object>> read(Path path, Path connections) {
         var registry = new LinkedHashMap<String, Map<String, Object>>();
+        Path root = path.getParent().getParent();
         try {
             Map<String, Object> documents = mapper.readValue(EasyTierPrivateFiles.read(path, MAX_REGISTRY, false, false),
                     new TypeReference<Map<String, Object>>() {});
             if (documents == null) throw new IllegalArgumentException("Invalid EasyTier profile registry");
-            documents.forEach((identity, value) -> registry.put(id(identity), normalize(argsMap(value))));
+            documents.forEach((identity, value) -> {
+                String profileId = id(identity);
+                var fields = argsMap(value);
+                for (String key : LOCAL_FILES) {
+                    if (!fields.containsKey(key)) continue;
+                    Path file = storedFile(root, fields.get(key));
+                    if (key.equals("credentials")) file = relocatedCredential(root, connections, profileId, file);
+                    fields.put(key, file.toString());
+                }
+                registry.put(profileId, normalize(fields));
+            });
         } catch (NoSuchFileException ignored) {
             // There are no saved profiles yet.
         } catch (IOException | IllegalArgumentException error) {
             throw new IllegalArgumentException("本机组网连接配置无法读取或格式有误。");
         }
         return registry;
+    }
+
+    private byte[] serialize(Path path, Map<String, Map<String, Object>> profiles) throws IOException {
+        Path root = path.getParent().getParent();
+        var stored = new LinkedHashMap<String, Map<String, Object>>();
+        profiles.forEach((identity, fields) -> {
+            var row = new LinkedHashMap<>(fields);
+            for (String key : LOCAL_FILES) {
+                if (!row.containsKey(key)) continue;
+                Path file = Path.of((String) row.get(key)).normalize();
+                if (file.startsWith(root) && !file.equals(root)) {
+                    String relative = root.relativize(file).toString().replace(file.getFileSystem().getSeparator(), "/");
+                    if (relative.indexOf('\\') < 0) row.put(key, relative);
+                }
+            }
+            stored.put(identity, row);
+        });
+        return mapper.writerWithDefaultPrettyPrinter().writeValueAsBytes(stored);
     }
 
     private static Map<String, Object> selected(Map<String, Map<String, Object>> profiles, String id) {
@@ -249,7 +298,7 @@ public class EasyTierProfileRegistry implements ManagementDomain {
             }
             saved.put(identity, normalize(requested));
         }
-        byte[] contents = mapper.writerWithDefaultPrettyPrinter().writeValueAsBytes(saved);
+        byte[] contents = serialize(registry, saved);
         if (contents.length > MAX_REGISTRY) throw new IllegalArgumentException("本机组网连接配置超过大小限制。");
         if (imported != null) {
             EasyTierPrivateFiles.secure(imported.getParent());
@@ -260,7 +309,7 @@ public class EasyTierProfileRegistry implements ManagementDomain {
         } catch (IOException error) {
             if (imported != null) {
                 try {
-                    var current = read(registry).get(identity);
+                    var current = read(registry, connections).get(identity);
                     if (current == null || !imported.toString().equals(current.get("credentials"))) Files.deleteIfExists(imported);
                 } catch (IOException | IllegalArgumentException ignored) {
                     // An ambiguous write must never remove possibly committed credentials.
