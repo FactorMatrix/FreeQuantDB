@@ -7,7 +7,7 @@
 | [frontend/](../frontend/) | Vue 3 管理网页。页面按路由加载，覆盖弹窗、目录树和任务状态在浏览器内更新。 |
 | [backend/](../backend/src/main/java/org/freequantdb/core/) | Java 17、Spring Boot。提供工作台 HTTP 监听、访问控制、会话、管理服务、查询规划、目录和覆盖索引。 |
 | [python/](../python/src/fqdb/) | Python SDK、CLI、DataFrame 转换，以及尚未迁移的文件、PyArrow 写入和平台桥接。 |
-| [libtorrent/](../libtorrent/fqdb_bt/) | 原生 libtorrent 适配。执行磁力解析、连接、分片传输和校验、限速、续传和做种。Python 仍可通过 `fqdb.bt` 调用。 |
+| [libtorrent/](../libtorrent/) | 原生 libtorrent 及 JNI 构建。执行磁力解析、连接、分片传输和校验、限速、续传和做种。 |
 
 ## 从哪里改业务
 
@@ -16,21 +16,21 @@ SDK、命令行、网页和后台作业复用 Spring 域服务。Java 直接管�
 | 功能 | Java 入口 | 本机执行 |
 | --- | --- | --- |
 | 网页与会话 | [gateway/](../backend/src/main/java/org/freequantdb/core/gateway/) 管理 HTTP 路由、静态文件、Cookie、访问权限、事件流和浏览器租约。 | [daemon.py](../python/src/fqdb/service/daemon.py) 持有目录锁，启动监听并公布端口。 |
-| 看板与目录 | [catalog/](../backend/src/main/java/org/freequantdb/core/catalog/) 和 [coverage/](../backend/src/main/java/org/freequantdb/core/coverage/) 处理目录声明、逐日状态、封档、分页和包选择。 | 目录与 Parquet 适配读取本机证据。一次校验更新首页和展开页的索引，切换月份复用同一份结果。 |
-| 数据集、下载、订阅、作业和做种 | [management/](../backend/src/main/java/org/freequantdb/core/management/) 决定入队、后台作业调度、重试、订阅检查、上传策略、候选种子和状态展示。 | [services/](../python/src/fqdb/backend/services/) 暂时持锁执行尚未迁移的命令；[repositories/](../python/src/fqdb/backend/repositories/) 中其余数据库操作仍待迁移。 |
+| 看板与目录 | [catalog/](../backend/src/main/java/org/freequantdb/core/catalog/) 和 [coverage/](../backend/src/main/java/org/freequantdb/core/coverage/) 处理目录镜像、目录声明、逐日状态、封档、分页和包选择。 | 一次校验更新首页和展开页的索引，切换月份复用同一份结果。 |
+| 数据集、下载、订阅、作业和做种 | [management/](../backend/src/main/java/org/freequantdb/core/management/) 决定入队、后台作业调度、重试、订阅检查、上传策略、候选种子和状态展示。 | Java 持有 SQLite 事务，每批选择最多 32 个下载动作。[services/](../python/src/fqdb/backend/services/) 仍负责调用这些动作和派发部分本机作业。 |
 | 行情查询与检查 | [query/](../backend/src/main/java/org/freequantdb/core/query/) 处理合约、所需包、投影、标的与时间过滤、分页、排序、通用数据集查询和目录校验。 | Java 按需读取 Parquet 行组，通过 Arrow 交付行情结果，Python SDK 转为 DataFrame。 |
-| 组网 | [network/](../backend/src/main/java/org/freequantdb/core/network/) 和管理服务决定组网配置、角色、权限和节点策略。 | [easytier/](../python/src/fqdb/easytier/) 操作平台进程、网卡、凭据文件和监听套接字。 |
+| 组网 | [network/](../backend/src/main/java/org/freequantdb/core/network/) 和管理服务决定组网配置、角色、权限和节点策略。 | Java 管理 EasyTier 进程、私有配置、路由、转发和 Linux 网络隔离。[easytier/](../python/src/fqdb/easytier/) 保留命令入口和平台参数适配。 |
 
 ## Java 迁移进度
 
 种子元数据、磁力链接、可信单文件校验和 v1、v2、混合种子的分片检查由 Java 调用 libtorrent。目录磁力与包说明在同一批次校验，目录文件事务、不可变快照、版本激活、本地删除、回滚和恢复由 Java 执行。SQLite 库、下载任务、作业调度、订阅调度、版本、校验记录、下载文件暂存及做种库存由 Java 管理。发布分钟包时，Java 执行临时 SQLite 排序、跨日主键校验和行组索引。原 Parquet 写入及 PyArrow IPC 序列化用于重建既有内容身份。EasyTier 的进程、私有配置、路由、转发、种源控制、Linux 网络隔离和崩溃清理由 Java 管理。
 
-Java BT 会话已接入候选后台，处理下载、做种、续传和批量状态读取。启动时确认随包原生库提供对等节点类别接口，然后自动启用 Java 会话。三平台通过 [候选构建和验收](../.github/workflows/jlibtorrent-candidate.yml) 验证这一依赖。使用尚未提供该接口的上游库时，后台仍由原会话驱动。文件作业和下载调度仍有 Python 执行入口。
+Java BT 会话已接入候选后台，处理下载、做种、续传和批量状态读取。启动时确认随包原生库提供对等节点类别接口，然后自动启用 Java 会话。严格候选 wheel 只包含 Java BT，会在安装包验收中验证捆绑运行时、离线查询、真实下载和恢复做种。常规构建使用未提供该接口的上游库时，仍走原会话。[三平台候选构建](../.github/workflows/jlibtorrent-candidate.yml) · [严格安装包验收](../.github/workflows/jlibtorrent-candidate-wheels.yml)
 
 ## 一次请求怎样执行
 
 - **打开覆盖弹窗**。同源 HTTP 请求进入 Java，读取当前数据根已校验的覆盖索引，叠加本地下载活动。首页和展开页共用六种状态及逐日条数。[覆盖规则](BUSINESS_RULES.md)
-- **使用 SDK 查询**。`fqdb.load()` 将请求交给 Spring 选定数据包和字段。Spring 先按范围和版本列出需要核验的文件。worker 批量读取本机证据，只有 Spring 请求时才计算摘要或读取 Parquet 的日期索引。需要下载时，worker 按计划调用 libtorrent。就绪后 PyArrow 从本机文件读取需要的行和列。大表留在本机原生读取路径。
+- **使用 SDK 查询**。`fqdb.load()` 将请求交给 Spring 选定数据包和字段。Spring 先按范围和版本列出需要核验的文件。worker 批量读取本机证据，按需计算摘要或读取 Parquet 的日期索引。需要下载时，worker 按计划调用 libtorrent。数据就绪后，Java 读取需要的 Parquet 行组，将过滤结果写为 Arrow IPC，SDK 将结果转换为 DataFrame。
 - **恢复下载和做种**。Java 定义可恢复的任务状态和每批自动做种的数量。worker 在一个 SQLite 事务中恢复本次授权的任务，用一次查询找出正在下载的包，将可恢复数量交给 Java。在执行返回的批次时，worker 保留已校验目录的顺序。
 - **关闭网页**。Java 结束该浏览器的管理租约。worker 按下载、订阅和做种状态管理后台的生命周期，将续传数据写回原来的数据根。
 
