@@ -11,6 +11,7 @@ export const coverageLegend = [
     <i class="coverage-mark is-${mark}" aria-hidden="true"></i>${esc(coverageStatusLabels[status])}
   </span>`).join("");
 const coverageLevels = [["year", "年", "往年"], ["month", "月", "本年"], ["day", "日", "本月"]];
+const awaitingCoverage = (result) => result.catalog_ready === false || result.verification === "pending";
 const nativeKinds = { year: "年包", month: "月包", day: "日包" };
 const count = (counts) => Object.values(counts).reduce((total, value) => total + value, 0);
 const periodDate = (period) => [period.slice(0, 4), period.slice(4, 6), period.slice(6)].filter(Boolean).join("-");
@@ -181,10 +182,7 @@ export function bindOverviewCoverage(ctx, root) {
 
   let byScope = new Map(rows.map((row) => [row.scope, row]));
   const currentYear = Number(ctx.summary.today?.slice(0, 4)) || new Date().getFullYear();
-  const firstYear = rows.reduce(
-    (first, row) => Math.min(first, Number(row.coverage_timeline.year[0]?.period || currentYear)), currentYear,
-  );
-  const yearAxis = Array.from({ length: currentYear - firstYear }, (_, i) => String(firstYear + i).padStart(4, "0"));
+  const tree = $("#coverage-catalog-tree", root);
   const coverageTotal = $("#coverage-total", root);
   const body = $(".coverage-details-body", details);
   const status = $("#coverage-status", root);
@@ -192,10 +190,13 @@ export function bindOverviewCoverage(ctx, root) {
   const summary = $("#coverage-summary", root);
   const detailTotal = $("#coverage-detail-total", root);
   const latest = $("#coverage-latest", root);
-  let current, trigger, displayed, sequence = 0, refreshPending = false;
+  let current, trigger, displayed, activeRequest, reconciling, checkTimer;
+  let checkDelay = 250;
+  let refreshPending = false;
   const reads = new Map();
   const cachedWindows = new Map();
   const downloadKey = () => ctx.overviewActivity?.ids.join(",") ?? (ctx.summary.task_counts.downloading ? null : "");
+  const generation = (value = ctx.summary) => value.snapshot?.generation;
   let downloadIds = downloadKey();
   let displayedSummary = ctx.summary;
   const rangeObserver = new ResizeObserver((entries, observer) => {
@@ -222,9 +223,13 @@ export function bindOverviewCoverage(ctx, root) {
     showCoverageTotal(filteredRows);
     footer.hidden = !filteredRows.length;
     if (!filteredRows.length) {
-      renderMarkup(matrix, empty("没有匹配的数据集"));
+      renderMarkup(matrix, rows.length ? empty("没有匹配的数据集") : empty("暂无数据集", "更新磁力链接后可查看数据包覆盖。"));
       return;
     }
+    const firstYear = rows.reduce(
+      (first, row) => Math.min(first, Number(row.coverage_timeline.year[0]?.period || currentYear)), currentYear,
+    );
+    const yearAxis = Array.from({ length: currentYear - firstYear }, (_, i) => String(firstYear + i).padStart(4, "0"));
     renderMarkup(matrix, `<table class="coverage-matrix" id="coverage-matrix" aria-label="各数据集的年月日覆盖进度">
       <thead><tr><th class="coverage-row-name" scope="col">数据集</th>
       ${coverageLevels.map(([, title, period]) => `<th scope="col">${title}<span class="coverage-period-caption">（${period}）</span></th>`).join("")}</tr></thead>
@@ -247,8 +252,20 @@ export function bindOverviewCoverage(ctx, root) {
   }
 
   function refreshMatrix(datasets) {
+    const treeChanged = rows.length !== datasets.length || datasets.some((row, i) => row.scope !== rows[i].scope);
+    const periodsChanged = treeChanged || datasets.some((row, i) =>
+      coverageLevels.some(([level]) => {
+        const before = rows[i].coverage_timeline[level];
+        const after = row.coverage_timeline[level];
+        return before.length !== after.length || after.some((unit, j) => unit.period !== before[j].period);
+      }));
     rows = datasets;
     byScope = new Map(rows.map((row) => [row.scope, row]));
+    if (treeChanged) drawTree();
+    if (periodsChanged) {
+      drawMatrix(ctx.state.overviewCoverageScope);
+      return;
+    }
     const visible = [];
     for (const tr of $$("[data-coverage-row]", matrix)) {
       const row = byScope.get(tr.dataset.coverageRow);
@@ -273,12 +290,14 @@ export function bindOverviewCoverage(ctx, root) {
   function drawDetail(result, focus) {
     const total = result.years.reduce((sum, row) => sum + count(row.counts), 0);
     const ready = result.years.reduce((sum, row) => sum + (row.counts.local || 0), 0);
-    detailTotal.textContent = result.provisional ? "正在核对本机状态…" : total
+    detailTotal.textContent = result.provisional || awaitingCoverage(result) ? "正在核对本机状态…" : total
       ? `${num(ready)} / ${num(total)} 个包就绪`
       : "暂无收录";
     latest.textContent = [
       result.latest_local && `本地数据最新日期 ${result.latest_local}`,
-      result.latest_published && `目录收录至 ${result.latest_published}`,
+      result.provided_range?.start_date && result.provided_range?.end_date
+        ? `目录范围 ${result.provided_range.start_date} — ${result.provided_range.end_date}`
+        : result.latest_published && `目录收录至 ${result.latest_published}`,
     ].filter(Boolean).join(" · ");
     summary.hidden = !result.years.length;
     if (!result.years.length) {
@@ -286,7 +305,7 @@ export function bindOverviewCoverage(ctx, root) {
       renderMarkup(view, empty("暂无已收录数据包"));
       return;
     }
-    displayed = { year: result.year, month: result.month, focus };
+    displayed = result;
     const month = result.year + result.month;
     const yearScope = `${result.year} 年`;
     const monthScope = `${yearScope} ${Number(result.month)} 月`;
@@ -385,17 +404,83 @@ export function bindOverviewCoverage(ctx, root) {
 
   function readCoverage(year, month) {
     const args = { dataset: current.dataset, frequency: current.frequency, ...coverageYearBounds(current, currentYear), year, month };
-    const key = JSON.stringify([args, ctx.summary.snapshot?.generation, downloadKey()]);
+    const key = JSON.stringify([args, generation(), downloadKey()]);
     if (!reads.has(key)) reads.set(key, ctx.api("coverage", args).finally(() => reads.delete(key)));
     return reads.get(key);
   }
 
   function windowKey(year, month) {
-    return JSON.stringify([current.scope, year || "", month || "", ctx.summary.snapshot?.generation]);
+    return JSON.stringify([current.scope, year || "", month || "", generation()]);
   }
 
   function isCurrent(request) {
-    return ctx.live() && details.open && sequence === request;
+    return ctx.live() && details.open && activeRequest === request && request.generation === generation();
+  }
+
+  function stopCheck() {
+    clearTimeout(checkTimer);
+    checkTimer = undefined;
+  }
+
+  function scheduleCheck(request) {
+    if (checkTimer !== undefined || !isCurrent(request)) return;
+    checkTimer = setTimeout(() => {
+      checkTimer = undefined;
+      if (isCurrent(request)) void reconcile().catch(() => scheduleCheck(request));
+    }, checkDelay);
+    checkDelay = Math.min(2 * checkDelay, 2000);
+  }
+
+  function cacheWindow(key, data) {
+    cachedWindows.set(key, data);
+    if (cachedWindows.size > 128) cachedWindows.delete(cachedWindows.keys().next().value);
+  }
+
+  function showWindow(data, request) {
+    const key = windowKey(data.year, data.month);
+    const cached = cachedWindows.get(key);
+    if (data.catalog_ready === false && cached) {
+      drawDetail(cached, request.focus);
+    } else {
+      if (data.catalog_ready !== false) {
+        cacheWindow(key, data);
+        cacheWindow(windowKey(request.window.year, request.window.month), data);
+      }
+      drawDetail(data, request.focus);
+    }
+    if (awaitingCoverage(data) || refreshPending) scheduleCheck(request);
+  }
+
+  async function readDetail({ year, month }, request) {
+    const data = await readCoverage(year, month);
+    if (!isCurrent(request) || awaitingCoverage(data) || !request.preferRevision) return data;
+    request.preferRevision = false;
+    const latestRevision = !request.focus.day && data.months.findLast((row) => row.revision_paths?.length);
+    return latestRevision && latestRevision.period !== data.year + data.month
+      ? readCoverage(year, latestRevision.period.slice(4)) : data;
+  }
+
+  async function reconcile() {
+    const request = activeRequest;
+    if (!request || !isCurrent(request) || reconciling === request || !displayed || view.hasAttribute("aria-busy")) return;
+    stopCheck();
+    reconciling = request;
+    refreshPending = false;
+    const window = displayed.catalog_ready === false ? request.window : displayed;
+    try {
+      const result = await readDetail(window, request);
+      if (!isCurrent(request)) return;
+      const active = document.activeElement;
+      const key = ["year", "month", "day", "revision"].map((part) => `data-coverage-${part}`)
+        .find((part) => active?.hasAttribute(part));
+      const selector = view.contains(active) && (key
+        ? `[${key}="${CSS.escape(active.getAttribute(key))}"]`
+        : active.id ? `#${CSS.escape(active.id)}` : null);
+      showWindow(result, request);
+      if (selector) $(selector, view)?.focus({ preventScroll: true });
+    } finally {
+      if (reconciling === request) reconciling = undefined;
+    }
   }
 
   function setLoading(loading) {
@@ -405,9 +490,11 @@ export function bindOverviewCoverage(ctx, root) {
     } else view.removeAttribute("aria-busy");
   }
 
-  async function load(focus, returnFocus, preferRevision = false) {
-    const request = ++sequence;
+  async function load(focus, returnFocus, preferRevision = false, window = focus) {
+    const request = activeRequest = { focus, window, generation: generation(), preferRevision };
     const retrying = status.contains(document.activeElement);
+    stopCheck();
+    checkDelay = 250;
     refreshPending = false;
     setLoading(true);
     if (!details.open) {
@@ -415,24 +502,18 @@ export function bindOverviewCoverage(ctx, root) {
       heading.focus({ preventScroll: true });
       body.scrollTop = 0;
     } else if (retrying) heading.focus({ preventScroll: true });
-    const key = windowKey(focus.year, focus.month);
-    drawDetail(cachedWindows.get(key) || provisionalCoverage(current, focus), focus);
+    const key = windowKey(window.year, window.month);
+    drawDetail(cachedWindows.get(key) || provisionalCoverage(current, window), focus);
     let retry;
     try {
-      let data = await readCoverage(focus.year, focus.month);
+      const data = await readDetail(window, request);
       if (!isCurrent(request)) return;
-      const latestRevision = preferRevision && data.months.findLast((row) => row.revision_paths?.length);
-      if (latestRevision && latestRevision.period !== data.year + data.month)
-        data = await readCoverage(focus.year, latestRevision.period.slice(4));
-      if (!isCurrent(request)) return;
-      cachedWindows.set(key, data);
-      if (cachedWindows.size > 128) cachedWindows.delete(cachedWindows.keys().next().value);
-      drawDetail(data, focus);
+      showWindow(data, request);
       renderContent(status);
     } catch (error) {
       if (!isCurrent(request)) return;
       renderContent(status, [error.message + " ", h("button", {
-        type: "button", class: "button button-small", onClick: () => load(focus, returnFocus, preferRevision),
+        type: "button", class: "button button-small", onClick: () => load(focus, returnFocus, preferRevision, window),
       }, "重试")]);
       retry = $("button", status);
     } finally {
@@ -488,10 +569,11 @@ export function bindOverviewCoverage(ctx, root) {
   details.oncancel = (event) => event.preventDefault();
   details.onclose = () => {
     if (details.open) return;
-    sequence++;
+    activeRequest = null;
+    stopCheck();
     setLoading(false);
     renderContent(status);
-    trigger?.focus({ preventScroll: true });
+    (trigger?.isConnected ? trigger : matrix).focus({ preventScroll: true });
   };
   const refreshCoverage = async () => {
     const nextIds = downloadKey();
@@ -502,45 +584,51 @@ export function bindOverviewCoverage(ctx, root) {
       if (!ctx.live()) return;
     }
     const summaryChanged = displayedSummary !== ctx.summary;
+    const generationChanged = generation(displayedSummary) !== generation();
     if (summaryChanged) {
       displayedSummary = ctx.summary;
       refreshMatrix(displayedSummary.datasets);
     }
     downloadIds = nextIds;
-    if (details.open && (downloadsChanged || summaryChanged)) refreshPending = true;
-    if (refreshPending && details.open && displayed && !view.hasAttribute("aria-busy")) {
-      refreshPending = false;
-      const { year, month, focus } = displayed;
-      const request = sequence;
-      let result;
-      try {
-        result = await readCoverage(year, month);
-      } catch (error) {
-        if (isCurrent(request)) {
-          refreshPending = true;
-          throw error;
-        }
+    if (!details.open) return;
+    if (summaryChanged) {
+      const row = byScope.get(current.scope);
+      if (!row) {
+        details.close();
         return;
       }
-      if (isCurrent(request)) {
-        cachedWindows.set(windowKey(year, month), result);
-        const active = document.activeElement;
-        const key = ["year", "month", "day", "revision"].map((part) => `data-coverage-${part}`)
-          .find((part) => active?.hasAttribute(part));
-        const selector = view.contains(active) && (key
-          ? `[${key}="${CSS.escape(active.getAttribute(key))}"]`
-          : active.id ? `#${CSS.escape(active.id)}` : null);
-        drawDetail(result, focus);
-        if (selector) $(selector, view)?.focus({ preventScroll: true });
+      current = row;
+      if (generationChanged) {
+        const focus = activeRequest.focus;
+        const { first_year, last_year } = coverageYearBounds(row, currentYear);
+        const nextFocus = focus.year >= first_year && focus.year <= last_year ? focus : { year: last_year };
+        const window = nextFocus === focus && !displayed?.provisional && displayed?.catalog_ready !== false
+          ? displayed ?? undefined : undefined;
+        void load(nextFocus, undefined, activeRequest.preferRevision, window);
+        return;
+      }
+    }
+    if (downloadsChanged || summaryChanged) refreshPending = true;
+    if (refreshPending) {
+      const request = activeRequest;
+      try {
+        await reconcile();
+      } catch (error) {
+        if (isCurrent(request)) scheduleCheck(request);
       }
     }
   };
-  const savedScope = ctx.state.overviewCoverageScope || "";
-  const activeScope = rows.some((row) => matchesCatalogScope(row, savedScope)) ? savedScope : "";
-  mountCatalogTree($("#coverage-catalog-tree", root), rows, activeScope, (scope) => {
-    ctx.state.overviewCoverageScope = scope;
-    drawMatrix(scope);
-  });
-  drawMatrix(activeScope);
+  function drawTree() {
+    const savedScope = ctx.state.overviewCoverageScope || "";
+    const activeScope = rows.some((row) => matchesCatalogScope(row, savedScope)) ? savedScope : "";
+    ctx.state.overviewCoverageScope = activeScope;
+    tree.hidden = !rows.length;
+    mountCatalogTree(tree, rows, activeScope, (scope) => {
+      ctx.state.overviewCoverageScope = scope;
+      drawMatrix(scope);
+    });
+  }
+  drawTree();
+  drawMatrix(ctx.state.overviewCoverageScope);
   return refreshCoverage;
 }

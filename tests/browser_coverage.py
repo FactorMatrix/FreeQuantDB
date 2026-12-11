@@ -828,30 +828,114 @@ def check_loading_retry_and_stale_response(page):
 
 def check_calendar_remains_interactive_while_status_is_delayed(page):
     endpoint = "**/api/console/coverage?**"
-    trigger = page.locator('[data-coverage-select="cn/stock/base/1d"]')
+    scope = "xx/stock/filings/daily"
+    row = page.locator(f'[data-coverage-row="{scope}"]')
+    trigger = timeline_cell(row, "year", "2024")
     dialog = page.locator("#coverage-details:modal")
-    pending = []
-    page.route(endpoint, lambda route: pending.append(route))
+    march = dialog.locator('[data-coverage-day="20240301"]')
+    february = dialog.locator('[data-coverage-day="20240206"]')
+    calls = {}
+    held = {}
+
+    def month_for(request):
+        url = urlsplit(request.url)
+        params = parse_qs(url.query)
+        if url.path == "/api/console/coverage" and params.get("dataset") == ["xx/stock/filings"]:
+            return params.get("month", [""])[0]
+
+    def respond(route, *, catalog=True, verification="pending"):
+        response = route.fetch()
+        result = response.json()
+        result.update(catalog_ready=catalog, verification=verification, provided_range={
+            "start_date": "2024-02-05", "end_date": "2024-03-02",
+        })
+        for day in result["days"]:
+            if not catalog:
+                day.update(data_status=None, download_status=None, rows=None, path=None)
+            elif day["data_status"] == "data":
+                day["download_status"] = "ready" if verification == "ready" else "missing"
+        if not catalog:
+            for key in ("years", "months"):
+                for period in result[key]:
+                    period.update(archive_status=None, archive_rows=None, counts={}, revision_paths=[], complete=False)
+        route.fulfill(response=response, json=result)
+
+    def intercept(route):
+        month = month_for(route.request)
+        calls[month] = calls.get(month, 0) + 1
+        if month == "03" or month == "02" and calls[month] > 1:
+            assert month not in held, "One local status request may be in flight per window."
+            held[month] = route
+        else:
+            respond(route, catalog=month != "" or calls[month] > 1)
+
+    page.route(endpoint, intercept)
     try:
-        with page.expect_request(endpoint):
+        with page.expect_request(lambda request: month_for(request) == "03"):
             trigger.click()
-        year = dialog.locator('[data-coverage-year="2024"]')
-        expect(year).to_be_visible()
-        with page.expect_request(endpoint):
-            year.click()
-        expect(year).to_have_attribute("aria-pressed", "true")
-        expect(dialog.locator('[data-coverage-month="202401"]')).to_be_enabled()
-        assert len(pending) == 2
-        with page.expect_response(endpoint):
-            pending[1].continue_()
+            expect(march).to_have_attribute("data-data-status", "")
+            expect(march).not_to_have_attribute("data-coverage-status", "no_data")
+            expect(dialog.locator("#coverage-latest")).to_contain_text("2024-02-05 — 2024-03-02")
+            expect(dialog.locator("#coverage-view")).not_to_have_attribute("aria-busy", "true")
+            expect(march).to_be_enabled()
+        expect_tile(march, "data", 3, download="missing")
         expect(dialog.locator("#coverage-status")).to_be_hidden()
-        with page.expect_response(endpoint) as stale:
-            pending[0].continue_()
+
+        month = dialog.locator('[data-coverage-month="202402"]')
+        month.click()
+        expect_tile(february, "data", 2, download="missing")
+        empty_day = dialog.locator('[data-coverage-day="20240207"]')
+        empty_day.click()
+        expect(empty_day).to_have_attribute("aria-pressed", "true")
+        february.focus()
+        if "02" not in held:
+            page.wait_for_event("request", lambda request: month_for(request) == "02")
+        expect(february).to_be_focused()
+        with page.expect_response(lambda response: month_for(response.request) == "03") as stale:
+            respond(held.pop("03"), verification="ready")
         stale.value.finished()
-        expect(year).to_have_attribute("aria-pressed", "true")
+        expect(month).to_have_attribute("aria-pressed", "true")
+        expect(february).to_have_attribute("data-coverage-status", "missing")
+
+        respond(held.pop("02"), verification="ready")
+        expect_tile(february, "data", 2, download="ready")
+        expect(february).to_be_focused()
+        expect(empty_day).to_have_attribute("aria-pressed", "true")
+        expect(month).to_have_attribute("aria-pressed", "true")
         dialog.get_by_role("button", name="关闭", exact=True).click()
     finally:
-        page.unroute(endpoint)
+        for route in held.values():
+            route.abort()
+        page.unroute(endpoint, intercept)
+
+
+def check_scope_removed_while_calendar_is_open(page):
+    scope = "xx/stock/filings/daily"
+    row = page.locator(f'[data-coverage-row="{scope}"]')
+    dialog = page.locator("#coverage-details:modal")
+    endpoint = "**/api/console/overview_status?**"
+    baseline = page.request.get(urljoin(page.url, "/api/console/summary?include_runtime=false")).json()
+    snapshot = baseline.pop("snapshot")
+    generation = "f" * 32
+    snapshot["generation"] = generation
+    baseline["datasets"] = [item for item in baseline["datasets"] if item["scope"] != scope]
+
+    def remove_scope(route):
+        query = parse_qs(urlsplit(route.request.url).query)
+        route.fulfill(json=snapshot if query.get("generation") == [generation] else snapshot | {"summary": baseline})
+
+    row.locator("[data-coverage-select]").click()
+    expect(dialog).to_be_visible()
+    page.route(endpoint, remove_scope)
+    try:
+        expect(dialog).to_be_hidden(timeout=15000)
+        expect(row).to_have_count(0)
+        expect(page.locator(f'[data-catalog-select="{scope}"]')).to_have_count(0)
+        expect(page.locator('[data-coverage-row="cn/stock/base/1d"]')).to_be_visible()
+    finally:
+        page.unroute(endpoint, remove_scope)
+    page.get_by_role("button", name="校验本地数据", exact=True).click()
+    expect(row).to_be_visible()
 
 
 def check_dialog_size(page, *, touch=False, short=False):
@@ -1513,6 +1597,7 @@ def main():
                 check_explicit_close(page)
                 check_loading_retry_and_stale_response(page)
                 check_calendar_remains_interactive_while_status_is_delayed(page)
+                check_scope_removed_while_calendar_is_open(page)
                 page.set_viewport_size({"width": 1440, "height": 1100})
                 check_dialog_size(page)
                 page.set_viewport_size({"width": 1366, "height": 900})
