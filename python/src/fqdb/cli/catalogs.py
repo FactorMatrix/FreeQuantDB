@@ -16,13 +16,6 @@ def _catalog(client, args):
         if not args["source"] or not args["input_file"]:
             raise ValueError("catalog describe requires a catalog-relative path and --input-file")
         return client.call("catalog_describe", {"catalog_path": args["source"], "input_path": args["input_file"]})
-    if operation == "migrate":
-        fields = {key: args[key] for key in ("source", "dataset", "frequency", "period")}
-        if not all(fields.values()):
-            raise ValueError(
-                "catalog migrate requires the original root, --dataset, --frequency and --period"
-            )
-        return client.call("catalog_migrate", fields)
     if operation in ("add", "remove"):
         if not args["source"]:
             raise ValueError("catalog add/remove requires a source")
@@ -98,7 +91,6 @@ def register(cli):
             "download",
             "describe",
             "export",
-            "migrate",
             "scan",
         ],
     )

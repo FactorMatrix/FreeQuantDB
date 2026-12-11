@@ -18,8 +18,6 @@ public class PublicationInputs implements ManagementDomain {
                 "publication.statistics",
                 "publication.reconstruct",
                 "publication.input_days",
-                "publication.migrate",
-                "publication.migration_schema",
                 "publication.destination");
     }
 
@@ -96,40 +94,6 @@ public class PublicationInputs implements ManagementDomain {
                                                                         <= 0),
                         "Rollup input dates do not match its period: " + period);
                 yield true;
-            }
-            case "publication.migrate" -> {
-                require(
-                        Integer.valueOf(3).equals(a.get("schema_version"))
-                                && a.get("entries") instanceof List<?>,
-                        "Migration requires an original version 3 publication index");
-                var entries = objects(a, "entries");
-                int selected = -1;
-                long version = 0;
-                for (int i = 0; i < entries.size(); i++) {
-                    var row = entries.get(i);
-                    if (List.of("dataset", "frequency", "period").stream()
-                            .anyMatch(k -> !Objects.equals(row.get(k), a.get(k)))) continue;
-                    if (selected < 0 || number(row, "version") > version) {
-                        selected = i;
-                        version = number(row, "version");
-                    }
-                }
-                require(
-                        selected >= 0,
-                        "No legacy publication matches the requested dataset, frequency and"
-                                + " period");
-                yield selected;
-            }
-            case "publication.migration_schema" -> {
-                require(
-                        Boolean.TRUE.equals(a.get("available")),
-                        "Original dataset schema is unavailable");
-                if (!Boolean.TRUE.equals(a.get("registered"))
-                        || !Boolean.TRUE.equals(a.get("confirmed"))) yield "register";
-                require(
-                        Boolean.TRUE.equals(a.get("same")),
-                        "The target dataset already has different publication metadata");
-                yield "keep";
             }
             case "publication.destination" -> {
                 require(

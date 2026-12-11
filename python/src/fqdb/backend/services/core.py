@@ -31,7 +31,7 @@ from .transfers import Transfers
 log = logging.getLogger(__name__)
 
 _OVERVIEW_CHANGES = {
-    "aggregate", "catalog_check", "catalog_import", "catalog_migrate", "catalog_refresh", "catalog_scan",
+    "aggregate", "catalog_check", "catalog_import", "catalog_refresh", "catalog_scan",
     "check", "download_package", "local_delete", "publish", "repair", "scan", "sdk_download", "sync",
     "task", "task_history_clear", "task_history_remove", "update",
 }

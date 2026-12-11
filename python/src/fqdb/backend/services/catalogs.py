@@ -452,14 +452,5 @@ class Catalogs:
         with self.owner.storage_lock:
             return self.catalog.import_local(source, relative=relative)
 
-    def migrate(self, source, dataset, frequency, period):
-        from fqdb.publish.migrate import migrate_package
-
-        with self.owner.storage_lock:
-            entry = migrate_package(self.store, source, dataset=dataset, frequency=frequency, period=period)
-        with self.owner.lock:
-            self.owner.seeding.storage_changed(entry["info_hash"])
-        return entry
-
     def scan(self, *, deep=False, progress=None):
         return self.inspect(deep=deep)

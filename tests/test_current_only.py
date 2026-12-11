@@ -81,10 +81,15 @@ def test_removed_query_keywords_and_migration_modules_are_absent(data_root, caps
         get_price(Store(data_root), symbols=["000100.SZ"], market="cn")
     assert importlib.util.find_spec("fqdb.migration") is None
     assert importlib.util.find_spec("fqdb.market_migration") is None
+    assert importlib.util.find_spec("fqdb.publish.migrate") is None
     from fqdb.cli import main
 
     with pytest.raises(SystemExit) as result:
         main(["--help"])
+    assert result.value.code == 0
+    assert "migrate" not in capsys.readouterr().out
+    with pytest.raises(SystemExit) as result:
+        main(["catalog", "--help"])
     assert result.value.code == 0
     assert "migrate" not in capsys.readouterr().out
 
