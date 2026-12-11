@@ -1,248 +1,68 @@
-"""One Linux network namespace and outbound-only IPv4 NAT for an EasyTier instance."""
+"""CLI bridge for the Java supervisor of an isolated Linux overlay."""
 
-from contextlib import ExitStack, contextmanager
-import json
-import os
+from contextlib import contextmanager
 from pathlib import Path
-import secrets
-import select
-import shutil
-import subprocess
 import sys
-import time
 
-from fqdb.backend.spring import manage
-from fqdb.util import FQDBError
-
-
-_TUN = "fqdbtun0"
-_TAP = "fqdbwan0"
-_TABLE = "fqdb_easytier"
-_PRIVATE_MOUNT = ["unshare", "--mount", "--propagation", "private"]
-
-def _underlay_exclusions():
-    return manage("easytier.isolation_exclusions", {
-        "routes": json.loads(_command(["ip", "-j", "-4", "route", "show", "scope", "link"])),
-    })
-
-
-def _policy(ip, exclusions):
-    return manage("easytier.isolation_rules", {"address": ip, "excluded": exclusions})
-
-
-def _command(argv, *, rules=None):
-    # Commands here contain only namespace names, port numbers, or network addresses.
-    proc = subprocess.run(argv, input=rules, capture_output=True, text=True, timeout=10)
-    if proc.returncode:
-        raise FQDBError(f"{Path(argv[0]).name} failed: {proc.stderr.strip()}")
-    return proc.stdout
-
-
-def _address(value):
-    return manage("easytier.isolation_address", {"address": str(value)})
-
-
-def _port(value):
-    if type(value) is not int or not 0 < value <= 65535:
-        raise FQDBError("An actual TCP port from 1 to 65535 is required")
-    return value
+from fqdb.backend.spring import manage, wait_native_job
 
 
 class _IsolatedNetwork:
-    interface = _TUN
+    interface = "fqdbtun0"
 
-    def __init__(self, name, ip, exclusions=None):
+    def __init__(self, name, ip):
         self.name = name
         self.ip = ip
-        self.exclusions = exclusions
-        self.prefix = ["ip", "netns", "exec", name]
-        self.nat = None
-        self.reaper = None
 
-    def _nft(self, rules):
-        _command([*self.prefix, "nft", "-f", "-"], rules=rules)
+    def _operation(self, action, **args):
+        return wait_native_job("easytier.namespace_" + action, {"id": self.name, **args})
 
     def check(self):
-        if self.reaper is not None and self.reaper.poll() is not None:
-            raise FQDBError("The EasyTier crash cleanup process stopped")
-        if self.nat is None or self.nat.poll() is not None:
-            raise FQDBError("The isolated EasyTier underlay has stopped")
+        return manage("easytier.namespace_check", {"id": self.name})
 
-    def check_rpc(self, port, owner_pid):
-        """Verify what the running core actually bound, including IPv6 wildcard listeners."""
-        port = _port(port)
-        deadline = time.monotonic() + 3
-        while True:
-            self.check()
-            listing = _command([*self.prefix, "ss", "-Hlnpt", f"sport = :{port}"])
-            if manage("easytier.isolation_confirm_rpc", {"listing": listing, "port": port, "owner": owner_pid}):
-                return
-            if time.monotonic() >= deadline:
-                raise FQDBError("No loopback management listener from the EasyTier core")
-            time.sleep(0.1)
+    def close(self):
+        self._operation("stop")
 
-    def revoke(self):
-        try:
-            self._nft(f"flush set inet {_TABLE} bt\nflush set inet {_TABLE} peer\n")
-        except BaseException:
-            if self.nat is not None:
-                _stop(self.nat)
-            raise
+    def wait_core(self, core, subnet, dhcp):
+        result = self._operation("wait_core", core=core.identity, pid=core.pid, subnet=str(subnet), dhcp=dhcp)
+        self.ip = result["address"]
 
-    def allow_peer(self, ip, port):
-        """Permit a locally configured outbound BT/TCP destination and its replies."""
-        self.allow_peers(((ip, port),))
+    def make_tun(self):
+        self._operation("tun")
 
-    def allow_peers(self, peers):
-        """Atomically replace the allowed overlay TCP destinations and their replies."""
-        try:
-            self.check()
-            self._nft(manage("easytier.isolation_peers", {"peers": peers}))
-        except BaseException:
-            self.revoke()
-            raise
+    def flush_tun(self):
+        self._operation("flush_tun")
 
-    def configure_address(self, address):
-        """Select the actual overlay address before any BT ports are opened."""
-        ip = _address(address)
-        self._nft(f"delete table inet {_TABLE}\n" + _policy(ip, self.exclusions))
-        self.ip = ip
+    def start_swarm(self, cli, subnet, hostname):
+        self._operation("swarm", cli=str(Path(cli).absolute()), subnet=str(subnet), hostname=hostname)
 
-    def allow_port(self, port, owner_pid=None):
-        """Publishable only after the exact TCP socket and the installed policy are verified."""
-        try:
-            self.check()
-            port = _port(port)
-            devices = json.loads(_command([*self.prefix, "ip", "-j", "-4", "address", "show", "dev", _TUN]))
-            sockets = _command([*self.prefix, "ss", "-4Hlnpt"])
-            manage("easytier.isolation_confirm_listener", {
-                "devices": devices, "listing": sockets, "address": self.ip, "port": port, "owner": owner_pid,
-            })
-            self._nft(manage("easytier.isolation_port", {"port": port}))
-            objects = json.loads(
-                _command([*self.prefix, "nft", "-n", "-j", "list", "table", "inet", _TABLE])
-            )["nftables"]
-            manage("easytier.isolation_confirm_policy", {"objects": objects, "port": port})
-        except BaseException:
-            self.revoke()
-            raise
+    def start_worker(self, user, core, options, public):
+        return self._operation(
+            "worker_start", uid=user.pw_uid, gid=user.pw_gid, home=user.pw_dir,
+            interpreter=sys.executable, core=core.identity, options=options, public=public,
+        )["port"]
 
+    def enable_worker(self, core, peer):
+        result = self._operation("worker_enable", core=core.identity, peer=peer)
+        return {key: result[key] for key in ("namespace", "node_file", "ip", "port")}
 
-def _stop(proc):
-    if proc.poll() is None:
-        proc.terminate()
-        try:
-            proc.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait()
+    def worker_status(self):
+        return manage("easytier.namespace_worker_get", {"id": self.name})
 
-
-def _start_nat(network, stack):
-    # The kernel closes the sole writer if the supervisor dies, also on SIGKILL.
-    exit_read, exit_write = os.pipe()
-    stack.callback(os.close, exit_write)
-    with ExitStack() as launch:
-        launch.callback(os.close, exit_read)
-        ready_read, ready_write = os.pipe()
-        launch.callback(os.close, ready_read)
-        with os.fdopen(ready_write, "wb") as ready:
-            proc = subprocess.Popen(
-                [
-                    # Some slirp versions detach an old mount tree after pivot_root.
-                    # Make *all* inherited mounts private before its sandbox starts.
-                    *_PRIVATE_MOUNT,
-                    "--",
-                    "slirp4netns",
-                    "--configure",
-                    "--disable-host-loopback",
-                    "--enable-sandbox",
-                    "--enable-seccomp",
-                    "--netns-type=path",
-                    f"--ready-fd={ready.fileno()}",
-                    f"--exit-fd={exit_read}",
-                    f"/run/netns/{network.name}",
-                    _TAP,
-                ],
-                pass_fds=(ready.fileno(), exit_read),
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-            )
-            stack.callback(_stop, proc)
-        if not select.select([ready_read], [], [], 10)[0] or os.read(ready_read, 1) != b"1":
-            raise FQDBError("slirp4netns failed to initialize the isolated outbound network")
-        network.nat = proc
-        network.check()
-
-
-def _finish_reaper(proc):
-    proc.stdin.close()
-    if proc.wait(timeout=15):
-        raise FQDBError("EasyTier crash cleanup failed")
-
-
-def _start_reaper(net, resolver, state_dir, cleanup):
-    with ExitStack() as fds:
-
-        def pin(path, flags):
-            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | flags)
-            fds.callback(os.close, fd)
-            return fd
-
-        namespace_fd = pin(Path("/run/netns") / net.name, 0)
-        resolver_fd = pin(resolver, os.O_DIRECTORY)
-        pinned = [namespace_fd, resolver_fd]
-        arguments = [net.name, str(namespace_fd), str(resolver_fd)]
-        if state_dir is not None:
-            state_fd = pin(state_dir, os.O_DIRECTORY)
-            pinned.append(state_fd)
-            arguments.extend((str(state_dir), str(state_fd)))
-        proc = subprocess.Popen(
-            [sys.executable, "-IS", str(Path(__file__).with_name("reaper.py")), *arguments],
-            pass_fds=pinned,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            start_new_session=True,
-        )
-        cleanup.callback(_finish_reaper, proc)
-        with proc.stdout as ready:
-            if not select.select([ready], [], [], 10)[0] or ready.read(1) != b"1":
-                raise FQDBError("Could not register EasyTier crash cleanup")
-        net.reaper = proc
+    def stop_worker(self):
+        self._operation("worker_stop")
 
 
 @contextmanager
-def isolated_network(virtual_ip, state_dir=None):
-    """Yield a fresh fail-closed namespace. Only EasyTier runs as root inside it."""
-    ip = _address(virtual_ip)
-    if os.geteuid() != 0:
-        raise FQDBError(
-            "Creating an isolated EasyTier network requires Linux network administrator privileges"
-        )
-    for binary in ("ip", "ss", "nft", "slirp4netns", "sysctl", "unshare", "nsenter"):
-        if shutil.which(binary) is None:
-            raise FQDBError(f"Missing EasyTier isolation dependency: {binary}")
-    exclusions = _underlay_exclusions()
-    net = _IsolatedNetwork(f"fqdb-et-{secrets.token_hex(8)}", ip, exclusions)
-    with ExitStack() as cleanup, ExitStack() as stack:
-        _command(["ip", "netns", "add", net.name])
-        stack.callback(_command, ["ip", "netns", "del", net.name])
-        # ip netns exec bind-mounts only this instance's resolver into the child mount namespace.
-        resolver_dir = Path("/etc/netns") / net.name
-        resolver_dir.mkdir(parents=True, mode=0o700)
-        stack.callback(resolver_dir.rmdir)
-        _start_reaper(net, resolver_dir, state_dir, cleanup)
-        resolver = resolver_dir / "resolv.conf"
-        stack.callback(resolver.unlink, missing_ok=True)
-        resolver.write_text("nameserver 10.0.2.3\n", encoding="ascii")
-        # A container can inherit ip_forward=1 and mount /proc/sys read-only. A fresh
-        # private proc mount exposes only this namespace's network sysctl for the write.
-        _command(
-            [*net.prefix, *_PRIVATE_MOUNT, "--mount-proc", "--", "sysctl", "-qw", "net.ipv4.ip_forward=0"]
-        )
-        if _command([*net.prefix, "sysctl", "-n", "net.ipv4.ip_forward"]).strip() != "0":
-            raise FQDBError("Could not disable IPv4 forwarding in the dedicated EasyTier namespace")
-        net._nft(_policy(ip, exclusions))
-        _start_nat(net, stack)
-        stack.callback(net.revoke)
-        yield net
+def isolated_network(virtual_ip, state_dir):
+    created = wait_native_job("easytier.namespace_start", {
+        "address": str(virtual_ip),
+        "state": str(state_dir),
+        "interpreter": sys.executable,
+        "reaper": str(Path(__file__).with_name("reaper.py").resolve()),
+    })
+    network = _IsolatedNetwork(created["id"], created["address"])
+    try:
+        yield network
+    finally:
+        network.close()

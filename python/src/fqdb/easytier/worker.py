@@ -3,9 +3,10 @@
 import json
 import os
 from pathlib import Path
-import select
+from queue import Empty, Queue
 import signal
 import sys
+from threading import Thread
 
 from filelock import FileLock
 
@@ -36,7 +37,15 @@ def initialize(instance):
     return instance
 
 
-def run(options, ready_fd):
+def _commands(queue):
+    try:
+        for message in sys.stdin:
+            queue.put(message)
+    finally:
+        queue.put(None)
+
+
+def run(options):
     directory = initialize(options["instance_dir"])
     os.environ.update(
         FQDB_USER_CONFIG=str(directory / "selection.json"), FQDB_DATA_DIR=str(directory / "data-root")
@@ -46,13 +55,11 @@ def run(options, ready_fd):
         owner = Owner(cfg, overlay_ip=options["virtual_ip"])
         try:
             ip, port = owner.engine.overlay_endpoint
-            discovered = Path(options["discovered_peers"]) if "discovered_peers" in options else None
-            if discovered is not None:
+            if options.get("public"):
                 # Keep the bound socket across the public TUN handover. The
                 # supervisor verifies that the same listener still owns the port.
                 owner.engine.session.apply_settings({"enable_ip_notifier": False})
-            with os.fdopen(ready_fd, "w") as ready:
-                print(json.dumps({"ip": ip, "port": port, "listener_pid": owner.engine.listener_pid}), file=ready)
+            print(json.dumps({"ip": ip, "port": port, "listener_pid": owner.engine.listener_pid}), flush=True)
             # The parent opens the firewall and authorizes only this peer before acknowledging.
             line = sys.stdin.readline()
             if not line:
@@ -62,7 +69,6 @@ def run(options, ready_fd):
                 owner.peers.remove(node["ip"], node["port"])
             if peer:
                 owner.peers.add(peer["ip"], peer["port"])
-            peers_seen = set()
             if options.get("catalog"):
                 owner.catalogs.import_local(options["catalog"])
             owner.start()
@@ -72,19 +78,23 @@ def run(options, ready_fd):
             package = options.get("package")
             ids = owner.catalogs.download_package(package)["task_ids"] if package else []
             reported = set()
-            while not select.select([sys.stdin], [], [], 0.5)[0]:
+            commands = Queue(maxsize=128)
+            Thread(target=_commands, args=(commands,), daemon=True, name="fqdb-overlay-control").start()
+            while True:
                 if not owner.running or owner.engine.overlay_endpoint != (ip, port):
                     raise FQDBError("EasyTier BT worker lost its listener or storage")
-                if discovered is not None:
-                    try:
-                        endpoints = {tuple(endpoint) for endpoint in json.loads(discovered.read_bytes())}
-                    except FileNotFoundError:
-                        endpoints = set()
-                    for address, peer_port in peers_seen - endpoints:
+                try:
+                    command = commands.get(timeout=0.5)
+                except Empty:
+                    pass
+                else:
+                    if command is None:
+                        return
+                    peers = json.loads(command)
+                    for address, peer_port in peers["remove"]:
                         owner.peers.remove(address, peer_port)
-                    for address, peer_port in endpoints - peers_seen:
+                    for address, peer_port in peers["add"]:
                         owner.peers.add(address, peer_port)
-                    peers_seen = endpoints
                 for identity in set(ids) - reported:
                     task = owner.store.task(identity)
                     if task["status"] in {"complete", "failed", "paused", "cancelled"}:
@@ -108,4 +118,4 @@ def run(options, ready_fd):
 
 if __name__ == "__main__":
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    run(json.loads(sys.argv[1]), int(sys.argv[2]))
+    run(json.loads(sys.argv[1]))

@@ -306,7 +306,7 @@ public class EasyTierProcess implements ManagementDomain {
         }
     }
 
-    private static Path onPath(String filename) {
+    static Path onPath(String filename) {
         String path = System.getenv("PATH");
         if (path == null) return null;
         for (String entry : path.split(java.io.File.pathSeparator, -1)) {

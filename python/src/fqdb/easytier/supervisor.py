@@ -2,11 +2,9 @@
 
 from contextlib import ExitStack, contextmanager
 from hashlib import sha256
-import ipaddress
 import json
 import os
 from pathlib import Path
-import select
 import shutil
 import signal
 import stat
@@ -22,7 +20,7 @@ from . import _CREDENTIAL_CORE_BUILD
 from .profile import load_profile as _profile
 from .windows import _CoreController
 from fqdb.backend.spring import manage
-from fqdb.util import FQDBError, atomic_json
+from fqdb.util import FQDBError
 
 _CREDENTIAL_DATABASES = Path("/var/lib/fqdb-easytier")
 
@@ -101,24 +99,6 @@ def _core_config(profile, interface, *, credential_file=None, dhcp=None, hostnam
     })
 
 
-def _stop(proc):
-    if proc.poll() is None:
-        proc.terminate()
-        try:
-            proc.wait(timeout=12)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-    proc.wait()
-
-
-def _finish_worker(worker):
-    worker.stdin.close()
-    try:
-        worker.wait(timeout=30)  # Allow Owner.close() to save native resume data.
-    except subprocess.TimeoutExpired:
-        _stop(worker)
-
-
 @contextmanager
 def _signals():
     def stop(*_):
@@ -132,78 +112,26 @@ def _signals():
             signal.signal(sig, handler)
 
 
-def _worker_listener(worker, pid):
-    if type(pid) is not int or pid <= 0:
-        return False
-    if pid == worker.pid:
-        return worker.poll() is None
+def _worker(net, profile, peer, user, core, *, swarm=None):
+    options = {key: str(profile[key]) for key in ("instance_dir", "catalog", "package") if key in profile}
+    port = net.start_worker(user, core, options, public=swarm is not None)
     try:
-        info = Path(f"/proc/{pid}/stat").read_text()
-        parent = int(info[info.rindex(")") + 1:].split()[1])
-    except (OSError, ValueError, IndexError):
-        return False
-    return parent == worker.pid and worker.poll() is None
-
-
-def _worker(net, profile, peer, user, state, core, *, swarm=None):
-    options = {k: str(profile[k]) for k in ("instance_dir", "catalog", "package") if k in profile}
-    options["virtual_ip"] = net.ip
-    if swarm is not None:
-        options["discovered_peers"] = str(swarm.peer_file)
-    # Only the unprivileged worker handles download paths. No overlay credentials are passed to it.
-    with ExitStack() as stack:
-        rd, wr = os.pipe()
-        ready = stack.enter_context(os.fdopen(rd, "r"))
-        with os.fdopen(wr, "w") as dest:
-            worker = subprocess.Popen(
-                [
-                    *net.prefix,
-                    "setpriv",
-                    f"--reuid={user.pw_uid}",
-                    f"--regid={user.pw_gid}",
-                    "--clear-groups",
-                    "--no-new-privs",
-                    sys.executable,
-                    "-m",
-                    "fqdb.easytier.worker",
-                    json.dumps(options),
-                    str(wr),
-                ],
-                pass_fds=(dest.fileno(),),
-                stdin=subprocess.PIPE,
-                text=True,
-                env=os.environ | {"HOME": user.pw_dir, "FQDB_AUTOSTART": "0", "PYTHONNOUSERSITE": "1"},
-            )
-        stack.callback(_finish_worker, worker)
-        stack.callback(net.revoke)
-        if not select.select([ready], [], [], 45)[0] or not (line := ready.readline()):
-            raise FQDBError("BT worker did not bind its EasyTier listener")
-        endpoint = json.loads(line)
-        listener = endpoint.pop("listener_pid", None)
-        if endpoint["ip"] != net.ip or core.poll() is not None or not _worker_listener(worker, listener):
-            raise FQDBError("EasyTier endpoint or process changed during startup")
-        net.allow_port(endpoint["port"], owner_pid=listener)
         if swarm is not None:
-            core = swarm.publish(core, endpoint["port"])
-            if not _worker_listener(worker, listener):
-                raise FQDBError("EasyTier BT listener process changed during startup")
-            net.allow_port(endpoint["port"], owner_pid=listener)
-        if peer:
-            net.allow_peer(peer["ip"], peer["port"])
-        worker.stdin.write(json.dumps(peer) + "\n")
-        worker.stdin.flush()
-        announcement = state / "node.json"
-        atomic_json(announcement, endpoint)
-        announcement.chmod(0o640)
-        os.chown(announcement, -1, user.pw_gid)
-        stack.callback(announcement.unlink, missing_ok=True)
-        print(json.dumps({"namespace": net.name, "node_file": str(announcement), **endpoint}), flush=True)
-        while worker.poll() is None and core.poll() is None:
+            core = swarm.publish(core, port)
+        print(json.dumps(net.enable_worker(core, peer)), flush=True)
+        if swarm is not None:
+            swarm.start()
+        while True:
+            status = net.worker_status()
+            for event in status["events"]:
+                print(event, flush=True)
+            if not status["running"] or core.poll() is not None:
+                break
             net.check()
-            if swarm is not None:
-                swarm.refresh()
             time.sleep(0.5)
         raise FQDBError("BT worker or EasyTier process stopped")
+    finally:
+        net.stop_worker()
 
 
 def _start_core(stack, net, binary, state, profile, subnet, *, credential_file=None, dhcp=False,
@@ -219,27 +147,8 @@ def _start_core(stack, net, binary, state, profile, subnet, *, credential_file=N
     })
     core = _CoreController(launched["id"], launched["pid"])
     stack.callback(core.stop)
-    deadline = time.monotonic() + 35
-    while core.poll() is None:
-        result = subprocess.run(
-            [*net.prefix, "ip", "-j", "-4", "addr", "show"], capture_output=True, check=True, timeout=5,
-        )
-        addresses = [
-            a["local"] for d in json.loads(result.stdout) if d["ifname"] == net.interface
-            for a in d["addr_info"]
-        ]
-        if dhcp and addresses:
-            address = ipaddress.IPv4Address(addresses[0])
-            if address not in subnet or address in (subnet.network_address, subnet.broadcast_address):
-                raise FQDBError("EasyTier obtained an IPv4 address outside the configured public network")
-            net.configure_address(address)
-        if net.ip in addresses:
-            net.check_rpc(15888, core.pid)
-            return core
-        if time.monotonic() >= deadline:
-            raise FQDBError("EasyTier did not configure the requested virtual address")
-        time.sleep(0.2)
-    raise FQDBError(f"EasyTier exited before configuring the tunnel (status {core.poll()})")
+    net.wait_core(core, subnet, dhcp)
+    return core
 
 
 def run(path, worker_user=None):
@@ -276,4 +185,4 @@ def run(path, worker_user=None):
         state.chmod(0o750)
         with isolated_network(str(subnet.ip), state_dir=state) as net, ExitStack() as stack:
             core = _start_core(stack, net, binary, state, profile, subnet.network, credential_file=credential_file)
-            _worker(net, profile, peer, user, state, core)
+            _worker(net, profile, peer, user, core)
