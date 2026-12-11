@@ -143,6 +143,9 @@ def prepare_periods(root):
         day: "empty" for n in range(365)
         if (day := (date(2003, 1, 1) + timedelta(days=n)).isoformat()) != "2003-05-14"
     }
+    calendar["period_states"].update({
+        (date(2006, 1, 1) + timedelta(days=n)).isoformat(): "empty" for n in range(365)
+    })
     calendar["period_states"].update({f"2026-03-{n:02}": "empty" for n in range(1, 32)})
     calendar["period_states"].update({f"2026-04-{n:02}": "empty" for n in range(1, 31) if n != 6})
     atomic_json(calendar_index, calendar)
@@ -351,8 +354,8 @@ def check_coverage_palette(details, tiles, bars=None):
         "empty": "empty", "no_data": "no-data",
     }
     colors = {
-        "light": {"ready": "34c759", "missing": "0088ff", "revision": "e28a18", "empty": "aeaeb2"},
-        "dark": {"ready": "30d158", "missing": "668fb8", "revision": "c7924f", "empty": "636366"},
+        "light": {"ready": "34c759", "missing": "0088ff", "revision": "e28a18", "empty": "c6e7ce"},
+        "dark": {"ready": "30d158", "missing": "668fb8", "revision": "c7924f", "empty": "436b4f"},
     }
     page = details.page
     for theme, palette in colors.items():
@@ -660,7 +663,7 @@ def check_revision_download(browser, root):
             expect_archive(month, "revision", 6)
             expect_tile(day, "data", 3, download="revision")
             check_coverage_palette(details, {"revision": day}, {"revision": annual_progress})
-            expect_tile(details.locator('[data-coverage-day="20240207"]'), "empty")
+            expect_tile(details.locator('[data-coverage-day="20240207"]'), "empty", 0)
             expect_tile(details.locator('[data-coverage-day="20240209"]'), "no_data")
 
             def assert_archive(button):
@@ -900,6 +903,7 @@ def check_calendar_remains_interactive_while_status_is_delayed(page):
         with page.expect_request(lambda request: month_for(request) == "03"):
             trigger.click()
             expect(march).to_have_attribute("data-data-status", "")
+            expect(march.locator(".coverage-period-records")).to_have_count(0)
             expect(march).not_to_have_attribute("data-coverage-status", "no_data")
             expect(dialog.locator("#coverage-latest")).to_contain_text("2024-02-05 — 2024-03-02")
             expect(dialog.locator("#coverage-view")).not_to_have_attribute("aria-busy", "true")
@@ -913,6 +917,7 @@ def check_calendar_remains_interactive_while_status_is_delayed(page):
         empty_day = dialog.locator('[data-coverage-day="20240207"]')
         empty_day.click()
         expect(empty_day).to_have_attribute("aria-pressed", "true")
+        expect(dialog.locator("#coverage-day-detail")).to_have_text("2024-02-07 · 0 条")
         february.focus()
         if "02" not in held:
             page.wait_for_event("request", lambda request: month_for(request) == "02")
@@ -927,6 +932,7 @@ def check_calendar_remains_interactive_while_status_is_delayed(page):
         expect_tile(february, "data", 2, download="ready")
         expect(february).to_be_focused()
         expect(empty_day).to_have_attribute("aria-pressed", "true")
+        expect(dialog.locator("#coverage-day-detail")).to_have_text("2024-02-07 · 0 条")
         expect(month).to_have_attribute("aria-pressed", "true")
         dialog.get_by_role("button", name="关闭", exact=True).click()
     finally:
@@ -1115,12 +1121,12 @@ def check_record_counts(page, root, *, touch=False):
     expect(tile("month", "202403")).to_have_attribute("data-complete", "true")
     activate(tile("month", "202403"))
     catalog_zero = tile("day", "20240302")
-    expect_tile(catalog_zero, "empty")
+    expect_tile(catalog_zero, "empty", 0)
     activate(tile("month", "202402"))
     expect_tile(tile("day", "20240206"), "data", 2, download="ready")
     expect_tile(tile("day", "20240208"), "data", 1, download="ready")
     empty = tile("day", "20240207")
-    expect_tile(empty, "empty")
+    expect_tile(empty, "empty", 0)
     if not touch:
         empty.press("Tab")
         empty.focus()
@@ -1298,7 +1304,7 @@ def check_boards(page, root):
     expect_archive(tile("year", "2026"), None if today.year == 2026 else "no_data")
     expect_archive(tile("month", "202606"), "no_data")
     expect_tile(tile("day", "20260602"), "no_data")
-    expect_tile(tile("day", "20260604"), "empty")
+    expect_tile(tile("day", "20260604"), "empty", 0)
     for period in ("20260603", "20260605", "20260606", "20260611"):
         expect_tile(tile("day", period), "no_data")
     close_details(scope_button(declared))
@@ -1363,7 +1369,7 @@ def check_boards(page, root):
         calendar_month.click()
         expect(tile("month", "202604")).to_have_attribute("aria-pressed", "true")
         expect_archive(tile("month", "202604"), "ready", 1)
-        expect_archive(tile("month", "202603"), "empty")
+        expect_archive(tile("month", "202603"), "empty", 0)
         close_details(calendar_month)
     event_year = expect_cell(events, "year", "2024", None)
     event_year.click()
@@ -1415,7 +1421,7 @@ def check_boards(page, root):
     expect_archive(tile("month", "202602"))
     for period in ("20260203", "20260205"):
         expect_tile(tile("day", period), "data", 3, download="ready")
-    expect_tile(tile("day", "20260204"), "empty")
+    expect_tile(tile("day", "20260204"), "empty", 0)
     close_details(market_details)
 
     scope_button(events).click()
@@ -1483,6 +1489,7 @@ def check_boards(page, root):
     tile("year", "2003").click()
     expect(tile("year", "2003")).to_have_attribute("data-complete", "true")
     expect_archive(tile("year", "2003"), "ready", 1)
+    expect_archive(tile("year", "2006"), "empty", 0)
     tile("month", "200305").click()
     expect(tile("month", "200305")).to_have_attribute("data-complete", "true")
     expect_archive(tile("month", "200305"), "ready", 1)

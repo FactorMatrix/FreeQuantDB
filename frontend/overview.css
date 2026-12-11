@@ -74,7 +74,7 @@
   --coverage-green: #34c759;
   --coverage-blue: #0088ff;
   --coverage-revision: #e28a18;
-  --coverage-gray: #aeaeb2;
+  --coverage-empty: #c6e7ce;
   --coverage-no-data-dot: #8e8e93;
   --coverage-surface: var(--subtle);
 }
@@ -82,7 +82,7 @@
   --coverage-green: #30d158;
   --coverage-blue: var(--info-fill);
   --coverage-revision: #c7924f;
-  --coverage-gray: #636366;
+  --coverage-empty: #436b4f;
 }
 .coverage-timeline-cell[data-coverage-status="ready"],
 .coverage-period[data-coverage-status="ready"],
@@ -102,7 +102,7 @@
 .coverage-timeline-cell[data-coverage-status="empty"],
 .coverage-period[data-coverage-status="empty"],
 .coverage-mark.is-empty {
-  --coverage-status-fill: var(--coverage-gray);
+  --coverage-status-fill: var(--coverage-empty);
 }
 .coverage-timeline-cell[data-coverage-status="no_data"],
 .coverage-period[data-coverage-status="no_data"],
