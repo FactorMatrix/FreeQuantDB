@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.freequantdb.core.management.DownloadManagement;
 
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Instant;
@@ -38,7 +39,7 @@ final class DownloadQueueStorage {
     private record Key(String database, UUID owner) {}
 
     private static final class Owner {
-        Set<String> ids;
+        volatile Set<String> ids;
         String idsJson;
         Plan plan;
         long touched;
@@ -148,6 +149,16 @@ final class DownloadQueueStorage {
         }
         if (active != null) active.touched = time;
         return active;
+    }
+
+    synchronized Set<String> authorized(Path database) {
+        long time = System.nanoTime();
+        var result = new HashSet<String>();
+        owners.forEach((key, owner) -> {
+            if (time - owner.touched <= RETAIN && Path.of(key.database()).toAbsolutePath().normalize().equals(database))
+                result.addAll(owner.ids);
+        });
+        return result;
     }
 
     private void updateAuthorization(Owner owner, Map<String, Object> args) {

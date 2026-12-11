@@ -65,6 +65,11 @@ public class ParquetEvidenceService implements ManagementDomain {
     record Request(String path, List<String> fields, String instrument, String time, boolean deep, boolean minute,
                    String first, String last) {}
 
+    public Map<String, Object> inspectLight(Path path, List<String> fields, String instrument, String time)
+            throws IOException {
+        return inspect(new Request(path.toString(), fields, instrument, time, false, false, null, null));
+    }
+
     private Map<String, Object> inspect(Request in) throws IOException {
         try (var reader = ParquetAccess.open(Path.of(in.path()))) {
             var physical = reader.getFileMetaData().getSchema();

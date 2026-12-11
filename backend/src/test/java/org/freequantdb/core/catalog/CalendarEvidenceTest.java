@@ -1,0 +1,166 @@
+package org.freequantdb.core.catalog;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.parquet.conf.PlainParquetConfiguration;
+import org.apache.parquet.example.data.simple.SimpleGroup;
+import org.apache.parquet.hadoop.example.ExampleParquetWriter;
+import org.apache.parquet.io.LocalOutputFile;
+import org.apache.parquet.schema.MessageTypeParser;
+import org.freequantdb.core.coverage.CoverageService;
+import org.freequantdb.core.jobs.AsyncOperations;
+import org.freequantdb.core.management.PeerPolicy;
+import org.freequantdb.core.management.TorrentPolicy;
+import org.freequantdb.core.query.MarketDefinitions;
+import org.freequantdb.core.query.MinuteDayIndex;
+import org.freequantdb.core.query.ParquetEvidenceService;
+import org.freequantdb.core.storage.InventoryQueryStorage;
+import org.freequantdb.core.storage.InventoryStorage;
+import org.freequantdb.core.storage.LocalFileEvidence;
+import org.freequantdb.core.storage.RegistryStorage;
+import org.freequantdb.core.storage.TaskStorage;
+import org.freequantdb.core.torrent.TorrentSessions;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.DriverManager;
+import java.time.LocalDate;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.IntStream;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class CalendarEvidenceTest {
+    private final ObjectMapper json = new ObjectMapper();
+    private final InventoryRevisions revisions = new InventoryRevisions();
+    private final ParquetEvidenceService parquet = spy(new ParquetEvidenceService(json, new AsyncOperations(),
+            new MinuteDayIndex(json), new PublicationInputs()));
+    private final CalendarEvidence calendar = new CalendarEvidence(json, new InventoryQueryStorage(json, revisions),
+            new TaskStorage(json, new InventoryStorage(json, revisions)),
+            new TorrentSessions(new TorrentPolicy(), new PeerPolicy()), parquet);
+    private static final String SCOPE = "cn/stock/base/1d";
+    private static final List<String> FIELDS = List.of("instrument", "trading_date");
+    private static final Map<String, Object> INDEX = Map.of("dataset", "cn/stock/base", "frequency", "1d",
+            "kind", "market", "fields", FIELDS, "instrument_column", "instrument", "time_column", "trading_date");
+
+    @TempDir Path directory;
+
+    @Test
+    void readsOneReadyFooterAndRecognizesARevisionAndAnInterruptedDownload() throws Exception {
+        var root = directory.toRealPath();
+        var ready = descriptor(LocalDate.of(2026, 12, 1), "a".repeat(40));
+        var missing = descriptor(LocalDate.of(2026, 12, 2), "b".repeat(40));
+        var file = root.resolve((String) ready.get("file"));
+        var database = root.resolve(".state/state/index.sqlite3");
+        writeParquet(file);
+        var stat = LocalFileEvidence.stamp(file);
+        ready.put("size_bytes", Math.toIntExact(stat.get(2).longValue()));
+        new RegistryStorage(json, new MarketDefinitions(json)).handle("registry.initialize",
+                Map.of("path", database.toString()));
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + database);
+                var entries = connection.prepareStatement("INSERT INTO entries VALUES(?,?,?,?,?,?)");
+                var active = connection.prepareStatement("INSERT INTO active VALUES(?,?,?,?,?,?,?)");
+                var tasks = connection.prepareStatement("INSERT INTO tasks(id,body,status) VALUES(?,'{}','downloading')")) {
+            entries.setString(1, (String) ready.get("info_hash"));
+            entries.setString(2, "cn/stock/base");
+            entries.setString(3, "1d");
+            entries.setString(4, "2026-12-01");
+            entries.setInt(5, 1);
+            entries.setString(6, json.writeValueAsString(ready));
+            entries.executeUpdate();
+            active.setString(1, "cn/stock/base");
+            active.setString(2, "1d");
+            active.setString(3, "2026-12-01");
+            active.setString(4, (String) ready.get("info_hash"));
+            active.setString(5, "2026-12-01T00:00:00Z");
+            active.setLong(6, stat.get(3).longValue());
+            active.setLong(7, stat.get(2).longValue());
+            active.executeUpdate();
+            tasks.setString(1, (String) missing.get("info_hash"));
+            tasks.executeUpdate();
+        }
+
+        var rows = calendar.observe(root, INDEX, List.of(missing, ready));
+        assertEquals("missing", CoverageService.downloadStatus(rows.get(0)));
+        assertEquals("paused", CatalogPresentation.object(rows.get(0), "task").get("status"));
+        assertEquals("available", rows.get(1).get("local_status"));
+        assertEquals("current", rows.get(1).get("version_status"));
+        assertEquals("2026-12-01", CatalogPresentation.object(rows.get(1), "observed").get("end_date"));
+
+        var revision = new LinkedHashMap<>(ready);
+        revision.put("info_hash", "c".repeat(40));
+        revision.put("rows", 2);
+        var changed = calendar.observe(root, INDEX, List.of(revision)).get(0);
+        assertEquals("revision", CoverageService.downloadStatus(changed));
+        assertEquals(List.of("2026-12-01", "2026-12-01"), changed.get("local_range"));
+        verify(parquet, times(1)).inspectLight(file, FIELDS, "instrument", "trading_date");
+    }
+
+    @Test
+    void missingScopeSkipsParquetAndRequiresNoLocalState() {
+        var descriptors = IntStream.range(0, 130).mapToObj(offset ->
+                descriptor(LocalDate.of(2026, 1, 1).plusDays(offset), "a".repeat(40))).toList();
+        descriptors.forEach(row -> {
+            row.put("local_status", "missing");
+            row.put("status", "missing");
+        });
+        var rows = calendar.observe(directory, INDEX, descriptors);
+        assertEquals(130, rows.size());
+        assertEquals(descriptors, rows);
+        assertTrue(rows.stream().allMatch(row -> "missing".equals(CoverageService.downloadStatus(row))));
+        verifyNoInteractions(parquet);
+        assertFalse(Files.exists(directory.resolve(".state")));
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    void outsideSymlinkIsNeverOpenedAndAnInsideLinkUsesItsRealFooter() throws Exception {
+        var root = Files.createDirectory(directory.resolve("root")).toRealPath();
+        var first = descriptor(LocalDate.of(2026, 12, 1), "a".repeat(40));
+        var second = descriptor(LocalDate.of(2026, 12, 2), "b".repeat(40));
+        Path externalFile = directory.resolve("outside.parquet");
+        Path internalFile = root.resolve("inside.parquet");
+        writeParquet(externalFile);
+        writeParquet(internalFile);
+        Path escape = root.resolve((String) first.get("file"));
+        Path inside = root.resolve((String) second.get("file"));
+        Files.createDirectories(inside.getParent());
+        Files.createSymbolicLink(escape, externalFile);
+        Files.createSymbolicLink(inside, internalFile);
+        second.put("size_bytes", Math.toIntExact(Files.size(internalFile)));
+
+        var rows = calendar.observe(root, INDEX, List.of(first, second));
+        assertEquals("invalid", rows.get(0).get("local_status"));
+        assertEquals("available", rows.get(1).get("local_status"));
+        verify(parquet, times(1)).inspectLight(internalFile, FIELDS, "instrument", "trading_date");
+        verifyNoMoreInteractions(parquet);
+    }
+
+    private static Map<String, Object> descriptor(LocalDate date, String identity) {
+        String period = date.toString().replace("-", "");
+        String file = CatalogManifest.filePath(SCOPE, period);
+        return new LinkedHashMap<>(Map.ofEntries(
+                Map.entry("period", period), Map.entry("period_kind", "day"),
+                Map.entry("start_date", date.toString()), Map.entry("end_date", date.toString()),
+                Map.entry("rows", 1), Map.entry("instruments", 1), Map.entry("trading_days", 1), Map.entry("size_bytes", 1),
+                Map.entry("path", file + ".json"), Map.entry("file", "data/" + file),
+                Map.entry("info_hash", identity), Map.entry("magnet_status", "available")));
+    }
+
+    private static void writeParquet(Path file) throws Exception {
+        Files.createDirectories(file.getParent());
+        var schema = MessageTypeParser.parseMessageType(
+                "message synthetic { required binary instrument (UTF8); required int32 trading_date (DATE); }");
+        try (var writer = ExampleParquetWriter.builder(new LocalOutputFile(file))
+                .withConf(new PlainParquetConfiguration()).withType(schema).build()) {
+            writer.write(new SimpleGroup(schema).append("instrument", "SYNTHETIC.SZ")
+                    .append("trading_date", (int) LocalDate.of(2026, 12, 1).toEpochDay()));
+        }
+    }
+}

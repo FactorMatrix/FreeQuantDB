@@ -24,6 +24,7 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.*;
 import java.util.function.BiConsumer;
 import java.util.function.Predicate;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -45,6 +46,7 @@ final class TorrentSession implements AutoCloseable {
     private final alert_ptr_vector nativeAlerts = new alert_ptr_vector();
     private final String overlay;
     private final Map<String, ActiveTorrent> torrents = new LinkedHashMap<>();
+    private final Map<String, Boolean> downloading = new ConcurrentHashMap<>();
     private final Set<String> discardedResume = new HashSet<>();
     private final Set<String> movedSincePoll = new LinkedHashSet<>();
 
@@ -165,6 +167,7 @@ final class TorrentSession implements AutoCloseable {
                         checkSeedAt = 0;
                     }
                     torrents.put(identity, active);
+                    if (!upload) downloading.put(identity, true);
                     discardedResume.remove(identity);
                     if (recheck) active.handle.forceRecheck();
                 } finally {
@@ -197,6 +200,7 @@ final class TorrentSession implements AutoCloseable {
                 active.audit.put("metadata_validated", false);
                 active.audit.put("payload_before_validation", 0);
                 torrents.put(identity, active);
+                downloading.put(identity, false);
                 discardedResume.remove(identity);
             } catch (RuntimeException failure) {
                 finishGuard();
@@ -336,6 +340,7 @@ final class TorrentSession implements AutoCloseable {
                 active.handle.prioritizeFiles(new Priority[]{Priority.FOUR});
                 active.handle.unsetFlags(libtorrent.getDefault_dont_download().or_(TorrentFlags.UPLOAD_MODE));
                 active.pending = false;
+                downloading.put(manifest.identity(), true);
             } else {
                 remove(manifest.identity());
                 add(manifest.identity(), target, save, false, false, manifest.magnet());
@@ -382,6 +387,7 @@ final class TorrentSession implements AutoCloseable {
     synchronized void remove(String identity, boolean preserveResume) {
         if (!preserveResume) discardedResume.add(identity);
         var active = torrents.remove(identity);
+        downloading.remove(identity);
         if (active == null) return;
         if (active.handle.isValid()) {
             if (preserveResume && active.resumeSeed && active.move == null)
@@ -426,6 +432,7 @@ final class TorrentSession implements AutoCloseable {
         active.handle.swig().move_storage(finalPath.getParent().toString(), flags);
         active.move = new StageMove(source, sameFile ? finalPath : null, attributes.fileKey());
         active.upload = true;
+        downloading.remove(identity);
         active.resumeSeed = true;
         active.flushReady = false;
         if (discovery && publicSwarm) {
@@ -644,6 +651,16 @@ final class TorrentSession implements AutoCloseable {
         return result;
     }
 
+    boolean rootedAt(Path expected) {
+        return root.equals(expected) || configuredRoot.equals(expected);
+    }
+
+    void downloadIdentities(Set<String> result, boolean payloadOnly) {
+        downloading.forEach((identity, accepted) -> {
+            if (!payloadOnly || accepted) result.add(identity);
+        });
+    }
+
     synchronized Map<String, Object> pollSnapshot() {
         poll();
         var result = listener();
@@ -805,6 +822,7 @@ final class TorrentSession implements AutoCloseable {
     @Override public synchronized void close() {
         if (closed) return;
         closed = true;
+        downloading.clear();
         try {
             saveResume(false);
             double end = now() + 1;

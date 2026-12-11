@@ -6,6 +6,7 @@ import org.freequantdb.core.catalog.InventoryRevisions;
 import org.freequantdb.core.management.ManagementDomain;
 import org.springframework.stereotype.Service;
 
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -23,6 +24,49 @@ public class InventoryQueryStorage implements ManagementDomain {
     public InventoryQueryStorage(ObjectMapper mapper, InventoryRevisions revisions) {
         this.mapper = mapper;
         this.revisions = revisions;
+    }
+
+    public record LocalPackage(String identity, long size, long modified, String first, String last) { }
+    public record LocalTask(String status, String reason) { }
+    public record CalendarSnapshot(Map<String, LocalPackage> files, Map<String, LocalTask> tasks) {
+        public static CalendarSnapshot empty() { return new CalendarSnapshot(Map.of(), Map.of()); }
+    }
+
+    public CalendarSnapshot calendar(Path database, String dataset, String frequency, List<String> identities) {
+        return (CalendarSnapshot) SqliteAccess.transaction(database.toString(), true, connection -> {
+            var files = new LinkedHashMap<String, LocalPackage>();
+            try (var statement = connection.prepareStatement("""
+                    SELECT json_extract(e.body,'$.file'),a.hash,a.size,a.mtime_ns,
+                      coalesce(nullif(json_extract(e.body,'$.start_date'),''),json_extract(e.body,'$.trading_date')),
+                      coalesce(nullif(json_extract(e.body,'$.end_date'),''),json_extract(e.body,'$.trading_date'))
+                    FROM active a JOIN entries e ON e.hash=a.hash
+                    WHERE a.dataset=? AND a.frequency=?
+                    """)) {
+                statement.setString(1, dataset);
+                statement.setString(2, frequency);
+                try (var rows = statement.executeQuery()) {
+                    while (rows.next()) {
+                        String file = rows.getString(1);
+                        if (file != null && rows.getObject(3) != null && rows.getObject(4) != null)
+                            files.put(file, new LocalPackage(rows.getString(2), rows.getLong(3), rows.getLong(4),
+                                    rows.getString(5), rows.getString(6)));
+                    }
+                }
+            }
+            var tasks = new LinkedHashMap<String, LocalTask>();
+            if (!identities.isEmpty()) {
+                try (var statement = connection.prepareStatement("""
+                        SELECT t.id,t.status,t.reason FROM json_each(?) AS selected
+                        CROSS JOIN tasks AS t ON t.id=selected.value
+                        """)) {
+                    statement.setString(1, mapper.writeValueAsString(identities));
+                    try (var rows = statement.executeQuery()) {
+                        while (rows.next()) tasks.put(rows.getString(1), new LocalTask(rows.getString(2), rows.getString(3)));
+                    }
+                }
+            }
+            return new CalendarSnapshot(Map.copyOf(files), Map.copyOf(tasks));
+        });
     }
 
     @Override public Set<String> operations() {

@@ -5,6 +5,7 @@ import org.freequantdb.core.management.DownloadManagement;
 import org.springframework.stereotype.Service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import java.nio.file.Path;
 import java.sql.SQLException;
 import java.sql.Connection;
 import java.sql.ResultSet;
@@ -25,6 +26,10 @@ public class TaskStorage implements ManagementDomain {
         this.mapper = mapper;
         this.inventory = inventory;
         this.queue = new DownloadQueueStorage(mapper);
+    }
+
+    public Set<String> authorized(Path database) {
+        return queue.authorized(database);
     }
 
     @Override

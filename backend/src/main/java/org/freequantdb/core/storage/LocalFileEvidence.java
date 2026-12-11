@@ -38,7 +38,35 @@ public final class LocalFileEvidence {
         return path;
     }
 
-    static List<Number> stamp(Path file) throws IOException {
+    /** Resolve a published file for reading, including links that stay within the configured root. */
+    public static Path readable(Path root, String relative) throws IOException {
+        if (relative == null || relative.isEmpty() || relative.contains("\\") || relative.contains(":"))
+            throw new IllegalArgumentException("无效的本地文件路径。");
+        Path candidate = root;
+        for (String part : relative.split("/", -1)) {
+            if (part.isEmpty() || part.equals(".") || part.equals(".."))
+                throw new IllegalArgumentException("无效的本地文件路径。");
+            candidate = candidate.resolve(part);
+        }
+        Path real;
+        try {
+            real = candidate.toRealPath();
+        } catch (NoSuchFileException missing) {
+            for (Path ancestor = candidate; !ancestor.equals(root); ancestor = ancestor.getParent()) {
+                if (Files.isSymbolicLink(ancestor)) {
+                    Path target = ancestor.resolveSibling(Files.readSymbolicLink(ancestor)).normalize();
+                    if (!target.startsWith(root)) throw new IllegalArgumentException("本地路径超出数据目录。");
+                }
+                if (Files.exists(ancestor) && !ancestor.toRealPath().startsWith(root))
+                    throw new IllegalArgumentException("本地路径超出数据目录。");
+            }
+            throw missing;
+        }
+        if (!real.startsWith(root)) throw new IllegalArgumentException("本地路径超出数据目录。");
+        return real;
+    }
+
+    public static List<Number> stamp(Path file) throws IOException {
         try {
             if (WINDOWS) return Windows.stamp(file);
             var attributes = Files.readAttributes(file, "unix:dev,ino,size,lastModifiedTime,ctime,mode", NO_FOLLOW);

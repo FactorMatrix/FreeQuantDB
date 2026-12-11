@@ -70,7 +70,7 @@ public class CatalogPresentation implements ManagementDomain {
         return "missing".equals(local) && "available".equals(magnet) ? "missing" : "pending";
     }
 
-    private static Map<String, Object> project(Map<String, Object> p) {
+    static Map<String, Object> project(Map<String, Object> p) {
         var observed = object(p, "observed");
         Object range = null;
         if ("available".equals(p.get("local_status"))) {

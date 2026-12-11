@@ -11,7 +11,9 @@ import org.junit.jupiter.api.condition.OS;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.Map;
 import java.util.Random;
 import java.util.function.BooleanSupplier;
@@ -47,6 +49,12 @@ class TorrentSessionTest {
             }, "successful seed did not write changed resume data");
 
             receiver.addMagnet(identity, magnet, staging);
+            var activeDownloads = new HashSet<String>();
+            receiver.downloadIdentities(activeDownloads, false);
+            assertEquals(Set.of(identity), activeDownloads);
+            activeDownloads.clear();
+            receiver.downloadIdentities(activeDownloads, true);
+            assertTrue(activeDownloads.isEmpty());
             assertEquals(Boolean.FALSE, receiver.settings().get("close_redundant_connections"));
             var peers = List.of(new TorrentSession.Endpoint("127.0.0.1", endpoint(seed)));
             await(() -> {
@@ -58,6 +66,8 @@ class TorrentSessionTest {
 
             var manifest = new TorrentSession.Manifest(identity, payload.getFileName().toString(), (long) expected.length, magnet);
             assertTrue(receiver.acceptMetadata(manifest));
+            receiver.downloadIdentities(activeDownloads, true);
+            assertEquals(Set.of(identity), activeDownloads);
             await(() -> {
                 receiver.connect(peers);
                 receiver.poll();
@@ -80,6 +90,9 @@ class TorrentSessionTest {
             var local = staging.resolve(payload.getFileName());
             var installed = Files.createLink(cache.resolveSibling("synthetic.parquet"), local);
             receiver.promote(identity, local, installed);
+            activeDownloads.clear();
+            receiver.downloadIdentities(activeDownloads, false);
+            assertTrue(activeDownloads.isEmpty());
             await(() -> {
                 receiver.poll();
                 return !Files.exists(local);

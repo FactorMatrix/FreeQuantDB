@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Base64;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -24,6 +25,14 @@ public class TorrentSessions implements ManagementDomain {
     public TorrentSessions(TorrentPolicy policy, PeerPolicy peerPolicy) {
         this.policy = policy;
         this.peerPolicy = peerPolicy;
+    }
+
+    public Set<String> downloads(Path root, boolean payloadOnly) {
+        var result = new HashSet<String>();
+        sessions.values().forEach(runtime -> {
+            if (runtime.rootedAt(root)) runtime.downloadIdentities(result, payloadOnly);
+        });
+        return result;
     }
 
     @Override public Set<String> operations() {

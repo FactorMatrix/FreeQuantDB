@@ -32,7 +32,7 @@ public class CatalogEvidence implements ManagementDomain {
         return m;
     }
 
-    private static Map<String, Object> verify(Map<String, Object> p) {
+    static Map<String, Object> verify(Map<String, Object> p) {
         var path = p.get("path");
         var expected = CatalogPresentation.object(p, "expected");
         var observed = CatalogPresentation.object(p, "observed");
@@ -77,7 +77,7 @@ public class CatalogEvidence implements ManagementDomain {
         return Map.of("local_status", local, "coverage_status", coverage, "issues", issues);
     }
 
-    private static Map<String, Object> version(Map<String, Object> p) {
+    static Map<String, Object> version(Map<String, Object> p) {
         var local = p.get("local_hash");
         var current = p.get("info_hash");
         var status = p.get("local_status");
