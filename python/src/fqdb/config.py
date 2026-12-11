@@ -14,7 +14,7 @@ from filelock import FileLock
 from .layout import detect_layout, ensure_layout, runtime_path
 from .root_safety import DataRootUnavailable, check_configured_mount, directory_stamp, file_stamp, mount_info
 from .util import FQDBError, atomic_json
-from .backend.spring import manage
+from .backend.spring import manage, wait_native_job
 
 _current_root: Path | None = None
 DEFAULT_UPLOAD_LIMIT = declaration("root-settings.json")["upload_limit"]
@@ -226,23 +226,17 @@ class Config:
         path.parent.mkdir(parents=True, exist_ok=True)
         with FileLock(path.with_name(path.name + ".lock"), timeout=30):
             self.check_available()
-            user = _user_config()
-            roots = user.get("data_roots", {})
-            if key in roots and roots[key] != self._identity:
+            result = wait_native_job("settings.remember_storage", {
+                "path": str(path), "root": key, "alias": alias, "identity": self._identity, "select": select,
+            })
+            if result["status"] == "different_storage":
                 raise DataRootUnavailable(
                     self.root, "another process recorded different storage for this path"
                 )
-            user.update(schema_version=1, data_roots=roots | {key: self._identity})
-            if alias != key:
-                aliases = user.get("data_aliases", {})
-                if aliases.get(alias, key) != key:
-                    raise DataRootUnavailable(
-                        self._requested, "another process recorded different storage for this alias"
-                    )
-                user["data_aliases"] = aliases | {alias: key}
-            if select:
-                user["data_dir"] = key
-            atomic_json(path, user)
+            if result["status"] == "different_alias":
+                raise DataRootUnavailable(
+                    self._requested, "another process recorded different storage for this alias"
+                )
         self._expected = self._identity
         self._known = True
 
@@ -265,6 +259,5 @@ class Config:
                 for row in nodes
             ]
         with self.pin(), FileLock(self.path.with_name(self.path.name + ".lock"), timeout=30):
-            result = manage("settings.update", {"saved": self.read(), "updates": values})
-            atomic_json(self.path, result)
-        return result
+            result = wait_native_job("settings.write", {"root": str(self.root), "updates": values})
+        return result["settings"]
