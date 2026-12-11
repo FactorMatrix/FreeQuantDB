@@ -1182,17 +1182,16 @@ def check_calendar_stages(details, *, touch=False):
             expect(year_button).to_have_attribute("aria-pressed", "true")
             expect(month.locator("#coverage-month-context")).to_have_text(f"{yyyy} 年 {int(mm)} 月")
             dates = day.locator("[data-coverage-day]")
-            cutoff = today.day if (int(yyyy), int(mm)) == (today.year, today.month) else monthrange(int(yyyy), int(mm))[1]
+            days_in_month = monthrange(int(yyyy), int(mm))[1]
             assert dates.evaluate_all("items => items.map(item => item.dataset.coverageDay)") == [
-                f"{yyyy}{mm}{n:02}" for n in range(1, cutoff + 1)
+                f"{yyyy}{mm}{n:02}" for n in range(1, days_in_month + 1)
             ]
             # The first of the month must line up with the correct weekday in the seven-column grid.
             first_day = dates.first.bounding_box()
             weekday = weekdays.nth(date(int(yyyy), int(mm), 1).weekday()).bounding_box()
             assert abs(first_day["x"] - weekday["x"]) < 2
-            if cutoff > 7:
-                second_week = dates.nth(7).bounding_box()
-                assert abs(second_week["x"] - first_day["x"]) < 2 and second_week["y"] > first_day["y"]
+            second_week = dates.nth(7).bounding_box()
+            assert abs(second_week["x"] - first_day["x"]) < 2 and second_week["y"] > first_day["y"]
 
 
 def check_boards(page, root):
@@ -1330,6 +1329,8 @@ def check_boards(page, root):
     expect_archive(tile("month", current_month))
     expect(tile("day", current_month + "01")).to_have_attribute("aria-pressed", "true")
     expect_tile(tile("day", current_month + "01"), "data", 1, download="ready")
+    month_end = monthrange(today.year, today.month)[1]
+    expect_tile(tile("day", f"{current_month}{month_end:02}"), "no_data")
     close_details(first_day)
     if today.year == 2026:
         calendar_month = timeline_cell(row(calendar), "month", "202604")

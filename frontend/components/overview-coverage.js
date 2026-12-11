@@ -392,8 +392,8 @@ export function bindOverviewCoverage(ctx, root) {
       return archive(period, selectedYear === currentYear ? months.get(period) : null);
     });
     const currentMonth = year + month === today.slice(0, 7).replace("-", "");
-    const dayLimit = currentMonth ? Number(today.slice(8, 10)) : new Date(Date.UTC(selectedYear, selectedMonth, 0)).getUTCDate();
-    const dayRows = Array.from({ length: dayLimit }, (_, i) => {
+    const daysInMonth = new Date(Date.UTC(selectedYear, selectedMonth, 0)).getUTCDate();
+    const dayRows = Array.from({ length: daysInMonth }, (_, i) => {
       const period = year + month + pad(i + 1);
       const state = currentMonth ? days.get(period)?.status : null;
       const data = state === "empty" || state === "no_data" ? state : state ? "data" : null;

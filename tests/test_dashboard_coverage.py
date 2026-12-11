@@ -1,3 +1,4 @@
+from calendar import monthrange
 from datetime import date, timedelta
 from unittest.mock import Mock
 
@@ -151,7 +152,9 @@ def test_coverage_api_reads_only_selected_scope_and_never_verifies_payload(data_
     try:
         blank = checked_calendar(client, params)
         assert blank["event_dataset"] and blank["year"] == blank["today"][:4]
-        assert blank["days"][-1]["period"] == blank["today"].replace("-", "")
+        current = date.fromisoformat(blank["today"])
+        month_end = monthrange(current.year, current.month)[1]
+        assert blank["days"][-1]["period"] == f"{current:%Y%m}{month_end:02}"
         assert all(day["data_status"] == "no_data" and day["rows"] is None for day in blank["days"])
         params |= {"year": 2026, "month": 11, "last_year": 2026}
         period = "20261118"

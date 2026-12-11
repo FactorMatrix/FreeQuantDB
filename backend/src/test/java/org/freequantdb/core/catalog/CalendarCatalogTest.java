@@ -73,6 +73,10 @@ class CalendarCatalogTest {
             assertEquals(8L, day(catalog, 0).get("rows"));
             assertEquals("missing", day(catalog, 0).get("download_status"));
             assertEquals("no_data", day(catalog, 2).get("data_status"));
+            assertEquals(28, CatalogPresentation.objects(catalog, "days").size());
+            assertEquals("20260228", day(catalog, 27).get("period"));
+            assertEquals("no_data", day(catalog, 27).get("data_status"));
+            assertNull(day(catalog, 27).get("download_status"));
             assertEquals(1, calls.get());
 
             release.countDown();

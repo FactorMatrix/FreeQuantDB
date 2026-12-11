@@ -55,7 +55,7 @@ public class CoverageService {
             Map<String, String> provided = fields(index, "provided_range");
             String cutoff = today.toString();
             String start = provided.getOrDefault("start_date", "0001-01-01");
-            String end = earlier(cutoff, provided.get("end_date"));
+            String end = provided.getOrDefault("end_date", "9999-12-31");
             coverage = new Coverage(Map.copyOf(states), start, end, cutoff);
             String earliest = null;
             String latest = null;
@@ -131,8 +131,7 @@ public class CoverageService {
                 YearMonth ym = YearMonth.of(focus, n);
                 months.add(coverage.month(ym, overlay).detail());
             }
-            int dayLimit = selected.equals(YearMonth.from(today)) ? today.getDayOfMonth() : selected.lengthOfMonth();
-            for (int n = 1; n <= dayLimit; n++) {
+            for (int n = 1; n <= selected.lengthOfMonth(); n++) {
                 LocalDate date = selected.atDay(n);
                 days.add(coverage.day(date.toString()).asResult(date.format(DateTimeFormatter.BASIC_ISO_DATE), overlay));
             }
@@ -324,7 +323,8 @@ public class CoverageService {
             this.first = first;
             this.last = last;
             this.start = LocalDate.parse(first);
-            this.end = LocalDate.parse(last);
+            // Keep all declared days for the dialog while counting coverage only through the service date.
+            this.end = LocalDate.parse(earlier(last, cutoff));
             this.cutoff = cutoff;
         }
 

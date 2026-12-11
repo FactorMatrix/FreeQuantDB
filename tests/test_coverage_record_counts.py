@@ -300,20 +300,25 @@ def test_default_calendar_follows_today_and_future_requests_are_clamped(monkeypa
     index["period_states"] = {"2026-02-01": "empty"}
     body = dataset_coverage(store, index, [future, published])
     assert (body["today"], body["year"], body["month"]) == ("2026-02-05", "2026", "02")
-    assert len(body["months"]) == 2 and len(body["days"]) == 5
+    assert len(body["months"]) == 2 and len(body["days"]) == 28
     assert body["years"][-1]["rows"] == body["months"][-1]["rows"] == 3
-    assert [(d["data_status"], d["download_status"], d["rows"]) for d in body["days"]] == [
+    assert [(d["data_status"], d["download_status"], d["rows"]) for d in body["days"][:5]] == [
         ("empty", None, 0),
         ("no_data", None, None),
         ("data", "downloading", 3),
         ("no_data", None, None),
         ("no_data", None, None),
     ]
+    assert (body["days"][11]["data_status"], body["days"][11]["rows"]) == ("data", 99)
+    assert body["days"][27]["data_status"] == "no_data"
+    assert body["days"][27]["download_status"] is None
+    timeline = coverage_timeline(index, [future, published], today=date(2026, 2, 5))
+    assert timeline["day"][-1]["period"] == "20260205"
     historic = dataset_coverage(store, index, [future, published], year=2024, month=2)
     assert len(historic["months"]) == 12 and len(historic["days"]) == 29
     clamped = dataset_coverage(store, index, [], first_year=2030, last_year=2035, year=2032, month=11)
     assert [row["period"] for row in clamped["years"]] == ["2026"]
-    assert clamped["days"][-1]["period"] == "20260205"
+    assert clamped["days"][-1]["period"] == "20260228"
 
 
 @pytest.mark.parametrize("frequency", ["1d", "1m"])
