@@ -18,12 +18,12 @@
 
 ```bash
 fqdb catalog refresh
-fqdb download cn/stock/base --frequency 1d --year 2026
-fqdb download cn/stock/base --frequency 1m --start-date 2026-12-09 --end-date 2026-12-09
-fqdb download cn/etf/base --frequency 1d --year 2026
-fqdb download cn/lof/base --frequency 1d --year 2026
-fqdb download cn/index/base --frequency 1d --year 2026
-fqdb download cn/future/base --frequency 1d --year 2026
+fqdb download cn/stock/base/1d --year 2026
+fqdb download cn/stock/base/1m --start-date 2026-12-09 --end-date 2026-12-09
+fqdb download cn/etf/base/1d --year 2026
+fqdb download cn/lof/base/1d --year 2026
+fqdb download cn/index/base/1d --year 2026
+fqdb download cn/future/base/1d --year 2026
 ```
 
 同步官方目录时，程序优先读取 GitHub Raw。连接中断时改从同一仓库的 GitHub 官方归档读取完整目录，验证通过后更新同路径的本地 JSON。官方清单之外的本地说明和已手工隐藏的条目按照原状态保留。

@@ -69,7 +69,7 @@ curl -fsSL https://raw.githubusercontent.com/FactorMatrix/FreeQuantDB/v0.2.0rc2/
 也可以用命令行订阅 A 股日线。
 
 ```bash
-fqdb subscribe cn/stock/base --frequency 1d --download
+fqdb subscribe cn/stock/base/1d --download
 ```
 
 ## 五、数据列表

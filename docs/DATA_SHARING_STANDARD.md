@@ -279,9 +279,9 @@ PY
 
 ```bash
 fqdb -d "$PWD/author" register "$PWD/market-contract.json"
-fqdb -d "$PWD/author" publish cn/stock/base "$PWD/daily.parquet" --frequency 1d --granularity day
-fqdb -d "$PWD/author" publish cn/stock/base --frequency 1d --aggregate --granularity month --period 202501 --complete
-fqdb -d "$PWD/author" publish cn/stock/base --frequency 1d --aggregate --granularity year --period 2025 --complete
+fqdb -d "$PWD/author" publish cn/stock/base/1d "$PWD/daily.parquet" --granularity day
+fqdb -d "$PWD/author" publish cn/stock/base/1d --aggregate --granularity month --period 202501 --complete
+fqdb -d "$PWD/author" publish cn/stock/base/1d --aggregate --granularity year --period 2025 --complete
 ```
 
 日线按 `trading_date` 归入日包。分钟线需要可靠的交易日归属，多交易日输入可用 `--trading-dates-file` 提供按 Parquet 行顺序排列的 ISO 日期数组。属于下一交易日的夜盘仍归到其交易日的包中。

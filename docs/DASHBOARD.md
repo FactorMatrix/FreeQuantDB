@@ -46,7 +46,7 @@
 也可用 CLI 或 Python 保存订阅。
 
 ```bash
-fqdb subscribe cn/stock/base --frequency 1d --download
+fqdb subscribe cn/stock/base/1d --download
 ```
 
 ```python

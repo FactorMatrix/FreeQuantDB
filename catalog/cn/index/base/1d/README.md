@@ -19,5 +19,5 @@
 
 ```bash
 fqdb catalog refresh
-fqdb download cn/index/base --frequency 1d --year 2026
+fqdb download cn/index/base/1d --year 2026
 ```
