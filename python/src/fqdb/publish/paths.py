@@ -40,13 +40,6 @@ def install_snapshot(root, entry, source):
     return Path(result["path"])
 
 
-def install_bt_snapshot(root, entry, source):
-    """Install bytes already verified by the native BitTorrent session."""
-    target = immutable_file(root, entry)
-    atomic_link(source, target, verify_copy=False)
-    return target
-
-
 def atomic_link(source, destination, *, verify_copy=True):
     """Replace one visible name without rewriting bytes used by old seed handles."""
     _native_file("files.atomic_link", source, destination, verify_copy)

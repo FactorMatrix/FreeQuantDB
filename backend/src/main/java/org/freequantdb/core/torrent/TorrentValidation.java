@@ -11,7 +11,10 @@ import com.frostwire.jlibtorrent.swig.libtorrent;
 import org.freequantdb.core.management.ManagementDomain;
 import org.springframework.stereotype.Service;
 
+import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
@@ -98,6 +101,16 @@ public class TorrentValidation implements ManagementDomain {
             throw new IllegalArgumentException("Symlinks in torrents are forbidden");
         }
         return name;
+    }
+
+    public static void checkCached(Path file, String identity, String expectedName, Object expectedSize) throws IOException {
+        byte[] metadata;
+        try (var input = Files.newInputStream(file)) { metadata = input.readNBytes(MAX_METADATA + 1); }
+        if (metadata.length > MAX_METADATA) throw new IllegalArgumentException("Torrent metadata too large");
+        try (var info = new TorrentInfo(metadata)) {
+            Entry body = Entry.bdecode(metadata);
+            validate(info, body == null ? null : get(body, "info"), identity, expectedName, expectedSize);
+        }
     }
 
     private Object makeMagnet(Map<String, Object> args) {

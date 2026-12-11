@@ -7,6 +7,7 @@ import org.freequantdb.core.catalog.InventoryRevisions;
 import org.freequantdb.core.files.FileOperations;
 import org.freequantdb.core.jobs.AsyncOperations;
 import org.freequantdb.core.management.ManagementDomain;
+import org.freequantdb.core.torrent.TorrentValidation;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -27,22 +28,25 @@ public class SnapshotFiles implements ManagementDomain {
     private final AsyncOperations jobs;
     private final InventoryQueryStorage queries;
     private final InventoryVerificationStorage inventory;
+    private final InventoryStorage versions;
     private final InventoryRevisions revisions;
     private final LocalRemovalFiles removals;
     private final ObjectMapper mapper;
 
     public SnapshotFiles(AsyncOperations jobs, InventoryQueryStorage queries, InventoryVerificationStorage inventory,
+                         InventoryStorage versions,
                          InventoryRevisions revisions, LocalRemovalFiles removals, ObjectMapper mapper) {
         this.jobs = jobs;
         this.queries = queries;
         this.inventory = inventory;
+        this.versions = versions;
         this.revisions = revisions;
         this.removals = removals;
         this.mapper = mapper;
     }
 
     @Override public Set<String> operations() {
-        return Set.of("snapshot.stage", "snapshot.activate", "snapshot.rollback", "snapshot.recover");
+        return Set.of("snapshot.stage", "snapshot.activate", "snapshot.accept_bt", "snapshot.rollback", "snapshot.recover");
     }
 
     @Override public Object handle(String operation, Map<String, Object> args) {
@@ -52,6 +56,7 @@ public class SnapshotFiles implements ManagementDomain {
                 return switch (operation) {
                     case "snapshot.stage" -> stage(root, entry(args.get("entry")), Path.of((String) args.get("source")));
                     case "snapshot.activate" -> activate(root, entry(args.get("entry")), args);
+                    case "snapshot.accept_bt" -> acceptBt(root, entry(args.get("entry")), args);
                     case "snapshot.rollback" -> rollback(root, entry(args.get("entry")), args);
                     case "snapshot.recover" -> recoverAll(root);
                     default -> throw new IllegalArgumentException("Unknown snapshot operation");
@@ -78,8 +83,11 @@ public class SnapshotFiles implements ManagementDomain {
         Path journal = journal(root, (String) args.get("journal"));
         var previous = active(root, InventoryStorage.key(entry));
         String verification = (String) args.get("verification");
-        if (btSource == null && !matchesHash(source, entry))
-            throw new IllegalArgumentException("Validated immutable market snapshot is missing or changed");
+        if (btSource == null) {
+            TorrentValidation.checkCached(metadata(root, entry), identity(entry), visible.getFileName().toString(), entry.get("size"));
+            if (!matchesHash(source, entry))
+                throw new IllegalArgumentException("Validated immutable market snapshot is missing or changed");
+        }
         if (previous != null && InventoryRevisions.compare(rank(previous), rank(entry)) > 0) {
             record(root, entry, source, verification, false);
             return Map.of("active", false);
@@ -113,6 +121,44 @@ public class SnapshotFiles implements ManagementDomain {
         }
         Files.delete(journal);
         return Map.of("active", true);
+    }
+
+    private Map<String, Object> acceptBt(Path root, Map<String, Object> incoming, Map<String, Object> args) throws IOException {
+        Path source = Path.of((String) args.get("source")).toAbsolutePath();
+        String name = visible(root, incoming).getFileName().toString();
+        if (!source.getFileName().toString().equals(name) || !Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS))
+            throw new IllegalArgumentException("Native torrent has not completed the expected local file");
+        var before = LocalFileEvidence.stamp(source);
+        Object length = args.get("size");
+        if (before == null || !(length instanceof Integer || length instanceof Long)
+                || ((Number) length).longValue() <= 0 || before.get(2).longValue() != ((Number) length).longValue())
+            throw new IllegalArgumentException("Native torrent file size does not match the completed file");
+        long size = ((Number) length).longValue();
+        Object database = database(root);
+        var entry = entry(SqliteAccess.transaction(database, true, connection -> versions.resolve(connection, incoming).entry()));
+        if (entry.get("size") instanceof Number expected && expected.longValue() != size)
+            throw new IllegalArgumentException("Native torrent length disagrees with verified metadata");
+        TorrentValidation.checkCached(metadata(root, entry), identity(entry), name, size);
+        Path saved = immutable(root, entry);
+        Object evidence = queries.handle("inventory.verified", Map.of("path", database, "id", identity(entry)));
+        String method = "bt";
+        if (Files.isRegularFile(saved, LinkOption.NOFOLLOW_LINKS) && evidence instanceof Map<?, ?> verified
+                && ((Number) verified.get("size")).longValue() == size
+                && stat(saved).entrySet().stream().allMatch(item -> verified.get(item.getKey()) instanceof Number value
+                        && value.longValue() == ((Number) item.getValue()).longValue())) {
+            method = (String) verified.get("verification");
+        } else {
+            FileOperations.atomicLink(source, saved, false);
+        }
+        var after = LocalFileEvidence.stamp(source);
+        if (after == null || !before.subList(0, 4).equals(after.subList(0, 4)) || Files.size(saved) != size)
+            throw new IllegalArgumentException("Native torrent payload changed while activating");
+        var sized = new LinkedHashMap<>(entry);
+        if (sized.get("size") == null)
+            sized.put("size", size <= Integer.MAX_VALUE ? (Object) (int) size : Long.valueOf(size));
+        var registered = entry(SqliteAccess.transaction(database, false, connection -> versions.write(connection, sized)));
+        activate(root, registered, Map.of("journal", args.get("journal"), "bt_source", source.toString(), "verification", method));
+        return Map.of("entry", registered);
     }
 
     private Map<String, Object> rollback(Path root, Map<String, Object> entry, Map<String, Object> args) throws IOException {
@@ -219,6 +265,11 @@ public class SnapshotFiles implements ManagementDomain {
 
     private static Path immutable(Path root, Map<String, Object> entry) throws IOException {
         return LocalFileEvidence.checked(root, ".state/history/" + identity(entry) + "/" + visible(root, entry).getFileName());
+    }
+
+    private static Path metadata(Path root, Map<String, Object> entry) throws IOException {
+        Path file = immutable(root, entry);
+        return LocalFileEvidence.checked(root, root.relativize(file).toString().replace('\\', '/') + ".btmeta");
     }
 
     private static Path visible(Path root, Map<String, Object> entry) throws IOException {
