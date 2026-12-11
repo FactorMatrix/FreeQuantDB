@@ -25,7 +25,7 @@ public class InventoryStorage {
         this.revisions = revisions;
     }
 
-    private static List<Object> key(Map<String, Object> entry) {
+    static List<Object> key(Map<String, Object> entry) {
         Object kind = entry.get("period_kind");
         Object day = "day".equals(kind) ? entry.get("trading_date") : kind + ":" + entry.get("period");
         return List.of(entry.get("dataset"), entry.get("frequency"), day);

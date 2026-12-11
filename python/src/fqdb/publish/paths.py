@@ -7,8 +7,8 @@ import json
 from pathlib import Path
 
 from ..layout import runtime_path
-from ..backend.spring import manage
-from ..util import FQDBError, _native_file, install_immutable, safe_path, sha256
+from ..backend.spring import manage, wait_native_job
+from ..util import _native_file, safe_path
 
 
 def immutable_file(root, entry):
@@ -34,19 +34,10 @@ def resolve_file(root, entry, *, immutable=False):
 
 
 def install_snapshot(root, entry, source):
-    target = immutable_file(root, entry)
-    source = Path(source)
-    if source.stat().st_size != entry.size or sha256(source) != entry.sha256:
-        raise FQDBError("Staged market file does not match the trusted manifest")
-    if target.exists():
-        if target.stat().st_size != entry.size or sha256(target) != entry.sha256:
-            # A canonical name and its content snapshot can share an inode.
-            # Restore damaged bytes only after the replacement has proved the
-            # exact same trusted content identity; never overwrite good history.
-            atomic_link(source, target)
-    else:
-        install_immutable(source, target)
-    return target
+    result = wait_native_job("snapshot.stage", {
+        "root": str(root), "entry": entry.to_dict(), "source": str(Path(source).absolute()),
+    })
+    return Path(result["path"])
 
 
 def install_bt_snapshot(root, entry, source):

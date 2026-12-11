@@ -1,16 +1,14 @@
 """Verified package installation, atomic activation, rollback and journal recovery."""
 
 from dataclasses import replace
-import json
 from pathlib import Path
 
 from filelock import FileLock
 
 from fqdb.backend.spring import wait_native_job
-from fqdb.catalog.models import Entry
 from fqdb.layout import runtime_path
-from fqdb.publish.paths import atomic_link, immutable_file, install_bt_snapshot, install_snapshot, journal_path
-from fqdb.util import FQDBError, atomic_json, safe_path
+from fqdb.publish.paths import immutable_file, install_bt_snapshot, install_snapshot, journal_path
+from fqdb.util import FQDBError
 from .entries import EntryRepository
 
 
@@ -20,51 +18,19 @@ class SnapshotRepository(EntryRepository):
         if not commits.exists():
             return
         with FileLock(runtime_path(self.root, "state") / "market-publish.lock", timeout=30):
-            for path in commits.glob("*.json"):
-                if path.name.startswith("local-delete-"):
-                    wait_native_job("removal.recover", {"root": str(self.root), "journal": path.name})
-                    continue
-                body = json.loads(path.read_text())
-                candidate = Entry(**body["new"]).validate(self.root)
-                active = self.active_revision(candidate.key)
-                current = (
-                    candidate
-                    if active and active[0].info_hash == candidate.info_hash
-                    else Entry(**body["old"])
-                    if body.get("old")
-                    else None
-                )
-                if current:
-                    evidence = self._verified_version(current.info_hash)
-                    verify_copy = not (
-                        body.get("bt_transfer") or (evidence and evidence["verification"] == "bt")
-                    )
-                    atomic_link(
-                        immutable_file(self.root, current),
-                        safe_path(self.root, current.file),
-                        verify_copy=verify_copy,
-                    )
-                elif not active:
-                    safe_path(self.root, candidate.file).unlink(missing_ok=True)
-                path.unlink()
+            wait_native_job("snapshot.recover", {"root": str(self.root)})
 
     def stage_entry(self, entry, source):
         """Retain verified bytes under their immutable torrent identity before activation."""
         entry.validate(self.root)
-        source = Path(source)
         return install_snapshot(self.root, entry, source)
 
     def activate(self, entry):
         from fqdb.bt.torrents import torrent_cache_path, validate_daily
-        from fqdb.util import sha256
-
         with FileLock(runtime_path(self.root, "state") / "market-publish.lock", timeout=30):
-            path = immutable_file(self.root, entry)
-            if not path.is_file() or path.stat().st_size != entry.size or sha256(path) != entry.sha256:
-                raise FQDBError("Validated immutable market snapshot is missing or changed")
             torrent = torrent_cache_path(self.root, entry)
             validate_daily(torrent.read_bytes(), entry, self.root)
-            self._switch_active(entry, path)
+            self._switch_active(entry)
 
     def activate_bt(self, entry, source, native_size):
         """Commit a native-complete single file and its already verified metadata."""
@@ -103,64 +69,20 @@ class SnapshotRepository(EntryRepository):
                 raise FQDBError("Native torrent payload changed while activating")
             entry = self.add_entry(replace(entry, size=native_size))
             verification = evidence["verification"] if unchanged else "bt"
-            self._switch_active(entry, path, bt_source=source, verification=verification)
+            self._switch_active(entry, bt_source=source, verification=verification)
         return entry
 
-    def _switch_active(self, entry, path, *, bt_source=None, verification="full"):
-        from fqdb.util import sha256
-
-        previous = self.active_revision(entry.key)
-        old = previous[0] if previous else None
-        if old and old.compare_revision(entry) > 0:
-            self._record_verification(entry, path.stat(), verification)
-            return
-        visible = safe_path(self.root, entry.file)
-        if old is None and visible.exists():
-            if bt_source is None:
-                trusted = sha256(visible) == entry.sha256
-            else:
-                trusted = visible.samefile(path) or visible.samefile(bt_source)
-            if not trusted:
-                if bt_source is not None:
-                    raise FQDBError(
-                        "unregistered_local_file: move the existing local file or verify it before downloading"
-                    )
-                raise FQDBError("Unregistered canonical file exists; clear obsolete data before publishing")
-        journal = journal_path(self.root, entry)
-        atomic_json(
-            journal,
-            {
-                "old": old.to_dict() if old else None,
-                "new": entry.to_dict(),
-                "bt_transfer": bt_source is not None,
-            },
-        )
-        try:
-            atomic_link(path, visible, verify_copy=bt_source is None)
-            self._activate_record(entry, visible.stat(), verification)
-        except BaseException:
-            if old:
-                atomic_link(immutable_file(self.root, old), visible, verify_copy=bt_source is None)
-            else:
-                visible.unlink(missing_ok=True)
-            journal.unlink(missing_ok=True)
-            raise
-        journal.unlink(missing_ok=True)
+    def _switch_active(self, entry, *, bt_source=None, verification="full"):
+        wait_native_job("snapshot.activate", {
+            "root": str(self.root), "entry": entry.to_dict(), "journal": journal_path(self.root, entry).name,
+            "bt_source": str(bt_source.absolute()) if bt_source is not None else None,
+            "verification": verification,
+        })
 
     def rollback_market_entry(self, entry, previous=None, *, keep_entry=False):
         """Restore the former active market snapshot after publication failure."""
         with FileLock(runtime_path(self.root, "state") / "market-publish.lock", timeout=30):
-            current = self.active_revision(entry.key)
-            if current and current[0].info_hash not in (entry.info_hash, previous.info_hash if previous else None):
-                raise FQDBError("Publication advanced concurrently; cannot roll it back")
-            stat = None
-            if current and current[0].info_hash == entry.info_hash:
-                visible = safe_path(self.root, entry.file)
-                if previous:
-                    atomic_link(immutable_file(self.root, previous), visible)
-                    stat = visible.stat()
-                else:
-                    visible.unlink(missing_ok=True)
-            self._storage("inventory.rollback", key=entry.key, id=entry.info_hash,
-                          previous=previous.info_hash if previous else None, keep_entry=keep_entry,
-                          mtime_ns=stat.st_mtime_ns if stat else None, size=stat.st_size if stat else None)
+            wait_native_job("snapshot.rollback", {
+                "root": str(self.root), "entry": entry.to_dict(),
+                "previous": previous.to_dict() if previous else None, "keep_entry": keep_entry,
+            })

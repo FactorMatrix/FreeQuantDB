@@ -202,7 +202,7 @@ public class CatalogManifest implements ManagementDomain {
         return new Location(id, folder + "/" + period + ".parquet.json", period, b);
     }
 
-    static String filePath(String scope, Object period) {
+    public static String filePath(String scope, Object period) {
         String path = location(scope, period).path;
         return path.substring(0, path.length() - 5);
     }

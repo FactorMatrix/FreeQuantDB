@@ -1,0 +1,251 @@
+package org.freequantdb.core.storage;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.freequantdb.core.catalog.CatalogManifest;
+import org.freequantdb.core.catalog.InventoryRevisions;
+import org.freequantdb.core.files.FileOperations;
+import org.freequantdb.core.jobs.AsyncOperations;
+import org.freequantdb.core.management.ManagementDomain;
+import org.springframework.stereotype.Service;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
+
+/** Commit visible package names and their SQLite pointers with a repair journal. */
+@Service
+public class SnapshotFiles implements ManagementDomain {
+    private final AsyncOperations jobs;
+    private final InventoryQueryStorage queries;
+    private final InventoryVerificationStorage inventory;
+    private final InventoryRevisions revisions;
+    private final LocalRemovalFiles removals;
+    private final ObjectMapper mapper;
+
+    public SnapshotFiles(AsyncOperations jobs, InventoryQueryStorage queries, InventoryVerificationStorage inventory,
+                         InventoryRevisions revisions, LocalRemovalFiles removals, ObjectMapper mapper) {
+        this.jobs = jobs;
+        this.queries = queries;
+        this.inventory = inventory;
+        this.revisions = revisions;
+        this.removals = removals;
+        this.mapper = mapper;
+    }
+
+    @Override public Set<String> operations() {
+        return Set.of("snapshot.stage", "snapshot.activate", "snapshot.rollback", "snapshot.recover");
+    }
+
+    @Override public Object handle(String operation, Map<String, Object> args) {
+        Path root = Path.of((String) args.get("root")).toAbsolutePath().normalize();
+        return jobs.submit(() -> {
+            try {
+                return switch (operation) {
+                    case "snapshot.stage" -> stage(root, entry(args.get("entry")), Path.of((String) args.get("source")));
+                    case "snapshot.activate" -> activate(root, entry(args.get("entry")), args);
+                    case "snapshot.rollback" -> rollback(root, entry(args.get("entry")), args);
+                    case "snapshot.recover" -> recoverAll(root);
+                    default -> throw new IllegalArgumentException("Unknown snapshot operation");
+                };
+            } catch (IOException error) {
+                throw new IllegalArgumentException("Snapshot files are unavailable: " + error.getMessage(), error);
+            }
+        });
+    }
+
+    private static Map<String, Object> stage(Path root, Map<String, Object> entry, Path source) throws IOException {
+        Path target = immutable(root, entry);
+        if (!matchesHash(source, entry))
+            throw new IllegalArgumentException("Staged market file does not match the trusted manifest");
+        if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) FileOperations.installImmutable(source, target, true);
+        else if (!matchesHash(target, entry)) FileOperations.atomicLink(source, target, true);
+        return Map.of("path", target.toString());
+    }
+
+    private Map<String, Object> activate(Path root, Map<String, Object> entry, Map<String, Object> args) throws IOException {
+        Object sourceValue = args.get("bt_source");
+        Path btSource = sourceValue instanceof String value ? Path.of(value) : null;
+        Path source = immutable(root, entry), visible = visible(root, entry);
+        Path journal = journal(root, (String) args.get("journal"));
+        var previous = active(root, InventoryStorage.key(entry));
+        String verification = (String) args.get("verification");
+        if (btSource == null && !matchesHash(source, entry))
+            throw new IllegalArgumentException("Validated immutable market snapshot is missing or changed");
+        if (previous != null && InventoryRevisions.compare(rank(previous), rank(entry)) > 0) {
+            record(root, entry, source, verification, false);
+            return Map.of("active", false);
+        }
+        if (previous == null && Files.exists(visible, LinkOption.NOFOLLOW_LINKS)) {
+            if (btSource == null && !matchesHash(visible, entry))
+                throw new IllegalArgumentException("Unregistered canonical file exists; clear obsolete data before publishing");
+            if (btSource != null && !Files.isSameFile(visible, source) && !Files.isSameFile(visible, btSource))
+                throw new IllegalArgumentException("unregistered_local_file: move the existing local file or verify it before downloading");
+        }
+        var body = new LinkedHashMap<String, Object>();
+        body.put("old", previous);
+        body.put("new", entry);
+        body.put("bt_transfer", btSource != null);
+        FileOperations.writeAtomic(journal, mapper.writeValueAsBytes(body), false);
+        try {
+            FileOperations.atomicLink(source, visible, btSource == null);
+            if (!record(root, entry, visible, verification, true)) {
+                restore(root, visible, active(root, InventoryStorage.key(entry)), btSource == null);
+                Files.delete(journal);
+                return Map.of("active", false);
+            }
+        } catch (IOException | RuntimeException error) {
+            try {
+                restore(root, visible, previous, btSource == null);
+                Files.deleteIfExists(journal);
+            } catch (IOException | RuntimeException recoveryError) {
+                error.addSuppressed(recoveryError);
+            }
+            throw error;
+        }
+        Files.delete(journal);
+        return Map.of("active", true);
+    }
+
+    private Map<String, Object> rollback(Path root, Map<String, Object> entry, Map<String, Object> args) throws IOException {
+        var key = InventoryStorage.key(entry);
+        var current = active(root, key);
+        var previous = entry(args.get("previous"));
+        String id = identity(entry);
+        var update = new LinkedHashMap<String, Object>();
+        update.put("path", database(root));
+        update.put("key", key);
+        update.put("id", id);
+        update.put("previous", previous == null ? null : identity(previous));
+        update.put("keep_entry", args.get("keep_entry"));
+        if (current != null && !id.equals(identity(current))
+                && (previous == null || !identity(previous).equals(identity(current))))
+            throw new IllegalArgumentException("Publication advanced concurrently; cannot roll it back");
+        if (current != null && id.equals(identity(current))) {
+            Path visible = visible(root, entry);
+            restore(root, visible, previous, true);
+            if (previous != null) update.putAll(stat(visible));
+        }
+        inventory.handle("inventory.rollback", update);
+        return Map.of("rolled_back", true);
+    }
+
+    private Map<String, Object> recoverAll(Path root) throws IOException {
+        Path directory = LocalFileEvidence.checked(root, ".state/commits");
+        try (var journals = Files.newDirectoryStream(directory, "*.json")) {
+            for (Path path : journals) {
+                String name = path.getFileName().toString();
+                if (name.startsWith("local-delete-")) removals.recover(root, name);
+                else recover(root, name);
+            }
+        }
+        return Map.of("recovered", true);
+    }
+
+    private void recover(Path root, String name) throws IOException {
+        Path journal = journal(root, name);
+        var body = mapper.readValue(journal.toFile(), new TypeReference<Map<String, Object>>() {});
+        var candidate = entry(body.get("new"));
+        var current = active(root, InventoryStorage.key(candidate));
+        var restore = current != null && identity(current).equals(identity(candidate)) ? candidate : entry(body.get("old"));
+        if (restore != null || current == null) {
+            boolean verify = !Boolean.TRUE.equals(body.get("bt_transfer"));
+            if (verify && restore != null) {
+                Object evidence = queries.handle("inventory.verified", Map.of("path", database(root), "id", identity(restore)));
+                verify = !(evidence instanceof Map<?, ?> row && "bt".equals(row.get("verification")));
+            }
+            restore(root, visible(root, candidate), restore, verify);
+        }
+        Files.delete(journal);
+    }
+
+    private static void restore(Path root, Path visible, Map<String, Object> entry, boolean verify) throws IOException {
+        if (entry == null) Files.deleteIfExists(visible);
+        else {
+            if (!visible.equals(visible(root, entry))) throw new IllegalArgumentException("Invalid snapshot recovery file");
+            FileOperations.atomicLink(immutable(root, entry), visible, verify);
+        }
+    }
+
+    private boolean record(Path root, Map<String, Object> entry, Path file, String verification, boolean activate) throws IOException {
+        var update = new LinkedHashMap<>(stat(file));
+        update.put("id", identity(entry));
+        update.put("path", database(root));
+        update.put("key", InventoryStorage.key(entry));
+        update.put("verification", verification);
+        update.put("activate", activate);
+        update.putAll(revision(entry));
+        return Boolean.TRUE.equals(inventory.handle("inventory.record_verification", update));
+    }
+
+    private long rank(Map<String, Object> entry) {
+        return ((Number) revisions.handle("inventory.rank", revision(entry))).longValue();
+    }
+
+    private static Map<String, Object> revision(Map<String, Object> entry) {
+        var revision = new LinkedHashMap<String, Object>();
+        revision.put("version", entry.get("version"));
+        revision.put("sparse", Integer.valueOf(2).equals(entry.get("schema_version")));
+        revision.put("published_version", entry.get("published_version"));
+        return revision;
+    }
+
+    private Map<String, Object> active(Path root, List<?> key) throws IOException {
+        var rows = (List<?>) queries.handle("inventory.active", Map.of("path", database(root),
+                "dataset", key.get(0), "frequency", key.get(1), "day", key.get(2)));
+        if (rows.isEmpty()) return null;
+        String body = (String) ((Map<?, ?>) rows.get(0)).get("body");
+        return mapper.readValue(body, new TypeReference<>() {});
+    }
+
+    private static Map<String, Object> stat(Path path) throws IOException {
+        var attributes = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        if (!attributes.isRegularFile()) throw new IOException("Snapshot is not a regular file: " + path);
+        return Map.of("size", attributes.size(), "mtime_ns", attributes.lastModifiedTime().to(TimeUnit.NANOSECONDS));
+    }
+
+    private static boolean matchesHash(Path path, Map<String, Object> entry) throws IOException {
+        return Files.isRegularFile(path) && entry.get("size") instanceof Number size && Files.size(path) == size.longValue()
+                && HexFormat.of().formatHex(FileOperations.digest(path)).equals(entry.get("sha256"));
+    }
+
+    private static Path immutable(Path root, Map<String, Object> entry) throws IOException {
+        return LocalFileEvidence.checked(root, ".state/history/" + identity(entry) + "/" + visible(root, entry).getFileName());
+    }
+
+    private static Path visible(Path root, Map<String, Object> entry) throws IOException {
+        String file = (String) entry.get("file");
+        String canonical = "data/" + CatalogManifest.filePath(entry.get("dataset") + "/" + entry.get("frequency"),
+                entry.get("period"));
+        if (!canonical.equals(file))
+            throw new IllegalArgumentException("Invalid snapshot path");
+        return LocalFileEvidence.checked(root, file);
+    }
+
+    private static String identity(Map<String, Object> entry) {
+        if (!(entry.get("info_hash") instanceof String hash) || !hash.matches("[a-f0-9]{40}"))
+            throw new IllegalArgumentException("Invalid immutable snapshot identity");
+        return hash;
+    }
+
+    private static Path journal(Path root, String name) throws IOException {
+        if (name == null || !name.matches("[a-f0-9]{64}\\.json"))
+            throw new IllegalArgumentException("Invalid publication journal name");
+        return LocalFileEvidence.checked(root, ".state/commits/" + name);
+    }
+
+    private static String database(Path root) throws IOException {
+        return LocalFileEvidence.checked(root, ".state/state/index.sqlite3").toString();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> entry(Object value) { return (Map<String, Object>) value; }
+}

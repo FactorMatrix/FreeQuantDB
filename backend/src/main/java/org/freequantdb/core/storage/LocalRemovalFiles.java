@@ -1,20 +1,18 @@
 package org.freequantdb.core.storage;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.freequantdb.core.files.FileOperations;
 import org.freequantdb.core.jobs.AsyncOperations;
 import org.freequantdb.core.management.ManagementDomain;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
-import java.nio.ByteBuffer;
-import java.nio.channels.FileChannel;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -38,7 +36,7 @@ public class LocalRemovalFiles implements ManagementDomain {
     }
 
     @Override public Set<String> operations() {
-        return Set.of("removal.observe", "removal.execute", "removal.recover");
+        return Set.of("removal.observe", "removal.execute");
     }
 
     @Override public Object handle(String operation, Map<String, Object> args) {
@@ -48,7 +46,6 @@ public class LocalRemovalFiles implements ManagementDomain {
                 return switch (operation) {
                     case "removal.observe" -> Map.of("groups", observe(root, (List<?>) args.get("groups")));
                     case "removal.execute" -> Map.of("cleaned", remove(root, args));
-                    case "removal.recover" -> Map.of("cleaned", recover(root, (String) args.get("journal")));
                     default -> throw new IllegalArgumentException("Unknown local removal operation");
                 };
             } catch (AccessDeniedException error) {
@@ -86,7 +83,7 @@ public class LocalRemovalFiles implements ManagementDomain {
         }
         String id = UUID.randomUUID().toString().replace("-", "");
         Path journal = journal(root, "local-delete-" + id + ".json");
-        writeJournal(journal, files);
+        FileOperations.writeAtomic(journal, mapper.writeValueAsBytes(Map.of("kind", "local_delete", "files", files)), true);
         try {
             for (int number = 0; number < files.size(); number++) {
                 var entry = (List<?>) files.get(number);
@@ -108,7 +105,7 @@ public class LocalRemovalFiles implements ManagementDomain {
         return finish(root, journal, id, files);
     }
 
-    private boolean recover(Path root, String name) throws IOException {
+    boolean recover(Path root, String name) throws IOException {
         var match = JOURNAL.matcher(name);
         if (!match.matches()) throw new IllegalArgumentException("无效的本地删除记录。");
         Path journal = journal(root, name);
@@ -174,18 +171,4 @@ public class LocalRemovalFiles implements ManagementDomain {
         return LocalFileEvidence.checked(root, ".state/commits/" + name);
     }
 
-    private void writeJournal(Path path, List<?> files) throws IOException {
-        Files.createDirectories(path.getParent());
-        Path temporary = Files.createTempFile(path.getParent(), ".fqdb-delete-journal-", "");
-        try {
-            var data = ByteBuffer.wrap(mapper.writeValueAsBytes(Map.of("kind", "local_delete", "files", files)));
-            try (var output = FileChannel.open(temporary, StandardOpenOption.WRITE)) {
-                while (data.hasRemaining()) output.write(data);
-                output.force(true);
-            }
-            Files.createLink(path, temporary);
-        } finally {
-            Files.deleteIfExists(temporary);
-        }
-    }
 }

@@ -50,7 +50,7 @@ public class FileOperations implements ManagementDomain {
         });
     }
 
-    private static void atomicLink(Path source, Path destination, boolean verify) throws IOException {
+    public static void atomicLink(Path source, Path destination, boolean verify) throws IOException {
         Files.createDirectories(destination.getParent());
         Path temporary = Files.createTempFile(destination.getParent(), ".fqdb-switch-", "");
         Files.delete(temporary);
@@ -65,7 +65,7 @@ public class FileOperations implements ManagementDomain {
         }
     }
 
-    private static void installImmutable(Path source, Path destination, boolean verify) throws IOException {
+    public static void installImmutable(Path source, Path destination, boolean verify) throws IOException {
         Files.createDirectories(destination.getParent());
         Path realSource = source.toRealPath();
         try {
@@ -108,7 +108,23 @@ public class FileOperations implements ManagementDomain {
         InvalidCopy(String message) { super(message); }
     }
 
-    private static byte[] digest(Path path) throws IOException {
+    public static void writeAtomic(Path path, byte[] value, boolean immutable) throws IOException {
+        Files.createDirectories(path.getParent());
+        Path temporary = Files.createTempFile(path.getParent(), ".fqdb-write-", "");
+        try {
+            try (var output = FileChannel.open(temporary, StandardOpenOption.WRITE)) {
+                var data = ByteBuffer.wrap(value);
+                while (data.hasRemaining()) output.write(data);
+                output.force(true);
+            }
+            if (immutable) Files.createLink(path, temporary);
+            else Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(temporary);
+        }
+    }
+
+    public static byte[] digest(Path path) throws IOException {
         final MessageDigest digest;
         try { digest = MessageDigest.getInstance("SHA-256"); }
         catch (NoSuchAlgorithmException error) { throw new IllegalStateException(error); }
