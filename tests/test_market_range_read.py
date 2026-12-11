@@ -3,6 +3,7 @@
 import pyarrow.parquet as pq
 import pytest
 
+from fqdb.backend.repositories import market
 from fqdb.backend.repositories.market import get_market_price, validate_market_query
 from fqdb.backend.repositories.query import MissingDataError, MissingPackageError
 from fqdb.backend.repositories.metadata import Store
@@ -16,32 +17,37 @@ DAYS = ["2005-01-04", "2005-11-18"]
 SYMBOLS = ["000100.SZ", "600000.SH"]
 
 
+def _native_reads(monkeypatch):
+    reads = []
+    wait = market.wait_native_job
+
+    def track(operation, args):
+        result = wait(operation, args)
+        if operation == "market.parquet_read":
+            reads.append(result)
+        return result
+
+    monkeypatch.setattr(market, "wait_native_job", track)
+    return reads
+
+
 def test_selected_minute_archive_reuses_reader_and_skips_other_instrument_groups(data_root, monkeypatch):
     schema = market_schema(frequency="1m", days=DAYS, symbols=SYMBOLS)
     store = Store(Config(data_root).ensure().root)
     store.register(schema)
     source = market_frame(frequency="1m", days=DAYS, symbols=SYMBOLS)
     [entry] = Publisher(store).publish(schema.id, "1m", source, granularity="year", period="2005")["entries"]
-    opens, groups_read = [], []
-    real_open, real_read = pq.ParquetFile.__init__, pq.ParquetFile.iter_batches
+    reads = _native_reads(monkeypatch)
 
-    def count_open(self, source, *args, **kwargs):
-        opens.append(source)
-        return real_open(self, source, *args, **kwargs)
-
-    def count_rows(self, *args, **kwargs):
-        groups_read.extend(kwargs["row_groups"])
-        return real_read(self, *args, **kwargs)
-
-    monkeypatch.setattr(pq.ParquetFile, "__init__", count_open)
-    monkeypatch.setattr(pq.ParquetFile, "iter_batches", count_rows)
     result = get_market_price(
         store, schema.id, SYMBOLS[0], DAYS[0], DAYS[-1], frequency="1m", fields=["instrument", "datetime"],
         published_days=DAYS, source_hashes=dict.fromkeys(DAYS, entry["info_hash"]),
     )
     assert result.instrument.tolist() == [SYMBOLS[0], SYMBOLS[0]]
-    assert len(opens) == 1
-    assert len(groups_read) == 2
+    assert len(reads) == 1
+    assert reads[0]["filesOpened"] == 1
+    assert reads[0]["groupsRead"] == 2
+    assert reads[0]["rowsRead"] == 2
 
 
 def test_confirmed_dates_override_archive_extent_and_distinguish_unknown_instrument(data_root):
@@ -125,20 +131,12 @@ def test_sparse_daily_archive_reads_mixed_groups_without_repeated_decodes(data_r
     entry = store.add_magnet(Entry.from_magnet(schema.id, "1d", "2005", "magnet:?xt=urn:btih:" + identity))
     atomic_bytes(torrent_cache_path(store.root, entry), native)
     store.activate_bt(entry, local_file, local_file.stat().st_size)
-    real_read = pq.ParquetFile.iter_batches
-    group_reads = []
-
-    def track(self, *args, **kwargs):
-        group_reads.extend(kwargs["row_groups"])
-        # Exercise both a date split across decode batches and a date split across groups.
-        kwargs["batch_size"] = 3
-        return real_read(self, *args, **kwargs)
-
-    monkeypatch.setattr(pq.ParquetFile, "iter_batches", track)
+    reads = _native_reads(monkeypatch)
     result = get_market_price(
         store, schema.id, SYMBOLS[1], days[0], days[-1], fields=["trading_date"],
         published_days=days, source_hashes=dict.fromkeys(days, identity),
     )
     assert result.trading_date.astype(str).tolist() == days
-    if ordered:
-        assert group_reads == [0, 1]
+    assert len(reads) == 1
+    assert reads[0]["groupsRead"] == 2
+    assert reads[0]["rowsRead"] == len(frame)

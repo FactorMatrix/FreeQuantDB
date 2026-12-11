@@ -20,6 +20,7 @@ from fqdb.backend.repositories.metadata import Store
 from fqdb.backend.services.core import Owner
 from fqdb.util import atomic_bytes
 from gateway_helpers import loopback_config
+from test_market_range_read import _native_reads
 from test_magnet_web import _index, _open
 
 
@@ -51,19 +52,11 @@ def test_blank_instrument_request_reads_only_the_projected_page(query_client, mo
     owner.store.register(schema)
     Publisher(owner.store).publish(DATASET, "1d", market_frame(days=days, symbols=SYMBOLS))
 
-    reads = []
-    batches = pq.ParquetFile.iter_batches
-
-    def track(self, *args, **kwargs):
-        for batch in batches(self, *args, **kwargs):
-            reads.append((kwargs["columns"], batch.num_rows))
-            yield batch
-
-    monkeypatch.setattr(pq.ParquetFile, "iter_batches", track)
+    reads = _native_reads(monkeypatch)
     fields = ["close", "trading_date"]
     options = {"start_date": days[0], "end_date": days[-1], "fields": fields, "limit": 1}
     first = request(client, **options).json()
-    assert reads == [(fields, 2)]
+    assert [(read["projection"], read["rowsRead"], read["groupsRead"]) for read in reads] == [(fields, 2, 1)]
     assert first["next_offset"] == 1 and len(first["records"]) == 1
     assert list(first["records"][0]) == fields
     assert first["records"][0]["trading_date"].startswith(days[0])
@@ -72,7 +65,7 @@ def test_blank_instrument_request_reads_only_the_projected_page(query_client, mo
 
     reads.clear()
     last = request(client, **options, instruments=[], offset=5).json()
-    assert reads == [(fields, 2)]
+    assert [(read["projection"], read["rowsRead"], read["groupsRead"]) for read in reads] == [(fields, 2, 1)]
     assert last["next_offset"] is None and len(last["records"]) == 1
     assert last["records"][0]["trading_date"].startswith(days[-1])
 

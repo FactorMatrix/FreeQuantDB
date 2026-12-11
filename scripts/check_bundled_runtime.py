@@ -17,6 +17,40 @@ from fqdb.bt import engine
 from fqdb.frontend import STATIC_DIR
 
 
+def check_market_parquet(directory, run_job):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    timezone = "Asia/Shanghai"
+    datetime_type = pa.timestamp("us", tz=timezone)
+    fields = {"instrument": "string", "datetime": "timestamp", "close": "float64"}
+    days = []
+    for day, codec, tick, value in [
+        ("2025-01-02", "zstd", 1735808400000000, 1.0),
+        ("2025-01-03", "snappy", 1735894800000000, None),
+    ]:
+        sample = directory / f"行情-{day}.parquet"
+        table = pa.table({
+            "instrument": ["000001.SZ", "600000.SH"],
+            "datetime": pa.array([tick, tick + 60_000_000], type=datetime_type),
+            "close": pa.array([2.0, value], type=pa.float64()),
+        })
+        pq.write_table(table, sample, compression=codec)
+        days.append({"date": day, "path": str(sample), "file": sample.name, "groups": [0],
+                     "sparse": False, "declared": {}})
+    output = directory / "result.arrow"
+    result = run_job("market.parquet_read", {
+        "days": days, "frequency": "1m", "fields": fields, "timezone": timezone,
+        "selected": ["datetime", "close"], "symbols": ["600000.SH"], "all": False, "partial": True,
+        "startTime": None, "endTime": None, "limit": None, "offset": 0, "output": str(output),
+    })
+    assert not result["hasMore"] and result["groupsRead"] == 2
+    with pa.OSFile(str(output)) as source, pa.ipc.open_stream(source) as stream:
+        result = stream.read_all()
+    assert result.schema.field("datetime").type == datetime_type
+    assert result["close"].to_pylist() == [1.0, None]
+
+
 def main():
     os.environ.pop("JAVA_HOME", None)
     os.environ["PATH"] = ""
@@ -36,6 +70,7 @@ def main():
     from fqdb.util import install_immutable
 
     with tempfile.TemporaryDirectory(prefix="fqdb-java-torrent-") as directory:
+        check_market_parquet(Path(directory), wait_native_job)
         sample = Path(directory) / "synthetic.parquet"
         sample.write_bytes(b"synthetic native runtime" * 1024)
         identity, metadata = create_metadata(sample)
