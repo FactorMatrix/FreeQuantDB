@@ -62,7 +62,7 @@ public class LocalRangePlan implements ManagementDomain {
     record Observed(Map<String, Set<String>> dates, Map<String, String> trusted, Map<String, String> aliases) {}
 
     @SuppressWarnings("unchecked")
-    private Map<String, Object> plan(Map<String, Object> args) throws IOException {
+    Map<String, Object> plan(Map<String, Object> args) throws IOException {
         Path root = Path.of((String) args.get("root")).toRealPath();
         String dataset = (String) args.get("dataset"), frequency = (String) args.get("frequency");
         var bounds = ScopeBounds.resolve(args);

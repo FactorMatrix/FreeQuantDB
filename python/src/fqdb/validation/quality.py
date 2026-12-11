@@ -1,11 +1,17 @@
-from __future__ import annotations
+"""Pandas and Arrow ABI for Java normalization, built-in market checks and external Python rules."""
+
+from base64 import b64encode
+from functools import lru_cache
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 import pandas as pd
 import pyarrow as pa
 
-from ..util import FQDBError, day
-from ..schema.assets import asset_contract, market_contract
+from ..backend.spring import manage, wait_native_job
+from ..schema.market import arrow_schema
+from ..util import FQDBError
 
 RULES = {}
 
@@ -15,52 +21,16 @@ def register_rule(name, function):
     RULES[name] = function
 
 
-def normalize(frame, schema, trading_date=None, *, frequency=None, trading_dates=None):
-    schema = schema.for_frequency(frequency) if frequency else schema
-    return _normalize_market(frame, schema, trading_date, trading_dates)
+@lru_cache(maxsize=128)
+def _shape(actual, expected, explicit, attribute, partition, column):
+    return manage("frame_quality.shape", {
+        "actual": actual, "expected": expected, "explicit": explicit, "attribute": attribute,
+        "partition": partition, "column": column,
+    })
 
 
-def errors(frame, schema, trading_date=None, *, frequency=None, trading_dates=None, check_units=True):
-    schema = schema.for_frequency(frequency) if frequency else schema
-    return _market_errors(frame, schema, trading_date, trading_dates, check_units)
-
-
-def validate(frame, schema, trading_date=None, *, frequency=None, trading_dates=None, check_units=True):
-    schema = schema.for_frequency(frequency) if frequency else schema
-    data = normalize(frame, schema, trading_date, trading_dates=trading_dates)
-    failures = errors(data, schema, trading_date, check_units=check_units)
-    if failures:
-        raise FQDBError("; ".join(failures))
-    return data
-
-
-def _source_dates(frame, schema, trading_date, trading_dates):
-    raw = trading_dates if trading_dates is not None else frame.attrs.get("trading_dates")
-    if raw is None and trading_date is not None:
-        raw = [trading_date] * len(frame)
-    if raw is None and "trading_date" in frame:
-        raw = frame.trading_date.tolist()
-    if raw is None:
-        return None
-    if isinstance(raw, (str, bytes)) or len(raw) != len(frame):
-        raise FQDBError("trading_dates metadata must contain one reliable source trading day per row")
-    result = []
-    for index, value in enumerate(raw):
-        try:
-            if pd.isna(value):
-                raise ValueError("missing trading day")
-            result.append(day(str(value)))
-        except Exception as exc:
-            raise FQDBError(f"Invalid source trading_date metadata at row {index}: {value!r}") from exc
-    return result
-
-
-def _normalize_market(frame, schema, trading_date, trading_dates):
-    data = frame.copy()
-    missing, extra = set(schema.fields) - set(data), set(data) - set(schema.fields)
-    if missing or extra:
-        raise FQDBError(f"Schema fields: missing={sorted(missing)}, undeclared={sorted(extra)}")
-    source_dates = _source_dates(frame, schema, trading_date, trading_dates)
+def _cast(frame, schema):
+    data = frame.copy(deep=False)
     for name, dtype in schema.fields.items():
         try:
             if dtype == "string":
@@ -88,79 +58,109 @@ def _normalize_market(frame, schema, trading_date, trading_dates):
                 )
         except Exception as exc:
             raise FQDBError(f"Invalid field {name} ({dtype}): {exc}") from exc
-    # Keep source-day metadata aligned through ordering and duplicate removal,
-    # without adding any physical market column to the returned DataFrame.
-    marker = "_fqdb_source_trading_date"
-    if source_dates is not None:
-        data[marker] = source_dates
-    duplicates = data[data.duplicated(schema.primary_key, keep=False)]
-    if not duplicates.empty:
-        for key, group in duplicates.groupby(schema.primary_key, dropna=False):
-            if len(group.drop_duplicates()) != 1:
-                raise FQDBError(f"conflicting duplicate primary key: {key!r}")
-    data = data.drop_duplicates(schema.primary_key).sort_values(schema.primary_key).reset_index(drop=True)
-    dates = data.pop(marker).tolist() if marker in data else None
-    result = data[list(schema.fields)]
-    result.attrs = {"trading_dates": dates} if dates is not None else {}
-    return result
+    return data[list(schema.fields)]
 
 
-def _market_errors(frame, schema, trading_date, trading_dates, check_units):
-    from fqdb.backend.query_rules import invalid_symbols
-    from fqdb.backend.spring import manage
+def _stream(output, table):
+    with pa.ipc.new_stream(output, table.schema) as writer:
+        writer.write_table(table, max_chunksize=65536)
 
-    contract = asset_contract(schema.asset, market=schema.market)
+
+def _inspect_bytes(table, request, root):
+    if table.nbytes <= 384 * 1024 and len(table) <= 8192:
+        with pa.BufferOutputStream() as output:
+            _stream(output, table)
+            request["ipc"] = b64encode(output.getvalue()).decode("ascii")
+        return wait_native_job("frame_quality.inspect", request)["result"]
+    if root is None:
+        from ..config import Config
+        root = Config().root
+    staging = Path(root) / ".state" / "tmp"
+    staging.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix="frame-", dir=staging) as temporary:
+        path, index = Path(temporary) / "frame.arrow", Path(temporary) / "order.bin"
+        with pa.OSFile(str(path), "wb") as output:
+            _stream(output, table)
+        result = wait_native_job("frame_quality.inspect", request | {"path": str(path), "output": str(index)})["result"]
+        if result.pop("ordered", False):
+            result["order"] = np.fromfile(index, dtype=">i4").astype(np.intp)
+        return result
+
+
+def _frame(frame, schema, trading_date, trading_dates, check_units, mode, root):
+    from .files import quality_contract
+
+    expected = tuple(schema.fields)
+    source = _shape(tuple(frame) if mode != "errors" else expected, expected,
+                    trading_dates is not None, frame.attrs.get("trading_dates") is not None,
+                    trading_date is not None, "trading_date" in frame)
+    raw = {"explicit": trading_dates, "attribute": frame.attrs.get("trading_dates"),
+           "column": frame.get("trading_date")}.get(source)
+    data = _cast(frame, schema)
+    table = pa.Table.from_pandas(data, schema=arrow_schema(schema), preserve_index=False).replace_schema_metadata(None)
     frequency = schema.active_frequency or ("1d" if "trading_date" in schema.fields else "1m")
-    numeric = [name for name, dtype in schema.fields.items() if dtype == "float64"]
-    minima = frame[numeric].min(skipna=True)
-    dates = _source_dates(frame, schema, trading_date, trading_dates)
-    distinct_dates = sorted(set(dates or ()))
-    windows = []
-    if frequency == "1m" and dates and schema.sessions:
-        grouped = pd.Series(dates, index=frame.index)
-        for trading_day in distinct_dates:
-            sessions = schema.sessions.get(trading_day)
-            if not sessions:
-                continue
-            group = frame.loc[grouped.eq(trading_day), schema.primary_key[1]]
-            within = pd.Series(False, index=group.index)
-            naive = 0
-            for item in sessions:
-                begin, end = pd.Timestamp(item["start"]), pd.Timestamp(item["end"])
-                if begin.tzinfo is None or end.tzinfo is None:
-                    naive += 1
-                else:
-                    within |= group.between(begin, end, inclusive="both")
-            windows.append({"day": trading_day, "naive": naive, "outside": not bool(within.all())})
-
-    result = manage("quality.market", {
-        "asset": schema.asset, "frequency": frequency, "empty": frame.empty,
-        "nulls": [col for col in schema.fields if frame[col].hasnans], "nullable": contract.nullable_fields,
-        "duplicates": bool(frame.duplicated(schema.primary_key).any()), "checkUnits": bool(check_units),
-        "confirmed": schema.units_confirmed, "units": schema.units, "volumeUnits": contract.volume_units,
-        "amountUnits": contract.amount_units or market_contract(schema.market).amount_units, "priceUnits": contract.price_units,
-        "nonfinite": [col for col in numeric if not np.isfinite(frame[col].dropna()).all()],
-        "negative": minima[minima.lt(0)].index.tolist(), "nonpositive": minima[minima.le(0)].index.tolist(),
-        "positiveFields": contract.positive_fields,
-        "ohlc": not bool(((frame.high < frame[["open", "close", "low"]].max(axis=1))
-                          | (frame.low > frame[["open", "close", "high"]].min(axis=1))).any()),
-        "sourceDates": dates is not None,
-        "dailyConflict": "trading_date" in frame and (dates or []) != frame.trading_date.astype(str).tolist(),
-        "partition": day(trading_date) if trading_date else None, "dates": distinct_dates,
-        "calendar": schema.calendars.get(frequency) or [], "windows": windows,
-        "rules": schema.rules, "plugins": list(RULES),
-    })
+    names = ("id", "fields", "frequency_fields", "frequencies", "active_frequency", "timezone")
+    if mode != "normalize":
+        names += ("rules", "units", "units_confirmed", "calendars", "sessions")
+    request = {
+        "mode": mode, "rows": len(data), "source": source,
+        "schema": {name: getattr(schema, name) for name in names}, "frequency": frequency,
+        "contract": quality_contract(schema.id) if mode != "normalize" else {}, "plugins": list(RULES),
+        "partition": str(trading_date) if trading_date is not None else None, "check_units": check_units,
+    }
+    labels = None
+    if raw is not None:
+        count = -1 if isinstance(raw, (str, bytes)) else len(raw)
+        request["proof_count"] = count
+        if count == len(data):
+            labels = [None if value is None or value is pd.NA or value is pd.NaT else str(value) for value in raw]
+            if trading_date is not None and all(label == request["partition"] for label in labels):
+                request["source"] = "partition"
+            else:
+                table = table.append_column("_fqdb_source_date", pa.array(labels, type=pa.string()))
+    result = _inspect_bytes(table, request, root)
+    if mode != "errors":
+        order = result.get("order")
+        if order is not None:
+            data = data.iloc[order]
+        data = data.reset_index(drop=True)
+        if request["source"] == "partition":
+            labels = [result["partition"]] * len(data)
+        elif labels is not None:
+            aliases = result["aliases"]
+            if aliases or order is not None:
+                labels = [aliases.get(labels[i], labels[i]) for i in (order if order is not None else range(len(labels)))]
+        data.attrs = {"trading_dates": labels} if labels is not None else {}
+    if mode == "normalize":
+        return data, []
     failures = result["errors"]
-    values = frame.instrument.dropna()
-    wrong = invalid_symbols(values.unique(), schema.asset, schema.market)
-    diagnostics = [f"row {index}: {wrong[value]}" for index, value in values[values.isin(wrong)].items()] if wrong else []
+    checked = frame if mode == "errors" else data
+    diagnostics = [f"row {checked.index[d['row']]}: Invalid {schema.asset} instrument code or suffix: {d['value']!r}"
+                   for d in result["diagnostics"]]
     position = result["symbolPosition"]
     failures[position:position] = diagnostics
-    # Caller-supplied checks receive the original native frame in the order declared by the schema.
     inserted = len(diagnostics)
     for extension in result["plugins"]:
-        findings = list(RULES[extension["name"]](frame))
+        findings = list(RULES[extension["name"]](checked))
         position = extension["position"] + inserted
         failures[position:position] = findings
         inserted += len(findings)
-    return failures
+    return data, failures
+
+
+def normalize(frame, schema, trading_date=None, *, frequency=None, trading_dates=None, root=None):
+    return _frame(frame, schema.for_frequency(frequency) if frequency else schema, trading_date, trading_dates,
+                  True, "normalize", root)[0]
+
+
+def errors(frame, schema, trading_date=None, *, frequency=None, trading_dates=None, check_units=True, root=None):
+    return _frame(frame, schema.for_frequency(frequency) if frequency else schema, trading_date, trading_dates,
+                  check_units, "errors", root)[1]
+
+
+def validate(frame, schema, trading_date=None, *, frequency=None, trading_dates=None, check_units=True, root=None):
+    data, failures = _frame(frame, schema.for_frequency(frequency) if frequency else schema, trading_date, trading_dates,
+                            check_units, "validate", root)
+    if failures:
+        raise FQDBError("; ".join(failures))
+    return data

@@ -47,6 +47,7 @@ class Jobs:
             if not self.set(identity, **update):
                 raise FQDBError("Job cancelled; completed immutable files remain")
 
+        progress.job_id = identity
         try:
             try:
                 result = self.execute(request["kind"], request["args"], progress)

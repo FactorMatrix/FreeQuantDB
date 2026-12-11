@@ -308,6 +308,7 @@ public class TaskStorage implements ManagementDomain {
                 inserted.add(identity);
             }
         }
+        RegistryStorage.packageSelectionPut(connection,args.get("subscription_id"),args.get("observed"),mapper);
         return inserted;
     }
 

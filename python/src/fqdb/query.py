@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
-from fqdb.backend.query_rules import instruments_filter, requested_price_fields
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+
+import pandas as pd
+
+from fqdb.backend.query_rules import _wire_names
 from fqdb.backend.repositories.market import (
-    get_market_price, published_market_schema, validate_market_query,
+    published_market_schema, result_frame,
 )
 from fqdb.backend.repositories.metadata import Store
-from fqdb.backend.repositories.query import MissingDataError
-from fqdb.backend.services.sdk_download import plan_status, prepare_range, read_policy
-from fqdb.backend.spring import manage
+from fqdb.backend.services.sdk_download import plan_status
+from fqdb.backend.spring import manage, wait_native_job
 from fqdb.config import Config
-from fqdb.schema.assets import MARKET_CONTRACTS
-from fqdb.schema.market import market_fields
+from fqdb.catalog.magnet import default_catalog_source
+from fqdb.catalog.remote import source_root
+from fqdb.schema.assets import MARKET_CONTRACTS, symbol_overrides
 from fqdb.schema.registry import base_dataset
 from fqdb.service.client import Client
 from fqdb.util import day
@@ -63,31 +69,35 @@ def _request(store, dataset, start, end):
     })
 
 
-def _market_descriptor(store, dataset, *, required=False):
-    registered = store.dataset(dataset, required=False)
-    contracts = [
-        f"{market}/{asset}/{kind}" for market, entry in MARKET_CONTRACTS.items()
-        for asset, spec in entry.assets.items() for kind in spec.data_types
-    ] if registered is None else []
-    selection = manage("sdk.descriptor", {
-        "dataset": dataset, "registered": registered is not None, "contracts": contracts, "required": required,
-    })
-    if selection["source"] == "builtin":
-        return base_dataset(selection["asset"], market=selection["market"])
-    return registered
+def _arguments(store, request, instruments, *, fields=None, factos=None, adjust="none", start_time=None, end_time=None):
+    # Caller-supplied Python market registries are extensions to the built-in Java contracts.
+    overrides = symbol_overrides()
+    market, asset, kind = request["dataset"].split("/")
+    fallback = None
+    if f"{market}/{asset}" in overrides and kind in MARKET_CONTRACTS[market].assets[asset].data_types:
+        fallback = base_dataset(asset, market=market).to_dict()
+    def timestamp(value):
+        return pd.Timestamp(value).isoformat() if value is not None else None
+    return {
+        "root": str(store.root), "primary": source_root(default_catalog_source()),
+        "dataset": request["dataset"], "frequency": request["frequency"],
+        "start_date": request["start"], "end_date": request["end"], "instruments": _wire_names(instruments),
+        "fields": _wire_names(fields), "factos": _wire_names(factos),
+        "adjust": adjust if isinstance(adjust, str) else None,
+        "startTime": timestamp(start_time), "endTime": timestamp(end_time), "patterns": overrides, "fallback": fallback,
+    }
+
+
+def _transfer_facts(result, *, background=False, reading=None):
+    return {
+        "status": result["status"], "hasTasks": bool(result["task_ids"]), "ids": result["task_ids"],
+        "tasks": [{key: task.get(key) for key in ("id", "status", "reason")} for task in result.get("tasks", ())],
+        "background": background, "reading": reading is not None, "scope": reading,
+    }
 
 
 def _transfer_policy(result, *, background=False, reading=None):
-    args = {
-        "status": result["status"], "hasTasks": bool(result["task_ids"]), "background": background,
-        "reading": reading is not None, "scope": reading,
-    }
-    policy = manage("sdk.transfer", args)
-    if policy["needsDetails"]:
-        tasks = [{"id": t["id"], "status": t["status"], "reason": t.get("reason")}
-                 for t in result.get("tasks", ())]
-        return manage("sdk.transfer", args | {"tasks": tasks, "ids": result["task_ids"]})
-    return policy
+    return manage("sdk.transfer", _transfer_facts(result, background=background, reading=reading))
 
 
 def _fetch(store, request, timeout, *, background=False, require_complete=False):
@@ -110,15 +120,10 @@ def download(dataset, start=None, end=None, *, instruments=None, data_dir=None, 
     _options(dataset, timeout, background=background)
     store = _store(data_dir)
     request = _request(store, dataset, start, end)
-    schema = _market_descriptor(store, request["dataset"])
-    if schema is None:
-        instruments_filter(instruments)
-    else:
-        validate_market_query(schema, request["frequency"], instruments, None, "none", None, None)
-    plan, policy = prepare_range(store, request)
-    if policy["fetch"]:
+    result = wait_native_job("sdk.download", _arguments(store, request, instruments) | {"auto": True})
+    if result.get("fetch"):
         return _fetch(store, request, timeout, background=background)
-    return {"status": policy["status"], "task_ids": [], "plan": plan}
+    return result["value"]
 
 
 def load(
@@ -135,37 +140,19 @@ def load(
     _options(dataset, timeout, auto=auto_download, partial=allow_partial)
     store = _store(data_dir)
     request = _request(store, dataset, start, end)
-    dataset, frequency = request["dataset"], request["frequency"]
-    registered = _market_descriptor(store, dataset, required=True)
-    descriptor = published_market_schema(store, registered, frequency)
-    preflight = descriptor
-    if requested_price_fields(auto_download, fields, factos):
-        candidate = market_fields(frequency, asset=descriptor.asset, price_limits=True)
-        preflight = descriptor.with_catalog_fields(frequency, list(candidate)) or descriptor
-    validate_market_query(preflight, frequency, instruments, fields, adjust, start_time, end_time, factos=factos)
-    plan, policy = prepare_range(store, request, partial=allow_partial, auto=auto_download)
-    if policy["fetch"]:
-        transfer = _fetch(store, request, timeout, require_complete=policy["requireComplete"])
-        outcome = _transfer_policy(transfer, reading=f"{dataset}/{frequency}")
-        if outcome["error"]:
-            raise MissingDataError(outcome["error"])
-        if outcome["recheck"]:
-            plan, policy = prepare_range(store, request, partial=allow_partial)
-        else:
-            plan = transfer["plan"]
-            policy = read_policy(plan, allow_partial)
-        descriptor = published_market_schema(store, registered, frequency)
-    if preflight != descriptor:
-        validate_market_query(descriptor, frequency, instruments, fields, adjust, start_time, end_time, factos=factos)
-    if policy["error"]:
-        raise MissingDataError(policy["error"])
-    frame = get_market_price(
-        store, dataset, instruments, plan["start"], plan["end"], frequency=frequency, fields=fields,
-        start_time=start_time, end_time=end_time, adjust_type=adjust, allow_partial=allow_partial,
-        all_instruments=instruments is None, descriptor=descriptor, factos=factos,
-        published_days=policy["days"],
-        source_hashes=plan["source_hashes"] if policy["pinSources"] else None,
-    )
-    if plan["unavailable_days"]:
-        frame.attrs["unavailable_days"] = plan["unavailable_days"]
-    return frame
+    args = _arguments(store, request, instruments, fields=fields, factos=factos, adjust=adjust,
+                      start_time=start_time, end_time=end_time)
+    staging_dir = store.root / ".state/tmp"
+    staging_dir.mkdir(exist_ok=True)
+    with TemporaryDirectory(prefix="market-", dir=staging_dir) as staging:
+        output = Path(staging) / "query.arrow"
+        args.update(partial=allow_partial, auto=auto_download, output=str(output))
+        result = wait_native_job("sdk.load", args)
+        if result.get("fetch"):
+            transfer = _fetch(store, request, timeout, require_complete=result["complete"])
+            args["transfer"] = _transfer_facts(transfer, reading=f"{request['dataset']}/{request['frequency']}")
+            if not transfer["task_ids"]:
+                args["completedPlan"] = transfer["plan"]
+            result = wait_native_job("sdk.load", args)
+        schema = SimpleNamespace(fields=result.get("fields", {}), timezone=result.get("timezone"))
+        return result_frame(result, output, schema, list(schema.fields))

@@ -26,7 +26,7 @@ from .paths import immutable_file
 from .spool import ParquetSpool
 
 
-def _days(path, parquet, schema, entry):
+def _days(path, parquet, schema, entry, root):
     daily = index_source("rollup", entry.frequency, None, entry.period) == "column"
     result = wait_native_job("market.parquet_groups", {
         "path": str(path), "fields": schema.fields, "timezone": schema.timezone, "frequency": entry.frequency,
@@ -52,7 +52,7 @@ def _days(path, parquet, schema, entry):
                 schema,
                 trading_day,
                 trading_dates=[trading_day] * len(frame),
-                check_units=schema.units_confirmed,
+                check_units=schema.units_confirmed, root=root,
             ),
         )
 
@@ -72,7 +72,7 @@ def frames_from_inputs(store, schema, inputs):
                     continue
                 source.seek(0)
                 with pq.ParquetFile(source) as parquet:
-                    yield from _days(path, parquet, schema, entry)
+                    yield from _days(path, parquet, schema, entry, store.root)
                 after = os.fstat(source.fileno())
                 if (before.st_mtime_ns, before.st_ctime_ns, before.st_size) != (
                     after.st_mtime_ns,

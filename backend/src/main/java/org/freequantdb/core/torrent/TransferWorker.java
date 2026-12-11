@@ -291,7 +291,7 @@ public class TransferWorker implements ManagementDomain {
                     "path", args.get("path"), "ids", List.of(id), "transition", downloads.handle("downloads.resume", Map.of())));
             values.put("reason", null);
             values.put("attempts", 0);
-        } else if (session != null) session.saveResume(false);
+        }
         if (session != null) session.remove(id);
         update(args, id, values);
         return Map.of("authorize", authorize, "task", stored(args, id));

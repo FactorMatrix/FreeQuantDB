@@ -186,6 +186,10 @@ public class CatalogManifest implements ManagementDomain {
         }
     }
 
+    static final String ROLLUP_FORMAT = "fqdb-parquet-v1";
+    static final String ROLLUP_ARROW = "26.0.1";
+    static final int ROLLUP_PIECE_SIZE = 262144;
+
     public record Period(String kind, LocalDate start, LocalDate end) {}
 
     public static Period bounds(Object raw) {
@@ -343,9 +347,9 @@ public class CatalogManifest implements ManagementDomain {
                         Set.of(),
                         "Invalid rollup recipe fields");
         require(
-                "fqdb-parquet-v1".equals(roll.get("format"))
-                        && "26.0.1".equals(roll.get("pyarrow"))
-                        && equalsInt(roll.get("piece_size"), 262144),
+                ROLLUP_FORMAT.equals(roll.get("format"))
+                        && ROLLUP_ARROW.equals(roll.get("pyarrow"))
+                        && equalsInt(roll.get("piece_size"), ROLLUP_PIECE_SIZE),
                 "Unsupported rollup writer or piece size");
         require(
                 roll.get("inputs") instanceof List<?> parts

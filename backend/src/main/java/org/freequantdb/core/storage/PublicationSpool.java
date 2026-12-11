@@ -1,13 +1,10 @@
 package org.freequantdb.core.storage;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import jakarta.annotation.PreDestroy;
 import org.apache.arrow.memory.RootAllocator;
 import org.apache.arrow.vector.TimeStampMicroTZVector;
 import org.apache.arrow.vector.VarCharVector;
 import org.apache.arrow.vector.ipc.ArrowStreamReader;
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.management.ManagementDomain;
 import org.freequantdb.core.query.MinuteDayIndex;
 import org.springframework.stereotype.Service;
 
@@ -34,62 +31,56 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 /** Plan canonical Parquet groups from a day stream without moving rows over the control pipe. */
 @Service
-public class PublicationSpool implements ManagementDomain {
+public class PublicationSpool {
     private static final int PAGE_SIZE = 2048;
-    private final AsyncOperations jobs;
     private final MinuteDayIndex minuteIndex;
     private final ObjectMapper mapper;
-    private final ExecutorService writers = Executors.newFixedThreadPool(2);
 
-    public PublicationSpool(AsyncOperations jobs, MinuteDayIndex minuteIndex, ObjectMapper mapper) {
-        this.jobs = jobs;
+    public PublicationSpool(MinuteDayIndex minuteIndex,ObjectMapper mapper) {
         this.minuteIndex = minuteIndex;
         this.mapper = mapper;
     }
 
-    @PreDestroy void close() { writers.shutdownNow(); }
+    public static final int GROUP_ROWS = 1024 * 1024;
+    @FunctionalInterface public interface GroupWriter { void write(List<List<Object>> groups) throws IOException; }
 
-    @Override public Set<String> operations() {
-        return Set.of("spool.open", "spool.append_day", "spool.manifest", "spool.daily_manifest", "spool.parts");
-    }
-
-    @Override public Object handle(String operation, Map<String, Object> args) {
-        if (operation.equals("spool.append_day") || operation.equals("spool.manifest")
-                || operation.equals("spool.daily_manifest")) {
-            return jobs.submit(writers, () -> result(operation, args));
-        }
-        return execute(operation, args);
-    }
-
-    @SuppressWarnings("unchecked")
-    private Map<String, Object> result(String operation, Map<String, Object> args) {
-        return (Map<String, Object>) execute(operation, args);
-    }
-
-    private Object execute(String operation, Map<String, Object> args) {
-        Path directory = Path.of((String) args.get("directory")).toAbsolutePath();
-        Path index = directory.resolve("market-order.sqlite3");
+    public Map<String,Object> encode(Path directory,List<String> days,boolean daily,String timezone,boolean persistManifest,GroupWriter writer) throws IOException {
+        var args = new HashMap<String,Object>();
+        args.put("timezone",timezone); args.put("rows_per_group",GROUP_ROWS); args.put("days",days);
         try {
-            if (operation.equals("spool.daily_manifest")) return dailyManifest(directory, args);
-            if (operation.equals("spool.open")) Files.createFile(index);
-            if (!Files.isRegularFile(index)) throw new IOException("Publication spool is unavailable");
-            try (var db = DriverManager.getConnection("jdbc:sqlite:" + index)) {
-                return switch (operation) {
-                    case "spool.open" -> initialize(db);
-                    case "spool.append_day" -> append(db, directory, args);
-                    case "spool.manifest" -> manifest(db, directory, args);
-                    case "spool.parts" -> parts(db, (List<?>) args.get("after"));
-                    default -> throw new IllegalArgumentException("Unknown publication spool operation");
-                };
+            if (daily) {
+                var manifest = dailyManifest(directory,args);
+                if (persistManifest) writeManifest(directory,manifest);
+                for (int i=0;i<days.size();i+=PAGE_SIZE) {
+                    var slices = new ArrayList<List<Object>>();
+                    for(String day:days.subList(i,Math.min(days.size(),i+PAGE_SIZE))) slices.add(List.of(day,0,-1));
+                    writer.write(slices);
+                }
+                return manifest;
             }
-        } catch (IOException | SQLException error) {
-            throw new IllegalArgumentException("Publication spool failed: " + error.getMessage(), error);
-        }
+            Path file = Files.createFile(directory.resolve("market-order.sqlite3"));
+            try (var db=DriverManager.getConnection("jdbc:sqlite:"+file)) {
+                initialize(db);
+                for (String day : days) {
+                    args.put("day",day);
+                    append(db,directory,args);
+                    db.setAutoCommit(true);
+                }
+                var manifest = manifest(db,directory,args);
+                if (persistManifest) writeManifest(directory,manifest);
+                List<?> cursor=null;
+                while (true) {
+                    var page=parts(db,cursor);
+                    if (page.isEmpty()) break;
+                    writer.write(page.stream().map(part -> part.subList(2,5)).toList());
+                    cursor=page.get(page.size()-1).subList(0,3);
+                }
+                return manifest;
+            }
+        } catch (SQLException error) { throw new IOException("Publication spool failed: "+error.getMessage(),error); }
     }
 
     private static Map<String, Object> initialize(Connection db) throws SQLException {
@@ -259,8 +250,8 @@ public class PublicationSpool implements ManagementDomain {
             previous = day;
         }
         if (total == 0) throw new IllegalArgumentException("No market records to publish");
-        return writeManifest(directory, Map.of("digests", digests, "groups", groups, "counts", counts,
-                "rows", total, "symbols", symbols));
+        return Map.of("digests", digests, "groups", groups, "counts", counts,
+                "rows", total, "symbols", List.copyOf(symbols));
     }
 
     private Map<String, Object> manifest(Connection db, Path directory, Map<String, Object> args)
@@ -307,19 +298,18 @@ public class PublicationSpool implements ManagementDomain {
             }
         }
         if (!overlaps.isEmpty()) rejectOverlaps(db, directory, overlaps, ZoneId.of((String) args.get("timezone")));
-        return writeManifest(directory, Map.of("digests", digests, "rows", total, "groups", groups,
-                "counts", counts, "symbols", symbols,
-                "minute_index", minuteIndex.handle("minute_index.encode", Map.of("groups", groups))));
+        return Map.of("digests", digests, "rows", total, "groups", groups,
+                "counts", counts, "symbols", List.copyOf(symbols),
+                "minute_index", minuteIndex.handle("minute_index.encode", Map.of("groups", groups)));
     }
 
-    private Map<String, Object> writeManifest(Path directory, Map<String, Object> result) throws IOException {
+    private void writeManifest(Path directory, Map<String, Object> result) throws IOException {
         // A year of row groups and per-instrument daily counts may exceed the size
         // of every other management response combined. Keep it in caller staging.
         try (var output = Files.newOutputStream(directory.resolve("publication-manifest.json"),
                 StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
             mapper.writeValue(output, result);
         }
-        return Map.of();
     }
 
     private static int groupRows(Map<String, Object> args) {

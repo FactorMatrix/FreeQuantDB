@@ -52,20 +52,18 @@ public class PublicationRelease implements ManagementDomain {
         this.jobs = jobs;
     }
 
-    @Override public Set<String> operations() { return Set.of("publication.prepare_release", "publication.finish_release", "publication.import_native"); }
+    @Override public Set<String> operations() { return Set.of("publication.import_native"); }
 
     @Override public Object handle(String op, Map<String,Object> args) {
         return jobs.submit(() -> {
             try {
                 Path root = Path.of((String)args.get("root")).toRealPath();
-                if (op.equals("publication.prepare_release")) return prepare(root,args);
-                if (op.equals("publication.import_native")) return importNative(root,args);
-                return finish(root,args);
+                return importNative(root,args);
             } catch (IOException error) { throw new UncheckedIOException(error.getMessage(),error); }
         });
     }
 
-    private Map<String,Object> finish(Path root, Map<String,Object> args) throws IOException {
+    Map<String,Object> finish(Path root, Map<String,Object> args) throws IOException {
         var entry = object(args, "entry");
         String action = (String)args.get("action");
         if (action.equals("retain")) return Map.of("value",entry);
@@ -130,7 +128,7 @@ public class PublicationRelease implements ManagementDomain {
         }
     }
 
-    private Map<String,Object> prepare(Path root, Map<String,Object> args) throws IOException {
+    Map<String,Object> prepare(Path root, Map<String,Object> args) throws IOException {
         var facts = new HashMap<>(args);
         String dataset = (String)args.get("dataset"), frequency = (String)args.get("frequency");
         String scope = dataset + "/" + frequency, period = (String)args.get("period"), kind = (String)args.get("kind");

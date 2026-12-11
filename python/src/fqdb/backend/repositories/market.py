@@ -133,17 +133,21 @@ def get_market_price(
             })
         except FQDBError as exc:
             raise MissingDataError(str(exc)) from exc
-        if "error" in result:
-            error = MissingPackageError if result["type"] == "package" else MissingDataError
-            raise error(result["error"])
-        if result.get("empty"):
-            table = arrow_schema(schema).empty_table().select(selected)
-        else:
-            with pa.OSFile(str(output)) as source, pa.ipc.open_stream(source) as stream:
-                table = stream.read_all()
-            if result["reorder"]:
-                order = pa.py_buffer(output.with_name("order.i64").read_bytes())
-                table = table.take(pa.Array.from_buffers(pa.int64(), table.num_rows, [None, order]))
-        frame = table.to_pandas()
-        frame.attrs.update(result["metadata"])
-        return frame
+        return result_frame(result, output, schema, selected)
+
+
+def result_frame(result, output, schema, selected):
+    if "error" in result:
+        error = MissingPackageError if result["type"] == "package" else MissingDataError
+        raise error(result["error"])
+    if result.get("empty"):
+        table = arrow_schema(schema).empty_table().select(selected)
+    else:
+        with pa.OSFile(str(output)) as source, pa.ipc.open_stream(source) as stream:
+            table = stream.read_all()
+        if result["reorder"]:
+            order = pa.py_buffer(output.with_name("order.i64").read_bytes())
+            table = table.take(pa.Array.from_buffers(pa.int64(), table.num_rows, [None, order]))
+    frame = table.to_pandas()
+    frame.attrs.update(result["metadata"])
+    return frame

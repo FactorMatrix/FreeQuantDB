@@ -124,6 +124,36 @@ class TorrentSessionTest {
     }
 
     @Test
+    void nativeStatusStaysResponsiveWhileTheResumeDiskIsBlocked() throws Exception {
+        var entered = new java.util.concurrent.CountDownLatch(1);
+        var gate = new java.util.concurrent.CountDownLatch(1);
+        var settings = TorrentSessionSettings.startup("127.0.0.1:0", false, null, "", 0, 0, 64);
+        var payload = Files.writeString(directory.resolve("test.parquet"), "synthetic");
+        var metadata = new TorrentBuilder().path(payload.toFile()).flags(TorrentBuilder.V1_ONLY)
+                .pieceSize(16 * 1024).generate().entry().bencode();
+        var metadataFile = Files.write(directory.resolve("test.btmeta"), metadata);
+        try (var info = new TorrentInfo(metadata);
+             var session = new TorrentSession(new TorrentPolicy(), directory, false, null, settings, (dir,bytes) -> {
+                 entered.countDown();
+                 ResumeDataWriterTest.await(gate);
+                 return Files.write(Files.createTempFile(dir, ".resume-test-", ""), bytes);
+             })) {
+            try {
+                var identity = info.infoHashV1().toHex();
+                session.add(identity, metadataFile, directory, false, true, info.makeMagnetUri());
+                await(() -> seeding(session, identity), "test seed did not pass piece check");
+                session.saveResume(true);
+                await(() -> { session.poll(); return entered.getCount() == 0; }, "no native resume reply");
+                assertTimeoutPreemptively(Duration.ofSeconds(2), () -> {
+                    session.poll();
+                    assertTrue(seeding(session, identity));
+                    assertTrue(endpoint(session) > 0);
+                });
+            } finally { gate.countDown(); }
+        }
+    }
+
+    @Test
     @EnabledOnOs(OS.LINUX)
     void configuredRootAliasKeepsPathsInTheCanonicalRoot() throws Exception {
         Path real = Files.createDirectory(directory.resolve("real")).toRealPath();

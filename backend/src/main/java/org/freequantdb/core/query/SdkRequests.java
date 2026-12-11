@@ -96,7 +96,7 @@ public class SdkRequests implements ManagementDomain {
         return Map.of("source", "generic");
     }
 
-    private static Object transfer(Map<String, Object> a) {
+    static Map<String,Object> transfer(Map<String, Object> a) {
         boolean tasks = Boolean.TRUE.equals(a.get("hasTasks"));
         var status = a.get("status");
         var result = new LinkedHashMap<String, Object>();

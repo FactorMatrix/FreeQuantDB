@@ -1,48 +1,30 @@
 package org.freequantdb.core.catalog;
 
 import org.freequantdb.core.files.FileOperations;
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.management.ManagementDomain;
 import org.freequantdb.core.storage.InventoryQueryStorage;
 import org.freequantdb.core.storage.LocalFileEvidence;
 import org.freequantdb.core.storage.SnapshotFiles;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.*;
 
 /** Select and verify the active calendar partitions for one reproducible rollup. */
 @Service
-public class PublicationSources implements ManagementDomain {
+public class PublicationSources {
     private final InventoryQueryStorage inventory;
     private final PublicationMirror mirror;
     private final LocalCatalogFiles files;
     private final PublicationPolicy policy;
-    private final AsyncOperations jobs;
 
     public PublicationSources(InventoryQueryStorage inventory, PublicationMirror mirror, LocalCatalogFiles files,
-                              PublicationPolicy policy, AsyncOperations jobs) {
+                              PublicationPolicy policy) {
         this.inventory = inventory;
         this.mirror = mirror;
         this.files = files;
         this.policy = policy;
-        this.jobs = jobs;
-    }
-
-    @Override public Set<String> operations() { return Set.of("publication.plan_rollup"); }
-
-    @Override public Object handle(String operation, Map<String,Object> args) {
-        return jobs.submit(() -> {
-            try {
-                Path root = Path.of((String)args.get("root")).toRealPath();
-                Path db = LocalFileEvidence.checked(root, ".state/state/index.sqlite3");
-                var entries = entries(db,args);
-                return plan(root, db, entries, args);
-            } catch (IOException error) { throw new UncheckedIOException(error.getMessage(), error); }
-        });
     }
 
     Map<String,Map<String,Object>> entries(Path db, Map<String,Object> args) {
@@ -61,7 +43,7 @@ public class PublicationSources implements ManagementDomain {
         return entries;
     }
 
-    private Map<String,Object> plan(Path root, Path database, Map<String,Map<String,Object>> entries,
+    Map<String,Object> plan(Path root, Path database, Map<String,Map<String,Object>> entries,
                                     Map<String,Object> args) throws IOException {
         String dataset = (String)args.get("dataset"), frequency = (String)args.get("frequency");
         var active = inventory.calendar(database, dataset, frequency, List.of()).files();

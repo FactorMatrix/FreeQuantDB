@@ -29,6 +29,8 @@ public final class WorkerRoot {
             throw unavailable("the job database is outside this data directory");
     }
 
+    public boolean managed() { return managed; }
+
     public boolean available() {
         try { checked(); return true; }
         catch (IllegalArgumentException missing) { return false; }

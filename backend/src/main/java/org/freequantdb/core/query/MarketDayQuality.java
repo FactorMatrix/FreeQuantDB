@@ -136,7 +136,7 @@ final class MarketDayQuality {
         return row.getFieldRepetitionCount(column) == 0 ? Double.NaN : row.getDouble(column, 0);
     }
 
-    private static double extreme(double a, double b, double c, boolean maximum) {
+    static double extreme(double a, double b, double c, boolean maximum) {
         double missing = maximum ? Double.NEGATIVE_INFINITY : Double.POSITIVE_INFINITY;
         a = Double.isNaN(a) ? missing : a;
         b = Double.isNaN(b) ? missing : b;

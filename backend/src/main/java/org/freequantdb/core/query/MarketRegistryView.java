@@ -46,23 +46,33 @@ public class MarketRegistryView implements ManagementDomain {
         if ("event".equals(index.get("kind"))) return null;
         var body = (Map<String,Object>)registry.handle("registry.dataset", Map.of("path", database.toString(), "id", dataset));
         if (body == null || !((List<?>)body.get("frequencies")).contains(frequency)) return null;
-        String[] parts = dataset.split("/");
+        return contract(body, frequency, index, patternOverrides, false);
+    }
+
+    Contract forSdk(Map<String,Object> body, String frequency, Map<String,Object> index, Map<String,Map<String,String>> overrides) {
+        return contract(body, frequency, index, overrides, true);
+    }
+
+    private Contract contract(Map<String,Object> body, String frequency, Map<String,Object> index,
+                              Map<String,Map<String,String>> patternOverrides, boolean sdk) {
+        String[] parts = ((String)body.get("id")).split("/");
         String asset = parts[1];
         var primary = (Map<String,String>)body.get("fields");
         String current = (String)body.getOrDefault("active_frequency", primary.containsKey("trading_date") ? "1d" : "1m");
         var perFrequency = (Map<String,Map<String,String>>)body.getOrDefault("frequency_fields", Map.of());
         var fields = frequency.equals(current) ? primary : perFrequency.getOrDefault(frequency, definitions.columns(frequency, asset, false));
-        var published = (List<String>) index.get("fields");
-        var keys = List.of((String)index.get("instrument_column"), (String)index.get("time_column"));
         var variants = definitions.contractVariants(frequency, asset);
         // JSON object order in the persisted schema is immaterial; contract order is canonical.
         var currentFields = fields;
         var canonical = variants.stream().filter(currentFields::equals).findFirst().orElseThrow(
                 () -> new IllegalArgumentException("Invalid frequency-specific market contract: " + frequency));
-        String shape = MarketContract.catalogShape(new MarketContract.Catalog((String)index.get("kind"), frequency, true,
-                false, keys, List.of("instrument", "1d".equals(frequency) ? "trading_date" : "datetime"), published,
-                List.copyOf(canonical.keySet()), variants.stream().map(v -> List.copyOf(v.keySet())).toList()));
-        if (shape.equals("descriptor")) return null;
+        var expected = List.of("instrument", "1d".equals(frequency) ? "trading_date" : "datetime");
+        var published = index == null ? List.copyOf(canonical.keySet()) : (List<String>)index.get("fields");
+        var keys = index == null ? expected : List.of((String)index.get("instrument_column"), (String)index.get("time_column"));
+        String shape = MarketContract.catalogShape(new MarketContract.Catalog(index == null ? null : (String)index.get("kind"),
+                frequency, true, sdk, keys, expected, published, List.copyOf(canonical.keySet()),
+                variants.stream().map(v -> List.copyOf(v.keySet())).toList()));
+        if (shape.equals("descriptor") && !sdk) return null;
         if (shape.equals("variant")) {
             canonical = variants.stream().filter(v -> List.copyOf(v.keySet()).equals(published)).findFirst().orElseThrow();
             body = new LinkedHashMap<>(body);

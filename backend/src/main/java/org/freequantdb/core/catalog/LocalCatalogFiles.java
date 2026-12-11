@@ -66,7 +66,11 @@ public class LocalCatalogFiles implements ManagementDomain {
         });
     }
 
-    Map<String,Object> queryIndex(Path root,String primary,Map<String,Object> args) throws IOException {
+    public boolean hasIndex(Path root, String scope, String primary) throws IOException {
+        return index(root,indexPath(scope),primary) != null;
+    }
+
+    public Map<String,Object> queryIndex(Path root,String primary,Map<String,Object> args) throws IOException {
         if (args.get("dataset") instanceof String dataset && args.get("frequency") instanceof String frequency) {
             String scope = dataset + "/" + frequency;
             var row = index(root,indexPath(scope),primary);
@@ -134,6 +138,11 @@ public class LocalCatalogFiles implements ManagementDomain {
     private Map<String, Object> optional(Path root, String name) throws IOException {
         try { return read(root, name); }
         catch (NoSuchFileException missing) { return null; }
+    }
+
+    public Map<String, Object> declaration(Path root, String scope) throws IOException {
+        try { return rawIndex(root, indexPath(scope)); }
+        catch (NoSuchFileException absent) { return null; }
     }
 
     Map<String, Object> rawIndex(Path root, String path) throws IOException {

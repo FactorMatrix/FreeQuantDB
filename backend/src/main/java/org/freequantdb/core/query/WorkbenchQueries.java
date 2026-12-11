@@ -444,7 +444,7 @@ public class WorkbenchQueries {
                 .toString();
     }
 
-    private static Long micros(String text, boolean lower) {
+    static Long micros(String text, boolean lower) {
         if (text == null) return null;
         var instant = OffsetDateTime.parse(text).toInstant();
         return Math.addExact(

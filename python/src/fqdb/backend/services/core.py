@@ -153,6 +153,7 @@ class Owner:
                 if decision["status"] == "kept":
                     return decision
                 if decision["status"] == "draining":
+                    self.subscriptions.drain()
                     self.background_draining = True
                     return decision
                 self.lifecycle_stopping = True
@@ -199,6 +200,9 @@ class Owner:
             if not self.running or self.closing or self._tick_callback is None:
                 return
             self._engine = None
+            self.jobs._open()
+            if self.subscriptions.active_requested:
+                self.subscriptions.activate_background()
             self.seeding.clear_candidates()
             self.seeding.native_issues.clear()
             self.seeding._invalidate()
@@ -210,11 +214,13 @@ class Owner:
     def close(self):
         with self.lock:
             self.closing = True
+            self.subscriptions.drain()
             self.seeding.deactivate()
         self.public_easytier.close()
         self.easytier_hosts.close()
         # Active publication jobs still need native alerts while draining.
         self.jobs.close()
+        self.subscriptions.close()
         self.running = False
         if self._tick_callback is not None:
             try:
@@ -236,7 +242,7 @@ class Owner:
             self.seeding.refresh_candidates()
             with self.lock:
                 if self.running:
-                    self.tick(polled=request.get("polled"))
+                    self.tick(polled=request.get("polled"), schedule_due=request["schedule_due"])
         except DataRootUnavailable as exc:
             self.last_error = str(exc)
             self.running = False
@@ -247,7 +253,7 @@ class Owner:
             self.last_error = str(exc)
             log.exception("Service tick failed")
 
-    def tick(self, *, polled=None):
+    def tick(self, *, polled=None, schedule_due=True):
         if self._engine is not None:
             self._engine.poll(include_downloads=False, collected=polled == self._engine._id)
         plan = _worker_plan(
@@ -257,7 +263,8 @@ class Owner:
         )
         if not plan["schedule"]:
             return
-        self.subscriptions.schedule(manual_provider=plan["manual_provider"])
+        if schedule_due:
+            self.subscriptions.schedule(manual_provider=plan["manual_provider"])
         if not (plan["transfer"] or self._engine is not None or self._work_present(plan["checks"])):
             return
         self.transfers.tick(self.config.read())

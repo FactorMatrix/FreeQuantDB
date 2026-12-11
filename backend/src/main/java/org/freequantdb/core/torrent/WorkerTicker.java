@@ -52,6 +52,7 @@ public final class WorkerTicker implements ManagementDomain {
         final WorkerRoot root;
         volatile String session;
         volatile boolean closed;
+        long checkSubscriptionsAt;
 
         Loop(String callback, Path path, String session) {
             this.callback = callback;
@@ -75,6 +76,10 @@ public final class WorkerTicker implements ManagementDomain {
                 }
                 var request = new java.util.HashMap<String,Object>();
                 request.put("callback",callback);
+                long now = System.nanoTime();
+                boolean due = now >= checkSubscriptionsAt;
+                if (due) checkSubscriptionsAt = now + TimeUnit.SECONDS.toNanos(1);
+                request.put("schedule_due",due);
                 if (id != null) {
                     sessions.withSession(id, nativeSession -> { nativeSession.poll(); return true; });
                     request.put("polled",id);

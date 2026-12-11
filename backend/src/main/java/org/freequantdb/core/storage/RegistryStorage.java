@@ -62,7 +62,7 @@ public class RegistryStorage implements ManagementDomain {
             case "registry.subscription_schedule" -> subscriptionSchedule(connection, (java.util.List<?>) args.get("rows"));
             case "registry.subscription_delete" -> subscriptionDelete(connection, args);
             case "registry.subscription_packages" -> packageSelection(connection, args.get("id"));
-            case "registry.subscription_packages_put" -> packageSelectionPut(connection, args);
+            case "registry.subscription_packages_put" -> packageSelectionPut(connection,args.get("id"),args.get("packages"),mapper);
             default -> throw new IllegalArgumentException("Unknown registry operation");
         });
     }
@@ -233,12 +233,12 @@ public class RegistryStorage implements ManagementDomain {
         }
     }
 
-    private Object packageSelectionPut(Connection connection, Map<String, Object> args) throws SQLException, JsonProcessingException {
-        if (args.get("packages") == null) return true;
+    static Object packageSelectionPut(Connection connection,Object id,Object packages,ObjectMapper mapper) throws SQLException, JsonProcessingException {
+        if (packages == null) return true;
         try (var statement = connection.prepareStatement("INSERT INTO subscription_packages VALUES(?,?) "
                 + "ON CONFLICT(id) DO UPDATE SET body=excluded.body")) {
-            statement.setObject(1, args.get("id"));
-            statement.setString(2, mapper.writeValueAsString(args.get("packages")));
+            statement.setObject(1, id);
+            statement.setString(2, mapper.writeValueAsString(packages));
             statement.executeUpdate();
         }
         return true;

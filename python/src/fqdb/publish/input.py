@@ -1,141 +1,139 @@
-"""Read and validate trading days from supported local publication inputs."""
+"""Raw table decoders for the Java publication input index."""
 
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
+import numpy as np
 import pandas as pd
+import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
-from ..backend.spring import manage
+from ..backend.spring import manage, wait_native_job
 from ..catalog.models import period_bounds
-from ..schema.trading_days import minute_day_groups
-from ..util import FQDBError
+from ..schema.trading_days import MINUTE_DAY_INDEX
 from ..validation.quality import validate
 
 
-def index_source(format, frequency, proof, period, *, embedded=True):
+def _proof_kind(proof):
     if isinstance(proof, dict):
-        kind = "groups"
-    elif isinstance(proof, (list, tuple)):
-        kind = "rows"
-    else:
-        kind = "none" if proof is None else "provided"
+        return "groups"
+    if isinstance(proof, (list, tuple)):
+        return "rows"
+    return "none" if proof is None else "provided"
+
+
+def index_source(format, frequency, proof, period, *, embedded=True):
     return manage("publication.index_source", {
-        "format": format, "frequency": frequency, "proof": kind, "period": period, "embedded": embedded,
+        "format": format, "frequency": frequency, "proof": _proof_kind(proof), "period": period, "embedded": embedded,
     })
 
 
-def frames_by_day(source, schema, frequency, proof=None, period=None):
-    """Stream validated trading days, preserving their explicit source dates."""
-    if isinstance(source, pd.DataFrame):
-        yield from _dataframe_days(source, schema, frequency, proof, period)
-        return
-    path = Path(source)
-    reader = _csv_days if path.suffix.lower() == ".csv" else _parquet_days
-    yield from reader(path, schema, frequency, proof, period)
-
-
-def _dataframe_days(source, schema, frequency, proof, period):
-    frame = source
-    proof = proof if proof is not None else frame.attrs.get("trading_dates")
-    if index_source("frame", frequency, proof, period) == "period":
-        proof = [period_bounds("day", period)[0]] * len(frame)
-    normalized = validate(frame, schema, frequency=frequency, trading_dates=proof)
-    dates = (
-        list(normalized.trading_date.astype(str)) if frequency == "1d" else normalized.attrs["trading_dates"]
-    )
-    labels = pd.Series(dates, index=normalized.index)
-    for d in sorted(set(dates)):
-        part = normalized.loc[labels.eq(d)].copy()
-        part.attrs["trading_dates"] = [d] * len(part)
-        yield d, part
-
-
-def _csv_days(source, schema, frequency, proof, period):
-    # The CSV reader is bounded too. A period is rescanned by day instead of
-    # collecting a year of price rows in a giant DataFrame.
-    labels, total = set(), 0
-    mode = index_source("csv", frequency, proof, period)
-    for chunk in pd.read_csv(source, chunksize=65536, dtype={"instrument": "string"}):
-        if mode == "column":
-            days = pd.to_datetime(chunk.trading_date).dt.date.astype(str).tolist()
-        elif mode == "rows":
-            days = list(proof[total : total + len(chunk)])
-        else:
-            days = [period_bounds("day", period)[0]] * len(chunk)
-        if len(days) != len(chunk):
-            raise FQDBError("Trading-day proof length does not match CSV rows")
-        labels.update(str(d) for d in days)
-        total += len(chunk)
-    if isinstance(proof, (list, tuple)) and len(proof) != total:
-        raise FQDBError("Trading-day proof length does not match CSV rows")
-    for d in sorted(labels):
-        chunks, position = [], 0
-        for chunk in pd.read_csv(source, chunksize=65536, dtype={"instrument": "string"}):
-            dates = (
-                pd.to_datetime(chunk.trading_date).dt.date.astype(str).tolist()
-                if frequency == "1d"
-                else list(proof[position : position + len(chunk)])
-                if isinstance(proof, (list, tuple))
-                else [d] * len(chunk)
-            )
-            position += len(chunk)
-            selected = chunk.loc[pd.Series(dates, index=chunk.index).astype(str).eq(d)]
-            if not selected.empty:
-                chunks.append(selected)
-        if chunks:
-            part = pd.concat(chunks, ignore_index=True)
-            yield d, validate(part, schema, d, frequency=frequency, trading_dates=[d] * len(part))
-
-
-def _parquet_days(source, schema, frequency, proof, period):
-    parquet = pq.ParquetFile(source)
-    groups = {}
-    masks = {}
-    mode = index_source("parquet", frequency, proof, period)
-    if mode == "groups":
-        flattened = [g for indices in proof.values() for g in indices]
-        if sorted(flattened) != list(range(parquet.num_row_groups)):
-            raise FQDBError("External trading-day index must cover every input row group exactly once")
-        groups = {str(d): list(indices) for d, indices in proof.items()}
-    elif mode == "column":
-        for i in range(parquet.num_row_groups):
-            labels = set()
-            for batch in parquet.iter_batches(row_groups=[i], columns=["trading_date"], batch_size=65536):
-                labels.update(str(v) for v in batch.column(0).to_pylist())
-            for d in labels:
-                groups.setdefault(d, []).append(i)
-    elif mode == "rows":
-        position = 0
-        for i in range(parquet.num_row_groups):
-            count = parquet.metadata.row_group(i).num_rows
-            labels = [str(d) for d in proof[position : position + count]]
-            if len(labels) != count:
-                raise FQDBError("Trading-day proof length does not match Parquet rows")
-            for d in set(labels):
-                groups.setdefault(d, []).append(i)
-                masks[(d, i)] = [v == d for v in labels]
-            position += count
-        if position != len(proof):
-            raise FQDBError("Trading-day proof length does not match Parquet rows")
+def _sliced(table, spans, offset=0):
+    """Apply ordered physical slices supplied by Java to a raw table or DataFrame."""
+    ends = spans["first"] + spans["count"]
+    left = np.searchsorted(ends, offset, side="right")
+    right = np.searchsorted(spans["first"], offset + len(table), side="left")
+    if left >= right:
+        return None
+    starts = np.maximum(spans["first"][left:right], offset) - offset
+    counts = np.minimum(ends[left:right], offset + len(table)) - starts - offset
+    if len(counts) == 1:
+        start, count = int(starts[0]), int(counts[0])
+        return table.iloc[start:start + count] if isinstance(table, pd.DataFrame) else table.slice(start, count)
+    if (counts == 1).all():
+        positions = starts
     else:
-        groups = minute_day_groups(parquet)
-        if groups is None:
-            index_source("parquet", frequency, proof, period, embedded=False)
-            groups = {period_bounds("day", period)[0]: list(range(parquet.num_row_groups))}
-    for d, indices in sorted(groups.items()):
-        chunks = []
-        for i in indices:
-            position = 0
-            for batch in parquet.iter_batches(row_groups=[i], batch_size=65536):
-                chunk = batch.to_pandas()
-                if (d, i) in masks:
-                    chunk = chunk.loc[masks[(d, i)][position : position + len(chunk)]]
-                elif frequency == "1d" and not isinstance(proof, dict):
-                    chunk = chunk.loc[chunk.trading_date.astype(str).eq(d)]
-                position += batch.num_rows
-                if not chunk.empty:
-                    chunks.append(chunk)
-        if not chunks:
-            raise FQDBError(f"External trading-day index contains no rows: {d}")
-        part = pd.concat(chunks, ignore_index=True) if len(chunks) > 1 else chunks[0]
-        yield d, validate(part, schema, d, frequency=frequency, trading_dates=[d] * len(part))
+        prefix = np.cumsum(counts) - counts
+        positions = np.repeat(starts - prefix, counts) + np.arange(counts.sum())
+    return table.iloc[positions] if isinstance(table, pd.DataFrame) else table.take(pa.array(positions))
+
+
+def _marker_stream(path, batches):
+    schema = pa.schema([("date", pa.string()), ("end", pa.int32())])
+    with pa.OSFile(str(path), "wb") as output, pa.ipc.new_stream(output, schema) as stream:
+        for values in batches:
+            column = values if isinstance(values, pa.Array) else pa.array(values, from_pandas=True)
+            runs = pc.run_end_encode(pc.cast(column, pa.string()), run_end_type=pa.int32())
+            stream.write_batch(pa.record_batch([runs.values, runs.run_ends], schema=schema))
+
+
+def frames_by_day(source, schema, frequency, proof=None, period=None, *, staging):
+    """The codec decodes each original CSV block once. Java selects every physical trading-day slice."""
+    root = Path(staging).parents[1]
+    with TemporaryDirectory(dir=staging, prefix="market-input-") as temporary:
+        directory = Path(temporary)
+        frame = source if isinstance(source, pd.DataFrame) else None
+        kind = "frame" if frame is not None else "csv" if Path(source).suffix.lower() == ".csv" else "parquet"
+        if kind == "frame" and proof is None:
+            proof = frame.attrs.get("trading_dates")
+        request = {"directory": str(directory), "format": kind, "frequency": frequency, "period": period,
+                   "proof": _proof_kind(proof), "embedded": True}
+        sizes = []
+        markers = directory / "markers.arrow"
+        parquet = None
+        try:
+            if kind == "frame":
+                if index_source(kind, frequency, proof, period) == "period":
+                    proof = [period_bounds("day", period)[0]] * len(frame)
+                frame = validate(frame, schema, frequency=frequency, trading_dates=proof, root=root)
+                labels = frame["trading_date"] if frequency == "1d" else frame.attrs["trading_dates"]
+                _marker_stream(markers, (labels[i:i + 65536] for i in range(0, len(frame), 65536)))
+                frame.attrs.clear()
+                sizes.append(len(frame))
+            elif kind == "csv":
+                mode = index_source(kind, frequency, proof, period)
+
+                def decode_csv():
+                    for i, chunk in enumerate(pd.read_csv(source, chunksize=65536, dtype={"instrument": "string"})):
+                        table = pa.Table.from_pandas(chunk, preserve_index=False)
+                        with pa.OSFile(str(directory / f"block-{i}.arrow"), "wb") as fp, pa.ipc.new_stream(fp, table.schema) as writer:
+                            writer.write_table(table)
+                        sizes.append(len(chunk))
+                        if mode == "column":
+                            yield pd.to_datetime(chunk.trading_date).dt.date
+                _marker_stream(markers, decode_csv())
+                if isinstance(proof, (list, tuple)):
+                    request["proof_count"] = len(proof)
+            else:
+                parquet = pq.ParquetFile(source)
+                sizes = [parquet.metadata.row_group(i).num_rows for i in range(parquet.num_row_groups)]
+                embedded = (parquet.metadata.metadata or {}).get(MINUTE_DAY_INDEX)
+                request.update(embedded=embedded is not None,
+                               embedded_index=embedded.decode() if embedded is not None else None)
+                mode = index_source(kind, frequency, proof, period, embedded=embedded is not None)
+                if mode == "column":
+                    _marker_stream(markers, (b.column(0) for b in parquet.iter_batches(columns=["trading_date"])))
+                elif mode == "groups":
+                    request["group_proof"] = {str(day): groups for day, groups in proof.items()}
+            if kind != "frame" and mode == "rows":
+                _marker_stream(markers, (list(map(str, proof[i:i + 65536])) for i in range(0, len(proof), 65536)))
+            days = wait_native_job("publication.input_index", request | {"sizes": sizes})["days"]
+            for day in days:
+                spans = np.fromfile(directory / f"selection-{day}.bin",
+                                    dtype=[("group", ">i4"), ("first", ">i8"), ("count", ">i8")])
+                chunks = []
+                cuts = np.flatnonzero(spans["group"][1:] != spans["group"][:-1]) + 1
+                for group in np.split(spans, cuts):
+                    i = int(group[0]["group"])
+                    if frame is not None:
+                        chunks.append(_sliced(frame, group))
+                    elif parquet is not None:
+                        offset = 0
+                        for batch in parquet.iter_batches(row_groups=[i], batch_size=65536):
+                            part = _sliced(pa.Table.from_batches([batch]), group, offset)
+                            if part is not None:
+                                chunks.append(part.to_pandas())
+                            offset += len(batch)
+                    else:
+                        with pa.memory_map(str(directory / f"block-{i}.arrow")) as fp, pa.ipc.open_stream(fp) as reader:
+                            chunks.append(_sliced(reader.read_all(), group).to_pandas())
+                part = chunks[0] if len(chunks) == 1 else pd.concat(chunks, ignore_index=True)
+                if frame is None:
+                    part = validate(part, schema, day, frequency=frequency, trading_dates=[day] * len(part), root=root)
+                else:
+                    part.attrs = {"trading_dates": [day] * len(part)}
+                yield day, part
+        finally:
+            if parquet is not None:
+                parquet.close()
