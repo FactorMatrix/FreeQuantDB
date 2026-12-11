@@ -334,7 +334,7 @@ export function bindOverviewCoverage(ctx, root) {
       ctx.state.month = null;
       ctx.state.catalogStatus = null;
       ctx.state.catalogOffset = 0;
-      details.close();
+      closeDetails();
       ctx.navigate("detail", {
         dataset: current.dataset, frequency: current.frequency, year: result.year, month: focus.month ? result.month : "",
       });
@@ -539,6 +539,11 @@ export function bindOverviewCoverage(ctx, root) {
     return load(focus, undefined, period.length === 4 && button.hasAttribute("data-coverage-revision"));
   }
 
+  function closeDetails() {
+    details.close();
+    (trigger?.isConnected ? trigger : matrix).focus({ preventScroll: true });
+  }
+
   matrix.onclick = (event) => {
     const button = event.target.closest("[data-coverage-select], [data-coverage-period], [data-coverage-group]")
       || event.target.closest(".coverage-timeline-group")?.querySelector("[data-coverage-group]");
@@ -563,14 +568,13 @@ export function bindOverviewCoverage(ctx, root) {
     event.preventDefault();
     cells[next]?.focus();
   };
-  $("#coverage-close-details", root).onclick = () => details.close();
+  $("#coverage-close-details", root).onclick = closeDetails;
   details.oncancel = (event) => event.preventDefault();
   details.onclose = () => {
     if (details.open) return;
     activeRequest = null;
     stopCheck();
     renderContent(status);
-    (trigger?.isConnected ? trigger : matrix).focus({ preventScroll: true });
   };
   const refreshCoverage = async () => {
     const nextIds = downloadKey();
@@ -591,7 +595,7 @@ export function bindOverviewCoverage(ctx, root) {
     if (summaryChanged) {
       const row = byScope.get(current.scope);
       if (!row) {
-        details.close();
+        closeDetails();
         return;
       }
       current = row;

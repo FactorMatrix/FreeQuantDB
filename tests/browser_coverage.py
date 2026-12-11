@@ -757,6 +757,18 @@ def check_explicit_close(page):
     expect(details).to_be_hidden()
     expect(trigger).to_be_focused()
 
+    trigger.press("Enter")
+    expect(details).to_be_visible()
+    preview = page.locator('#overview-datasets [data-open-dataset="cn/stock/base"][data-frequency="1d"]')
+    preview.evaluate('''element => new Promise(resolve => {
+        const dialog = document.getElementById("coverage-details");
+        dialog.addEventListener("close", () => resolve(), { once: true });
+        document.getElementById("coverage-close-details").click();
+        element.focus();
+    })''')
+    expect(details).to_be_hidden()
+    expect(preview).to_be_focused()
+
 
 def check_loading_retry_and_stale_response(page):
     endpoint = "**/api/console/coverage?**"
@@ -1615,6 +1627,7 @@ def main():
                 page.goto(addr)
                 expect(page.locator("#fqdb-workbench")).to_have_attribute("data-vue-version", "3.5.13")
                 expect(page.locator("[data-coverage-row]").first).to_be_visible()
+                expect(page.get_by_text("下载活动", exact=True)).to_be_visible()
                 page.remove_listener("request", collect_boot_asset)
                 assert 3 <= len(boot_assets) <= 6, boot_assets
                 assert all(path.startswith("/static/assets/") for path in boot_assets), boot_assets

@@ -77,7 +77,7 @@ export function overview(ctx) {
       ${metric(num(totals.registered), "目录数据集", `${num(totals.published)} 个数据包`)}
       ${metric(bytes(totals.bytes), "本地存储", `${num(totals.local_files)} 个文件`)}
       ${dailyMetric(daily, missingScopes.length)}
-      ${metric(num(active), "活动下载")}
+      ${metric(num(active), "下载活动")}
     </section>
     ${missingScopes.length ? `
       <dialog id="daily-missing-details" class="daily-missing-details" aria-labelledby="daily-missing-title">
