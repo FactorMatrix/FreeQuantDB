@@ -8,7 +8,8 @@ from urllib.parse import quote
 import libtorrent as lt
 import pytest
 
-from fqdb.bt.engine import Engine, discovery_settings
+from fqdb.bt.java_engine import JavaEngine
+from fqdb.bt.listen import discovery_settings
 from fqdb.bt.torrents import create_metadata
 from gateway_helpers import loopback_config
 
@@ -31,7 +32,7 @@ def test_router_mappings_follow_discovery_and_bind(enabled, listen, mapped):
 
 def test_native_dht_config_retains_bootstraps_and_includes_ipv6_bootstrap(data_root):
     config = loopback_config(data_root)
-    engine = Engine(data_root, config.read())
+    engine = JavaEngine(data_root, config.read())
     try:
         settings = engine.session.get_settings()
         assert not settings["enable_dht"]
@@ -59,14 +60,14 @@ def _receive_extension(stream, extension):
 
 
 @contextmanager
-def _peer(port, identity, peer_id):
+def _peer(port, identity, peer_id, extra_extensions=None):
     with socket.create_connection(("127.0.0.1", port), timeout=10) as conn, conn.makefile("rb") as stream:
         protocol = b"\x13BitTorrent protocol"
         reserved = b"\x00\x00\x00\x00\x00\x10\x00\x00"
         conn.sendall(protocol + reserved + bytes.fromhex(identity) + peer_id)
         response = stream.read(68)
         assert response[:20] == protocol and response[28:48] == bytes.fromhex(identity)
-        _send_extension(conn, 0, lt.bencode({b"m": {b"ut_holepunch": 1, b"ut_pex": 2}}))
+        _send_extension(conn, 0, lt.bencode({b"m": {b"ut_holepunch": 1, b"ut_pex": 2}} | (extra_extensions or {})))
         extensions = lt.bdecode(_receive_extension(stream, 0))[b"m"]
         assert extensions[b"ut_pex"] > 0 and extensions[b"ut_metadata"] > 0
         yield conn, stream, extensions
@@ -77,19 +78,10 @@ def _ipv4_endpoint(connection):
     return b"\x00" + socket.inet_aton(ip) + struct.pack("!H", port)
 
 
-@pytest.mark.parametrize("runtime", ["default", "java"])
-def test_native_peer_introduces_both_endpoints_over_bep55(data_root, monkeypatch, runtime):
-    monkeypatch.setattr("fqdb.bt.engine.DHT_BOOTSTRAP_NODES", "")
-    monkeypatch.setattr("fqdb.bt.torrents.PUBLIC_TRACKERS", ())
-    monkeypatch.setattr("fqdb.bt.torrents.WEBTORRENT_TRACKERS", ())
+def test_native_peer_introduces_both_endpoints_over_bep55(data_root):
     config = loopback_config(data_root)
     options = config.read() | {"discovery": True}
-    if runtime == "java":
-        from fqdb.bt.java_engine import JavaEngine
-
-        engine = JavaEngine(data_root, options, require_priority=False, bootstrap="")
-    else:
-        engine = Engine(data_root, options)
+    engine = JavaEngine(data_root, options, bootstrap="")
     try:
         settings = engine.session.get_settings()
         assert settings["enable_incoming_utp"] and settings["enable_outgoing_utp"]

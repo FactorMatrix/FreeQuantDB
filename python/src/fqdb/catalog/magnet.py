@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from stat import S_ISDIR
 from tempfile import NamedTemporaryFile
 from threading import Lock
 from time import monotonic
@@ -48,6 +49,7 @@ OFFICIAL_SOURCE = "https://raw.githubusercontent.com/FactorMatrix/FreeQuantDB/ma
 LABELS_PATH = "labels.json"
 ROOT_FILES = ("index.json", LABELS_PATH, "easytier.json", "README.md")
 _SCAN_WORKERS = 8
+_SCAN_BATCH = 128
 _SAMPLE_SECONDS = 0.004
 
 
@@ -211,8 +213,8 @@ class MagnetCatalog:
             self._recover()
             yield
 
-    def _path(self, relative):
-        target = safe_path(self.root, "catalog/" + relative)
+    def _path(self, relative, *, resolved_root=None):
+        target = safe_path(self.root, "catalog/" + relative, resolved_root=resolved_root)
         if target != self.directory / relative:
             raise FQDBError(f"Catalog paths must be canonical and must not use symlinks: {relative}")
         return target
@@ -339,28 +341,55 @@ class MagnetCatalog:
             datasets, issues = self._scan_datasets(index_paths)
             package_paths = [path] if path is not None else self._paths("*.parquet.json", scope)
 
+        # Keep one root boundary for the scan. Each candidate still resolves
+        # its own links and may not leave that boundary.
+        resolved_root = self.root.resolve()
+
         def read_input(relative):
             if "/".join(relative.split("/")[:4]) not in datasets:
                 return None, ()
             try:
-                data = self._path(relative).read_bytes()
+                data = self._path(relative, resolved_root=resolved_root).read_bytes()
                 return _package_evidence(relative, data), ()
             except (OSError, FQDBError, ValueError) as exc:
                 return None, [problem(relative, "package_descriptor", str(exc))]
 
-        def inspect(package):
-            observed = inspect_package(
-                self.root, self.state / "inspections", datasets[package["scope"]], package, native_only=True,
-                deep=deep or package["path"] in changed, readonly=readonly, include_file_stat=include_file_stat,
-            )
-            return package | observed
+        def missing_directory(prefix):
+            try:
+                candidate = safe_path(self.root, prefix, resolved_root=resolved_root)
+                return not S_ISDIR(candidate.stat().st_mode)
+            except (FileNotFoundError, NotADirectoryError):
+                return True
+            except (OSError, FQDBError):
+                # Escaping symlinks, permissions and other errors must still be
+                # reported by the normal candidate inspection.
+                return False
 
-        def inspected(result):
+        def absent_prefixes(scope_parts, paths):
+            if not readonly or deep or len(paths) < _SCAN_BATCH:
+                return ()
+            prefix = "data/" + "/".join(scope_parts)
+            if missing_directory(prefix):
+                return (prefix + "/",)
+            years = {"/".join(path.split("/")[:5]) for path in paths}
+            return tuple("data/" + year + "/" for year in sorted(years) if missing_directory("data/" + year))
+
+        def inspected(result, prefixes):
             package, problems = result
             if package is None:
                 return None, problems
             key = ("inspection", stamp, package["path"], include_file_stat)
-            return self._evidence_reads.get(shared, key, lambda: inspect(package)).copy(), ()
+
+            def inspect():
+                observed = inspect_package(
+                    self.root, self.state / "inspections", datasets[package["scope"]], package,
+                    native_only=True, deep=deep or package["path"] in changed, readonly=readonly,
+                    include_file_stat=include_file_stat, resolved_root=resolved_root,
+                    known_missing=bool(prefixes and package["file"].startswith(prefixes)),
+                )
+                return package | observed
+
+            return self._evidence_reads.get(shared, key, inspect).copy(), ()
 
         def read_batch(paths):
             tickets, owned = [], {}
@@ -388,11 +417,13 @@ class MagnetCatalog:
             return [ticket.result() for ticket in tickets]
 
         packages = []
-        for _, scoped_paths in groupby(package_paths, key=lambda p: tuple(p.split("/")[:4])):
+        for scope_parts, scoped_paths in groupby(package_paths, key=lambda p: tuple(p.split("/")[:4])):
             paths = list(scoped_paths)
-            for offset in range(0, len(paths), 128):
-                descriptors = read_batch(paths[offset:offset + 128])
-                observations = list(_read_in_order(inspected, descriptors, parallel=parallel))
+            prefixes = absent_prefixes(scope_parts, paths)
+            observe = partial(inspected, prefixes=prefixes)
+            for offset in range(0, len(paths), _SCAN_BATCH):
+                descriptors = read_batch(paths[offset:offset + _SCAN_BATCH])
+                observations = list(_read_in_order(observe, descriptors, parallel=parallel))
                 classify_observations([p for p, _ in observations if p is not None])
                 for package, problems in observations:
                     if package is None:

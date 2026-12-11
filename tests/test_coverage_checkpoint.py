@@ -46,9 +46,9 @@ def test_coverage_checkpoint_round_trip_only_includes_java_projection_and_overla
     assert restored.index == {}
     assert restored.packages == []
     assert restored.activity(["a" * 40, "private-task"]) == snapshot.receiving
-    assert restored.payload_for(frozenset()) == snapshot.payload_for(frozenset())
-    assert restored.payload_for(frozenset())["packages"][0]["status"] == "revision"
-    assert restored.version_for(frozenset()) == snapshot.version_for(frozenset())
+    assert restored.payload == snapshot.payload
+    assert restored.generation == snapshot.generation
+    assert restored.activity_delta(frozenset()) == snapshot.activity_delta(frozenset()) == {0: False}
     assert CoverageSnapshot.restore(directory, scope, "b" * 32, root) is None
     assert CoverageSnapshot.restore(directory, scope, digest, tmp_path / "other") is None
     assert CoverageSnapshot.restore(directory, "other/1d", digest, root) is None

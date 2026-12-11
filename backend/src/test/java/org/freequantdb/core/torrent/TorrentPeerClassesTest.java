@@ -1,6 +1,9 @@
 package org.freequantdb.core.torrent;
 
+import com.frostwire.jlibtorrent.Address;
 import com.frostwire.jlibtorrent.SettingsPack;
+import com.frostwire.jlibtorrent.swig.ip_filter;
+import com.frostwire.jlibtorrent.swig.settings_pack;
 import com.frostwire.jlibtorrent.swig.session;
 import com.frostwire.jlibtorrent.swig.session_params;
 import org.freequantdb.core.management.PeerPolicy;
@@ -78,6 +81,64 @@ class TorrentPeerClassesTest {
             assertEquals("waiting_connection", high.get("state"));
             assertEquals(32_000L, state.get("global_upload_limit"));
             assertEquals(state, runtime.priorityStatus());
+        }
+    }
+
+    @Test
+    void priorityKeepsTheExistingAccessRules() {
+        requireBindings();
+        var settings = new SettingsPack().listenInterfaces("");
+        settings.setEnableDht(false);
+        var params = new session_params(settings.swig());
+        var session = new session(params);
+        var access = new ip_filter();
+        var blocked = new Address("192.0.2.10");
+        var allowed = new Address("192.0.2.20");
+        try {
+            access.add_rule(blocked.swig(), blocked.swig(), 1);
+            session.set_ip_filter(access);
+            try (var priority = new TorrentSessionPriority(new PeerPolicy(), session, Map::of)) {
+                priority.apply(List.of(Map.of("ip", blocked.toString()), Map.of("ip", allowed.toString())));
+                priority.apply(List.of());
+                var after = session.get_ip_filter();
+                try {
+                    assertEquals(1, after.access(blocked.swig()));
+                    assertEquals(0, after.access(allowed.swig()));
+                } finally {
+                    after.delete();
+                }
+            }
+        } finally {
+            access.delete();
+            session.delete();
+            params.delete();
+            settings.swig().delete();
+        }
+    }
+
+    @Test
+    void priorityRefusesClassOutsideNativeFilterWithoutChangingTheGlobalCap() {
+        requireBindings();
+        var settings = new SettingsPack().listenInterfaces("").uploadRateLimit(123456);
+        settings.setEnableDht(false);
+        var params = new session_params(settings.swig());
+        var session = new session(params);
+        try {
+            var classes = new TorrentPeerClasses(session);
+            for (int index = 3; index < 32; index++)
+                assertEquals(index, classes.create("synthetic-" + index));
+            assertThrows(IllegalStateException.class,
+                    () -> new TorrentSessionPriority(new PeerPolicy(), session, Map::of));
+            var effective = session.get_settings();
+            try {
+                assertEquals(123456, effective.get_int(settings_pack.int_types.upload_rate_limit.swigValue()));
+            } finally {
+                effective.delete();
+            }
+        } finally {
+            session.delete();
+            params.delete();
+            settings.swig().delete();
         }
     }
 

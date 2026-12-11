@@ -2,11 +2,17 @@
 !pyproject.toml
 !setup.py
 !scripts/verify_java.sh
+!scripts/install_jlibtorrent_artifacts.sh
+!scripts/prepare_jlibtorrent_sources.sh
+!scripts/compile_jlibtorrent_in_toolchain.sh
+!libtorrent/jlibtorrent-peer-classes.patch
 !backend/pom.xml
 !backend/runtime-modules.txt
 !backend/src/**/*.java
 !backend/src/**/*.properties
 !backend/src/main/resources/org/freequantdb/core/*.json
+!backend/src/main/resources/org/freequantdb/core/network/easytier-runtime.json
+!backend/src/main/resources/org/freequantdb/core/network/easytier-windows-private.ps1
 !MANIFEST.in
 !README.md
 !LICENSE

@@ -8,7 +8,8 @@ from fqdb.config import Config
 from fqdb.demo import market_frame, market_schema
 from fqdb.publish.publisher import Publisher
 from fqdb.publish.paths import immutable_file, resolve_file
-from fqdb.bt.torrents import torrent_cache_path, validate_daily, verify_pieces
+from fqdb.bt.torrents import torrent_cache_path, verify_pieces
+from bt_peer_fixtures import validate_daily
 from fqdb.backend.repositories.metadata import Store
 from fqdb.util import FQDBError
 

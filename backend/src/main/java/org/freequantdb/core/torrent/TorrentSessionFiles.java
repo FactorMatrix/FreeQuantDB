@@ -23,8 +23,11 @@ final class TorrentSessionFiles {
         return name;
     }
 
-    static Path inside(Path root, Path child) throws IOException {
+    static Path inside(Path root, Path configuredRoot, Path child) throws IOException {
         Path expected = child.toAbsolutePath().normalize();
+        // Windows can supply a short path for a configured root. Resolve its
+        // relative suffix under the same canonical directory used by libtorrent.
+        if (expected.startsWith(configuredRoot)) expected = root.resolve(configuredRoot.relativize(expected));
         if (!expected.startsWith(root)) throw new IllegalArgumentException("Torrent path escapes data root");
         for (Path parent = expected; parent != null && parent.startsWith(root); parent = parent.getParent()) {
             if (Files.isSymbolicLink(parent) || (Files.exists(parent) && !parent.toRealPath().startsWith(root)))

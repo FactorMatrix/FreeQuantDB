@@ -8,7 +8,7 @@ import libtorrent as lt
 import pytest
 
 from fqdb.backend.spring import manage
-from fqdb.bt.torrents import validate_info
+from fqdb.bt.torrents import check_metadata
 from fqdb.util import FQDBError
 
 
@@ -31,11 +31,12 @@ def test_original_info_is_checked_in_java(data_root, monkeypatch):
     body = _body()
     info = lt.torrent_info(lt.bencode({b"info": body}))
     entry = SimpleNamespace(file="synthetic.parquet", size=10, info_hash=str(info.info_hashes().v1))
+    metadata = lt.bencode({b"info": body})
     monkeypatch.setattr(lt, "bdecode", lambda *_: pytest.fail("Python must not validate the info dictionary"))
-    assert validate_info(info, entry, data_root) is info
+    assert check_metadata(metadata, entry, data_root)["size"] == entry.size
     entry.info_hash = "0" * 40
     with pytest.raises(FQDBError, match="does not match"):
-        validate_info(info, entry, data_root)
+        check_metadata(metadata, entry, data_root)
 
 
 @pytest.mark.parametrize("change", [
@@ -57,7 +58,8 @@ def test_manifest_size_and_path_are_checked(data_root):
     with pytest.raises(FQDBError, match="does not match"):
         manage("torrent.validate_info", args)
     body[b"name"] = b"../escape.parquet"
-    info = lt.torrent_info(lt.bencode({b"info": body}))
+    metadata = lt.bencode({b"info": body})
+    info = lt.torrent_info(metadata)
     entry = SimpleNamespace(file="escape.parquet", size=10, info_hash=str(info.info_hashes().v1))
     with pytest.raises(FQDBError):
-        validate_info(info, entry, data_root)
+        check_metadata(metadata, entry, data_root)

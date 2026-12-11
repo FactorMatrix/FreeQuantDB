@@ -27,20 +27,19 @@ import java.util.function.Predicate;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
-import static org.freequantdb.core.torrent.TorrentSessionFiles.inside;
-
 final class TorrentSession implements AutoCloseable {
     private static final Logger LOG = Logger.getLogger(TorrentSession.class.getName());
-    private static final List<String> PUBLIC_TRACKERS = List.of(
+    static final List<String> PUBLIC_TRACKERS = List.of(
             "udp://tracker.opentrackr.org:1337/announce",
             "https://tracker.zhuqiy.com:443/announce");
-    private static final List<String> WEBTORRENT_TRACKERS = List.of(
+    static final List<String> WEBTORRENT_TRACKERS = List.of(
             "wss://tracker.webtorrent.dev", "wss://tracker.openwebtorrent.com", "wss://tracker.novage.com.ua");
     private static final double SEED_LOOKUP_INTERVAL = 45;
     private static final double LOOKUP_RETRY = 15;
     private static final long CLOCK_START = System.nanoTime();
 
     private final TorrentPolicy policy;
+    private final Path configuredRoot;
     private final Path root;
     private final session nativeSession;
     private final alert_ptr_vector nativeAlerts = new alert_ptr_vector();
@@ -85,7 +84,8 @@ final class TorrentSession implements AutoCloseable {
     TorrentSession(TorrentPolicy policy, Path root, boolean discovery, String overlay,
                    SettingsPack settings) throws IOException {
         this.policy = policy;
-        this.root = root.toRealPath();
+        configuredRoot = root.toAbsolutePath().normalize();
+        this.root = configuredRoot.toRealPath();
         this.discovery = discovery && overlay == null;
         this.overlay = overlay == null ? null : new Address(overlay).toString();
         var params = new session_params(settings.swig());
@@ -123,18 +123,22 @@ final class TorrentSession implements AutoCloseable {
             throw new IllegalArgumentException("No confirmed overlay TCP listener on " + overlay);
     }
 
+    private Path inside(Path child) throws IOException {
+        return TorrentSessionFiles.inside(root, configuredRoot, child);
+    }
+
     synchronized void add(String identity, Path torrentPath, Path savePath, boolean recheck, boolean upload,
                           String magnet) throws IOException {
         if (torrents.containsKey(identity)) return;
-        try (var info = TorrentSessionFiles.read(inside(root, torrentPath))) {
+        try (var info = TorrentSessionFiles.read(inside(torrentPath))) {
             if (!info.infoHashV1().toHex().equals(identity))
                 throw new IllegalArgumentException("Cached metadata does not match the original info-hash");
             if (!info.infoHashes().hasV1() || info.infoHashes().hasV2() || info.files().numFiles() != 1
                     || info.files().fileFlags(0).and_(com.frostwire.jlibtorrent.FileStorage.FLAG_SYMLINK).nonZero())
                 throw new IllegalArgumentException("Daily torrent must contain exactly one v1 file");
             String filename = TorrentSessionFiles.basename(info.files().filePath(0));
-            var save = inside(root, savePath);
-            inside(root, save.resolve(filename));
+            var save = inside(savePath);
+            inside(save.resolve(filename));
             var advertised = magnet == null ? null : parseMagnet(identity, magnet);
             try {
                 var resume = restore(identity, save, recheck);
@@ -177,7 +181,7 @@ final class TorrentSession implements AutoCloseable {
         try {
             if (torrents.containsKey(identity)) return;
             prepare(params, discoverTrackers(null, params, null));
-            params.savePath(inside(root, savePath).toString());
+            params.savePath(inside(savePath).toString());
             params.flags(params.flags().or_(TorrentFlags.UPLOAD_MODE).or_(libtorrent.getDefault_dont_download()));
             if (guardCount == 0) {
                 var settings = nativeSession.get_settings();
@@ -250,6 +254,11 @@ final class TorrentSession implements AutoCloseable {
     }
 
     private Map<String, Integer> discoverTrackers(TorrentInfo info, AddTorrentParams current, AddTorrentParams declared) {
+        return discoverTrackers(info, current, declared, discovery, libtorrent.webtorrent_supported());
+    }
+
+    static Map<String, Integer> discoverTrackers(TorrentInfo info, AddTorrentParams current,
+                                                 AddTorrentParams declared, boolean discovery, boolean webtorrent) {
         var trackers = new LinkedHashMap<String, Integer>();
         if (info != null) info.trackers().forEach(tracker -> trackers.put(tracker.url(), tracker.tier()));
         boolean privateTorrent = info != null && info.isPrivate();
@@ -261,7 +270,7 @@ final class TorrentSession implements AutoCloseable {
         if (privateTorrent || !discovery) return trackers;
 
         List<String> defaults = new ArrayList<>(PUBLIC_TRACKERS);
-        if (libtorrent.webtorrent_supported()) defaults.addAll(WEBTORRENT_TRACKERS);
+        if (webtorrent) defaults.addAll(WEBTORRENT_TRACKERS);
         if (trackers.isEmpty() || trackers.keySet().containsAll(PUBLIC_TRACKERS) && defaults.containsAll(trackers.keySet())) {
             int tier = trackers.values().stream().max(Integer::compareTo).orElse(-1) + 1;
             for (String tracker : defaults) {
@@ -293,9 +302,9 @@ final class TorrentSession implements AutoCloseable {
             var bytes = info.bencode();
             int metadataBytes = TorrentSessionFiles.validate(info, bytes, manifest.identity(), manifest.name(), manifest.size());
             long knownSize = info.files().fileSize(0);
-            Path save = inside(root, Path.of(status.swig().getSave_path()));
-            inside(root, save.resolve(manifest.name()));
-            var target = inside(root, root.resolve(".state/history").resolve(manifest.identity())
+            Path save = inside(Path.of(status.swig().getSave_path()));
+            inside(save.resolve(manifest.name()));
+            var target = inside(root.resolve(".state/history").resolve(manifest.identity())
                     .resolve(TorrentSessionFiles.basename(manifest.name()) + ".btmeta"));
 
             List<AnnounceEntry> trackers = active.handle.trackers();
@@ -399,8 +408,8 @@ final class TorrentSession implements AutoCloseable {
 
     synchronized void promote(String identity, Path from, Path to) throws IOException {
         var active = torrent(identity);
-        Path source = inside(root, from);
-        Path finalPath = inside(root, to);
+        Path source = inside(from);
+        Path finalPath = inside(to);
         boolean publicSwarm;
         try (var info = active.handle.torrentFile()) {
             String filename = TorrentSessionFiles.basename(info.files().filePath(0));
@@ -614,7 +623,7 @@ final class TorrentSession implements AutoCloseable {
     }
 
     private Path resumePath(String identity) throws IOException {
-        return inside(root, root.resolve(".state/state").resolve(identity + ".fastresume"));
+        return inside(root.resolve(".state/state").resolve(identity + ".fastresume"));
     }
 
     synchronized Map<String, Object> snapshot(boolean includeStatus) {

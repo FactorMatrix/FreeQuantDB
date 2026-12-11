@@ -275,12 +275,14 @@ class CoreProcess:
         return http[0](operation, args)
 
     def coverage(self, snapshot, today, window, receiving=None):
-        generation = snapshot.version_for(receiving)
+        generation = snapshot.generation
         with self._calendars[hash(generation) % len(self._calendars)]:
             params = {"generation": generation, "today": today.isoformat(), **window}
-            return self.call(params, snapshot=snapshot, receiving=receiving)
+            if activity := snapshot.activity_delta(receiving):
+                params["activity"] = activity
+            return self.call(params, snapshot=snapshot)
 
-    def call(self, params, *, snapshot=None, receiving=None, wait_for_native=False):
+    def call(self, params, *, snapshot=None, wait_for_native=False):
         if wait_for_native:
             capacity = self._native_wait_capacity
         else:
@@ -291,7 +293,7 @@ class CoreProcess:
                 try:
                     result = channel.request(params)
                     if snapshot is not None and result.get("needs_snapshot"):
-                        result = channel.request(params | snapshot.payload_for(receiving))
+                        result = channel.request(params | snapshot.payload)
                     return result
                 except OSError as exc:
                     if attempt:

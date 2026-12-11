@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from functools import lru_cache
 import logging
-import os
 import threading
 import time
 
+from fqdb.bt.java_engine import JavaEngine
 from fqdb.config import Config, DataRootUnavailable
 from fqdb.easytier.hosts import EasyTierHosts
 from fqdb.easytier.windows import WindowsPublicEasyTier
@@ -40,12 +40,6 @@ _OVERVIEW_CHANGES = {
 @lru_cache(maxsize=128)
 def _worker_plan(operation, **facts):
     return manage(operation, facts)
-
-
-def _python_engine(root, settings, *, overlay_ip=None):
-    from fqdb.bt.engine import Engine
-
-    return Engine(root, settings, overlay_ip=overlay_ip)
 
 
 class Owner:
@@ -101,19 +95,7 @@ class Owner:
             if self._engine is None:
                 if not self.running:
                     raise FQDBError("The data worker has stopped")
-                native = os.environ.get("FQDB_BT_RUNTIME")
-                if native is None:
-                    capability = _worker_plan("bt.session.capabilities")
-                    native = "java" if capability["peer_classes"] else "python"
-                if native == "java":
-                    from fqdb.bt.java_engine import JavaEngine
-
-                    self._engine = JavaEngine(self.config.root, self.config.read(), overlay_ip=self.overlay_ip)
-                elif native == "python":
-                    self._engine = _python_engine(self.config.root, self.config.read(), overlay_ip=self.overlay_ip)
-                    self.peers.apply_priority()
-                else:
-                    raise FQDBError("Invalid FQDB_BT_RUNTIME")
+                self._engine = JavaEngine(self.config.root, self.config.read(), overlay_ip=self.overlay_ip)
             return self._engine
 
     def _easytier_seed_target(self):
@@ -220,7 +202,6 @@ class Owner:
         self.easytier_hosts.close()
         # Active publication jobs still need native alerts while draining.
         self.jobs.close()
-        self.peers.close()
         self.running = False
         if self.thread.is_alive():
             self.thread.join(timeout=30)

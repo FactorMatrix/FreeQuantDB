@@ -18,9 +18,10 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
     "Programming Language :: Python :: 3.15",
 ]
-dynamic = ["dependencies"]
+dependencies = ["pyarrow>=18,<27", "numpy>=2,<3", "pandas>=2.2,<4", "httpx>=0.28,<1", "filelock>=3.16,<4"]
 
 [project.optional-dependencies]
+bt-test-peer = ["libtorrent>=2.0.11,<3"]
 dev = ["pytest>=8,<10", "build>=1.2,<2", "ruff>=0.9,<1", "playwright>=1.49,<2"]
 
 [project.scripts]

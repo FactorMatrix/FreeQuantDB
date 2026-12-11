@@ -79,10 +79,9 @@ def main():
     from fqdb.backend.spring import manage, wait_native_job
     from fqdb.util import install_immutable
 
-    if os.environ.get("FQDB_TEST_REQUIRE_PATCHED_BT") == "1":
-        assert manage("bt.session.capabilities", {}) == {"peer_classes": True}
-        assert find_spec("libtorrent") is None
-        assert find_spec("fqdb.bt.engine") is None and find_spec("fqdb.bt.priority") is None
+    assert manage("bt.session.capabilities", {}) == {"peer_classes": True}
+    assert find_spec("libtorrent") is None
+    assert find_spec("fqdb.bt.engine") is None and find_spec("fqdb.bt.priority") is None
 
     with tempfile.TemporaryDirectory(prefix="fqdb-java-torrent-") as directory:
         check_market_parquet(Path(directory), wait_native_job)

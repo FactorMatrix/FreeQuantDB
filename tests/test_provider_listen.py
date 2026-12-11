@@ -2,7 +2,6 @@
 
 import json
 import os
-from functools import partial
 from pathlib import Path
 import socket
 import subprocess
@@ -69,12 +68,6 @@ def test_idle_worker_rebinds_wildcard_when_discovery_changes(data_root, monkeypa
 def test_saved_wildcard_seeds_magnet_on_ipv4_and_ipv6(data_root, monkeypatch):
     from test_gateway_autoseed import download_magnet
 
-    # Exercise actual native sockets while keeping synthetic discovery traffic off the Internet.
-    monkeypatch.setattr("fqdb.bt.torrents.PUBLIC_TRACKERS", ())
-    monkeypatch.setattr("fqdb.bt.torrents.WEBTORRENT_TRACKERS", ())
-    monkeypatch.setattr(
-        "fqdb.bt.engine.discovery_settings", lambda _, listen: discovery_settings(False, listen)
-    )
     try:
         with socket.socket(socket.AF_INET6) as candidate:
             candidate.bind(("::1", 0))
@@ -84,9 +77,10 @@ def test_saved_wildcard_seeds_magnet_on_ipv4_and_ipv6(data_root, monkeypatch):
     store, _, _ = setup_store(data_root)
     entry = store.entries()[0]
     config = Config(data_root)
-    config.update(listen=f"0.0.0.0:{port}", discovery=True)
+    config.update(listen=f"0.0.0.0:{port}", discovery=False)
     owner = Owner(config)
     try:
+        owner.engine.session.apply_settings({"listen_interfaces": f"0.0.0.0:{port},[::]:{port}"})
         status = owner.dispatch("provider_start", {})
         assert status["provider"] and status["listen_port"] == port
         wait_for(lambda: owner.engine.handles[entry.info_hash].status().is_seeding)
@@ -163,22 +157,9 @@ def test_overlay_listener_is_tcp_only_and_assigns_a_fresh_port(data_root):
             replacement.close()
 
 
-@pytest.mark.parametrize("runtime", ["default", "java"])
-def test_overlay_transfer_preserves_the_magnet_and_piece_checks(data_root, monkeypatch, runtime):
-    if runtime == "java":
-        if os.environ.get("FQDB_TEST_REQUIRE_PATCHED_BT") == "1":
-            monkeypatch.delenv("FQDB_BT_RUNTIME", raising=False)
-        else:
-            from fqdb.bt import java_engine
-            from fqdb.backend.services.peers import PeerSettings
-
-            monkeypatch.setenv("FQDB_BT_RUNTIME", "java")
-            monkeypatch.setattr(java_engine, "JavaEngine", partial(java_engine.JavaEngine, require_priority=False))
-            monkeypatch.setattr(PeerSettings, "apply_priority", lambda self: {})
-            monkeypatch.setattr(PeerSettings, "priority_status", lambda self: {})
-        # The Java-compatible application flow must not import Python libtorrent,
-        # even to validate a producer file or activate a trusted download.
-        monkeypatch.setitem(sys.modules, "libtorrent", None)
+def test_overlay_transfer_preserves_the_magnet_and_piece_checks(data_root, monkeypatch):
+    # This is the installed default path. Make any Python binding import fail.
+    monkeypatch.setitem(sys.modules, "libtorrent", None)
     store, _, _ = setup_store(data_root / "publisher")
     entry = store.entries()[0]
     source = Owner(Config(store.root), overlay_ip="127.0.0.1")
@@ -186,10 +167,8 @@ def test_overlay_transfer_preserves_the_magnet_and_piece_checks(data_root, monke
     try:
         source.start()
         source.dispatch("provider_start", {})
-        if runtime == "java":
-            assert source.engine.listener_pid != os.getpid()
-            if os.environ.get("FQDB_TEST_REQUIRE_PATCHED_BT") == "1":
-                assert source.peers.priority_status()["high_upload_priority"] == 8
+        assert source.engine.listener_pid != os.getpid()
+        assert source.peers.priority_status()["high_upload_priority"] == 8
         receiver.peers.add(*source.engine.overlay_endpoint)
         receiver.catalogs.add(str(mirror(store.root)))
         receiver.start()

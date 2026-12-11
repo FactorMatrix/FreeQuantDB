@@ -54,29 +54,28 @@ class _Priority:
     def __init__(self, engine):
         self.engine = engine
 
-    def status(self, handles=None):
+    def status(self):
         return self.engine._call("priority_view")
 
-    def apply(self, rules, upload_limit=None):
+    def apply(self, rules):
         return self.engine._call("priority_set", priority_rules=list(rules))
 
 
 class JavaEngine:
-    def __init__(self, root, settings, *, overlay_ip=None, require_priority=True, bootstrap=None):
+    def __init__(self, root, settings, *, overlay_ip=None, bootstrap=None):
         options = {
             "root": str(Path(root).absolute()), "listen": settings["listen"],
             "overlay": overlay_ip, "discovery": settings["discovery"],
             "upload_limit": settings["upload_limit"], "download_limit": settings["download_limit"],
             "connections_limit": settings["connections_limit"],
+            "priority_rules": settings.get("priority_rules", []),
         }
-        if require_priority:
-            options["priority_rules"] = settings.get("priority_rules", [])
         if bootstrap is not None:
             options["bootstrap"] = bootstrap
         self._id = manage("bt.session.open", options)
         self.discovery = settings["discovery"] if overlay_ip is None else False
         self.session = _Session(self)
-        self.priority = _Priority(self) if require_priority else None
+        self.priority = _Priority(self)
         self.handles = {}
         self.uploads = set()
         self.moves = set()

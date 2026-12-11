@@ -11,7 +11,7 @@ on:
     branches: [main]
     paths:
       - libtorrent/jlibtorrent-peer-classes.patch
-      - scripts/build_jlibtorrent_peer_classes.sh
+      - 'scripts/*jlibtorrent*.sh'
 
 permissions:
   contents: read
@@ -76,7 +76,7 @@ jobs:
           [[ "$NATIVE_RUN_ID" =~ ^[0-9]+$ ]]
           sha=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${NATIVE_RUN_ID}" --jq '.head_sha')
           git fetch --no-tags origin "$sha"
-          git diff --exit-code "$sha" HEAD -- libtorrent/jlibtorrent-peer-classes.patch scripts/build_jlibtorrent_peer_classes.sh
+          git diff --exit-code "$sha" HEAD -- libtorrent/jlibtorrent-peer-classes.patch 'scripts/*jlibtorrent*.sh'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           github-token: ${{ github.token }}
@@ -115,4 +115,4 @@ jobs:
           mkdir -p python/src/fqdb/_jvm
           cp backend/target/fqdb-core.jar python/src/fqdb/_jvm/fqdb-core.jar
           python -m pip install -e '.[dev]'
-          python -m pytest -q 'tests/test_provider_listen.py::test_overlay_transfer_preserves_the_magnet_and_piece_checks[java]'
+          python -m pytest -q 'tests/test_provider_listen.py::test_overlay_transfer_preserves_the_magnet_and_piece_checks'

@@ -14,7 +14,7 @@ import time
 import libtorrent as lt
 import pytest
 
-from fqdb.bt.priority import PriorityManager
+from fqdb.bt.java_engine import JavaEngine
 
 EVIDENCE_ROOT = (
     Path(
@@ -67,6 +67,20 @@ def native_session(ip, upload_limit=0):
     )
 
 
+def source_engine(directory, ip, upload_limit, rules=()):
+    bind = f"[{ip}]:0" if ":" in ip else f"{ip}:0"
+    engine = JavaEngine(directory, {
+        "listen": bind, "discovery": True, "upload_limit": upload_limit,
+        "download_limit": 0, "connections_limit": 64, "priority_rules": list(rules),
+    }, bootstrap="")
+    engine.session.apply_settings({
+        "enable_dht": False, "enable_lsd": False, "enable_upnp": False, "enable_natpmp": False,
+        "enable_incoming_utp": False, "enable_outgoing_utp": False,
+        "allow_multiple_connections_per_ip": True,
+    })
+    return engine
+
+
 def add(session, info, directory):
     directory.mkdir(exist_ok=True)
     params = lt.add_torrent_params()
@@ -105,6 +119,7 @@ def test_priority_real_contention_reconnect_delete_restart_and_same_ip():
         "transitions": {},
     }
     sessions = []
+    source = None
 
     def retain():
         (root / "result.json").write_text(json.dumps(evidence, indent=2))
@@ -132,10 +147,9 @@ def test_priority_real_contention_reconnect_delete_restart_and_same_ip():
         return byte_delta
 
     try:
-        source = native_session("127.0.0.1", LIMIT)
-        sessions.append(source)
-        manager = PriorityManager(source)
-        source_handle = add(source, info, seed)
+        source = source_engine(root, "127.0.0.1", LIMIT)
+        manager = source.priority
+        source_handle = source.add(evidence["info_hash"], torrent, seed, upload_only=True)
         wait_for(lambda: source_handle.status().is_seeding)
         clients = [native_session(TARGET), native_session(NORMAL)]
         sessions.extend(clients)
@@ -149,7 +163,7 @@ def test_priority_real_contention_reconnect_delete_restart_and_same_ip():
                 nonlocal last_connect
                 if time.monotonic() - last_connect >= 0.5:
                     for handle in handles:
-                        handle.connect_peer(("127.0.0.1", source.listen_port()))
+                        handle.connect_peer(("127.0.0.1", source.session.listen_port()))
                     last_connect = time.monotonic()
                 return len(manager.status()["connections"]) == len(handles)
 
@@ -158,7 +172,7 @@ def test_priority_real_contention_reconnect_delete_restart_and_same_ip():
             finally:
                 evidence.setdefault("connection_attempts", []).append(
                     {
-                        "source_port": source.listen_port(),
+                        "source_port": source.session.listen_port(),
                         "connections": manager.status()["connections"],
                         "receivers": [
                             {
@@ -201,7 +215,7 @@ def test_priority_real_contention_reconnect_delete_restart_and_same_ip():
         evidence["transitions"]["after_explicit_reconnect"] = status
         assert status["rules"][0]["state"] == "active"
         assert status["rules"][0]["native_upload_priority"] == 8
-        assert status["rules"][0]["class_mask"] == 1 | (1 << manager.class_id)
+        assert status["rules"][0]["class_mask"] == 1 | (1 << status["high_class_id"])
         time.sleep(1)
         high = sample(manager, "high_after_reconnect", 12)
         assert high[TARGET] > high[NORMAL], "Observe a native scheduling advantage under sustained contention"
@@ -226,11 +240,10 @@ def test_priority_real_contention_reconnect_delete_restart_and_same_ip():
         for handle in handles:
             handle.pause()
         wait_for(lambda: not manager.status()["connections"])
-        source.pause()
-        source = native_session("127.0.0.1", LIMIT)
-        sessions.append(source)
-        manager = PriorityManager(source, json.loads(rule_file.read_text()))
-        source_handle = add(source, info, seed)
+        source.close()
+        source = source_engine(root, "127.0.0.1", LIMIT, json.loads(rule_file.read_text()))
+        manager = source.priority
+        source_handle = source.add(evidence["info_hash"], torrent, seed, upload_only=True)
         wait_for(lambda: source_handle.status().is_seeding)
         for handle in handles:
             handle.resume()
@@ -238,13 +251,13 @@ def test_priority_real_contention_reconnect_delete_restart_and_same_ip():
         status = manager.status()
         evidence["transitions"]["persisted_rule_new_native_session"] = status
         assert status["rules"][0]["effective"]
-        assert str(source_handle.info_hashes().v1) == evidence["info_hash"]
-        source.apply_settings({"upload_rate_limit": 0})
+        assert source_handle.identity == evidence["info_hash"]
+        source.session.apply_settings({"upload_rate_limit": 0})
         unlimited = manager.status()
         evidence["transitions"]["live_peer_global_limit_disabled"] = unlimited
         assert unlimited["rules"][0]["state"] == "waiting_rate_limit"
         assert not unlimited["rules"][0]["effective"]
-        source.apply_settings({"upload_rate_limit": LIMIT})
+        source.session.apply_settings({"upload_rate_limit": LIMIT})
         sample(manager, "persisted_priority_after_session_restart", 6)
 
         # IP means network address, not user identity: two independently bound
@@ -252,7 +265,7 @@ def test_priority_real_contention_reconnect_delete_restart_and_same_ip():
         same_ip = native_session(TARGET)
         sessions.append(same_ip)
         handles.append(add(same_ip, info, root / "receiver-same-ip"))
-        handles[-1].connect_peer(("127.0.0.1", source.listen_port()))
+        handles[-1].connect_peer(("127.0.0.1", source.session.listen_port()))
         wait_for(lambda: manager.status()["rules"][0]["connections"] == 2)
         same = manager.status()
         evidence["transitions"]["two_independent_peers_same_ip"] = same
@@ -263,6 +276,8 @@ def test_priority_real_contention_reconnect_delete_restart_and_same_ip():
         evidence["passed"] = True
     finally:
         retain()
+        if source is not None:
+            source.close()
         for session in sessions:
             session.pause()
     print(f"Native priority evidence: {root / 'result.json'}")
@@ -285,15 +300,17 @@ def test_priority_real_ipv6_connection():
     creator = lt.create_torrent(storage, 256 * 1024, flags=lt.create_torrent.v1_only)
     creator.set_priv(True)
     lt.set_piece_hashes(creator, str(seed))
-    info = lt.torrent_info(creator.generate())
-    source = native_session("::1", 64 * 1024)
+    torrent = root / "SYNTHETIC-IPV6.torrent"
+    torrent.write_bytes(lt.bencode(creator.generate()))
+    info = lt.torrent_info(str(torrent))
+    source = source_engine(root, "::1", 64 * 1024, [{"ip": "::1", "note": "synthetic IPv6 loopback"}])
     receiver = native_session("::1")
     try:
-        manager = PriorityManager(source, [{"ip": "::1", "note": "synthetic IPv6 loopback"}])
-        handle = add(source, info, seed)
+        manager = source.priority
+        handle = source.add(str(info.info_hash()), torrent, seed, upload_only=True)
         wait_for(lambda: handle.status().is_seeding)
         client = add(receiver, info, root / "receiver")
-        client.connect_peer(("::1", source.listen_port()))
+        client.connect_peer(("::1", source.session.listen_port()))
         wait_for(lambda: (manager.status()["rules"][0]["uploaded"] or 0) > 0)
         status = manager.status()
         assert status["rules"][0]["state"] == "active"
@@ -304,5 +321,5 @@ def test_priority_real_ipv6_connection():
         )
         print(f"Native IPv6 evidence: {root / 'result.json'}")
     finally:
-        source.pause()
+        source.close()
         receiver.pause()

@@ -1,13 +1,17 @@
 """Synthetic loopback swarms, including a client with no FQDB metadata cache."""
 
 from contextlib import ExitStack
+from dataclasses import replace
+import json
 import os
 from pathlib import Path
 
 import libtorrent as lt
 import pytest
 
+from bt_peer_fixtures import LOCAL_DHT_OPTIONS, LOCAL_TRACKER, isolated_dht_engine
 from fqdb.bt.torrents import torrent_cache_path
+from fqdb.catalog.magnet import package_path
 from fqdb.layout import runtime_path
 from fqdb.publish.paths import immutable_file
 from fqdb.service.client import Client
@@ -134,25 +138,22 @@ def test_gateway_download_seeds_original_magnet_after_exit_and_restart(data_root
             wait_for(lambda: client.endpoint() is None)
 
 
-def test_download_and_reseed_by_dht_without_peer_addresses(data_root, monkeypatch):
-    monkeypatch.setattr("fqdb.bt.torrents.PUBLIC_TRACKERS", ())
-    monkeypatch.setattr("fqdb.bt.torrents.WEBTORRENT_TRACKERS", ())
+def test_download_and_reseed_by_dht_without_peer_addresses(data_root):
     publisher_root = data_root / "SYNTHETIC-publisher"
     store, _, _ = setup_store(publisher_root)
     entry = store.entries()[0]
     original = (publisher_root / entry.file).read_bytes()
     source = mirror(publisher_root)
+    scope = f"{entry.dataset}/{entry.frequency}"
+    package = source / package_path(scope, entry.period)
+    descriptor = json.loads(package.read_text(encoding="utf-8"))
+    descriptor["magnet"] += "&tr=" + LOCAL_TRACKER
+    package.write_text(json.dumps(descriptor), encoding="utf-8")
+    entry = replace(entry, magnet=descriptor["magnet"])
 
     # Keep DHT on loopback while disabling the other discovery paths.
-    native_session = lt.session
-    local_dht = {
-        "enable_lsd": False,
-        "dht_restrict_routing_ips": False,
-        "dht_restrict_search_ips": False,
-        "dht_block_ratelimit": 1000,
-    }
-    router = native_session(
-        local_dht
+    router = lt.session(
+        LOCAL_DHT_OPTIONS
         | {
             "listen_interfaces": "127.0.0.1:0",
             "enable_dht": True,
@@ -162,26 +163,23 @@ def test_download_and_reseed_by_dht_without_peer_addresses(data_root, monkeypatc
             "alert_mask": int(lt.alert.category_t.dht_notification),
         }
     )
-    bootstrap = ("127.0.0.1", router.listen_port())
     restarted_listen = "127.0.0.4:0"
-
-    def isolated_session(settings):
-        if not settings.get("enable_dht"):
-            return native_session(settings)
-        settings = settings | local_dht | {"dht_bootstrap_nodes": ""}
-        if settings["listen_interfaces"] == restarted_listen:
-            # Require the new downloader to find and dial the restarted relay.
-            settings.update(enable_outgoing_tcp=False, enable_outgoing_utp=False, enable_dht=False)
-        session = native_session(settings)
-        session.add_dht_node(bootstrap)
-        return session
-
-    monkeypatch.setattr(lt, "session", isolated_session)
 
     def start_node(stack, root, listen):
         config = loopback_config(root)
         config.update(listen=listen, discovery=True, max_retries=0)
         owner = Owner(config)
+        isolated = {"enable_outgoing_tcp": False, "enable_outgoing_utp": False, "enable_dht": False}
+        owner._engine = isolated_dht_engine(config, router, listen, **(isolated if listen == restarted_listen else {}))
+        engine_add = owner.engine.add
+
+        def add_with_loopback_tracker(identity, torrent, folder, recheck=False, upload_only=False, magnet=None):
+            magnet = magnet or f"magnet:?xt=urn:btih:{identity}"
+            if "&tr=" not in magnet:
+                magnet += "&tr=" + LOCAL_TRACKER
+            return engine_add(identity, torrent, folder, recheck, upload_only, magnet)
+
+        owner.engine.add = add_with_loopback_tracker
         stack.callback(owner.close)
         owner.start()
         owner.activate_background(explicit=True)

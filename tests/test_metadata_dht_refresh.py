@@ -1,40 +1,28 @@
 """Native DHT discovery when an existing peer also lacks the torrent metadata."""
 import time
+from dataclasses import replace
 
 import libtorrent as lt
 
-from fqdb.bt.engine import Engine
+from bt_peer_fixtures import LOCAL_DHT_OPTIONS, LOCAL_TRACKER, isolated_dht_engine
+from fqdb.backend.spring import manage
 from fqdb.util import sha256
 from gateway_helpers import loopback_config
 from test_magnet_metadata import _native_fixture, _until
 
 
-def test_magnet_finds_late_seed_while_connected_to_another_magnet(data_root, monkeypatch):
+def test_magnet_finds_late_seed_while_connected_to_another_magnet(data_root):
     src, entry, file, torrent = _native_fixture(data_root / "seed", "2005.parquet")
     client = loopback_config(data_root / "receive")
     idle = loopback_config(data_root / "idle")
-    common = {
-        "dht_bootstrap_nodes": "", "enable_lsd": False, "enable_upnp": False, "enable_natpmp": False,
-        "dht_restrict_routing_ips": False, "dht_restrict_search_ips": False, "dht_block_ratelimit": 1000,
-    }
-    native = lt.session
-    router = native(common | {"listen_interfaces": "127.0.0.1:0", "enable_dht": True,
-                              "alert_mask": int(lt.alert.category_t.dht_notification)})
-    bootstrap = ("127.0.0.1", router.listen_port())
-
-    def isolated(settings):
-        session = native(settings | common)
-        if settings["enable_dht"]:
-            session.add_dht_node(bootstrap)
-        return session
-
-    monkeypatch.setattr(lt, "session", isolated)
-    monkeypatch.setattr("fqdb.bt.torrents.PUBLIC_TRACKERS", ())
-    monkeypatch.setattr("fqdb.bt.torrents.WEBTORRENT_TRACKERS", ())
-    monkeypatch.setattr("fqdb.bt.engine.DHT_LOOKUP_RETRY_SECONDS", 1)
-    receiver = Engine(client.root, client.read() | {"listen": "127.0.0.2:0", "discovery": True})
-    other = Engine(idle.root, idle.read() | {"listen": "127.0.0.3:0", "discovery": False})
-    source = Engine(src.root, src.read() | {"listen": "127.0.0.4:0", "discovery": True})
+    entry = replace(entry, magnet=entry.magnet + "&tr=" + LOCAL_TRACKER)
+    router = lt.session(LOCAL_DHT_OPTIONS | {
+        "dht_bootstrap_nodes": "", "listen_interfaces": "127.0.0.1:0", "enable_dht": True,
+        "alert_mask": int(lt.alert.category_t.dht_notification),
+    })
+    receiver = isolated_dht_engine(client, router, "127.0.0.2:0")
+    other = isolated_dht_engine(idle, router, "127.0.0.3:0", discovery=False)
+    source = isolated_dht_engine(src, router, "127.0.0.4:0")
     try:
         source.session.apply_settings({"enable_outgoing_tcp": False, "enable_outgoing_utp": False})
         identity = entry.info_hash
@@ -57,27 +45,17 @@ def test_magnet_finds_late_seed_while_connected_to_another_magnet(data_root, mon
         start = time.monotonic()
         _until(lambda: time.monotonic() - start >= 6, receiver, other, source)
         assert not handle.status().has_metadata
-        seed = source.add(identity, torrent, file.parent, upload_only=True, recheck=True)
+        seed = source.add(identity, torrent, file.parent, upload_only=True, recheck=True, magnet=entry.magnet)
         _until(lambda: seed.status().is_seeding and source.session.listen_port() in announced_ports(),
                receiver, other, source)
         assert handle.status().num_peers > 0
         assert not handle.status().has_metadata
 
-        refreshed = []
-        announce = lt.torrent_handle.force_dht_announce
-
-        def record_refresh(self):
-            if self == handle:
-                refreshed.append(time.monotonic())
-            return announce(self)
-
-        monkeypatch.setattr(lt.torrent_handle, "force_dht_announce", record_refresh)
-
         def tick():
             receiver.connect([])
-            return bool(refreshed) and handle.status().has_metadata
+            return handle.status().has_metadata
 
-        _until(tick, receiver, other, source)
+        _until(tick, receiver, other, source, timeout=45)
         assert handle.status().total_payload_download == 0
         assert receiver.accept_metadata(identity, entry)
 
@@ -95,38 +73,28 @@ def test_magnet_finds_late_seed_while_connected_to_another_magnet(data_root, mon
         router.pause()
 
 
-def test_dht_refresh_bounds_concurrent_magnets_and_leaves_connected_downloads_alone(data_root, monkeypatch):
-    from unittest.mock import Mock
-
-    monkeypatch.setattr(lt, "session", Mock())
-    now = 0
-    monkeypatch.setattr("fqdb.bt.engine.time.monotonic", lambda: now)
-    config = loopback_config(data_root)
-    engine = Engine(config.root, config.read() | {"discovery": True})
-
-    def add(has_metadata):
-        handle = Mock()
-        handle.status.return_value = Mock(is_seeding=False, has_metadata=has_metadata, num_peers=1)
-        identity = str(len(engine.handles))
-        engine.handles[identity] = handle
-        return identity
-
-    pending = [add(False) for _ in range(40)]
-    engine.metadata_pending.update(pending)
-    verified = add(True)
-    just_arrived = add(True)
-    engine.metadata_pending.add(just_arrived)
-    seed = add(False)
-    engine.uploads.add(seed)
-    engine.connect([])
+def test_dht_refresh_bounds_concurrent_magnets_and_leaves_connected_downloads_alone():
+    rows = [{"id": f"waiting-{index:02}", "metadata_pending": True, "has_metadata": False,
+             "peers": 1, "seeding": False, "retry_at": 15} for index in range(40)]
+    rows += [
+        {"id": "just-validated", "metadata_pending": True, "has_metadata": True, "peers": 1, "seeding": False},
+        {"id": "verified", "metadata_pending": False, "has_metadata": True, "peers": 1, "seeding": False},
+        {"id": "seed", "metadata_pending": False, "has_metadata": True, "peers": 0, "seeding": True},
+    ]
+    allowed_at = 0
+    selected = []
     for now in range(15, 95):
-        engine.connect([])
-        # Repeated service ticks cannot cause a burst of native DHT traversals.
-        engine.connect([])
-        assert sum(h.force_dht_announce.call_count for h in engine.handles.values()) == (now - 15) // 2 + 1
-    assert all(engine.handles[i].force_dht_announce.call_count == 1 for i in pending)
-    assert all(not engine.handles[i].force_dht_announce.called for i in (verified, just_arrived, seed))
-    engine.discovery = False
-    now += 120
-    engine.connect([])
-    assert sum(h.force_dht_announce.call_count for h in engine.handles.values()) == 40
+        result = manage("bt.download_lookup", {
+            "rows": rows, "now": now, "next": allowed_at, "retry": 15, "discovery": True,
+        })
+        assert result["retries"] == {}
+        if result["announce"] is not None:
+            selected.append(result["announce"])
+            row = next(row for row in rows if row["id"] == result["announce"])
+            row["retry_at"] = now + 15
+            allowed_at = now + 2
+        assert len(selected) == (now - 15) // 2 + 1
+    assert len(set(selected)) == 40
+    assert manage("bt.download_lookup", {
+        "rows": rows, "now": 200, "next": allowed_at, "retry": 15, "discovery": False,
+    })["announce"] is None

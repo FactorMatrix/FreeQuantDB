@@ -103,14 +103,16 @@ def _evidence(path, dataset, package, fingerprint, deep):
     }
 
 
-def _observe(root, cache_dir, dataset, package, *, deep=False, readonly=False, include_file_stat=False):
+def _observe(root, cache_dir, dataset, package, *, deep=False, readonly=False, include_file_stat=False,
+             resolved_root=None, known_missing=False):
     relative = package["file"]
     expected = {field: package[field] for field in PACKAGE_STATS} | {"fields": dataset["fields"]}
     result = {"expected": expected, "observed": {}}
+    if known_missing:
+        return result | {"_read": "missing"}
     try:
-        cache = cache_dir / (hashlib.sha256(relative.encode()).hexdigest() + ".json")
         for attempt in range(2):
-            path = safe_path(root, relative)
+            path = safe_path(root, relative, resolved_root=resolved_root)
             try:
                 stat = path.stat()
             except (FileNotFoundError, NotADirectoryError):
@@ -119,6 +121,7 @@ def _observe(root, cache_dir, dataset, package, *, deep=False, readonly=False, i
                 raise FQDBError("Data path is not a regular Parquet file")
             fingerprint = _fingerprint(stat, dataset)
             result["observed"]["size_bytes"] = fingerprint[2]
+            cache = cache_dir / (hashlib.sha256(relative.encode()).hexdigest() + ".json")
             evidence = None if deep else _cached(cache, fingerprint)
             if evidence is not None:
                 break
@@ -157,8 +160,10 @@ def classify_observations(packages):
         package.update(decision)
 
 
-def inspect_package(root, cache_dir, dataset, package, *, deep=False, readonly=False, include_file_stat=False, native_only=False):
-    observed = _observe(root, cache_dir, dataset, package, deep=deep, readonly=readonly, include_file_stat=include_file_stat)
+def inspect_package(root, cache_dir, dataset, package, *, deep=False, readonly=False,
+                    include_file_stat=False, native_only=False, resolved_root=None, known_missing=False):
+    observed = _observe(root, cache_dir, dataset, package, deep=deep, readonly=readonly,
+                        include_file_stat=include_file_stat, resolved_root=resolved_root, known_missing=known_missing)
     if not native_only:
         row = package | observed
         classify_observations([row])

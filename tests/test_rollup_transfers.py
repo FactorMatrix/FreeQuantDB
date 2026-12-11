@@ -7,7 +7,8 @@ import time
 
 import pytest
 
-from fqdb.bt.torrents import torrent_cache_path, validate_daily, verify_pieces
+from fqdb.bt.torrents import torrent_cache_path, verify_pieces
+from bt_peer_fixtures import validate_daily
 from fqdb.catalog.magnet_manifest import (
     ROLLUP_FORMAT,
     ROLLUP_PIECE_SIZE,

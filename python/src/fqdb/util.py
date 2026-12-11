@@ -20,7 +20,7 @@ def day(value):
     return date.fromisoformat(str(value)).isoformat()
 
 
-def safe_path(root: Path, relative: str) -> Path:
+def safe_path(root: Path, relative: str, *, resolved_root: Path | None = None) -> Path:
     p = PurePosixPath(relative)
     if (
         not relative
@@ -31,7 +31,7 @@ def safe_path(root: Path, relative: str) -> Path:
     ):
         raise FQDBError(f"Unsafe relative path: {relative}")
     target = root.joinpath(*p.parts).resolve()
-    if not target.is_relative_to(root.resolve()):
+    if not target.is_relative_to(root.resolve() if resolved_root is None else resolved_root):
         raise FQDBError(f"Path escapes data root: {relative}")
     return target
 

@@ -2,10 +2,36 @@ ARG CORE_SOURCE=compiled-core
 FROM maven:3.9-eclipse-temurin-17 AS jdk
 WORKDIR /core
 
+# Upstream's pinned x86-64 toolchain cross-compiles the three JNI binaries.
+# A named native-jars context can provide the same four inputs without recompiling.
+FROM --platform=linux/amd64 ghcr.io/frostwire/jlibtorrent-build@sha256:6e615f4b74680f62c872b4aba8752bb89ed3eb979b91cd58c293d67c30ad2abd AS native-toolchain-amd64
+COPY scripts/prepare_jlibtorrent_sources.sh scripts/compile_jlibtorrent_in_toolchain.sh /fqdb/scripts/
+COPY libtorrent/jlibtorrent-peer-classes.patch /fqdb/libtorrent/
+
+FROM native-toolchain-amd64 AS native-linux-x86-64
+RUN bash /fqdb/scripts/prepare_jlibtorrent_sources.sh linux-x86_64 /frostwire-jlibtorrent && \
+    bash /fqdb/scripts/compile_jlibtorrent_in_toolchain.sh linux-x86_64 /native
+
+FROM native-toolchain-amd64 AS native-linux-arm64
+RUN bash /fqdb/scripts/prepare_jlibtorrent_sources.sh linux-arm64 /frostwire-jlibtorrent && \
+    bash /fqdb/scripts/compile_jlibtorrent_in_toolchain.sh linux-arm64 /native
+
+FROM native-toolchain-amd64 AS native-windows
+RUN bash /fqdb/scripts/prepare_jlibtorrent_sources.sh windows-x86_64 /frostwire-jlibtorrent && \
+    bash /fqdb/scripts/compile_jlibtorrent_in_toolchain.sh windows-x86_64 /native
+
+FROM scratch AS native-jars
+COPY --from=native-linux-x86-64 /native/*.jar /
+COPY --from=native-linux-arm64 /native/jlibtorrent-linux-arm64-*.jar /
+COPY --from=native-windows /native/jlibtorrent-windows-*.jar /
+
 FROM jdk AS compiled-core
 COPY backend/ ./
-COPY scripts/verify_java.sh /tmp/verify_java.sh
-RUN --mount=type=cache,target=/root/.m2/repository bash /tmp/verify_java.sh && cp target/fqdb-core.jar /fqdb-core.jar
+COPY scripts/verify_java.sh scripts/install_jlibtorrent_artifacts.sh /tmp/
+RUN --mount=type=cache,target=/root/.m2/repository \
+    --mount=type=bind,from=native-jars,target=/native-jars \
+    bash /tmp/install_jlibtorrent_artifacts.sh /native-jars && \
+    bash /tmp/verify_java.sh -Dfqdb.requirePatchedPeerClasses=true && cp target/fqdb-core.jar /fqdb-core.jar
 
 # CI supplies its tested architecture-independent JAR as a named build context.
 FROM ${CORE_SOURCE} AS selected-core

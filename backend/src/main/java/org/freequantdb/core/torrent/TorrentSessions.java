@@ -93,7 +93,7 @@ public class TorrentSessions implements ManagementDomain {
     }
 
     private String open(Map<String, Object> args) throws IOException {
-        if (args.containsKey("priority_rules") && !TorrentPeerClasses.available())
+        if (!TorrentPeerClasses.available())
             throw new IllegalArgumentException("This jlibtorrent build does not expose native peer-class scheduling");
         boolean discovery = enabled(args, "discovery");
         String overlay = optionalString(args, "overlay");
@@ -102,7 +102,7 @@ public class TorrentSessions implements ManagementDomain {
                 number(args, "upload_limit"), number(args, "download_limit"), number(args, "connections_limit"));
         var runtime = new TorrentSession(policy, path(args, "root"), discovery, overlay, settings);
         try {
-            if (args.containsKey("priority_rules")) runtime.configurePriority(peerPolicy, priorityRules(args));
+            runtime.configurePriority(peerPolicy, args.containsKey("priority_rules") ? priorityRules(args) : List.of());
         } catch (RuntimeException error) {
             runtime.close();
             throw new IllegalArgumentException(error.getMessage(), error);

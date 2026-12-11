@@ -60,7 +60,7 @@ def test_passive_sdk_and_finite_configuration_do_not_start_native_or_service(dat
     def forbidden(*args, **kwargs):
         raise AssertionError("Passive management must not start BT or a background process")
 
-    monkeypatch.setattr(core, "Engine", forbidden)
+    monkeypatch.setattr(core, "JavaEngine", forbidden)
     popen = subprocess.Popen
 
     def finite_core_only(command, *args, **kwargs):
@@ -104,7 +104,7 @@ def test_persisted_provider_setting_does_not_activate_new_owner(data_root, monke
     def forbidden(*args, **kwargs):
         raise AssertionError("A stored provider preference must not start BT")
 
-    monkeypatch.setattr(core, "Engine", forbidden)
+    monkeypatch.setattr(core, "JavaEngine", forbidden)
     owner = core.Owner(config)
     try:
         owner.start()

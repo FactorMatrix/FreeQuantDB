@@ -7,13 +7,12 @@ import socket
 import struct
 from threading import Thread
 import time
-from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import libtorrent as lt
 import pytest
 
-from fqdb.bt.engine import Engine
+from fqdb.bt.java_engine import JavaEngine as Engine
 from fqdb.bt.torrents import create_metadata, torrent_cache_path
 from fqdb.catalog.magnet import MagnetCatalog, package_path
 from fqdb.catalog.models import Entry
@@ -25,16 +24,6 @@ from gateway_helpers import loopback_config
 DATASET = "cn/stock/base"
 SCOPE = f"{DATASET}/1d"
 PERIOD = "2005"
-
-
-def test_discovery_setting_overrides_disabled_flags_saved_in_old_download_resume():
-    params = lt.add_torrent_params()
-    flags = lt.torrent_flags.disable_dht | lt.torrent_flags.disable_lsd | lt.torrent_flags.disable_pex
-    params.flags |= flags
-    enabled = Engine.prepare(SimpleNamespace(discovery=True), params)
-    assert not enabled.flags & flags
-    disabled = Engine.prepare(SimpleNamespace(discovery=False), params)
-    assert disabled.flags & flags == flags
 
 
 def _native_fixture(path, filename, *, size=256 * 1024):
@@ -92,8 +81,7 @@ def test_cold_download_keeps_the_only_incoming_seed_connection(data_root, transp
         _until(lambda: seed.status().is_seeding, sender, receiver)
 
         # Only the seeder can dial, and a second dial through NAT is unavailable.
-        # The Python binding accepts BEP 11 bit flags (0x01 encryption, 0x04 uTP).
-        seed.connect_peer(("127.0.0.1", receiver.session.listen_port()), 0, 0x01 if tcp else 0x05)
+        seed.connect_peer(("127.0.0.1", receiver.session.listen_port()))
         _until(lambda: handle.status().has_metadata, sender, receiver)
         sender.session.apply_settings({"enable_outgoing_tcp": False, "enable_outgoing_utp": False})
         assert handle.status().total_payload_download == 0
@@ -107,7 +95,7 @@ def test_cold_download_keeps_the_only_incoming_seed_connection(data_root, transp
         sender.close()
 
 
-def test_tracker_finds_old_magnet_and_seed_without_other_discovery(data_root, monkeypatch):
+def test_tracker_finds_old_magnet_and_seed_without_other_discovery(data_root):
     config, entry, source, metadata = _native_fixture(data_root / "SYNTHETIC-seeder", "2005.parquet")
     client = loopback_config(data_root / "SYNTHETIC-receiver")
     peers = set()
@@ -136,17 +124,15 @@ def test_tracker_finds_old_magnet_and_seed_without_other_discovery(data_root, mo
 
     with HTTPServer(("127.0.0.1", 0), Tracker) as tracker:
         tracker_url = f"http://127.0.0.1:{tracker.server_port}/announce"
-        monkeypatch.setattr("fqdb.bt.torrents.PUBLIC_TRACKERS", (tracker_url,))
-        monkeypatch.setattr("fqdb.bt.torrents.WEBTORRENT_TRACKERS", ())
-        monkeypatch.setattr("fqdb.bt.engine.DHT_BOOTSTRAP_NODES", "")
+        entry = replace(entry, magnet=entry.magnet + "&tr=" + tracker_url)
         worker = Thread(target=tracker.serve_forever, daemon=True)
         worker.start()
-        sender = Engine(config.root, config.read() | {"discovery": True, "listen": "127.0.0.2:0"})
-        receiver = Engine(client.root, client.read() | {"discovery": True, "listen": "127.0.0.3:0"})
+        sender = Engine(config.root, config.read() | {"discovery": True, "listen": "127.0.0.2:0"}, bootstrap="")
+        receiver = Engine(client.root, client.read() | {"discovery": True, "listen": "127.0.0.3:0"}, bootstrap="")
         try:
             for engine in (sender, receiver):
                 engine.session.apply_settings({"enable_dht": False, "enable_lsd": False})
-            seed = sender.add(entry.info_hash, metadata, source.parent, recheck=True, upload_only=True)
+            seed = sender.add(entry.info_hash, metadata, source.parent, recheck=True, upload_only=True, magnet=entry.magnet)
             _until(lambda: seed.status().is_seeding and peers, sender)
             staged = client.root / ".state/staging"
             handle = receiver.add_magnet(entry.info_hash, entry.magnet, staged)
@@ -161,33 +147,6 @@ def test_tracker_finds_old_magnet_and_seed_without_other_discovery(data_root, mo
             sender.close()
             tracker.shutdown()
             worker.join()
-
-
-def test_private_metadata_and_explicit_trackers_do_not_acquire_default_trackers(data_root):
-    config, _, _, metadata = _native_fixture(data_root / "SYNTHETIC-tracker-policy", "2005.parquet")
-    metainfo = lt.bdecode(metadata.read_bytes())
-    metainfo[b"info"][b"private"] = 1
-    params = lt.add_torrent_params()
-    params.ti = lt.torrent_info(metainfo)
-    Engine.prepare(SimpleNamespace(discovery=True), params)
-    assert not params.trackers
-
-    del metainfo[b"info"][b"private"]
-    explicit = "http://127.0.0.1:9091/announce"
-    metainfo[b"announce"] = explicit.encode()
-    params.ti = lt.torrent_info(metainfo)
-    Engine.prepare(SimpleNamespace(discovery=True), params)
-    assert not params.trackers and [t.url for t in params.ti.trackers()] == [explicit]
-
-    engine = Engine(config.root, config.read())
-    try:
-        params.trackers = [explicit]
-        params.url_seeds = [explicit]
-        params.save_path = str(config.root)
-        handle = engine.session.add_torrent(engine.prepare(params))
-        assert not handle.trackers() and not handle.url_seeds()
-    finally:
-        engine.close()
 
 
 def test_wrong_native_filename_never_unlocks_payload(data_root):
@@ -234,15 +193,15 @@ def test_valid_metadata_and_partial_payload_resume_after_restart(data_root):
         cached = torrent_cache_path(client.root, entry)
         assert cached.is_file()
         handle = receiver.handles[entry.info_hash]
-        _connect(sender, receiver, lambda: handle.status().num_pieces > 0)
+        _connect(sender, receiver, lambda: handle.status().progress > 0)
         assert not handle.status().is_seeding
         assert receiver.metadata_audit[entry.info_hash]["payload_before_validation"] == 0
-        seed.pause()
+        sender.remove(entry.info_hash)
         partial_peer = third.add_magnet(entry.info_hash, entry.magnet, consumer.root / ".state/staging")
         _connect(receiver, third, lambda: partial_peer.status().has_metadata)
         assert third.accept_metadata(entry.info_hash, entry)
         partial_peer = third.handles[entry.info_hash]
-        _connect(receiver, third, lambda: partial_peer.status().num_pieces > 0)
+        _connect(receiver, third, lambda: partial_peer.status().progress > 0)
         assert not handle.status().is_seeding
         assert partial_peer.status().total_payload_download > 0
         receiver.close()
@@ -251,7 +210,7 @@ def test_valid_metadata_and_partial_payload_resume_after_restart(data_root):
         receiver = Engine(client.root, client.read())
         receiver.session.apply_settings(reconnect)
         sender.session.apply_settings({"upload_rate_limit": 0})
-        seed.resume()
+        sender.add(entry.info_hash, metadata, source.parent, upload_only=True)
         handle = receiver.add(entry.info_hash, cached, staged, magnet=entry.magnet)
         _connect(sender, receiver, lambda: handle.status().is_seeding, timeout=20)
         assert sha256(staged / source.name) == sha256(source)

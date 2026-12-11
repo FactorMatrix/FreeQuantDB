@@ -11,7 +11,8 @@ from playwright.sync_api import expect, sync_playwright
 
 os.environ["FQDB_AUTOSTART"] = "0"
 
-from fqdb.bt.torrents import info_hash, torrent_cache_path
+from fqdb.bt.torrents import torrent_cache_path
+from bt_peer_fixtures import info_hash
 from fqdb.catalog.magnet_manifest import SCHEMA_VERSION, dataset_path
 from fqdb.catalog.models import Entry
 from fqdb.demo import market_frame, market_schema

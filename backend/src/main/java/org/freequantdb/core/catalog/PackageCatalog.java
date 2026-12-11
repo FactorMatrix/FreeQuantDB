@@ -8,8 +8,8 @@ final class PackageCatalog {
     record Filters(String year, String month, String status, String start, String end, int offset, int limit) {}
     private record Item(int position, String period, String start, String end, String status, List<String> months) {}
 
-    private final List<Item> items;
-    private final Map<String, Set<String>> monthsByYear = new TreeMap<>(Comparator.reverseOrder());
+    private List<Item> items;
+    private Map<String, Set<String>> monthsByYear;
 
     private final Map<String,Object> index;
     private final List<Map<String,Object>> packages;
@@ -23,7 +23,12 @@ final class PackageCatalog {
     PackageCatalog(Map<String,Object> index, List<Map<String, Object>> packages) {
         this.index = index;
         this.packages = packages;
-        items = new ArrayList<>(packages.size());
+    }
+
+    private void indexBrowse() {
+        if (items != null) return;
+        var ordered = new ArrayList<Item>(packages.size());
+        var availableMonths = new TreeMap<String, Set<String>>(Comparator.reverseOrder());
         for (var p : packages) {
             var period = (String) p.get("period");
             var start = (String) p.get("start_date");
@@ -36,13 +41,16 @@ final class PackageCatalog {
             } else {
                 months = List.of(period.substring(4, 6));
             }
-            monthsByYear.computeIfAbsent(period.substring(0, 4), y -> new TreeSet<>()).addAll(months);
-            items.add(new Item(items.size(), period, start, end, (String) p.get("status"), months));
+            availableMonths.computeIfAbsent(period.substring(0, 4), y -> new TreeSet<>()).addAll(months);
+            ordered.add(new Item(ordered.size(), period, start, end, (String) p.get("status"), months));
         }
-        items.sort(Comparator.comparing(Item::end).thenComparing(Item::period).reversed());
+        ordered.sort(Comparator.comparing(Item::end).thenComparing(Item::period).reversed());
+        items = ordered;
+        monthsByYear = availableMonths;
     }
 
     Map<String, Object> page(Filters f) {
+        indexBrowse();
         var selected = new ArrayList<Integer>();
         int total = 0;
         for (var item : items) {

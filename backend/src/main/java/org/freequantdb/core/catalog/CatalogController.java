@@ -9,7 +9,7 @@ import org.springframework.stereotype.Controller;
 @Controller
 public class CatalogController {
     public record Request(String operation, String generation, String dataDir, LocalDate today,
-                          Map<String, Object> index, List<Map<String, Object>> packages,
+                          Map<String, Object> index, List<Map<String, Object>> packages, Map<Integer, Boolean> activity,
                           Integer firstYear, Integer lastYear, Integer year, Integer month, PackageCatalog.Filters filters) implements CoreRequest {}
 
     private final CatalogRepository repository;

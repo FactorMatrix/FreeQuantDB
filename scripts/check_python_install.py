@@ -102,13 +102,7 @@ def exercise(root, report):
     from fqdb.layout import runtime_path
     from fqdb.service.client import Client
 
-    java_bt = manage("bt.session.capabilities", {})["peer_classes"]
-    binding_version = binding_distribution = None
-    if not java_bt:
-        import libtorrent as lt
-
-        binding_version = lt.__version__
-        binding_distribution = importlib.metadata.version("libtorrent")
+    assert manage("bt.session.capabilities", {})["peer_classes"], "Patched Java BT capability was not packaged"
 
     report.update(
         package=package,
@@ -118,9 +112,7 @@ def exercise(root, report):
             "abi": sys.implementation.cache_tag,
             "gil_disabled_build": bool(sysconfig.get_config_var("Py_GIL_DISABLED")),
             "sqlite": sqlite3.sqlite_version,
-            "bt_runtime": "java" if java_bt else "python",
-            "libtorrent": binding_version,
-            "libtorrent_distribution": binding_distribution,
+            "bt_runtime": "java",
             "pandas": pd.__version__,
             "numpy": importlib.metadata.version("numpy"),
             "pyarrow": pa.__version__,

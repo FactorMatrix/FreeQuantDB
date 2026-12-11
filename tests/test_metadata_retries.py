@@ -1,5 +1,6 @@
 """Native discovery can finish while an authorized magnet is waiting to retry."""
 from database_helpers import database_connection
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import socket
@@ -11,7 +12,7 @@ from uuid import uuid4
 import libtorrent as lt
 import pytest
 
-from fqdb.bt.engine import Engine
+from fqdb.bt.java_engine import JavaEngine as Engine
 from fqdb.bt.torrents import torrent_cache_path
 from fqdb.catalog.models import Entry
 from fqdb.backend.services import transfers as transfer_service
@@ -43,7 +44,9 @@ def test_explicit_resume_and_seed_exclusion_use_one_database_batch(data_root, mo
             db.executemany("INSERT INTO tasks(id,status,body) VALUES(?,?,'{}')",
                            [(paused, "paused"), (finished, "complete")])
             db.executemany("INSERT INTO hidden_task_history VALUES(?)", [(ids[0],), (finished,)])
-        original = lambda: database_connection(store)
+        def original():
+            return database_connection(store)
+
         operations = []
         task_storage = store._task_storage
 
@@ -262,7 +265,7 @@ def test_queue_page_continues_after_launch_failures_and_preserves_late_preparati
         owner.close()
 
 
-def test_late_tracker_reply_survives_metadata_retry(data_root, monkeypatch):
+def test_late_tracker_reply_survives_metadata_retry(data_root):
     config, entry, source, metadata = _native_fixture(data_root / "seed", "2005.parquet")
     receiver = loopback_config(data_root / "receiver")
     receiver.update(listen="127.0.0.3:0", discovery=True)
@@ -290,16 +293,13 @@ def test_late_tracker_reply_survives_metadata_retry(data_root, monkeypatch):
 
     with HTTPServer(("127.0.0.1", 0), Tracker) as tracker:
         url = f"http://127.0.0.1:{tracker.server_port}/announce"
-        monkeypatch.setattr("fqdb.bt.torrents.PUBLIC_TRACKERS", (url,))
-        monkeypatch.setattr("fqdb.bt.torrents.WEBTORRENT_TRACKERS", ())
-        monkeypatch.setattr("fqdb.bt.engine.DHT_BOOTSTRAP_NODES", "")
-        native = lt.session
-        local = {"enable_dht": False, "enable_lsd": False}
-        monkeypatch.setattr(lt, "session", lambda settings: native(settings | local))
+        entry = replace(entry, magnet=entry.magnet + "&tr=" + url)
         server = Thread(target=tracker.serve_forever, daemon=True)
         server.start()
         sender = Engine(config.root, config.read() | {"listen": "127.0.0.2:0"})
         owner = Owner(receiver)
+        owner._engine = Engine(receiver.root, receiver.read(), bootstrap="")
+        owner.engine.session.apply_settings({"enable_dht": False, "enable_lsd": False})
         try:
             endpoint = socket.inet_aton("127.0.0.2") + struct.pack("!H", sender.session.listen_port())
             seed = sender.add(entry.info_hash, metadata, source.parent, recheck=True, upload_only=True)

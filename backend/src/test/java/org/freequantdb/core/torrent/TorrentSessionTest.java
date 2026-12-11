@@ -5,6 +5,8 @@ import com.frostwire.jlibtorrent.TorrentInfo;
 import org.freequantdb.core.management.TorrentPolicy;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -64,7 +66,7 @@ class TorrentSessionTest {
             var rows = (Map<?, ?>) receiver.snapshot(true).get("torrents");
             var bulkStatus = (Map<?, ?>) ((Map<?, ?>) rows.get(identity)).get("status");
             assertEquals(true, bulkStatus.get("is_seeding"));
-            assertEquals(staging.toString(), bulkStatus.get("save_path"));
+            assertTrue(Files.isSameFile(staging, Path.of((String) bulkStatus.get("save_path"))));
             await(() -> {
                 receiver.poll();
                 return receiver.flushed(identity);
@@ -89,9 +91,26 @@ class TorrentSessionTest {
             try (var restored = session(targetRoot)) {
                 restored.add(identity, cache, installed.getParent(), false, true, magnet);
                 await(() -> seeding(restored, identity), "resume did not restore seeding");
-                assertEquals(installed.getParent().toString(), restored.status(identity).get("save_path"));
+                assertTrue(Files.isSameFile(installed.getParent(), Path.of((String) restored.status(identity).get("save_path"))));
             }
         }
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    void configuredRootAliasKeepsPathsInTheCanonicalRoot() throws Exception {
+        Path real = Files.createDirectory(directory.resolve("real")).toRealPath();
+        Path alias = Files.createSymbolicLink(directory.resolve("alias"), real);
+        Path outside = Files.createDirectory(directory.resolve("outside"));
+        Path escape = Files.createSymbolicLink(real.resolve("escape"), outside);
+        Path existing = Files.writeString(real.resolve("existing"), "synthetic");
+
+        assertEquals(existing, TorrentSessionFiles.inside(real, alias, alias.resolve("existing")));
+        assertEquals(real.resolve("pending/packet"), TorrentSessionFiles.inside(real, alias, alias.resolve("pending/packet")));
+        assertEquals(existing, TorrentSessionFiles.inside(real, alias, existing));
+        assertThrows(IllegalArgumentException.class, () -> TorrentSessionFiles.inside(real, alias, outside.resolve("file")));
+        assertThrows(IllegalArgumentException.class, () -> TorrentSessionFiles.inside(real, alias, alias.resolve("escape/file")));
+        assertThrows(IllegalArgumentException.class, () -> TorrentSessionFiles.inside(real, alias, escape));
     }
 
     @Test

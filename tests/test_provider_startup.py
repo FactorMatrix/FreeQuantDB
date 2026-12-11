@@ -13,7 +13,8 @@ import pyarrow.parquet as pq
 import pytest
 
 import fqdb
-from fqdb.bt.torrents import create_metadata, torrent_cache_path, validate_daily
+from fqdb.bt.torrents import create_metadata, torrent_cache_path
+from bt_peer_fixtures import validate_daily
 from fqdb.catalog.magnet import SCHEMA_VERSION, MagnetCatalog
 from fqdb.config import Config
 from fqdb.demo import market_frame, market_schema
@@ -38,7 +39,7 @@ def wait_for(predicate, timeout=15):
 
 def test_empty_provider_is_truthful_and_never_allocates_native(data_root, monkeypatch):
     owner = Owner(Config(data_root))
-    monkeypatch.setattr("fqdb.backend.services.core._python_engine", lambda *_: pytest.fail("No data must not create BT"))
+    monkeypatch.setattr("fqdb.backend.services.core.JavaEngine", lambda *_: pytest.fail("No data must not create BT"))
     try:
         result = owner.dispatch("provider_start", {})
         assert result["provider"] is False

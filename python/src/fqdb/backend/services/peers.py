@@ -17,7 +17,6 @@ class PeerSettings:
     def __init__(self, owner):
         self.owner = owner
         self.config = owner.config
-        self._priority = None
         self._applied_upload_limit = None
 
     def apply_upload_limit(self, seed_limit):
@@ -34,24 +33,9 @@ class PeerSettings:
         policy = _upload_policy(self.owner.transfers.receiving, effective_limit)
         return policy | {"effective_upload_limit": effective_limit}
 
-    @property
-    def priority(self):
-        if self._priority is None:
-            engine = self.owner.engine
-            if candidate := getattr(engine, "priority", None):
-                self._priority = candidate
-                return candidate
-            from fqdb.bt.priority import PriorityManager
-
-            cfg = self.config.read()
-            self._priority = PriorityManager(
-                engine.session, cfg.get("priority_rules", []), cfg["upload_limit"]
-            )
-        return self._priority
-
     def priority_status(self):
         if self.owner._engine is not None and self.owner._engine.session is not None:
-            return self.priority.status(self.owner._engine.handles)
+            return self.owner._engine.priority.status()
         cfg = self.config.read()
         return manage("peers.priority_view", {
             "active": False, "rules": cfg.get("priority_rules", []), "global_upload_limit": cfg["upload_limit"],
@@ -61,7 +45,7 @@ class PeerSettings:
         if self.owner._engine is None:
             return self.priority_status()
         cfg = self.config.read()
-        return self.priority.apply(cfg.get("priority_rules", []), upload_limit=cfg["upload_limit"])
+        return self.owner.engine.priority.apply(cfg.get("priority_rules", []))
 
     def nodes(self):
         return self.config.read()["peer_nodes"]
@@ -136,7 +120,3 @@ class PeerSettings:
             engine.session.apply_settings(native)
         self.apply_priority()
         return result
-
-    def close(self):
-        # Release PriorityManager's session reference before closing the engine.
-        self._priority = None

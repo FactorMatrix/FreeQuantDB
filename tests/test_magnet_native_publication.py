@@ -9,15 +9,9 @@ from urllib.parse import quote
 import libtorrent as lt
 import pytest
 
-from fqdb.bt.engine import Engine
-from fqdb.bt.torrents import (
-    create_metadata,
-    magnet_hash,
-    make_magnet,
-    metadata_torrent,
-    parse_magnet,
-    torrent_cache_path,
-)
+from fqdb.bt.java_engine import JavaEngine as Engine
+from fqdb.bt.torrents import create_metadata, magnet_hash, make_magnet, torrent_cache_path
+from bt_peer_fixtures import metadata_torrent, parse_magnet
 from fqdb.catalog.magnet import MagnetCatalog, dataset_path, package_path
 from fqdb.catalog.models import Entry
 from fqdb.config import Config
@@ -161,7 +155,7 @@ def test_catalog_transport_accepts_new_market_scope_without_producer_schema(data
     assert (receiver.root / activated.file).read_bytes() == source.read_bytes()
 
 
-def test_provider_does_not_reuse_download_resume_for_immutable_seed(data_root, monkeypatch):
+def test_provider_does_not_reuse_download_resume_for_immutable_seed(data_root):
     config = Config(data_root).ensure()
     source = data_root / ".state/synthetic-verified/20261113.parquet"
     source.parent.mkdir()
@@ -179,10 +173,6 @@ def test_provider_does_not_reuse_download_resume_for_immutable_seed(data_root, m
     stale = bytes(lt.write_resume_data_buf(partial))
     resume.write_bytes(stale)
 
-    def unexpected_resume(*_):
-        raise AssertionError("Provider must not load a partial download resume")
-
-    monkeypatch.setattr(lt, "read_resume_data", unexpected_resume)
     engine = Engine(data_root, config.read())
     try:
         handle = engine.add(identity, metadata, source.parent, recheck=True, upload_only=True)

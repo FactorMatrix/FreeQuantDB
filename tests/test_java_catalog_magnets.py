@@ -7,7 +7,8 @@ import libtorrent as lt
 import pytest
 
 from fqdb.catalog.magnet_manifest import package_input, validate_packages
-from fqdb.bt.torrents import magnet_hash, parse_magnet
+from fqdb.bt.torrents import magnet_hash
+from bt_peer_fixtures import parse_magnet
 from fqdb.util import FQDBError
 
 

@@ -2,7 +2,6 @@
 
 from contextlib import contextmanager
 from dataclasses import dataclass
-from functools import lru_cache
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -10,7 +9,6 @@ from threading import Condition
 from time import monotonic
 from uuid import uuid4
 
-from fqdb.backend.spring import manage
 from fqdb.util import atomic_bytes
 
 
@@ -22,14 +20,6 @@ _PACKAGE_FIELDS = ("path", "period", "period_kind", "start_date", "end_date", "d
 
 def _checkpoint_path(directory, scope):
     return Path(directory) / (sha256(scope.encode()).hexdigest() + ".json")
-
-
-@lru_cache(maxsize=4)
-def _transfer_projection(local_status, receiving):
-    task = {"status": "downloading"} if receiving else None
-    row = {"local_status": local_status, "magnet_status": "available", "task": task}
-    status = manage("catalog.rows", {"packages": [row]})[0]["status"]
-    return {"task": task, "status": status}
 
 
 @dataclass(frozen=True)
@@ -44,20 +34,11 @@ class CoverageSnapshot:
     def activity(self, active_ids):
         return frozenset(identity for identity in active_ids if identity in self.positions)
 
-    def version_for(self, receiving):
+    def activity_delta(self, receiving):
         if receiving is None or receiving == self.receiving:
-            return self.generation
-        return self.generation + sha256(" ".join(sorted(receiving)).encode()).hexdigest()
-
-    def payload_for(self, receiving):
-        if receiving is None or receiving == self.receiving:
-            return self.payload
-        packages = self.payload["packages"].copy()
-        for identity in receiving ^ self.receiving:
-            for position in self.positions[identity]:
-                row = packages[position]
-                packages[position] = row | _transfer_projection(row["local_status"], identity in receiving)
-        return self.payload | {"packages": packages}
+            return {}
+        return {position: identity in receiving
+                for identity in receiving ^ self.receiving for position in self.positions[identity]}
 
     def save(self, directory):
         """Persist the projection for an already verified overview generation."""

@@ -20,12 +20,14 @@ final class TorrentSessionSettings {
             bool(bool_types.enable_outgoing_utp), bool(bool_types.enable_incoming_utp),
             bool(bool_types.enable_ip_notifier), bool(bool_types.close_redundant_connections),
             bool(bool_types.allow_multiple_connections_per_ip),
+            bool(bool_types.dht_restrict_routing_ips), bool(bool_types.dht_restrict_search_ips),
             bool(bool_types.listen_system_port_fallback));
 
     private static final Map<String, Integer> INTEGERS = Map.ofEntries(
             integer(int_types.upload_rate_limit), integer(int_types.download_rate_limit),
             integer(int_types.connections_limit), integer(int_types.max_retry_port_bind),
-            integer(int_types.peer_connect_timeout), integer(int_types.utp_connect_timeout));
+            integer(int_types.peer_connect_timeout), integer(int_types.utp_connect_timeout),
+            integer(int_types.min_reconnect_time), integer(int_types.dht_block_ratelimit));
 
     private static final Map<String, Integer> STRINGS = Map.of(
             "listen_interfaces", string_types.listen_interfaces.swigValue(),

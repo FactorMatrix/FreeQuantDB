@@ -5,7 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from fqdb.bt.torrents import validate_daily, verify_pieces
+from fqdb.bt.torrents import verify_pieces
+from bt_peer_fixtures import validate_daily
 from fqdb.catalog.magnet import MagnetCatalog
 from fqdb.catalog.magnet_manifest import ROLLUP_FORMAT, ROLLUP_PIECE_SIZE, ROLLUP_PYARROW
 from fqdb.catalog.models import Entry

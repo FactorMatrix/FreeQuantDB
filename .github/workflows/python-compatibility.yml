@@ -51,9 +51,16 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: verified-jni-input
+          path: verified-jni
       - name: Verify native Java networking on the target architecture
         shell: bash
-        run: mvn --batch-mode --no-transfer-progress -f backend/pom.xml -Dtest=NativeTransferTest,NativeGuardResumeTest,TorrentSessionTest,EasyTierProcessTest,EasyTierNamespaceTest,EasyTierCrashReaperTest test
+        run: |
+          bash scripts/install_jlibtorrent_artifacts.sh verified-jni
+          mvn --batch-mode --no-transfer-progress -f backend/pom.xml -Dfqdb.requirePatchedPeerClasses=true \
+            -Dtest=NativeTransferTest,NativeGuardResumeTest,TorrentSessionTest,TorrentPeerClassesTest,EasyTierProcessTest,EasyTierNamespaceTest,EasyTierCrashReaperTest test
       - name: Install Windows wheel and bundled Java runtime
         if: runner.os == 'Windows'
         shell: bash
@@ -128,7 +135,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes build-essential libssl-dev curl perl pkg-config
-      - name: Build native binding for this interpreter
+      - name: Build optional external test peer for this interpreter
         if: matrix.native == 'source'
         run: >-
           python scripts/build_libtorrent.py
@@ -149,6 +156,11 @@ jobs:
           --report "$RUNNER_TEMP/fqdb-evidence/installed-wheel.json"
       - name: Compile package and tools with this interpreter
         run: python -m compileall -q python/src libtorrent/fqdb_bt scripts
+      - name: Install optional external peers for the synthetic fixture suite
+        shell: bash
+        run: |
+          fqdb_wheels=("$FQDB_WHEEL_DIR"/fqdb-*.whl)
+          python -m pip install --find-links "$FQDB_WHEEL_DIR" "${fqdb_wheels[0]}[bt-test-peer]"
       - name: Run synthetic native and application regression
         run: >-
           python -m pytest -q
