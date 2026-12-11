@@ -69,7 +69,7 @@ class WorkerPorts:
         value = self.dashboard.view(name, params)
         if name == "settings":
             value.update(manage("gateway.capabilities", {
-                "local": local, "seed": seed, "platform": sys.platform,
+                "local": local, "seed": seed, "container": self.container, "platform": sys.platform,
                 "public": self.owner.public_easytier.status()["supported"], "hosts": self.owner.easytier_hosts.supported,
             }))
         if name == "layout":

@@ -9,7 +9,7 @@ pip install -U fqdb
 fqdb gateway
 ```
 
-在本机工作台打开「管理 → 设置 → EasyTier」。首次使用时，fqdb 可自动获取并校验 [EasyTier v2.7.1](https://github.com/EasyTier/EasyTier/releases/tag/v2.7.1) 的 x64 或 ARM64 运行文件。Windows 和 Linux 使用相同的操作。
+在工作台打开「管理 → 设置 → EasyTier」。通过组网共享给其他电脑的工作台也可以编辑，保存的配置作用于运行 FreeQuantDB 的主机。首次使用时，fqdb 可自动获取并校验 [EasyTier v2.7.1](https://github.com/EasyTier/EasyTier/releases/tag/v2.7.1) 的 x64 或 ARM64 运行文件。Windows 和 Linux 使用相同的操作。
 
 - **加入节点**可加入 FreeQuantDB 公开组网，也可保存多份自建组网的连接配置。粘贴管理员给的入网信息，选择单独收到的认证 TOML 即可保存。选择配置并点击加入或切换。面板显示当前网络、虚拟 IP、种源的 BT 地址、路由跳数和 BT 连接。延迟取自 EasyTier 提供的一跳测量。
 - **创建节点**可建立多个网络，选择「共享网络密码」或「独立入网凭据」。每个网络有自己的网名、虚拟地址和入网入口。工作台可生成本机认证文件，也可使用已有文件。
@@ -34,7 +34,7 @@ fqdb easytier init instance
 
 ## Linux 独立实例配置
 
-Linux 宿主机可通过「管理 → 设置 → EasyTier → 加入节点 → 独立实例设置」配置隔离实例。组网配置接口仅供本机工作台使用。容器部署可由宿主按下文使用 Linux 命令行和本机配置文件管理。
+Linux 宿主机可通过「管理 → 设置 → EasyTier → 加入节点 → 独立实例设置」配置隔离实例。容器部署可由宿主按下文使用 Linux 命令行和本机配置文件管理。
 
 - 独立加入配置保存在当前数据根目录的 `.state/easytier-join.toml`。公开模式自动发现做种端，自定义模式读取本机凭据文件和做种端提供的节点文件。
 - 已保存的独立做种配置仍可在「管理自建节点」查看并复制启动命令。

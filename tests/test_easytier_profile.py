@@ -185,7 +185,7 @@ def test_gateway_edits_the_cli_profile_without_activating_or_reading_references(
         pytest.param(_LOCAL_CLIENT, {}, True, id="authenticated-container-browser"),
     ],
 )
-def test_easytier_actions_reject_nonlocal_management(empty_data_root, monkeypatch, peer, proxy_headers, container):
+def test_remote_workbench_can_manage_host_easytier(empty_data_root, monkeypatch, peer, proxy_headers, container):
     source = empty_data_root / "catalog"
     source.mkdir()
     (source / "easytier.json").write_text(json.dumps({
@@ -221,15 +221,36 @@ def test_easytier_actions_reject_nonlocal_management(empty_data_root, monkeypatc
 
             settings = client.get("/api/console/settings")
             assert settings.status_code == 200
-            assert settings.json()["easytier_can_manage"] is False
-            assert settings.json()["easytier_can_join_public"] is False
-            for action, payload in actions.items():
-                assert client.post(f"/api/action/easytier_{action}", json=payload).status_code == 404
-            malformed = client.post(
-                "/api/action/easytier_network%5fsave", content="{", headers={"Content-Type": "application/json"},
-            )
-            assert malformed.status_code == 404
+            capabilities = settings.json()
+            assert capabilities["local_data_can_delete"] is False
+            assert capabilities["easytier_can_manage_seed"] is False
+            assert client.post("/api/action/local_delete_preview", json={}).status_code == 404
+            assert client.post("/api/action/easytier_seed_set", json={}).status_code == 404
+            if container:
+                assert capabilities["easytier_can_manage"] is False
+                assert capabilities["easytier_can_join_public"] is False
+                for action, payload in actions.items():
+                    assert client.post(f"/api/action/easytier_{action}", json=payload).status_code == 404
+                malformed = client.post(
+                    "/api/action/easytier_network%5fsave", content="{", headers={"Content-Type": "application/json"},
+                )
+                assert malformed.status_code == 404
+                assert not list((owner.config.root / ".state").glob("easytier*"))
+                return
+
+            assert capabilities["easytier_can_manage"] is True
+            assert capabilities["easytier_can_isolate"] is True
+            save = "/api/action/easytier_profile_save"
+            payload = actions["profile_save"]
+            rejected = client.post(save, json=payload, headers={"Origin": "http://remote.invalid"})
+            assert rejected.status_code == 403
             assert not list((owner.config.root / ".state").glob("easytier*"))
+            client.post(save, json=payload).raise_for_status()
+            actual = client.post("/api/action/easytier_profile_get", json=actions["profile_get"]).json()
+            assert actual["profile"] == profile
+            assert tomllib.loads(Path(actual["path"]).read_text()) == profile
+            del client.headers["Authorization"]
+            assert client.post(save, json=payload).status_code == 401
     finally:
         owner.close()
 
