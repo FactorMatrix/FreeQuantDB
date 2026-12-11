@@ -11,7 +11,7 @@
 
 ## 从哪里改业务
 
-业务判定在 Spring 域服务实现，SDK、命令行、网页和后台作业复用同一条规则。Python 适配将 SQLite、Parquet、文件系统和原生会话的观察结果交给 Java，在原来的锁和事务内执行返回的计划。涉及整表行情时，传递列选择、过滤条件或统计值，原始行留在 Arrow 侧。行情字段、标的后缀、单位和默认频率集中在 Spring 的市场合约文件中。SDK 从随包交付的同一份声明构造 Python 类型，自定义市场也交给 Spring 校验。[市场合约](../backend/src/main/resources/org/freequantdb/core/market-contracts.json)
+SDK、命令行、网页和后台作业复用 Spring 域服务。Java 直接管理 SQLite、Parquet 读取和本地文件事务。Python 提供调用入口、数据根锁、DataFrame 转换和尚未迁移的操作适配。行情查询只交付选中的结果，深度校验读一次原文件。行情字段、标的后缀、单位和默认频率集中在 Spring 的市场合约文件中。[市场合约](../backend/src/main/resources/org/freequantdb/core/market-contracts.json)
 
 | 功能 | Java 入口 | 本机执行 |
 | --- | --- | --- |
@@ -23,9 +23,9 @@
 
 ## Java 迁移进度
 
-种子元数据、磁力链接、可信单文件校验和 v1、v2、混合种子的分片检查由 Java 调用 libtorrent。目录磁力与包说明在同一批次校验，目录文件事务、不可变快照、版本激活、本地删除、回滚和恢复由 Java 执行。SQLite 库、下载任务、作业调度、订阅调度、版本和校验记录由 Java 管理。发布分钟包时，Java 执行临时 SQLite 排序、跨日主键校验和行组索引。原 Parquet 写入及 PyArrow IPC 序列化用于重建既有内容身份。EasyTier 的进程、私有配置、路由、转发和种源控制由 Java 管理，Linux 的部分隔离辅助仍依赖本机适配。
+种子元数据、磁力链接、可信单文件校验和 v1、v2、混合种子的分片检查由 Java 调用 libtorrent。目录磁力与包说明在同一批次校验，目录文件事务、不可变快照、版本激活、本地删除、回滚和恢复由 Java 执行。SQLite 库、下载任务、作业调度、订阅调度、版本、校验记录、下载文件暂存及做种库存由 Java 管理。发布分钟包时，Java 执行临时 SQLite 排序、跨日主键校验和行组索引。原 Parquet 写入及 PyArrow IPC 序列化用于重建既有内容身份。EasyTier 的进程、私有配置、路由、转发、种源控制、Linux 网络隔离和崩溃清理由 Java 管理。
 
-Java BT 会话已接入候选后台，处理下载、做种、续传和批量状态读取。候选环境通过 `FQDB_BT_RUNTIME=java` 选择该会话，需要带对等节点类别接口的原生库。三平台通过 [候选构建和验收](../.github/workflows/jlibtorrent-candidate.yml) 验证这一依赖。当前默认后台仍由原会话驱动，文件作业和下载调度也仍有 Python 执行入口。
+Java BT 会话已接入候选后台，处理下载、做种、续传和批量状态读取。启动时确认随包原生库提供对等节点类别接口，然后自动启用 Java 会话。三平台通过 [候选构建和验收](../.github/workflows/jlibtorrent-candidate.yml) 验证这一依赖。使用尚未提供该接口的上游库时，后台仍由原会话驱动。文件作业和下载调度仍有 Python 执行入口。
 
 ## 一次请求怎样执行
 
