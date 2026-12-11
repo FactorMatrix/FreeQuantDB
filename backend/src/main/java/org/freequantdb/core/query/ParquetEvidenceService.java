@@ -6,7 +6,6 @@ import org.apache.arrow.vector.types.pojo.Field;
 import org.apache.parquet.example.data.simple.convert.GroupRecordConverter;
 import org.apache.parquet.hadoop.ParquetFileReader;
 import org.apache.parquet.io.ColumnIOFactory;
-import org.apache.parquet.io.LocalInputFile;
 import org.apache.parquet.schema.LogicalTypeAnnotation;
 import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.schema.Type;
@@ -67,7 +66,7 @@ public class ParquetEvidenceService implements ManagementDomain {
                    String first, String last) {}
 
     private Map<String, Object> inspect(Request in) throws IOException {
-        try (var reader = ParquetFileReader.open(new LocalInputFile(Path.of(in.path())), ParquetAccess.options())) {
+        try (var reader = ParquetAccess.open(Path.of(in.path()))) {
             var physical = reader.getFileMetaData().getSchema();
             var names = physical.getFields().stream().map(Type::getName).toList();
             var observed = new LinkedHashMap<String, Object>();
@@ -100,7 +99,7 @@ public class ParquetEvidenceService implements ManagementDomain {
     }
 
     private Map<String, Object> statistics(Request in) throws IOException {
-        try (var reader = ParquetFileReader.open(new LocalInputFile(Path.of(in.path())), ParquetAccess.options())) {
+        try (var reader = ParquetAccess.open(Path.of(in.path()))) {
             var physical = reader.getFileMetaData().getSchema();
             var names = physical.getFields().stream().map(Type::getName).toList();
             var arrow = ParquetAccess.arrowFields(reader.getFileMetaData());

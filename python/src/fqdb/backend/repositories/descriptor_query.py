@@ -1,14 +1,14 @@
 """Offline reads for public catalog scopes without a built-in market contract."""
 
+from base64 import b64decode
 from functools import lru_cache
 
 import pandas as pd
-import pyarrow.parquet as pq
+import pyarrow as pa
 
 from fqdb.backend.query_rules import check_dates, selection
 from fqdb.backend.spring import manage, wait_native_job
-from fqdb.catalog.verification import validate_parquet_schema
-from fqdb.util import FQDBError, day, safe_path
+from fqdb.util import FQDBError, day
 from .query import MissingDataError
 
 
@@ -23,16 +23,14 @@ def _candidate(status, version, local_hash, digest):
 
 
 def descriptor_schema(store, index, packages):
-    for package in packages:
-        if not query_candidate(package):
-            continue
-        try:
-            schema = pq.read_schema(safe_path(store.root, package["file"]))
-            validate_parquet_schema(schema, index)
-        except (OSError, ValueError):
-            continue
-        return schema
-    return None
+    files = [package["file"] for package in packages if query_candidate(package)]
+    if not files:
+        return None
+    result = wait_native_job("descriptor.parquet_schema", {
+        "descriptor": _descriptor(index), "root": str(store.root), "files": files,
+    })
+    encoded = result.get("schema")
+    return pa.ipc.read_schema(pa.py_buffer(b64decode(encoded))) if encoded else None
 
 
 def _descriptor(index):

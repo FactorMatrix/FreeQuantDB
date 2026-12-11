@@ -49,15 +49,17 @@ public class DescriptorReadService implements ManagementDomain {
     }
 
     @Override
-    public Set<String> operations() { return Set.of("descriptor.parquet_page", "descriptor.parquet_instruments"); }
+    public Set<String> operations() { return Set.of("descriptor.parquet_page", "descriptor.parquet_instruments", "descriptor.parquet_schema"); }
 
     @Override
     public Object handle(String operation, Map<String, Object> args) {
         return jobs.submit(readers, () -> {
             try {
-                return operation.equals("descriptor.parquet_page")
-                        ? page(mapper.convertValue(args, Query.class))
-                        : instruments(mapper.convertValue(args, Instruments.class));
+                return switch (operation) {
+                    case "descriptor.parquet_page" -> page(mapper.convertValue(args, Query.class));
+                    case "descriptor.parquet_instruments" -> instruments(mapper.convertValue(args, Instruments.class));
+                    default -> schema(mapper.convertValue(args, Schemas.class));
+                };
             } catch (IOException error) {
                 throw new UncheckedIOException(error.getMessage(), error);
             }
@@ -72,6 +74,28 @@ public class DescriptorReadService implements ManagementDomain {
     record Query(Descriptor descriptor, List<Package> packages, Set<String> instruments, List<String> selected,
                  String start, String end, int limit, long offset) {}
     record Instruments(Descriptor descriptor, Evidence evidence, List<String> known) {}
+    record Schemas(Descriptor descriptor, String root, List<String> files) {}
+
+    private Map<String, Object> schema(Schemas request) throws IOException {
+        var root = Path.of(request.root()).toRealPath();
+        var descriptor = request.descriptor();
+        for (String file : request.files()) {
+            try {
+                var path = root.resolve(file).normalize().toRealPath();
+                if (!path.startsWith(root)) continue;
+                var header = ParquetAccess.footer(path).getFileMetaData();
+                var physical = header.getSchema();
+                if (!physical.getFields().stream().map(Type::getName).toList().equals(descriptor.fields())) continue;
+                var arrow = ParquetAccess.arrowFields(header);
+                if (ParquetAccess.stringKey(physical.getType(descriptor.instrument()), arrow.get(descriptor.instrument()))
+                        && ParquetAccess.timeKey(physical.getType(descriptor.time()), arrow.get(descriptor.time())))
+                    return Map.of("schema", ParquetAccess.serializedSchema(header));
+            } catch (IOException | RuntimeException ignored) {
+                // A stale package should not hide an available schema from a different package.
+            }
+        }
+        return Map.of();
+    }
 
     private Map<String, Object> instruments(Instruments request) throws IOException {
         var symbols = new TreeSet<String>();
@@ -225,7 +249,7 @@ public class DescriptorReadService implements ManagementDomain {
                         throw new IOException("Local package SHA-256 differs from its descriptor: " + evidence.file());
                     stream.seek(0);
                 }
-                reader = ParquetFileReader.open(input, ParquetAccess.options(), stream);
+                reader = ParquetAccess.open(input, before, stream);
                 return new Snapshot(reader, descriptor, path, before, evidence.file());
             } catch (IOException | RuntimeException error) {
                 try {

@@ -4,9 +4,7 @@ import org.apache.parquet.column.page.PageReadStore;
 import org.apache.parquet.example.data.Group;
 import org.apache.parquet.example.data.simple.convert.GroupRecordConverter;
 import org.apache.parquet.hadoop.ParquetFileReader;
-import org.apache.parquet.hadoop.metadata.ParquetMetadata;
 import org.apache.parquet.io.ColumnIOFactory;
-import org.apache.parquet.io.LocalInputFile;
 import org.apache.parquet.io.RecordReader;
 import org.apache.parquet.io.api.Binary;
 import org.apache.parquet.schema.LogicalTypeAnnotation;
@@ -18,15 +16,12 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
 /** An open immutable market package with projected row group scans. */
 final class MarketParquet implements AutoCloseable {
-    private static final long FOOTER_AGE_NANOS = java.time.Duration.ofSeconds(20).toNanos();
-    private static final LinkedHashMap<Path, Footer> FOOTERS = new LinkedHashMap<>(16, .75f, true);
     private final ParquetFileReader reader;
     private final MessageType schema;
     private List<String> projected;
@@ -75,47 +70,15 @@ final class MarketParquet implements AutoCloseable {
     }
 
     static MarketParquet open(Path path, Map<String, String> fields, String timezone) throws IOException {
-        var stamp = ParquetAccess.Stamp.read(path);
-        var input = new LocalInputFile(path);
-        var options = ParquetAccess.options();
-        Footer cached;
-        synchronized (FOOTERS) {
-            cached = FOOTERS.get(path);
-            if (cached != null && (!cached.stamp().equals(stamp)
-                    || System.nanoTime() - cached.addedAt() > FOOTER_AGE_NANOS)) {
-                FOOTERS.remove(path);
-                cached = null;
-            }
-        }
-        final ParquetFileReader source;
-        if (cached == null) {
-            source = ParquetFileReader.open(input, options);
-        } else {
-            var stream = input.newStream();
-            try { source = ParquetFileReader.open(input, cached.metadata(), options, stream); }
-            catch (IOException | RuntimeException error) {
-                try { stream.close(); }
-                catch (IOException cleanup) { error.addSuppressed(cleanup); }
-                throw error;
-            }
-        }
+        var source = ParquetAccess.open(path);
         try {
-            var result = new MarketParquet(source, fields, timezone);
-            if (cached == null && stamp.key() != null && result.groups() < 2048) {
-                synchronized (FOOTERS) {
-                    FOOTERS.put(path, new Footer(stamp, source.getFooter(), System.nanoTime()));
-                    if (FOOTERS.size() > 24) FOOTERS.remove(FOOTERS.keySet().iterator().next());
-                }
-            }
-            return result;
+            return new MarketParquet(source, fields, timezone);
         } catch (IOException | RuntimeException error) {
             try { source.close(); }
             catch (IOException cleanup) { error.addSuppressed(cleanup); }
             throw error;
         }
     }
-
-    private record Footer(ParquetAccess.Stamp stamp, ParquetMetadata metadata, long addedAt) {}
 
     private static IOException incompatible() {
         return new IOException("Physical column order/types differ from market contract");

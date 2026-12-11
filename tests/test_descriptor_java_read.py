@@ -61,3 +61,32 @@ def test_descriptor_java_page_uses_local_time_and_preserves_projected_value_type
     finally:
         client.close()
         owner.close()
+
+
+def test_descriptor_schema_reads_plain_parquet_without_arrow_metadata(data_root):
+    owner = Owner(loopback_config(data_root / "SYNTHETIC-plain-parquet"))
+    client = _open(owner)
+    try:
+        dataset, frequency = "xx/research/events", "by-event"
+        scope = f"{dataset}/{frequency}"
+        period = "20261118"
+        package = owner.store.root / "data" / package_path(scope, period).removesuffix(".json")
+        package.parent.mkdir(parents=True)
+        table = pa.table({
+            "code": ["SYNTH-A"],
+            "reported": pa.array([datetime(2026, 11, 18, tzinfo=ZoneInfo("UTC"))], type=pa.timestamp("us", tz="UTC")),
+            "score": pa.array([4], type=pa.int32()),
+        })
+        pq.write_table(table, package, store_schema=False)
+        assert b"ARROW:schema" not in (pq.read_metadata(package).metadata or {})
+        catalog = owner.catalogs.catalog
+        catalog.write_dataset(scope, _index(scope, table.column_names, "code", "reported") | {"kind": "event"})
+        catalog.write_package(scope, period, _description(size=package.stat().st_size) | {"sha256": sha256(package)})
+        result = client.get("/api/console/dataset", params={"dataset": dataset, "frequency": frequency})
+        assert result.status_code == 200, result.text
+        schema = result.json()["schema"]
+        assert schema["query_supported"] and schema["time_filter_supported"] and schema["timezone"] == "UTC"
+        assert schema["fields"] == {field.name: str(field.type) for field in table.schema}
+    finally:
+        client.close()
+        owner.close()

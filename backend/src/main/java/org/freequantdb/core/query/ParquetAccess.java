@@ -4,6 +4,12 @@ import org.apache.arrow.vector.ipc.ReadChannel;
 import org.apache.arrow.vector.ipc.message.MessageSerializer;
 import org.apache.arrow.vector.types.pojo.ArrowType;
 import org.apache.arrow.vector.types.pojo.Field;
+import org.apache.arrow.vector.types.pojo.Schema;
+import org.apache.parquet.arrow.schema.SchemaConverter;
+import org.apache.parquet.hadoop.ParquetFileReader;
+import org.apache.parquet.hadoop.metadata.ParquetMetadata;
+import org.apache.parquet.io.LocalInputFile;
+import org.apache.parquet.io.SeekableInputStream;
 import org.apache.parquet.ParquetReadOptions;
 import org.apache.parquet.conf.PlainParquetConfiguration;
 import org.apache.parquet.hadoop.metadata.FileMetaData;
@@ -17,12 +23,71 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
+import java.time.Duration;
 import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
 final class ParquetAccess {
+    private static final long FOOTER_AGE_NANOS = Duration.ofSeconds(20).toNanos();
+    private static final LinkedHashMap<Stamp, Footer> FOOTERS = new LinkedHashMap<>(16, .75f, true);
+
+    private record Footer(ParquetMetadata metadata, long addedAt) {}
+
+    private static ParquetMetadata cached(Stamp stamp) {
+        synchronized (FOOTERS) {
+            var cached = FOOTERS.get(stamp);
+            if (cached == null) return null;
+            if (System.nanoTime() - cached.addedAt() <= FOOTER_AGE_NANOS) return cached.metadata();
+            FOOTERS.remove(stamp);
+            return null;
+        }
+    }
+
+    static ParquetMetadata footer(Path path) throws IOException {
+        var stamp = Stamp.read(path);
+        var cached = cached(stamp);
+        if (cached != null) return cached;
+        try (var reader = open(new LocalInputFile(path), stamp, null)) { return reader.getFooter(); }
+    }
+
+    static ParquetFileReader open(Path path) throws IOException {
+        return open(new LocalInputFile(path), Stamp.read(path), null);
+    }
+
+    static ParquetFileReader open(LocalInputFile input, Stamp stamp, SeekableInputStream stream) throws IOException {
+        var cached = cached(stamp);
+        if (cached == null) {
+            var opened = stream == null ? ParquetFileReader.open(input, options())
+                    : ParquetFileReader.open(input, options(), stream);
+            if (stamp.key() != null && opened.getRowGroups().size() < 2048) {
+                synchronized (FOOTERS) {
+                    FOOTERS.put(stamp, new Footer(opened.getFooter(), System.nanoTime()));
+                    if (FOOTERS.size() > 24) FOOTERS.remove(FOOTERS.keySet().iterator().next());
+                }
+            }
+            return opened;
+        }
+        var file = stream == null ? input.newStream() : stream;
+        try { return ParquetFileReader.open(input, cached, options(), file); }
+        catch (IOException | RuntimeException error) {
+            if (stream == null) {
+                try { file.close(); }
+                catch (IOException cleanup) { error.addSuppressed(cleanup); }
+            }
+            throw error;
+        }
+    }
+
+    static String serializedSchema(FileMetaData meta) throws IOException {
+        String original = meta.getKeyValueMetaData().get("ARROW:schema");
+        if (original != null) return original;
+        Schema inferred = new SchemaConverter(true).fromParquet(meta.getSchema()).getArrowSchema();
+        return Base64.getEncoder().encodeToString(inferred.serializeAsMessage());
+    }
+
     record Stamp(Object key, long size, FileTime modified, FileTime changed) {
         static Stamp read(Path path) throws IOException {
             if (path.getFileSystem().supportedFileAttributeViews().contains("unix")) {
