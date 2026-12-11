@@ -79,7 +79,7 @@
   "time_column": "disclosed_on",
   "provided_range": {
     "start_date": "2005-01-01",
-    "end_date": "2026-12-09"
+    "end_date": "2026-12-11"
   },
   "period_states": {
     "2005-01-01": "empty",
@@ -2542,6 +2542,8 @@
     "2026-12-04": "empty",
     "2026-12-05": "empty",
     "2026-12-06": "empty",
-    "2026-12-07": "empty"
+    "2026-12-07": "empty",
+    "2026-12-10": "empty",
+    "2026-12-11": "empty"
   }
 }
