@@ -27,11 +27,9 @@ class Dashboard:
                 owner.config.check_available,
                 on_invalidate=self.datasets.coverage_index.invalidate,
             )
-            self.datasets.coverage_index.restore_versions(*self.overview.calendar_versions())
         self._views = {
             "summary": self.summary,
             "browse": self.datasets.browse,
-            "coverage": self.datasets.coverage,
             "coverage_downloads": self.operations.coverage_downloads,
             "dataset": self.datasets.dataset,
             "instruments": self.datasets.instruments,

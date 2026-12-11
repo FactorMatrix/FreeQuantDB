@@ -247,7 +247,7 @@ public class CatalogManifest implements ManagementDomain {
                     "Catalog " + e.getKey() + " labels must map scope codes to display strings");
     }
 
-    private static Map<String, Object> dataset(Object path, Object payload) {
+    static Map<String, Object> dataset(Object path, Object payload) {
         var id = new LinkedHashMap<>(datasetIdentity(path));
         var d =
                 fields(
@@ -368,7 +368,7 @@ public class CatalogManifest implements ManagementDomain {
         return ChronoUnit.DAYS.between(p.start, p.end) + 1;
     }
 
-    private static Map<String, Object> parsePackage(Map<String, Object> a) {
+    static Map<String, Object> parsePackage(Map<String, Object> a) {
         var loc = fromPath(a.get("path"));
         var range = loc.range;
         var p =

@@ -139,6 +139,7 @@ def _serve(config, port, *, bt_port=None):
                 signal.signal(signum, lambda sig, frame: stopping.set())
         port = core.listen(ports, {
             "port": port, "token": token, "container": container, "assets": str(STATIC_DIR),
+            "dataDir": str(owner.config.root),
             "seedPeers": sorted(ports.seed_admin.peers) if ports.seed_admin else [],
         })
         url = f"http://127.0.0.1:{port}"

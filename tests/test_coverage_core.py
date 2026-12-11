@@ -58,7 +58,7 @@ def test_spring_reuses_snapshot_updates_activity_and_recovers_exited_child(tmp_p
         core.close()
 
 
-def test_overview_and_popup_share_one_catalog_scan(data_root, monkeypatch):
+def test_overview_and_package_browsing_share_one_catalog_scan(data_root, monkeypatch):
     from fqdb.backend.dashboard.catalog import CatalogViews
     from fqdb.backend.services.core import Owner
     from gateway_helpers import loopback_config
@@ -83,13 +83,12 @@ def test_overview_and_popup_share_one_catalog_scan(data_root, monkeypatch):
     views = CatalogViews(owner, cache_coverage=True)
     try:
         views.summary(lambda: {}, "false")
-        jan = views.coverage("xx/stock/base", "1d", year=2025, month=1)
-        assert jan["days"][0]["rows"] == 8
-        assert views.coverage("xx/stock/base", "1d", year=2025, month=2)["month"] == "02"
+        assert views.browse("xx/stock/base", "1d", year="2025", month="01")["items"][0]["rows"] == 8
+        assert views.browse("xx/stock/base", "1d", year="2025", month="02")["items"] == []
         assert views.browse("xx/stock/base", "1d", year="2025")["items"][0]["period"] == "20250101"
         assert scans == [None]
         views.coverage_index.invalidate()
-        views.coverage("xx/stock/base", "1d", year=2025, month=1)
+        views.browse("xx/stock/base", "1d", year="2025", month="01")
         assert scans == [None, scope]
     finally:
         owner.close()

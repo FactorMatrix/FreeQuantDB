@@ -138,7 +138,8 @@ def test_timeline_promotes_closed_periods_only_with_a_complete_archive():
 
 
 def test_coverage_api_reads_only_selected_scope_and_never_verifies_payload(data_root, monkeypatch):
-    monkeypatch.setattr("fqdb.backend.dashboard.coverage.service_date", lambda: date(2026, 12, 5))
+    from workbench_http import checked_calendar
+
     owner = Owner(loopback_config(data_root / "client"))
     root = owner.store.root
     scope = "xx/stock/financial/events"
@@ -148,7 +149,7 @@ def test_coverage_api_reads_only_selected_scope_and_never_verifies_payload(data_
     params = {"dataset": "xx/stock/financial", "frequency": "events"}
     endpoint = "/api/console/coverage"
     try:
-        blank = client.get(endpoint, params=params).json()
+        blank = checked_calendar(client, params)
         assert blank["event_dataset"] and blank["year"] == blank["today"][:4]
         assert blank["days"][-1]["period"] == blank["today"].replace("-", "")
         assert all(day["data_status"] == "no_data" and day["rows"] is None for day in blank["days"])
@@ -161,18 +162,8 @@ def test_coverage_api_reads_only_selected_scope_and_never_verifies_payload(data_
         atomic_json(root / "catalog" / relative, _description(size=file.stat().st_size))
         atomic_json(root / "catalog" / package_path(scope, "2026"), _description(first="2026-02-01"))
         atomic_json(root / "catalog" / package_path(scope, "202611"), _description(first="2026-11-01"))
-        from fqdb.catalog import verification
-
-        run_job = verification.wait_native_job
-
-        def footer_only(operation, arguments):
-            assert operation == "parquet.evidence" and not arguments["deep"]
-            assert arguments["path"] == str(file)
-            return run_job(operation, arguments)
-
-        monkeypatch.setattr(verification, "wait_native_job", footer_only)
-        monkeypatch.setattr("fqdb.catalog.verification.atomic_json", lambda *args: pytest.fail("cache write"))
-        body = client.get(endpoint, params=params).json()
+        monkeypatch.setattr(owner.catalogs, "inspect", lambda **kwargs: pytest.fail("calendar must use Java"))
+        body = checked_calendar(client, params)
         assert (body["data_dir"], body["window_start"], body["window_end"], body["scope"]) == (
             str(root),
             "2017",

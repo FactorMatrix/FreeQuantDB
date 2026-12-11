@@ -292,7 +292,10 @@ class Client:
                 from fqdb.backend.dashboard import Dashboard
 
                 view = route.path.removeprefix("/api/console/")
-                return Dashboard(owner).view(view, dict(parse_qsl(route.query)))
+                params = dict(parse_qsl(route.query))
+                if view == "coverage":
+                    return manage("calendar.read", {"root": str(owner.config.root), "params": params})
+                return Dashboard(owner).view(view, params)
             raise FQDBError(f"Unknown local read: {route.path}")
 
     def wait(self, result, timeout=300):

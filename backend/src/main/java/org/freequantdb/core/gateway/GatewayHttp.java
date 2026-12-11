@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import org.freequantdb.core.catalog.CalendarCatalog;
 import org.freequantdb.core.management.ManagementDomain;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.stereotype.Controller;
@@ -13,6 +14,7 @@ import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.HashMap;
@@ -32,17 +34,20 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
     private final ObjectMapper json;
     private final NativeBridge bridge;
     private final GatewayPolicy access;
+    private final CalendarCatalog calendars;
     private HttpServer server;
     private ExecutorService requests;
     private Path assets;
+    private Path dataDir;
     private String token;
     private boolean container;
     private List<?> seedPeers;
 
-    public GatewayHttp(ObjectMapper json, NativeBridge bridge, GatewayPolicy access) {
+    public GatewayHttp(ObjectMapper json, NativeBridge bridge, GatewayPolicy access, CalendarCatalog calendars) {
         this.json = json;
         this.bridge = bridge;
         this.access = access;
+        this.calendars = calendars;
     }
 
     @Override public Set<String> operations() { return Set.of("http.listen"); }
@@ -51,6 +56,7 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
         if (server != null) throw new IllegalStateException("HTTP listener already active");
         try {
             assets = Path.of((String) args.get("assets")).toRealPath();
+            dataDir = Path.of((String) args.get("dataDir")).toRealPath();
             token = (String) args.get("token");
             container = Boolean.TRUE.equals(args.get("container"));
             seedPeers = (List<?>) args.get("seedPeers");
@@ -163,6 +169,14 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
                 GatewayContent.file(x, assets, path.substring(8), true);
             } else if (Set.of("/api/health", "/api/status", "/api/reports", "/api/logs").contains(path)) {
                 respond(x, bridge.invoke(path.substring(5), Map.of()));
+            } else if (path.equals("/api/console/coverage")) {
+                try {
+                    respond(x, new NativeBridge.Reply(200, calendars.read(dataDir, params)));
+                } catch (NoSuchFileException error) {
+                    respond(x, new NativeBridge.Reply(404, Map.of("error", "数据集目录中没有该范围。")));
+                } catch (IOException error) {
+                    respond(x, new NativeBridge.Reply(503, Map.of("error", "目录暂时无法读取，请稍后重试。")));
+                }
             } else if (path.startsWith("/api/console/")) {
                 respond(x, bridge.invoke("view", Map.of("name", path.substring(13), "params", params,
                         "local", gate.get("local"), "seed", gate.get("seed"))));
@@ -186,7 +200,9 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
                 String name = path.substring(12);
                 Object target = access.handle("gateway.action", Map.of("name", name, "body", body,
                         "overview", true, "container", container));
-                respond(x, bridge.invoke("action", Map.of("name", name, "body", body, "bridge", target)));
+                var result = bridge.invoke("action", Map.of("name", name, "body", body, "bridge", target));
+                if (result.status() == 200 && "overview_refresh".equals(target)) calendars.invalidate();
+                respond(x, result);
                 return;
             }
             if (path.equals("/api/console/plan") || path.equals("/api/query")) {

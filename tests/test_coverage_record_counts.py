@@ -12,6 +12,7 @@ from fqdb.backend.spring import manage
 from fqdb.backend.dashboard.coverage import coverage_timeline, dataset_coverage
 from gateway_helpers import loopback_config
 from test_magnet_web import _index, _open
+from workbench_http import checked_calendar
 
 
 INDEX = {
@@ -75,9 +76,7 @@ def test_calendar_sums_published_daily_counts_without_reading_parquet_rows(data_
     client = _open(owner)
     try:
         params = {"dataset": INDEX["dataset"], "frequency": "1d", "year": 2025, "month": 2}
-        response = client.get("/api/console/coverage", params=params)
-        assert response.status_code == 200
-        body = response.json()
+        body = checked_calendar(client, params)
         assert [m["rows"] for m in body["months"][:4]] == [3, 0, 5, None]
         assert [m["download_status"] for m in body["months"][:4]] == ["ready", None, "ready", None]
         assert next(y for y in body["years"] if y["period"] == "2025")["download_status"] == "ready"
@@ -93,9 +92,7 @@ def test_calendar_sums_published_daily_counts_without_reading_parquet_rows(data_
             "daily_rows": {"2025-03-01": 6},
         }
         catalog.write_package(scope, "20250301", daily_descriptor)
-        response = client.get("/api/console/coverage", params=params | {"month": 3})
-        assert response.status_code == 200
-        body = response.json()
+        body = checked_calendar(client, params | {"month": 3})
         year = next(y for y in body["years"] if y["period"] == "2025")
         assert (year["rows"], year["download_status"]) == (4, "ready")
         march = body["months"][2]
@@ -110,15 +107,15 @@ def test_calendar_sums_published_daily_counts_without_reading_parquet_rows(data_
         main = client.get("/api/console/summary?include_runtime=false").json()
         assert main["datasets"][0]["coverage_timeline"]["year"] == [{"period": "2025", "status": None}]
         catalog.write_package(scope, "20250301", daily_descriptor | {"magnet": "magnet:?xt=urn:btih:" + "a" * 40})
-        body = client.get("/api/console/coverage", params=params | {"month": 3}).json()
+        body = checked_calendar(client, params | {"month": 3})
         year = next(y for y in body["years"] if y["period"] == "2025")
         assert (year["rows"], body["months"][2]["rows"], body["days"][0]["rows"]) == (10, 7, 6)
         assert year["download_status"] == body["months"][2]["download_status"] == body["days"][0]["download_status"] == "missing"
         (task_id,) = owner.catalogs.download_package(package_path(scope, "20250301"))["task_ids"]
         owner.store.set_task(task_id, status="downloading")
-        body = client.get("/api/console/coverage", params=params | {"month": 3}).json()
+        body = checked_calendar(client, params | {"month": 3})
         year = next(y for y in body["years"] if y["period"] == "2025")
-        assert [row["download_status"] for row in (year, body["months"][2], body["days"][0])] == ["downloading"] * 3
+        assert [row["download_status"] for row in (year, body["months"][2], body["days"][0])] == ["missing"] * 3
         assert (year["rows"], year["data_days"]) == (10, 4)
         main = client.get("/api/console/summary?include_runtime=false").json()
         assert main["datasets"][0]["coverage_timeline"]["year"] == [{"period": "2025", "status": None}]

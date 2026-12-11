@@ -11,9 +11,8 @@ import pyarrow as pa
 from fqdb.backend.repositories.descriptor_query import descriptor_schema, package_instruments, query_candidate, query_descriptor
 from fqdb.backend.repositories.market import get_market_price
 from fqdb.backend.repositories.query import get_price
-from fqdb.layout import runtime_path
 from fqdb.util import FQDBError, day
-from .coverage import coverage_window, service_date
+from .coverage import service_date
 from .coverage_index import CoverageIndex, CoverageSnapshot
 from ..spring import core, manage
 from .rows import task_facts
@@ -36,7 +35,6 @@ class CatalogViews:
     def __init__(self, owner, *, cache_coverage=False):
         self.owner = owner
         self.coverage_index = CoverageIndex() if cache_coverage else None
-        self.checkpoint_dir = runtime_path(owner.store.root, "state") / "dashboard-calendars" if cache_coverage else None
 
     def _snapshot(self, *, catalog_path=None, scope=None):
         catalog = self.owner.catalogs.inspect(catalog_path=catalog_path, scope=scope, readonly=True)
@@ -99,24 +97,17 @@ class CatalogViews:
         result.update(today=today.isoformat(), datasets=rows)
         if request["runtime"]:
             result["runtime"] = runtime()
-        if self.checkpoint_dir:
-            result["_calendar_versions"] = {
-                scope: digest for scope, snapshot in snapshots.items() if (digest := snapshot.save(self.checkpoint_dir))
-            }
         return result
 
-    def _observation(self, dataset, frequency, *, calendar_only=False):
+    def _observation(self, dataset, frequency):
         scope = f"{dataset}/{frequency}"
 
         def load():
             datasets, rows, _, _ = self._snapshot(scope=scope)
             return CoverageSnapshot.build(self.owner.store.root, self._scope(datasets, dataset, frequency), rows)
 
-        def restore(generation):
-            return CoverageSnapshot.restore(self.checkpoint_dir, scope, generation, self.owner.store.root)
-
         if self.coverage_index:
-            return self.coverage_index.read(scope, load, restore=restore if calendar_only else None)
+            return self.coverage_index.read(scope, load)
         return load()
 
     def dataset(self, dataset, frequency):
@@ -179,15 +170,6 @@ class CatalogViews:
             except (OSError, ValueError, pa.ArrowException):
                 continue
         return {"symbols": sorted(symbols)}
-
-    def coverage(self, dataset, frequency, first_year=None, last_year=None, year=None, month=None):
-        core.warm()
-        snapshot = self._observation(dataset, frequency, calendar_only=True)
-        receiving = None
-        if self.coverage_index:
-            active = self.owner.store.download_activity(include_failed=False)["ids"]
-            receiving = snapshot.activity(self.owner.transfers.authorized_downloads(active))
-        return coverage_window(snapshot, first_year, last_year, year, month, receiving=receiving)
 
     def browse(
         self,

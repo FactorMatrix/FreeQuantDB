@@ -3,6 +3,7 @@ package org.freequantdb.core.management;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
+import org.freequantdb.core.catalog.CalendarCatalog;
 import org.freequantdb.core.gateway.NativeBridge;
 import org.freequantdb.core.storage.JobStorage;
 import org.springframework.stereotype.Service;
@@ -25,9 +26,12 @@ public class JobScheduler implements ManagementDomain {
     private final JobManagement policy;
     private final NativeBridge bridge;
     private final ObjectMapper mapper;
+    private final CalendarCatalog calendars;
 
-    public JobScheduler(JobStorage storage, JobManagement policy, NativeBridge bridge, ObjectMapper mapper) {
+    public JobScheduler(JobStorage storage, JobManagement policy, NativeBridge bridge, ObjectMapper mapper,
+                        CalendarCatalog calendars) {
         this.storage = storage; this.policy = policy; this.bridge = bridge; this.mapper = mapper;
+        this.calendars = calendars;
     }
 
     @Override
@@ -152,6 +156,9 @@ public class JobScheduler implements ManagementDomain {
             try {
                 boolean updated;
                 if (Boolean.TRUE.equals(args.get("success"))) {
+                    final boolean catalogRefresh;
+                    synchronized (this) { catalogRefresh = "catalog_refresh".equals(active.get(args.get("id"))); }
+                    if (catalogRefresh) calendars.invalidate();
                     updated = set(args.get("id"), Map.of("status", "complete", "progress", 1,
                             "result", mapper.writeValueAsString(args.get("result")), "detail", "completed"));
                 } else {

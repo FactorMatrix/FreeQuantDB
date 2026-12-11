@@ -3,6 +3,7 @@
 from contextlib import ExitStack
 from contextvars import ContextVar
 import threading
+import time
 
 import httpx
 import pytest
@@ -44,6 +45,7 @@ class Workbench:
         _resources.get().callback(listener.close)
         self.port = listener.listen(ports, {
             "port": 0, "container": container, "token": token, "assets": str(STATIC_DIR),
+            "dataDir": str(owner.config.root),
             "seedPeers": sorted(ports.seed_admin.peers) if ports.seed_admin else [],
         })
 
@@ -55,3 +57,15 @@ class Workbench:
         )
         _resources.get().callback(client.close)
         return client
+
+
+def checked_calendar(client, params):
+    deadline = time.monotonic() + 10
+    while True:
+        response = client.get("/api/console/coverage", params=params)
+        assert response.status_code == 200, response.text
+        body = response.json()
+        if body["catalog_ready"] and body["verification"] == "ready":
+            return body
+        assert time.monotonic() < deadline, body
+        time.sleep(0.05)

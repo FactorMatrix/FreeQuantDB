@@ -21,8 +21,6 @@ class OverviewSnapshot:
     def __init__(self, path, build, check_available, *, on_invalidate=None):
         self.on_invalidate = on_invalidate
         self.path = path
-        self._dirty_path = path.with_suffix(".dirty")
-        self._dirty = self._dirty_path.exists()
         self.build = build
         self.check_available = check_available
         self._lock = Lock()
@@ -47,18 +45,6 @@ class OverviewSnapshot:
         except (OSError, ValueError, KeyError, TypeError):
             pass
         return {}
-
-    def calendar_versions(self):
-        if self._dirty or not self._saved:
-            return {}, 0
-        try:
-            age = (datetime.now(timezone.utc) - datetime.fromisoformat(self._saved["updated_at"])).total_seconds()
-            versions = self._saved.get("calendar_versions", {})
-            if isinstance(versions, dict) and 0 <= age < _REFRESH_SECONDS:
-                return versions, _REFRESH_SECONDS - age
-        except (TypeError, ValueError):
-            pass
-        return {}, 0
 
     def _schedule(self, force):
         # All readers, including a manual refresh, can wait for the same scan.
@@ -93,12 +79,6 @@ class OverviewSnapshot:
         if self.on_invalidate:
             self.on_invalidate()
         with self._lock:
-            if self._saved.get("calendar_versions") and not self._dirty:
-                self._dirty = True
-                try:
-                    self._dirty_path.touch()
-                except OSError:
-                    log.warning("Could not mark the calendar checkpoint stale", exc_info=True)
             self._next_refresh = 0
             # A committed change may postdate the scan in progress. All changes
             # published before its successor starts are covered by that successor.
@@ -119,7 +99,6 @@ class OverviewSnapshot:
                     "version": _VERSION,
                     "generation": uuid4().hex,
                     "updated_at": datetime.now(timezone.utc).isoformat(),
-                    "calendar_versions": summary.pop("_calendar_versions", {}),
                     "summary": summary,
                 }
                 error = None
@@ -144,12 +123,6 @@ class OverviewSnapshot:
                 self._completed = self._running
                 self._next_refresh = monotonic() + (_RETRY_SECONDS if error else _REFRESH_SECONDS)
                 if self._completed == self._requested:
-                    if saved and self._dirty:
-                        try:
-                            self._dirty_path.unlink(missing_ok=True)
-                            self._dirty = False
-                        except OSError:
-                            log.warning("Could not clear the calendar checkpoint marker", exc_info=True)
                     self._thread = None
                     return
 
