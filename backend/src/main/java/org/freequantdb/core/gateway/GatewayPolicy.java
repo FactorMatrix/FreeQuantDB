@@ -10,8 +10,9 @@ import org.springframework.stereotype.Service;
 /** Shared by local API clients and the workbench. Transports supply socket facts, never authorization decisions. */
 @Service
 public class GatewayPolicy implements ManagementDomain {
-    private static final Set<String> DESKTOP = Set.of(
-            "local_delete", "local_delete_preview", "easytier_profile_get", "easytier_profile_save",
+    private static final Set<String> LOCAL_FILES = Set.of("local_delete", "local_delete_preview");
+    private static final Set<String> EASYTIER_HOST = Set.of(
+            "easytier_profile_get", "easytier_profile_save",
             "easytier_network_list", "easytier_network_get", "easytier_network_save", "easytier_host_status",
             "easytier_host_start", "easytier_host_stop", "easytier_host_invite", "easytier_host_shared_auth",
             "easytier_host_credential_list", "easytier_host_credential_issue", "easytier_host_credential_revoke",
@@ -45,12 +46,12 @@ public class GatewayPolicy implements ManagementDomain {
             return "switch";
         }
         if (operation.equals("gateway.capabilities")) {
-            boolean local = Boolean.TRUE.equals(args.get("local"));
-            return Map.of("easytier_can_manage", local, "local_data_can_delete", local,
+            boolean host = Boolean.FALSE.equals(args.get("container"));
+            return Map.of("easytier_can_manage", host, "local_data_can_delete", Boolean.TRUE.equals(args.get("local")),
                     "easytier_can_manage_seed", Boolean.TRUE.equals(args.get("seed")),
-                    "easytier_can_join_public", local && Boolean.TRUE.equals(args.get("public")),
-                    "easytier_can_host", local && Boolean.TRUE.equals(args.get("hosts")),
-                    "easytier_can_isolate", local && "linux".equals(args.get("platform")));
+                    "easytier_can_join_public", host && Boolean.TRUE.equals(args.get("public")),
+                    "easytier_can_host", host && Boolean.TRUE.equals(args.get("hosts")),
+                    "easytier_can_isolate", host && "linux".equals(args.get("platform")));
         }
         if (operation.equals("gateway.storage")) {
             if (Boolean.TRUE.equals(args.get("container")) || !Boolean.TRUE.equals(args.get("gateway"))) return "forbidden";
@@ -77,7 +78,8 @@ public class GatewayPolicy implements ManagementDomain {
         boolean seed = peer != null && ((Collection<?>) args.getOrDefault("seedPeers", List.of())).contains(peer);
         if (path.startsWith("/api/action/")) {
             var name = path.substring("/api/action/".length()).replaceFirst("/+$", "");
-            if (DESKTOP.contains(name) && !local || SEED_CONTROL.contains(name) && !seed) {
+            if (LOCAL_FILES.contains(name) && !local || EASYTIER_HOST.contains(name) && container
+                    || SEED_CONTROL.contains(name) && !seed) {
                 return Map.of("status", 404, "body", Map.of("detail", "Not Found"));
             }
         }

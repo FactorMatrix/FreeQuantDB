@@ -85,6 +85,11 @@ function timelineCell(row, level, title, yearAxis) {
   </td>`;
 }
 
+function recordCountText(state, rows) {
+  if (state === "empty") return "0 条";
+  return state && state !== "no_data" && rows > 0 ? `${num(rows)} 条` : "";
+}
+
 function periodButton(row, level, focus, today, select) {
   const { period, rows, data_status: data, download_status: download } = row;
   const date = periodDate(period);
@@ -92,7 +97,7 @@ function periodButton(row, level, focus, today, select) {
   const dateText = level === "month" ? `${number}月` : level === "day" ? number : date;
   const state = level === "day" ? download || data : row.archive_status;
   const recordCount = level === "day" ? rows : row.archive_rows;
-  const records = state && recordCount > 0 ? `${num(recordCount)} 条` : "";
+  const records = recordCountText(state, recordCount);
   const status = coverageStatusLabels[state];
   const summary = records ? `${date} · ${records}` : date;
   const detail = status ? `${summary} · ${status}` : summary;
@@ -311,7 +316,8 @@ export function bindOverviewCoverage(ctx, root) {
     const previousMonth = $("#coverage-day-context", view)?.textContent;
     const previousMonthScroll = $(".coverage-periods-month", view)?.scrollLeft || 0;
     const chosenDay = result.days.find((row) => row.period === focus.day);
-    let note = chosenDay ? periodDate(chosenDay.period) + (chosenDay.rows ? ` · ${num(chosenDay.rows)} 条` : "") : "";
+    let note = chosenDay ? [periodDate(chosenDay.period), recordCountText(chosenDay.data_status, chosenDay.rows)]
+      .filter(Boolean).join(" · ") : "";
     const openPackage = (path) => ctx.run(() => openCoveragePackage(ctx, path));
     const choosePeriod = ({ period, revision_paths: revisions }) => {
       const requestedMonth = period.slice(4);

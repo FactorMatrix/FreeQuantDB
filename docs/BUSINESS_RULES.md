@@ -77,4 +77,4 @@ Python 的 `fqdb.load` 和 `fqdb.download` 共用数据集路径和包含首尾�
 
 每个数据根由一个 worker 管理。普通 SDK 导入、业务命令和工作台复用该后台。Gateway 控制浏览器入口，关闭浏览器后，已启用的下载、共享、订阅仍由后台处理。帮助、状态和停止命令有独立的启动规则，`fqdb service stop` 可停止当前数据根的后台。[工作台运行说明](DASHBOARD.md)
 
-管理页面和控制 API 使用本机入口。Docker 的前端与 API 由同一个 `fqdb` 容器提供，浏览器通过 Gateway 管理链接建立会话。目录切换、删除和本机组网设置有本机权限要求。容器通过卷选择数据位置。做种端口、下载发现和可选的 EasyTier 连接由传输层管理。[组网说明](EASYTIER.md) · [代码架构](ARCHITECTURE.md)
+工作台通过 Gateway 建立管理会话。宿主机的工作台支持从本机或已共享的远端入口管理 EasyTier，配置保存在宿主机上。删除本地数据需要本机工作台权限。Docker 的前端与 API 由同一个 `fqdb` 容器提供，数据位置由卷决定。做种端口、下载发现和可选的 EasyTier 连接由传输层管理。[组网说明](EASYTIER.md) · [代码架构](ARCHITECTURE.md)
