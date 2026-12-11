@@ -596,12 +596,21 @@ final class TorrentSession implements AutoCloseable {
     }
 
     synchronized void saveResume(boolean modified) {
-        for (var active : torrents.values()) {
-            if ((!active.upload || active.resumeSeed) && !active.pending && active.move == null && active.handle.isValid()) {
-                if (modified) active.handle.saveResumeData(TorrentHandle.ONLY_IF_MODIFIED);
-                else active.handle.saveResumeData();
-            }
+        if (modified) {
+            // Ask the native session once for the current snapshot. Calling
+            // save_resume_data on every unchanged seed emits a failed alert each time.
+            observe(TorrentSession::resumable, (row, status) -> {
+                if (status.needSaveResume()) row.getValue().handle.saveResumeData(TorrentHandle.ONLY_IF_MODIFIED);
+            });
+            return;
         }
+        for (var active : torrents.values()) {
+            if (resumable(active) && active.handle.isValid()) active.handle.saveResumeData();
+        }
+    }
+
+    private static boolean resumable(ActiveTorrent active) {
+        return (!active.upload || active.resumeSeed) && !active.pending && active.move == null;
     }
 
     private Path resumePath(String identity) throws IOException {

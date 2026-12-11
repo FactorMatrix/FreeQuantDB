@@ -38,6 +38,11 @@ class TorrentSessionTest {
             seed.add(identity, original, sourceRoot, false, true, magnet);
             await(() -> seeding(seed, identity), "source has not checked its pieces");
             await(() -> endpoint(seed) > 0, "source TCP listener did not bind");
+            seed.saveResume(true);
+            await(() -> {
+                seed.poll();
+                return Files.isRegularFile(sourceRoot.resolve(".state/state").resolve(identity + ".fastresume"));
+            }, "successful seed did not write changed resume data");
 
             receiver.addMagnet(identity, magnet, staging);
             assertEquals(Boolean.FALSE, receiver.settings().get("close_redundant_connections"));
