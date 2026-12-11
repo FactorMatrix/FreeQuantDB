@@ -108,12 +108,11 @@ def register(cli):
         "register", "Register a dataset description from a local JSON file", _register_dataset
     ).add_argument("descriptor")
     publish = cli.add("publish", "Validate and publish local data packages", _publish)
-    publish.add_argument("dataset", help="Market-qualified dataset such as cn/stock/base")
+    publish.add_argument("dataset", help="Catalog dataset path such as cn/stock/base/1d or cn/stock/base/1m")
     publish.add_argument("input_path", nargs="?")
-    publish.add_argument("--frequency", default="1d")
     publish.add_argument("--version", type=int, default=1)
     publish.add_argument(
-        "--granularity", choices=["day", "month", "year"], help="Package frequency (default: day)"
+        "--granularity", choices=["day", "month", "year"], help="Package granularity (default: day)"
     )
     publish.add_argument("--period", help="YYYY, YYYYMM or YYYYMMDD matching the selected granularity")
     publish.add_argument("--trading-dates-file", help="JSON per-row source trading dates for minute input")
