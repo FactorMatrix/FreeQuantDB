@@ -7,6 +7,8 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.Map;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -79,18 +81,31 @@ public class CoreApplication {
                                 ManagementController management, PrintStream responses) {
         int separator = message.indexOf('\t');
         String id = separator < 0 ? "" : message.substring(0, separator + 1);
-        Object response;
+        Object result;
         try {
             CoreRequest request = mapper.readValue(message.substring(separator + 1), CoreRequest.class);
-            Object result = request instanceof ManagementController.Request command
+            result = request instanceof ManagementController.Request command
                     ? management.handle(command) : catalog.handle((CatalogController.Request) request);
-            response = Collections.singletonMap("result", result);
-        } catch (IllegalArgumentException e) {
-            response = Map.of("error", String.valueOf(e.getMessage()));
         } catch (Exception e) {
-            System.err.println("Core request failed: " + e.getClass().getSimpleName());
-            response = Map.of("error", "工作台处理请求失败。");
+            writeResponse(id, response(null, e), mapper, responses);
+            return;
         }
+        if (result instanceof CompletionStage<?> pending) {
+            pending.whenComplete((value, error) -> writeResponse(id, response(value, error), mapper, responses));
+        } else {
+            writeResponse(id, response(result, null), mapper, responses);
+        }
+    }
+
+    private static Map<String, Object> response(Object result, Throwable error) {
+        if (error == null) return Collections.singletonMap("result", result);
+        if (error instanceof CompletionException && error.getCause() != null) error = error.getCause();
+        if (error instanceof IllegalArgumentException) return Map.of("error", String.valueOf(error.getMessage()));
+        System.err.println("Core request failed: " + error.getClass().getSimpleName());
+        return Map.of("error", "工作台处理请求失败。");
+    }
+
+    private static void writeResponse(String id, Object response, ObjectMapper mapper, PrintStream responses) {
         try {
             var bytes = mapper.writeValueAsBytes(response);
             synchronized (responses) {

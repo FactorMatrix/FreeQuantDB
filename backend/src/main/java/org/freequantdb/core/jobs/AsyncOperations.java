@@ -24,6 +24,7 @@ import java.util.function.Supplier;
 @Service
 public class AsyncOperations implements ManagementDomain {
     private static final long RETENTION_NANOS = Duration.ofMinutes(10).toNanos();
+    private static final long WAIT_SECONDS = 20;
     private final ExecutorService workers = Executors.newFixedThreadPool(2);
     private final ConcurrentHashMap<String, Job> jobs = new ConcurrentHashMap<>();
     private static final class Job {
@@ -45,7 +46,7 @@ public class AsyncOperations implements ManagementDomain {
             result.put("ready", true);
             return result;
         } catch (TimeoutException ignored) {
-            // Longer I/O is polled without holding a management thread.
+            // The bridge sends the reply when the I/O completes.
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
             throw new IllegalArgumentException("Native I/O submission interrupted", error);
@@ -62,15 +63,17 @@ public class AsyncOperations implements ManagementDomain {
         Job job = jobs.get(id);
         if (job == null) throw new IllegalArgumentException("Unknown native I/O job");
         job.accessed = System.nanoTime();
-        if (!job.future.isDone()) return Map.of("ready", false);
-        jobs.remove(id, job);
-        try {
-            var result = new LinkedHashMap<>(job.future.join());
+        return job.future.copy().completeOnTimeout(null, WAIT_SECONDS, TimeUnit.SECONDS).handle((value, error) -> {
+            if (value == null && error == null) return Map.of("ready", false);
+            jobs.remove(id, job);
+            if (error != null) {
+                var cause = error instanceof CompletionException ? error.getCause() : error;
+                throw new IllegalArgumentException("Native I/O operation failed: " + cause.getMessage());
+            }
+            var result = new LinkedHashMap<>(value);
             result.put("ready", true);
             return result;
-        } catch (CompletionException error) {
-            throw new IllegalArgumentException("Native I/O operation failed: " + error.getCause().getMessage());
-        }
+        });
     }
     @PreDestroy void close() { workers.shutdownNow(); }
 }

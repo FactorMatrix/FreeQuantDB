@@ -193,6 +193,7 @@ class CoreProcess:
         self._job_callbacks = {}
         self._management_capacity = BoundedSemaphore(8)
         self._catalog_capacity = BoundedSemaphore(8)
+        self._native_wait_capacity = BoundedSemaphore(32)
         self._calendars = [Lock() for _ in range(16)]
 
     def after_fork(self):
@@ -279,8 +280,11 @@ class CoreProcess:
             params = {"generation": generation, "today": today.isoformat(), **window}
             return self.call(params, snapshot=snapshot, receiving=receiving)
 
-    def call(self, params, *, snapshot=None, receiving=None):
-        capacity = self._management_capacity if snapshot is None else self._catalog_capacity
+    def call(self, params, *, snapshot=None, receiving=None, wait_for_native=False):
+        if wait_for_native:
+            capacity = self._native_wait_capacity
+        else:
+            capacity = self._management_capacity if snapshot is None else self._catalog_capacity
         with capacity:
             for attempt in range(2):
                 channel = self.warm()
@@ -310,14 +314,12 @@ def manage(operation, arguments):
 
 
 def wait_native_job(operation, arguments):
-    """Wait without holding a management thread while Java performs native I/O."""
+    """Wait for the Java reply while regular management requests keep running."""
     job = manage(operation, arguments)
     if job.get("ready"):
         return job
-    attempts = 0
+    result_request = {"kind": "management", "operation": "async.result", "args": {"id": job["id"]}}
     while True:
-        result = manage("async.result", {"id": job["id"]})
+        result = core.call(result_request, wait_for_native=True)
         if result["ready"]:
             return result
-        time.sleep(0.002 if attempts < 4 else 0.1)
-        attempts += 1
