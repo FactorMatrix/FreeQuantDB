@@ -1,10 +1,6 @@
 package org.freequantdb.core.query;
 
-import org.apache.arrow.vector.ipc.ReadChannel;
-import org.apache.arrow.vector.ipc.message.MessageSerializer;
-import org.apache.parquet.ParquetReadOptions;
 import org.apache.parquet.column.page.PageReadStore;
-import org.apache.parquet.conf.PlainParquetConfiguration;
 import org.apache.parquet.example.data.Group;
 import org.apache.parquet.example.data.simple.convert.GroupRecordConverter;
 import org.apache.parquet.hadoop.ParquetFileReader;
@@ -18,16 +14,10 @@ import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName;
 import org.apache.parquet.schema.Type;
 
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.nio.channels.Channels;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.attribute.BasicFileAttributes;
-import java.nio.file.attribute.FileTime;
 import java.time.LocalDate;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -68,21 +58,16 @@ final class MarketParquet implements AutoCloseable {
             };
             if (!valid) throw incompatible();
         }
-        var metadata = reader.getFileMetaData().getKeyValueMetaData();
-        String arrow = metadata.get("ARROW:schema");
-        if (arrow != null) {
-            try (var source = new ReadChannel(Channels.newChannel(
-                    new ByteArrayInputStream(Base64.getDecoder().decode(arrow))))) {
-                var actual = MessageSerializer.deserializeSchema(source).getFields();
-                var expected = ArrowMarketOutput.fields(fields, timezone);
-                if (actual.size() != expected.size()) throw incompatible();
-                for (int i = 0; i < actual.size(); i++) {
-                    var a = actual.get(i);
-                    var b = expected.get(i);
-                    if (!a.getName().equals(b.getName()) || !a.getType().equals(b.getType())
-                            || a.isNullable() != b.isNullable() || a.getDictionary() != null)
-                        throw incompatible();
-                }
+        var actual = ParquetAccess.arrowSchema(reader.getFileMetaData());
+        if (actual != null) {
+            var expected = ArrowMarketOutput.fields(fields, timezone);
+            if (actual.size() != expected.size()) throw incompatible();
+            for (int i = 0; i < actual.size(); i++) {
+                var a = actual.get(i);
+                var b = expected.get(i);
+                if (!a.getName().equals(b.getName()) || !a.getType().equals(b.getType())
+                        || a.isNullable() != b.isNullable() || a.getDictionary() != null)
+                    throw incompatible();
             }
         } else if (fields.containsValue("timestamp") && !"UTC".equals(timezone)) {
             throw incompatible();
@@ -90,11 +75,9 @@ final class MarketParquet implements AutoCloseable {
     }
 
     static MarketParquet open(Path path, Map<String, String> fields, String timezone) throws IOException {
-        var attributes = Files.readAttributes(path, BasicFileAttributes.class);
-        var stamp = new Stamp(attributes.size(), attributes.lastModifiedTime(), attributes.fileKey());
+        var stamp = ParquetAccess.Stamp.read(path);
         var input = new LocalInputFile(path);
-        var options = ParquetReadOptions.builder(new PlainParquetConfiguration())
-                .withCodecFactory(new ParquetCompression()).build();
+        var options = ParquetAccess.options();
         Footer cached;
         synchronized (FOOTERS) {
             cached = FOOTERS.get(path);
@@ -132,8 +115,7 @@ final class MarketParquet implements AutoCloseable {
         }
     }
 
-    private record Stamp(long size, FileTime modified, Object key) {}
-    private record Footer(Stamp stamp, ParquetMetadata metadata, long addedAt) {}
+    private record Footer(ParquetAccess.Stamp stamp, ParquetMetadata metadata, long addedAt) {}
 
     private static IOException incompatible() {
         return new IOException("Physical column order/types differ from market contract");

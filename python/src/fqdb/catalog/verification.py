@@ -1,21 +1,18 @@
 """Compare local Parquet evidence with a catalog descriptor without contacting peers."""
 
-from datetime import date, datetime
 from functools import lru_cache
 import hashlib
 import json
 from stat import S_ISREG
 
 import pyarrow as pa
-import pyarrow.parquet as pq
 
-from ..backend.spring import manage
+from ..backend.spring import manage, wait_native_job
 from ..util import FQDBError, atomic_json, safe_path
 from .magnet_manifest import PACKAGE_STATS
 from .models import period_bounds
 from ..schema.assets import dataset_contract
 from ..schema.market import market_fields, market_primary_key
-from ..schema.trading_days import minute_day_groups
 
 _LIGHT = ("size_bytes", "fields", "rows")
 
@@ -26,16 +23,6 @@ class _ChangedDuringInspection(FQDBError):
 
 def problem(path, code, message, *, expected=None, observed=None):
     return {"path": path, "code": code, "message": message, "expected": expected, "observed": observed}
-
-
-def _date(value):
-    if isinstance(value, datetime):
-        return value.date()
-    if isinstance(value, date):
-        return value
-    if isinstance(value, str):
-        return datetime.fromisoformat(value).date()
-    raise FQDBError(f"Expected a date or timestamp, found {value!r}")
 
 
 @lru_cache(maxsize=256)
@@ -72,36 +59,6 @@ def uses_market_minute_index(dataset):
                          tuple(dataset["fields"]), (dataset["instrument_column"], dataset["time_column"]))
 
 
-def _coverage(reader, dataset, package):
-    instrument, time = dataset["instrument_column"], dataset["time_column"]
-    symbols, dates = set(), set()
-    native_index = uses_market_minute_index(dataset)
-    if native_index:
-        bounds = period_bounds(package["period_kind"], package["period"])
-        assigned = minute_day_groups(reader, *bounds)
-        if assigned:
-            dates.update(date.fromisoformat(d) for d in assigned)
-    columns = [instrument] if native_index else [instrument, time]
-    for batch in reader.iter_batches(columns=columns, batch_size=65536):
-        for symbol in batch[0].unique().to_pylist():
-            if symbol is None or symbol == "":
-                raise FQDBError("Parquet contains an empty instrument key")
-            symbols.add(symbol)
-        if not native_index:
-            dates.update(_date(value) for value in batch[1].unique().to_pylist())
-    if not symbols:
-        raise FQDBError("Parquet contains no usable instrument keys")
-    return {"instruments": len(symbols)} | (
-        {
-            "trading_days": len(dates),
-            "start_date": min(dates).isoformat(),
-            "end_date": max(dates).isoformat(),
-        }
-        if dates
-        else {}
-    )
-
-
 def _fingerprint(stat, dataset):
     return [
         stat.st_dev,
@@ -132,21 +89,18 @@ def _cached(path, fingerprint):
 
 
 def _evidence(path, dataset, package, fingerprint, deep):
-    observed = {"size_bytes": fingerprint[2]}
-    coverage_error = None
-    with pq.ParquetFile(path) as parquet:
-        observed["fields"] = parquet.schema_arrow.names
-        observed["rows"] = parquet.metadata.num_rows
-        try:
-            if observed["fields"] == dataset["fields"]:
-                validate_parquet_schema(parquet.schema_arrow, dataset)
-            if deep and {dataset["instrument_column"], dataset["time_column"]} <= set(observed["fields"]):
-                observed.update(_coverage(parquet, dataset, package))
-        except (pa.ArrowException, OSError, ValueError, TypeError) as exc:
-            coverage_error = str(exc)
+    minute = deep and uses_market_minute_index(dataset)
+    first, last = period_bounds(package["period_kind"], package["period"]) if minute else (None, None)
+    result = wait_native_job("parquet.evidence", {
+        "path": str(path), "fields": dataset["fields"], "instrument": dataset["instrument_column"],
+        "time": dataset["time_column"], "deep": deep, "minute": minute, "first": first, "last": last,
+    })
     if _fingerprint(path.stat(), dataset) != fingerprint:
         raise _ChangedDuringInspection("Parquet changed while it was being checked")
-    return {"fingerprint": fingerprint, "observed": observed, "coverage_error": coverage_error}
+    return {
+        "fingerprint": fingerprint, "observed": {"size_bytes": fingerprint[2]} | result["observed"],
+        "coverage_error": result["coverage_error"],
+    }
 
 
 def _observe(root, cache_dir, dataset, package, *, deep=False, readonly=False, include_file_stat=False):

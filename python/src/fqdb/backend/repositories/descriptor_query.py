@@ -1,24 +1,13 @@
 """Offline reads for public catalog scopes without a built-in market contract."""
 
-from base64 import b64encode
 from functools import lru_cache
-from contextlib import contextmanager
-from datetime import date, time
-from decimal import Decimal
-from hashlib import file_digest
-from math import isfinite
-import os
 
 import pandas as pd
-import pyarrow as pa
-import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from fqdb.backend.query_rules import check_dates, selection
-from fqdb.backend.spring import manage
-from fqdb.catalog.models import Entry
+from fqdb.backend.spring import manage, wait_native_job
 from fqdb.catalog.verification import validate_parquet_schema
-from fqdb.publish.paths import resolve_file
 from fqdb.util import FQDBError, day, safe_path
 from .query import MissingDataError
 
@@ -46,58 +35,32 @@ def descriptor_schema(store, index, packages):
     return None
 
 
-def _stamp(stat):
-    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+def _descriptor(index):
+    return {"fields": index["fields"], "instrument": index["instrument_column"], "time": index["time_column"]}
 
 
-@contextmanager
-def _open_package(store, index, package, *, read_dictionary=None):
-    # Authorized reads use the immutable BT snapshot. An independently copied
-    # file needs the digest in the public descriptor to prove it is that version.
-    visible = safe_path(store.root, package["file"])
-    if visible != store.root / package["file"]:
-        raise MissingDataError("Catalog Parquet paths must be canonical")
-    path = visible
-    evidence = None
-    if package["version_status"] == "current":
-        identity = Entry.from_magnet(index["dataset"], index["frequency"], package["period"], package["magnet"])
-        active = store.active_revision(identity.key)
-        if not active or active[0].info_hash != package["info_hash"]:
-            raise MissingDataError(f"Local package revision changed: {package['file']}")
-        entry, evidence = active
-        path = resolve_file(store.root, entry, immutable=True)
-        visible_stat = visible.stat()
-        if (visible_stat.st_size, visible_stat.st_mtime_ns) != (evidence["size"], evidence["mtime_ns"]):
-            raise MissingDataError(f"Local package changed: {package['file']}")
-    with path.open("rb") as source:
-        before = os.fstat(source.fileno())
-        if evidence is not None:
-            if (before.st_size, before.st_mtime_ns) != (evidence["size"], evidence["mtime_ns"]):
-                raise MissingDataError(f"Verified package bytes changed: {package['file']}")
-        elif file_digest(source, "sha256").hexdigest() != package["sha256"]:
-            raise MissingDataError(f"Local package SHA-256 differs from its descriptor: {package['file']}")
-        source.seek(0)
-        with pq.ParquetFile(source, read_dictionary=read_dictionary) as parquet:
-            schema = parquet.schema.to_arrow_schema() if read_dictionary else parquet.schema_arrow
-            validate_parquet_schema(schema, index)
-            yield parquet
-            if _stamp(before) != _stamp(path.stat()) or _stamp(before) != _stamp(os.fstat(source.fileno())):
-                raise MissingDataError(f"Local package changed while reading: {package['file']}")
+def _proof(store, package, active):
+    proof = {"root": str(store.root), "file": package["file"], "sha256": package.get("sha256")}
+    if package["version_status"] != "current":
+        return proof
+    local = active.get(package["file"])
+    if not local or local[0] != package["info_hash"]:
+        return proof | {"changed": True}
+    identity, size, modified = local
+    return proof | {"identity": identity, "size": size, "modified": modified}
 
 
-def package_instruments(store, index, package, *, known_symbols=None):
-    instrument = index["instrument_column"]
-    dictionaries = None if known_symbols else [instrument]
-    with _open_package(store, index, package, read_dictionary=dictionaries) as parquet:
-        if known_symbols:
-            return set(known_symbols)
-        symbols = set()
-        for batch in parquet.iter_batches(columns=[instrument], batch_size=65536):
-            unique = batch.column(0).unique().to_pylist()
-            if None in unique or "" in unique:
-                raise MissingDataError("Parquet contains missing instrument keys")
-            symbols.update(unique)
-        return symbols
+def package_instruments(store, index, package, *, known_symbols=None, active=None):
+    if active is None and package["version_status"] == "current":
+        active = store.active_file_evidence((index["dataset"], index["frequency"]))
+    try:
+        result = wait_native_job("descriptor.parquet_instruments", {
+            "descriptor": _descriptor(index), "evidence": _proof(store, package, active or {}),
+            "known": known_symbols or [],
+        })
+        return set(result["symbols"])
+    except FQDBError as exc:
+        raise MissingDataError(str(exc)) from exc
 
 
 def _query_packages(index, packages, first, last):
@@ -107,44 +70,7 @@ def _query_packages(index, packages, first, last):
         "start": first, "end": last,
         "packages": [{"period": p["period"], "rows": p["daily_rows"]} for p in packages],
     })
-    return [(packages[item["position"]], [date.fromisoformat(d) for d in item["days"]]) for item in chosen]
-
-
-def _matching_batches(parquet, index, columns, days, instruments, bounds):
-    instrument, time = index["instrument_column"], index["time_column"]
-    timezone_type = parquet.schema_arrow.field(time).type
-    if any(bound is not None for bound in bounds) and not pa.types.is_timestamp(timezone_type):
-        raise FQDBError("Time filters require a timestamp column")
-    allowed = pa.array(days, type=pa.date32())
-    symbols = pa.array(instruments, type=parquet.schema_arrow.field(instrument).type) if instruments else None
-    for batch in parquet.iter_batches(columns=columns, batch_size=8192):
-        moments, identities = batch.column(time), batch.column(instrument)
-        if moments.null_count or identities.null_count or pc.any(pc.equal(identities, "")).as_py():
-            raise MissingDataError("Parquet contains missing time or instrument keys")
-        matched = pc.is_in(pc.cast(moments, pa.date32()), value_set=allowed)
-        if symbols is not None:
-            matched = pc.and_(matched, pc.is_in(identities, value_set=symbols))
-        if bounds[0] is not None:
-            matched = pc.and_(matched, pc.greater_equal(moments, pa.scalar(bounds[0], type=timezone_type)))
-        if bounds[1] is not None:
-            matched = pc.and_(matched, pc.less_equal(moments, pa.scalar(bounds[1], type=timezone_type)))
-        yield batch.filter(matched)
-
-
-def _json_value(value):
-    if isinstance(value, dict):
-        return {key: _json_value(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_json_value(item) for item in value]
-    if isinstance(value, (date, time)):
-        return value.isoformat()
-    if isinstance(value, bytes):
-        return "base64:" + b64encode(value).decode("ascii")
-    if isinstance(value, Decimal) or (isinstance(value, int) and abs(value) >= 2**53):
-        return str(value)
-    if isinstance(value, float):
-        return value if isfinite(value) else None
-    return value if value is None or isinstance(value, (bool, int, str)) else str(value)
+    return [(packages[item["position"]], item["days"]) for item in chosen]
 
 
 def query_descriptor(
@@ -163,21 +89,19 @@ def query_descriptor(
     if unavailable and not allow_partial:
         raise MissingDataError(f"Missing/unverified packages={unavailable}; download or verify them first")
 
-    columns = list(dict.fromkeys([index["instrument_column"], index["time_column"], *selected]))
-    skipped, remaining, records = offset, limit + 1, []
-    for package, days in chosen:
-        if not query_candidate(package):
-            continue
-        with _open_package(store, index, package) as parquet:
-            for batch in _matching_batches(parquet, index, columns, days, posted, bounds):
-                skip = min(skipped, batch.num_rows)
-                skipped -= skip
-                take = min(remaining, batch.num_rows - skip)
-                if take:
-                    records.extend(_json_value(row) for row in batch.slice(skip, take).select(selected).to_pylist())
-                    remaining -= take
-                if not remaining:
-                    break
-        if not remaining:
-            break
-    return records[:limit], {"page_has_more": remaining == 0, "unavailable_packages": unavailable}, selected
+    ready = [(package, days) for package, days in chosen if query_candidate(package)]
+    active = {}
+    if any(p["version_status"] == "current" for p, _ in ready):
+        active = store.active_file_evidence((index["dataset"], index["frequency"]))
+    try:
+        result = wait_native_job("descriptor.parquet_page", {
+            "descriptor": _descriptor(index),
+            "packages": [{"evidence": _proof(store, p, active), "days": days} for p, days in ready],
+            "instruments": posted, "selected": selected,
+            "start": bounds[0].isoformat() if bounds[0] is not None else None,
+            "end": bounds[1].isoformat() if bounds[1] is not None else None,
+            "limit": limit, "offset": min(offset, 2**63 - 1),
+        })
+    except FQDBError as exc:
+        raise MissingDataError(str(exc)) from exc
+    return result["records"], {"page_has_more": result["hasMore"], "unavailable_packages": unavailable}, selected

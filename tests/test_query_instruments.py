@@ -7,6 +7,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
+from fqdb.backend.repositories import descriptor_query
 from fqdb.catalog.magnet_manifest import package_path
 from fqdb.demo import market_frame, market_schema
 from fqdb.publish.publisher import Publisher
@@ -72,14 +73,17 @@ def test_lists_symbols_from_a_sparse_native_package_and_excludes_an_old_revision
         sparse = _activate(owner.store, source)
         assert sparse.info_hash == rich.info_hash and sparse.symbols is None
 
-        batches = pq.ParquetFile.iter_batches
+        scan = descriptor_query.wait_native_job
+        scans = []
 
-        def instrument_column_only(self, *args, columns=None, **kwargs):
-            assert columns == ["instrument"]
-            return batches(self, *args, columns=columns, **kwargs)
+        def native_instrument_scan(operation, args):
+            if operation == "descriptor.parquet_instruments":
+                scans.append(args["descriptor"]["instrument"])
+            return scan(operation, args)
 
-        monkeypatch.setattr(pq.ParquetFile, "iter_batches", instrument_column_only)
+        monkeypatch.setattr(descriptor_query, "wait_native_job", native_instrument_scan)
         assert _suggestions(client, DATASET, "1m") == {"symbols": [SYMBOL]}
+        assert scans == ["instrument"]
         path = package_path(f"{DATASET}/1m", rich.period)
         payload = catalog.package_descriptor(path)
         descriptor = {

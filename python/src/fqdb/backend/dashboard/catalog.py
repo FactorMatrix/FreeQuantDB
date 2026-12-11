@@ -167,6 +167,7 @@ class CatalogViews:
         entries = store.entries_by_hash(
             package["info_hash"] for package in packages if package["version_status"] == "current"
         )
+        active = store.active_file_evidence((dataset, frequency)) if entries else {}
         symbols = set()
         for package in packages:
             entry = entries.get(package.get("info_hash"))
@@ -174,7 +175,7 @@ class CatalogViews:
                 continue
             known_symbols = entry.symbols if entry is not None else None
             try:
-                symbols.update(package_instruments(store, index, package, known_symbols=known_symbols))
+                symbols.update(package_instruments(store, index, package, known_symbols=known_symbols, active=active))
             except (OSError, ValueError, pa.ArrowException):
                 continue
         return {"symbols": sorted(symbols)}
