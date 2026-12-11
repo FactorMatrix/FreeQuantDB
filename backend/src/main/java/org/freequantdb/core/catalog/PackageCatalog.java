@@ -15,7 +15,7 @@ final class PackageCatalog {
     private final List<Map<String,Object>> packages;
     private Map<String,Object> summary;
 
-    Map<String,Object> summary() {
+    synchronized Map<String,Object> summary() {
         if (summary == null) summary = CatalogPresentation.scope(index, packages);
         return summary;
     }

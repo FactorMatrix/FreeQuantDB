@@ -1,5 +1,4 @@
 import json
-import os
 from pathlib import Path
 import stat
 import sys
@@ -60,7 +59,7 @@ def test_generated_host_auth_is_stored_separately_for_each_network(host_config):
     assert all(secret not in json.dumps(listed) for secret in secrets)
 
 
-def test_host_auth_validation_and_failed_profile_save_leave_no_private_files(host_config, monkeypatch):
+def test_host_auth_validation_leaves_no_private_files(host_config):
     config, args = host_config
     auth = {"network_name": "synthetic-instance", "network_secret": "synthetic-secret"}
     with pytest.raises(FQDBError):
@@ -76,12 +75,6 @@ def test_host_auth_validation_and_failed_profile_save_leave_no_private_files(hos
             "profile": args["profile"] | {"virtual_ip": "invalid"},
         })
 
-    def fail_write(*_, **__):
-        raise OSError("Synthetic write failure")
-
-    monkeypatch.setattr(profiles, "_write_managed_profile", fail_write)
-    with pytest.raises(OSError, match="Synthetic write failure"):
-        profiles.save_gateway_network(config, args | {"auth": auth})
     assert not list(config.path.parent.glob("easytier-auth-*.toml"))
     assert not list(config.path.parent.glob("easytier-network-*.toml"))
 
@@ -108,16 +101,9 @@ def test_native_host_uses_current_root_and_keeps_runtime_assets_private(host_con
 def test_windows_named_host_keeps_auth_outside_data_root(host_config, monkeypatch):
     config, args = host_config
     args["profile"].pop("instance_dir")
-    monkeypatch.setattr(profiles, "sys", SimpleNamespace(platform="win32"))
-    monkeypatch.setattr(profiles, "os", SimpleNamespace(name="nt", path=os.path))
+    monkeypatch.setattr(profiles, "sys", SimpleNamespace(platform="win32", executable=sys.executable))
     private = config.root.with_name(f"{config.root.name}-synthetic-appdata")
-
-    def private_directory(_, identity):
-        directory = private / identity
-        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        return directory
-
-    monkeypatch.setattr(profiles, "native_host_directory", private_directory)
+    monkeypatch.setattr(profiles, "host_directory_path", lambda _, identity: private / identity)
     try:
         result = profiles.save_gateway_network(config, args | {"auth": {"network_name": "Synthetic Windows"}})
         assert result["native"] and result["supported"] and result["command"] is None

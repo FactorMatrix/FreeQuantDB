@@ -68,7 +68,7 @@ public final class LocalFileEvidence {
 
     public static List<Number> stamp(Path file) throws IOException {
         try {
-            if (WINDOWS) return Windows.stamp(file);
+            if (WINDOWS) return Windows.stamp(file, false);
             var attributes = Files.readAttributes(file, "unix:dev,ino,size,lastModifiedTime,ctime,mode", NO_FOLLOW);
             int mode = (Integer) attributes.get("mode");
             if ((mode & 0170000) != 0100000) throw notRegular();
@@ -78,6 +78,14 @@ public final class LocalFileEvidence {
         } catch (NoSuchFileException error) {
             return null;
         }
+    }
+
+    static List<Number> directoryIdentity(Path directory) throws IOException {
+        if (WINDOWS) return Windows.stamp(directory, true).subList(0, 2);
+        var attributes = Files.readAttributes(directory, "unix:dev,ino,mode", NO_FOLLOW);
+        if (((Integer) attributes.get("mode") & 0170000) != 0040000)
+            throw new IOException("Expected data directory: " + directory);
+        return List.of((Number) attributes.get("dev"), unsigned((Long) attributes.get("ino")));
     }
 
     static final class NotRegular extends IllegalArgumentException {
@@ -112,7 +120,7 @@ public final class LocalFileEvidence {
             throw fileError(path, error);
         }
 
-        private static List<Number> stamp(Path path) throws IOException {
+        private static List<Number> stamp(Path path, boolean directory) throws IOException {
             // Open the final name itself with an attribute-only handle, even if it became a link.
             Pointer handle = Kernel.INSTANCE.CreateFileW(wide(path), 0, 7, null, 3, 0x02200000, null);
             if (Pointer.nativeValue(handle) == -1L || handle == null)
@@ -121,7 +129,9 @@ public final class LocalFileEvidence {
                 var info = new Info();
                 if (!Kernel.INSTANCE.GetFileInformationByHandle(handle, info))
                     throw fileError(path, Native.getLastError());
-                if ((info.attributes & (REPARSE | DIRECTORY)) != 0) throw notRegular();
+                if (directory && (info.attributes & (DIRECTORY | REPARSE)) != DIRECTORY)
+                    throw new IOException("Expected data directory: " + path);
+                if (!directory && (info.attributes & (DIRECTORY | REPARSE)) != 0) throw notRegular();
                 return List.of(Integer.toUnsignedLong(info.volume), unsigned(join(info.indexHigh, info.indexLow)),
                         join(info.sizeHigh, info.sizeLow), nanos(info.writeHigh, info.writeLow),
                         nanos(info.createdHigh, info.createdLow));

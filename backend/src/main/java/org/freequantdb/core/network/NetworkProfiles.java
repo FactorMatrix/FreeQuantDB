@@ -47,7 +47,7 @@ public class NetworkProfiles implements ManagementDomain {
         };
     }
 
-    static boolean text(Object v) {
+    public static boolean text(Object v) {
         return v instanceof String s && !s.isBlank() && s.codePoints().allMatch(c ->
                 c == ' ' || (!Character.isISOControl(c) && !Character.isSpaceChar(c)
                     && Character.getType(c) != Character.FORMAT && Character.getType(c) != Character.PRIVATE_USE
@@ -113,6 +113,13 @@ public class NetworkProfiles implements ManagementDomain {
                     "请选择 /16 至 /30 的私有 IPv4 子网，并避开隔离 NAT 网段。");
         }
         return value;
+    }
+
+    public static String subnetOfInterface(Object value) {
+        var net = cidr(value, "虚拟地址必须是带子网前缀的 IPv4 地址。", true);
+        long first = net.first();
+        return (first >>> 24) + "." + ((first >>> 16) & 255) + "." + ((first >>> 8) & 255) + "."
+                + (first & 255) + "/" + net.prefix();
     }
 
     private static Object interfaceAddress(Object value) {

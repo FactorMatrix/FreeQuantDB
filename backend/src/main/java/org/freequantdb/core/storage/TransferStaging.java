@@ -51,7 +51,7 @@ public class TransferStaging implements ManagementDomain {
         });
     }
 
-    private Map<String, Object> prepare(Path root, Map<String, Object> entry) throws IOException {
+    public Map<String, Object> prepare(Path root, Map<String, Object> entry) throws IOException {
         Path cached = SnapshotFiles.metadata(root, entry);
         Path immutable = SnapshotFiles.immutable(root, entry);
         String identity = (String) entry.get("info_hash");

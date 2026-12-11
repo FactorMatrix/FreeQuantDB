@@ -9,24 +9,14 @@ import tempfile
 import time
 import uuid
 
-from fqdb.bt.states import CHECKING, native_state
 from fqdb.bt.torrents import torrent_cache_path, check_metadata
 from fqdb.backend.spring import manage, wait_native_job
 from fqdb.backend.transfer_policy import transfer_rules
 from fqdb.catalog.magnet_manifest import package_path
 from fqdb.catalog.models import Entry
-from fqdb.layout import runtime_path
-from fqdb.publish.paths import resolve_file
 from fqdb.util import FQDBError, atomic_bytes
 
 log = logging.getLogger(__name__)
-
-
-@lru_cache(maxsize=16)
-def _preparation_plan(pending, has_preparation, job_status):
-    return manage("downloads.begin", {
-        "metadata_pending": pending, "has_preparation": has_preparation, "job_status": job_status,
-    })
 
 
 @lru_cache(maxsize=1)
@@ -45,6 +35,14 @@ class Transfers:
         self.preparation_jobs = {}
         self.last_peer_connect = 0
         self._queue_plan = None
+
+    def restart(self):
+        self.started.clear()
+        self._receiving.clear()
+        self.preparation_jobs.clear()
+        self._queue_plan = None
+        if self._authorized:
+            self.store.resume_tasks(self._authorized, _resume_transition())
 
     def activate(self, task_ids, *, queued=False):
         """Authorize downloads selected directly or through a saved subscription."""
@@ -65,26 +63,11 @@ class Transfers:
         tasks = list(tasks)
         if not tasks:
             return []
-        states = transfer_rules()["work"]
-        unauthorized = [{"id": task["id"], "status": task["status"]} for task in tasks
-                        if task["id"] not in self._authorized and task["status"] in states]
-        updates = manage("downloads.project", {"rows": unauthorized}) if unauthorized else {}
-        return [self._native_task(task) | updates.get(task["id"], {}) for task in tasks]
-
-    def _native_task(self, task):
         engine = self.owner._engine
-        identity = task["id"]
-        handle = engine.handles.get(identity) if engine is not None else None
-        if handle is None or not handle.is_valid():
-            task = task | {
-                "metrics": task.get("metrics", {})
-                | {"peers": 0, "download_rate": 0, "upload_rate": 0, "seeding": False}
-            }
-        elif task["status"] == "complete":
-            metrics = self._metrics(identity, handle.status())
-            metrics["downloaded"] = max(metrics["downloaded"], task["metrics"].get("downloaded", 0))
-            task = task | {"metrics": task["metrics"] | metrics}
-        return task
+        return manage("downloads.task_views", {
+            "tasks": tasks, "session": engine._id if engine is not None else None,
+            "authorized": list(self._authorized),
+        })
 
     def authorized_downloads(self, downloading_ids):
         """Interrupted durable downloads remain paused until authorized by this owner."""
@@ -116,107 +99,42 @@ class Transfers:
     def receiving(self):
         return bool(self._receiving)
 
-    def begin(self, task):
-        identity, body = task["id"], task["body"]
-        root = self.config.root
-        pending = identity in self.owner.engine.metadata_pending
-        preparation = self.preparation_jobs.get(identity)
-        job = self.owner.jobs.get(preparation[0]) if preparation is not None and not pending else None
-        decision = _preparation_plan(pending, preparation is not None, job["status"] if job else None)
-        if decision == "reuse_metadata":
-            self._start_attempt(task, "fetching_metadata")
-            return
-        if decision == "submit_preparation":
-            token = uuid.uuid4().hex
-            job = self.owner.jobs.submit("transfer_prepare", body | {"attempt_token": token})
-            self.preparation_jobs[identity] = (job["job_id"], token)
-            self.store.set_task(identity, status="preparing", reason=None)
-            return
-        if decision == "wait":
-            return
-        if decision == "error":
-            raise FQDBError(job["error"] or "Transfer preparation cancelled")
-        self.preparation_jobs.pop(identity, None)
-        self.owner.engine.remove(identity)
-        save = runtime_path(root, "staging") / identity
-        entry = Entry(**body["entry"])
-        cached = torrent_cache_path(root, entry)
-        status = manage("downloads.native_attempt", {"cached": cached.is_file(), "magnet": bool(entry.magnet)})
-        if status == "checking":
-            self.owner.engine.add(identity, cached, save, magnet=entry.magnet)
+    def finish_file(self, identity):
+        engine = self.owner.engine
+        result = wait_native_job("downloads.finish_attempt", {
+            "session": engine._id, "id": identity, "path": str(self.store.path), "root": str(self.store.root),
+            "enabled": self.owner.seeding.enabled, "settings": self.config.read(),
+        })
+        if result["promoted"]:
+            engine.promoted(identity)
         else:
-            self.owner.engine.add_magnet(identity, entry.magnet, save)
-        self._start_attempt(task, status)
+            engine._forget(identity)
+        if result.get("cleanup_error"):
+            log.warning("Could not finish staging cleanup for %s: %s", identity, result["cleanup_error"])
+        self._forget_complete(identity)
 
-    def _start_attempt(self, task, status):
-        self.started[task["id"]] = time.monotonic()
-        self.store.set_task(
-            task["id"],
-            status=status,
-            reason=None,
-            attempts=task["attempts"] + 1,
-        )
-
-    def finish_file(self, task, handle, status):
-        entry = Entry(**task["body"]["entry"])
-        if Path(status.save_path) != runtime_path(self.config.root, "staging") / task["id"]:
-            raise FQDBError("Completed torrent is outside its download staging directory")
-        source = Path(status.save_path) / Path(entry.file).name
-        native_size = self.owner.engine.completed_size(task["id"], entry, handle=handle)
-        entry = self.store.activate_bt(entry, source, native_size)
-        identity = task["id"]
-        try:
-            if self.owner.seeding.wants_seed(entry):
-                try:
-                    self.owner.engine.promote(
-                        identity, source, resolve_file(self.config.root, entry, immutable=True)
-                    )
-                    return
-                except Exception:
-                    # The complete local data can be restored from its final path.
-                    log.exception("Could not transition completed torrent %s to its installed path", identity)
-            self.owner.engine.remove(identity)
-            source.unlink(missing_ok=True)
-        except Exception:
-            log.warning("Could not finish staging cleanup for completed torrent %s", identity, exc_info=True)
-        finally:
-            self._complete(identity)
-
-    def _complete(self, identity, **details):
+    def _forget_complete(self, identity):
         self.owner.seeding.storage_changed(identity)
-        metrics = self.store.task(identity)["metrics"] | {"bt_pieces_verified": True} | details
-        metrics.setdefault("downloaded", 0)
-        self.store.set_task(identity, status="complete", reason=None, progress=1, metrics=metrics)
         self.started.pop(identity, None)
         self._authorized.discard(identity)
         self.owner.invalidate_overview()
 
+    def _complete(self, identity, **details):
+        self.store._storage("downloads.complete_attempt", id=identity, details=details)
+        self._forget_complete(identity)
+
     def fail(self, identity, reason, retry):
         cfg = self.config.read()
         self.preparation_jobs.pop(identity, None)
-        current = self.store.task(identity)
-        if current is None:
-            self.owner.engine.remove(identity)
-            return
-        decision = manage("downloads.failure", {
-            "retry": retry, "attempts": current["attempts"], "max_retries": cfg["max_retries"],
-            "timestamp": time.time(), "retry_interval": cfg["retry_interval"],
-        })
-        can_retry = decision["retry"]
-        # Let a delayed tracker response, BEP 9 exchange or WebRTC handshake
-        # finish during backoff. The metadata-only handle cannot request pieces.
-        if not can_retry or identity not in self.owner.engine.metadata_pending:
-            self.owner.engine.remove(identity)
-        if not can_retry:
+        engine = self.owner.engine
+        result = self.store._storage("downloads.fail_attempt", session=engine._id, id=identity, reason=reason,
+                                     retry=retry, max_retries=cfg["max_retries"], retry_interval=cfg["retry_interval"],
+                                     timestamp=time.time())
+        if result["removed"]:
+            engine._forget(identity)
+        if result["finished"]:
             self._authorized.discard(identity)
             self.started.pop(identity, None)
-        self.store.set_task(
-            identity,
-            status=decision["status"],
-            reason=reason,
-            next_retry=decision["next_retry"],
-        )
-        if not can_retry:
             self.owner.invalidate_overview()
         log.warning("Task %s: %s", identity, reason)
 
@@ -234,64 +152,41 @@ class Transfers:
         if not self._authorized:
             self._queue_plan = None
             return
-        engine = self.owner._engine
-        pending = self._authorized.intersection(engine.metadata_pending) if engine is not None else set()
+        engine = self.owner.engine
         owner, previous = self._queue_plan or (str(uuid.uuid4()), None)
         authorized = previous if previous == self._authorized else frozenset(self._authorized)
         args = {
-            "owner": owner, "pending": list(pending), "timestamp": time.time(), "max_active": cfg["max_active"],
+            "owner": owner, "session": engine._id, "timestamp": time.time(), "max_active": cfg["max_active"],
+            "scheduler": self.owner.jobs.scheduler, "preparations": self.preparation_jobs,
+            "max_retries": cfg["max_retries"], "retry_interval": cfg["retry_interval"],
         }
         if previous is None:
             args["ids"] = list(authorized)
         elif previous != authorized:
             args["add_ids"] = list(authorized - previous)
             args["remove_ids"] = list(previous - authorized)
-        page = self.store._task_storage("task_queue", **args)
-        if page.get("need_authorization"):
-            # A restarted JVM cannot inherit authorization from its predecessor.
+        result = self.store._storage("downloads.run_queue", **args)
+        if result.get("need_authorization"):
             args.pop("add_ids", None)
             args.pop("remove_ids", None)
-            page = self.store._task_storage("task_queue", **(args | {"ids": list(authorized)}))
+            result = self.store._storage("downloads.run_queue", **(args | {"ids": list(authorized)}))
         self._queue_plan = owner, authorized
-        slots = page["slots"]
-        waiting_metadata = []
-        while True:
-            for action in page["actions"]:
-                identity, status = action["id"], action["status"]
-                if identity not in self._authorized:
-                    continue
-                if status == "preparing" or (status == "queued" and slots):
-                    task = self.store.task(identity)
-                    if task is None or task["status"] != status:
-                        continue
-                    try:
-                        self.begin(task)
-                        if status == "queued":
-                            slots -= 1
-                    except Exception as exc:
-                        self.fail(identity, str(exc), retry=False)
-                elif action["pending"]:
-                    waiting_metadata.append(identity)
-            if "cursor" not in page or (not slots and not page["tail_required"]):
-                break
-            page = self.store._task_storage(
-                "task_queue_page", owner=owner, generation=page["generation"], cursor=page["cursor"], slots=slots,
-            )
-
-        # Pending metadata may occupy spare slots. It yields to authorized ready work.
-        for identity in waiting_metadata[slots:]:
-            engine.remove(identity)
-
-    def _metrics(self, identity, s):
-        return {
-            "peers": s.num_peers,
-            "download_rate": s.download_rate,
-            "upload_rate": s.upload_rate,
-            "uploaded": max(s.all_time_upload, s.total_payload_upload),
-            "downloaded": max(s.all_time_download, s.total_payload_download),
-            "seeding": s.is_seeding,
-            "save_path": s.save_path,
-        } | self.owner.engine.metadata_audit.get(identity, {})
+        for change in result["changes"]:
+            identity, action = change["id"], change["action"]
+            if action == "preparing":
+                self.preparation_jobs[identity] = change["preparation"]
+            elif action in ("start", "reuse"):
+                if action == "start":
+                    self.preparation_jobs.pop(identity, None)
+                    engine.started(identity, metadata=change["metadata"])
+                self.started[identity] = time.monotonic()
+            else:
+                engine._forget(identity)
+                if action == "failed":
+                    self.preparation_jobs.pop(identity, None)
+                    self.started.pop(identity, None)
+                    self._authorized.discard(identity)
+                    self.owner.invalidate_overview()
 
     def _native_error(self, engine, identity, reason):
         if identity in engine.uploads:
@@ -303,91 +198,51 @@ class Transfers:
         else:
             self.fail(identity, reason, retry=False)
 
-    def _observe_handle(self, engine, identity, s, ready):
-        metadata = identity in engine.metadata_pending
-        accepted = False
-        if metadata and identity in ready:
-            try:
-                accepted = engine.accept_metadata(identity, Entry(**ready[identity]["body"]["entry"]))
-            except Exception as exc:
-                self.fail(identity, f"metadata_invalid: {exc}", retry=False)
-                return
-        timestamp = time.monotonic()
-        state = native_state(s.state)
-        return {
-            "id": identity, "metadata": metadata, "accepted": accepted, "complete": s.is_seeding,
-            "elapsed": timestamp - self.started.get(identity, timestamp), "peers": s.num_peers,
-            "checking": state in CHECKING,
-            "downloading": state == "downloading", "authorized": identity in self._authorized,
-            "progress": s.progress, "metrics": self._metrics(identity, s), "rate": s.download_rate,
-            "payload_rate": s.download_payload_rate, "downloaded": s.total_payload_download,
-        }
-
     def _update_handles(self, cfg):
         engine = self.owner.engine
-        native = {}
-        for identity, handle in list(engine.handles.items()):
-            if identity in engine.uploads and identity not in engine.errors:
-                continue
-            if identity in self.owner.seeding.verifying_seeds or not handle.is_valid():
-                continue
-            if reason := engine.errors.pop(identity, None):
-                self._native_error(engine, identity, reason)
-            elif identity not in engine.uploads:
-                native[identity] = handle, handle.status()
-        metadata_ready = [identity for identity, (_, status) in native.items()
-                          if identity in engine.metadata_pending and status.has_metadata]
-        ready = {}
-        if metadata_ready:
-            ready = {identity: task for identity, task in self.store.tasks_by_ids(metadata_ready).items()
-                     if task["status"] in transfer_rules()["active"]}
-        rows = [row for identity, (_, status) in native.items()
-                if (row := self._observe_handle(engine, identity, status, ready)) is not None]
-        if not rows:
+        verifying = self.owner.seeding.verifying_seeds
+        for identity in list(engine.errors):
+            if identity not in verifying:
+                self._native_error(engine, identity, engine.errors.pop(identity))
+        if len(engine.handles) == len(engine.uploads):
             return set()
-        receiving = set()
-        decisions = self.store.observe_downloads(rows, cfg["peer_timeout"])
-        for decision in decisions:
-            identity = decision["id"]
-            handle, status = native[identity]
-            stage = decision.get("stage")
-            if retry := decision.get("retry"):
-                self.fail(identity, retry, retry=True)
-            elif stage == "complete":
-                try:
-                    if not engine.flushed_for_read(identity, handle):
-                        continue
-                    self.finish_file(self.store.task(identity), handle, status)
-                except Exception as exc:
-                    self.fail(identity, f"validation_or_storage_failed: {exc}", retry=False)
-            elif stage == "accepted" or decision.get("advance"):
-                self.started[identity] = time.monotonic()
-            if decision.get("receiving"):
-                receiving.add(identity)
-        return receiving
+        result = manage("downloads.observe_session", {
+            "session": engine._id, "path": str(self.store.path), "authorized": list(self._authorized),
+            "started": self.started, "clock": time.monotonic(), "verifying": list(verifying),
+            "peer_timeout": cfg["peer_timeout"],
+        })
+        for identity, audit in result["accepted"].items():
+            engine.metadata_pending.discard(identity)
+            engine.metadata_audit[identity] = audit
+        for failure in result["failures"]:
+            self.fail(failure["id"], failure["reason"], retry=failure["retry"])
+        for item in result["completed"]:
+            identity = item["id"]
+            try:
+                self.finish_file(identity)
+            except Exception as exc:
+                self.fail(identity, f"validation_or_storage_failed: {exc}", retry=False)
+        self.started.update(dict.fromkeys(result["advanced"], time.monotonic()))
+        return set(result["receiving"])
 
     def control(self, identity, operation):
-        if not self.store.task(identity):
-            raise FQDBError("Unknown task")
-        decision = manage("downloads.control", {"operation": operation})
         engine = self.owner._engine
-        if not decision["authorize"]:
+        authorized = identity in self._authorized
+        result = self.store._storage("downloads.control_attempt", session=engine._id if engine else None,
+                                     id=identity, operation=operation, authorized=authorized)
+        if result["authorize"]:
+            self._authorized.add(identity)
+            if not authorized:
+                self.owner.invalidate_overview()
+        else:
             self._authorized.discard(identity)
             self.started.pop(identity, None)
-            if engine is not None:
-                engine.save_resume()
-                engine.remove(identity)
-            self.store.set_task(identity, status=decision["status"])
-        else:
-            self.activate([identity])
-            if engine is not None:
-                engine.remove(identity)
-            self.store.set_task(identity, status=decision["status"], attempts=0, reason=None)
         self._receiving.discard(identity)
         if engine is not None:
+            engine._forget(identity)
             self.owner.peers.apply_upload_limit(self.config.read()["upload_limit"])
         self.preparation_jobs.pop(identity, None)
-        return self.store.task(identity)
+        return result["task"]
 
     def prepare(self, args, progress):
         entry = Entry(**args["entry"])

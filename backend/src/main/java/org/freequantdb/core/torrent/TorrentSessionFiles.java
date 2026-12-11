@@ -38,11 +38,26 @@ final class TorrentSessionFiles {
     }
 
     static TorrentInfo read(Path path) throws IOException {
+        return read(path, null, null, null);
+    }
+
+    static TorrentInfo read(Path path, String identity, String name, Long size) throws IOException {
         try (var input = Files.newInputStream(path)) {
             var bytes = input.readNBytes(TorrentValidation.MAX_METADATA + 1);
             if (bytes.length > TorrentValidation.MAX_METADATA)
                 throw new IllegalArgumentException("Torrent metadata too large");
-            return new TorrentInfo(bytes);
+            var info = new TorrentInfo(bytes);
+            try {
+                if (name != null) {
+                    var metadata = Entry.bdecode(bytes);
+                    TorrentValidation.validate(info, metadata == null ? null : TorrentValidation.get(metadata, "info"),
+                            identity, basename(name), size);
+                }
+                return info;
+            } catch (RuntimeException error) {
+                info.close();
+                throw error;
+            }
         }
     }
 

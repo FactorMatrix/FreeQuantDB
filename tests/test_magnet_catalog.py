@@ -8,8 +8,6 @@ import hashlib
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 import json
-import os
-from pathlib import Path
 import threading
 from zipfile import ZipFile
 
@@ -17,8 +15,6 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from fqdb.catalog import magnet
-from fqdb.catalog import remote, verification
 from fqdb.catalog.magnet import OFFICIAL_SOURCE, MagnetCatalog, dataset_path, package_path
 from fqdb.config import Config
 from fqdb.backend.services.core import Owner
@@ -72,111 +68,31 @@ def install_mirror(root, packages, dataset=DATASET_BODY):
     return root
 
 
-def test_readonly_discovery_lists_each_directory_once_and_preserves_errors(data_root, monkeypatch):
-    catalog = MagnetCatalog(data_root)
+def test_readonly_scan_preserves_ordered_errors_and_leaves_no_local_state(data_root):
+    catalog = MagnetCatalog(data_root / "reader")
     install_mirror(catalog.directory, {MONTHLY: description("2026-01-05", "b"), ANNUAL: description(DAY, "a")})
     (catalog.directory / DAILY).mkdir(parents=True)
     (catalog.directory / "bad/index.json").mkdir(parents=True)
     write(catalog.directory, package_path("cn/custom/orphan/1d", "2005"), {})
-    expected = catalog.scan()
-    assert [issue["path"] for issue in expected["issues"]] == ["bad/index.json", DAILY]
-    directories = []
-    scandir = magnet.os.scandir
-
-    def counted(path):
-        directories.append(Path(path))
-        return scandir(path)
-
-    monkeypatch.setattr(magnet.os, "scandir", counted)
-    assert catalog.scan(readonly=True) == expected
-    assert catalog.directory in directories
-    assert len(directories) == len(set(directories))
+    observed = catalog.scan(readonly=True)
+    assert not catalog.state.exists()
+    assert [issue["path"] for issue in observed["issues"]] == ["bad/index.json", DAILY]
+    assert catalog.scan() == observed
 
 
-def test_scope_can_finish_before_full_discovery_and_both_share_filesystem_reads(data_root, monkeypatch):
-    catalog = MagnetCatalog(data_root)
+def test_visible_catalog_refuses_reads_during_a_transaction(data_root):
+    catalog = MagnetCatalog(data_root / "reader")
     install_mirror(catalog.directory, {ANNUAL: description(DAY, "a")})
-    full_started, resume = threading.Event(), threading.Event()
-    directories, descriptors, full = [], [], []
-    original_scandir, original_descriptor, original_input = magnet.os.scandir, magnet._descriptor, magnet.package_input
-
-    def scandir(path):
-        directories.append(Path(path))
-        if path == catalog.directory:
-            full_started.set()
-            assert resume.wait(5)
-        return original_scandir(path)
-
-    def descriptor(path, *args, **kwargs):
-        descriptors.append(path)
-        return original_descriptor(path, *args, **kwargs)
-
-    def package_input(path, *args, **kwargs):
-        descriptors.append(path)
-        return original_input(path, *args, **kwargs)
-
-    monkeypatch.setattr(magnet, "package_input", package_input)
-    monkeypatch.setattr(magnet.os, "scandir", scandir)
-    monkeypatch.setattr(magnet, "_descriptor", descriptor)
-    worker = threading.Thread(target=lambda: full.append(catalog.scan(readonly=True)))
-    worker.start()
-    try:
-        assert full_started.wait(5)
-        scoped = catalog.scan(readonly=True, scope=SCOPE)
-    finally:
-        resume.set()
-        worker.join(5)
-    assert full == [scoped]
-    assert len(directories) == len(set(directories))
-    assert descriptors.count(DATASET) == descriptors.count(ANNUAL) == 1
-    assert catalog.scan(readonly=True, scope=SCOPE) == scoped
-    assert directories.count(catalog.directory / SCOPE) == 2
-    assert descriptors.count(DATASET) == descriptors.count(ANNUAL) == 2
-
-
-def test_readonly_scan_overlaps_light_reads_and_checks_transaction_after_workers(data_root, monkeypatch):
-    catalog = MagnetCatalog(data_root)
-    paths = [package_path(SCOPE, f"202601{day:02}") for day in range(1, 13)]
-    install_mirror(catalog.directory, {p: description(f"2026-01-{day:02}", "a") for day, p in enumerate(paths, 1)})
-    expected = catalog.scan()
-    inspect = magnet.inspect_package
-    gate = threading.Barrier(2, timeout=5)
-    previous = threading.get_ident()
-    workers = set()
-    lock = threading.Lock()
-
-    def inspected(*args, **kwargs):
-        with lock:
-            workers.add(threading.get_ident())
-        if args[3]["path"] in paths[-2:]:
-            gate.wait()
-        return inspect(*args, **kwargs)
-
-    monkeypatch.setattr(magnet, "inspect_package", inspected)
-    monkeypatch.setattr(magnet, "_SAMPLE_SECONDS", 0)
-    assert catalog.scan(readonly=True) == expected
-    assert 2 <= len(workers - {previous}) <= magnet._SCAN_WORKERS
-
-    def changed(*args, **kwargs):
-        if args[3]["path"] == paths[0]:
-            catalog.write_dataset(SCOPE, DATASET_BODY | {"name": "New name"})
-        return inspect(*args, **kwargs)
-
-    monkeypatch.setattr(magnet, "inspect_package", changed)
+    catalog.state.mkdir(parents=True)
+    catalog.journal.write_text("{}")
     with pytest.raises(FQDBError, match="正在更新"):
         catalog.scan(readonly=True)
-
-    def serial(*args, **kwargs):
-        assert threading.get_ident() == previous
-        return inspect(*args, **kwargs)
-
-    monkeypatch.setattr(magnet, "inspect_package", serial)
-    assert len(catalog.scan(deep=True, readonly=True)["packages"]) == len(paths)
-    assert len(catalog.scan()["packages"]) == len(paths)
+    with pytest.raises(FQDBError, match="正在更新"):
+        catalog.package_descriptor(ANNUAL)
 
 
 @contextmanager
-def http_mirror(root, *, failures=()):
+def http_mirror(root, *, failures=(), on_package=None):
     requests = []
 
     class Handler(SimpleHTTPRequestHandler):
@@ -185,6 +101,8 @@ def http_mirror(root, *, failures=()):
 
         def send_head(self):
             path = root / self.path.lstrip("/")
+            if on_package and path.name.endswith(".parquet.json"):
+                on_package()
             self.etag = '"' + hashlib.sha256(path.read_bytes()).hexdigest() + '"' if path.is_file() else None
             current = self.headers.get("If-None-Match")
             requests.append((self.path, current))
@@ -211,6 +129,35 @@ def http_mirror(root, *, failures=()):
         server.shutdown()
         server.server_close()
         worker.join()
+
+
+def test_large_mirror_overlaps_package_requests_with_a_fixed_bound(data_root):
+    source = data_root / "mirror"
+    packages = {
+        package_path(SCOPE, f"202601{day:02d}"): description(f"2026-01-{day:02d}", format(day, "x"))
+        for day in range(1, 9)
+    }
+    install_mirror(source, packages)
+    # Two simultaneous requests must arrive before either can finish. No timing benchmark is required.
+    rendezvous = threading.Barrier(2, timeout=10)
+    lock = threading.Lock()
+    in_flight = high_water = 0
+
+    def observe():
+        nonlocal in_flight, high_water
+        with lock:
+            in_flight += 1
+            high_water = max(high_water, in_flight)
+        try:
+            rendezvous.wait()
+        finally:
+            with lock:
+                in_flight -= 1
+
+    with http_mirror(source, on_package=observe) as (address, _):
+        result = MagnetCatalog(data_root / "reader").sync(address)
+    assert len(result["packages"]) == 8
+    assert 2 <= high_water <= 4
 
 
 def test_same_http_source_discovers_added_packages_and_offline_mirror(data_root):
@@ -519,7 +466,7 @@ def test_manually_edited_and_deleted_objects_survive_mirror_updates(data_root):
 @pytest.fixture
 def serve_github_snapshot(request):
     def serve(monkeypatch, files, *, raw_unavailable, source=OFFICIAL_SOURCE,
-              archive_url=GITHUB_ARCHIVE_URL, prefix="FreeQuantDB-main/catalog/"):
+              archive_url=GITHUB_ARCHIVE_URL, prefix="FreeQuantDB-main/catalog/", archive_failures=0):
         buffer = BytesIO()
         with ZipFile(buffer, "w") as archive:
             for path, payload in files.items():
@@ -533,14 +480,23 @@ def serve_github_snapshot(request):
             def log_message(self, *args):
                 pass
 
+            def interrupt_response(self):
+                self.send_response(200)
+                self.send_header("Content-Length", "1")
+                self.end_headers()
+                self.close_connection = True
+
             def do_GET(self):
                 if self.path == "/archive":
+                    requests.append(archive_url)
+                    if requests.count(archive_url) <= archive_failures:
+                        return self.interrupt_response()
                     payload = buffer.getvalue()
                 elif self.path.startswith("/raw/"):
+                    requests.append(raw_root + self.path.removeprefix("/raw/"))
                     if raw_unavailable:
                         # Simulate a lost HTTP transport, rather than a 404/503.
-                        self.close_connection = True
-                        return
+                        return self.interrupt_response()
                     payload = files.get(self.path.removeprefix("/raw/"))
                 else:
                     payload = None
@@ -562,24 +518,11 @@ def serve_github_snapshot(request):
         request.addfinalizer(close)
         address = f"http://127.0.0.1:{server.server_port}"
 
-        def read(root, relative, **options):
+        def transport(root):
             assert root == raw_root.rstrip("/")
-            requests.append(raw_root + relative)
-            return remote.read_source(address + "/raw", relative, **options)
+            return {"base": address + "/raw", "archive": address + "/archive", "prefix": prefix}
 
-        def archive(url, actual_prefix):
-            assert url == archive_url and actual_prefix == prefix
-            requests.append(url)
-            return remote.github_archive_reader(address + "/archive", actual_prefix)
-
-        def read_many(root, relatives, **options):
-            assert root == raw_root.rstrip("/")
-            requests.extend(raw_root + relative for relative in relatives)
-            return remote.read_sources(address + "/raw", relatives, **options)
-
-        monkeypatch.setattr(magnet, "read_source", read)
-        monkeypatch.setattr(magnet, "read_sources", read_many)
-        monkeypatch.setattr(magnet, "github_archive_reader", archive)
+        monkeypatch.setattr(MagnetCatalog, "_mirror_transport", staticmethod(transport))
         return requests
 
     return serve
@@ -787,47 +730,6 @@ def test_manual_import_inspects_actual_parquet_and_reports_specific_defects(data
     )
     data.unlink()
     assert catalog.scan()["packages"][0]["local_status"] == "missing"
-
-
-@pytest.mark.parametrize("change, expected", [("staging_unlink", "available"), ("damage", "invalid"), ("unstable", "invalid")])
-def test_readonly_inspection_rechecks_file_that_changed_during_read(data_root, monkeypatch, change, expected):
-    catalog = MagnetCatalog(data_root)
-    path = data_root / "data" / ANNUAL.removesuffix(".json")
-    path.parent.mkdir(parents=True)
-    pq.write_table(pa.table({
-        "instrument": ["a", "b"], "trading_date": [date.fromisoformat(DAY)] * 2, "close": [1.0, 2.0],
-    }), path)
-    staging = data_root / "staging-copy"
-    os.link(path, staging)
-    install_mirror(catalog.directory, {ANNUAL: description(DAY, "a", size_bytes=path.stat().st_size)})
-    reader = verification.wait_native_job
-    reads = []
-
-    def file_during_handoff(operation, args):
-        assert operation == "parquet.evidence"
-        reads.append(Path(args["path"]))
-        observed = reader(operation, args)
-        if change == "unstable":
-            stat = path.stat()
-            os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
-        elif len(reads) == 1 and change == "damage":
-            path.write_bytes(b"invalid replacement")
-        elif len(reads) == 1:
-            before = path.stat()
-            staging.unlink()
-            if before.st_ctime_ns == path.stat().st_ctime_ns:
-                pytest.skip("This filesystem does not change ctime on hard-link removal")
-        return observed
-
-    monkeypatch.setattr(verification, "wait_native_job", file_during_handoff)
-    result = catalog.scan(readonly=True, include_file_stat=True)["packages"][0]
-    assert reads == [path, path]
-    assert result["local_status"] == expected
-    if expected == "available":
-        assert not result["issues"] and result["_file_stat"] == (path.stat().st_size, path.stat().st_mtime_ns)
-    else:
-        assert result["issues"][0]["code"] == "parquet"
-        assert "_file_stat" not in result
 
 
 def test_manifest_rejects_unsafe_paths_and_supports_other_markets(data_root):

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from functools import lru_cache
-import json
 import os
 import subprocess
 import sys
@@ -19,7 +18,7 @@ from ..config import Config
 from ..layout import runtime_path
 from ..util import FQDBError
 from fqdb.backend.services.actions import starts_worker
-from fqdb.backend.spring import manage
+from fqdb.backend.spring import core, manage, wait_native_job
 
 
 class _WorkerStopping(FQDBError):
@@ -47,91 +46,31 @@ def _check_stopping(response):
 
 class Client:
     def __init__(self, root=None):
-        self.config = Config(root).ensure()
+        self.config = (root if isinstance(root, Config) else Config(root)).ensure()
 
     def endpoint(self):
         self.config.check_available()
-        path = runtime_path(self.config.root, "state") / "service.json"
-        if not path.exists():
-            return None
-        try:
-            value = json.loads(path.read_text())
-            with httpx.Client(trust_env=False, timeout=1) as c:
-                response = c.get(
-                    value["url"] + "/api/health", headers={"Authorization": "Bearer " + value["token"]}
-                )
-                if response.is_success and response.json().get("data_dir") == str(self.config.root):
-                    return value
-        except (ValueError, KeyError, TypeError, httpx.HTTPError, OSError):
-            pass
-        return None
+        return manage("worker.endpoint", {"root": str(self.config.root)})
+
+    def _spawn(self, request):
+        flags = ({"start_new_session": True} if os.name != "nt" else
+                 {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS})
+        with (runtime_path(self.config.root, "logs") / "service.log").open("ab") as log:
+            process = subprocess.Popen(
+                [sys.executable, "-m", "fqdb.service.daemon", "--data-dir", str(self.config.root), "--port", str(request["port"])],
+                stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=os.environ | {"FQDB_AUTOSTART": "0"}, **flags,
+            )
+        threading.Thread(target=process.wait, name="fqdb-worker-exit", daemon=True).start()
+        return process.pid
 
     def ensure(self, port=0):
-        """Explicitly start a worker; without activated work it stops when idle.
-
-        The dashboard requires a separate gateway lease. Ordinary RPC and local
-        reads do not use this entry point.
-        """
-        if not isinstance(port, int) or isinstance(port, bool) or not 0 <= port <= 65535:
-            raise FQDBError("Service port must be an integer between 0 and 65535")
-        endpoint = self.endpoint()
-        if endpoint:
-            return endpoint
-        deadline = time.monotonic() + 45
-        with FileLock(runtime_path(self.config.root, "state") / "startup.lock", timeout=45):
-            ownership = FileLock(runtime_path(self.config.root, "state") / "service.lock")
-            while time.monotonic() < deadline:
-                endpoint = self.endpoint()
-                if endpoint:
-                    return endpoint
-                try:
-                    ownership.acquire(timeout=0)
-                    ownership.release()
-                    break
-                except Timeout:
-                    time.sleep(0.1)
-            else:
-                raise FQDBError("Existing owner has not finished stopping; inspect service.log")
-            options = (
-                {"start_new_session": True}
-                if os.name != "nt"
-                else {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS}
-            )
-            with open(runtime_path(self.config.root, "logs") / "service.log", "ab") as log:
-                process = subprocess.Popen(
-                    [
-                        sys.executable,
-                        "-m",
-                        "fqdb.service.daemon",
-                        "--data-dir",
-                        str(self.config.root),
-                        "--port",
-                        str(port),
-                    ],
-                    stdin=subprocess.DEVNULL,
-                    stdout=log,
-                    stderr=log,
-                    env=os.environ | {"FQDB_AUTOSTART": "0"},
-                    **options,
-                )
-            while time.monotonic() < deadline and process.poll() is None:
-                endpoint = self.endpoint()
-                if endpoint:
-                    # Reap child exits while the SDK stays alive. The worker may
-                    # outlive this process only for explicitly activated work.
-                    threading.Thread(target=process.wait, name="fqdb-worker-exit", daemon=True).start()
-                    return endpoint
-                time.sleep(0.1)
-            if process.poll() is None:
-                process.terminate()
-                try:
-                    process.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait(timeout=10)
-        raise FQDBError(
-            f"Service failed to start; see {runtime_path(self.config.root, 'logs') / 'service.log'}"
-        )
+        """Start the data-root owner and return its verified local endpoint."""
+        self.config.check_available()
+        callback = core.register_job_callback(self._spawn)
+        try:
+            return wait_native_job("worker.start", {"root": str(self.config.root), "port": port, "callback": callback})["endpoint"]
+        finally:
+            core.unregister_job_callback(callback)
 
     @contextmanager
     def _local(self):
@@ -282,12 +221,7 @@ class Client:
             if route.path == "/api/reports":
                 return owner.store.reports()
             if route.path == "/api/logs":
-                log = runtime_path(self.config.root, "logs") / "service.log"
-                if not log.exists():
-                    return {"text": "No service has been started"}
-                with log.open("rb") as f:
-                    f.seek(max(0, log.stat().st_size - 32000))
-                    return {"text": f.read().decode(errors="replace")}
+                return manage("worker.logs", {"root": str(self.config.root), "foreground": False})
             if route.path.startswith("/api/console/"):
                 from fqdb.backend.dashboard import Dashboard
 

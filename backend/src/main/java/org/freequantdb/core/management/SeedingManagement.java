@@ -186,13 +186,21 @@ public class SeedingManagement implements ManagementDomain {
     private record Candidate(String id, String scope, String first, String last) {}
     private record Selection(Set<String> scopes, String start, String end, List<Candidate> entries) {}
 
+    public static boolean selected(Map<String, Object> entry, Map<?, ?> settings) {
+        var scopes = (List<?>) settings.get("provider_scopes");
+        return included(entry.get("dataset") + "/" + entry.get("frequency"), (String) entry.get("start_date"),
+                (String) entry.get("end_date"), scopes, (String) settings.get("provider_start"), (String) settings.get("provider_end"));
+    }
+
+    private static boolean included(String scope, String first, String last, java.util.Collection<?> scopes, String start, String end) {
+        return (scopes.isEmpty() || scopes.contains(scope)) && (first == null || start == null || first.compareTo(start) >= 0)
+                && (last == null || end == null || last.compareTo(end) <= 0);
+    }
+
     private static List<String> select(Selection input) {
         List<String> selected = new ArrayList<>();
         for (Candidate p : input.entries()) {
-            if (!input.scopes().isEmpty() && !input.scopes().contains(p.scope())) continue;
-            if (p.first() != null && input.start() != null && p.first().compareTo(input.start()) < 0) continue;
-            if (p.last() != null && input.end() != null && p.last().compareTo(input.end()) > 0) continue;
-            selected.add(p.id());
+            if (included(p.scope(), p.first(), p.last(), input.scopes(), input.start(), input.end())) selected.add(p.id());
         }
         return selected;
     }
@@ -226,10 +234,14 @@ public class SeedingManagement implements ManagementDomain {
         return p.nativeError() ? "data_invalid" : null;
     }
 
+    public static int restoreLimit(boolean automatic, int available) {
+        return automatic ? Math.min(available, AUTO_RESTORE_BATCH) : available;
+    }
+
     private record Restore(int available, boolean automatic) {}
 
     private static Map<String, Object> restore(Restore input) {
-        int count = input.automatic() ? Math.min(input.available(), AUTO_RESTORE_BATCH) : input.available();
+        int count = restoreLimit(input.automatic(), input.available());
         return Map.of("count", count, "pending", count < input.available());
     }
 

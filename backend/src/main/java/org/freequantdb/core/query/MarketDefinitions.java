@@ -19,13 +19,42 @@ public final class MarketDefinitions implements ManagementDomain {
     private static final Pattern FREQUENCY = Pattern.compile("[a-z0-9_-]+");
     private final List<?> limitAssets;
     private final Map<?, ?> fields;
+    private final Map<?, ?> markets;
 
     public MarketDefinitions(ObjectMapper mapper) throws IOException {
         try (var resource = MarketDefinitions.class.getResourceAsStream("/org/freequantdb/core/market-contracts.json")) {
             Map<String, Object> data = mapper.readValue(resource, new TypeReference<>() {});
             limitAssets = (List<?>) data.get("price_limit_assets");
             fields = (Map<?, ?>) data.get("fields");
+            markets = (Map<?, ?>) data.get("markets");
         }
+    }
+
+    public boolean supports(String dataset, Object frequency) {
+        if (dataset == null || !DATASET.matcher(dataset).matches()) return false;
+        var parts = dataset.split("/");
+        return markets.get(parts[0]) instanceof Map<?, ?> market
+                && market.get("assets") instanceof Map<?, ?> assets
+                && assets.get(parts[1]) instanceof Map<?, ?> spec
+                && ((List<?>) spec.get("data_types")).contains(parts[2])
+                && ((List<?>) spec.get("frequencies")).contains(frequency);
+    }
+
+    public boolean usesMinuteIndex(Map<String, Object> index) {
+        if (!"1m".equals(index.get("frequency")) || "event".equals(index.get("kind"))) return false;
+        if (!(markets.get(index.get("market")) instanceof Map<?, ?> market)
+                || !(market.get("assets") instanceof Map<?, ?> assets)
+                || !(assets.get(index.get("asset")) instanceof Map<?, ?> spec)
+                || !((List<?>) spec.get("frequencies")).contains("1m")
+                || !((List<?>) spec.get("data_types")).contains(index.get("data_type"))) return false;
+        var wanted = (Map<?, ?>) fields.get(form("1m", (String) index.get("asset"), false));
+        return List.copyOf(wanted.keySet()).equals(index.get("fields"))
+                && "instrument".equals(index.get("instrument_column")) && "datetime".equals(index.get("time_column"));
+    }
+
+    @SuppressWarnings("unchecked")
+    Map<String, String> columns(String frequency, String asset, boolean limits) {
+        return (Map<String, String>) fields.get(form(frequency, asset, limits));
     }
 
     boolean supportsLimits(String asset) { return limitAssets.contains(asset); }

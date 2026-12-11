@@ -1,0 +1,434 @@
+package org.freequantdb.core.torrent;
+
+import org.freequantdb.core.management.DownloadManagement;
+import org.freequantdb.core.jobs.AsyncOperations;
+import org.freequantdb.core.management.ManagementDomain;
+import org.freequantdb.core.management.JobScheduler;
+import org.freequantdb.core.storage.TaskStorage;
+import org.freequantdb.core.storage.SnapshotFiles;
+import org.freequantdb.core.storage.WorkerRoot;
+import org.freequantdb.core.management.SeedingManagement;
+import org.springframework.stereotype.Service;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+/** Drives native metadata admission and persists one coherent batch of download progress. */
+@Service
+public class TransferWorker implements ManagementDomain {
+    private final TorrentSessions sessions;
+    private final TaskStorage storage;
+
+    private final DownloadManagement downloads;
+    private final JobScheduler jobs;
+    private final AsyncOperations io;
+    private final SnapshotFiles snapshots;
+
+    public TransferWorker(TorrentSessions sessions, TaskStorage storage, DownloadManagement downloads, JobScheduler jobs, AsyncOperations io, SnapshotFiles snapshots) {
+        this.sessions = sessions;
+        this.storage = storage;
+        this.downloads = downloads;
+        this.jobs = jobs;
+        this.io = io;
+        this.snapshots = snapshots;
+    }
+
+    @Override public Set<String> operations() {
+        return Set.of("downloads.observe_session", "downloads.task_views", "downloads.start_attempt",
+                "downloads.fail_attempt", "downloads.control_attempt", "downloads.complete_attempt", "downloads.finish_attempt", "downloads.run_queue", "seeding.verify_start", "seeding.verify_wait");
+    }
+
+    @Override public Object handle(String operation, Map<String, Object> args) {
+        String id = (String) args.get("session");
+        if (operation.equals("downloads.finish_attempt")) {
+            var root = new WorkerRoot(Path.of((String) args.get("root")));
+            root.requireDatabase(Path.of((String) args.get("path")));
+            return io.submit(() -> finishAttempt(id, root, args));
+        }
+        if (operation.equals("seeding.verify_wait")) return io.submit(() -> awaitSeed(id, (String) args.get("id")));
+        if (id == null) return dispatch(operation, args, null);
+        return sessions.withSession(id, session -> dispatch(operation, args, session));
+    }
+
+    private Object dispatch(String operation, Map<String, Object> args, TorrentSession session) {
+        return switch (operation) {
+            case "downloads.task_views" -> taskViews(session, args);
+            case "downloads.run_queue" -> runQueue(session, args);
+            case "seeding.verify_start" -> verifySeed(session, args);
+            case "downloads.observe_session" -> observe(session, args);
+            case "downloads.start_attempt" -> startAttempt(session, args);
+            case "downloads.fail_attempt" -> failAttempt(session, args);
+            case "downloads.control_attempt" -> controlAttempt(session, args);
+            case "downloads.complete_attempt" -> completeAttempt(args);
+            default -> throw new IllegalArgumentException("Unknown transfer worker operation");
+        };
+    }
+
+    private record FlushedFile(Path path, long size) {}
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> finishAttempt(String sessionId, WorkerRoot guard, Map<String, Object> args) {
+        String id = (String) args.get("id");
+        var task = stored(args, id);
+        if (task == null) throw new IllegalArgumentException("Selected transfer task no longer exists");
+        var entry = (Map<String, Object>) ((Map<?, ?>) task.get("body")).get("entry");
+        Path root = guard.checked();
+        var manifest = manifest(id, entry);
+        var flushed = sessions.withSession(sessionId, session -> {
+            if (!session.rootedAt(root)) throw new IllegalArgumentException("Unknown BitTorrent session");
+            try {
+                return new FlushedFile(session.completedFile(manifest), session.validateCompleted(manifest));
+            } catch (IOException error) {
+                throw new IllegalArgumentException("Completed torrent storage unavailable", error);
+            }
+        });
+        try {
+            var installed = snapshots.acceptDownload(root, entry, flushed.path(), flushed.size());
+            boolean share = Boolean.TRUE.equals(args.get("enabled"))
+                    && SeedingManagement.selected(installed, (Map<?, ?>) args.get("settings"));
+            var result = sessions.withSession(sessionId, session -> {
+                if (share) {
+                    try {
+                        session.promote(id, flushed.path(), SnapshotFiles.immutable(root, installed));
+                        return Map.<String, Object>of("promoted", true);
+                    } catch (IOException | RuntimeException error) {
+                        java.util.logging.Logger.getLogger(TransferWorker.class.getName()).log(java.util.logging.Level.WARNING,
+                                "Could not promote completed torrent " + id, error);
+                    }
+                }
+                try {
+                    session.remove(id);
+                    java.nio.file.Files.deleteIfExists(flushed.path());
+                    return Map.<String, Object>of("promoted", false);
+                } catch (IOException | RuntimeException error) {
+                    return Map.<String, Object>of("promoted", false, "cleanup_error", String.valueOf(error.getMessage()));
+                }
+            });
+            guard.checked();
+            completeAttempt(Map.of("path", args.get("path"), "id", id, "details", Map.of()));
+            return result;
+        } catch (IOException error) {
+            throw new IllegalArgumentException("Cannot install native-complete file: " + error.getMessage(), error);
+        }
+    }
+
+    private boolean verifySeed(TorrentSession session, Map<String, Object> args) {
+        var entry = (Map<?, ?>) args.get("entry");
+        String id = (String) entry.get("info_hash");
+        var task = stored(args, id);
+        if (task != null && !DownloadManagement.permitsLocalVerification(task.get("status")))
+            throw new IllegalArgumentException("Pause or cancel the active download before publishing the same content");
+        try {
+            session.verifySeed(manifest(id, entry));
+            return true;
+        } catch (IOException error) {
+            throw new IllegalArgumentException("Seed verification could not start: " + error.getMessage(), error);
+        }
+    }
+
+    private Map<String, Object> awaitSeed(String session, String id) {
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(60);
+        try {
+            while (System.nanoTime() < deadline) {
+                if (sessions.withSession(session, nativeSession -> nativeSession.seedVerified(id))) return Map.of("verified", true);
+                Thread.sleep(50);
+            }
+            throw new IllegalArgumentException("Local libtorrent seed verification timed out; catalog not published");
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            throw new IllegalArgumentException("Seed verification interrupted", error);
+        } finally {
+            sessions.withSession(session, nativeSession -> { nativeSession.finishSeedVerification(id); return true; });
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> runQueue(TorrentSession session, Map<String, Object> args) {
+        var query = new HashMap<String, Object>(args);
+        query.put("pending", List.copyOf(session.metadataLookups()));
+        var page = (Map<String, Object>) storage.handle("storage.task_queue", query);
+        if (Boolean.TRUE.equals(page.get("need_authorization"))) return page;
+        int slots = ((Number) page.get("slots")).intValue();
+        var preparations = (Map<String, Object>) args.get("preparations");
+        var outcomes = new ArrayList<Map<String, Object>>();
+        var waiting = new ArrayList<String>();
+        while (true) {
+            for (var action : (List<Map<String, Object>>) page.get("actions")) {
+                String id = (String) action.get("id"), state = (String) action.get("status");
+                if ("preparing".equals(state) || "queued".equals(state) && slots > 0) {
+                    var task = stored(args, id);
+                    if (task == null || !state.equals(task.get("status"))) continue;
+                    var attempt = new HashMap<String, Object>();
+                    attempt.put("path", args.get("path"));
+                    attempt.put("scheduler", args.get("scheduler"));
+                    attempt.put("task", task);
+                    attempt.put("preparation", preparations.get(id));
+                    try {
+                        var update = new LinkedHashMap<>(startAttempt(session, attempt));
+                        if (!"wait".equals(update.get("action"))) {
+                            update.put("id", id);
+                            outcomes.add(update);
+                        }
+                        if ("queued".equals(state)) slots--;
+                    } catch (RuntimeException error) {
+                        var failure = new HashMap<>(args);
+                        failure.put("id", id);
+                        failure.put("reason", String.valueOf(error.getMessage()));
+                        failure.put("retry", false);
+                        failAttempt(session, failure);
+                        outcomes.add(Map.of("id", id, "action", "failed"));
+                    }
+                } else if (Boolean.TRUE.equals(action.get("pending"))) waiting.add(id);
+            }
+            if (!page.containsKey("cursor") || slots == 0 && !Boolean.TRUE.equals(page.get("tail_required"))) break;
+            page = (Map<String, Object>) storage.handle("storage.task_queue_page", Map.of("path", args.get("path"),
+                    "owner", args.get("owner"), "generation", page.get("generation"), "cursor", page.get("cursor"),
+                    "slots", slots));
+        }
+        for (int index = slots; index < waiting.size(); index++) {
+            String id = waiting.get(index);
+            session.remove(id);
+            outcomes.add(Map.of("id", id, "action", "yield"));
+        }
+        return Map.of("changes", outcomes);
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> stored(Map<String, Object> args, String id) {
+        return (Map<String, Object>) storage.handle("storage.task_get", Map.of("path", args.get("path"), "id", id));
+    }
+
+    private void update(Map<String, Object> args, String id, Map<String, Object> values) {
+        storage.handle("storage.task_set", Map.of("path", args.get("path"), "id", id, "values", values));
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> startAttempt(TorrentSession session, Map<String, Object> args) {
+        var task = (Map<String, Object>) args.get("task");
+        String id = (String) task.get("id"), scheduler = (String) args.get("scheduler");
+        var body = (Map<String, Object>) task.get("body");
+        boolean pending = session.valid(id) && session.pending(id);
+        var preparation = (List<?>) args.get("preparation");
+        var job = !pending && preparation != null ? (Map<?, ?>) jobs.handle("jobs.scheduler_get",
+                Map.of("scheduler", scheduler, "id", preparation.get(0))) : Map.of();
+        var facts = new HashMap<String, Object>();
+        facts.put("metadata_pending", pending);
+        facts.put("has_preparation", preparation != null);
+        facts.put("job_status", job.get("status"));
+        var decision = (String) downloads.handle("downloads.begin", facts);
+        var values = new LinkedHashMap<String, Object>();
+        values.put("reason", null);
+        if (decision.equals("wait")) return Map.of("action", "wait");
+        if (decision.equals("error")) {
+            throw new IllegalArgumentException(job.get("error") == null ? "Transfer preparation cancelled" : (String) job.get("error"));
+        }
+        if (decision.equals("submit_preparation")) {
+            var input = new LinkedHashMap<>(body);
+            String token = UUID.randomUUID().toString().replace("-", "");
+            input.put("attempt_token", token);
+            var submitted = (Map<?, ?>) jobs.handle("jobs.scheduler_submit", Map.of("scheduler", scheduler,
+                    "kind", "transfer_prepare", "args", input));
+            values.put("status", "preparing");
+            update(args, id, values);
+            return Map.of("action", "preparing", "preparation", List.of(submitted.get("job_id"), token));
+        }
+        if (!pending) {
+            var entry = (Map<?, ?>) body.get("entry");
+            if (!id.equals(entry.get("info_hash"))) throw new IllegalArgumentException("Task and torrent identities differ");
+            try {
+                var manifest = manifest(id, entry);
+                session.startDownload(manifest);
+                pending = session.pending(id);
+            } catch (IOException error) {
+                throw new IllegalArgumentException("BitTorrent storage operation failed: " + error.getMessage(), error);
+            }
+        }
+        values.put("status", pending ? "fetching_metadata" : "checking");
+        values.put("attempts", ((Number) task.get("attempts")).intValue() + 1);
+        update(args, id, values);
+        return Map.of("action", decision.equals("reuse_metadata") ? "reuse" : "start", "metadata", pending);
+    }
+
+    private static TorrentSession.Manifest manifest(String id, Map<?, ?> entry) {
+        return new TorrentSession.Manifest(id, Path.of((String) entry.get("file")).getFileName().toString(),
+                entry.get("size") instanceof Number size ? size.longValue() : null, (String) entry.get("magnet"));
+    }
+
+    private Map<String, Object> failAttempt(TorrentSession session, Map<String, Object> args) {
+        String id = (String) args.get("id");
+        var task = stored(args, id);
+        if (task == null) {
+            session.remove(id);
+            return Map.of("removed", true, "finished", false);
+        }
+        var decision = (Map<?, ?>) downloads.handle("downloads.failure", Map.of("retry", args.get("retry"),
+                "attempts", task.get("attempts"), "max_retries", args.get("max_retries"), "timestamp", args.get("timestamp"),
+                "retry_interval", args.get("retry_interval")));
+        boolean finished = !Boolean.TRUE.equals(decision.get("retry"));
+        boolean remove = finished || !session.valid(id) || !session.pending(id);
+        if (remove) session.remove(id);
+        update(args, id, Map.of("status", decision.get("status"), "reason", args.get("reason"), "next_retry", decision.get("next_retry")));
+        return Map.of("removed", remove, "finished", finished);
+    }
+
+    private Map<String, Object> controlAttempt(TorrentSession session, Map<String, Object> args) {
+        String id = (String) args.get("id");
+        if (stored(args, id) == null) throw new IllegalArgumentException("Unknown task");
+        var decision = (Map<?, ?>) downloads.handle("downloads.control", args);
+        boolean authorize = Boolean.TRUE.equals(decision.get("authorize"));
+        var values = new LinkedHashMap<String, Object>();
+        values.put("status", decision.get("status"));
+        if (authorize) {
+            if (!Boolean.TRUE.equals(args.get("authorized"))) storage.handle("storage.task_resume", Map.of(
+                    "path", args.get("path"), "ids", List.of(id), "transition", downloads.handle("downloads.resume", Map.of())));
+            values.put("reason", null);
+            values.put("attempts", 0);
+        } else if (session != null) session.saveResume(false);
+        if (session != null) session.remove(id);
+        update(args, id, values);
+        return Map.of("authorize", authorize, "task", stored(args, id));
+    }
+
+    @SuppressWarnings("unchecked")
+    private boolean completeAttempt(Map<String, Object> args) {
+        String id = (String) args.get("id");
+        var task = stored(args, id);
+        var metrics = new HashMap<>((Map<String, Object>) task.get("metrics"));
+        metrics.put("bt_pieces_verified", true);
+        metrics.putAll((Map<String, Object>) args.get("details"));
+        metrics.putIfAbsent("downloaded", 0);
+        var fields = new HashMap<String, Object>();
+        fields.put("reason", null);
+        fields.put("status", "complete");
+        fields.put("metrics", metrics);
+        fields.put("progress", 1);
+        update(args, id, fields);
+        return true;
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> taskViews(TorrentSession session, Map<String, Object> args) {
+        var tasks = (List<Map<String, Object>>) args.get("tasks");
+        var authorized = new HashSet<>((List<?>) args.get("authorized"));
+        var complete = tasks.stream().filter(task -> "complete".equals(task.get("status"))).map(task -> task.get("id")).toList();
+        var live = session == null || complete.isEmpty() ? Map.of() : session.statuses(complete);
+        var views = new ArrayList<Map<String, Object>>(tasks.size());
+        for (var task : tasks) {
+            String identity = (String) task.get("id");
+            var view = new LinkedHashMap<>(task);
+            if (!authorized.contains(identity) && DownloadManagement.needsAuthorization(task.get("status"))) {
+                view.put("status", "paused");
+                view.put("reason", "manual_resume_required");
+            }
+            var metrics = new LinkedHashMap<>((Map<String, Object>) task.getOrDefault("metrics", Map.of()));
+            if (session == null || !session.valid(identity)) {
+                metrics.putAll(Map.of("peers", 0, "download_rate", 0, "upload_rate", 0, "seeding", false));
+            } else if (live.get(identity) instanceof Map<?, ?> state) {
+                long previous = ((Number) metrics.getOrDefault("downloaded", 0)).longValue();
+                metrics.putAll(metrics(session, identity, state));
+                metrics.put("downloaded", Math.max(previous, ((Number) metrics.get("downloaded")).longValue()));
+            }
+            view.put("metrics", metrics);
+            views.add(view);
+        }
+        return views;
+    }
+
+    private Map<String, Object> observe(TorrentSession session, Map<String, Object> args) {
+        var states = session.downloadStatuses(new HashSet<>((List<?>) args.get("verifying")));
+        var ready = metadataReady(session, states, args.get("path"));
+        var allowed = new HashSet<>((List<?>) args.get("authorized"));
+        var starts = (Map<?, ?>) args.get("started");
+        double now = ((Number) args.get("clock")).doubleValue();
+        var rows = new ArrayList<Map<String, Object>>();
+        var failures = new ArrayList<Map<String, Object>>();
+        var accepted = new HashMap<String, Object>();
+        for (var entry : states.entrySet()) {
+            String id = entry.getKey();
+            var state = entry.getValue();
+            boolean metadata = session.pending(id);
+            if (ready.containsKey(id)) {
+                try {
+                    if (session.acceptMetadata(ready.get(id))) accepted.put(id, session.metadataAudit(id));
+                } catch (RuntimeException | IOException error) {
+                    failures.add(Map.of("id", id, "reason", "metadata_invalid: " + error.getMessage(), "retry", false));
+                    continue;
+                }
+            }
+            double elapsed = starts.get(id) instanceof Number start ? now - start.doubleValue() : 0;
+            Object nativeState = state.get("state");
+            rows.add(Map.ofEntries(
+                    Map.entry("id", id), Map.entry("metadata", metadata), Map.entry("accepted", accepted.containsKey(id)),
+                    Map.entry("complete", state.get("is_seeding")), Map.entry("elapsed", elapsed),
+                    Map.entry("peers", state.get("num_peers")),
+                    Map.entry("checking", "CHECKING_FILES".equals(nativeState) || "CHECKING_RESUME_DATA".equals(nativeState)),
+                    Map.entry("downloading", "DOWNLOADING".equals(nativeState)), Map.entry("authorized", allowed.contains(id)),
+                    Map.entry("progress", state.get("progress")), Map.entry("metrics", metrics(session, id, state)),
+                    Map.entry("rate", state.get("download_rate")), Map.entry("payload_rate", state.get("download_payload_rate")),
+                    Map.entry("downloaded", state.get("total_payload_download"))));
+        }
+        var advance = new ArrayList<String>();
+        var receiving = new ArrayList<String>();
+        var completed = new ArrayList<Map<String, Object>>();
+        if (!rows.isEmpty()) {
+            var argsForStorage = Map.of("path", args.get("path"), "peer_timeout", args.get("peer_timeout"), "rows", (Object) rows);
+            var decisions = (List<?>) storage.handle("storage.task_observe", argsForStorage);
+            for (Object value : decisions) {
+                var decision = (Map<?, ?>) value;
+                String id = (String) decision.get("id");
+                if (decision.get("retry") instanceof String reason) failures.add(Map.of("id", id, "reason", reason, "retry", true));
+                else if ("complete".equals(decision.get("stage"))) {
+                    try {
+                        if (session.flushed(id)) completed.add(Map.of("id", id));
+                    } catch (RuntimeException error) {
+                        failures.add(Map.of("id", id, "reason", "validation_or_storage_failed: " + error.getMessage(), "retry", false));
+                    }
+                } else if ("accepted".equals(decision.get("stage")) || Boolean.TRUE.equals(decision.get("advance"))) advance.add(id);
+                if (Boolean.TRUE.equals(decision.get("receiving"))) receiving.add(id);
+            }
+        }
+        return Map.of("accepted", accepted, "failures", failures, "completed", completed,
+                "advanced", advance, "receiving", receiving);
+    }
+
+    private Map<String, TorrentSession.Manifest> metadataReady(TorrentSession session,
+            Map<String, Map<String, Object>> states, Object database) {
+        var ids = states.entrySet().stream().filter(row -> session.pending(row.getKey()) && Boolean.TRUE.equals(row.getValue().get("has_metadata")))
+                .map(Map.Entry::getKey).toList();
+        if (ids.isEmpty()) return Map.of();
+        var tasks = (List<?>) storage.handle("storage.task_by_ids", Map.of("path", database, "ids", ids));
+        var manifests = new HashMap<String, TorrentSession.Manifest>();
+        for (Object item : tasks) {
+            var task = (Map<?, ?>) item;
+            if (!DownloadManagement.activeStates().contains(task.get("status"))) continue;
+            var entry = (Map<?, ?>) ((Map<?, ?>) task.get("body")).get("entry");
+            String id = (String) task.get("id");
+            manifests.put(id, manifest(id, entry));
+        }
+        return manifests;
+    }
+
+    private static Map<String, Object> metrics(TorrentSession session, String id, Map<?, ?> state) {
+        var result = new HashMap<>(session.metadataAudit(id));
+        result.put("peers", state.get("num_peers"));
+        result.put("download_rate", state.get("download_rate"));
+        result.put("upload_rate", state.get("upload_rate"));
+        result.put("uploaded", maximum(state, "all_time_upload", "total_payload_upload"));
+        result.put("downloaded", maximum(state, "all_time_download", "total_payload_download"));
+        result.put("seeding", state.get("is_seeding"));
+        result.put("save_path", state.get("save_path"));
+        return result;
+    }
+
+    private static long maximum(Map<?, ?> values, String first, String second) {
+        return Math.max(((Number) values.get(first)).longValue(), ((Number) values.get(second)).longValue());
+    }
+}

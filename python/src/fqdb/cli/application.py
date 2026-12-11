@@ -63,7 +63,7 @@ class CommandLine:
                     except KeyboardInterrupt:
                         return
                 return
-            if "dataset" in args:
+            if isinstance(args.get("dataset"), str):
                 args.update(manage("manifest.cli_scope", {
                     "scope": args["dataset"], "dailyDefault": command in {"publish", "sources"},
                 }))

@@ -59,7 +59,7 @@ public class MarketReadService implements ManagementDomain {
     record GroupsRequest(String path, Map<String, String> fields, String timezone, String frequency,
                          String first, String last, String from, String to) {}
 
-    private Map<String, Object> groups(GroupsRequest in) throws IOException {
+    Map<String, Object> groups(GroupsRequest in) throws IOException {
         try (var file = MarketParquet.open(Path.of(in.path()), in.fields(), in.timezone())) {
             if (in.frequency().equals("1d")) return Map.of("groups", file.dailyGroups(in.from(), in.to()));
             String raw = file.minuteDays();
@@ -82,7 +82,7 @@ public class MarketReadService implements ManagementDomain {
                        List<String> selected, List<String> symbols, boolean all, boolean partial,
                        Long startTime, Long endTime, Long limit, long offset, String output) {}
 
-    private Map<String, Object> read(ReadRequest in) throws IOException {
+    Map<String, Object> read(ReadRequest in) throws IOException {
         boolean daily = in.frequency().equals("1d");
         String time = daily ? "trading_date" : "datetime";
         boolean fast = in.all() && in.limit() != null;

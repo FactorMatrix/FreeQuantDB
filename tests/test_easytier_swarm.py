@@ -2,7 +2,7 @@ from ipaddress import IPv4Address, IPv4Network
 
 import pytest
 
-from fqdb.easytier.swarm import _route_endpoints
+from easytier_probes import _route_endpoints
 from fqdb.util import FQDBError
 
 

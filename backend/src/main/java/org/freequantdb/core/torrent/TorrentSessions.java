@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 
 @Service
 public class TorrentSessions implements ManagementDomain {
@@ -25,6 +26,41 @@ public class TorrentSessions implements ManagementDomain {
     public TorrentSessions(TorrentPolicy policy, PeerPolicy peerPolicy) {
         this.policy = policy;
         this.peerPolicy = peerPolicy;
+    }
+
+    public record SeedFile(String name, Long size, String magnet) {}
+
+    public Map<String, Object> reconcileSeeds(String id, Path root, Map<String, SeedFile> candidates, List<String> order,
+                                              Set<String> verifying, Set<String> blocked, boolean automatic) {
+        return withSession(id, session -> {
+            if (!session.rootedAt(root)) throw new IllegalArgumentException("Unknown BitTorrent session");
+            return session.reconcileSeeds(candidates, order, verifying, blocked, automatic);
+        });
+    }
+
+    <T> T withSession(String id, Function<TorrentSession, T> operation) {
+        var session = sessions.get(id);
+        if (session == null) throw new IllegalArgumentException("Unknown BitTorrent session");
+        synchronized (session) {
+            if (sessions.get(id) != session) throw new IllegalArgumentException("BitTorrent session is closed");
+            return operation.apply(session);
+        }
+    }
+
+    public Map<String, Object> seedStatus(String id, Path root, Set<String> wanted, boolean includeTransfers) {
+        return withSession(id, session -> {
+            if (!session.rootedAt(root)) throw new IllegalArgumentException("Unknown BitTorrent session");
+            return session.seedStatus(wanted, includeTransfers);
+        });
+    }
+
+    public Integer seedingPort(String sessionId) {
+        if (sessionId == null) return null;
+        var runtime = sessions.get(sessionId);
+        if (runtime == null) return null;
+        synchronized (runtime) {
+            return sessions.get(sessionId) == runtime ? runtime.seedingPort() : null;
+        }
     }
 
     public Set<String> downloads(Path root, boolean payloadOnly) {
@@ -41,7 +77,7 @@ public class TorrentSessions implements ManagementDomain {
                 "bt.session.flush", "bt.session.promote", "bt.session.connect", "bt.session.connect_peer",
                 "bt.session.save_resume", "bt.session.metadata", "bt.session.status", "bt.session.settings",
                 "bt.session.apply", "bt.session.priority_set", "bt.session.priority_view",
-                "bt.session.statuses", "bt.session.listener", "bt.session.validate_completed", "bt.session.capabilities");
+                "bt.session.statuses", "bt.session.transfers", "bt.session.seed_port", "bt.session.listener", "bt.session.validate_completed", "bt.session.capabilities");
     }
 
     @Override public Object handle(String operation, Map<String, Object> args) {
@@ -74,9 +110,14 @@ public class TorrentSessions implements ManagementDomain {
                 boolean ready = runtime.acceptMetadata(item);
                 return Map.of("accepted", ready, "audit", runtime.metadataAudit(item.identity()));
             }
-            case "bt.session.poll" -> { return runtime.pollSnapshot(); }
+            case "bt.session.poll" -> {
+                boolean downloads = !Boolean.FALSE.equals(args.get("include_downloads"));
+                return enabled(args, "collected") ? runtime.collectChanges(downloads) : runtime.pollSnapshot(downloads);
+            }
             case "bt.session.snapshot" -> { return runtime.snapshot(enabled(args, "status")); }
             case "bt.session.listener" -> { return runtime.listener(); }
+            case "bt.session.seed_port" -> { return runtime.seedingPort(); }
+            case "bt.session.transfers" -> { return runtime.transferStatus(); }
             case "bt.session.remove" -> runtime.remove(string(args, "identity"), !enabled(args, "forget_resume"));
             case "bt.session.flush" -> { return runtime.flushed(string(args, "identity")); }
             case "bt.session.promote" -> runtime.promote(string(args, "identity"), path(args, "source"), path(args, "destination"));

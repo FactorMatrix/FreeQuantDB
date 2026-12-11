@@ -102,7 +102,7 @@ def test_complete_claim_checks_every_declared_instrument_and_record_count(data_r
     assert result["entries"][0]["complete"]
 
 
-def test_catalog_failure_restores_old_query_and_package_description(data_root, monkeypatch):
+def test_catalog_failure_restores_old_query_and_package_description(data_root):
     Config(data_root).ensure()
     store = Store(data_root)
     days = ["2026-11-13"]
@@ -111,14 +111,21 @@ def test_catalog_failure_restores_old_query_and_package_description(data_root, m
     first = Entry(**Publisher(store).publish(schema.id, "1d", market_frame(days=days))["entries"][0])
     original = (data_root / first.file).read_bytes()
     original_description = descriptor(data_root, first).read_bytes()
-    import fqdb.publish.publisher as publisher_module
+    # Fail the real catalog transaction after the seed has verified and the revised file can be activated.
+    records = data_root / ".state/catalog/sync.json"
+    previous = records.read_bytes() if records.exists() else None
 
-    def fail(*_, **kwargs):
-        raise OSError("SYNTHETIC catalog write failure")
+    def interrupt_catalog(_entry):
+        records.write_text("{", encoding="utf-8")
 
-    monkeypatch.setattr(publisher_module, "write_publication", fail)
-    with pytest.raises(OSError, match="SYNTHETIC"):
-        Publisher(store).publish(schema.id, "1d", market_frame(days=days, correction=1))
+    try:
+        with pytest.raises(FQDBError, match="Unexpected end-of-input"):
+            Publisher(store, verify_seed=interrupt_catalog).publish(schema.id, "1d", market_frame(days=days, correction=1))
+    finally:
+        if previous is None:
+            records.unlink(missing_ok=True)
+        else:
+            records.write_bytes(previous)
     assert (data_root / first.file).read_bytes() == original
     assert descriptor(data_root, first).read_bytes() == original_description
     assert [e.info_hash for e in store.entries(schema.id)] == [first.info_hash]

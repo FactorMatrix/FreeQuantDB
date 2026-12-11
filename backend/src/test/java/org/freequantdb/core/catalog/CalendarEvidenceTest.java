@@ -142,6 +142,38 @@ class CalendarEvidenceTest {
         verifyNoMoreInteractions(parquet);
     }
 
+    @Test
+    void readOnlyScanRetriesOneFileChangeAndReportsAnUnstableFile() throws Exception {
+        var root = directory.toRealPath();
+        var row = descriptor(LocalDate.of(2026, 12, 1), "a".repeat(40));
+        String name = "data/" + CatalogManifest.filePath(SCOPE, "20261201");
+        row.put("file", name);
+        row.put("path", name.substring(5) + ".json");
+        var file = root.resolve(name);
+        writeParquet(file);
+        row.put("size_bytes", Math.toIntExact(Files.size(file)));
+        var reads = new java.util.concurrent.atomic.AtomicInteger();
+        var alwaysChange = new java.util.concurrent.atomic.AtomicBoolean();
+        org.mockito.Mockito.doAnswer(call -> {
+            Object result = call.callRealMethod();
+            if (reads.getAndIncrement() == 0 || alwaysChange.get())
+                Files.setLastModifiedTime(file, java.nio.file.attribute.FileTime.fromMillis(Files.getLastModifiedTime(file).toMillis() + 2000));
+            return result;
+        }).when(parquet).inspect(org.mockito.ArgumentMatchers.eq(file), org.mockito.ArgumentMatchers.anyList(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyBoolean(), org.mockito.ArgumentMatchers.anyBoolean(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
+        var observed = calendar.inspectPackage(root, INDEX, row, false, false, true, true, false);
+        assertEquals(2, reads.get());
+        assertEquals("available", observed.get("local_status"));
+        assertTrue(observed.containsKey("_file_stat"));
+        alwaysChange.set(true);
+        var unstable = calendar.inspectPackage(root, INDEX, row, false, false, true, true, false);
+        assertEquals(4, reads.get());
+        assertEquals("invalid", unstable.get("local_status"));
+        assertFalse(unstable.containsKey("_file_stat"));
+    }
+
     private static Map<String, Object> descriptor(LocalDate date, String identity) {
         String period = date.toString().replace("-", "");
         String file = CatalogManifest.filePath(SCOPE, period);

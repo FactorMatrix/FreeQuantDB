@@ -1,0 +1,260 @@
+package org.freequantdb.core.network.easytier;
+
+import jakarta.annotation.PreDestroy;
+import org.freequantdb.core.management.ManagementDomain;
+import org.freequantdb.core.management.NetworkManagement;
+import org.springframework.stereotype.Service;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+
+/** One opt-in connection per worker. Switching hides old routes immediately and drains its core before reconnecting. */
+@Service
+final class EasyTierConnections implements ManagementDomain {
+    private final NetworkManagement rules;
+    private final EasyTierLocalCore core;
+    private final EasyTierClientRoutes routes;
+    private final EasyTierPublicConfig publicConfig;
+    private final EasyTierProfileRegistry registry;
+    private final ConcurrentHashMap<String, Client> clients = new ConcurrentHashMap<>();
+
+    EasyTierConnections(NetworkManagement rules, EasyTierLocalCore core, EasyTierClientRoutes routes,
+                        EasyTierPublicConfig publicConfig, EasyTierProfileRegistry registry) {
+        this.rules = rules;
+        this.core = core;
+        this.routes = routes;
+        this.publicConfig = publicConfig;
+        this.registry = registry;
+    }
+
+    @Override public Set<String> operations() {
+        return Set.of("easytier.connection_prepare", "easytier.connection_apply", "easytier.connection_restore",
+                "easytier.connection_status", "easytier.connection_endpoints", "easytier.connection_close");
+    }
+
+    @Override public Object handle(String operation, Map<String, Object> args) {
+        String owner = (String) args.get("owner");
+        boolean supported = Boolean.TRUE.equals(args.get("supported"));
+        if (operation.equals("easytier.connection_close")) {
+            Client old = clients.remove(owner);
+            if (old != null) old.close();
+            return true;
+        }
+        Client client = clients.computeIfAbsent(owner, ignored -> new Client(supported));
+        synchronized (client) {
+            return switch (operation) {
+                case "easytier.connection_prepare" -> client.prepare(args);
+                case "easytier.connection_apply" -> client.apply((String) args.get("ticket"));
+                case "easytier.connection_restore" -> client.restore(args);
+                case "easytier.connection_status" -> client.status();
+                case "easytier.connection_endpoints" -> client.observation.getOrDefault("forwards", List.of());
+                default -> throw new IllegalArgumentException("Unknown EasyTier connection operation");
+            };
+        }
+    }
+
+    @PreDestroy void stop() {
+        clients.values().forEach(Client::close);
+        clients.clear();
+    }
+
+    private record Settings(Path directory, Path cache, Path connections, String interpreter) {
+        static Settings read(Map<String, Object> args) {
+            return new Settings(EasyTierProcess.path(args.get("directory")), EasyTierProcess.path(args.get("cache")),
+                    EasyTierProcess.path(args.get("connections")), (String) args.get("interpreter"));
+        }
+    }
+
+    private record Change(String ticket, String profile, boolean enabled, Settings settings, Map<String, Object> custom) {}
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> map(Object value) { return (Map<String, Object>) value; }
+
+    private final class Client {
+        final boolean supported;
+        String selected = "public";
+        boolean enabled;
+        String network;
+        Map<String, Object> observation = Map.of();
+        Change prepared;
+        Change active;
+        Change next;
+        Thread thread;
+        boolean closed;
+
+        Client(boolean supported) { this.supported = supported; }
+
+        Object prepare(Map<String, Object> args) {
+            var request = new LinkedHashMap<>(args);
+            request.put("supported", supported);
+            request.put("currentProfile", selected);
+            request.put("enabled", enabled);
+            request.put("active", active != null && !observation.containsKey("error"));
+            var plan = map(rules.handle("network.client", request));
+            if (plan.get("action").equals("none")) return Map.of("unchanged", true);
+            String profile = (String) plan.get("profile");
+            var settings = Settings.read(args);
+            Map<String, Object> custom = null;
+            if (!plan.get("profileRead").equals("none")) {
+                var input = Map.<String, Object>of("id", profile, "directory", settings.directory().toString(),
+                        "connections", settings.connections().toString());
+                if (plan.get("profileRead").equals("load")) custom = map(registry.execute("easytier.profile_load", input));
+                else registry.execute("easytier.profile_get", input);
+            }
+            String ticket = UUID.randomUUID().toString();
+            prepared = new Change(ticket, profile, Boolean.TRUE.equals(args.get("enable")), settings, custom);
+            return Map.of("ticket", ticket, "profile", profile, "enabled", prepared.enabled());
+        }
+
+        Object apply(String ticket) {
+            if (prepared == null || !prepared.ticket().equals(ticket)) throw new IllegalArgumentException("组网设置已变更，请重试。");
+            Change change = prepared;
+            prepared = null;
+            return change(change);
+        }
+
+        Object restore(Map<String, Object> args) {
+            if (!supported) return status();
+            return change(new Change("", (String) args.get("profile"), Boolean.TRUE.equals(args.get("enabled")), Settings.read(args), null));
+        }
+
+        private Object change(Change change) {
+            selected = change.profile();
+            enabled = change.enabled();
+            network = null;
+            active = next = enabled ? change : null;
+            observation = enabled ? Map.of("starting", true) : Map.of();
+            notifyAll();
+            if (enabled && thread == null) {
+                thread = new Thread(this::drain, "fqdb-easytier-client");
+                thread.setDaemon(true);
+                thread.start();
+            }
+            return status();
+        }
+
+        Map<String, Object> status() {
+            var result = new LinkedHashMap<String, Object>();
+            result.put("supported", supported);
+            result.put("enabled", enabled);
+            result.put("profile_id", selected);
+            result.put("network_name", network);
+            for (String flag : List.of("starting", "waiting", "connected")) result.put(flag, Boolean.TRUE.equals(observation.get(flag)));
+            result.put("peers", ((List<?>) observation.getOrDefault("forwards", List.of())).size());
+            result.put("error", observation.get("error"));
+            result.put("virtual_ip", observation.get("virtual_ip"));
+            result.put("seed_nodes", observation.getOrDefault("seed_nodes", List.of()));
+            result.put("updated_at", Boolean.TRUE.equals(result.get("waiting")) || Boolean.TRUE.equals(result.get("connected"))
+                    ? observation.get("observed_at") : null);
+            return result;
+        }
+
+        void drain() {
+            for (;;) {
+                Change change;
+                synchronized (this) {
+                    change = next;
+                    next = null;
+                    if (change == null) {
+                        thread = null;
+                        notifyAll();
+                        return;
+                    }
+                }
+                try {
+                    run(change);
+                } catch (IOException error) {
+                    fail(change, "EasyTier 启动或连接失败，请重试。");
+                } catch (RuntimeException error) {
+                    fail(change, error instanceof IllegalArgumentException && error.getMessage() != null
+                            ? error.getMessage() : "EasyTier 启动或连接失败，请重试。");
+                } catch (InterruptedException error) {
+                    if (!closed) fail(change, "EasyTier 启动或连接已中断。");
+                }
+            }
+        }
+
+        synchronized void fail(Change change, String error) {
+            if (change == active) observation = Map.of("error", error);
+        }
+
+        void run(Change change) throws IOException, InterruptedException {
+            Settings settings = change.settings();
+            var root = new org.freequantdb.core.storage.WorkerRoot(settings.directory().getParent());
+            Map<String, Object> profile = change.custom();
+            if (change.profile().equals("public")) {
+                profile = map(publicConfig.read(settings.directory()));
+                if (profile == null) throw new IllegalArgumentException("当前数据目录没有可用的公开组网配置，请先刷新公共节点或导入 easytier.json。");
+            } else if (profile == null) {
+                profile = map(registry.execute("easytier.profile_load", Map.of("id", change.profile(),
+                        "directory", settings.directory().toString(), "connections", settings.connections().toString())));
+            }
+            if (profile.get("ipv4_subnet") == null || !(profile.get("bootstrap") instanceof List<?> endpoints) || endpoints.isEmpty())
+                throw new IllegalArgumentException("组网配置缺少网络地址或可用入口。");
+            synchronized (this) {
+                if (change != active) return;
+                network = (String) profile.get("network_name");
+            }
+            List<Path> binaries = core.binaries(settings.cache().resolve("easytier-runtime"));
+            synchronized (this) {
+                if (change != active) return;
+            }
+            String hostname = "fqdb-join-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+            root.checked();
+            Files.createDirectories(settings.cache());
+            try (var session = core.new Session(binaries, settings.cache(), profile, hostname, true, null, null, settings.interpreter())) {
+                var args = new LinkedHashMap<String, Object>();
+                args.put("core", session.identity);
+                args.put("cli", session.cli.toString());
+                args.put("rpc", session.rpc);
+                args.put("proxy", session.proxy);
+                args.put("hostname", hostname);
+                args.put("subnet", profile.get("ipv4_subnet"));
+                args.put("peer_endpoint", profile.get("peer_endpoint"));
+                Object id = routes.handle("easytier.client_routes_start", args);
+                try {
+                    synchronized (this) {
+                        long lastChecked = System.nanoTime();
+                        while (change == active) {
+                            if (System.nanoTime() - lastChecked >= java.util.concurrent.TimeUnit.SECONDS.toNanos(5)) {
+                                root.checked();
+                                lastChecked = System.nanoTime();
+                            }
+                            observation = map(routes.handle("easytier.client_routes_get", Map.of("id", id)));
+                            if (observation.containsKey("error")) return;
+                            wait(500);
+                        }
+                    }
+                } finally {
+                    routes.handle("easytier.client_routes_stop", Map.of("id", id));
+                }
+            }
+        }
+
+        void close() {
+            Thread old;
+            synchronized (this) {
+                closed = true;
+                active = next = prepared = null;
+                observation = Map.of();
+                notifyAll();
+                old = thread;
+            }
+            if (old != null) {
+                old.interrupt();
+                try {
+                    old.join(5000);
+                } catch (InterruptedException error) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+    }
+}

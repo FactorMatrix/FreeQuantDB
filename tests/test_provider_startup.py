@@ -6,7 +6,6 @@ from dataclasses import replace
 import os
 import threading
 import time
-from types import SimpleNamespace
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -96,9 +95,7 @@ def test_fresh_verified_data_uses_cache_instead_of_repeating_full_audits(data_ro
     def forbidden(*_, **__):
         pytest.fail("Fresh verified data must not repeat full file/Parquet/native preflight audits")
 
-    monkeypatch.setattr(provision, "sha256", forbidden)
     monkeypatch.setattr(provision, "validate_parquet", forbidden)
-    monkeypatch.setattr(provision, "verify_pieces", forbidden)
     monkeypatch.setattr(owner.seeding, "verify", forbidden)
     try:
         result = owner.dispatch("provider_start", {})
@@ -318,41 +315,17 @@ def test_paused_local_download_can_be_explicitly_shared_and_stopped_without_resu
         owner.close()
 
 
-def test_provider_status_excludes_uploads_from_unrelated_download_handles(data_root):
+def test_provider_returns_status_and_live_transfers_from_the_same_session(data_root):
+    from gateway_helpers import loopback_config
+
     store, _, _ = setup_store(data_root)
-    owner = Owner(Config(data_root))
-
-    def handle(upload_rate, peers):
-        return SimpleNamespace(
-            is_valid=lambda: True,
-            status=lambda: SimpleNamespace(upload_rate=upload_rate, num_peers=peers, is_seeding=True),
-        )
-
-    handles = {e.info_hash: handle(0, 0) for e in store.entries()}
-    handles["SYNTHETIC-unrelated-download"] = handle(500, 3)
-    owner._engine = SimpleNamespace(
-        handles=handles,
-        statuses=lambda identities: {identity: handles[identity].status() for identity in identities},
-        moves={},
-        close=lambda: None,
-    )
-    owner.seeding.enabled = True
+    owner = Owner(loopback_config(data_root))
     try:
+        owner.seeding.start_auto()
         owner.seeding.refresh_candidates()
-        result = owner.seeding.status()
-        assert result["eligible"] == 2 and result["status"] == "waiting_peers"
-
-        current, moved = owner.seeding._candidates
-        owner._engine.moves[moved] = True
-        snapshots = [
-            {"id": current, "seeding": True, "peers": 0, "upload_rate": 0},
-            {"id": moved, "seeding": True, "peers": 2, "upload_rate": 1},
-            {"id": "SYNTHETIC-unrelated-download", "seeding": True, "peers": 3, "upload_rate": 500},
-        ]
-        for item in owner._engine.handles.values():
-            item.status = lambda: pytest.fail("native handle was read twice in the same view")
-        assert owner.seeding.status(snapshots)["status"] == "waiting_peers"
-        snapshots[0].update(peers=1, upload_rate=2)
-        assert owner.seeding.status(snapshots)["status"] == "sharing"
+        owner.seeding.reconcile()
+        summary = owner.seeding.overview(include_transfers=True)
+        assert summary["provision"]["eligible"] == 2
+        assert {row["id"] for row in summary["transfers"]} == {entry.info_hash for entry in store.entries()}
     finally:
         owner.close()

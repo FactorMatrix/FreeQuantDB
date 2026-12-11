@@ -6,6 +6,9 @@ import jakarta.annotation.PreDestroy;
 import org.freequantdb.core.catalog.CalendarCatalog;
 import org.freequantdb.core.gateway.NativeBridge;
 import org.freequantdb.core.storage.JobStorage;
+import org.freequantdb.core.storage.TransferStaging;
+import org.freequantdb.core.storage.WorkerRoot;
+import java.nio.file.Path;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -27,11 +30,13 @@ public class JobScheduler implements ManagementDomain {
     private final NativeBridge bridge;
     private final ObjectMapper mapper;
     private final CalendarCatalog calendars;
+    private final TransferStaging staging;
 
     public JobScheduler(JobStorage storage, JobManagement policy, NativeBridge bridge, ObjectMapper mapper,
-                        CalendarCatalog calendars) {
+                        CalendarCatalog calendars, TransferStaging staging) {
         this.storage = storage; this.policy = policy; this.bridge = bridge; this.mapper = mapper;
         this.calendars = calendars;
+        this.staging = staging;
     }
 
     @Override
@@ -46,7 +51,7 @@ public class JobScheduler implements ManagementDomain {
             if (!(args.get("path") instanceof String path) || !(args.get("callback") instanceof String callback))
                 throw new IllegalArgumentException("Invalid job scheduler configuration");
             storage.handle("job.initialize", Map.of("path", path));
-            var scheduler = schedulers.computeIfAbsent(callback, ignored -> new Scheduler(path, callback,
+            var scheduler = schedulers.computeIfAbsent(callback, ignored -> new Scheduler(path, callback, args.get("root") instanceof String value ? new WorkerRoot(Path.of(value)) : null,
                     args.get("inflight") instanceof List<?> values ? values : List.of(), Boolean.TRUE.equals(args.get("closed"))));
             scheduler.tick();
             return Map.of("id", callback);
@@ -75,6 +80,7 @@ public class JobScheduler implements ManagementDomain {
     private final class Scheduler {
         private final String path;
         private final String callback;
+        private final WorkerRoot root;
         private final ExecutorService pool = Executors.newFixedThreadPool(2);
         private final Set<String> authorized = new HashSet<>();
         private final Map<String, String> active = new LinkedHashMap<>();
@@ -82,20 +88,38 @@ public class JobScheduler implements ManagementDomain {
         private boolean forgotten;
 
         @SuppressWarnings("unchecked")
-        Scheduler(String path, String callback, List<?> inflight, boolean closed) {
+        Scheduler(String path, String callback, WorkerRoot root, List<?> inflight, boolean closed) {
+            this.root = root;
+            if (root != null) root.requireDatabase(Path.of(path));
             this.path = path; this.callback = callback;
             var rows = (List<Map<String, Object>>) call("owner_jobs", Map.of("owner", callback));
+            var recover = new ArrayList<String>();
             for (var row : rows) {
-                if (!"running".equals(row.get("status")) || inflight.contains(row.get("id"))) {
-                    authorized.add((String) row.get("id"));
-                    if ("running".equals(row.get("status"))) active.put((String) row.get("id"), (String) row.get("kind"));
+                String id = (String) row.get("id"), kind = (String) row.get("kind");
+                boolean running = "running".equals(row.get("status"));
+                if (running && !inflight.contains(id)) {
+                    if (root == null || !"transfer_prepare".equals(kind) || closed) continue;
+                    var task = (Map<String, Object>) call("get", Map.of("id", id));
+                    if (dailyPreparation(task) == null) continue;
+                    recover.add(id);
                 }
+                authorized.add(id);
+                if (running) active.put(id, kind);
             }
             this.closed = closed;
             if (closed) pool.shutdown();
+            else recover.forEach(id -> pool.submit(() -> execute(id, true)));
+        }
+
+        private Map<String, Object> dailyPreparation(Map<String, Object> job) {
+            if (root == null || !"transfer_prepare".equals(job.get("kind"))) return null;
+            var args = map(job.get("args"));
+            var entry = map(args.get("entry"));
+            return "day".equals(entry.getOrDefault("period_kind", "day")) ? entry : null;
         }
 
         private Object call(String op, Map<String, Object> args) {
+            if (root != null) root.checked();
             var request = new LinkedHashMap<>(args);
             request.put("path", path);
             return storage.handle("job." + op, request);
@@ -123,16 +147,22 @@ public class JobScheduler implements ManagementDomain {
             for (var row : rows.stream().limit(slots).toList()) {
                 String id = (String) row.get("id"), kind = (String) row.get("kind");
                 active.put(id, kind);
-                pool.submit(() -> run(id));
+                pool.submit(() -> execute(id, false));
             }
         }
 
         @SuppressWarnings("unchecked")
-        void run(String id) {
+        void execute(String id, boolean recovered) {
             try {
-                if (!set(id, Map.of("status", "running"))) return;
+                if (!recovered && !set(id, Map.of("status", "running"))) return;
                 var row = (Map<String, Object>) call("get", Map.of("id", id));
-                if ("cancelled".equals(row.get("status"))) return;
+                if (!"running".equals(row.get("status"))) return;
+                var entry = dailyPreparation(row);
+                if (entry != null) {
+                    var prepared = staging.prepare(root.checked(), entry);
+                    finish(Map.of("id", id, "success", true, "result", Map.of("save_path", prepared.get("save_path"))));
+                    return;
+                }
                 var request = new LinkedHashMap<String, Object>();
                 request.put("callback", callback); request.put("id", id);
                 request.put("kind", row.get("kind")); request.put("args", row.get("args"));

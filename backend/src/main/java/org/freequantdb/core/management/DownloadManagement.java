@@ -22,9 +22,13 @@ public class DownloadManagement implements ManagementDomain {
     private static final List<String> WORK = Stream.concat(ACTIVE.stream(), Stream.of("queued", "retry_wait"))
             .sorted().toList();
 
-    static boolean permitsLocalVerification(Object status) {
+    public static boolean permitsLocalVerification(Object status) {
         return status == null || "paused".equals(status) || FINISHED.contains(status);
     }
+
+    public static List<String> workStates() { return WORK; }
+
+    public static boolean needsAuthorization(Object status) { return WORK.contains(status); }
 
     static boolean inProgress(Object status) {
         return WORK.contains(status) || "validating".equals(status) || "moving".equals(status);
@@ -236,7 +240,7 @@ public class DownloadManagement implements ManagementDomain {
     private static Map<String, Object> project(Map<String, Object> args) {
         Map<String, Object> paused = new HashMap<>();
         for (Map<String, Object> row : rows(args)) {
-            if (WORK.contains(row.get("status"))) {
+            if (needsAuthorization(row.get("status"))) {
                 paused.put((String) row.get("id"), Map.of("status", "paused", "reason", "manual_resume_required"));
             }
         }

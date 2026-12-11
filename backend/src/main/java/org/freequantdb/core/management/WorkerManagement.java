@@ -14,7 +14,7 @@ public class WorkerManagement implements ManagementDomain {
 
     @Override
     public Set<String> operations() {
-        return Set.of("worker.activity", "worker.release", "worker.tick", "worker.activate", "worker.cli", "worker.select");
+        return Set.of("worker.activity", "worker.release", "worker.tick", "worker.activate", "worker.cli");
     }
 
     @Override
@@ -25,7 +25,6 @@ public class WorkerManagement implements ManagementDomain {
             case "worker.tick" -> tick(args);
             case "worker.activate" -> activate(args);
             case "worker.cli" -> cli(args);
-            case "worker.select" -> select(args);
             default -> throw new IllegalArgumentException("Unknown worker policy operation");
         };
     }
@@ -49,10 +48,18 @@ public class WorkerManagement implements ManagementDomain {
                 "activate", on(args, "automatic") && activate, "opens_service", on(args, "automatic") && open);
     }
 
-    private static Map<String, Boolean> select(Map<String, Object> args) {
-        boolean save = on(args, "persist") || on(args, "activate") && !on(args, "saved") && !on(args, "envRoot");
-        return Map.of("save", save, "remember", save || on(args, "activate") || on(args, "opens_service"),
-                "explicit", on(args, "root") || on(args, "envRoot"));
+    public static List<Map<String, Object>> selectionSteps(Map<String, Object> args, List<String> previous) {
+        boolean activate = on(args, "activate"), persist = on(args, "persist");
+        boolean save = persist || activate && !on(args, "saved") && !on(args, "envRoot");
+        var actions = new java.util.ArrayList<Map<String, Object>>();
+        if (save || activate || on(args, "opens_service")) actions.add(Map.of("action", "remember"));
+        if (persist && !previous.isEmpty()) {
+            if (activate) actions.add(Map.of("action", "ensure"));
+            for (String root : previous) actions.add(Map.of("action", "release", "root", root));
+        }
+        if (activate) actions.add(Map.of("action", "activate", "explicit", on(args, "root") || on(args, "envRoot")));
+        if (save) actions.add(Map.of("action", "save"));
+        return actions;
     }
 
     private static Map<String, Object> activity(Map<String, Object> args) {

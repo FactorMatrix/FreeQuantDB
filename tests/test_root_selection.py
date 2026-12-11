@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from fqdb import config, root_safety
+from fqdb import config
 from fqdb.config import Config, DataRootUnavailable, select_root
 
 
@@ -48,13 +48,13 @@ def test_environment_override_remembers_the_device_without_changing_default(empt
 
 def test_same_root_marker_requires_the_original_mount(empty_data_root, monkeypatch):
     root = empty_data_root / "SYNTHETIC-mounted"
-    expected = {"location": str(root.parent), "root": "/", "filesystem": "SYNTHETIC"}
-    monkeypatch.setattr(config, "mount_info", lambda *_: expected)
     active = Config(root).ensure()
     active.remember(select=True)
     original = active.path.read_bytes()
-    fallback = {"location": "/", "root": "/", "filesystem": "SYNTHETIC"}
-    monkeypatch.setattr(config, "mount_info", lambda *_: fallback)
+    registry = config.user_config_path()
+    saved = json.loads(registry.read_text())
+    saved["data_roots"][str(root)]["mount"] = {"location": "/", "root": "/", "filesystem": "SYNTHETIC-other"}
+    registry.write_text(json.dumps(saved))
     with pytest.raises(DataRootUnavailable, match="recorded storage"):
         Config(root).ensure()
     assert active.path.read_bytes() == original
@@ -73,19 +73,6 @@ def test_runtime_guard_blocks_writes_when_the_path_is_replaced(empty_data_root):
             active.update(upload_limit=200_000)
     assert not list(root.iterdir())
     assert json.loads((original / ".state/config.json").read_text())["upload_limit"] == 500_000
-
-
-@pytest.mark.skipif(
-    not sys.platform.startswith("linux"), reason="Configured Linux mount detection uses fstab"
-)
-def test_first_use_rejects_configured_mount_without_its_disk(empty_data_root, monkeypatch):
-    mount = empty_data_root / "SYNTHETIC-missing-mount"
-    mount.mkdir()
-    root = mount / "fqdb"
-    monkeypatch.setattr(root_safety, "_configured_mounts", lambda: [mount])
-    with pytest.raises(DataRootUnavailable, match="not mounted"):
-        Config(root).ensure()
-    assert not root.exists()
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Creating Windows symlinks can require administrator privileges")

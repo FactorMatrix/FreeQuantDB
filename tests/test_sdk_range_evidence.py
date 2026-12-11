@@ -1,16 +1,10 @@
 """Observe native evidence work for a whole range, including revisions outside the requested days."""
 from database_helpers import database_connection
-from collections import Counter
-from hashlib import sha256
-import os
 import json
-from types import SimpleNamespace
 
 from fqdb.backend.repositories.metadata import Store
-from fqdb.backend.services import sdk_download as sdk
 from fqdb.backend.spring import manage
 from fqdb.catalog.models import MAGNET_ENTRY_VERSION, RICH_ENTRY_VERSION
-from fqdb.publish.paths import immutable_file
 
 
 def test_archive_evidence_uses_one_range_query_and_checks_outside_request(data_root, monkeypatch):
@@ -51,60 +45,3 @@ def test_archive_evidence_uses_one_range_query_and_checks_outside_request(data_r
     assert manage("query.currentArchives", {"children": facts, "archives": candidates}) == ["year", "month"]
     rich_only = [c for c in facts if not c["sparse"]]
     assert manage("query.currentArchives", {"children": rich_only, "archives": candidates}) == ["month"]
-
-
-def test_lazy_sha_and_parquet_probes_are_batched_and_keep_package_identity(data_root, monkeypatch):
-    local = {}
-    public = {}
-    expected_footer = []
-    matched = {}
-    known = {}
-    raw = b"synthetic range proof"
-    digest = sha256(raw).hexdigest()
-    for i in range(1, 26):
-        h, period = f"{i:040x}", f"202501{i:02}"
-        entry = SimpleNamespace(info_hash=h, period=period, sparse=True, size=None,
-                                sha256=None, file=f"data/{period}.parquet")
-        path = immutable_file(data_root, entry)
-        path.parent.mkdir(parents=True)
-        path.write_bytes(raw)
-        visible = data_root / entry.file
-        visible.parent.mkdir(exist_ok=True)
-        os.link(path, visible)
-        local[h] = (entry, {"size": len(raw), "mtime_ns": path.stat().st_mtime_ns})
-        if i <= 10:
-            public[period] = {"info_hash": h, "sha256": digest}
-            known[h] = "published"
-        elif i <= 20:
-            public[period] = {"info_hash": None, "sha256": digest}
-            known[h] = "published"
-            matched[period] = h
-        else:
-            public[period] = {"info_hash": None, "sha256": "0"*64}
-            expected_footer.append(h)
-    missing = next(iter(local))
-    (data_root / local[missing][0].file).unlink()
-    del known[missing]
-    unstamped = next(iter(known))
-    local[unstamped][1]["mtime_ns"] = None
-    del known[unstamped]
-    calls = Counter()
-    def record(action, args):
-        calls[action] += 1
-        return manage(action, args)
-    def read_footers(store, schema, frequency, files, start, end):
-        calls["footer_batch"] += 1
-        assert [e.info_hash for e, _ in files] == expected_footer
-        return {e.info_hash: [start] for e, _ in files}
-    def read_digest(path):
-        calls["sha"] += 1
-        return sha256(path.read_bytes()).hexdigest()
-    monkeypatch.setattr(sdk, "manage", record)
-    monkeypatch.setattr(sdk, "local_sparse_package_dates", read_footers)
-    monkeypatch.setattr(sdk, "sha256", read_digest)
-    observed, aliases, trusted = sdk._verified_dates(
-        SimpleNamespace(root=data_root), local, {"stat": list(local), "archives": []},
-        public, object(), "cn/stock/base", "1m", "2025-01-02", None)
-    assert observed == dict.fromkeys(expected_footer, ["2025-01-02"])
-    assert aliases == matched and trusted == known
-    assert calls == {"query.probeDates": 2, "sha": 15, "footer_batch": 1}

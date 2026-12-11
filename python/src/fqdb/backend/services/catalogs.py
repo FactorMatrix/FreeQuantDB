@@ -75,65 +75,14 @@ class Catalogs:
         self.owner, self.store, self.config = owner, owner.store, owner.config
         self.catalog = MagnetCatalog(self.store.root)
 
-    def _matches_active_file(self, package, evidence):
-        # An old release can have a different row count or size from the new descriptor.
-        # Recognize its own recorded stat and readable Parquet footer.
-        if not package["observed"].get("rows"):
-            return False
-        try:
-            stat = safe_path(self.store.root, package["file"]).stat()
-        except FileNotFoundError:
-            return False
-        return S_ISREG(stat.st_mode) and (stat.st_size, stat.st_mtime_ns) == evidence[1:]
-
-    def inspect(self, *, deep=False, catalog_path=None, scope=None, readonly=False, include_task_history=False):
-        scanned = self.catalog.scan(
-            deep=deep, path=catalog_path, scope=scope, readonly=readonly, include_file_stat=readonly,
+    def inspect(self, *, deep=False, catalog_path=None, scope=None, readonly=False, include_task_history=False,
+                operation="catalog.inspect_files", **options):
+        engine = self.owner._engine
+        return self.catalog._read_catalog(
+            operation, deep=deep, path=catalog_path, scope=scope, readonly=readonly,
+            history=include_task_history, session=engine._id if engine else None,
+            authorized=list(self.owner.transfers._authorized), **options,
         )
-        identities = {package.get("info_hash") for package in scanned["packages"]} - {None}
-        tasks = {}
-        if include_task_history:
-            history = []
-            recorded = list(self.store.overview_tasks(identities))
-            projected_rows = self.owner.transfers.task_states(task for task, _ in recorded)
-            for (task, visible), projected in zip(recorded, projected_rows):
-                if visible:
-                    history.append(projected)
-                if task["id"] in identities:
-                    tasks[task["id"]] = projected
-            scanned["visible_tasks"] = history
-        elif identities:
-            records = self.store.tasks_by_ids(list(identities))
-            tasks = {task["id"]: task for task in self.owner.transfers.task_states(records.values())}
-        if not scanned["packages"]:
-            return scanned
-        selected = scanned["datasets"][0] if scope is not None or catalog_path is not None else None
-        active = self.store.active_file_evidence(
-            (selected["dataset"], selected["frequency"]) if selected else None
-        )
-        versions = []
-        for package in scanned["packages"]:
-            file_stat = package.pop("_file_stat", None)
-            previous = active.get(package["file"])
-            identity = package.get("info_hash")
-            package["task"] = tasks.get(identity)
-            same = False
-            if previous and identity:
-                same = (
-                    bool(package["observed"].get("rows")) and file_stat == previous[1:]
-                    if readonly else self._matches_active_file(package, previous)
-                )
-            versions.append({
-                "file": package["file"], "local_hash": previous[0] if previous else None, "info_hash": identity,
-                "local_status": package["local_status"], "same_file": same,
-            })
-        for offset in range(0, len(versions), 256):
-            decisions = manage("catalog.versions", {"packages": versions[offset:offset + 256]})
-            for package, decision in zip(scanned["packages"][offset:offset + 256], decisions, strict=True):
-                if issue := decision.pop("issue", None):
-                    package["issues"].append(issue)
-                package.update(decision)
-        return scanned
 
     def _package(self, path, *, deep=False):
         packages = self.inspect(catalog_path=path, deep=deep)["packages"]

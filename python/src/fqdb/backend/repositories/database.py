@@ -13,7 +13,7 @@ class Database:
             self._check_available()
         self._storage("registry.initialize")
 
-    def _storage(self, operation, **args):
+    def _storage(self, operation, /, **args):
         if self._check_available is not None:
             self._check_available()
         return manage(operation if "." in operation else "storage." + operation, {"path": str(self.path), **args})

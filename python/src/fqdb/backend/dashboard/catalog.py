@@ -2,7 +2,6 @@
 
 from collections import defaultdict
 import csv
-from contextlib import nullcontext
 from io import StringIO
 import json
 
@@ -13,50 +12,25 @@ from fqdb.backend.repositories.market import get_market_price
 from fqdb.backend.repositories.query import get_price
 from fqdb.util import FQDBError, day
 from .coverage import service_date
-from .coverage_index import CoverageIndex, CoverageSnapshot
-from ..spring import core, manage
-from .rows import task_facts
-
-_STATUS_FIELDS = ("local_status", "magnet_status", "version_status", "start_date", "end_date")
-
-
-def _row_evidence(package, task, previous=None):
-    evidence = {field: package.get(field) for field in _STATUS_FIELDS}
-    if observed := package.get("observed"):
-        evidence["observed"] = {k: observed[k] for k in ("start_date", "end_date", "size_bytes") if k in observed}
-    if task:
-        evidence["task"] = task_facts(task)
-    if previous is not None:
-        evidence["previous_range"] = [previous.start, previous.end]
-    return evidence
-
+from uuid import uuid4
+from ..spring import manage
 
 class CatalogViews:
     def __init__(self, owner, *, cache_coverage=False):
         self.owner = owner
-        self.coverage_index = CoverageIndex() if cache_coverage else None
+        self.workspace = uuid4().hex if cache_coverage else None
+
+    def invalidate(self):
+        if self.workspace:
+            manage("workbench.invalidate_scopes", {"workspace": self.workspace})
 
     def _snapshot(self, *, catalog_path=None, scope=None):
-        catalog = self.owner.catalogs.inspect(catalog_path=catalog_path, scope=scope, readonly=True)
-        return self._package_rows(catalog, detail=catalog_path is not None)
-
-    def _package_rows(self, catalog, *, detail=False):
-        previous_hashes = {
-            package["local_hash"] for package in catalog["packages"]
-            if package["local_status"] == "new_version" and package.get("local_hash")
-        }
-        earlier = self.owner.store.entries_by_hash(previous_hashes) if previous_hashes else {}
-        packages = catalog["packages"]
-        evidence = [_row_evidence(p, p.get("task"), earlier.get(p.get("local_hash"))) for p in packages]
-        views = manage("catalog.rows", {"packages": evidence}) if evidence else []
-        groups, rows = defaultdict(list), []
-        for package, view in zip(packages, views, strict=True):
-            if not detail:
-                view.pop("coverage_download_status")
-            row = {"task": None} | package | view
+        catalog = self.owner.catalogs.inspect(catalog_path=catalog_path, scope=scope, readonly=True,
+                                            operation="workbench.catalog_rows")
+        groups = defaultdict(list)
+        for row in catalog["packages"]:
             groups[row["scope"]].append(row)
-            rows.append(row)
-        return catalog["datasets"], rows, groups, catalog.get("issues", [])
+        return catalog["datasets"], catalog["packages"], groups, catalog["issues"]
 
     @staticmethod
     def _scope(datasets, dataset, frequency):
@@ -68,33 +42,9 @@ class CatalogViews:
 
     def summary(self, runtime, include_runtime="true", *, include_activity=False):
         request = manage("workbench.summary", {"include_runtime": include_runtime})
-        if self.coverage_index:
-            core.warm()
-        with self.coverage_index.overview_scan() if self.coverage_index else nullcontext() as publish:
-            catalog = self.owner.catalogs.inspect(readonly=True, include_task_history=True)
-            datasets, packages, groups, issues = self._package_rows(catalog)
-            snapshots = {
-                index["scope"]: CoverageSnapshot.build(self.owner.store.root, index, groups[index["scope"]])
-                for index in datasets
-            }
-            if publish:
-                publish(snapshots)
-        tasks = catalog["visible_tasks"]
-        rows, scopes = [], []
-        today = service_date()
-        for dataset in datasets:
-            view = core.coverage(snapshots[dataset["scope"]], today, {"operation": "scope"})
-            stats = view.pop("stats")
-            release = view.pop("release")
-            scopes.append(release | {
-                k: stats[k] for k in ("published", "local", "bytes", "coverage_pending", "counts", "latest_local")
-            })
-            rows.append(dataset | stats | view)
-        result = manage("catalog.overview", {
-            "scopes": scopes, "issues": issues, "tasks": [{k: t[k] for k in ("id", "status")} for t in tasks],
-            "include_activity": include_activity, "latestTask": task_facts(tasks[0]) if tasks else None,
-        })
-        result.update(today=today.isoformat(), datasets=rows)
+        result = self.owner.catalogs.inspect(readonly=True, include_task_history=True,
+                                           operation="workbench.catalog_summary", today=service_date().isoformat(),
+                                           activity=include_activity, workspace=self.workspace)
         if request["runtime"]:
             result["runtime"] = runtime()
         return result
@@ -102,17 +52,12 @@ class CatalogViews:
     def _observation(self, dataset, frequency):
         scope = f"{dataset}/{frequency}"
 
-        def load():
-            datasets, rows, _, _ = self._snapshot(scope=scope)
-            return CoverageSnapshot.build(self.owner.store.root, self._scope(datasets, dataset, frequency), rows)
-
-        if self.coverage_index:
-            return self.coverage_index.read(scope, load)
-        return load()
+        return self.owner.catalogs.inspect(readonly=True, scope=scope, operation="workbench.scope_read",
+                                           workspace=self.workspace)
 
     def dataset(self, dataset, frequency):
         observation = self._observation(dataset, frequency)
-        index, packages = observation.index, observation.packages
+        index, packages = observation["index"], observation["packages"]
         market = self.owner.store.catalog_market_schema(index)
         symbols = set()
         if market is not None:
@@ -145,14 +90,14 @@ class CatalogViews:
                 "instrument_column": index["instrument_column"],
                 "time_column": index["time_column"],
             },
-            "summary": index | core.coverage(observation, service_date(), {"operation": "stats"}),
+            "summary": index | observation["stats"],
             "symbols": sorted(symbols)[:100],
         }
 
     def instruments(self, dataset, frequency):
         observation = self._observation(dataset, frequency)
-        index = observation.index
-        packages = [package for package in observation.packages if query_candidate(package)]
+        index = observation["index"]
+        packages = [package for package in observation["packages"] if query_candidate(package)]
         store = self.owner.store
         market = store.catalog_market_schema(index)
         entries = store.entries_by_hash(
@@ -186,17 +131,12 @@ class CatalogViews:
         first, last = day(start_date) if start_date else None, day(end_date) if end_date else None
         if first and last and first > last:
             raise FQDBError("开始日期不能晚于结束日期")
-        snapshot = self._observation(dataset, frequency)
-        offset = max(0, int(offset))
-        filters = {
-            "year": str(year) if year else None, "month": str(month).zfill(2) if month else None,
-            "status": status or None, "start": first, "end": last,
-            "offset": min(offset, len(snapshot.packages)), "limit": max(1, min(200, int(limit))),
-        }
-        result = core.coverage(snapshot, service_date(), {"operation": "browse", "filters": filters})
-        result["offset"] = offset
-        result["items"] = [snapshot.packages[i] for i in result.pop("positions")]
-        return result
+        return self.owner.catalogs.inspect(
+            readonly=True, scope=f"{dataset}/{frequency}", operation="workbench.scope_browse", workspace=self.workspace,
+            filters={"year": str(year) if year else None, "month": str(month).zfill(2) if month else None,
+                     "status": status or None, "start": first, "end": last, "offset": min(2**63-1, max(0, int(offset))),
+                     "limit": min(200, max(1, int(limit)))},
+        )
 
     def package(self, catalog_path):
         datasets, packages, _, _ = self._snapshot(catalog_path=catalog_path)

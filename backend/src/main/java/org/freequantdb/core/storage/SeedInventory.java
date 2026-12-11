@@ -3,9 +3,11 @@ package org.freequantdb.core.storage;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
+import org.freequantdb.core.torrent.TorrentSessions;
 import org.freequantdb.core.jobs.AsyncOperations;
 import org.freequantdb.core.management.ManagementDomain;
 import org.freequantdb.core.management.SeedingManagement;
+import org.freequantdb.core.management.DownloadManagement;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -15,6 +17,9 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -31,7 +36,15 @@ public class SeedInventory implements ManagementDomain {
     private final AsyncOperations jobs;
     private final ExecutorService scans = Executors.newSingleThreadExecutor();
 
-    public SeedInventory(InventoryQueryStorage inventory, SeedingManagement policy, ObjectMapper mapper, AsyncOperations jobs) {
+    private record Snapshot(Path root, Map<String, TorrentSessions.SeedFile> candidates, List<String> order) {}
+    private final Map<String, Snapshot> snapshots = new ConcurrentHashMap<>();
+    private final TorrentSessions sessions;
+    private final TaskStorage tasks;
+
+    public SeedInventory(InventoryQueryStorage inventory, SeedingManagement policy, ObjectMapper mapper,
+                         AsyncOperations jobs, TorrentSessions sessions, TaskStorage tasks) {
+        this.sessions = sessions;
+        this.tasks = tasks;
         this.inventory = inventory;
         this.policy = policy;
         this.mapper = mapper;
@@ -40,10 +53,50 @@ public class SeedInventory implements ManagementDomain {
 
     @PreDestroy void close() { scans.shutdownNow(); }
 
-    @Override public Set<String> operations() { return Set.of("seeding.scan_inventory"); }
+    @Override public Set<String> operations() { return Set.of("seeding.scan_inventory", "seeding.release_inventory", "seeding.reconcile_inventory", "seeding.inventory_state"); }
 
     @Override public Object handle(String operation, Map<String, Object> args) {
-        return jobs.submit(scans, () -> scan(args));
+        if (operation.equals("seeding.scan_inventory")) return jobs.submit(scans, () -> scan(args));
+        if (operation.equals("seeding.release_inventory")) {
+            snapshots.remove((String) args.get("snapshot"));
+            return true;
+        }
+        Path root = Path.of((String) args.get("root")).toAbsolutePath().normalize();
+        Map<String, TorrentSessions.SeedFile> wanted = Map.of();
+        List<String> order = List.of();
+        if (args.get("snapshot") instanceof String token) {
+            var snapshot = snapshots.get(token);
+            if (snapshot == null || !root.equals(snapshot.root()))
+                throw new IllegalArgumentException("Seed inventory snapshot is unavailable");
+            wanted = snapshot.candidates();
+            order = snapshot.order();
+        }
+        var sessionId = (String) args.get("session");
+        if (operation.equals("seeding.inventory_state")) {
+            var facts = new HashMap<>(args);
+            facts.put("eligible", args.get("snapshot") != null ? wanted.size() : null);
+            Map<String, Object> observation = sessionId != null
+                    ? sessions.seedStatus(sessionId, root, wanted.keySet(), Boolean.TRUE.equals(args.get("include_transfers")))
+                    : Map.of("observed", Map.of(), "transfers", List.of());
+            facts.put("observed", observation.get("observed"));
+            return Map.of("provision", policy.handle("seeding.native_state", facts), "transfers", observation.get("transfers"));
+        }
+        var blocked = strings(args, "blocked");
+        var authorized = strings(args, "authorized");
+        authorized.retainAll(wanted.keySet());
+        if (!authorized.isEmpty()) {
+            var rows = (List<?>) tasks.handle("storage.task_scheduled", Map.of("path", args.get("path"),
+                    "ids", authorized, "states", DownloadManagement.workStates(), "first_only", false));
+            for (Object item : rows) blocked.add((String) ((Map<?, ?>) item).get("id"));
+        }
+        return sessions.reconcileSeeds(sessionId, root, wanted, order, strings(args, "verifying"), blocked,
+                Boolean.TRUE.equals(args.get("automatic")));
+    }
+
+    private static Set<String> strings(Map<String, Object> args, String key) {
+        var ids = new HashSet<String>();
+        for (Object value : (List<?>) args.get(key)) ids.add((String) value);
+        return ids;
     }
 
     private record Inventory(Map<String, Map<String, Object>> entries, Map<String, Object> verified, Set<String> active) {}
@@ -97,18 +150,16 @@ public class SeedInventory implements ManagementDomain {
             observations.add(observation);
         }
         var rejected = (Map<?, ?>) policy.handle("seeding.classify", Map.of("entries", observations));
-        var ready = new LinkedHashMap<String, Object>();
+        var ready = new LinkedHashMap<String, TorrentSessions.SeedFile>();
         var issues = new ArrayList<Map<String, Object>>();
         for (String id : included) {
             var body = files.entries().get(id);
             Object reason = rejected.get(id);
             if (reason == null) {
-                var seed = new LinkedHashMap<String, Object>();
-                seed.put("info_hash", id);
-                seed.put("file", body.get("file"));
-                seed.put("magnet", body.getOrDefault("magnet", ""));
-                seed.put("size", body.get("size"));
-                ready.put(id, seed);
+                String file = (String) body.get("file");
+                String magnet = (String) body.get("magnet");
+                ready.put(id, new TorrentSessions.SeedFile(file.substring(file.lastIndexOf('/') + 1),
+                        body.get("size") instanceof Number n ? n.longValue() : null, magnet));
             } else {
                 var issue = new LinkedHashMap<String, Object>();
                 issue.put("entry", body);
@@ -118,7 +169,9 @@ public class SeedInventory implements ManagementDomain {
                 issues.add(issue);
             }
         }
-        return Map.of("candidates", ready, "issues", issues);
+        String token = UUID.randomUUID().toString();
+        snapshots.put(token, new Snapshot(root, ready, List.copyOf(ready.keySet())));
+        return Map.of("snapshot", token, "eligible", ready.size(), "issues", issues);
     }
 
     private static Map<String, Object> selection(String id, Map<String, Object> entry) {

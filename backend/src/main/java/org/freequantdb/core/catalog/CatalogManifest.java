@@ -247,7 +247,7 @@ public class CatalogManifest implements ManagementDomain {
         return identity(p.substring(0, p.length() - 11));
     }
 
-    private static void labels(Object value) {
+    static void labels(Object value) {
         var input =
                 fields(
                         value,
@@ -330,7 +330,7 @@ public class CatalogManifest implements ManagementDomain {
         return id;
     }
 
-    private static List<?> rollup(Object parent, Object recipe) {
+    static List<?> rollup(Object parent, Object recipe) {
         require(
                 parent instanceof String p && (p.length() == 4 || p.length() == 6),
                 "Rollups require a year or month parent");
@@ -488,7 +488,7 @@ public class CatalogManifest implements ManagementDomain {
         return result;
     }
 
-    private static void root(Object raw) {
+    static void root(Object raw) {
         var p =
                 fields(
                         raw,

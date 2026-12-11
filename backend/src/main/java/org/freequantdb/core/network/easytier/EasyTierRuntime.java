@@ -67,30 +67,12 @@ public class EasyTierRuntime implements ManagementDomain {
 
     @Override
     public Object handle(String operation, Map<String, Object> args) {
-        var platform = System.getProperty("os.name").toLowerCase(Locale.ROOT);
-        var arch = System.getProperty("os.arch").toLowerCase(Locale.ROOT);
-        boolean windows = platform.startsWith("windows");
-        if (windows != Boolean.TRUE.equals(args.get("windows")) || (!windows && !platform.equals("linux"))) {
-            throw new IllegalArgumentException("EasyTier runtime requires Linux or Windows");
-        }
-        String machine = switch (arch) {
-            case "amd64", "x86_64" -> "x86_64";
-            case "aarch64", "arm64" -> windows ? "arm64" : "aarch64";
-            default -> throw new IllegalArgumentException("EasyTier runtime requires x64 or ARM64");
-        };
-        if (!(args.get("cache") instanceof String directory) || !Path.of(directory).isAbsolute()) {
-            throw new IllegalArgumentException("Invalid EasyTier runtime cache path");
-        }
-        String name = "easytier-" + (windows ? "windows" : "linux") + "-" + machine;
-        Asset asset = manifest.assets().get(name);
-        String version = manifest.version();
-        URI uri = URI.create("https://github.com/EasyTier/EasyTier/releases/download/" + version + "/" + name + "-" + version + ".zip");
+        boolean windows = EasyTierPrivateFiles.WINDOWS;
+        if (windows != Boolean.TRUE.equals(args.get("windows"))) throw new IllegalArgumentException("EasyTier runtime requires Linux or Windows");
+        Path cache = EasyTierProcess.path(args.get("cache"));
         return jobs.submit(installer, () -> {
             try {
-                Path installed = install(Path.of(directory), name, asset, () -> openArchive(uri), !windows, MAX_ARCHIVE);
-                String suffix = windows ? ".exe" : "";
-                return Map.of("paths", List.of(installed.resolve("easytier-core" + suffix).toString(),
-                        installed.resolve("easytier-cli" + suffix).toString()));
+                return Map.of("paths", binaries(cache).stream().map(Path::toString).toList());
             } catch (IOException error) {
                 throw new IllegalArgumentException("Could not prepare the official EasyTier runtime");
             } catch (InterruptedException error) {
@@ -98,6 +80,24 @@ public class EasyTierRuntime implements ManagementDomain {
                 throw new IllegalArgumentException("EasyTier runtime installation was interrupted");
             }
         });
+    }
+
+    List<Path> binaries(Path cache) throws IOException, InterruptedException {
+        boolean windows = EasyTierPrivateFiles.WINDOWS;
+        if (!windows && !System.getProperty("os.name").equalsIgnoreCase("linux"))
+            throw new IllegalArgumentException("EasyTier runtime requires Linux or Windows");
+        String machine = switch (System.getProperty("os.arch").toLowerCase(Locale.ROOT)) {
+            case "amd64", "x86_64" -> "x86_64";
+            case "aarch64", "arm64" -> windows ? "arm64" : "aarch64";
+            default -> throw new IllegalArgumentException("EasyTier runtime requires x64 or ARM64");
+        };
+        String name = "easytier-" + (windows ? "windows" : "linux") + "-" + machine;
+        Asset asset = manifest.assets().get(name);
+        String version = manifest.version();
+        URI uri = URI.create("https://github.com/EasyTier/EasyTier/releases/download/" + version + "/" + name + "-" + version + ".zip");
+        Path installed = install(cache, name, asset, () -> openArchive(uri), !windows, MAX_ARCHIVE);
+        String suffix = windows ? ".exe" : "";
+        return List.of(installed.resolve("easytier-core" + suffix), installed.resolve("easytier-cli" + suffix));
     }
 
     @PreDestroy void close() {

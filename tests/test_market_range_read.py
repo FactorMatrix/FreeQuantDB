@@ -23,7 +23,7 @@ def _native_reads(monkeypatch):
 
     def track(operation, args):
         result = wait(operation, args)
-        if operation == "market.parquet_read":
+        if operation == "market.read_verified":
             reads.append(result)
         return result
 

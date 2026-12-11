@@ -69,6 +69,49 @@ public class InventoryQueryStorage implements ManagementDomain {
         });
     }
 
+    /** Query and planning use the same active, published and child revisions even during replacement. */
+    public record MarketInventory(List<Map<String, Object>> published, List<Map<String, Object>> active,
+                                  List<Map<String, Object>> children) {}
+
+    @SuppressWarnings("unchecked")
+    public MarketInventory marketInventory(Path database, String dataset, String frequency, String first, String last) {
+        var args = new LinkedHashMap<String, Object>();
+        args.put("dataset", dataset);
+        args.put("frequency", frequency);
+        args.put("first", first);
+        args.put("last", last);
+        args.put("latest", true);
+        return (MarketInventory) SqliteAccess.transaction(database.toString(), true, connection -> {
+            var published = (List<Map<String, Object>>) entries(connection, args);
+            var active = (List<Map<String, Object>>) active(connection, args);
+            var ranges = new java.util.TreeMap<String, String>();
+            for (var item : active) {
+                var body = mapper.readValue((String) item.get("body"), new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
+                item.put("body", body);
+                boolean sparse = body.get("schema_version") instanceof Number version && version.intValue() == 2;
+                if (InventoryRevisions.needsChildDigests((String) body.get("period_kind"), sparse)) {
+                    var bounds = org.freequantdb.core.catalog.CatalogManifest.bounds((String) body.get("period"));
+                    ranges.merge(bounds.start().toString(), bounds.end().toString(), (a, b) -> a.compareTo(b) > 0 ? a : b);
+                }
+            }
+            var spans = new ArrayList<List<String>>();
+            for (var range : ranges.entrySet()) {
+                if (!spans.isEmpty()) {
+                    var previous = spans.get(spans.size() - 1);
+                    if (range.getKey().compareTo(previous.get(1)) <= 0) {
+                        if (range.getValue().compareTo(previous.get(1)) > 0) previous.set(1, range.getValue());
+                        continue;
+                    }
+                }
+                spans.add(new ArrayList<>(List.of(range.getKey(), range.getValue())));
+            }
+            args.put("spans", spans);
+            var children = spans.isEmpty() ? List.<Map<String, Object>>of()
+                    : (List<Map<String, Object>>) dayFacts(connection, args);
+            return new MarketInventory(published, active, children);
+        });
+    }
+
     @Override public Set<String> operations() {
         return Set.of("inventory.entries", "inventory.by_hash", "inventory.day_facts", "inventory.verified",
                 "inventory.active", "inventory.active_files", "inventory.active_hash");

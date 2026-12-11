@@ -4,12 +4,11 @@ from pathlib import Path
 import secrets
 import stat
 import sys
-from types import SimpleNamespace
 import tomllib
 
 import pytest
 
-from fqdb.easytier.supervisor import _core_config, _credential_database, _require_credential_support
+from easytier_probes import _core_config, _credential_database, _require_credential_support
 from fqdb.util import FQDBError
 
 
@@ -103,14 +102,10 @@ def test_native_credential_database_is_private_and_distinct(empty_data_root):
         (b"easytier-core 2.8.0\n", False),
     ],
 )
-def test_only_the_verified_official_build_enables_credentials(monkeypatch, output, accepted):
-    binary = Path("/test/easytier-core")
-
-    def version(argv, **_options):
-        assert argv == [binary, "--version"]
-        return SimpleNamespace(returncode=0, stdout=output)
-
-    monkeypatch.setattr("fqdb.easytier.supervisor.subprocess.run", version)
+def test_only_the_verified_official_build_enables_credentials(tmp_path, output, accepted):
+    binary = tmp_path / "synthetic-easytier-core"
+    binary.write_text("#!/bin/sh\n[ \"$1\" = --version ] || exit 19\necho '" + output.decode().strip() + "'\n")
+    binary.chmod(0o700)
     if accepted:
         _require_credential_support(binary)
     else:

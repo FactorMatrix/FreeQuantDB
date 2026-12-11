@@ -8,8 +8,9 @@ from fqdb.util import FQDBError
 
 
 class Jobs:
-    def __init__(self, store, execute):
+    def __init__(self, store, execute, *, data_root=None):
         self.store, self.execute = store, execute
+        self.data_root = str(data_root) if data_root is not None else None
         self.closed = False
         self._inflight = set()
         self._inflight_lock = threading.Lock()
@@ -34,7 +35,7 @@ class Jobs:
     def _open(self):
         with self._inflight_lock:
             inflight = list(self._inflight)
-        return self.store._storage("jobs.scheduler_open", callback=self.callback, inflight=inflight, closed=self.closed)
+        return self.store._storage("jobs.scheduler_open", callback=self.callback, inflight=inflight, closed=self.closed, root=self.data_root)
 
     def _execute(self, request):
         identity = request["id"]

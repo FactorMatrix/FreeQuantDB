@@ -1,0 +1,233 @@
+package org.freequantdb.core.catalog;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.freequantdb.core.files.FileOperations;
+import org.freequantdb.core.jobs.AsyncOperations;
+import org.freequantdb.core.management.ManagementDomain;
+import org.freequantdb.core.management.ScopeBounds;
+import org.freequantdb.core.storage.*;
+import org.freequantdb.core.torrent.TorrentValidation;
+import org.springframework.stereotype.Service;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.*;
+import java.util.*;
+
+import static org.freequantdb.core.catalog.CatalogPresentation.object;
+import static org.freequantdb.core.catalog.CatalogPresentation.objects;
+
+@Service
+public class PublicationMirror implements ManagementDomain {
+    private final ObjectMapper json;
+    private final LocalCatalogFiles files;
+    private final InventoryQueryStorage inventory;
+    private final RegistryStorage registry;
+    private final PublicationPolicy policy;
+    private final PublicationExport export;
+    private final TorrentValidation torrents;
+    private final AsyncOperations jobs;
+
+    public PublicationMirror(ObjectMapper json, LocalCatalogFiles files, InventoryQueryStorage inventory,
+                             RegistryStorage registry, PublicationPolicy policy, PublicationExport export,
+                             TorrentValidation torrents, AsyncOperations jobs) {
+        this.json = json;
+        this.files = files;
+        this.inventory = inventory;
+        this.registry = registry;
+        this.policy = policy;
+        this.export = export;
+        this.torrents = torrents;
+        this.jobs = jobs;
+    }
+
+    @Override public Set<String> operations() { return Set.of("publication.export_mirror"); }
+
+    @Override public Object handle(String operation, Map<String,Object> args) {
+        return jobs.submit(() -> {
+            try { return Map.of("value", write(args)); }
+            catch (IOException e) { throw new UncheckedIOException(e.getMessage(), e); }
+        });
+    }
+
+    private record Candidate(Map<String,Object> entry, Map<String,Object> registered, String scope, String id,
+                             String period, boolean sparse) {}
+    private record Document(String packagePath, String indexPath, Map<String,Object> payload) {}
+
+    private Map<String,Object> write(Map<String,Object> args) throws IOException {
+        if (!(args.get("dry_run") instanceof Boolean dry)) throw new IllegalArgumentException("dry_run must be boolean");
+        Path root = Path.of((String) args.get("root")).toRealPath();
+        Path output = Path.of((String) args.get("output")).toAbsolutePath().normalize();
+        if (output.equals(root.resolve("catalog"))) throw new IllegalArgumentException("Export to a separate directory");
+        var bounds = (ScopeBounds.Bounds) policy.handle("publication.bounds", args);
+        var filters = new HashMap<>(args);
+        filters.put("first", bounds.first());
+        filters.put("last", bounds.last());
+        filters.put("path", LocalFileEvidence.checked(root, ".state/state/index.sqlite3").toString());
+        var rawIndexes = new TreeMap<String,Object>();
+        for (String name : LocalCatalogFiles.paths(root, null, "index.json")) {
+            if (name.equals("index.json")) continue;
+            var raw = files.read(root, "catalog/" + name);
+            var index = CatalogManifest.dataset(name, raw);
+            if (args.get("dataset") instanceof String d && !d.isEmpty() && !d.equals(index.get("dataset"))) continue;
+            if (args.get("frequency") instanceof String f && !f.isEmpty() && !f.equals(index.get("frequency"))) continue;
+            rawIndexes.put(name, raw);
+        }
+
+        Map<List<String>,String> heads = new HashMap<>();
+        var candidates = new ArrayList<Candidate>();
+        for (var raw : rows(inventory.handle("inventory.active", filters))) {
+            Map<String,Object> e = json.readValue((String) raw.get("body"), new TypeReference<>() {});
+            String scope = e.get("dataset") + "/" + e.get("frequency");
+            String period = (String) e.get("period"), id = (String) e.get("info_hash");
+            heads.put(List.of(scope, period), id);
+            candidates.add(new Candidate(e, raw, scope, id, period, Integer.valueOf(2).equals(e.get("schema_version"))));
+        }
+        var verified = new ArrayList<Map<String,Object>>();
+        var packages = new HashMap<String,Document>();
+        var recipes = new HashMap<String,Object>();
+        var schemas = new HashMap<String,Map<String,Object>>();
+        var childDigests = new HashMap<String,NavigableMap<String,Object>>();
+        for (Candidate c : candidates) {
+            var e = c.entry();
+            var selector = new LinkedHashMap<String,Object>();
+            selector.put("period", c.period());
+            selector.put("sparse", c.sparse());
+            var days = PublicationPolicy.<String>list(e, "trading_days");
+            selector.put("months", args.get("month") == null ? List.of() :
+                    days.stream().map(d -> Integer.valueOf(d.substring(5, 7))).distinct().toList());
+            selector.put("verified", "full".equals(c.registered().get("verification")));
+            filters.put("entries", List.of(selector));
+            if (selected(filters).isEmpty()) continue;
+            String index = LocalCatalogFiles.indexPath(c.scope()), name = CatalogManifest.filePath(c.scope(), c.period()) + ".json";
+            if (!rawIndexes.containsKey(index) || !Files.isRegularFile(LocalFileEvidence.checked(root,"catalog/" + name))) continue;
+            var raw = files.read(root, "catalog/" + name);
+            var parsed = CatalogManifest.parsePackage(Map.of("path", name, "payload", raw, "required", false, "strict", true));
+            selector.put("start", raw.get("start_date"));
+            selector.put("end", raw.get("end_date"));
+            selector.put("identity_matches", c.id().equals(parsed.get("info_hash")));
+            if (InventoryRevisions.needsChildDigests((String) e.get("period_kind"), c.sparse())) {
+                var source = object(e, "daily_sources");
+                var span = CatalogManifest.bounds(c.period());
+                var digests = childDigests.computeIfAbsent(c.scope(), ignored -> childDigests(filters, e));
+                selector.put("stale", digests.subMap(span.start().toString(), true, span.end().toString(), true)
+                        .entrySet().stream().anyMatch(day -> InventoryRevisions.changed(source, day.getKey(), day.getValue())));
+            }
+            if (selected(filters).isEmpty()) continue;
+            var fact = new HashMap<String,Object>();
+            fact.put("sparse", c.sparse());
+            fact.put("days", days);
+            fact.put("period", c.period());
+            fact.put("end", e.get("end_date"));
+            fact.put("sha256", e.get("sha256"));
+            fact.put("raw", raw);
+            fact.put("index", rawIndexes.get(index));
+            Path content = SnapshotFiles.immutable(root, e);
+            if (c.sparse()) {
+                fact.put("expected", receipt(root, content, "authored").get("package"));
+                fact.put("calendar", List.of());
+            } else {
+                var counts = receipt(root, content, "daily_rows");
+                var expected = document(e);
+                if ("day".equals(e.get("period_kind"))) expected.put("daily_rows", Map.of(e.get("start_date"), e.get("rows")));
+                else if (!counts.isEmpty()) expected.put("daily_rows", counts.get("daily_rows"));
+                var recipe = receipt(root, content, "rollup");
+                if (!recipe.isEmpty()) CatalogManifest.rollup(c.period(), recipe.get("rollup"));
+                var schema = schemas.computeIfAbsent((String) e.get("dataset"), id -> CatalogManifest.map(
+                        registry.handle("registry.dataset", Map.of("path", filters.get("path"), "id", id))));
+                if (schema == null) throw new IllegalArgumentException("Unregistered dataset: " + e.get("dataset"));
+                fact.put("expected", expected);
+                fact.put("recipe", recipe);
+                fact.put("counts_sealed", counts.get("sealed"));
+                fact.put("timezone", schema.get("timezone"));
+                fact.put("calendar", object(schema, "calendars").getOrDefault(e.get("frequency"), List.of()));
+                var parents = new HashMap<String,Object>();
+                for (var input : objects(object(recipe, "rollup"), "inputs")) {
+                    String p = (String) input.get("period");
+                    parents.put(p, heads.getOrDefault(List.of(c.scope(), p), (String) input.get("info_hash")));
+                }
+                fact.put("heads", parents);
+            }
+            var proof = rows(export.handle("publication.export_proof", Map.of("entries", List.of(fact)))).get(0);
+            if (proof.get("recipe") != null) recipes.put(c.id(), proof.get("recipe"));
+            if (!proof.containsKey("package")) continue;
+            var expected = object(proof, "package");
+            var stamp = LocalFileEvidence.stamp(content);
+            if (stamp == null || stamp.get(2).longValue() != ((Number)c.registered().get("size")).longValue()
+                    || stamp.get(3).longValue() != ((Number)c.registered().get("mtime_ns")).longValue())
+                throw new IllegalArgumentException("Published package needs verification: " + e.get("file"));
+            if (c.sparse() && !HexFormat.of().formatHex(FileOperations.digest(content)).equals(expected.get("sha256")))
+                throw new IllegalArgumentException("Published package hash changed: " + e.get("file"));
+            TorrentValidation.checkCached(SnapshotFiles.metadata(root, e), c.id(), content.getFileName().toString(), e.get("size"));
+            if (!stamp.equals(LocalFileEvidence.stamp(content))) throw new IOException("Published package changed during verification: " + e.get("file"));
+            verified.add(Map.of("id", c.id(), "period", c.period()));
+            packages.put(c.id(), new Document(name, index, expected));
+        }
+        var references = new TreeSet<String>();
+        var publish = new TreeMap<String,Object>();
+        for (Object id : (List<?>) policy.handle("publication.visible", Map.of("entries", verified, "recipes", recipes))) {
+            var doc = packages.get(id);
+            references.add(doc.indexPath());
+            publish.put(doc.packagePath(), doc.payload());
+        }
+        var packageNames = List.copyOf(publish.keySet());
+        var scopes = (Collection<?>) policy.handle("publication.documents", Map.of("indexes", rawIndexes, "referenced", List.copyOf(references)));
+        var indexes = scopes.stream().map(String.class::cast).sorted().toList();
+        indexes.forEach(index -> publish.put(index, rawIndexes.get(index)));
+        var ordered = new LinkedHashMap<>(publish);
+        ordered.put("index.json", Map.of("schema_version", 5, "datasets", indexes, "packages", packageNames));
+        if (!dry) {
+            var paths = new HashMap<String,Path>();
+            for (String name : ordered.keySet()) paths.put(name, LocalFileEvidence.checked(output, name));
+            for (var doc : ordered.entrySet())
+                FileOperations.writeAtomic(paths.get(doc.getKey()), json.writerWithDefaultPrettyPrinter().writeValueAsBytes(doc.getValue()), false);
+        }
+        return Map.of("output_dir", output.toString(), "schema_version", 5, "magnet_only", true, "dry_run", dry,
+                "entries", packageNames.size(), "datasets", indexes, "files", ordered.keySet().stream().map(k -> Map.of("path", k)).toList(),
+                "external_publication", false);
+    }
+
+    private NavigableMap<String,Object> childDigests(Map<String,Object> settings, Map<String,Object> entry) {
+        var query = new HashMap<String,Object>();
+        query.put("path", settings.get("path"));
+        query.put("dataset", entry.get("dataset"));
+        query.put("frequency", entry.get("frequency"));
+        query.put("latest", true);
+        var days = new TreeMap<String,Object>();
+        for (var child : rows(inventory.handle("inventory.entries", query))) {
+            if (!"day".equals(child.get("period_kind")) || Integer.valueOf(2).equals(child.get("schema_version"))) continue;
+            String day = (String) child.get("trading_date");
+            days.put(day, object(child, "daily_sources").get(day));
+        }
+        return days;
+    }
+
+    private List<?> selected(Map<String,Object> filters) { return (List<?>) export.handle("publication.export_candidates", filters); }
+
+    Map<String,Object> receipt(Path root, Path file, String name) throws IOException {
+        try {
+            String path = root.relativize(file.resolveSibling(name + ".json")).toString().replace(java.io.File.separatorChar, '/');
+            return files.read(root, path);
+        } catch (NoSuchFileException absent) { return Map.of(); }
+    }
+
+    Map<String,Object> document(Map<String,Object> e) {
+        var doc = new LinkedHashMap<String,Object>();
+        doc.put("start_date", e.get("start_date"));
+        doc.put("end_date", e.get("end_date"));
+        doc.put("rows", e.get("rows"));
+        doc.put("instruments", PublicationPolicy.list(e, "symbols").size());
+        doc.put("trading_days", PublicationPolicy.list(e, "trading_days").size());
+        doc.put("size_bytes", e.get("size"));
+        String name = Path.of((String)e.get("file")).getFileName().toString();
+        Object magnet = e.get("magnet");
+        doc.put("magnet", magnet == null || magnet.equals("") ? torrents.handle("torrent.make_magnet",
+                Map.of("identity", e.get("info_hash"), "name", name, "trackers", List.of())) : magnet);
+        doc.put("sha256", e.get("sha256"));
+        return doc;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String,Object>> rows(Object value) { return (List<Map<String,Object>>) value; }
+}

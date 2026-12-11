@@ -24,6 +24,18 @@ class TorrentSessionTest {
     @TempDir Path directory;
 
     @Test
+    void providerActivityOnlyCountsEligibleStationarySeeds() {
+        var activity = new TorrentSession.SeedActivity(java.util.Set.of("seed", "moving", "unfinished"));
+        activity.observe("seed", false, true, 0, 0);
+        activity.observe("moving", true, true, 50, 2);
+        activity.observe("unrelated", false, true, 200, 3);
+        activity.observe("unfinished", false, false, 200, 3);
+        assertEquals(java.util.Map.of("seeding", true, "connected", false, "uploading", false), activity.result());
+        activity.observe("seed", false, true, 2, 1);
+        assertEquals(java.util.Map.of("seeding", true, "connected", true, "uploading", true), activity.result());
+    }
+
+    @Test
     void trustedDownloadFlushPromotionAndRestartKeepTheOriginalSwarm() throws Exception {
         Path sourceRoot = Files.createDirectory(directory.resolve("source"));
         Path targetRoot = Files.createDirectory(directory.resolve("target"));
@@ -77,10 +89,12 @@ class TorrentSessionTest {
             var bulkStatus = (Map<?, ?>) ((Map<?, ?>) rows.get(identity)).get("status");
             assertEquals(true, bulkStatus.get("is_seeding"));
             assertTrue(Files.isSameFile(staging, Path.of((String) bulkStatus.get("save_path"))));
+            assertThrows(IllegalArgumentException.class, () -> receiver.validateCompleted(manifest));
             await(() -> {
                 receiver.poll();
                 return receiver.flushed(identity);
             }, "native cache did not flush");
+            assertEquals(expected.length, receiver.validateCompleted(manifest));
             assertEquals(Boolean.TRUE, receiver.settings().get("close_redundant_connections"));
 
             var cache = targetRoot.resolve(".state/history").resolve(identity).resolve("synthetic.parquet.btmeta");

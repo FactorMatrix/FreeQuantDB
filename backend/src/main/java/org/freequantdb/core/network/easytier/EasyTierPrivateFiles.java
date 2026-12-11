@@ -51,10 +51,10 @@ final class EasyTierPrivateFiles {
             }
             return readWindows(path, limit);
         }
-        return readLinux(path, limit, privateFile);
+        return readLinux(path, limit, privateFile, privateFile);
     }
 
-    private static byte[] readLinux(Path path, int limit, boolean privateFile) throws IOException {
+    static byte[] readLinux(Path path, int limit, boolean privateFile, boolean requireOwner) throws IOException {
         regular(path);
         var libc = Linux.INSTANCE;
         // O_NOFOLLOW is architecture-specific on Linux ARM64. Nonblocking open
@@ -69,7 +69,7 @@ final class EasyTierPrivateFiles {
             int mode = (int) fileInfo.get("mode");
             if ((mode & 0170000) != 0100000 || !fileInfo.get("ino").equals(pathInfo.get("ino"))
                     || !fileInfo.get("dev").equals(pathInfo.get("dev"))) throw requiredFile();
-            if (privateFile && ((mode & 077) != 0 || (int) fileInfo.get("uid") != libc.geteuid())) {
+            if (privateFile && ((mode & 077) != 0 || (requireOwner && (int) fileInfo.get("uid") != libc.geteuid()))) {
                 throw new IOException("EasyTier credentials require a private regular file");
             }
             if ((long) fileInfo.get("size") > limit) throw tooLarge();

@@ -58,20 +58,39 @@ public class EasyTierProfileRegistry implements ManagementDomain {
     @Override
     public Set<String> operations() {
         return Set.of("easytier.profile_list", "easytier.profile_get", "easytier.profile_save", "easytier.profile_remove",
-                "easytier.profile_load", "easytier.profile_read_auth", "easytier.private_directory", "easytier.local_path");
+                "easytier.profile_load", "easytier.profile_read_auth", "easytier.private_directory", "easytier.private_path", "easytier.local_path");
     }
 
     @Override
     public Object handle(String operation, Map<String, Object> args) {
         if (operation.equals("easytier.local_path")) return localPath(args.get("value")).toString();
+        if (operation.equals("easytier.private_path")) return privatePath(args).toString();
         return jobs.submit(files, () -> Map.of("value", execute(operation, args)));
+    }
+
+    private Path privatePath(Map<String, Object> args) {
+        if (!(args.get("kind") instanceof String kind) || !Set.of("hosts", "connections").contains(kind)
+                || !(args.get("id") instanceof String id) || !id.matches("legacy|[0-9a-f]{32}"))
+            throw new IllegalArgumentException("无效的组网凭据目录标识。");
+        Path root = EasyTierProcess.path(args.get("root"));
+        if (!EasyTierPrivateFiles.WINDOWS) return root.resolve(".state/state/easytier-" + kind).resolve(id);
+        try {
+            Path base = EasyTierProcess.path(args.get("appdata"));
+            String token = mapper.readValue(root.resolve(".state/root-id.json").toFile(), String.class);
+            byte[] identity = (token + "\0" + root.toString().toLowerCase(Locale.ROOT)).getBytes(StandardCharsets.UTF_8);
+            var digest = java.security.MessageDigest.getInstance("SHA-256");
+            String key = java.util.HexFormat.of().formatHex(digest.digest(identity));
+            return base.resolve("FQDB/easytier-" + kind).resolve(key).resolve(id);
+        } catch (IOException | java.security.NoSuchAlgorithmException error) {
+            throw new IllegalArgumentException("无法读取本机组网凭据目录标识。", error);
+        }
     }
 
     @PreDestroy void close() {
         files.shutdownNow();
     }
 
-    private Object execute(String operation, Map<String, Object> args) {
+    Object execute(String operation, Map<String, Object> args) {
         if (operation.equals("easytier.profile_read_auth")) {
             return readAuth(EasyTierProcess.path(args.get("path")), args.get("mode"));
         }
@@ -368,7 +387,7 @@ public class EasyTierProfileRegistry implements ManagementDomain {
         return runtime;
     }
 
-    private Map<String, Object> readAuth(Path path, Object mode) {
+    Map<String, Object> readAuth(Path path, Object mode) {
         String text;
         try {
             byte[] bytes = EasyTierPrivateFiles.read(path, MAX_AUTH, true, true);

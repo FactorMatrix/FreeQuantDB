@@ -14,6 +14,7 @@ import com.frostwire.jlibtorrent.Vectors;
 import com.frostwire.jlibtorrent.alerts.*;
 import com.frostwire.jlibtorrent.swig.*;
 import org.freequantdb.core.management.PeerPolicy;
+import org.freequantdb.core.management.SeedingManagement;
 import org.freequantdb.core.management.TorrentPolicy;
 
 import java.io.IOException;
@@ -58,6 +59,9 @@ final class TorrentSession implements AutoCloseable {
     private double nextDownloadLookup;
     private double resumeSavedAt;
     private Integer loopbackPort;
+    private Map<String, TorrentSessions.SeedFile> lastSeedInventory;
+    private int nextSeed;
+    private double checkUploadsAt;
     private Integer overlayPort;
     private TorrentSessionPriority priority;
     private boolean closed;
@@ -68,6 +72,7 @@ final class TorrentSession implements AutoCloseable {
     private static final class ActiveTorrent {
         final TorrentHandle handle;
         boolean upload;
+        boolean verifying;
         boolean resumeSeed;
         boolean pending;
         boolean guarded;
@@ -131,8 +136,13 @@ final class TorrentSession implements AutoCloseable {
 
     synchronized void add(String identity, Path torrentPath, Path savePath, boolean recheck, boolean upload,
                           String magnet) throws IOException {
+        add(identity, torrentPath, savePath, recheck, upload, magnet, null, null);
+    }
+
+    private void add(String identity, Path torrentPath, Path savePath, boolean recheck, boolean upload,
+                     String magnet, String expectedName, Long expectedSize) throws IOException {
         if (torrents.containsKey(identity)) return;
-        try (var info = TorrentSessionFiles.read(inside(torrentPath))) {
+        try (var info = TorrentSessionFiles.read(inside(torrentPath), identity, expectedName, expectedSize)) {
             if (!info.infoHashV1().toHex().equals(identity))
                 throw new IllegalArgumentException("Cached metadata does not match the original info-hash");
             if (!info.infoHashes().hasV1() || info.infoHashes().hasV2() || info.files().numFiles() != 1
@@ -177,6 +187,43 @@ final class TorrentSession implements AutoCloseable {
                 if (advertised != null) advertised.swig().delete();
             }
         }
+    }
+
+    synchronized void verifySeed(Manifest entry) throws IOException {
+        String id = entry.identity(), name = TorrentSessionFiles.basename(entry.name());
+        if (!id.matches("[0-9a-f]{40}")) throw new IllegalArgumentException("Invalid immutable snapshot identity");
+        remove(id);
+        Path directory = inside(root.resolve(".state/history").resolve(id));
+        add(id, directory.resolve(name + ".btmeta"), directory, true, true, entry.magnet(), name, entry.size());
+        torrent(id).verifying = true;
+    }
+
+    synchronized boolean seedVerified(String id) {
+        poll();
+        var active = torrent(id);
+        if (active.error != null) throw new IllegalArgumentException(active.error);
+        var status = readStatus(active.handle);
+        try {
+            return status.isSeeding();
+        } finally {
+            status.swig().delete();
+        }
+    }
+
+    synchronized void finishSeedVerification(String id) {
+        var active = torrents.get(id);
+        if (active != null) active.verifying = false;
+    }
+
+    synchronized void startDownload(Manifest entry) throws IOException {
+        String id = entry.identity(), name = TorrentSessionFiles.basename(entry.name());
+        if (!id.matches("[0-9a-f]{40}")) throw new IllegalArgumentException("Invalid immutable snapshot identity");
+        remove(id);
+        Path save = inside(root.resolve(".state/staging").resolve(id));
+        Path cached = inside(root.resolve(".state/history").resolve(id).resolve(name + ".btmeta"));
+        if (Files.isRegularFile(cached)) add(id, cached, save, false, false, entry.magnet(), name, entry.size());
+        else if (entry.magnet() != null && !entry.magnet().isEmpty()) addMagnet(id, entry.magnet(), save);
+        else throw new IllegalArgumentException("Package has no magnet link");
     }
 
     synchronized void addMagnet(String identity, String magnet, Path savePath) throws IOException {
@@ -297,7 +344,10 @@ final class TorrentSession implements AutoCloseable {
     synchronized boolean acceptMetadata(Manifest manifest) throws IOException {
         var active = torrent(manifest.identity());
         var status = readStatus(active.handle);
-        if (!status.hasMetadata()) return false;
+        if (!status.hasMetadata()) {
+            status.swig().delete();
+            return false;
+        }
         try (var info = active.handle.torrentFile()) {
             long downloaded = Math.max(status.totalPayloadDownload(), status.allTimeDownload());
             active.audit.put("payload_before_validation", downloaded);
@@ -651,6 +701,71 @@ final class TorrentSession implements AutoCloseable {
         return result;
     }
 
+    synchronized Map<String, Object> reconcileSeeds(Map<String, TorrentSessions.SeedFile> wanted, List<String> order,
+                                                    Set<String> verifying, Set<String> blocked, boolean automatic) {
+        var removed = new LinkedHashSet<String>();
+        var rejected = new LinkedHashMap<String, String>();
+        double now = now();
+        boolean changed = lastSeedInventory != wanted;
+        if (changed) {
+            nextSeed = 0;
+            lastSeedInventory = wanted;
+        }
+        if (changed || now >= checkUploadsAt) {
+            inspectUploads(wanted, verifying, removed, rejected);
+            removed.forEach(this::remove);
+            checkUploadsAt = now + 2;
+        }
+        var added = new ArrayList<String>();
+        int limit = SeedingManagement.restoreLimit(automatic, wanted.size());
+        int attempted = 0;
+        while (nextSeed < order.size()) {
+            String id = order.get(nextSeed);
+            if (torrents.containsKey(id) || blocked.contains(id) || rejected.containsKey(id)) {
+                nextSeed++;
+                continue;
+            }
+            if (attempted == limit) break;
+            attempted++;
+            nextSeed++;
+            var seed = wanted.get(id);
+            try {
+                String name = TorrentSessionFiles.basename(seed.name());
+                Path directory = inside(root.resolve(".state/history").resolve(id));
+                add(id, directory.resolve(name + ".btmeta"), directory, false, true, seed.magnet(), name, seed.size());
+                added.add(id);
+            } catch (RuntimeException | IOException error) {
+                rejected.put(id, String.valueOf(error.getMessage()));
+            }
+        }
+        boolean pending = nextSeed < order.size();
+        if (!pending) nextSeed = 0;
+        return Map.of("added", added, "removed", removed, "issues", rejected, "pending", pending);
+    }
+
+    private void inspectUploads(Map<String, TorrentSessions.SeedFile> wanted, Set<String> verifying,
+                                Set<String> removed, Map<String, String> rejected) {
+        torrents.forEach((id, active) -> {
+            if (!active.upload || verifying.contains(id)) return;
+            if (!wanted.containsKey(id)) removed.add(id);
+            else if (active.move == null && !active.handle.isValid()) {
+                rejected.put(id, "本地文件未通过 BT 分片检查。");
+                removed.add(id);
+            }
+        });
+        observe(active -> active.upload && active.move == null, (row, status) -> {
+            String id = row.getKey();
+            if (verifying.contains(id) || !wanted.containsKey(id) || status.isSeeding()) return;
+            switch (status.state().name()) {
+                case "CHECKING_FILES", "CHECKING_RESUME_DATA", "QUEUED_FOR_CHECKING" -> {}
+                default -> {
+                    rejected.put(id, "本地文件未通过 BT 分片检查。");
+                    removed.add(id);
+                }
+            }
+        });
+    }
+
     boolean rootedAt(Path expected) {
         return root.equals(expected) || configuredRoot.equals(expected);
     }
@@ -661,22 +776,80 @@ final class TorrentSession implements AutoCloseable {
         });
     }
 
-    synchronized Map<String, Object> pollSnapshot() {
+    synchronized Map<String, Object> pollSnapshot(boolean includeDownloads) {
         poll();
+        return collectChanges(includeDownloads);
+    }
+
+    synchronized Map<String, Object> collectChanges(boolean includeDownloads) {
         var result = listener();
         var errors = new LinkedHashMap<String, String>();
         torrents.forEach((identity, active) -> {
-            if (active.error == null) return;
+            if (active.error == null || active.verifying) return;
             errors.put(identity, active.error);
             active.error = null;
         });
         var downloads = new LinkedHashMap<String, Object>();
-        observe(active -> !active.upload, (row, status) -> downloads.put(row.getKey(), statusView(status)));
+        if (includeDownloads) observe(active -> !active.upload, (row, status) -> downloads.put(row.getKey(), statusView(status)));
         result.put("downloads", downloads);
         result.put("errors", errors);
         result.put("moved", List.copyOf(movedSincePoll));
         movedSincePoll.clear();
         return result;
+    }
+
+    synchronized Integer seedingPort() {
+        if (loopbackPort == null || !nativeSession.is_listening()) return null;
+        for (var item : torrents.values()) {
+            if (!item.upload || !item.handle.isValid()) continue;
+            var status = readStatus(item.handle);
+            try {
+                if (status.isSeeding()) return loopbackPort;
+            } finally {
+                status.swig().delete();
+            }
+        }
+        return null;
+    }
+
+    private static Map<String, Object> transferView(String id, TorrentStatus state) {
+        return Map.of("id", id, "seeding", state.isSeeding(), "progress", state.progress(),
+                "peers", state.numPeers(), "upload_rate", state.uploadRate(), "download_rate", state.downloadRate(),
+                "uploaded", Math.max(state.allTimeUpload(), state.totalPayloadUpload()));
+    }
+
+    synchronized List<Map<String, Object>> transferStatus() {
+        var result = new ArrayList<Map<String, Object>>(torrents.size());
+        observe(active -> true, (row, state) -> result.add(transferView(row.getKey(), state)));
+        return result;
+    }
+
+    static final class SeedActivity {
+        private final Set<String> eligible;
+        private boolean seeding, uploading, connected;
+
+        SeedActivity(Set<String> eligible) { this.eligible = eligible; }
+
+        void observe(String id, boolean moving, boolean isSeeding, int rate, int peers) {
+            if (!isSeeding || moving || !eligible.contains(id)) return;
+            seeding = true;
+            uploading |= rate > 0;
+            connected |= peers > 0;
+        }
+
+        Map<String, Boolean> result() {
+            return Map.of("seeding", seeding, "uploading", uploading, "connected", connected);
+        }
+    }
+
+    synchronized Map<String, Object> seedStatus(Set<String> wanted, boolean withTransfers) {
+        var activity = new SeedActivity(wanted);
+        var transfers = new ArrayList<Map<String, Object>>(withTransfers ? torrents.size() : 0);
+        if (withTransfers || !wanted.isEmpty()) observe(active -> true, (row, state) -> {
+            if (withTransfers) transfers.add(transferView(row.getKey(), state));
+            activity.observe(row.getKey(), row.getValue().move != null, state.isSeeding(), state.uploadRate(), state.numPeers());
+        });
+        return Map.of("transfers", transfers, "observed", activity.result());
     }
 
     synchronized Map<String, Object> listener() {
@@ -709,7 +882,35 @@ final class TorrentSession implements AutoCloseable {
         return result;
     }
 
+    synchronized Map<String, Map<String, Object>> downloadStatuses(Set<?> verifying) {
+        var result = new LinkedHashMap<String, Map<String, Object>>();
+        observe(active -> !active.upload, (row, status) -> {
+            if (!verifying.contains(row.getKey())) result.put(row.getKey(), statusView(status));
+        });
+        return result;
+    }
+
+    Set<String> metadataLookups() {
+        var ids = new HashSet<String>();
+        downloading.forEach((id, accepted) -> { if (!accepted) ids.add(id); });
+        return ids;
+    }
+
+    boolean pending(String id) { return torrent(id).pending; }
+    boolean valid(String id) {
+        var active = torrents.get(id);
+        return active != null && active.handle.isValid();
+    }
+
     synchronized Map<String, Object> metadataAudit(String identity) { return Map.copyOf(torrent(identity).audit); }
+
+    synchronized Path completedFile(Manifest manifest) throws IOException {
+        var active = torrent(manifest.identity());
+        var save = inside(Path.of(active.handle.savePath()));
+        if (!save.equals(root.resolve(".state/staging").resolve(manifest.identity())))
+            throw new IllegalArgumentException("Completed torrent is outside its download staging directory");
+        return inside(save.resolve(manifest.name()));
+    }
 
     synchronized long validateCompleted(Manifest manifest) {
         var active = torrent(manifest.identity());

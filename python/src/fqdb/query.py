@@ -2,25 +2,20 @@
 
 from __future__ import annotations
 
-import json
-
-from filelock import FileLock
-
 from fqdb.backend.query_rules import instruments_filter, requested_price_fields
 from fqdb.backend.repositories.market import (
     get_market_price, published_market_schema, validate_market_query,
 )
 from fqdb.backend.repositories.metadata import Store
 from fqdb.backend.repositories.query import MissingDataError
-from fqdb.backend.services.sdk_download import plan_status, range_plan, read_policy
+from fqdb.backend.services.sdk_download import plan_status, prepare_range, read_policy
 from fqdb.backend.spring import manage
 from fqdb.config import Config
-from fqdb.layout import runtime_path
 from fqdb.schema.assets import MARKET_CONTRACTS
 from fqdb.schema.market import market_fields
 from fqdb.schema.registry import base_dataset
 from fqdb.service.client import Client
-from fqdb.util import atomic_json, day
+from fqdb.util import day
 
 
 def _store(data_dir=None):
@@ -32,14 +27,7 @@ def register_alias(name, dataset, frequency, *, data_dir=None):
     value = {"name": name if isinstance(name, str) else None, "dataset": dataset, "frequency": frequency}
     manage("sdk.aliasName", {"name": value["name"]})
     store = _store(data_dir)
-    schema = store.dataset(dataset)
-    target = manage("sdk.alias", value | {"frequencies": schema.frequencies})
-    path = runtime_path(store.root, "state") / "query-aliases.json"
-    with FileLock(str(path) + ".lock"):
-        aliases = _aliases(store)
-        aliases[name] = target
-        atomic_json(path, aliases)
-    return target
+    return manage("sdk.register_alias", value | {"root": str(store.root)})
 
 
 def list_datasets(*, data_dir=None):
@@ -48,15 +36,9 @@ def list_datasets(*, data_dir=None):
 
 def dataset_schema(dataset, *, data_dir=None):
     store = _store(data_dir)
-    aliases = _aliases(store)
-    identity = aliases.get(dataset, {}).get("dataset", dataset)
+    identity = manage("sdk.schema_id", {"root": str(store.root), "dataset": dataset})
     descriptor = store.dataset(identity)
     return published_market_schema(store, descriptor, "1d").to_dict()
-
-
-def _aliases(store):
-    path = runtime_path(store.root, "state") / "query-aliases.json"
-    return json.loads(path.read_text()) if path.exists() else {}
 
 
 def _options(dataset, timeout, *, background=False, auto=True, partial=False):
@@ -70,11 +52,10 @@ def _options(dataset, timeout, *, background=False, auto=True, partial=False):
     })
 
 
-def _request(store, dataset, start, end, options):
+def _request(store, dataset, start, end):
     name = dataset if isinstance(dataset, str) else None
-    alias = _aliases(store).get(name) if options["lookupAlias"] else None
-    return manage("sdk.request", {
-        "dataset": name, "alias": alias,
+    return manage("sdk.resolve_request", {
+        "root": str(store.root), "dataset": name,
         "start": day(start) if start is not None else None,
         "end": day(end) if end is not None else None,
     })
@@ -124,16 +105,15 @@ def download(dataset, start=None, end=None, *, instruments=None, data_dir=None, 
     BT packages contain all instruments for each period. A string or list selects
     valid instrument codes without changing the bytes of the shared packages.
     """
-    options = _options(dataset, timeout, background=background)
+    _options(dataset, timeout, background=background)
     store = _store(data_dir)
-    request = _request(store, dataset, start, end, options)
+    request = _request(store, dataset, start, end)
     schema = _market_descriptor(store, request["dataset"])
     if schema is None:
         instruments_filter(instruments)
     else:
         validate_market_query(schema, request["frequency"], instruments, None, "none", None, None)
-    plan = range_plan(store, **request)
-    policy = read_policy(plan)
+    plan, policy = prepare_range(store, request)
     if policy["fetch"]:
         return _fetch(store, request, timeout, background=background)
     return {"status": policy["status"], "task_ids": [], "plan": plan}
@@ -150,9 +130,9 @@ def load(
     pass a field name or list to keep those fields after the instrument and time
     columns. fields requests an exact projection. auto_download=False reads offline.
     """
-    options = _options(dataset, timeout, auto=auto_download, partial=allow_partial)
+    _options(dataset, timeout, auto=auto_download, partial=allow_partial)
     store = _store(data_dir)
-    request = _request(store, dataset, start, end, options)
+    request = _request(store, dataset, start, end)
     dataset, frequency = request["dataset"], request["frequency"]
     registered = _market_descriptor(store, dataset, required=True)
     descriptor = published_market_schema(store, registered, frequency)
@@ -161,16 +141,18 @@ def load(
         candidate = market_fields(frequency, asset=descriptor.asset, price_limits=True)
         preflight = descriptor.with_catalog_fields(frequency, list(candidate)) or descriptor
     validate_market_query(preflight, frequency, instruments, fields, adjust, start_time, end_time, factos=factos)
-    plan = range_plan(store, **request)
-    policy = read_policy(plan, allow_partial, auto=auto_download)
+    plan, policy = prepare_range(store, request, partial=allow_partial, auto=auto_download)
     if policy["fetch"]:
         transfer = _fetch(store, request, timeout, require_complete=policy["requireComplete"])
         outcome = _transfer_policy(transfer, reading=f"{dataset}/{frequency}")
         if outcome["error"]:
             raise MissingDataError(outcome["error"])
-        plan = range_plan(store, **request) if outcome["recheck"] else transfer["plan"]
+        if outcome["recheck"]:
+            plan, policy = prepare_range(store, request, partial=allow_partial)
+        else:
+            plan = transfer["plan"]
+            policy = read_policy(plan, allow_partial)
         descriptor = published_market_schema(store, registered, frequency)
-        policy = read_policy(plan, allow_partial)
     if preflight != descriptor:
         validate_market_query(descriptor, frequency, instruments, fields, adjust, start_time, end_time, factos=factos)
     if policy["error"]:

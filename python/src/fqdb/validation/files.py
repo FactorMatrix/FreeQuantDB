@@ -9,11 +9,9 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from ..bt.torrents import torrent_cache_path, check_metadata, verify_pieces
-from ..publish.paths import resolve_file
 from ..schema.assets import asset_contract, market_contract
 from ..schema.digest import logical_digest
-from ..util import FQDBError, sha256
+from ..util import FQDBError
 from .quality import RULES
 
 
@@ -110,48 +108,25 @@ def validate_parquet(path, entry, schema):
     return _validate_parquet(path, entry, schema)[0]
 
 
-@lru_cache(maxsize=32)
-def _stat_verdict(present, size_matches, fresh, full):
-    return manage("quality.stat", {"present": present, "sizeMatches": size_matches, "fresh": fresh, "full": full})
+def _cached_stat(cached):
+    return {key: cached[key] for key in ("size", "mtime_ns", "verification") if cached and key in cached}
 
 
 def inspect_file_stat(stat, entry, cached=None):
-    """Only changes of the observed stat evidence need a distinct inspection decision."""
-    expected = entry.size if entry.size is not None else (cached or {}).get("size")
-    exists = stat is not None
-    fresh = bool(exists and cached and stat.st_mtime_ns == cached["mtime_ns"] and stat.st_size == cached["size"])
-    verdict = _stat_verdict(exists, bool(exists and (expected is None or stat.st_size == expected)),
-                            fresh, bool(fresh and cached.get("verification", "full") == "full"))
-    return verdict | {"reason": list(verdict["reason"])}
+    return manage("quality.stat_evidence", {
+        "size": stat.st_size if stat else None, "mtime": stat.st_mtime_ns if stat else None,
+        "expected": entry.size, "cached": _cached_stat(cached),
+    })
 
 
 def inspect_file(root, entry, schema, deep=True, cached=None):
-    path = resolve_file(root, entry)
-    try:
-        stat = path.stat()
-    except FileNotFoundError:
-        stat = None
-    baseline = inspect_file_stat(stat, entry, None if deep else cached)
-    if not deep or baseline["file"] in ("missing", "damaged"):
-        return baseline
-    if entry.sparse:
-        baseline.update(observed_size=stat.st_size, observed_mtime_ns=stat.st_mtime_ns)
-    digest = None if entry.sha256 is None else sha256(path) == entry.sha256
-    pieces = "metadata_not_cached"
-    if digest is not False:
-        try:
-            metadata = torrent_cache_path(root, entry)
-            if metadata.exists():
-                payload = metadata.read_bytes()
-                native = check_metadata(payload, entry, root)
-                pieces = "verified" if stat.st_size == native["size"] and verify_pieces(payload, path) else "damaged"
-        except Exception as exc:
-            pieces = f"torrent_invalid: {exc}"
-    evidence = {"baseline": baseline, "digestMatch": digest, "pieces": pieces, "sparse": entry.sparse,
-                "units": schema.units_confirmed, "attempted": False, "rows": None, "contentError": None}
-    decision = manage("quality.deep", evidence)
-    if not decision["inspect"]:
-        return decision["result"]
+    check = wait_native_job("quality.inspect_local", {
+        "root": str(root), "entry": entry.to_dict(), "key": entry.key, "units": schema.units_confirmed,
+        "deep": deep, "cached": _cached_stat(cached),
+    })
+    if "result" in check:
+        return check["result"]
+    evidence, path = check["evidence"], Path(check["path"])
     evidence["attempted"] = True
     days = []
     try:

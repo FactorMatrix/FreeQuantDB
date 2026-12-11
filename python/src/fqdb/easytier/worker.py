@@ -1,4 +1,4 @@
-"""Single unprivileged FQDB owner for a supervised EasyTier instance."""
+"""Unprivileged process and stdio bridge for the isolated Spring BT worker."""
 
 import json
 import os
@@ -10,31 +10,15 @@ from threading import Thread
 
 from filelock import FileLock
 
+from fqdb.backend.services.core import Owner
+from fqdb.backend.spring import core, manage, wait_native_job
 from fqdb.config import Config
 from fqdb.layout import runtime_path
-from fqdb.backend.services.core import Owner
 from fqdb.util import FQDBError
 
 
 def initialize(instance):
-    """Refuse existing data roots. Only a private EasyTier workspace may be reused."""
-    if sys.platform != "linux":
-        raise FQDBError("The isolated EasyTier instance requires Linux")
-    instance = Path(instance).resolve()
-    instance.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if instance.stat().st_uid != os.geteuid() or instance.stat().st_mode & 0o077:
-        raise FQDBError("EasyTier requires a private instance directory owned by the BT user (0700)")
-    marker = instance / ".fqdb-easytier"
-    if marker.is_symlink() or (instance / "data-root").is_symlink():
-        raise FQDBError("EasyTier instance data must stay inside its private directory")
-    if not marker.is_file():
-        if any(instance.iterdir()):
-            raise FQDBError("Use an empty directory for this EasyTier instance")
-        with marker.open("x") as f:
-            f.write("1\n")
-    if marker.read_text() != "1\n":
-        raise FQDBError("Invalid EasyTier instance owner or marker")
-    return instance
+    return Path(manage("easytier.instance_init", {"directory": str(Path(instance).absolute())}))
 
 
 def _commands(queue):
@@ -45,73 +29,53 @@ def _commands(queue):
         queue.put(None)
 
 
+def _pipe(owner, options):
+    actions = {
+        "peers": lambda _: owner.peers.nodes(), "set_peers": owner.peers.save_nodes,
+        "import": owner.catalogs.import_local, "start": lambda _: owner.start(),
+        "seed": owner.seeding.start, "auto_seed": lambda _: owner.seeding.start_auto(),
+        "download": owner.catalogs.download_package,
+    }
+    callback = core.register_job_callback(lambda request: actions[request["action"]](request["value"]))
+    session = {"session": owner.engine._id}
+    try:
+        ready = manage("easytier.worker_attach", session | {
+            "callback": callback, "root": str(owner.config.root), "options": options,
+        })
+        print(json.dumps(ready), flush=True)
+        if not (line := sys.stdin.readline()):
+            return
+        wait_native_job("easytier.worker_enable", session | {"peer": json.loads(line)})
+        commands = Queue(maxsize=128)
+        Thread(target=_commands, args=(commands,), daemon=True, name="fqdb-overlay-control").start()
+        while True:
+            try:
+                line = commands.get(timeout=0.5)
+                if line is None:
+                    return
+            except Empty:
+                line = None
+            poll = wait_native_job if line is not None else manage
+            reply = poll("easytier.worker_step", session | {
+                "running": owner.running, "command": json.loads(line) if line is not None else None,
+            })
+            for event in reply["events"]:
+                print(json.dumps(event), flush=True)
+            if reply.get("error"):
+                raise FQDBError(reply["error"])
+    finally:
+        core.unregister_job_callback(callback)
+        manage("easytier.worker_close", session)
+
+
 def run(options):
     directory = initialize(options["instance_dir"])
-    os.environ.update(
-        FQDB_USER_CONFIG=str(directory / "selection.json"), FQDB_DATA_DIR=str(directory / "data-root")
-    )
+    os.environ.update(FQDB_USER_CONFIG=str(directory / "selection.json"), FQDB_DATA_DIR=str(directory / "data-root"))
     cfg = Config(directory / "data-root").ensure()
     with cfg.pin(), FileLock(runtime_path(cfg.root, "state") / "service.lock", timeout=0):
         owner = Owner(cfg, overlay_ip=options["virtual_ip"])
         try:
-            ip, port = owner.engine.overlay_endpoint
-            if options.get("public"):
-                # Keep the bound socket across the public TUN handover. The
-                # supervisor verifies that the same listener still owns the port.
-                owner.engine.session.apply_settings({"enable_ip_notifier": False})
-            print(json.dumps({"ip": ip, "port": port, "listener_pid": owner.engine.listener_pid}), flush=True)
-            # The parent opens the firewall and authorizes only this peer before acknowledging.
-            line = sys.stdin.readline()
-            if not line:
-                return
-            peer = json.loads(line)
-            for node in owner.peers.nodes():
-                owner.peers.remove(node["ip"], node["port"])
-            if peer:
-                owner.peers.add(peer["ip"], peer["port"])
-            if options.get("catalog"):
-                owner.catalogs.import_local(options["catalog"])
-            owner.start()
-            owner.seeding.start({})
-            # A fresh receiver has no seed candidates until the transfer installs its first package.
-            owner.seeding.start_auto()
-            package = options.get("package")
-            ids = owner.catalogs.download_package(package)["task_ids"] if package else []
-            reported = set()
-            commands = Queue(maxsize=128)
-            Thread(target=_commands, args=(commands,), daemon=True, name="fqdb-overlay-control").start()
-            while True:
-                if not owner.running or owner.engine.overlay_endpoint != (ip, port):
-                    raise FQDBError("EasyTier BT worker lost its listener or storage")
-                try:
-                    command = commands.get(timeout=0.5)
-                except Empty:
-                    pass
-                else:
-                    if command is None:
-                        return
-                    peers = json.loads(command)
-                    for address, peer_port in peers["remove"]:
-                        owner.peers.remove(address, peer_port)
-                    for address, peer_port in peers["add"]:
-                        owner.peers.add(address, peer_port)
-                for identity in set(ids) - reported:
-                    task = owner.store.task(identity)
-                    if task["status"] in {"complete", "failed", "paused", "cancelled"}:
-                        print(
-                            json.dumps(
-                                {
-                                    "info_hash": identity,
-                                    "status": task["status"],
-                                    "reason": task["reason"],
-                                    "metrics": task["metrics"],
-                                }
-                            ),
-                            flush=True,
-                        )
-                        if task["status"] != "complete":
-                            raise FQDBError("EasyTier download did not complete")
-                        reported.add(identity)
+            _pipe(owner, options)
         finally:
             owner.close()
 

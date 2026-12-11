@@ -40,10 +40,22 @@ public class EasyTierSeedAdmin implements ManagementDomain {
         this.jobs = jobs;
     }
 
-    @Override public Set<String> operations() { return Set.of("easytier.seed_request"); }
+    @Override public Set<String> operations() { return Set.of("easytier.seed_request", "easytier.seed_config"); }
 
     @Override
     public Object handle(String operation, Map<String, Object> args) {
+        if (operation.equals("easytier.seed_config")) {
+            if (!Boolean.TRUE.equals(args.get("unix")) || !(args.get("socket") instanceof String path)
+                    || path.isEmpty() || path.indexOf(0) >= 0 || path.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 107) return null;
+            try {
+                if (!Path.of(path).isAbsolute()) return null;
+                var peers = new java.util.LinkedHashSet<>(Set.of("127.0.0.1", "::1"));
+                if (args.get("peer") instanceof String peer && !peer.isEmpty()) {
+                    peers.add(org.freequantdb.core.network.IpAddress.controlPeer(peer));
+                }
+                return Map.of("path", path, "peers", peers);
+            } catch (IllegalArgumentException invalid) { return null; }
+        }
         Path socket = EasyTierProcess.path(args.get("socket"));
         Object verb = args.get("action");
         if (!(args.get("options") instanceof Map<?, ?> options)) throw new IllegalArgumentException("无效的做种控制请求。");

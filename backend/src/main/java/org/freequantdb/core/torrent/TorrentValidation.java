@@ -108,7 +108,7 @@ public class TorrentValidation implements ManagementDomain {
         checkedMetadata(readMetadata(file), identity, expectedName, expectedSize, false);
     }
 
-    private static byte[] readMetadata(Path file) throws IOException {
+    public static byte[] readMetadata(Path file) throws IOException {
         byte[] metadata;
         try (var input = Files.newInputStream(file)) { metadata = input.readNBytes(MAX_METADATA + 1); }
         return metadata;
@@ -134,7 +134,7 @@ public class TorrentValidation implements ManagementDomain {
         return checkedMetadata(metadata, identity, name, args.get("size"), Boolean.TRUE.equals(args.get("trackers")));
     }
 
-    private static Map<String, Object> checkedMetadata(byte[] metadata, String identity, String expectedName,
+    public static Map<String, Object> checkedMetadata(byte[] metadata, String identity, String expectedName,
                                                        Object expectedSize, boolean trackers) {
         if (metadata.length > MAX_METADATA) throw new IllegalArgumentException("Torrent metadata too large");
         TorrentSessionFiles.basename(expectedName);

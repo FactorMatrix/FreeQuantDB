@@ -17,7 +17,7 @@ public class ReadPolicy implements ManagementDomain {
     }
 
     public Set<String> operations() {
-        return Set.of("query.policy", "query.readiness", "query.external", "query.candidate");
+        return Set.of("query.policy", "query.readiness", "query.external", "query.candidate", "sdk.plan_policy");
     }
 
     record Plan(
@@ -46,6 +46,8 @@ public class ReadPolicy implements ManagementDomain {
 
     public Object handle(String operation, Map<String, Object> args) {
         return switch (operation) {
+            case "sdk.plan_policy" -> fromPlan(mapper.convertValue(args.get("plan"), new com.fasterxml.jackson.core.type.TypeReference<>() {}),
+                    Boolean.TRUE.equals(args.get("partial")), Boolean.TRUE.equals(args.get("auto")));
             case "query.policy" -> policy(mapper.convertValue(args, Plan.class));
             case "query.readiness" -> readiness(mapper.convertValue(args, Files.class));
             case "query.external" -> external(mapper.convertValue(args, External.class));
@@ -58,7 +60,16 @@ public class ReadPolicy implements ManagementDomain {
         };
     }
 
-    static Object policy(Plan p) {
+    @SuppressWarnings("unchecked")
+    static Map<String,Object> fromPlan(Map<String,Object> plan, boolean partial, boolean auto) {
+        return policy(new Plan(Boolean.TRUE.equals(plan.get("empty")), (List<String>) plan.get("data_days"),
+                (List<String>) plan.get("unavailable_days"), plan.get("dataset") + "/" + plan.get("frequency"),
+                Boolean.TRUE.equals(plan.get("catalog_known")), Boolean.TRUE.equals(plan.get("needs_catalog")),
+                Boolean.TRUE.equals(plan.get("needs_latest")), !((Collection<?>) plan.getOrDefault("missing_packages", List.of())).isEmpty(),
+                partial, auto));
+    }
+
+    static Map<String,Object> policy(Plan p) {
         var gaps = new HashSet<>(p.gaps());
         var available = p.data().stream().filter(d -> !gaps.contains(d)).toList();
         String status =

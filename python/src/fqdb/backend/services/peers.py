@@ -4,8 +4,6 @@ from functools import lru_cache
 
 from fqdb.backend.spring import manage
 from fqdb.bt.listen import discovery_settings, native_listen_interfaces, normalize_listen
-from fqdb.bt.peer_rules import canonical_ip, normalize_rules, validate_rule
-from fqdb.util import FQDBError
 
 
 @lru_cache(maxsize=16)
@@ -54,11 +52,8 @@ class PeerSettings:
         return {"nodes": self.config.update(peer_nodes=nodes)["peer_nodes"]}
 
     def _change_node(self, action, ip, port, **fields):
-        endpoint = manage("peers.endpoint", {"ip": canonical_ip(ip), "port": int(port), **fields})
-        nodes = manage("network.nodes", {
-            "current": self.nodes(), "action": action, "item": endpoint,
-        })
-        return self.save_nodes(nodes)
+        changed = self.config.change_peers("nodes", action, {"ip": ip, "port": int(port), **fields})
+        return {"nodes": changed["peer_nodes"]}
 
     def add(self, ip, port, enabled=True, note=""):
         return self._change_node("set", ip, port, enabled=enabled, note=str(note))
@@ -69,29 +64,22 @@ class PeerSettings:
     def enable(self, ip, port, enabled):
         return self._change_node("enable", ip, port, enabled=enabled)
 
-    def _change_rule(self, action, item):
-        rules = manage("network.priority", {
-            "current": self.config.read()["priority_rules"], "action": action, "item": item,
+    def _change_rule(self, action, item, reconnect=False):
+        changed = self.config.change_peers("priority", action, item, reconnect=reconnect)
+        if self.owner._engine is not None:
+            return self.owner._engine.priority.apply(changed["priority_rules"])
+        return manage("peers.priority_view", {
+            "active": False, "rules": changed["priority_rules"], "global_upload_limit": changed["upload_limit"],
         })
-        self.config.update(priority_rules=normalize_rules(rules))
-        self.apply_priority()
-        return self.priority_status()
 
     def set_priority(self, ip, level="high", enabled=True, note="", reconnect=False):
-        ip = canonical_ip(ip)
-        if reconnect:
-            raise FQDBError(
-                "Automatic reconnect is not performed; rules apply to new connections, reconnect explicitly"
-            )
-        rule = validate_rule(ip, level, enabled, note)
-        return self._change_rule("set", rule)
+        return self._change_rule("set", {"ip": ip, "level": level, "enabled": enabled, "note": note}, reconnect)
 
     def remove_priority(self, ip):
-        return self._change_rule("remove", {"ip": canonical_ip(ip)})
+        return self._change_rule("remove", {"ip": ip})
 
     def enable_priority(self, ip, enabled):
-        endpoint = manage("peers.endpoint", {"ip": canonical_ip(ip), "enabled": enabled})
-        return self._change_rule("enable", endpoint)
+        return self._change_rule("enable", {"ip": ip, "enabled": enabled})
 
     def settings(self, args):
         if "listen" in args:

@@ -2,12 +2,12 @@
 
 import logging
 import os
+from pathlib import Path
 import sys
 
 from filelock import FileLock
 
-from .backend.spring import manage
-from .config import DataRootUnavailable, resolve_root, saved_root, select_root, user_config_path
+from .config import Config, DataRootUnavailable, user_config_path
 from .layout import runtime_path
 from .service.client import Client
 
@@ -47,40 +47,23 @@ def select_client(root=None, *, persist=False, activate=False, opens_service=Fal
     selection = user_config_path()
     selection.parent.mkdir(parents=True, exist_ok=True)
     with FileLock(selection.with_name(selection.name + ".selection.lock"), timeout=90):
-        try:
-            previous = resolve_root()
-        except DataRootUnavailable:
-            if root is None:
-                raise
-            previous = None
-        saved = saved_root()
-        client = Client(root)
-        config = client.config
-        selection_plan = manage("worker.select", {
-            "persist": persist, "activate": activate, "saved": saved is not None,
-            "envRoot": bool(os.getenv("FQDB_DATA_DIR")), "opens_service": opens_service, "root": root is not None,
-        })
-        if selection_plan["remember"]:
-            # The child validates the recorded storage before it can open its
-            # runtime paths, including if the mount disappears during launch.
-            config.remember()
+        config = Config(root, _startup={"persist": persist, "activate": activate, "opens_service": opens_service})
+        client = Client(config)
         outgoing = []
-        old_roots = dict.fromkeys(
-            candidate for candidate in (previous, saved) if candidate not in (None, config.root)
-        )
-        if persist and old_roots:
-            # Start the new owner without authorizing transfers. A bind/startup
-            # failure leaves the previous owner and saved selection available.
-            if activate:
+        for step in config._startup:
+            action = step["action"]
+            if action == "remember":
+                config.remember()
+            elif action == "ensure":
                 client.ensure()
-            for candidate in old_roots:
-                if result := _release(candidate):
+            elif action == "release":
+                if result := _release(Path(step["root"])):
                     outgoing.append(result)
-        if activate:
-            client.activate(explicit=selection_plan["explicit"])
-        if selection_plan["save"]:
-            config.remember(select=True)
-        select_root(config.root, persist=False)
+            elif action == "activate":
+                client.activate(explicit=step["explicit"])
+            elif action == "save":
+                config.remember(select=True)
+        config._select_process()
         return client, outgoing
 
 

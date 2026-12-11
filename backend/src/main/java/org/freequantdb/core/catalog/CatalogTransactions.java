@@ -8,6 +8,7 @@ import org.freequantdb.core.files.FileOperations;
 import org.freequantdb.core.jobs.AsyncOperations;
 import org.freequantdb.core.management.ManagementDomain;
 import org.freequantdb.core.storage.LocalFileEvidence;
+import org.freequantdb.core.storage.RootFileLock;
 import org.springframework.stereotype.Service;
 
 import java.io.EOFException;
@@ -51,6 +52,52 @@ public class CatalogTransactions implements ManagementDomain {
                 throw new IllegalArgumentException("Catalog file transaction failed: " + error.getMessage(), error);
             }
         });
+    }
+
+    RootFileLock lock(Path root) throws IOException {
+        Path path = LocalFileEvidence.checked(root, ".state/catalog/lock");
+        Files.createDirectories(path.getParent());
+        RootFileLock held = RootFileLock.acquire(path);
+        try {
+            recover(root, LocalFileEvidence.checked(root, ".state/catalog/transaction.json"),
+                    LocalFileEvidence.checked(root, ".state/catalog/sync.json"));
+            return held;
+        } catch (IOException | RuntimeException error) {
+            try { held.close(); } catch (IOException close) { error.addSuppressed(close); }
+            throw error;
+        }
+    }
+
+    /** All bytes are validated by the caller before starting the recoverable catalog transaction. */
+    void apply(Path root, Map<String, ?> contents, Map<String, Object> records) throws IOException {
+        if (contents.isEmpty() && records == null) return;
+        Path state = LocalFileEvidence.checked(root, ".state/catalog");
+        Files.createDirectories(state);
+        Path upload = Files.createTempFile(state, "upload-", ".bin");
+        try {
+            var extents = new ArrayList<List<Object>>();
+            try (var stream = Files.newOutputStream(upload)) {
+                long offset = 0;
+                for (var entry : contents.entrySet()) {
+                    Object item = entry.getValue();
+                    long size = -1;
+                    if (item instanceof Path source) size = Files.copy(source, stream);
+                    else if (item instanceof byte[] bytes) { stream.write(bytes); size = bytes.length; }
+                    else if (item != null) throw new IOException("Invalid catalog staging source");
+                    if (size > MAX_OBJECT) throw new IOException("Catalog descriptor exceeds the supported size");
+                    extents.add(List.of(entry.getKey(), offset, size));
+                    offset += Math.max(0, size);
+                }
+            }
+            var args = new java.util.HashMap<String, Object>();
+            args.put("changes", extents);
+            args.put("records", records);
+            args.put("upload", upload.getFileName().toString());
+            commit(root, LocalFileEvidence.checked(root, ".state/catalog/transaction.json"),
+                    LocalFileEvidence.checked(root, ".state/catalog/sync.json"), args);
+        } finally {
+            Files.deleteIfExists(upload);
+        }
     }
 
     private record Change(String relative, Path target, long offset, int size) {}

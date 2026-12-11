@@ -1,0 +1,215 @@
+package org.freequantdb.core.query;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.freequantdb.core.catalog.LocalCatalogFiles;
+import org.freequantdb.core.files.FileOperations;
+import org.freequantdb.core.jobs.AsyncOperations;
+import org.freequantdb.core.management.ManagementDomain;
+import org.freequantdb.core.management.ScopeBounds;
+import org.freequantdb.core.storage.InventoryQueryStorage;
+import org.freequantdb.core.storage.LocalFileEvidence;
+import org.freequantdb.core.storage.RegistryStorage;
+import org.springframework.stereotype.Service;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.util.*;
+import java.util.concurrent.TimeUnit;
+
+/** Resolve the SDK's download and read window locally, from catalog declarations and verified package identities. */
+@Service
+public class LocalRangePlan implements ManagementDomain {
+    private final LocalCatalogFiles catalog;
+    private final InventoryQueryStorage inventory;
+    private final RegistryStorage registry;
+    private final MarketDefinitions definitions;
+    private final MarketReadService parquet;
+    private final AsyncOperations jobs;
+    private final ObjectMapper mapper;
+
+    public LocalRangePlan(LocalCatalogFiles catalog, InventoryQueryStorage inventory, RegistryStorage registry,
+                          MarketDefinitions definitions, MarketReadService parquet, AsyncOperations jobs, ObjectMapper mapper) {
+        this.catalog = catalog;
+        this.inventory = inventory;
+        this.registry = registry;
+        this.definitions = definitions;
+        this.parquet = parquet;
+        this.jobs = jobs;
+        this.mapper = mapper;
+    }
+
+    public Set<String> operations() { return Set.of("query.range_local", "sdk.prepare_range"); }
+
+    public Object handle(String op, Map<String, Object> args) {
+        return jobs.submit(() -> {
+            try {
+                var plan = plan(args);
+                if (!op.equals("sdk.prepare_range")) return plan;
+                if (Boolean.TRUE.equals(args.get("refreshed"))) plan.put("needs_latest", false);
+                return Map.of("plan", plan, "policy", ReadPolicy.fromPlan(plan,
+                        Boolean.TRUE.equals(args.get("partial")), !Boolean.FALSE.equals(args.get("auto"))));
+            }
+            catch (IOException error) { throw new UncheckedIOException(error.getMessage(), error); }
+        });
+    }
+
+    record Contract(Map<String, String> fields, String timezone, Set<String> calendar) {}
+    record Candidate(VerifiedMarketRead.Entry entry, RangeEvidence.Stamp cached) {}
+    record Observed(Map<String, Set<String>> dates, Map<String, String> trusted, Map<String, String> aliases) {}
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> plan(Map<String, Object> args) throws IOException {
+        Path root = Path.of((String) args.get("root")).toRealPath();
+        String dataset = (String) args.get("dataset"), frequency = (String) args.get("frequency");
+        var bounds = ScopeBounds.resolve(args);
+        String scope = dataset + "/" + frequency;
+        Object stamp = LocalCatalogFiles.stamp(root);
+        var query = new HashMap<String, Object>();
+        query.put("start", bounds.first()); query.put("end", bounds.last());
+        var range = catalog.range(root, scope, (String) args.get("primary"), query);
+        var index = (Map<String, Object>) range.get(0);
+        var descriptors = (List<Map<String, Object>>) range.get(1);
+        var byPeriod = new LinkedHashMap<String, Map<String, Object>>();
+        var packs = new ArrayList<RangePlanner.Package>();
+        for (var p : descriptors) {
+            String period = (String) p.get("period");
+            byPeriod.put(period, p);
+            var sources = new LinkedHashMap<String,String>();
+            if (p.get("rollup") instanceof Map<?, ?> rollup && rollup.get("inputs") instanceof List<?> inputs) {
+                for (var input : inputs) {
+                    var child = (Map<?, ?>) input;
+                    sources.put((String) child.get("period"), (String) child.get("info_hash"));
+                }
+            }
+            var counts = new LinkedHashMap<String,Long>();
+            ((Map<String, Number>) p.get("daily_rows")).forEach((day, n) -> counts.put(day, n.longValue()));
+            packs.add(new RangePlanner.Package(period, text(p.get("info_hash")), ((Number) p.get("size_bytes")).longValue(), counts, sources));
+        }
+        var database = LocalFileEvidence.checked(root, ".state/state/index.sqlite3");
+        var schema = (Map<String, Object>) registry.handle("registry.dataset", Map.of("path", database.toString(), "id", dataset));
+        var contract = contract(schema, frequency, index);
+        Set<String> calendar = contract == null ? Set.of() : contract.calendar;
+        var provided = index == null ? Map.<String,Object>of() : (Map<String,Object>) index.getOrDefault("provided_range", Map.of());
+        String lower = (String) provided.get("start_date"), upper = (String) provided.get("end_date"), latest = (String) range.get(2);
+        var state = inventory.marketInventory(database, dataset, frequency, bounds.first(), bounds.last());
+        var releases = new LinkedHashMap<String,RangePlanner.Release>();
+        var published = new HashMap<String,String>();
+        for (var row : state.published()) {
+            var entry = entry(row);
+            releases.put(entry.info_hash(), release(entry, bounds));
+            published.put(entry.period(), entry.info_hash());
+        }
+        var candidates = new ArrayList<RangeEvidence.Candidate>();
+        var active = new LinkedHashMap<String,Candidate>();
+        for (var row : state.active()) {
+            var e = entry(row.get("body"));
+            String h = e.info_hash();
+            var pack = byPeriod.getOrDefault(e.period(), Map.of());
+            active.put(h, new Candidate(e, new RangeEvidence.Stamp(number(row.get("size")), number(row.get("mtime_ns")))));
+            releases.computeIfAbsent(h, k -> release(e, bounds));
+            candidates.add(new RangeEvidence.Candidate(h, e.period(), e.period_kind(), e.sparse(), published.get(e.period()), text(pack.get("info_hash"))));
+        }
+        var probes = RangeEvidence.probes(new RangeEvidence.Inputs(bounds.first(), bounds.last(), latest, upper, index != null,
+                !calendar.isEmpty(), !provided.isEmpty(), candidates));
+        var files = new ArrayList<>((List<String>) probes.get("stat"));
+        var archives = ((List<String>) probes.get("archives")).stream().map(h -> {
+            var e = active.get(h).entry;
+            return new RangeEvidence.Archive(h, e.period(), e.daily_sources());
+        }).toList();
+        if (!archives.isEmpty()) {
+            var children = state.children().stream().map(c -> mapper.convertValue(c, RangeEvidence.Child.class)).toList();
+            files.addAll(RangeEvidence.current(new RangeEvidence.History(children, archives)));
+        }
+        var observed = observe(root, frequency, contract, bounds, files, active, byPeriod);
+        var source = Boolean.TRUE.equals(probes.get("source")) ? catalog.source(root, LocalCatalogFiles.indexPath(scope)) : null;
+        if (!Objects.equals(stamp, LocalCatalogFiles.stamp(root))) throw new IllegalArgumentException("磁力目录正在更新，请稍后刷新。");
+        Set<String> empty = index == null ? Set.of() : ((Map<String,Object>) index.getOrDefault("period_states", Map.of())).keySet();
+        var result = RangePlanner.plan(new RangePlanner.Range(bounds.first(), bounds.last(), lower, upper, latest, index != null,
+                source != null, calendar, empty, packs, observed.dates, observed.trusted, observed.aliases, List.copyOf(releases.values())));
+        var periods = (List<String>) result.remove("periods");
+        result.put("missing_packages", periods.stream().map(byPeriod::get).toList());
+        result.put("dataset", dataset); result.put("frequency", frequency); result.put("refresh_source", source);
+        return result;
+    }
+
+    private VerifiedMarketRead.Entry entry(Object value) { return mapper.convertValue(value, VerifiedMarketRead.Entry.class); }
+    private static Long number(Object v) { return v instanceof Number n ? n.longValue() : null; }
+    private static String text(Object v) { return v instanceof String s && !s.isEmpty() ? s : null; }
+
+    private static RangePlanner.Release release(VerifiedMarketRead.Entry e, ScopeBounds.Bounds bounds) {
+        var days = new TreeSet<String>();
+        var digests = new LinkedHashMap<String,String>();
+        for (var d : e.trading_days()) if (within(d, bounds)) days.add(d);
+        e.daily_sources().forEach((d, h) -> { if (within(d, bounds)) digests.put(d, h); });
+        return new RangePlanner.Release(e.info_hash(), e.period(), days, digests);
+    }
+
+    private static boolean within(String day, ScopeBounds.Bounds limits) {
+        return (limits.first() == null || day.compareTo(limits.first()) >= 0) && (limits.last() == null || day.compareTo(limits.last()) <= 0);
+    }
+
+    @SuppressWarnings("unchecked")
+    private Contract contract(Map<String,Object> schema, String frequency, Map<String,Object> index) {
+        if (schema == null || !(schema.get("frequencies") instanceof List<?> freqs) || !freqs.contains(frequency)) return null;
+        var declared = (Map<String,String>) schema.get("fields");
+        String active = text(schema.get("active_frequency"));
+        if (active == null) active = declared.containsKey("trading_date") ? "1d" : "1m";
+        var asset = ((String) schema.get("id")).split("/")[1];
+        var fields = active.equals(frequency) ? declared : ((Map<String,Map<String,String>>) schema.getOrDefault("frequency_fields", Map.of())).get(frequency);
+        var basic = definitions.columns(frequency, asset, false);
+        var limits = definitions.columns(frequency, asset, true);
+        if (fields == null || basic.equals(fields)) fields = basic;
+        else if (limits.equals(fields)) fields = limits;
+        if (index != null && "descriptor".equals(MarketContract.catalogShape(new MarketContract.Catalog(
+                (String) index.get("kind"), frequency, true, false, List.of((String) index.get("instrument_column"),(String) index.get("time_column")),
+                List.of("instrument", "1d".equals(frequency) ? "trading_date" : "datetime"), (List<String>) index.get("fields"), List.copyOf(fields.keySet()), List.of(), List.of())))) return null;
+        var calendars = (Map<String,List<String>>) schema.getOrDefault("calendars", Map.of());
+        return new Contract(fields, (String) schema.get("timezone"), new TreeSet<>(calendars.getOrDefault(frequency, List.of())));
+    }
+
+    @SuppressWarnings("unchecked")
+    Observed observe(Path root, String frequency, Contract contract, ScopeBounds.Bounds bounds, List<String> files,
+                             Map<String,Candidate> active, Map<String,Map<String,Object>> packages) throws IOException {
+        var dates = new LinkedHashMap<String,Set<String>>();
+        var trusted = new LinkedHashMap<String,String>();
+        var aliases = new LinkedHashMap<String,String>();
+        for (String hash : files) {
+            var candidate = active.get(hash);
+            var e = candidate.entry;
+            var published = packages.getOrDefault(e.period(), Map.of());
+            try {
+                var visible = LocalFileEvidence.readable(root, e.file());
+                var path = LocalFileEvidence.readable(root, ".state/history/" + hash + "/" + Path.of(e.file()).getFileName());
+                String sha = text(e.sha256());
+                var file = new RangeEvidence.File(hash, e.period(), e.sparse(), e.size(), candidate.cached, stamp(visible), stamp(path),
+                        text(published.get("info_hash")), sha, text(published.get("sha256")));
+                var policy = RangeEvidence.dates(new RangeEvidence.Dates(contract != null, List.of(file)));
+                if (!((List<?>) policy.get("checksum")).isEmpty()) {
+                    sha = HexFormat.of().formatHex(FileOperations.digest(path));
+                    file = new RangeEvidence.File(hash, e.period(), e.sparse(), e.size(), candidate.cached, stamp(visible), stamp(path),
+                            file.published(), sha, file.expectedSha());
+                    policy = RangeEvidence.dates(new RangeEvidence.Dates(contract != null, List.of(file)));
+                }
+                trusted.putAll((Map<String,String>) policy.get("trusted"));
+                aliases.putAll((Map<String,String>) policy.get("aliases"));
+                if (!((List<?>) policy.get("parquet")).isEmpty()) {
+                    var result = parquet.groups(new MarketReadService.GroupsRequest(path.toString(), contract.fields, contract.timezone, frequency,
+                            e.start_date(), e.end_date(), bounds.first() == null ? e.start_date() : bounds.first(),
+                            bounds.last() == null ? e.end_date() : bounds.last()));
+                    var observed = (Map<String,?>) result.getOrDefault("groups", Map.of());
+                    if (candidate.cached.equals(stamp(path)) && candidate.cached.equals(stamp(visible))) dates.put(hash, observed.keySet());
+                }
+            } catch (NoSuchFileException missing) { /* Missing local files are left for the download plan. */ }
+        }
+        return new Observed(dates, trusted, aliases);
+    }
+
+    private static RangeEvidence.Stamp stamp(Path path) throws IOException {
+        var attrs = Files.readAttributes(path, BasicFileAttributes.class);
+        return new RangeEvidence.Stamp(attrs.size(), attrs.lastModifiedTime().to(TimeUnit.NANOSECONDS));
+    }
+}
