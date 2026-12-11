@@ -17,6 +17,7 @@ import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import org.freequantdb.core.catalog.CatalogController;
 import org.freequantdb.core.gateway.NativeBridge;
 import org.freequantdb.core.management.ManagementController;
+import org.freequantdb.core.network.easytier.EasyTierCrashReaper;
 import org.springframework.boot.Banner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.boot.WebApplicationType;
@@ -35,6 +36,10 @@ public class CoreApplication {
     }
 
     public static void main(String[] args) throws Exception {
+        if (args.length > 0 && args[0].equals(EasyTierCrashReaper.ENTRYPOINT)) {
+            System.exit(EasyTierCrashReaper.run(args));
+            return;
+        }
         var responses = System.out;
         System.setOut(System.err);
         try (var context = new SpringApplicationBuilder(CoreApplication.class)

@@ -58,8 +58,6 @@ def isolated_network(virtual_ip, state_dir):
     created = wait_native_job("easytier.namespace_start", {
         "address": str(virtual_ip),
         "state": str(state_dir),
-        "interpreter": sys.executable,
-        "reaper": str(Path(__file__).with_name("reaper.py").resolve()),
     })
     network = _IsolatedNetwork(created["id"], created["address"])
     try:

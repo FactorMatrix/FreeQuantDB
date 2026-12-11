@@ -182,6 +182,11 @@ def main():
                                                   "keys": [], "identities": []})["cleaned"]
         assert not payload.exists() and not version.exists()
 
+    # The independent privileged reaper must reject a missing invocation before
+    # Spring starts. This check needs no root access or network namespace.
+    reaper = subprocess.run([*command, "--fqdb-easytier-reaper"], input="", text=True, capture_output=True, timeout=15)
+    assert reaper.returncode == 1 and not reaper.stdout
+
     requests = {
         "-1": {"generation": "SYNTHETIC-install", "today": "2025-01-02"},
         "2": {"kind": "management", "operation": "seeding.history",

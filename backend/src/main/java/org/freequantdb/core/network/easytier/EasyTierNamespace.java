@@ -134,12 +134,10 @@ public final class EasyTierNamespace implements ManagementDomain {
             if (path == null) throw new IllegalArgumentException("Missing EasyTier isolation dependency: " + binary);
             tools.put(binary, path.toString());
         }
-        Path interpreter = EasyTierProcess.path(args.get("interpreter"));
-        Path helper = EasyTierProcess.path(args.get("reaper"));
         String name = "fqdb-et-" + HexFormat.of().formatHex(random.generateSeed(8));
         Network network = new Network(name, address, state, tools, LinuxNamespaceCommands::command);
         try {
-            network.start(interpreter, helper);
+            network.start();
             networks.put(name, network);
             return Map.of("id", name, "address", address);
         } catch (IOException | RuntimeException | InterruptedException problem) {
@@ -203,7 +201,7 @@ public final class EasyTierNamespace implements ManagementDomain {
             this.commands = commands;
         }
 
-        void start(Path interpreter, Path helper) throws IOException, InterruptedException {
+        void start() throws IOException, InterruptedException {
             Object observed = mapper.readValue(commands.run(
                     List.of(tools.get("ip"), "-j", "-4", "route", "show", "scope", "link"), null, 10), Object.class);
             exclusions = (List<?>) policy.handle("easytier.isolation_exclusions", Map.of("routes", observed));
@@ -216,9 +214,7 @@ public final class EasyTierNamespace implements ManagementDomain {
             Files.createDirectories(resolver.getParent());
             Files.createDirectory(resolver, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
             resolverStamp = stamp(resolver);
-            reaper = new ProcessBuilder(tools.get("setsid"), interpreter.toString(), "-IS", helper.toString(), name,
-                    namespaceStamp, resolverStamp, state.toString(), stateStamp)
-                    .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+            reaper = EasyTierCrashReaper.launch(tools, name, namespaceStamp, resolverStamp, state, stateStamp);
             readReady(reaper, "Could not register EasyTier crash cleanup");
             reaperReady = true;
             Files.writeString(resolver.resolve("resolv.conf"), "nameserver 10.0.2.3\n", StandardCharsets.US_ASCII,
