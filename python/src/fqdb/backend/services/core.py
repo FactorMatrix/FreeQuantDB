@@ -96,7 +96,10 @@ class Owner:
             if self._engine is None:
                 if not self.running:
                     raise FQDBError("The data worker has stopped")
-                native = os.environ.get("FQDB_BT_RUNTIME", "python")
+                native = os.environ.get("FQDB_BT_RUNTIME")
+                if native is None:
+                    capability = _worker_plan("bt.session.capabilities")
+                    native = "java" if capability["peer_classes"] else "python"
                 if native == "java":
                     from fqdb.bt.java_engine import JavaEngine
 

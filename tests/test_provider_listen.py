@@ -165,11 +165,13 @@ def test_overlay_listener_is_tcp_only_and_assigns_a_fresh_port(data_root):
 @pytest.mark.parametrize("runtime", ["default", "java"])
 def test_overlay_transfer_preserves_the_magnet_and_piece_checks(data_root, monkeypatch, runtime):
     if runtime == "java":
-        monkeypatch.setenv("FQDB_BT_RUNTIME", "java")
-        if os.environ.get("FQDB_TEST_REQUIRE_PATCHED_BT") != "1":
+        if os.environ.get("FQDB_TEST_REQUIRE_PATCHED_BT") == "1":
+            monkeypatch.delenv("FQDB_BT_RUNTIME", raising=False)
+        else:
             from fqdb.bt import java_engine
             from fqdb.backend.services.peers import PeerSettings
 
+            monkeypatch.setenv("FQDB_BT_RUNTIME", "java")
             monkeypatch.setattr(java_engine, "JavaEngine", partial(java_engine.JavaEngine, require_priority=False))
             monkeypatch.setattr(PeerSettings, "apply_priority", lambda self: {})
             monkeypatch.setattr(PeerSettings, "priority_status", lambda self: {})

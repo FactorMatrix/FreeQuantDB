@@ -13,10 +13,21 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class TorrentPeerClassesTest {
     @TempDir Path directory;
+
+    @Test
+    void upstreamJniCannotStartAnOptedInCandidateSession() {
+        assumeFalse(TorrentPeerClasses.available(), "Requires the stock jlibtorrent binding");
+        var runtimes = new TorrentSessions(new TorrentPolicy(), new PeerPolicy());
+        assertEquals(Map.of("peer_classes", false), runtimes.handle("bt.session.capabilities", Map.of()));
+        var result = assertThrows(IllegalArgumentException.class, () ->
+                runtimes.handle("bt.session.open", Map.of("priority_rules", List.of())));
+        assertTrue(result.getMessage().contains("native peer-class scheduling"));
+    }
 
     @Test
     void patchedBindingChangesNativeUploadPriorityWithoutChangingGlobalPriority() {

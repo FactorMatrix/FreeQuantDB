@@ -1,5 +1,6 @@
 package org.freequantdb.core.torrent;
 
+import com.frostwire.jlibtorrent.LibTorrent;
 import com.frostwire.jlibtorrent.swig.session_handle;
 
 import java.lang.reflect.InvocationTargetException;
@@ -31,9 +32,18 @@ final class TorrentPeerClasses {
     static boolean available() {
         try {
             method("fqdb_create_peer_class", String.class);
+            method("fqdb_delete_peer_class", int.class);
+            method("fqdb_global_peer_class");
+            method("fqdb_upload_priority", int.class);
+            method("fqdb_set_upload_priority", int.class, int.class);
+            // The loader verifies the native build version against the Java jar.
+            // A damaged candidate must not quietly start the other engine.
+            LibTorrent.jlibtorrentVersion();
             return true;
         } catch (NoSuchMethodException error) {
             return false;
+        } catch (LinkageError error) {
+            throw new IllegalArgumentException("The packaged Java BitTorrent library could not be loaded", error);
         }
     }
 

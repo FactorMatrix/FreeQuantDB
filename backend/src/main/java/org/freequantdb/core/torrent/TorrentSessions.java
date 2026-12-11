@@ -32,12 +32,14 @@ public class TorrentSessions implements ManagementDomain {
                 "bt.session.flush", "bt.session.promote", "bt.session.connect", "bt.session.connect_peer",
                 "bt.session.save_resume", "bt.session.metadata", "bt.session.status", "bt.session.settings",
                 "bt.session.apply", "bt.session.priority_set", "bt.session.priority_view",
-                "bt.session.statuses", "bt.session.listener", "bt.session.validate_completed");
+                "bt.session.statuses", "bt.session.listener", "bt.session.validate_completed", "bt.session.capabilities");
     }
 
     @Override public Object handle(String operation, Map<String, Object> args) {
         try {
             if (operation.equals("bt.session.open")) return open(args);
+            if (operation.equals("bt.session.capabilities"))
+                return Map.of("peer_classes", TorrentPeerClasses.available());
             String key = string(args, "session");
             var runtime = sessions.get(key);
             if (runtime == null) throw new IllegalArgumentException("Unknown BitTorrent session");
@@ -91,6 +93,8 @@ public class TorrentSessions implements ManagementDomain {
     }
 
     private String open(Map<String, Object> args) throws IOException {
+        if (args.containsKey("priority_rules") && !TorrentPeerClasses.available())
+            throw new IllegalArgumentException("This jlibtorrent build does not expose native peer-class scheduling");
         boolean discovery = enabled(args, "discovery");
         String overlay = optionalString(args, "overlay");
         var settings = TorrentSessionSettings.startup(string(args, "listen"), discovery, overlay,
