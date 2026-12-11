@@ -307,3 +307,17 @@ if hasattr(os, "register_at_fork"):
 def manage(operation, arguments):
     """Submit a management decision from a native adapter, the SDK or the workbench."""
     return core.call({"kind": "management", "operation": operation, "args": arguments})
+
+
+def wait_native_job(operation, arguments):
+    """Wait without holding a management thread while Java performs native I/O."""
+    job = manage(operation, arguments)
+    if job.get("ready"):
+        return job
+    attempts = 0
+    while True:
+        result = manage("async.result", {"id": job["id"]})
+        if result["ready"]:
+            return result
+        time.sleep(0.002 if attempts < 4 else 0.1)
+        attempts += 1

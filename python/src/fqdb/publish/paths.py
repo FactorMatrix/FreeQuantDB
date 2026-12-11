@@ -4,13 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 from pathlib import Path
-import tempfile
 
 from ..layout import runtime_path
 from ..backend.spring import manage
-from ..util import FQDBError, install_immutable, safe_path, sha256
+from ..util import FQDBError, _native_file, install_immutable, safe_path, sha256
 
 
 def immutable_file(root, entry):
@@ -60,17 +58,7 @@ def install_bt_snapshot(root, entry, source):
 
 def atomic_link(source, destination, *, verify_copy=True):
     """Replace one visible name without rewriting bytes used by old seed handles."""
-    source, destination = Path(source), Path(destination)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    fd, temporary = tempfile.mkstemp(dir=destination.parent, prefix=".fqdb-switch-")
-    os.close(fd)
-    temporary = Path(temporary)
-    temporary.unlink()
-    try:
-        install_immutable(source, temporary, verify_copy=verify_copy)
-        os.replace(temporary, destination)
-    finally:
-        temporary.unlink(missing_ok=True)
+    _native_file("files.atomic_link", source, destination, verify_copy)
 
 
 def journal_path(root, entry):

@@ -66,34 +66,18 @@ def atomic_json(path, value, immutable=False):
 
 
 def install_immutable(source: Path, destination: Path, *, verify_copy=True):
-    """Publish complete bytes exclusively, including when staging is on another FS."""
-    import errno
-    import shutil
+    """Publish complete bytes exclusively, including across filesystems."""
+    _native_file("files.install_immutable", source, destination, verify_copy)
 
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        os.link(source, destination)
-        return
-    except OSError as exc:
-        if exc.errno != errno.EXDEV:
-            raise
-    fd, temporary = tempfile.mkstemp(dir=destination.parent, prefix=".fqdb-copy-")
-    try:
-        with source.open("rb") as incoming, os.fdopen(fd, "wb") as outgoing:
-            before = os.fstat(incoming.fileno())
-            shutil.copyfileobj(incoming, outgoing, length=1024 * 1024)
-            outgoing.flush()
-            os.fsync(outgoing.fileno())
-            after = os.fstat(incoming.fileno())
-            if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns) or os.fstat(
-                outgoing.fileno()
-            ).st_size != before.st_size:
-                raise FQDBError("Cross-filesystem staging source changed while copying")
-        os.utime(temporary, ns=(before.st_atime_ns, before.st_mtime_ns))
-        if verify_copy and sha256(source) != sha256(temporary):
-            raise FQDBError("Cross-filesystem staging copy checksum mismatch")
-        # The final link is within the target FS and fails if a version exists.
-        # Unsupported exclusive publication is an explicit failure, never overwrite.
-        os.link(temporary, destination)
-    finally:
-        Path(temporary).unlink(missing_ok=True)
+
+def _native_file(operation, source, destination, verify_copy):
+    from fqdb.backend.spring import wait_native_job
+
+    result = wait_native_job(operation, {"source": str(Path(source).absolute()),
+                                         "destination": str(Path(destination).absolute()),
+                                         "verify_copy": verify_copy})
+    status, message = result["status"], result.get("message", "")
+    if status != "ok":
+        error = {"exists": FileExistsError, "missing": FileNotFoundError,
+                 "denied": PermissionError, "invalid_copy": FQDBError}.get(status, OSError)
+        raise error(message)

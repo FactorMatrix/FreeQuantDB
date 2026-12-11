@@ -15,44 +15,29 @@ import com.frostwire.jlibtorrent.alerts.TorrentCheckedAlert;
 import com.frostwire.jlibtorrent.swig.error_code;
 import com.frostwire.jlibtorrent.swig.int_string_map;
 import com.frostwire.jlibtorrent.swig.settings_pack;
-import jakarta.annotation.PreDestroy;
+import org.freequantdb.core.jobs.AsyncOperations;
 import org.freequantdb.core.management.ManagementDomain;
 import org.springframework.stereotype.Service;
 
 import java.nio.file.Path;
 import java.nio.file.Files;
-import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 /** Run native torrent hashing and checking independently of management request threads. */
 @Service
 public class TorrentJobs implements ManagementDomain {
-    private static final long RETENTION_NANOS = Duration.ofMinutes(10).toNanos();
-    private final ExecutorService workers = Executors.newFixedThreadPool(2);
-    private final ConcurrentHashMap<String, Job> jobs = new ConcurrentHashMap<>();
+    private final AsyncOperations jobs;
 
-    private static final class Job {
-        final CompletableFuture<Map<String, Object>> future;
-        volatile long accessed;
-
-        Job(CompletableFuture<Map<String, Object>> future, long accessed) {
-            this.future = future;
-            this.accessed = accessed;
-        }
-    }
+    public TorrentJobs(AsyncOperations jobs) { this.jobs = jobs; }
 
     @Override
     public Set<String> operations() {
-        return Set.of("torrent.create", "torrent.verify_pieces", "torrent.result");
+        return Set.of("torrent.create", "torrent.verify_pieces");
     }
 
     @Override
@@ -60,7 +45,6 @@ public class TorrentJobs implements ManagementDomain {
         return switch (operation) {
             case "torrent.create" -> submit(args);
             case "torrent.verify_pieces" -> submitVerification(args);
-            case "torrent.result" -> result(args);
             default -> throw new IllegalArgumentException("Unknown torrent metadata request");
         };
     }
@@ -72,7 +56,7 @@ public class TorrentJobs implements ManagementDomain {
             throw new IllegalArgumentException("Invalid torrent metadata arguments");
         }
         Path path = Path.of(name).toAbsolutePath();
-        return enqueue(() -> create(path, pieceSize, creator));
+        return jobs.submit(() -> create(path, pieceSize, creator));
     }
 
     private Object submitVerification(Map<String, Object> args) {
@@ -82,17 +66,7 @@ public class TorrentJobs implements ManagementDomain {
         }
         Path path = Path.of(name).toAbsolutePath();
         byte[] metadata = Base64.getDecoder().decode(encoded);
-        return enqueue(() -> verify(path, metadata));
-    }
-
-    private Object enqueue(java.util.function.Supplier<Map<String, Object>> operation) {
-        long now = System.nanoTime();
-        jobs.entrySet().removeIf(item -> item.getValue().future.isDone()
-                && now - item.getValue().accessed > RETENTION_NANOS);
-        String id = UUID.randomUUID().toString();
-        var future = CompletableFuture.supplyAsync(operation, workers);
-        jobs.put(id, new Job(future, now));
-        return Map.of("id", id);
+        return jobs.submit(() -> verify(path, metadata));
     }
 
     private static Map<String, Object> create(Path path, int pieceSize, String creator) {
@@ -176,24 +150,4 @@ public class TorrentJobs implements ManagementDomain {
         }
     }
 
-    private Object result(Map<String, Object> args) {
-        if (!(args.get("id") instanceof String id)) throw new IllegalArgumentException("Missing torrent job ID");
-        Job job = jobs.get(id);
-        if (job == null) throw new IllegalArgumentException("Unknown torrent metadata job");
-        job.accessed = System.nanoTime();
-        if (!job.future.isDone()) return Map.of("ready", false);
-        jobs.remove(id, job);
-        try {
-            var result = new java.util.LinkedHashMap<>(job.future.join());
-            result.put("ready", true);
-            return result;
-        } catch (CompletionException error) {
-            throw new IllegalArgumentException("Torrent operation failed: " + error.getCause().getMessage());
-        }
-    }
-
-    @PreDestroy
-    void close() {
-        workers.shutdownNow();
-    }
 }

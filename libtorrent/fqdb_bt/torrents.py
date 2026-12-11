@@ -3,7 +3,6 @@ from __future__ import annotations
 from pathlib import Path
 import base64
 from functools import lru_cache
-import time
 
 import libtorrent as lt
 
@@ -33,14 +32,9 @@ def info_hash(info):
 
 
 def _run_torrent_job(operation, arguments):
-    from fqdb.backend.spring import manage
+    from fqdb.backend.spring import wait_native_job
 
-    job = manage(operation, arguments)
-    while True:
-        result = manage("torrent.result", {"id": job["id"]})
-        if result["ready"]:
-            return result
-        time.sleep(0.1)
+    return wait_native_job(operation, arguments)
 
 
 def create_metadata(path, piece_size=256 * 1024):

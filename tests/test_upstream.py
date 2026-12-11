@@ -1,6 +1,7 @@
 from database_helpers import database_connection
 from pathlib import Path
-import errno
+import os
+import tempfile
 
 import pytest
 
@@ -56,27 +57,23 @@ def test_upstream_refuses_unknown_adapters_and_fabrication(data_root):
     assert not result["packages"] and unknown.is_file()
 
 
-def test_exdev_publish_is_exclusive_and_keeps_complete_bytes(data_root, monkeypatch):
+def test_exdev_publish_is_exclusive_and_keeps_complete_bytes(data_root):
     source = data_root / "source.bin"
-    target = data_root / "other/file.bin"
     source.write_bytes(b"SYNTHETIC cross-device fixture" * 100)
-    import os
-
-    real_link = os.link
-
-    def link(src, dst):
-        if Path(src) == source:
-            raise OSError(errno.EXDEV, "cross-device link")
-        return real_link(src, dst)
-
-    monkeypatch.setattr(os, "link", link)
-    install_immutable(source, target)
-    assert target.read_bytes() == source.read_bytes()
-    before = target.read_bytes()
-    source.write_bytes(b"do not overwrite")
-    with pytest.raises(FileExistsError):
+    shared_memory = Path("/dev/shm")
+    if not shared_memory.is_dir() or not os.access(shared_memory, os.W_OK):
+        pytest.skip("A writable second filesystem is not available")
+    with tempfile.TemporaryDirectory(prefix="fqdb-cross-fs-", dir=shared_memory) as directory:
+        target = Path(directory) / "other/file.bin"
+        if os.stat(source).st_dev == os.stat(directory).st_dev:
+            pytest.skip("The test requires two different filesystems")
         install_immutable(source, target)
-    assert target.read_bytes() == before
+        assert target.read_bytes() == source.read_bytes()
+        before = target.read_bytes()
+        source.write_bytes(b"do not overwrite")
+        with pytest.raises(FileExistsError):
+            install_immutable(source, target)
+        assert target.read_bytes() == before
 
 
 def test_publish_cancellation_preserves_completed_daily_catalog(data_root):
