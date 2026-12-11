@@ -375,21 +375,26 @@ public class CoverageService {
             if (until.isAfter(end)) until = end;
             long total = 0;
             long[] byMonth = new long[13];
+            boolean[] monthHasGap = new boolean[13];
+            boolean complete = true;
             for (LocalDate d = from; !d.isAfter(until); d = d.plusDays(1)) {
                 String key = d.toString();
                 Number value = daily.get(key);
                 if (value == null) {
-                    if (!"empty".equals(states.get(key))) return;
+                    if (!"empty".equals(states.get(key))) {
+                        complete = false;
+                        monthHasGap[d.getMonthValue()] = true;
+                    }
                 } else {
                     total += value.longValue();
                     byMonth[d.getMonthValue()] += value.longValue();
                 }
             }
             if (total == 0) return;
-            nativeArchives.put(period, new Archive(position, status, total));
+            if (complete) nativeArchives.put(period, new Archive(position, status, total));
             if (annual) {
                 for (int m = 1; m <= 12; m++) {
-                    if (byMonth[m] > 0) {
+                    if (!monthHasGap[m] && byMonth[m] > 0) {
                         String key = YearMonth.of(year, m).toString().replace("-", "");
                         monthsInYears.put(key, new Archive(position, status, byMonth[m]));
                     }

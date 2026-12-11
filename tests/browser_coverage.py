@@ -1085,7 +1085,7 @@ def check_record_counts(page, root, *, touch=False):
     expect_archive(tile("year", "2024"))
     expect(tile("year", "2024")).to_have_attribute("data-complete", "false")
     expect_archive(tile("month", "202402"))
-    expect_archive(tile("month", "202403"))
+    expect_archive(tile("month", "202403"), "ready", 3)
     expect(tile("month", "202403")).to_have_attribute("data-complete", "true")
     activate(tile("month", "202403"))
     catalog_zero = tile("day", "20240302")

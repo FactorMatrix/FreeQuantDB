@@ -224,8 +224,17 @@ def test_complete_archive_requires_every_day_in_the_provided_range():
     assert year["rows"] == 10 and year["missing_days"] == 1 and not year["complete"]
     assert months[0]["complete"] and not months[1]["complete"]
     assert (year["archive_status"], year["archive_rows"]) == (None, None)
-    assert (months[0]["archive_status"], months[0]["archive_rows"]) == (None, None)
+    assert (months[0]["archive_status"], months[0]["archive_rows"]) == ("missing", 3)
     assert (months[1]["archive_status"], months[1]["archive_rows"]) == (None, None)
+
+    local_counts = counts | {"2025-02-02": 0}
+    del local_counts["2025-01-31"]
+    local_partial = coarse | {"daily_rows": local_counts, "status": "local", "local_status": "available"}
+    year, months, _ = summary(store, [local_partial], index=index)
+    assert (year["complete"], year["missing_days"], year["archive_status"]) == (False, 1, None)
+    assert (months[0]["complete"], months[0]["missing_days"], months[0]["archive_status"]) == (False, 1, None)
+    assert (months[1]["complete"], months[1]["archive_status"], months[1]["archive_rows"]) == (True, "ready", 5)
+
     counts["2025-02-02"] = 0
     coarse = coarse | {"status": "downloading", "task": {"status": "downloading"}}
     year, months, days = summary(store, [coarse, daily], index=index)
