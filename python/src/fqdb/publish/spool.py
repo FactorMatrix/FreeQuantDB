@@ -37,6 +37,15 @@ class PackageContent:
     rows: int = 0
 
 
+def _storage_frame(data):
+    if data.attrs:
+        # The spool receives the source day separately. Pandas deep-copies
+        # frame attributes for every sliced column and instrument batch.
+        data = data.copy(deep=False)
+        data.attrs.clear()
+    return data
+
+
 class ParquetSpool:
     def __init__(self, schema):
         self.schema = schema
@@ -69,6 +78,7 @@ class ParquetSpool:
             for trading_day, data in frames:
                 if previous_day is not None and trading_day <= previous_day:
                     raise FQDBError("Daily input must contain each trading day once in date order")
+                data = _storage_frame(data)
                 table = self._table(data)
                 writer.write_table(table, row_group_size=_ROW_GROUP_SIZE)
                 group_count = (len(data) + _ROW_GROUP_SIZE - 1) // _ROW_GROUP_SIZE
@@ -86,6 +96,7 @@ class ParquetSpool:
             for trading_day, data in frames:
                 if trading_day in content.groups:
                     raise FQDBError("Trading-day input repeated; merge batches before publishing")
+                data = _storage_frame(data)
                 content.groups[trading_day] = []
                 self._record_day(content, trading_day, data)
                 parts = []
