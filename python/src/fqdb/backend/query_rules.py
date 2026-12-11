@@ -50,6 +50,11 @@ def contract_form(frequency, asset, limits):
     })
 
 
+@lru_cache(maxsize=32)
+def contract_variants(frequency, asset):
+    return manage("query.contractVariants", {"frequency": frequency, "asset": asset})
+
+
 def invalid_symbols(values, asset, market):
     # Distinct symbols only, including on minute archives with millions of rows.
     errors = {}
@@ -96,8 +101,8 @@ def market_keys(frequency):
 
 
 @lru_cache(maxsize=32)
-def probe_price_index(frequency, declared, asset):
-    return manage("query.probePriceIndex", {"frequency": frequency, "declared": declared, "asset": asset})
+def probe_market_index(frequency, declared, asset):
+    return manage("query.probeMarketIndex", {"frequency": frequency, "declared": declared, "asset": asset})
 
 
 def requested_price_fields(auto, fields, factos):
@@ -106,11 +111,11 @@ def requested_price_fields(auto, fields, factos):
 
 
 @lru_cache(maxsize=256)
-def catalog_shape(kind, frequency, declared, adapt, keys, published, current, basic=(), limits=()):
+def catalog_shape(kind, frequency, declared, adapt, keys, published, current, alternatives=()):
     return manage("query.catalogShape", {
         "kind": kind, "frequency": frequency, "declared": declared, "adapt": adapt, "keys": keys,
         "expectedKeys": market_keys(frequency), "published": published, "current": current,
-        "basic": basic, "limits": limits,
+        "alternatives": alternatives,
     })
 
 

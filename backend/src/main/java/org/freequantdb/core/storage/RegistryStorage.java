@@ -128,7 +128,10 @@ public class RegistryStorage implements ManagementDomain {
             var changes = new TreeSet<String>(saved.keySet());
             changes.addAll(body.keySet());
             changes.removeIf(key -> java.util.Objects.equals(saved.get(key), body.get(key)));
-            if (!changes.isEmpty() && Boolean.TRUE.equals(definitions.handle("schema.refresh", Map.of("changes", new ArrayList<>(changes))))) {
+            if (!changes.isEmpty() && Boolean.TRUE.equals(definitions.handle("schema.refresh", Map.of(
+                    "changes", new ArrayList<>(changes), "id", id,
+                    "previousFrequencies", saved.getOrDefault("frequencies", java.util.List.of()),
+                    "frequencies", body.getOrDefault("frequencies", java.util.List.of()))))) {
                 try (var statement = connection.prepareStatement("UPDATE datasets SET body=? WHERE id=? AND body=?")) {
                     statement.setString(1, encoded); statement.setObject(2, id); statement.setString(3, previous);
                     statement.executeUpdate();

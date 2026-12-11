@@ -57,11 +57,11 @@ class Dataset:
 
     def _validate_market(self):
         from fqdb.backend.query_rules import canonical_shape
-        from .market import market_fields
+        from .market import market_field_variants
 
         contract = dataset_contract(self.id)
         variants = {
-            f: [market_fields(f, asset=self.asset, price_limits=limits) for limits in (False, True)]
+            f: market_field_variants(f, self.asset)
             for f in contract.frequencies
         }
         self.fields, self.frequency_fields = canonical_shape(
@@ -103,21 +103,21 @@ class Dataset:
     def with_catalog_fields(self, frequency, fields, *, kind=None, keys=None, adapt=True):
         """Resolve a catalog schema for native reads, publication reconstruction or a descriptor query."""
         from fqdb.backend.query_rules import catalog_shape
-        from .market import market_fields
+        from .market import market_field_variants
 
         declared = frequency in self.frequencies
         current = tuple(self.fields_for(frequency)) if declared else ()
-        basic = market_fields("1d", asset=self.asset)
-        limits = market_fields("1d", asset=self.asset, price_limits=True)
+        published = tuple(fields)
+        variants = {tuple(variant): variant for variant in market_field_variants(frequency, self.asset)} if declared else {}
         selected = catalog_shape(kind, frequency, declared, adapt, tuple(keys) if keys is not None else None,
-                                 tuple(fields), current, tuple(basic), tuple(limits))
+                                 published, current, tuple(variants))
         if selected == "descriptor":
             return None
         if selected == "current":
             return self
-        daily = limits if selected == "limits" else basic
-        return replace(self, fields=daily if self._current_frequency() == frequency else self.fields,
-                       frequency_fields=self.frequency_fields | {frequency: daily})
+        variant = variants[published]
+        return replace(self, fields=variant if self._current_frequency() == frequency else self.fields,
+                       frequency_fields=self.frequency_fields | {frequency: variant})
 
     def to_dict(self):
         result = asdict(self)

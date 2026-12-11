@@ -38,7 +38,9 @@ def dataset_schema(dataset, *, data_dir=None):
     store = _store(data_dir)
     identity = manage("sdk.schema_id", {"root": str(store.root), "dataset": dataset})
     descriptor = store.dataset(identity)
-    return published_market_schema(store, descriptor, "1d").to_dict()
+    for frequency in descriptor.frequencies:
+        descriptor = published_market_schema(store, descriptor, frequency)
+    return descriptor.to_dict()
 
 
 def _options(dataset, timeout, *, background=False, auto=True, partial=False):

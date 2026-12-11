@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import pandas as pd
 import pyarrow as pa
 
-from fqdb.backend.query_rules import check_dates, probe_price_index, selection
+from fqdb.backend.query_rules import check_dates, probe_market_index, selection
 from fqdb.backend.spring import manage, wait_native_job
 from fqdb.catalog.magnet import MagnetCatalog
 from fqdb.schema.digest import readable_contract_hashes
@@ -76,7 +76,7 @@ def validate_market_query(descriptor, frequency, instruments, fields, adjust_typ
 
 def published_market_schema(store, descriptor, frequency):
     """Resolve the declared native shape for this scope, if present."""
-    if probe_price_index(frequency, frequency in descriptor.frequencies, descriptor.asset):
+    if probe_market_index(frequency, frequency in descriptor.frequencies, descriptor.asset):
         index = MagnetCatalog(store.root).dataset_descriptor(f"{descriptor.id}/{frequency}")
         if index:
             return descriptor.with_catalog_fields(frequency, index["fields"], kind=index.get("kind"),

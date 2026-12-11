@@ -18,13 +18,15 @@ from fqdb.config import Config
 from fqdb.catalog.magnet import MagnetCatalog
 from fqdb.catalog.models import Entry
 from fqdb.publish.catalog import export_public_catalog
+from fqdb.publish.describe import describe_public_package
 from fqdb.publish.paths import immutable_file
 from fqdb.publish.publisher import Publisher
 from fqdb.query import dataset_schema, load
 from fqdb.schema import Dataset, arrow_schema, base_dataset, market_fields, validate_instrument
 from fqdb.schema.assets import AssetContract, MARKET_CONTRACTS, MarketContract
-from fqdb.schema.digest import readable_contract_hashes
+from fqdb.schema.digest import contract_hash, readable_contract_hashes
 from fqdb.schema.market import DAILY_FIELDS, MINUTE_FIELDS
+from fqdb.schema.trading_days import encode_minute_day_groups
 from fqdb.backend.services.core import Owner
 from fqdb.backend.repositories.metadata import Store
 from fqdb.backend.repositories.query import get_price
@@ -237,10 +239,10 @@ def test_index_daily_nullable_values_through_catalog_planning_and_queries(data_r
         "volume": "reported",
         "amount": "reported",
     }
-    with pytest.raises(FQDBError, match="supports frequencies 1d"):
-        replace(schema, frequencies=["1d", "1m"])
+    assert schema.for_frequency("1m").fields == MINUTE_FIELDS
+    daily_only = replace(schema, frequencies=["1d"], frequency_fields={"1d": schema.fields})
     with pytest.raises(FQDBError, match="Frequency not declared"):
-        schema.for_frequency("1m")
+        daily_only.for_frequency("1m")
 
     frame = market_frame("index", days=days, symbols=[symbol])
     optional = ["open", "high", "low", "prev_close", "volume", "amount"]
@@ -405,6 +407,58 @@ def test_minute_without_daily_fields_and_explicit_night_trading_date():
         validate(untrusted, schema)
     with pytest.raises(FQDBError, match="wrong trading_date partition"):
         validate(raw, schema, trading_date="2026-11-16")
+
+
+@pytest.mark.parametrize(
+    ("asset", "extra"), [("index", None), ("lof", None), ("etf", "iopv"), ("future", "open_interest")],
+)
+def test_minute_catalog_variants_preserve_package_day_through_offline_query(data_root, asset, extra):
+    source_day = "2026-11-30"
+    original = market_schema(asset, days=[source_day], rows_per_day=2)
+    symbols = tuple(original.instruments[source_day])[:1]
+    fields = list(MINUTE_FIELDS) + ([extra] if extra else [])
+    schema = original.with_catalog_fields("1m", fields).for_frequency("1m")
+    store = Store(Config(data_root).ensure().root)
+    store.register(original)
+    source = market_frame(asset, "1m", days=[source_day], symbols=symbols, n=2)
+    if asset == "future":
+        source["datetime"] = pd.to_datetime(["2026-11-30 21:01", "2026-12-01 00:01"]).tz_localize(schema.timezone)
+        source[extra] = [42.0, 43.0]
+    if asset == "etf":
+        source[extra] = [float("nan"), 1.05]
+    normalized = validate(source, schema)
+    physical = pa.Table.from_pandas(normalized, schema=arrow_schema(schema), preserve_index=False)
+    source_path = data_root / "SYNTHETIC-minute.parquet"
+    with pq.ParquetWriter(source_path, physical.schema) as writer:
+        writer.write_table(physical)
+        writer.add_key_value_metadata({"fqdb.trading_day_row_groups.v1": encode_minute_day_groups({source_day: [0]})})
+
+    scope = f"{original.id}/1m"
+    MagnetCatalog(data_root).write_dataset(scope, {
+        "schema_version": 5, "name": "SYNTHETIC minute", "kind": "market", "fields": fields,
+        "instrument_column": "instrument", "time_column": "datetime",
+    })
+    path = f"{scope}/2026/11/20261130.parquet.json"
+    descriptor = describe_public_package(store, path, source_path)["package"]
+    assert descriptor["daily_rows"] == {source_day: 2}
+    assert descriptor["start_date"] == descriptor["end_date"] == source_day
+    actual = load(scope, start=source_day, end=source_day, instruments=symbols, data_dir=data_root, auto_download=False)
+    assert list(actual) == fields
+    assert actual.datetime.tolist() == normalized.datetime.tolist()
+    if extra:
+        pd.testing.assert_series_equal(actual[extra], normalized[extra])
+        assert extra in dataset_schema(original.id, data_dir=data_root)["frequency_fields"]["1m"]
+
+
+def test_generated_index_registry_adds_minute_and_keeps_prior_daily_hash(data_root):
+    store = Store(Config(data_root).ensure().root)
+    current = base_dataset("index")
+    previous = replace(current, frequencies=["1d"], frequency_fields={"1d": current.fields})
+    store.register(previous)
+    store.register_default(current)
+    updated = store.dataset(current.id)
+    assert updated.frequencies == ["1d", "1m"]
+    assert contract_hash(previous) in readable_contract_hashes(updated, "1d")
 
 
 def test_external_day_index_stays_aligned_after_sorting_and_identical_deduplication():

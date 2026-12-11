@@ -160,13 +160,21 @@ public class LocalRangePlan implements ManagementDomain {
         if (active == null) active = declared.containsKey("trading_date") ? "1d" : "1m";
         var asset = ((String) schema.get("id")).split("/")[1];
         var fields = active.equals(frequency) ? declared : ((Map<String,Map<String,String>>) schema.getOrDefault("frequency_fields", Map.of())).get(frequency);
-        var basic = definitions.columns(frequency, asset, false);
-        var limits = definitions.columns(frequency, asset, true);
-        if (fields == null || basic.equals(fields)) fields = basic;
-        else if (limits.equals(fields)) fields = limits;
-        if (index != null && "descriptor".equals(MarketContract.catalogShape(new MarketContract.Catalog(
-                (String) index.get("kind"), frequency, true, false, List.of((String) index.get("instrument_column"),(String) index.get("time_column")),
-                List.of("instrument", "1d".equals(frequency) ? "trading_date" : "datetime"), (List<String>) index.get("fields"), List.copyOf(fields.keySet()), List.of(), List.of())))) return null;
+        var variants = definitions.contractVariants(frequency, asset);
+        if (fields == null) fields = variants.get(0);
+        for (var variant : variants) {
+            if (variant.equals(fields)) { fields = variant; break; }
+        }
+        if (index != null) {
+            var published = (List<String>) index.get("fields");
+            var alternatives = variants.stream().map(v -> List.copyOf(v.keySet())).toList();
+            var shape = MarketContract.catalogShape(new MarketContract.Catalog((String) index.get("kind"),
+                    frequency, true, false, List.of((String) index.get("instrument_column"), (String) index.get("time_column")),
+                    List.of("instrument", "1d".equals(frequency) ? "trading_date" : "datetime"),
+                    published, List.copyOf(fields.keySet()), alternatives));
+            if ("descriptor".equals(shape)) return null;
+            if ("variant".equals(shape)) fields = variants.get(alternatives.indexOf(published));
+        }
         var calendars = (Map<String,List<String>>) schema.getOrDefault("calendars", Map.of());
         return new Contract(fields, (String) schema.get("timezone"), new TreeSet<>(calendars.getOrDefault(frequency, List.of())));
     }

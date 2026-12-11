@@ -13,6 +13,10 @@
     "etf",
     "lof"
   ],
+  "minute_extensions": {
+    "etf": {"iopv": "float64"},
+    "future": {"open_interest": "float64"}
+  },
   "fields": {
     "daily": {
       "instrument": "string",
@@ -138,9 +142,10 @@
           ],
           "nullable_fields": [
             "limit_up",
-            "limit_down"
+            "limit_down",
+            "iopv"
           ],
-          "positive_fields": []
+          "positive_fields": ["iopv"]
         },
         "lof": {
           "exchanges": [
@@ -184,7 +189,8 @@
             "INDX": "[A-Z0-9]{5,12}"
           },
           "frequencies": [
-            "1d"
+            "1d",
+            "1m"
           ],
           "volume_units": [
             "reported"

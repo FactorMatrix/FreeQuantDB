@@ -40,7 +40,8 @@ public class PublicationInputs implements ManagementDomain {
                     "1m".equals(a.get("frequency"))
                             && !"event".equals(a.get("kind"))
                             && Boolean.TRUE.equals(a.get("supported"))
-                            && Objects.equals(a.get("fields"), a.get("market_fields"))
+                            && a.get("market_fields") instanceof List<?> shapes
+                            && shapes.contains(a.get("fields"))
                             && Objects.equals(a.get("keys"), a.get("market_keys"));
             case "publication.statistics" -> {
                 var counts = object(a, "counts");
