@@ -62,8 +62,8 @@ public class ReadPolicy implements ManagementDomain {
 
     @SuppressWarnings("unchecked")
     static Map<String,Object> fromPlan(Map<String,Object> plan, boolean partial, boolean auto) {
-        return policy(new Plan(Boolean.TRUE.equals(plan.get("empty")), (List<String>) plan.get("data_days"),
-                (List<String>) plan.get("unavailable_days"), plan.get("dataset") + "/" + plan.get("frequency"),
+        return policy(new Plan(Boolean.TRUE.equals(plan.get("empty")), List.copyOf((Collection<String>) plan.get("data_days")),
+                List.copyOf((Collection<String>) plan.get("unavailable_days")), plan.get("dataset") + "/" + plan.get("frequency"),
                 Boolean.TRUE.equals(plan.get("catalog_known")), Boolean.TRUE.equals(plan.get("needs_catalog")),
                 Boolean.TRUE.equals(plan.get("needs_latest")), !((Collection<?>) plan.getOrDefault("missing_packages", List.of())).isEmpty(),
                 partial, auto));

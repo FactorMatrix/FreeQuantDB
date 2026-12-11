@@ -6,6 +6,7 @@ import org.freequantdb.core.management.ManagementDomain;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -42,6 +43,16 @@ public final class MarketDefinitions implements ManagementDomain {
                 && ((List<?>) spec.get("frequencies")).contains(frequency);
     }
 
+    @SuppressWarnings("unchecked")
+    Map<String,String> symbolPatterns(String market, String asset) {
+        var spec = (Map<String,Object>) ((Map<?,?>)((Map<?,?>)markets.get(market)).get("assets")).get(asset);
+        var overrides = (Map<String,String>) spec.get("exchange_patterns");
+        var patterns = new LinkedHashMap<String,String>();
+        for (var venue : (List<String>)spec.get("exchanges"))
+            patterns.put(venue,overrides.getOrDefault(venue,(String)spec.get("symbol_pattern")));
+        return patterns;
+    }
+
     public boolean usesMinuteIndex(Map<String, Object> index) {
         if (!"1m".equals(index.get("frequency")) || "event".equals(index.get("kind"))) return false;
         if (!(markets.get(index.get("market")) instanceof Map<?, ?> market)
@@ -59,6 +70,48 @@ public final class MarketDefinitions implements ManagementDomain {
         return (Map<String, String>) fields.get(form(frequency, asset, limits));
     }
 
+    Map<String,Object> qualityRequest(Path path,Map<String,Object> entry,Map<String,Object> schema,List<String> plugins,Map<String,Object> contract) {
+        String dataset = (String)entry.get("dataset"), frequency = (String)entry.get("frequency");
+        var parts = dataset.split("/");
+        var geo = AuditCoverage.map(markets.get(parts[0]));
+        var asset = AuditCoverage.map(AuditCoverage.map(geo.get("assets")).get(parts[1]));
+        var current = AuditCoverage.map(schema.get("fields"));
+        var selected = new java.util.HashMap<String,Object>();
+        selected.put("active",schema.get("active_frequency"));
+        selected.put("daily",current.containsKey("trading_date"));
+        selected.put("frequencies",schema.get("frequencies"));
+        selected.put("requested",frequency);
+        var fields = frequency.equals(handle("schema.frequency",selected)) ? current
+                : AuditCoverage.map(AuditCoverage.map(schema.get("frequency_fields")).get(frequency));
+        if (fields.isEmpty()) fields = new java.util.LinkedHashMap<>(columns(frequency,parts[1],false));
+        var patterns = new java.util.HashMap<String,Object>();
+        for(String venue : AuditCoverage.strings(asset.get("exchanges")))
+            patterns.put(venue,AuditCoverage.map(asset.get("exchange_patterns")).getOrDefault(venue,asset.get("symbol_pattern")));
+        var windows = new java.util.LinkedHashMap<String,Object>();
+        String first = (String)entry.get("start_date"), last = (String)entry.get("end_date");
+        if ("1m".equals(frequency)) AuditCoverage.map(schema.get("sessions")).forEach((date, spans) -> {
+            if (date.compareTo(first) >= 0 && date.compareTo(last) <= 0) windows.put(date,AuditCoverage.list(spans).stream()
+                    .map(AuditCoverage::map).map(span -> Map.of("start",span.get("start").toString().replace(' ','T'),
+                            "end",span.get("end").toString().replace(' ','T'))).toList());
+        });
+        boolean confirmed = Boolean.TRUE.equals(schema.get("units_confirmed")), sparse = Integer.valueOf(2).equals(entry.get("schema_version"));
+        var spec = new java.util.LinkedHashMap<String,Object>();
+        spec.put("asset",parts[1]); spec.put("nullable",asset.getOrDefault("nullable_fields",List.of()));
+        spec.put("checkUnits",!sparse || confirmed); spec.put("confirmed",confirmed); spec.put("units",schema.get("units"));
+        spec.put("volumeUnits",asset.get("volume_units")); spec.put("priceUnits",asset.get("price_units"));
+        var amounts = AuditCoverage.list(asset.get("amount_units"));
+        spec.put("amountUnits",amounts.isEmpty()?geo.get("amount_units"):amounts);
+        spec.put("positiveFields",asset.getOrDefault("positive_fields",List.of()));
+        spec.put("calendar",AuditCoverage.map(schema.get("calendars")).getOrDefault(frequency,List.of())); spec.put("sessions",windows);
+        spec.put("symbolPatterns",patterns); spec.putAll(contract); spec.put("rules",schema.getOrDefault("rules",List.of())); spec.put("plugins",plugins);
+        var request = new java.util.LinkedHashMap<String,Object>();
+        request.put("path",path.toString()); request.put("frequency",frequency); request.put("timezone",schema.get("timezone"));
+        request.put("fields",fields); request.put("sparse",sparse); request.put("rows",entry.get("rows"));
+        request.put("first",first); request.put("last",last); request.put("days",entry.get("trading_days"));
+        request.put("groups",entry.get("day_groups")); request.put("spec",spec);
+        return request;
+    }
+
     boolean supportsLimits(String asset) { return limitAssets.contains(asset); }
 
     boolean hasMinuteExtensions(String asset) { return minuteExtensions.containsKey(asset); }
@@ -72,11 +125,13 @@ public final class MarketDefinitions implements ManagementDomain {
 
     @Override public Set<String> operations() {
         return Set.of("query.contract", "query.contractVariants", "schema.parts", "schema.base", "schema.version", "schema.frequency",
-                "schema.minute_view", "schema.refresh");
+                "schema.minute_view", "schema.refresh","file_quality.request");
     }
 
     @Override public Object handle(String operation, Map<String, Object> args) {
         return switch (operation) {
+            case "file_quality.request" -> qualityRequest(Path.of((String)args.get("path")),AuditCoverage.map(args.get("entry")),
+                    AuditCoverage.map(args.get("schema")),AuditCoverage.strings(args.get("plugins")),AuditCoverage.map(args.get("contract")));
             case "query.contract" -> form((String) args.get("frequency"), (String) args.get("asset"), Boolean.TRUE.equals(args.get("limits")));
             case "query.contractVariants" -> contractVariants((String) args.get("frequency"), (String) args.get("asset"));
             case "schema.parts" -> {

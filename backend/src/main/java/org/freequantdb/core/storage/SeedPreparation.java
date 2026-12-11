@@ -192,7 +192,7 @@ public final class SeedPreparation implements ManagementDomain {
                         (String)row.get("period"), (String)row.get("magnet"));
                 entry.put("size",row.get("size_bytes"));
                 if (!SeedingManagement.selected(entry,settings)) return;
-                EntryContract.validate(entry,definitions);
+                EntryContract.validate(entry,definitions,db);
                 guard.checked();
                 var saved = (Map<String,Object>) tasks.handle("storage.inventory_write",Map.of("path",db,"entry",entry));
                 candidates.put(id,saved);
@@ -250,7 +250,7 @@ public final class SeedPreparation implements ManagementDomain {
             if (sparse) {
                 if (!fresh) snapshots.acceptDownload(guard.checked(),entry,file,meta.size());
             } else if (!fresh || !id.equals(current)) {
-                EntryContract.validate(entry,definitions);
+                EntryContract.validate(entry,definitions,db);
                 SnapshotFiles.stage(guard.checked(),entry,file);
                 if (!fresh) callback("verify",entry,file);
                 if (cancelled.get()) return;

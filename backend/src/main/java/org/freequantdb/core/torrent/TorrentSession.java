@@ -42,6 +42,7 @@ final class TorrentSession implements AutoCloseable {
 
     private final TorrentPolicy policy;
     private final Path configuredRoot;
+    private final org.freequantdb.core.storage.WorkerRoot rootGuard;
     private final Path root;
     private final session nativeSession;
     private final alert_ptr_vector nativeAlerts = new alert_ptr_vector();
@@ -93,6 +94,7 @@ final class TorrentSession implements AutoCloseable {
         this.policy = policy;
         configuredRoot = root.toAbsolutePath().normalize();
         this.root = configuredRoot.toRealPath();
+        rootGuard = org.freequantdb.core.storage.WorkerRoot.forNativeSession(this.root);
         this.discovery = discovery && overlay == null;
         this.overlay = overlay == null ? null : new Address(overlay).toString();
         var params = new session_params(settings.swig());
@@ -110,7 +112,7 @@ final class TorrentSession implements AutoCloseable {
             nativeSession.set_peer_class_filter(filter);
             filter.delete();
             if (overlay != null) awaitOverlay();
-        } catch (RuntimeException error) {
+        } catch (IOException | RuntimeException error) {
             close();
             throw error;
         }
@@ -120,18 +122,40 @@ final class TorrentSession implements AutoCloseable {
         filter.add_rule(new Address(first).swig(), new Address(last).swig(), mask);
     }
 
-    private void awaitOverlay() {
+    private void awaitOverlay() throws IOException {
         double end = now() + 5;
         while (now() < end && overlayPort == null) {
-            nativeSession.wait_for_alert_ms(100);
+            nativeSession.wait_for_alert_ms(50);
             drainAlerts();
+            if (overlayPort == null && nativeSession.is_listening() && nativeSession.listen_port() > 0) {
+                confirmBoundOverlay();
+            }
         }
         if (overlayPort == null)
             throw new IllegalArgumentException("No confirmed overlay TCP listener on " + overlay);
     }
 
+    synchronized boolean confirmBoundOverlay() throws IOException {
+        int port = nativeSession.listen_port();
+        if (!nativeSession.is_listening() || !NativeTcpListener.owns(overlay,port)) return false;
+        overlayPort = port;
+        if ("127.0.0.1".equals(overlay)) loopbackPort = port;
+        return true;
+    }
+
+    synchronized boolean awaitListener(int port) {
+        double end = now() + 5;
+        while (now() < end) {
+            if (nativeSession.is_listening() && nativeSession.listen_port() > 0
+                    && (port == 0 || nativeSession.listen_port() == port)) return true;
+            nativeSession.wait_for_alert_ms(50);
+            drainAlerts();
+        }
+        return false;
+    }
+
     private Path inside(Path child) throws IOException {
-        return TorrentSessionFiles.inside(root, configuredRoot, child);
+        return TorrentSessionFiles.inside(rootGuard.checked(), configuredRoot, child);
     }
 
     synchronized void add(String identity, Path torrentPath, Path savePath, boolean recheck, boolean upload,
@@ -432,6 +456,11 @@ final class TorrentSession implements AutoCloseable {
         finishGuard();
     }
 
+    boolean moving(String identity) {
+        var active = torrents.get(identity);
+        return active != null && active.move != null;
+    }
+
     synchronized void remove(String identity) { remove(identity, true); }
 
     synchronized void remove(String identity, boolean preserveResume) {
@@ -495,7 +524,7 @@ final class TorrentSession implements AutoCloseable {
     private void releaseStaging(String identity, ActiveTorrent active) {
         var move = active.move;
         active.move = null;
-        if (move == null || !Files.exists(move.path())) return;
+        if (move == null || !rootGuard.available() || !Files.exists(move.path())) return;
         try {
             var attributes = Files.readAttributes(move.path(), BasicFileAttributes.class);
             boolean same = move.fileKey() != null ? move.fileKey().equals(attributes.fileKey())
@@ -619,6 +648,7 @@ final class TorrentSession implements AutoCloseable {
     }
 
     private void saveResumeAlert(SaveResumeDataAlert alert) {
+        if (!rootGuard.available()) return;
         var params = alert.params();
         String identity = params.getInfoHashes().getV1().toHex();
         var active = torrents.get(identity);
@@ -1025,9 +1055,9 @@ final class TorrentSession implements AutoCloseable {
         closed = true;
         downloading.clear();
         try {
-            saveResume(false);
+            if (rootGuard.available()) saveResume(false);
             double end = now() + 1;
-            while (now() < end && !torrents.isEmpty()) {
+            while (now() < end && !torrents.isEmpty() && rootGuard.available()) {
                 nativeSession.wait_for_alert_ms(50);
                 drainAlerts();
             }

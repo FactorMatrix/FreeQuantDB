@@ -5,6 +5,7 @@ import static org.freequantdb.core.catalog.CatalogManifest.require;
 import org.freequantdb.core.management.ManagementDomain;
 import org.freequantdb.core.query.MarketDefinitions;
 import org.freequantdb.core.torrent.MagnetParser;
+import org.freequantdb.core.storage.RegistryStorage;
 import org.springframework.stereotype.Service;
 
 import java.util.*;
@@ -40,11 +41,13 @@ public class EntryContract implements ManagementDomain {
                 || Boolean.FALSE.equals(o);
     }
 
-    public static void validate(Map<String, Object> entry, MarketDefinitions definitions) {
+    public static void validate(Map<String, Object> entry, MarketDefinitions definitions, String database) {
         boolean sparse = Integer.valueOf(2).equals(entry.get("schema_version"));
         var evidence = new HashMap<>(entry);
         if (!sparse) evidence.put("symbols", null);
-        evidence.put("supported", sparse || definitions.supports((String) entry.get("dataset"), entry.get("frequency")));
+        String dataset = (String) entry.get("dataset");
+        Object frequency = entry.get("frequency");
+        evidence.put("supported",sparse || definitions.supports(dataset,frequency) || RegistryStorage.declaresFrequency(database,dataset,frequency));
         evidence.put("provenance", !empty(entry.get("source")) && !empty(entry.get("license")));
         Object magnet = entry.get("magnet");
         evidence.put("has_magnet", !empty(magnet));

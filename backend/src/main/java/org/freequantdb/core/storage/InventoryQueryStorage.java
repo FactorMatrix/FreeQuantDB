@@ -75,6 +75,11 @@ public class InventoryQueryStorage implements ManagementDomain {
 
     @SuppressWarnings("unchecked")
     public MarketInventory marketInventory(Path database, String dataset, String frequency, String first, String last) {
+        return marketInventory(database,dataset,frequency,first,last,false);
+    }
+
+    @SuppressWarnings("unchecked")
+    public MarketInventory marketInventory(Path database,String dataset,String frequency,String first,String last,boolean publishedArchives) {
         var args = new LinkedHashMap<String, Object>();
         args.put("dataset", dataset);
         args.put("frequency", frequency);
@@ -85,9 +90,14 @@ public class InventoryQueryStorage implements ManagementDomain {
             var published = (List<Map<String, Object>>) entries(connection, args);
             var active = (List<Map<String, Object>>) active(connection, args);
             var ranges = new java.util.TreeMap<String, String>();
+            var archives = new ArrayList<Map<String,Object>>();
+            if (publishedArchives) archives.addAll(published);
             for (var item : active) {
                 var body = mapper.readValue((String) item.get("body"), new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
                 item.put("body", body);
+                archives.add(body);
+            }
+            for (var body : archives) {
                 boolean sparse = body.get("schema_version") instanceof Number version && version.intValue() == 2;
                 if (InventoryRevisions.needsChildDigests((String) body.get("period_kind"), sparse)) {
                     var bounds = org.freequantdb.core.catalog.CatalogManifest.bounds((String) body.get("period"));

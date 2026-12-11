@@ -134,7 +134,7 @@ public class SnapshotFiles implements ManagementDomain {
 
     /** Keep the prior active revision and its visible file if publishing the new descriptor fails. */
     public Map<String,Object> commitPublication(Path root, Map<String,Object> incoming, boolean register, Receipt receipt) throws IOException {
-        EntryContract.validate(incoming, definitions);
+        EntryContract.validate(incoming, definitions, database(root));
         try (var ignored = RootFileLock.acquire(LocalFileEvidence.checked(root, ".state/state/market-publish.lock"))) {
             var previous = active(root, InventoryStorage.key(incoming));
             var database = database(root);
@@ -161,6 +161,18 @@ public class SnapshotFiles implements ManagementDomain {
         }
     }
 
+    public boolean recordAudit(Path root,Map<String,Object> entry,Path checked,List<Number> stamp) throws IOException {
+        try (var ignored = RootFileLock.acquire(LocalFileEvidence.checked(root,".state/state/market-publish.lock"))) {
+            if (!stamp.equals(LocalFileEvidence.stamp(checked))) return false;
+            Path canonical = visible(root,entry);
+            Object active = queries.handle("inventory.active_hash",Map.of("path",database(root),"key",InventoryStorage.key(entry)));
+            if (identity(entry).equals(active) && Files.isSameFile(checked,canonical))
+                return record(root,entry,Map.of("size",stamp.get(2),"mtime_ns",stamp.get(3)),"full",true);
+            activate(root,entry,Map.of("verification","full"));
+            return true;
+        }
+    }
+
     public Map<String, Object> acceptDownload(Path root, Map<String, Object> entry, Path source, long nativeSize) throws IOException {
         try (var ignored = RootFileLock.acquire(LocalFileEvidence.checked(root, ".state/state/market-publish.lock"))) {
             return entry(acceptBt(root, entry, Map.of("source", source.toString(), "size", nativeSize)).get("entry"));
@@ -182,7 +194,7 @@ public class SnapshotFiles implements ManagementDomain {
     }
 
     private Map<String, Object> acceptBt(Path root, Map<String, Object> incoming, Map<String, Object> args) throws IOException {
-        EntryContract.validate(incoming, definitions);
+        EntryContract.validate(incoming, definitions, database(root));
         Path source = Path.of((String) args.get("source")).toAbsolutePath();
         String name = visible(root, incoming).getFileName().toString();
         if (!source.getFileName().toString().equals(name) || !Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS))
@@ -281,7 +293,11 @@ public class SnapshotFiles implements ManagementDomain {
     }
 
     private boolean record(Path root, Map<String, Object> entry, Path file, String verification, boolean activate) throws IOException {
-        var update = new LinkedHashMap<>(stat(file));
+        return record(root,entry,stat(file),verification,activate);
+    }
+
+    private boolean record(Path root,Map<String,Object> entry,Map<String,Object> verified,String verification,boolean activate) throws IOException {
+        var update = new LinkedHashMap<>(verified);
         update.put("id", identity(entry));
         update.put("path", database(root));
         update.put("key", InventoryStorage.key(entry));

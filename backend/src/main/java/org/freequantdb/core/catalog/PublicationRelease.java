@@ -137,7 +137,7 @@ public class PublicationRelease implements ManagementDomain {
         e.put("day_groups",args.get("groups"));
         e.put("daily_sources",args.get("digests"));
         e.put("as_of",asOf);
-        EntryContract.validate(e,market);
+        EntryContract.validate(e,market,db.toString());
         PublicationReceipts.install(root,e,source,content.bytes());
         var known = previous.stream().map(CatalogManifest::map).filter(v -> id.equals(v.get("info_hash"))).findFirst();
         var same = known.orElse(Map.of());

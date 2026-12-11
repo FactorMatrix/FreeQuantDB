@@ -28,6 +28,20 @@ public class TaskStorage implements ManagementDomain {
         this.queue = new DownloadQueueStorage(mapper);
     }
 
+    /** Validate the complete report and enqueue every authorized repair in a single SQLite transaction. */
+    @SuppressWarnings("unchecked")
+    public List<String> enqueueRepair(Path db, List<Map<String,Object>> entries, InventoryQueryStorage queries,
+                                      org.freequantdb.core.management.LocalMaintenance maintenance) {
+        if (entries.isEmpty()) return List.of();
+        return (List<String>)SqliteAccess.transaction(db.toString(),false,connection -> {
+            var ids = entries.stream().map(e -> e.get("info_hash")).toList();
+            var trusted = (Map<String,Object>)queries.byHash(connection,ids);
+            var approved = (List<String>)maintenance.handle("repair.authorize",Map.of("rows",entries,"trusted",trusted));
+            for (String id : approved) enqueue(connection,Map.of("id",id,"entry",trusted.get(id),"force",true,"kind","day"));
+            return approved;
+        });
+    }
+
     public Set<String> authorized(Path database) {
         return queue.authorized(database);
     }

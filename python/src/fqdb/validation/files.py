@@ -5,9 +5,7 @@ from tempfile import TemporaryDirectory
 from fqdb.backend.query_rules import symbol_patterns
 from fqdb.backend.spring import manage, wait_native_job
 
-import pandas as pd
 import pyarrow as pa
-import pyarrow.compute as pc
 
 from ..schema.assets import asset_contract, market_contract
 from ..schema.digest import logical_digest
@@ -15,72 +13,47 @@ from ..util import FQDBError
 from .quality import RULES
 
 
-def parquet_days(parquet, start=None, end=None, *, ordered_mixed_groups=None):
-    """Locate observed daily dates with date-column projection and row-group pruning."""
-    groups = {}
-    column = parquet.schema.names.index("trading_date")
-    for index in range(parquet.num_row_groups):
-        group = parquet.metadata.row_group(index)
-        if not group.num_rows:
-            continue
-        stats = group.column(column).statistics
-        if stats and stats.has_min_max:
-            first, last = stats.min.isoformat(), stats.max.isoformat()
-            if (start and last < start) or (end and end < first):
-                continue
-            if first == last and stats.null_count == 0:
-                groups.setdefault(first, []).append(index)
-                continue
-        markers = parquet.read_row_group(index, columns=["trading_date"])["trading_date"]
-        values = pc.unique(markers).to_pylist()
-        if ordered_mixed_groups is not None and len(values) > 1 and markers.null_count == 0:
-            physical_dates = markers.to_numpy()
-            if (physical_dates[:-1] <= physical_dates[1:]).all():
-                ordered_mixed_groups.add(index)
-        for value in values:
-            if value is None:
-                raise FQDBError("Missing trading_date in physical Parquet rows")
-            label = value.isoformat()
-            if (not start or start <= label) and (not end or label <= end):
-                groups.setdefault(label, []).append(index)
-    return groups
+def quality_contract(dataset):
+    """Serialize optional process-local market registry overrides for the Java reader."""
+    from ..schema.assets import MARKET_CONTRACTS, dataset_parts
 
-
-def _spec(schema, entry):
-    contract = asset_contract(schema.asset, market=schema.market)
-    sessions = {
-        date: [{"start": pd.Timestamp(item["start"]).isoformat(), "end": pd.Timestamp(item["end"]).isoformat()}
-               for item in items]
-        for date, items in schema.sessions.items()
-        if entry.frequency == "1m" and entry.start <= date <= entry.end
-    }
+    market, asset, _ = dataset_parts(dataset)
+    if market not in MARKET_CONTRACTS or asset not in MARKET_CONTRACTS[market].assets:
+        return {}
+    contract = asset_contract(asset, market=market)
     return {
-        "asset": schema.asset, "nullable": contract.nullable_fields, "checkUnits": not entry.sparse or schema.units_confirmed,
-        "confirmed": schema.units_confirmed, "units": schema.units, "volumeUnits": contract.volume_units,
-        "amountUnits": contract.amount_units or market_contract(schema.market).amount_units,
+        "nullable": contract.nullable_fields, "volumeUnits": contract.volume_units,
+        "amountUnits": contract.amount_units or market_contract(market).amount_units,
         "priceUnits": contract.price_units, "positiveFields": contract.positive_fields,
-        "calendar": schema.calendars.get(entry.frequency) or [], "sessions": sessions,
-        "symbolPatterns": symbol_patterns(schema.asset, schema.market), "rules": schema.rules, "plugins": list(RULES),
+        "symbolPatterns": symbol_patterns(asset, market),
     }
 
 
-def _validate_parquet(path, entry, schema):
-    specific = schema.for_frequency(entry.frequency)
-    request = {
-        "path": str(path), "frequency": entry.frequency, "timezone": specific.timezone, "fields": specific.fields,
-        "sparse": entry.sparse, "rows": entry.rows, "first": entry.start, "last": entry.end, "days": entry.days,
-        "groups": entry.day_groups, "spec": _spec(specific, entry),
-    }
-    if entry.sparse and not set(specific.rules).intersection(RULES):
+def _request(path, entry, schema):
+    return manage("file_quality.request", {
+        "path": str(path), "schema": schema.to_dict(), "entry": entry.to_dict(), "plugins": list(RULES),
+        "contract": quality_contract(entry.dataset),
+    })
+
+
+def _validate_parquet(path, entry, schema, root=None):
+    request = _request(path, entry, schema)
+    if entry.sparse and not set(schema.rules).intersection(RULES):
         result = wait_native_job("file_quality.inspect", request)
         return (None, []) if result.get("unindexed") else (result["rows"], result["days"])
+    return _codec(request, entry, schema.for_frequency(entry.frequency), root)
 
+
+def _codec(request, entry, specific, root):
     opened = wait_native_job("file_quality.open", request)
     if opened.get("unindexed"):
         return None, []
     handle = {"id": opened["id"]}
     try:
-        with TemporaryDirectory(prefix="fqdb-quality-") as temporary:
+        staging = Path(root) / ".state" / "tmp" if root else None
+        if staging:
+            staging.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(prefix="fqdb-quality-", dir=staging) as temporary:
             output = Path(temporary) / "day.arrow"
             while True:
                 result = wait_native_job("file_quality.next", handle | {"output": str(output)})
@@ -101,6 +74,14 @@ def _validate_parquet(path, entry, schema):
                     raise FQDBError("Trading-day row-group index or source digest contradicts physical content")
     finally:
         wait_native_job("file_quality.close", handle)
+
+
+def codec_answer(request, entry, schema, root):
+    try:
+        rows, days = _codec(request, entry, schema, root)
+        return {"rows": rows, "days": days}
+    except Exception as exc:
+        return {"error": str(exc)}
 
 
 def validate_parquet(path, entry, schema):
@@ -126,17 +107,12 @@ def inspect_file(root, entry, schema, deep=True, cached=None):
     })
     if "result" in check:
         return check["result"]
-    evidence, path = check["evidence"], Path(check["path"])
-    evidence["attempted"] = True
-    days = []
     try:
-        evidence["rows"], days = _validate_parquet(path, entry, schema)
+        rows, days = _validate_parquet(Path(check["path"]), entry, schema, root)
+        answer = {"rows": rows, "days": days}
     except Exception as exc:
-        evidence["contentError"] = str(exc)
-    result = manage("quality.deep", evidence)["result"]
-    if entry.sparse and "rows" in result:
-        result["trading_days"] = days
-    return result
+        answer = {"error": str(exc)}
+    return manage("quality.inspect_result", {"evidence": check["evidence"], "answer": answer})
 
 
 @lru_cache(maxsize=64)

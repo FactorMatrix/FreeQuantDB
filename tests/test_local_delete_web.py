@@ -106,6 +106,24 @@ def test_delete_selected_package_preserves_magnet_and_other_payloads(local_packa
     assert plan.json()["to_download"] == 1
 
 
+def test_local_deletion_retires_only_the_selected_live_torrent(local_packages):
+    client, owner = local_packages
+    root = owner.config.root
+    owner.config.update(listen="127.0.0.1:0", discovery=False)
+    engine = owner.engine
+    first, second = [entry for entry, _ in owner.store.active(**SCOPE)]
+    for entry in (first, second):
+        engine.add(entry.info_hash, immutable_metadata(root, entry), immutable_file(root, entry).parent, upload_only=True)
+    before = engine._call("statuses", identities=[first.info_hash, second.info_hash])
+    assert set(before) == {first.info_hash, second.info_hash}
+    chosen = preview(client)[first.period]["id"]
+    response = delete(client, chosen)
+    assert response.status_code == 200 and response.json() == {"deleted": 1}
+    assert first.info_hash not in engine.handles and second.info_hash in engine.handles
+    assert set(engine._call("statuses", identities=[first.info_hash, second.info_hash])) == {second.info_hash}
+    assert not immutable_file(root, first).exists() and immutable_file(root, second).is_file()
+
+
 def test_delete_rejects_busy_or_replaced_payload(local_packages):
     client, owner = local_packages
     first, second = [entry for entry, _ in owner.store.active(**SCOPE)]

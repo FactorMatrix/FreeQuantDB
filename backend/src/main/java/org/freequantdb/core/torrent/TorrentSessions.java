@@ -77,7 +77,7 @@ public class TorrentSessions implements ManagementDomain {
                 "bt.session.flush", "bt.session.promote", "bt.session.connect", "bt.session.connect_peer",
                 "bt.session.save_resume", "bt.session.metadata", "bt.session.status", "bt.session.settings",
                 "bt.session.apply", "bt.session.priority_set", "bt.session.priority_view",
-                "bt.session.statuses", "bt.session.transfers", "bt.session.seed_port", "bt.session.listener", "bt.session.validate_completed", "bt.session.capabilities");
+                "bt.session.statuses", "bt.session.transfers", "bt.session.seed_port", "bt.session.listener", "bt.session.await_listener", "bt.session.validate_completed", "bt.session.capabilities");
     }
 
     @Override public Object handle(String operation, Map<String, Object> args) {
@@ -116,6 +116,7 @@ public class TorrentSessions implements ManagementDomain {
             }
             case "bt.session.snapshot" -> { return runtime.snapshot(enabled(args, "status")); }
             case "bt.session.listener" -> { return runtime.listener(); }
+            case "bt.session.await_listener" -> { return runtime.awaitListener(number(args,"port")); }
             case "bt.session.seed_port" -> { return runtime.seedingPort(); }
             case "bt.session.transfers" -> { return runtime.transferStatus(); }
             case "bt.session.remove" -> runtime.remove(string(args, "identity"), !enabled(args, "forget_resume"));

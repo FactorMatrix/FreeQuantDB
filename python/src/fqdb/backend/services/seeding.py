@@ -279,9 +279,8 @@ class Seeding:
                 if cancelled():
                     return self.owner.status()
                 if prepared["eligible"] and listen is not None:
-                    session = self.owner.engine.session
                     port = int(listen.rsplit(":", 1)[1])
-                    if not session.is_listening() or (port and session.listen_port() != port):
+                    if not self.owner.engine._call("await_listener", port=port):
                         self.state = prepared | {
                             "status": "invalid_data",
                             "message": f"无法在 {listen} 上监听 BT 连接。",

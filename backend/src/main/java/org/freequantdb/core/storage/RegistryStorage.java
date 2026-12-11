@@ -28,6 +28,18 @@ public class RegistryStorage implements ManagementDomain {
         this.definitions = definitions;
     }
 
+    /** Custom markets can be registered by the SDK independently of the built-in definitions. */
+    public static boolean declaresFrequency(String database, String dataset, Object frequency) {
+        return Boolean.TRUE.equals(SqliteAccess.transaction(database,true,connection -> {
+            try (var statement = connection.prepareStatement(
+                    "SELECT 1 FROM datasets d, json_each(d.body,'$.frequencies') f WHERE d.id=? AND f.value=? LIMIT 1")) {
+                statement.setString(1,dataset);
+                statement.setObject(2,frequency);
+                try (var rows = statement.executeQuery()) { return rows.next(); }
+            }
+        }));
+    }
+
     @Override
     public Set<String> operations() {
         return Set.of("registry.initialize", "registry.dataset", "registry.datasets", "registry.register", "registry.register_default",

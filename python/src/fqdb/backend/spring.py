@@ -213,6 +213,15 @@ class CoreProcess:
         _source_cache, _source_jars = None, {}
         self.__init__()
 
+    def abort(self):
+        """Stop this process's private runtime immediately after losing its storage."""
+        with self._lock:
+            self._stopping = True
+            channel = self._channel
+        if channel is not None and channel.process.poll() is None:
+            channel.process.kill()
+            channel.process.wait(timeout=5)
+
     def close(self):
         with self._lock:
             self._stopping = True

@@ -28,8 +28,9 @@ public class PackageInspection implements ManagementDomain {
         this.jobs = jobs;
     }
 
-    @Override public Set<String> operations() {return Set.of("quality.inspect_local","quality.stat_evidence");}
+    @Override public Set<String> operations() {return Set.of("quality.inspect_local","quality.stat_evidence","quality.inspect_result");}
     @Override public Object handle(String op, Map<String,Object> args) {
+        if (op.equals("quality.inspect_result")) return finish(map(args.get("evidence")),map(args.get("answer")));
         if (op.equals("quality.stat_evidence")) return stat(args.get("size"),args.get("mtime"),args.get("expected"),map(args.get("cached")));
         return jobs.submit(() -> {
             try { return inspect(args); }
@@ -43,7 +44,12 @@ public class PackageInspection implements ManagementDomain {
         String id = (String)entry.get("info_hash");
         Path db = LocalFileEvidence.checked(root,".state/state/index.sqlite3");
         Object active = Files.isRegularFile(db) ? inventory.handle("inventory.active_hash",Map.of("path",db.toString(),"key",args.get("key"))) : null;
-        boolean deep = Boolean.TRUE.equals(args.get("deep")), sparse = Integer.valueOf(2).equals(entry.get("schema_version"));
+        return inspect(root,entry,active,Boolean.TRUE.equals(args.get("deep")),map(args.get("cached")),Boolean.TRUE.equals(args.get("units")));
+    }
+
+    Map<String,Object> inspect(Path root,Map<String,Object> entry,Object active,boolean deep,Map<String,Object> cached,boolean units) throws IOException {
+        String id = (String)entry.get("info_hash");
+        boolean sparse = Integer.valueOf(2).equals(entry.get("schema_version"));
         Path path;
         List<Number> stamp;
         try {
@@ -51,7 +57,7 @@ public class PackageInspection implements ManagementDomain {
             stamp = LocalFileEvidence.stamp(path);
         } catch (NoSuchFileException missing) { path = null; stamp = null; }
         var base = stat(stamp == null ? null : stamp.get(2), stamp == null ? null : stamp.get(3),entry.get("size"),
-                deep ? Map.of() : map(args.get("cached")));
+                deep ? Map.of() : cached);
         if (!deep || stamp == null || "damaged".equals(base.get("file"))) return Map.of("result",base);
         long size = stamp.get(2).longValue();
         if (sparse) { base.put("observed_size",size); base.put("observed_mtime_ns",stamp.get(3)); }
@@ -72,11 +78,22 @@ public class PackageInspection implements ManagementDomain {
         evidence.put("digestMatch",digest);
         evidence.put("pieces",pieces);
         evidence.put("sparse",sparse);
-        evidence.put("units",args.get("units"));
+        evidence.put("units",units);
         evidence.put("attempted",false);
         var decision = map(policy.handle("quality.deep",evidence));
         if (!Boolean.TRUE.equals(decision.get("inspect"))) return Map.of("result",decision.get("result"));
-        return Map.of("evidence",evidence,"path",path.toString());
+        return Map.of("evidence",evidence,"path",path.toString(),"stamp",stamp);
+    }
+
+    Map<String,Object> finish(Map<String,Object> initial,Map<String,Object> answer) {
+        var evidence = new LinkedHashMap<>(initial);
+        evidence.put("attempted",true);
+        evidence.put("contentError",answer.get("error"));
+        evidence.put("rows",answer.get("rows"));
+        var result = new LinkedHashMap<>(map(map(policy.handle("quality.deep",evidence)).get("result")));
+        if (Boolean.TRUE.equals(initial.get("sparse")) && result.containsKey("rows"))
+            result.put("trading_days",answer.getOrDefault("days",List.of()));
+        return result;
     }
 
     private Map<String,Object> stat(Object size, Object modified, Object expected, Map<String,Object> cache) {

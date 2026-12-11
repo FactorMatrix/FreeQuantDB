@@ -55,7 +55,10 @@ def _serve(config, port, *, bt_port=None):
         # A detached/replaced mount invalidates every absolute runtime path.
         # Skip ordinary shutdown, which persists resume data to that path.
         logging.error("%s", error)
-        os._exit(1)
+        try:
+            core.abort()
+        finally:
+            os._exit(1)
 
     config.check_available()
     lock = FileLock(runtime_path(config.root, "state") / "service.lock")

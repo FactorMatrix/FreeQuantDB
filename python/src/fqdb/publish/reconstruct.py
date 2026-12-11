@@ -11,7 +11,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
-from ..backend.spring import manage
+from ..backend.spring import manage, wait_native_job
 from ..bt.torrents import create_metadata, check_metadata, verify_pieces
 from ..catalog.magnet import MagnetCatalog
 from ..catalog.magnet_manifest import validate_rollup
@@ -19,24 +19,23 @@ from ..catalog.models import Entry
 from ..schema.assets import dataset_contract, dataset_parts
 from ..schema.market import arrow_schema
 from ..schema.registry import base_dataset
-from ..schema.trading_days import minute_day_groups
 from ..util import FQDBError, safe_path, sha256
-from ..validation.files import parquet_days
 from ..validation.quality import validate
 from .input import index_source
 from .paths import immutable_file
 from .spool import ParquetSpool
 
 
-def _days(parquet, schema, entry):
+def _days(path, parquet, schema, entry):
     daily = index_source("rollup", entry.frequency, None, entry.period) == "column"
-    if daily:
-        groups = parquet_days(parquet)
-    else:
-        groups = minute_day_groups(parquet, entry.start_date, entry.end_date)
-        if groups is None:
-            index_source("rollup", entry.frequency, None, entry.period, embedded=False)
-            groups = {entry.start_date: list(range(parquet.num_row_groups))}
+    result = wait_native_job("market.parquet_groups", {
+        "path": str(path), "fields": schema.fields, "timezone": schema.timezone, "frequency": entry.frequency,
+        "first": entry.start_date, "last": entry.end_date, "from": date.min.isoformat(), "to": date.max.isoformat(),
+    })
+    groups = result.get("groups")
+    if groups is None:
+        index_source("rollup", entry.frequency, None, entry.period, embedded=False)
+        groups = {entry.start_date: list(range(parquet.num_row_groups))}
     manage("publication.input_days", {
         "schema_matches": parquet.schema_arrow.remove_metadata().equals(arrow_schema(schema)),
         "period": entry.period, "groups": dict.fromkeys(groups or {}), "start": entry.start_date, "end": entry.end_date,
@@ -73,7 +72,7 @@ def frames_from_inputs(store, schema, inputs):
                     continue
                 source.seek(0)
                 with pq.ParquetFile(source) as parquet:
-                    yield from _days(parquet, schema, entry)
+                    yield from _days(path, parquet, schema, entry)
                 after = os.fstat(source.fileno())
                 if (before.st_mtime_ns, before.st_ctime_ns, before.st_size) != (
                     after.st_mtime_ns,

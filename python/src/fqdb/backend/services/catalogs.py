@@ -2,15 +2,13 @@
 
 from dataclasses import replace
 from functools import lru_cache
-from stat import S_ISREG
 
 from fqdb.backend.spring import manage
-from fqdb.bt.torrents import MAX_METADATA, torrent_cache_path, check_metadata, verify_pieces
 from fqdb.catalog.magnet import MagnetCatalog, default_catalog_source
 from fqdb.catalog.models import Entry
 from fqdb.catalog.remote import source_root
 from fqdb.backend.repositories.market import local_sparse_dates
-from fqdb.util import FQDBError, now, safe_path, sha256
+from fqdb.util import FQDBError, now, safe_path
 from fqdb.validation.coverage import dates
 from fqdb.validation.files import inspect_file_stat
 from fqdb.backend.transfer_policy import transfer_rules
@@ -94,48 +92,7 @@ class Catalogs:
         return self._package(catalog_path, deep=True)
 
     def verify_hash(self, catalog_path):
-        package = self.catalog.package_descriptor(catalog_path)
-        root = self.store.root
-        path = safe_path(root, package["file"])
-
-        def stamp(local_file):
-            stat = local_file.stat()
-            if not S_ISREG(stat.st_mode):
-                raise FQDBError("The selected package is not a regular file")
-            return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
-
-        try:
-            before = stamp(path)
-        except FileNotFoundError:
-            return {"status": "missing", "method": None}
-        identity = package["info_hash"]
-        if not identity and not package.get("sha256"):
-            return {"status": "unavailable", "method": None}
-        entry = self.store.entries_by_hash([identity]).get(identity) if identity else None
-        expected = package.get("sha256") or (entry and entry.sha256)
-        if expected:
-            actual = sha256(path)
-            valid = actual == expected
-            result = {"method": "sha256", "expected": expected, "actual": actual}
-        else:
-            entry = self._entry(package)
-            metadata = torrent_cache_path(root, entry)
-            try:
-                if not metadata.is_file():
-                    return {"status": "unavailable", "method": None}
-                with metadata.open("rb") as stream:
-                    payload = stream.read(MAX_METADATA + 1)
-                    check_metadata(payload, entry, root)
-            except (FileNotFoundError, RuntimeError, FQDBError):
-                return {"status": "unavailable", "method": None}
-            valid = verify_pieces(payload, path)
-            result = {"method": "bt_pieces"}
-        if (
-            stamp(safe_path(root, package["file"])) != before
-            or self.catalog.package_descriptor(catalog_path) != package
-        ):
-            raise FQDBError("文件或磁力目录在校验期间发生了变化，请重新校验。")
-        return result | {"status": "verified" if valid else "mismatch"}
+        return self.catalog._read_catalog("catalog.verify_hash", path=catalog_path)
 
     def _entry(self, package):
         value = Entry.from_magnet(

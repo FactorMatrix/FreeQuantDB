@@ -9,8 +9,17 @@ import java.util.List;
 public final class WorkerRoot {
     private final Path root;
     private final List<List<Number>> identity;
+    private final boolean managed;
 
-    public WorkerRoot(Path root) {
+    public WorkerRoot(Path root) { this(root,true); }
+
+    /** Unmanaged native sessions still pin the identity of the directory passed to libtorrent. */
+    public static WorkerRoot forNativeSession(Path root) {
+        return new WorkerRoot(root,java.nio.file.Files.exists(root.resolve(".state/root-id.json")));
+    }
+
+    private WorkerRoot(Path root, boolean managed) {
+        this.managed = managed;
         this.root = root.toAbsolutePath().normalize();
         this.identity = inspect();
     }
@@ -20,6 +29,11 @@ public final class WorkerRoot {
             throw unavailable("the job database is outside this data directory");
     }
 
+    public boolean available() {
+        try { checked(); return true; }
+        catch (IllegalArgumentException missing) { return false; }
+    }
+
     public Path checked() {
         if (!identity.equals(inspect())) throw unavailable("the data directory or its mount has changed");
         return root;
@@ -27,6 +41,7 @@ public final class WorkerRoot {
 
     private List<List<Number>> inspect() {
         try {
+            if (!managed) return List.of(LocalFileEvidence.directoryIdentity(root));
             var identity = new ArrayList<List<Number>>();
             for (Path dir : List.of(root, root.resolve(".state"), root.resolve("data"), root.resolve("catalog")))
                 identity.add(LocalFileEvidence.directoryIdentity(dir));

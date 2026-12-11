@@ -45,7 +45,7 @@ public class LocalRemovalFiles implements ManagementDomain {
             try {
                 return switch (operation) {
                     case "removal.observe" -> Map.of("groups", observe(root, (List<?>) args.get("groups")));
-                    case "removal.execute" -> Map.of("cleaned", remove(root, args));
+                    case "removal.execute" -> Map.of("cleaned", remove(root, null, args));
                     default -> throw new IllegalArgumentException("Unknown local removal operation");
                 };
             } catch (AccessDeniedException error) {
@@ -59,22 +59,24 @@ public class LocalRemovalFiles implements ManagementDomain {
     private static List<Object> observe(Path root, List<?> requested) throws IOException {
         List<Object> groups = new ArrayList<>(requested.size());
         for (Object group : requested) {
-            Map<String, List<Number>> files = new LinkedHashMap<>();
-            try {
-                for (Object name : (List<?>) group) {
-                    String relative = (String) name;
-                    var observation = LocalFileEvidence.stamp(LocalFileEvidence.checked(root, relative));
-                    if (observation != null) files.put(relative, observation);
-                }
-                groups.add(files);
-            } catch (IllegalArgumentException unsafe) {
-                groups.add(null);
-            }
+            groups.add(observeGroup(root, (List<?>) group));
         }
         return groups;
     }
 
-    private boolean remove(Path root, Map<String, Object> args) throws IOException {
+    static Map<String, List<Number>> observeGroup(Path root, List<?> names) throws IOException {
+        Map<String, List<Number>> files = new LinkedHashMap<>();
+        try {
+            for (Object name : names) {
+                String relative = (String) name;
+                var observation = LocalFileEvidence.stamp(LocalFileEvidence.checked(root, relative));
+                if (observation != null) files.put(relative, observation);
+            }
+            return files;
+        } catch (IllegalArgumentException unsafe) { return Map.of(); }
+    }
+
+    boolean remove(Path root, WorkerRoot guard, Map<String, Object> args) throws IOException {
         List<?> files = (List<?>) args.get("files");
         for (Object item : files) {
             List<?> entry = (List<?>) item;
@@ -82,26 +84,31 @@ public class LocalRemovalFiles implements ManagementDomain {
                     (List<?>) entry.get(1), 5)) throw changed();
         }
         String id = UUID.randomUUID().toString().replace("-", "");
+        if (guard != null) guard.checked();
         Path journal = journal(root, "local-delete-" + id + ".json");
         FileOperations.writeAtomic(journal, mapper.writeValueAsBytes(Map.of("kind", "local_delete", "files", files)), true);
         try {
             for (int number = 0; number < files.size(); number++) {
                 var entry = (List<?>) files.get(number);
+                if (guard != null) guard.checked();
                 Path source = LocalFileEvidence.checked(root, (String) entry.get(0));
                 // Renaming a path can change ctime for other names of the same inode.
                 if (!matches(LocalFileEvidence.stamp(source), (List<?>) entry.get(1), 4)) throw changed();
                 Files.move(source, destination(source, id, number), StandardCopyOption.ATOMIC_MOVE);
             }
+            if (guard != null) guard.checked();
             storage.handle("removal.commit", Map.of("path", database(root), "id", id,
                     "keys", args.get("keys"), "identities", args.get("identities")));
         } catch (IOException | RuntimeException error) {
             try {
+                if (guard != null) guard.checked();
                 finish(root, journal, id, files);
             } catch (IOException | RuntimeException recoveryError) {
                 error.addSuppressed(recoveryError);
             }
             throw error;
         }
+        if (guard != null) guard.checked();
         return finish(root, journal, id, files);
     }
 

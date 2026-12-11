@@ -147,6 +147,7 @@ class TorrentSessionTest {
         try (var session = new TorrentSession(new TorrentPolicy(), directory, true, overlay, settings)) {
             var endpoint = (List<?>) session.snapshot(false).get("overlay_endpoint");
             assertEquals(overlay, endpoint.get(0));
+            assertTrue(session.confirmBoundOverlay(), "Operating system should confirm the native TCP listener");
             assertEquals(session.snapshot(false).get("listen_port"), endpoint.get(1));
             assertEquals(Boolean.FALSE, session.settings().get("enable_dht"));
             assertEquals(Boolean.FALSE, session.settings().get("enable_outgoing_utp"));

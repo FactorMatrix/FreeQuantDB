@@ -115,14 +115,14 @@ def test_async_check_and_direct_check_leave_status_available(data_root, monkeypa
     setup_store(data_root)
     owner = core.Owner(Config(data_root))
     entered, release = threading.Event(), threading.Event()
-    original = checks.inspect_file
+    original = checks.codec_answer
 
     def slow_inspect(*args, **kwargs):
         entered.set()
         assert release.wait(10), "Synthetic release signal missing"
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(checks, "inspect_file", slow_inspect)
+    monkeypatch.setattr(checks, "codec_answer", slow_inspect)
     owner.start()
     app = Workbench(owner, "SYNTHETIC-service-test")
     client = app.client(headers={"Authorization": "Bearer SYNTHETIC-service-test"})

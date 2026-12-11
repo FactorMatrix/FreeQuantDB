@@ -230,7 +230,7 @@ public class LocalCatalogFiles implements ManagementDomain {
         return result;
     }
 
-    private Map<String, Object> visiblePackage(Path root, String path) throws IOException {
+    Map<String, Object> visiblePackage(Path root, String path) throws IOException {
         try {
             rawIndex(root, indexPath(scopeOf(path)));
             return packageFile(root, path);

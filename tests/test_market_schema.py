@@ -539,3 +539,30 @@ def test_current_chinese_contract_requires_declared_local_timezone_and_price_uni
         validate(market_frame(), replace(schema, units=schema.units | {"price": "unknown"}))
     future = market_schema("future", frequency="1d")
     assert len(validate(market_frame("future"), replace(future, units=future.units | {"price": "points"})))
+
+
+def test_native_contract_hash_matches_original_signed_unicode_and_numbers():
+    import copy
+    import hashlib
+    import json
+
+    from fqdb.backend.spring import manage
+
+    body = base_dataset("index").to_dict()
+    body["source"] = "场外🔏\\uABCD控制\x0b\x7f"
+    body["units"] = {"🔬": [1e23, 0.0001, -0.0, 1e-7, -142.0], "\ue000": "自定义", "quoted": '\"\\'}
+    former = copy.deepcopy(body)
+    former["frequency_fields"]["1m"] = {
+        ("trading_time" if name == "datetime" else name): value for name, value in body["frequency_fields"]["1m"].items()
+    }
+    before_index_minutes = body | {"frequencies": ["1d"], "frequency_fields": {"1d": body["frequency_fields"]["1d"]}}
+
+    def signed(row):
+        payload = {k: v for k, v in row.items() if k not in ("calendars", "instruments", "sessions")}
+        return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+
+    assert manage("schema.contract_hash", {"body": body}) == signed(body)
+    assert set(manage("schema.readable_hashes", {"body": body, "frequency": "1d"})) == {
+        signed(body), signed(former), signed(before_index_minutes)
+    }
+    assert manage("schema.readable_hashes", {"body": body, "frequency": "1m"}) == [signed(body)]
