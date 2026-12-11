@@ -4,6 +4,7 @@ from ..layout import runtime_path
 
 from ipaddress import ip_address
 import logging
+import os
 from pathlib import Path
 import time
 
@@ -132,6 +133,10 @@ class Engine:
         self.dht_seed_check_at = 0
         self.dht_retry_at = {}
         self.dht_next_download_lookup = 0
+
+    @property
+    def listener_pid(self):
+        return os.getpid()
 
     @property
     def overlay_endpoint(self):
@@ -305,7 +310,9 @@ class Engine:
                 self.session.apply_settings({"close_redundant_connections": True})
                 self.restore_redundant_connections = False
 
-    def remove(self, identity):
+    def remove(self, identity, *, forget_resume=False):
+        if forget_resume:
+            self.resume_seeds.discard(identity)
         h = self.handles.pop(identity, None)
         if h and h.is_valid():
             if identity in self.resume_seeds and identity not in self.moves:
@@ -322,6 +329,18 @@ class Engine:
         self.dht_seed_demand.discard(identity)
         self.dht_retry_at.pop(identity, None)
         self._release_staging(identity)
+
+    def statuses(self, identities=None):
+        selected = self.handles.keys() if identities is None else identities
+        return {
+            identity: handle.status()
+            for identity in selected
+            if (handle := self.handles.get(identity)) is not None and handle.is_valid()
+        }
+
+    def completed_size(self, identity, entry, *, handle=None):
+        info = validate_info((handle or self.handles[identity]).torrent_file(), entry, self.root)
+        return info.files().file_size(0)
 
     def flushed_for_read(self, identity, handle):
         """Wait for native storage to finish writing before publishing a download."""
@@ -355,6 +374,7 @@ class Engine:
         self.moves[identity] = (source, stat.st_dev, stat.st_ino)
         self.uploads.add(identity)
         self.resume_seeds.add(identity)
+        self.flush_ready.discard(identity)
         if self.discovery and not handle.torrent_file().priv():
             self.dht_seed_last_lookup[identity] = time.monotonic() - DHT_IDLE_SEED_LOOKUP_SECONDS
             self.dht_seed_check_at = 0

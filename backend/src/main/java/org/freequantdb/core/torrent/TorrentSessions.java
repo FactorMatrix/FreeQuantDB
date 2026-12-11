@@ -31,7 +31,8 @@ public class TorrentSessions implements ManagementDomain {
                 "bt.session.accept_metadata", "bt.session.poll", "bt.session.snapshot", "bt.session.remove",
                 "bt.session.flush", "bt.session.promote", "bt.session.connect", "bt.session.connect_peer",
                 "bt.session.save_resume", "bt.session.metadata", "bt.session.status", "bt.session.settings",
-                "bt.session.apply", "bt.session.priority_set", "bt.session.priority_view");
+                "bt.session.apply", "bt.session.priority_set", "bt.session.priority_view",
+                "bt.session.statuses", "bt.session.listener", "bt.session.validate_completed");
     }
 
     @Override public Object handle(String operation, Map<String, Object> args) {
@@ -58,13 +59,14 @@ public class TorrentSessions implements ManagementDomain {
                     enabled(args, "recheck"), enabled(args, "upload"), optionalString(args, "magnet"));
             case "bt.session.add_magnet" -> runtime.addMagnet(string(args, "identity"), string(args, "magnet"), path(args, "save"));
             case "bt.session.accept_metadata" -> {
-                var item = new TorrentSession.Manifest(string(args, "identity"), string(args, "name"),
-                        args.get("size") instanceof Number size ? size.longValue() : null, string(args, "magnet"));
-                return runtime.acceptMetadata(item);
+                var item = manifest(args);
+                boolean ready = runtime.acceptMetadata(item);
+                return Map.of("accepted", ready, "audit", runtime.metadataAudit(item.identity()));
             }
-            case "bt.session.poll" -> runtime.poll();
+            case "bt.session.poll" -> { return runtime.pollSnapshot(); }
             case "bt.session.snapshot" -> { return runtime.snapshot(enabled(args, "status")); }
-            case "bt.session.remove" -> runtime.remove(string(args, "identity"));
+            case "bt.session.listener" -> { return runtime.listener(); }
+            case "bt.session.remove" -> runtime.remove(string(args, "identity"), !enabled(args, "forget_resume"));
             case "bt.session.flush" -> { return runtime.flushed(string(args, "identity")); }
             case "bt.session.promote" -> runtime.promote(string(args, "identity"), path(args, "source"), path(args, "destination"));
             case "bt.session.connect" -> runtime.connect(peers(args.get("peers")));
@@ -72,6 +74,10 @@ public class TorrentSessions implements ManagementDomain {
             case "bt.session.save_resume" -> runtime.saveResume(enabled(args, "modified"));
             case "bt.session.metadata" -> { return Base64.getEncoder().encodeToString(runtime.metadata(string(args, "identity"))); }
             case "bt.session.status" -> { return runtime.status(string(args, "identity")); }
+            case "bt.session.statuses" -> {
+                return runtime.statuses(args.get("identities") instanceof List<?> identities ? identities : null);
+            }
+            case "bt.session.validate_completed" -> { return runtime.validateCompleted(manifest(args)); }
             case "bt.session.settings" -> { return runtime.settings(); }
             case "bt.session.apply" -> runtime.apply(settings(args.get("settings")),
                     args.get("discovery") instanceof Boolean discovery ? discovery : null);
@@ -104,6 +110,11 @@ public class TorrentSessions implements ManagementDomain {
 
     private static Path path(Map<String, Object> args, String key) { return Path.of(string(args, key)); }
     private static boolean enabled(Map<String, Object> args, String key) { return Boolean.TRUE.equals(args.get(key)); }
+
+    private static TorrentSession.Manifest manifest(Map<String, Object> args) {
+        return new TorrentSession.Manifest(string(args, "identity"), string(args, "name"),
+                args.get("size") instanceof Number size ? size.longValue() : null, string(args, "magnet"));
+    }
 
     private static int number(Map<?, ?> args, String key) {
         if (!(args.get(key) instanceof Number value) || value.longValue() < 0 || value.longValue() > Integer.MAX_VALUE)

@@ -46,6 +46,8 @@ final class TorrentSession implements AutoCloseable {
     private final alert_ptr_vector nativeAlerts = new alert_ptr_vector();
     private final String overlay;
     private final Map<String, ActiveTorrent> torrents = new LinkedHashMap<>();
+    private final Set<String> discardedResume = new HashSet<>();
+    private final Set<String> movedSincePoll = new LinkedHashSet<>();
 
     private boolean discovery;
     private boolean restoreRedundant;
@@ -159,6 +161,7 @@ final class TorrentSession implements AutoCloseable {
                         checkSeedAt = 0;
                     }
                     torrents.put(identity, active);
+                    discardedResume.remove(identity);
                     if (recheck) active.handle.forceRecheck();
                 } finally {
                     resume.swig().delete();
@@ -190,6 +193,7 @@ final class TorrentSession implements AutoCloseable {
                 active.audit.put("metadata_validated", false);
                 active.audit.put("payload_before_validation", 0);
                 torrents.put(identity, active);
+                discardedResume.remove(identity);
             } catch (RuntimeException failure) {
                 finishGuard();
                 throw failure;
@@ -364,11 +368,15 @@ final class TorrentSession implements AutoCloseable {
         finishGuard();
     }
 
-    synchronized void remove(String identity) {
+    synchronized void remove(String identity) { remove(identity, true); }
+
+    synchronized void remove(String identity, boolean preserveResume) {
+        if (!preserveResume) discardedResume.add(identity);
         var active = torrents.remove(identity);
         if (active == null) return;
         if (active.handle.isValid()) {
-            if (active.resumeSeed && active.move == null) active.handle.saveResumeData(TorrentHandle.ONLY_IF_MODIFIED);
+            if (preserveResume && active.resumeSeed && active.move == null)
+                active.handle.saveResumeData(TorrentHandle.ONLY_IF_MODIFIED);
             nativeSession.remove_torrent(active.handle.swig());
         }
         active.handle.swig().delete();
@@ -410,6 +418,7 @@ final class TorrentSession implements AutoCloseable {
         active.move = new StageMove(source, sameFile ? finalPath : null, attributes.fileKey());
         active.upload = true;
         active.resumeSeed = true;
+        active.flushReady = false;
         if (discovery && publicSwarm) {
             active.lastSeedLookup = now() - SEED_LOOKUP_INTERVAL;
             checkSeedAt = 0;
@@ -546,6 +555,8 @@ final class TorrentSession implements AutoCloseable {
     private void saveResumeAlert(SaveResumeDataAlert alert) {
         var params = alert.params();
         String identity = params.getInfoHashes().getV1().toHex();
+        var active = torrents.get(identity);
+        if (discardedResume.contains(identity) || active != null && active.handle.id() != alert.handle().id()) return;
         try {
             byte[] bytes = Vectors.byte_vector2bytesAndDelete(libtorrent.write_resume_data_buf_ex(params.swig()));
             TorrentSessionFiles.write(resumePath(identity), bytes, false);
@@ -573,6 +584,7 @@ final class TorrentSession implements AutoCloseable {
             case STORAGE_MOVED -> {
                 if (active.move != null) {
                     releaseStaging(identity, active);
+                    movedSincePoll.add(identity);
                     handle.saveResumeData();
                 }
             }
@@ -609,7 +621,32 @@ final class TorrentSession implements AutoCloseable {
             rows.put(identity, row);
         });
         if (includeStatus) observe(active -> true, (row, status) -> rows.get(row.getKey()).put("status", statusView(status)));
+        var result = listener();
+        result.put("torrents", rows);
+        return result;
+    }
+
+    synchronized Map<String, Object> pollSnapshot() {
+        poll();
+        var result = listener();
+        var errors = new LinkedHashMap<String, String>();
+        torrents.forEach((identity, active) -> {
+            if (active.error == null) return;
+            errors.put(identity, active.error);
+            active.error = null;
+        });
+        var downloads = new LinkedHashMap<String, Object>();
+        observe(active -> !active.upload, (row, status) -> downloads.put(row.getKey(), statusView(status)));
+        result.put("downloads", downloads);
+        result.put("errors", errors);
+        result.put("moved", List.copyOf(movedSincePoll));
+        movedSincePoll.clear();
+        return result;
+    }
+
+    synchronized Map<String, Object> listener() {
         var result = new LinkedHashMap<String, Object>();
+        result.put("pid", ProcessHandle.current().pid());
         result.put("listening", nativeSession.is_listening());
         result.put("listen_port", nativeSession.listen_port());
         result.put("loopback_tcp_port", loopbackPort);
@@ -618,11 +655,36 @@ final class TorrentSession implements AutoCloseable {
                 throw new IllegalArgumentException("The confirmed overlay TCP listener has changed");
             result.put("overlay_endpoint", List.of(overlay, overlayPort));
         }
-        result.put("torrents", rows);
         return result;
     }
 
     synchronized Map<String, Object> status(String identity) { return status(torrent(identity).handle); }
+
+    synchronized Map<String, Object> statuses(List<?> requested) {
+        var selection = requested == null ? null : new HashSet<ActiveTorrent>();
+        if (selection != null) {
+            for (Object identity : requested) {
+                var active = torrents.get(identity);
+                if (active != null) selection.add(active);
+            }
+        }
+        var result = new LinkedHashMap<String, Object>();
+        observe(active -> selection == null || selection.contains(active),
+                (row, status) -> result.put(row.getKey(), statusView(status)));
+        return result;
+    }
+
+    synchronized Map<String, Object> metadataAudit(String identity) { return Map.copyOf(torrent(identity).audit); }
+
+    synchronized long validateCompleted(Manifest manifest) {
+        var active = torrent(manifest.identity());
+        if (active.pending || !active.flushReady)
+            throw new IllegalArgumentException("Torrent storage is not ready to publish");
+        try (var info = active.handle.torrentFile()) {
+            TorrentSessionFiles.validate(info, info.bencode(), manifest.identity(), manifest.name(), manifest.size());
+            return info.files().fileSize(0);
+        }
+    }
     private static Map<String, Object> status(TorrentHandle handle) {
         var status = readStatus(handle);
         try {

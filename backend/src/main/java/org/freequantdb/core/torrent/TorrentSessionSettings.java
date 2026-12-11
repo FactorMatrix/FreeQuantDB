@@ -24,7 +24,8 @@ final class TorrentSessionSettings {
 
     private static final Map<String, Integer> INTEGERS = Map.ofEntries(
             integer(int_types.upload_rate_limit), integer(int_types.download_rate_limit),
-            integer(int_types.connections_limit), integer(int_types.max_retry_port_bind));
+            integer(int_types.connections_limit), integer(int_types.max_retry_port_bind),
+            integer(int_types.peer_connect_timeout), integer(int_types.utp_connect_timeout));
 
     private static final Map<String, Integer> STRINGS = Map.of(
             "listen_interfaces", string_types.listen_interfaces.swigValue(),

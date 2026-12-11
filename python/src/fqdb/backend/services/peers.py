@@ -38,9 +38,13 @@ class PeerSettings:
     @property
     def priority(self):
         if self._priority is None:
+            engine = self.owner.engine
+            if candidate := getattr(engine, "priority", None):
+                self._priority = candidate
+                return candidate
             cfg = self.config.read()
             self._priority = PriorityManager(
-                self.owner.engine.session, cfg.get("priority_rules", []), cfg["upload_limit"]
+                engine.session, cfg.get("priority_rules", []), cfg["upload_limit"]
             )
         return self._priority
 

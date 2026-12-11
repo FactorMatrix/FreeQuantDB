@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 import logging
+import os
 import threading
 import time
 
@@ -95,8 +96,16 @@ class Owner:
             if self._engine is None:
                 if not self.running:
                     raise FQDBError("The data worker has stopped")
-                self._engine = Engine(self.config.root, self.config.read(), overlay_ip=self.overlay_ip)
-                self.peers.apply_priority()
+                native = os.environ.get("FQDB_BT_RUNTIME", "python")
+                if native == "java":
+                    from fqdb.bt.java_engine import JavaEngine
+
+                    self._engine = JavaEngine(self.config.root, self.config.read(), overlay_ip=self.overlay_ip)
+                elif native == "python":
+                    self._engine = Engine(self.config.root, self.config.read(), overlay_ip=self.overlay_ip)
+                    self.peers.apply_priority()
+                else:
+                    raise FQDBError("Invalid FQDB_BT_RUNTIME")
             return self._engine
 
     def _easytier_seed_target(self):
@@ -316,20 +325,18 @@ class Owner:
     def transfer_status(self):
         with self.lock:
             result = []
-            for identity, handle in self._engine.handles.items() if self._engine is not None else []:
-                if handle.is_valid():
-                    state = handle.status()
-                    result.append(
-                        {
-                            "id": identity,
-                            "seeding": state.is_seeding,
-                            "progress": float(state.progress),
-                            "peers": state.num_peers,
-                            "upload_rate": state.upload_rate,
-                            "download_rate": state.download_rate,
-                            "uploaded": max(state.all_time_upload, state.total_payload_upload),
-                        }
-                    )
+            for identity, state in self._engine.statuses().items() if self._engine is not None else []:
+                result.append(
+                    {
+                        "id": identity,
+                        "seeding": state.is_seeding,
+                        "progress": float(state.progress),
+                        "peers": state.num_peers,
+                        "upload_rate": state.upload_rate,
+                        "download_rate": state.download_rate,
+                        "uploaded": max(state.all_time_upload, state.total_payload_upload),
+                    }
+                )
             return result
 
     def status(self):

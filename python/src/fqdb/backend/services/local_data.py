@@ -97,8 +97,7 @@ class LocalData:
             engine = owner._engine
             for identity in identities:
                 if engine is not None:
-                    engine.resume_seeds.discard(identity)
-                    engine.remove(identity)
+                    engine.remove(identity, forget_resume=True)
                 owner.seeding.storage_changed(identity)
             files = {name: stamp for plan in selected for name, stamp in plan[3].items()}
             owner.config.check_available()

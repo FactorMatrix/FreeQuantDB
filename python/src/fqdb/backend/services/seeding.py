@@ -124,7 +124,6 @@ class Seeding:
                     upload_only=True,
                     magnet=entry.magnet,
                 )
-                handle.set_flags(lt.torrent_flags.upload_mode)
             except Exception:
                 self.owner.engine.remove(entry.info_hash)
                 raise
@@ -376,12 +375,14 @@ class Seeding:
         self._reconcile_after = now + SEED_RECONCILE_SECONDS
         root = self.config.root
         engine = self.owner.engine
-        for identity in engine.uploads - self.verifying_seeds:
+        uploading = engine.uploads - self.verifying_seeds
+        statuses = engine.statuses(identity for identity in uploading if identity in wanted and identity not in engine.moves)
+        for identity in uploading:
             if identity not in wanted:
                 engine.remove(identity)
             elif identity not in engine.moves:
-                status = engine.handles[identity].status()
-                if not status.is_seeding and status.state not in (
+                status = statuses.get(identity)
+                if status is None or not status.is_seeding and status.state not in (
                     lt.torrent_status.queued_for_checking,
                     lt.torrent_status.checking_resume_data,
                     lt.torrent_status.checking_files,

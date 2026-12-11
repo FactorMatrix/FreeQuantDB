@@ -12,7 +12,7 @@ import uuid
 
 import libtorrent as lt
 
-from fqdb.bt.torrents import torrent_cache_path, validate_daily, validate_info
+from fqdb.bt.torrents import torrent_cache_path, validate_daily
 from fqdb.backend.spring import manage
 from fqdb.backend.transfer_policy import transfer_rules
 from fqdb.catalog.magnet_manifest import package_path
@@ -161,11 +161,11 @@ class Transfers:
 
     def finish_file(self, task, handle, status):
         entry = Entry(**task["body"]["entry"])
-        info = validate_info(handle.torrent_file(), entry, self.config.root)
         if Path(status.save_path) != runtime_path(self.config.root, "staging") / task["id"]:
             raise FQDBError("Completed torrent is outside its download staging directory")
         source = Path(status.save_path) / Path(entry.file).name
-        entry = self.store.activate_bt(entry, source, info.files().file_size(0))
+        native_size = self.owner.engine.completed_size(task["id"], entry, handle=handle)
+        entry = self.store.activate_bt(entry, source, native_size)
         identity = task["id"]
         try:
             if self.owner.seeding.wants_seed(entry):
@@ -348,7 +348,6 @@ class Transfers:
                     if not self.owner.engine.flushed_for_read(identity, handle):
                         continue
                     self.finish_file(task, handle, status)
-                    self.owner.engine.flush_ready.discard(identity)
                 except Exception as exc:
                     self.fail(task, f"validation_or_storage_failed: {exc}", retry=False)
             elif stage == "accepted":

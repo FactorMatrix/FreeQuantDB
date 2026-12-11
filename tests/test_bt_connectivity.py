@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 import socket
 import struct
+from urllib.parse import quote
 
 import libtorrent as lt
 import pytest
@@ -76,12 +77,19 @@ def _ipv4_endpoint(connection):
     return b"\x00" + socket.inet_aton(ip) + struct.pack("!H", port)
 
 
-def test_native_peer_introduces_both_endpoints_over_bep55(data_root, monkeypatch):
+@pytest.mark.parametrize("runtime", ["default", "java"])
+def test_native_peer_introduces_both_endpoints_over_bep55(data_root, monkeypatch, runtime):
     monkeypatch.setattr("fqdb.bt.engine.DHT_BOOTSTRAP_NODES", "")
     monkeypatch.setattr("fqdb.bt.torrents.PUBLIC_TRACKERS", ())
     monkeypatch.setattr("fqdb.bt.torrents.WEBTORRENT_TRACKERS", ())
     config = loopback_config(data_root)
-    engine = Engine(data_root, config.read() | {"discovery": True})
+    options = config.read() | {"discovery": True}
+    if runtime == "java":
+        from fqdb.bt.java_engine import JavaEngine
+
+        engine = JavaEngine(data_root, options, require_priority=False, bootstrap="")
+    else:
+        engine = Engine(data_root, options)
     try:
         settings = engine.session.get_settings()
         assert settings["enable_incoming_utp"] and settings["enable_outgoing_utp"]
@@ -95,7 +103,9 @@ def test_native_peer_introduces_both_endpoints_over_bep55(data_root, monkeypatch
         identity, metadata = create_metadata(source)
         torrent = data_root / "synthetic.btmeta"
         torrent.write_bytes(metadata)
-        engine.add(identity, torrent, data_root)
+        # An explicit loopback tracker keeps both implementations offline.
+        magnet = f"magnet:?xt=urn:btih:{identity}&tr={quote('http://127.0.0.1:1/announce', safe='')}"
+        engine.add(identity, torrent, data_root, magnet=magnet)
 
         port = engine.session.listen_port()
         with (

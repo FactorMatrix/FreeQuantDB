@@ -1,6 +1,8 @@
 """Native BT provider listener configuration and real dual-stack transfers."""
 
 import json
+import os
+from functools import partial
 from pathlib import Path
 import socket
 import subprocess
@@ -160,7 +162,17 @@ def test_overlay_listener_is_tcp_only_and_assigns_a_fresh_port(data_root):
             replacement.close()
 
 
-def test_overlay_transfer_preserves_the_magnet_and_piece_checks(data_root):
+@pytest.mark.parametrize("runtime", ["default", "java"])
+def test_overlay_transfer_preserves_the_magnet_and_piece_checks(data_root, monkeypatch, runtime):
+    if runtime == "java":
+        monkeypatch.setenv("FQDB_BT_RUNTIME", "java")
+        if os.environ.get("FQDB_TEST_REQUIRE_PATCHED_BT") != "1":
+            from fqdb.bt import java_engine
+            from fqdb.backend.services.peers import PeerSettings
+
+            monkeypatch.setattr(java_engine, "JavaEngine", partial(java_engine.JavaEngine, require_priority=False))
+            monkeypatch.setattr(PeerSettings, "apply_priority", lambda self: {})
+            monkeypatch.setattr(PeerSettings, "priority_status", lambda self: {})
     store, _, _ = setup_store(data_root / "publisher")
     entry = store.entries()[0]
     source = Owner(Config(store.root), overlay_ip="127.0.0.1")
@@ -168,6 +180,10 @@ def test_overlay_transfer_preserves_the_magnet_and_piece_checks(data_root):
     try:
         source.start()
         source.dispatch("provider_start", {})
+        if runtime == "java":
+            assert source.engine.listener_pid != os.getpid()
+            if os.environ.get("FQDB_TEST_REQUIRE_PATCHED_BT") == "1":
+                assert source.peers.priority_status()["high_upload_priority"] == 8
         receiver.peers.add(*source.engine.overlay_endpoint)
         receiver.catalogs.add(str(mirror(store.root)))
         receiver.start()

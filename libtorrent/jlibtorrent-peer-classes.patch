@@ -5,7 +5,7 @@ diff --git a/swig/includes/libtorrent_session_handle.i b/swig/includes/libtorren
  namespace libtorrent {
      %extend session_handle {
 +        int fqdb_create_peer_class(char const* name) {
-+            return static_cast<int>($self->create_peer_class(name));
++            return static_cast<int>(static_cast<std::uint32_t>($self->create_peer_class(name)));
 +        }
 +
 +        void fqdb_delete_peer_class(int id) {
@@ -13,7 +13,7 @@ diff --git a/swig/includes/libtorrent_session_handle.i b/swig/includes/libtorren
 +        }
 +
 +        int fqdb_global_peer_class() {
-+            return static_cast<int>(libtorrent::session_handle::global_peer_class_id);
++            return static_cast<int>(static_cast<std::uint32_t>(libtorrent::session_handle::global_peer_class_id));
 +        }
 +
 +        int fqdb_upload_priority(int id) {
