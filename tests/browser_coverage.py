@@ -773,10 +773,13 @@ def check_loading_retry_and_stale_response(page):
         held.append(route)
 
     def waiting():
-        expect(status).to_have_text("正在核对覆盖和本机状态…")
-        expect(view).to_have_attribute("aria-busy", "true")
+        expect(status).to_be_hidden()
+        expect(view).not_to_have_attribute("aria-busy", "true")
         expect(view).not_to_have_attribute("inert", "")
         expect(details.locator("[data-coverage-year]").first).to_be_enabled()
+        expect(details.locator("[data-coverage-day]").nth(27)).to_be_enabled()
+        expect(details.locator("#coverage-detail-total")).to_contain_text("个包就绪")
+        expect(details.locator("#coverage-latest")).to_contain_text("目录")
         expect(close).to_be_visible()
 
     page.route(endpoint, intercept)
@@ -813,6 +816,8 @@ def check_loading_retry_and_stale_response(page):
         with page.expect_request(endpoint) as original:
             february.click()
         waiting()
+        expect(details.locator("[data-coverage-day]")).to_have_count(28)
+        expect(details.locator('[data-coverage-day="20250228"]')).not_to_have_attribute("data-coverage-status", "no_data")
         close.focus()
         with page.expect_response(endpoint):
             held[2].fulfill(status=503, json={"error": "合成覆盖读取失败"})
@@ -959,28 +964,38 @@ def check_dialog_size(page, *, touch=False, short=False):
     trigger = market.locator('[data-coverage-group="month"]') if date.today().month > 1 else market.locator('[data-coverage-group="day"]')
     details = page.locator("#coverage-details")
     status = details.locator("#coverage-status")
+    endpoint = "**/api/console/coverage?**"
     held = []
-    page.route("**/api/console/coverage?**", lambda route: held.append(route), times=1)
-    activate(trigger)
-    expect(status).to_be_visible()
+
+    def activate_and_hold(button):
+        page.route(endpoint, lambda route: held.append(route), times=1)
+        with page.expect_request(endpoint):
+            activate(button)
+        expect(status).to_be_hidden()
+        expect(details.locator("[data-coverage-day]").nth(27)).to_be_enabled()
+
+    def release():
+        with page.expect_response(endpoint) as response:
+            held.pop().continue_()
+        response.value.finished()
+
+    activate_and_hold(trigger)
     initial = details.bounding_box()
 
     def check_bounds():
         box = details.bounding_box()
         assert box and all(abs(box[key] - initial[key]) < 1 for key in initial), (initial, box)
 
-    held.pop().continue_()
+    release()
     expect(status).to_be_hidden()
     check_bounds()
 
     month = details.locator('[data-coverage-month="202611"]')
-    page.route("**/api/console/coverage?**", lambda route: held.append(route), times=1)
-    activate(month)
-    expect(status).to_be_visible()
+    activate_and_hold(month)
     check_bounds()
     if not touch:
         page.mouse.move(initial["x"] + 22, initial["y"] + 4)
-    held.pop().continue_()
+    release()
     expect(month).to_have_attribute("aria-pressed", "true")
     expect(status).to_be_hidden()
     if not touch:

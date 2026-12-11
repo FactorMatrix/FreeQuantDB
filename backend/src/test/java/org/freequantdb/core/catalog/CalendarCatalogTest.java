@@ -97,6 +97,58 @@ class CalendarCatalogTest {
         }
     }
 
+    @Test
+    void warmsUnopenedDatasetsAndUsesCachedPublishedFactsOnRestart() throws Exception {
+        var today = LocalDate.now();
+        String date = today.toString();
+        String period = date.replace("-", "");
+        write("index.json", """
+                {"schema_version":5,"name":"Synthetic","fields":["instrument","trading_date"],
+                 "instrument_column":"instrument","time_column":"trading_date",
+                 "provided_range":{"start_date":"%s","end_date":"%s"}}
+                """.formatted(date, date));
+        write(period.substring(0, 4) + "/" + period.substring(4, 6) + "/" + period + ".parquet.json", """
+                {"start_date":"%s","end_date":"%s","rows":8,"trading_days":1,
+                 "instruments":1,"size_bytes":500,"daily_rows":{"%s":8},"magnet":"magnet:?xt=urn:btih:%s"}
+                """.formatted(date, date, date, HASH));
+        Files.writeString(root.resolve("catalog/index.json"),
+                "{\"schema_version\":5,\"datasets\":[\"zz/market/sample/1d/index.json\"]}");
+        var window = Map.<String, Object>of("dataset", "zz/market/sample", "frequency", "1d",
+                "year", period.substring(0, 4), "month", period.substring(4, 6));
+        var json = new ObjectMapper();
+
+        for (int start = 0; start < 2; start++) {
+            var evidence = mock(CalendarEvidence.class);
+            var observed = new CountDownLatch(1);
+            when(evidence.observe(any(), anyMap(), anyList())).thenAnswer(call -> {
+                observed.countDown();
+                return call.getArgument(2);
+            });
+            var service = new CalendarCatalog(json, new CoverageService(), evidence);
+            try {
+                service.warm(root);
+                assertTrue(observed.await(5, TimeUnit.SECONDS), "dataset warmed without a calendar request");
+                var first = service.read(root, window, today);
+                assertEquals(true, first.get("catalog_ready"));
+                assertEquals(8L, day(first, today.getDayOfMonth() - 1).get("rows"));
+                var cacheDir = root.resolve(".state/cache/calendars");
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                while (System.nanoTime() < deadline && !hasCacheFile(cacheDir)) Thread.sleep(10);
+                assertTrue(hasCacheFile(cacheDir), "published calendar persisted below the data root");
+                verify(evidence, times(1)).observe(any(), anyMap(), anyList());
+            } finally {
+                service.close();
+            }
+        }
+    }
+
+    private static boolean hasCacheFile(Path directory) throws IOException {
+        if (!Files.isDirectory(directory)) return false;
+        try (var files = Files.list(directory)) {
+            return files.anyMatch(path -> path.toString().endsWith(".json"));
+        }
+    }
+
     private Path write(String name, String json) throws IOException {
         var path = root.resolve("catalog/zz/market/sample/1d").resolve(name);
         Files.createDirectories(path.getParent());

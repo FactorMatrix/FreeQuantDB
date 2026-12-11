@@ -75,6 +75,7 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
         server.setExecutor(requests);
         server.createContext("/", this::serve);
         server.start();
+        calendars.warm(dataDir);
         return Map.of("port", server.getAddress().getPort());
     }
 

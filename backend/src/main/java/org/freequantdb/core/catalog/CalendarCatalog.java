@@ -12,6 +12,7 @@ import org.freequantdb.core.storage.LocalFileEvidence;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -23,17 +24,23 @@ import java.nio.file.WatchKey;
 import java.nio.file.WatchService;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingDeque;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
@@ -41,26 +48,38 @@ import java.util.concurrent.TimeUnit;
 @Service
 public final class CalendarCatalog implements ManagementDomain {
     private static final TypeReference<Map<String, Object>> OBJECT = new TypeReference<>() {};
-    private static final long CATALOG_TTL = Duration.ofSeconds(30).toNanos();
-    private static final long LOCAL_TTL = Duration.ofSeconds(5).toNanos();
+    private static final long CATALOG_TTL = Duration.ofMinutes(3).toNanos();
+    private static final long IDLE_LOCAL_TTL = Duration.ofMinutes(2).toNanos();
+    private static final long FAST_LOCAL_TTL = Duration.ofMillis(500).toNanos();
+    private static final long FOCUSED_LOCAL_TTL = Duration.ofSeconds(5).toNanos();
     private static final long RETRY = Duration.ofSeconds(1).toNanos();
     private static final int MAX_SCOPES = 16;
 
     private final ObjectReader reader;
     private final CoverageService coverage;
     private final CalendarEvidence evidence;
-    private final ThreadPoolExecutor catalogReads = workers("fqdb-calendar-catalog");
-    private final ThreadPoolExecutor localReads = workers("fqdb-calendar-evidence");
-    private final Map<Key, Scope> scopes = new LinkedHashMap<>(16, 0.75f, true);
+    private final CalendarCache cache;
+    private final Worker catalogReads = new Worker("fqdb-calendar-catalog");
+    private final Worker localReads = new Worker("fqdb-calendar-evidence");
+    private final ScheduledExecutorService maintenance = Executors.newSingleThreadScheduledExecutor(
+            task -> background(task, "fqdb-calendar-maintenance"));
+    private final Map<Key, Scope> scopes = new LinkedHashMap<>();
+    private final Set<String> diskCacheInvalidated = new LinkedHashSet<>();
     private final Map<WatchKey, Key> directories = new HashMap<>();
     private final WatchService watcher;
+    private volatile Path warmRoot;
+    private FileStamp warmRegistry;
+    private LocalDate warmDate;
+    private List<String> warmScopes = List.of();
 
     public CalendarCatalog(ObjectMapper json, CoverageService coverage, CalendarEvidence evidence) {
         this.reader = json.readerFor(OBJECT).with(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
                 .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
         this.coverage = coverage;
         this.evidence = evidence;
+        this.cache = new CalendarCache(json);
         this.watcher = openWatcher();
+        maintenance.scheduleWithFixedDelay(this::prewarm, 1, 1, TimeUnit.SECONDS);
     }
 
     private static WatchService openWatcher() {
@@ -68,17 +87,41 @@ public final class CalendarCatalog implements ManagementDomain {
         catch (IOException | UnsupportedOperationException error) { return null; }
     }
 
-    private static ThreadPoolExecutor workers(String name) {
-        return new ThreadPoolExecutor(2, 2, 0L, TimeUnit.SECONDS, new ArrayBlockingQueue<>(MAX_SCOPES), task -> {
-            var thread = new Thread(task, name);
-            thread.setDaemon(true);
-            return thread;
-        });
+    private static Thread background(Runnable task, String name) {
+        var thread = new Thread(task, name);
+        thread.setDaemon(true);
+        thread.setPriority(Thread.NORM_PRIORITY - 1);
+        return thread;
+    }
+
+    /** Each stage has one worker. An open window moves its existing task to the head of the queue. */
+    private static final class Worker {
+        private final LinkedBlockingDeque<Runnable> queue = new LinkedBlockingDeque<>(MAX_SCOPES);
+        private final ThreadPoolExecutor executor;
+
+        Worker(String name) {
+            executor = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, queue,
+                    task -> background(task, name));
+            executor.prestartCoreThread();
+        }
+
+        synchronized boolean offer(Runnable task, boolean focused) {
+            return !executor.isShutdown() && (focused ? queue.offerFirst(task) : queue.offerLast(task));
+        }
+
+        synchronized void prioritize(Runnable task) {
+            if (queue.remove(task)) queue.offerFirst(task);
+        }
+
+        void close() { executor.shutdownNow(); }
     }
 
     private record Key(Path root, String scope, LocalDate today) {}
     private record FileStamp(Object identity, long size, FileTime modified) {}
     private record Stamp(FileStamp index, FileStamp registry, FileStamp transactionDirectory) {}
+    private record Descriptor(Path path, String relative, FileStamp stamp) {}
+    private record LocalStamp(FileStamp database, FileStamp journal) {}
+    private record Sources(String fingerprint, List<Descriptor> descriptors) {}
     private record Window(Integer first, Integer last, Integer year, Integer month) {}
     private record Snapshot(CoverageService.Prepared prepared, List<Map<String, Object>> rows,
                             Map<Window, Map<String, Object>> windows) {
@@ -102,13 +145,15 @@ public final class CalendarCatalog implements ManagementDomain {
         final Snapshot header;
         Snapshot published;
         Snapshot checked;
-        Set<String> hashes = Set.of();
-        Set<String> receiving = Set.of();
-        boolean loading;
-        boolean checking;
+        String fingerprint;
+        volatile Runnable catalogTask;
+        volatile Runnable localTask;
+        LocalStamp localStamp;
+        long checkedAt;
+        long nextAudit;
+        long focusedUntil;
         long refreshAfter;
         long retryAfter;
-        long checkAfter;
 
         Scope(Map<String, Object> index, Stamp stamp, Snapshot header, long now) {
             this.index = index;
@@ -142,20 +187,20 @@ public final class CalendarCatalog implements ManagementDomain {
                 number(args, "last_year", 9999, "结束年份"), number(args, "year", 9999, "选中年份"),
                 number(args, "month", 12, "选中月份"));
         long now = System.nanoTime();
-        drainChanges();
         if (updating(key)) throw new IllegalArgumentException("磁力目录正在更新，请稍后刷新。");
         var stamp = stamp(key);
         if (stamp.index() == null) throw new NoSuchFileException(scope + "/index.json");
-        var entry = scope(key, stamp, now);
+        var entry = scope(key, stamp, now, true);
+        var localStamp = localStamp(root);
         final Snapshot view;
         final boolean catalogReady;
         final boolean verified;
         synchronized (entry) {
+            entry.focusedUntil = now + FOCUSED_LOCAL_TTL;
+            schedule(key, entry, now, true, localStamp);
             catalogReady = entry.published != null;
-            var active = catalogReady ? receiving(key, entry) : Set.<String>of();
-            verified = entry.checked != null && now < entry.checkAfter && entry.receiving.equals(active);
-            if (!entry.loading && now >= entry.refreshAfter && now >= entry.retryAfter) startCatalogRead(key, entry);
-            if (catalogReady && !verified && !entry.checking) startLocalRead(key, entry, active);
+            verified = entry.checked != null && entry.localTask == null
+                    && Objects.equals(entry.localStamp, localStamp) && now >= entry.retryAfter;
             view = entry.checked != null ? entry.checked : catalogReady ? entry.published : entry.header;
         }
         var result = new LinkedHashMap<>(view.view(window));
@@ -166,10 +211,97 @@ public final class CalendarCatalog implements ManagementDomain {
         return result;
     }
 
-    private Scope scope(Key key, Stamp stamp, long now) throws IOException {
+    public void warm(Path root) {
+        warmRoot = root;
+        maintenance.execute(this::prewarm);
+    }
+
+    private void prewarm() {
+        try {
+            drainChanges();
+            Path root = warmRoot;
+            if (root == null) return;
+            var today = LocalDate.now();
+            var registry = fileStamp(root.resolve("catalog/index.json"));
+            boolean registryChanged = !today.equals(warmDate) || !Objects.equals(warmRegistry, registry);
+            if (registryChanged) {
+                warmScopes = registry == null ? List.of() : registeredScopes(root);
+                warmRegistry = registry;
+                warmDate = today;
+            }
+            var candidates = new LinkedHashMap<Key, Scope>();
+            synchronized (scopes) {
+                scopes.forEach((key, entry) -> {
+                    if (key.root().equals(root) && key.today().equals(today)) candidates.put(key, entry);
+                });
+            }
+            for (String name : warmScopes) {
+                if (candidates.size() >= MAX_SCOPES) break;
+                var key = new Key(root, name, today);
+                candidates.putIfAbsent(key, null);
+            }
+            long now = System.nanoTime();
+            if (updating(root)) return;
+            for (var candidate : candidates.entrySet()) {
+                var key = candidate.getKey();
+                var existing = candidate.getValue();
+                if (existing != null && !registryChanged) {
+                    synchronized (existing) {
+                        if (now < existing.refreshAfter) {
+                            schedule(key, existing, now, false, null);
+                            continue;
+                        }
+                    }
+                }
+                try {
+                    var stamp = stamp(key);
+                    if (stamp.index() == null) continue;
+                    var entry = scope(key, stamp, now, false);
+                    synchronized (entry) { schedule(key, entry, now, false, null); }
+                } catch (IOException | IllegalArgumentException ignored) {
+                    // A partly edited dataset can be tried again on the next pass.
+                }
+            }
+        } catch (IOException | RuntimeException ignored) {
+            // The registry may be replaced while syncing. Keep serving available windows.
+        }
+    }
+
+    private List<String> registeredScopes(Path root) throws IOException {
+        var registry = jsonFile(LocalFileEvidence.checked(root, "catalog/index.json"));
+        if (!(registry.get("datasets") instanceof List<?> datasets)) return List.of();
+        var result = new ArrayList<String>();
+        for (var item : datasets) {
+            if (!(item instanceof String path) || !path.endsWith("/index.json")) continue;
+            try {
+                result.add((String) CatalogManifest.identity(path.substring(0, path.length() - 11)).get("scope"));
+                if (result.size() == MAX_SCOPES) break;
+            } catch (IllegalArgumentException ignored) {
+                // Other valid dataset paths can still be prepared.
+            }
+        }
+        return result;
+    }
+
+    private void schedule(Key key, Scope entry, long now, boolean focused, LocalStamp localStamp) {
+        if (focused) {
+            if (entry.catalogTask != null) catalogReads.prioritize(entry.catalogTask);
+            if (entry.localTask != null) localReads.prioritize(entry.localTask);
+        }
+        if (now < entry.retryAfter) return;
+        if (entry.catalogTask == null && now >= entry.refreshAfter) startCatalogRead(key, entry, focused);
+        if (entry.published == null || entry.localTask != null) return;
+        boolean localChanged = focused && !Objects.equals(entry.localStamp, localStamp);
+        boolean expired = focused ? now - entry.checkedAt >= FOCUSED_LOCAL_TTL : now >= entry.nextAudit;
+        if (entry.checked == null || expired || localChanged && now - entry.checkedAt >= FAST_LOCAL_TTL) {
+            startLocalRead(key, entry, focused);
+        }
+    }
+
+    private Scope scope(Key key, Stamp stamp, long now, boolean focused) throws IOException {
         synchronized (scopes) {
             var known = scopes.get(key);
-            if (known != null && known.stamp.equals(stamp)) return known;
+            if (known != null && known.stamp.equals(stamp)) return touch(key, known, focused);
         }
         String relative = key.scope() + "/index.json";
         var index = jsonFile(LocalFileEvidence.checked(key.root(), "catalog/" + relative));
@@ -177,92 +309,118 @@ public final class CalendarCatalog implements ManagementDomain {
         var loaded = new Scope(index, stamp, snapshot(key, index, List.of()), now);
         synchronized (scopes) {
             var known = scopes.get(key);
-            if (known != null && known.stamp.equals(stamp)) return known;
+            if (known != null && known.stamp.equals(stamp)) return touch(key, known, focused);
+            if (known != null) remove(key);
             scopes.put(key, loaded);
             if (scopes.size() > MAX_SCOPES) remove(scopes.keySet().iterator().next());
         }
         return loaded;
     }
 
-    private void startCatalogRead(Key key, Scope entry) {
-        entry.loading = true;
+    private Scope touch(Key key, Scope entry, boolean focused) {
+        if (focused) {
+            scopes.remove(key);
+            scopes.put(key, entry);
+        }
+        return entry;
+    }
+
+    private void startCatalogRead(Key key, Scope entry, boolean focused) {
         var previous = entry.published;
-        try {
-            catalogReads.execute(() -> {
-                try {
-                    var packages = descriptors(key, entry);
-                    var prepared = previous != null && packages.equals(previous.rows())
-                            ? previous : snapshot(key, entry.index, packages);
-                    if (!entry.stamp.equals(stamp(key)) || updating(key)) return;
-                    synchronized (entry) {
-                        entry.refreshAfter = System.nanoTime() + CATALOG_TTL;
-                        if (prepared != previous) {
-                            entry.published = prepared;
-                            entry.hashes = packages.stream().map(row -> (String) row.get("info_hash"))
-                                    .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toUnmodifiableSet());
-                            entry.checked = null;
-                            startLocalRead(key, entry, receiving(key, entry));
-                        }
+        var previousFingerprint = entry.fingerprint;
+        entry.catalogTask = () -> {
+            try {
+                if (!current(key, entry)) return;
+                var sources = sources(key, entry);
+                String fingerprint = sources.fingerprint();
+                boolean unchanged = fingerprint.equals(previousFingerprint);
+                boolean invalidated;
+                synchronized (scopes) { invalidated = diskCacheInvalidated.contains(key.scope()); }
+                var cached = unchanged || invalidated ? null : cache.read(key.root(), key.scope(), fingerprint);
+                var packages = unchanged ? previous.rows() : cached != null ? cached : descriptors(key, entry, sources);
+                var prepared = unchanged || previous != null && packages.equals(previous.rows())
+                        ? previous : prepared(key, entry.index, packages);
+                drainChanges();
+                if (!current(key, entry) || !entry.stamp.equals(stamp(key)) || updating(key)) return;
+                synchronized (entry) {
+                    entry.refreshAfter = System.nanoTime() + (watcher == null ? CATALOG_TTL / 6 : CATALOG_TTL);
+                    entry.fingerprint = fingerprint;
+                    if (prepared != previous) {
+                        entry.published = prepared;
+                        entry.checked = null;
+                        if (entry.localTask == null) startLocalRead(key, entry, System.nanoTime() < entry.focusedUntil);
                     }
-                } catch (IOException | IllegalArgumentException error) {
-                    synchronized (entry) { entry.retryAfter = System.nanoTime() + RETRY; }
-                } finally {
-                    synchronized (entry) { entry.loading = false; }
                 }
-            });
-        } catch (RejectedExecutionException error) {
+                if (!unchanged && cached == null && current(key, entry)) {
+                    cache.write(key.root(), key.scope(), fingerprint, packages);
+                    synchronized (scopes) {
+                        if (scopes.get(key) == entry) diskCacheInvalidated.remove(key.scope());
+                    }
+                }
+            } catch (IOException | RuntimeException error) {
+                synchronized (entry) { entry.retryAfter = System.nanoTime() + RETRY; }
+            } finally {
+                synchronized (entry) { entry.catalogTask = null; }
+            }
+        };
+        if (!catalogReads.offer(entry.catalogTask, focused)) {
+            entry.catalogTask = null;
             entry.retryAfter = System.nanoTime() + RETRY;
-            entry.loading = false;
         }
     }
 
-    private Set<String> receiving(Key key, Scope entry) {
-        var active = evidence.receiving(key.root());
-        if (active.isEmpty()) return Set.of();
-        return active.stream().filter(entry.hashes::contains).collect(java.util.stream.Collectors.toUnmodifiableSet());
-    }
-
-    private void startLocalRead(Key key, Scope entry, Set<String> receiving) {
-        long now = System.nanoTime();
-        if (entry.checking || now < entry.retryAfter) return;
-        entry.checking = true;
+    private void startLocalRead(Key key, Scope entry, boolean focused) {
         var published = entry.published;
         var previous = entry.checked;
-        try {
-            localReads.execute(() -> {
-                try {
-                    var rows = evidence.observe(key.root(), entry.index, published.rows());
-                    var checked = rows.equals(published.rows()) ? published
-                            : previous != null && rows.equals(previous.rows()) ? previous : snapshot(key, entry.index, rows);
-                    synchronized (entry) {
-                        if (entry.published == published) {
-                            entry.checked = checked;
-                            entry.receiving = receiving;
-                            entry.checkAfter = System.nanoTime() + LOCAL_TTL;
-                        }
+        entry.localTask = () -> {
+            try {
+                if (!current(key, entry)) return;
+                var base = localStamp(key.root());
+                var rows = evidence.observe(key.root(), entry.index, published.rows());
+                var checked = rows.equals(published.rows()) ? published
+                        : previous != null && rows.equals(previous.rows()) ? previous : prepared(key, entry.index, rows);
+                synchronized (entry) {
+                    if (entry.published == published) {
+                        entry.checked = checked;
+                        entry.localStamp = base;
+                        entry.checkedAt = System.nanoTime();
+                        entry.nextAudit = entry.checkedAt + IDLE_LOCAL_TTL
+                                + Math.floorMod(key.scope().hashCode(), 60) * TimeUnit.SECONDS.toNanos(1);
                     }
-                } catch (RuntimeException error) {
-                    synchronized (entry) { entry.retryAfter = System.nanoTime() + RETRY; }
-                } finally {
-                    synchronized (entry) { entry.checking = false; }
                 }
-            });
-        } catch (RejectedExecutionException error) {
+            } catch (IOException | RuntimeException error) {
+                synchronized (entry) { entry.retryAfter = System.nanoTime() + RETRY; }
+            } finally {
+                synchronized (entry) { entry.localTask = null; }
+            }
+        };
+        if (!localReads.offer(entry.localTask, focused)) {
+            entry.localTask = null;
             entry.retryAfter = System.nanoTime() + RETRY;
-            entry.checking = false;
         }
+    }
+
+    private boolean current(Key key, Scope entry) {
+        synchronized (scopes) { return scopes.get(key) == entry; }
+    }
+
+    private Snapshot prepared(Key key, Map<String, Object> index, List<Map<String, Object>> rows) {
+        var prepared = snapshot(key, index, rows);
+        prepared.prepared().timeline();
+        prepared.view(new Window(null, null, null, null));
+        return prepared;
     }
 
     private Snapshot snapshot(Key key, Map<String, Object> index, List<Map<String, Object>> rows) {
         return Snapshot.create(coverage.prepare(index, rows, key.root().toString(), key.today()), rows);
     }
 
-    private List<Map<String, Object>> descriptors(Key key, Scope entry) throws IOException {
+    private Sources sources(Key key, Scope entry) throws IOException {
         if (updating(key)) throw new IOException("目录正在同步。");
         Path catalog = LocalFileEvidence.checked(key.root(), "catalog");
         Path directory = LocalFileEvidence.checked(key.root(), "catalog/" + key.scope());
-        var paths = new ArrayList<Path>();
-        Files.walkFileTree(directory, java.util.Set.of(), 3, new SimpleFileVisitor<>() {
+        var descriptors = new ArrayList<Descriptor>();
+        Files.walkFileTree(directory, Set.of(), 3, new SimpleFileVisitor<>() {
             @Override public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) throws IOException {
                 if (!dir.equals(dir.toRealPath())) return FileVisitResult.SKIP_SUBTREE;
                 watch(dir, key, entry);
@@ -270,17 +428,39 @@ public final class CalendarCatalog implements ManagementDomain {
             }
 
             @Override public FileVisitResult visitFile(Path path, BasicFileAttributes attrs) {
-                if (attrs.isRegularFile() && path.getFileName().toString().endsWith(".parquet.json")) paths.add(path);
+                if (attrs.isRegularFile() && path.getFileName().toString().endsWith(".parquet.json")) {
+                    descriptors.add(new Descriptor(path, relative(catalog, path), fileStamp(attrs)));
+                }
                 return FileVisitResult.CONTINUE;
             }
         });
-        paths.sort(Comparator.comparing(path -> relative(catalog, path)));
-        var rows = new ArrayList<Map<String, Object>>(paths.size());
-        for (var path : paths) {
+        descriptors.sort(Comparator.comparing(Descriptor::relative));
+        var fingerprint = digest();
+        fingerprint.update(entry.stamp.index().toString().getBytes(StandardCharsets.UTF_8));
+        for (var descriptor : descriptors) {
+            fingerprint.update(descriptor.relative().getBytes(StandardCharsets.UTF_8));
+            fingerprint.update((byte) 0);
+            fingerprint.update(descriptor.stamp().toString().getBytes(StandardCharsets.UTF_8));
+            fingerprint.update((byte) 0);
+        }
+        return new Sources(HexFormat.of().formatHex(fingerprint.digest()), descriptors);
+    }
+
+    private static MessageDigest digest() {
+        try { return MessageDigest.getInstance("SHA-256"); }
+        catch (NoSuchAlgorithmException error) { throw new IllegalStateException(error); }
+    }
+
+    private List<Map<String, Object>> descriptors(Key key, Scope entry, Sources sources) throws IOException {
+        var rows = new ArrayList<Map<String, Object>>(sources.descriptors().size());
+        int checked = 0;
+        for (var descriptor : sources.descriptors()) {
+            if (++checked % 256 == 0 && (!current(key, entry) || Thread.currentThread().isInterrupted())) {
+                throw new IOException("目录准备已取消。");
+            }
             try {
-                String relative = relative(catalog, path);
-                var row = jsonFile(path);
-                row.putAll(CatalogManifest.parsePackage(Map.of("path", relative, "payload", row)));
+                var row = jsonFile(descriptor.path());
+                row.putAll(CatalogManifest.parsePackage(Map.of("path", descriptor.relative(), "payload", row)));
                 row.put("local_status", "missing");
                 row.put("status", CatalogPresentation.status(row));
                 rows.add(row);
@@ -306,7 +486,16 @@ public final class CalendarCatalog implements ManagementDomain {
     }
 
     private static boolean updating(Key key) {
-        return Files.exists(key.root().resolve(".state/catalog/transaction.json"), LinkOption.NOFOLLOW_LINKS);
+        return updating(key.root());
+    }
+
+    private static boolean updating(Path root) {
+        return Files.exists(root.resolve(".state/catalog/transaction.json"), LinkOption.NOFOLLOW_LINKS);
+    }
+
+    private static LocalStamp localStamp(Path root) throws IOException {
+        var state = root.resolve(".state/state");
+        return new LocalStamp(fileStamp(state.resolve("index.sqlite3")), fileStamp(state.resolve("index.sqlite3-wal")));
     }
 
     private static Stamp stamp(Key key) throws IOException {
@@ -316,11 +505,14 @@ public final class CalendarCatalog implements ManagementDomain {
 
     private static FileStamp fileStamp(Path path) throws IOException {
         try {
-            var attrs = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-            return new FileStamp(attrs.fileKey(), attrs.size(), attrs.lastModifiedTime());
+            return fileStamp(Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS));
         } catch (NoSuchFileException error) {
             return null;
         }
+    }
+
+    private static FileStamp fileStamp(BasicFileAttributes attrs) {
+        return new FileStamp(attrs.fileKey(), attrs.size(), attrs.lastModifiedTime());
     }
 
     private static Integer number(Map<String, Object> args, String key, int max, String label) {
@@ -348,9 +540,7 @@ public final class CalendarCatalog implements ManagementDomain {
 
     public void invalidate() {
         synchronized (scopes) {
-            scopes.clear();
-            directories.keySet().forEach(WatchKey::cancel);
-            directories.clear();
+            for (var key : List.copyOf(scopes.keySet())) remove(key);
         }
     }
 
@@ -375,13 +565,25 @@ public final class CalendarCatalog implements ManagementDomain {
             while ((changed = watcher.poll()) != null) {
                 var key = directories.get(changed);
                 changed.pollEvents();
-                if (key != null) remove(key);
+                if (key != null) {
+                    diskCacheInvalidated.add(key.scope());
+                    if (diskCacheInvalidated.size() > MAX_SCOPES * 2) {
+                        diskCacheInvalidated.remove(diskCacheInvalidated.iterator().next());
+                    }
+                    remove(key);
+                }
             }
         }
     }
 
     private void remove(Key key) {
-        scopes.remove(key);
+        var removed = scopes.remove(key);
+        if (removed != null) {
+            var catalogTask = removed.catalogTask;
+            var localTask = removed.localTask;
+            if (catalogTask != null) catalogReads.queue.remove(catalogTask);
+            if (localTask != null) localReads.queue.remove(localTask);
+        }
         directories.entrySet().removeIf(item -> {
             if (!key.equals(item.getValue())) return false;
             item.getKey().cancel();
@@ -390,8 +592,9 @@ public final class CalendarCatalog implements ManagementDomain {
     }
 
     @PreDestroy void close() {
-        catalogReads.shutdownNow();
-        localReads.shutdownNow();
+        maintenance.shutdownNow();
+        catalogReads.close();
+        localReads.close();
         if (watcher != null) {
             try { watcher.close(); } catch (IOException ignored) { }
         }
