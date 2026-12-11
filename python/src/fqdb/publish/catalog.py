@@ -5,7 +5,7 @@ from pathlib import Path
 import pyarrow.parquet as pq
 
 from ..backend.spring import manage
-from ..bt.torrents import make_magnet, torrent_cache_path, validate_daily
+from ..bt.torrents import make_magnet, torrent_cache_path, check_metadata
 from ..catalog.magnet import SCHEMA_VERSION, MagnetCatalog, dataset_path, package_path, parse_dataset, parse_package
 from ..catalog.magnet_manifest import json_object, validate_rollup
 from ..catalog.models import period_bounds
@@ -226,7 +226,7 @@ def export_public_catalog(
                 raise FQDBError(f"Published package needs verification: {entry.file}")
             if entry.sparse and sha256(path) != expected["sha256"]:
                 raise FQDBError(f"Published package hash changed: {entry.file}")
-            validate_daily(torrent_cache_path(store.root, entry).read_bytes(), entry, store.root)
+            check_metadata(torrent_cache_path(store.root, entry), entry, store.root)
             entries.append(entry)
             documents[entry.info_hash] = (package_relative, dataset_relative, expected)
 

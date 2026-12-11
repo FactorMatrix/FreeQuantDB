@@ -17,6 +17,7 @@ public class DownloadManagement implements ManagementDomain {
             "downloading", "checking", "waiting_peers", "fetching_metadata",
             "waiting_metadata_peers", "preparing");
     private static final Set<String> FINISHED = Set.of("complete", "failed", "cancelled");
+    public static Set<String> activeStates() { return ACTIVE; }
     public static Set<String> finishedStates() { return FINISHED; }
     private static final List<String> WORK = Stream.concat(ACTIVE.stream(), Stream.of("queued", "retry_wait"))
             .sorted().toList();
@@ -31,7 +32,7 @@ public class DownloadManagement implements ManagementDomain {
 
     @Override
     public Set<String> operations() {
-        return Set.of("downloads.list", "downloads.queue", "downloads.failure", "downloads.control",
+        return Set.of("downloads.list", "downloads.failure", "downloads.control",
                 "downloads.rules", "downloads.resume", "downloads.project", "downloads.observe", "downloads.plan_view",
                 "downloads.runtime_totals", "downloads.wait", "downloads.begin", "downloads.native_attempt",
                 "downloads.rollup_eligible", "downloads.rollup_authorize", "downloads.rollup_matches");
@@ -41,7 +42,6 @@ public class DownloadManagement implements ManagementDomain {
     public Object handle(String operation, Map<String, Object> arguments) {
         return switch (operation) {
             case "downloads.list" -> list(arguments);
-            case "downloads.queue" -> queue(arguments);
             case "downloads.failure" -> failure(arguments);
             case "downloads.control" -> control((String) arguments.get("operation"));
             case "downloads.rules" -> Map.of("active", ACTIVE, "work", WORK, "finished", FINISHED);
@@ -279,38 +279,6 @@ public class DownloadManagement implements ManagementDomain {
                     ((Number) row.get("downloaded")).longValue() > ((Number) row.get("previous_bytes")).longValue()));
         }
         return result;
-    }
-
-    private static Map<String, Object> queue(Map<String, Object> args) {
-        double timestamp = ((Number) args.get("timestamp")).doubleValue();
-        double checkAfter = Double.POSITIVE_INFINITY;
-        List<Map<String, Object>> actions = new ArrayList<>();
-        int active = 0;
-        for (Map<String, Object> task : rows(args)) {
-            String status = (String) task.get("status");
-            if (ACTIVE.contains(status)) {
-                active++;
-            }
-            boolean requeue = false;
-            if ("retry_wait".equals(status)) {
-                double due = ((Number) task.get("next_retry")).doubleValue();
-                if (timestamp >= due) {
-                    requeue = true;
-                    status = "queued";
-                } else {
-                    checkAfter = Math.min(checkAfter, due);
-                }
-            }
-            actions.add(Map.of("id", task.get("id"), "status", status, "requeue", requeue,
-                    "preparing", "preparing".equals(status), "queued", "queued".equals(status),
-                    "keep_pending", "queued".equals(status) || "retry_wait".equals(status)));
-        }
-        int slots = Math.max(0, ((Number) args.get("max_active")).intValue() - active);
-        Map<String, Object> plan = new HashMap<>();
-        plan.put("slots", slots);
-        plan.put("actions", actions);
-        plan.put("check_after", Double.isFinite(checkAfter) ? checkAfter : null);
-        return plan;
     }
 
     private static Map<String, Object> failure(Map<String, Object> args) {

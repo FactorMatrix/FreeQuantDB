@@ -11,7 +11,7 @@ import time
 import libtorrent as lt
 
 from fqdb.backend.spring import manage
-from .listen import native_listen_interfaces, overlay_listen
+from .listen import discovery_settings, native_listen_interfaces, overlay_listen
 from .torrents import (
     MAX_METADATA,
     inspect,
@@ -31,14 +31,6 @@ DHT_LOOKUP_RETRY_SECONDS = 15
 DHT_IDLE_SEED_LOOKUP_SECONDS = 45
 DHT_SEED_LOOKUP_SPACING = 1
 DHT_DOWNLOAD_LOOKUP_SPACING = 2
-
-
-def discovery_settings(enabled, listen):
-    """Map the native listening ports only when this session accepts discoverable peers."""
-    hosts = (endpoint.rsplit(":", 1)[0].strip("[]") for endpoint in listen.split(",") if endpoint)
-    return manage("bt.discovery", {"enabled": enabled, "non_loopback": enabled and any(
-        not ip_address(host).is_loopback for host in hosts
-    )})
 
 
 def _bound_tcp_endpoint(session, host):

@@ -12,7 +12,7 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from ..backend.spring import manage
-from ..bt.torrents import create_metadata, validate_daily, verify_pieces
+from ..bt.torrents import create_metadata, check_metadata, verify_pieces
 from ..catalog.magnet import MagnetCatalog
 from ..catalog.magnet_manifest import validate_rollup
 from ..catalog.models import Entry
@@ -119,7 +119,7 @@ def reconstruct_rollup(store, package, path):
             identity, metadata = create_metadata(rebuilt, piece_size=recipe["piece_size"])
             if identity != entry.info_hash:
                 raise FQDBError("Rebuilt torrent info-hash does not match the catalog magnet")
-            validate_daily(metadata, replace(entry, size=size), store.root)
+            check_metadata(metadata, replace(entry, size=size), store.root)
             if not verify_pieces(metadata, rebuilt):
                 raise FQDBError("Rebuilt Parquet failed native BT piece verification")
             os.replace(rebuilt, path)

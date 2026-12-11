@@ -9,9 +9,8 @@ import tempfile
 import time
 import uuid
 
-import libtorrent as lt
-
-from fqdb.bt.torrents import torrent_cache_path, validate_daily
+from fqdb.bt.states import CHECKING, native_state
+from fqdb.bt.torrents import torrent_cache_path, check_metadata
 from fqdb.backend.spring import manage, wait_native_job
 from fqdb.backend.transfer_policy import transfer_rules
 from fqdb.catalog.magnet_manifest import package_path
@@ -232,40 +231,53 @@ class Transfers:
         if not self._authorized:
             self._queue_plan = None
             return
-        tasks = self.store.scheduled_tasks(self._authorized, transfer_rules()["work"])
-        if not any(task["status"] in ("queued", "preparing", "retry_wait") for task in tasks):
-            self._queue_plan = None
-            return
-        timestamp = time.time()
-        signature = cfg["max_active"], tuple((row["id"], row["status"], row["next_retry"]) for row in tasks)
-        plan = self._queue_plan[1] if self._queue_plan and self._queue_plan[0] == signature else None
-        if plan is None or (plan["check_after"] is not None and timestamp >= plan["check_after"]):
-            plan = manage("downloads.queue", {
-                "rows": [dict(task) for task in tasks], "timestamp": timestamp, "max_active": cfg["max_active"],
-            })
-            self._queue_plan = signature, plan
-        slots = plan["slots"]
+        engine = self.owner._engine
+        pending = self._authorized.intersection(engine.metadata_pending) if engine is not None else set()
+        owner, previous = self._queue_plan or (str(uuid.uuid4()), None)
+        authorized = previous if previous == self._authorized else frozenset(self._authorized)
+        args = {
+            "owner": owner, "pending": list(pending), "timestamp": time.time(), "max_active": cfg["max_active"],
+        }
+        if previous is None:
+            args["ids"] = list(authorized)
+        elif previous != authorized:
+            args["add_ids"] = list(authorized - previous)
+            args["remove_ids"] = list(previous - authorized)
+        page = self.store._task_storage("task_queue", **args)
+        if page.get("need_authorization"):
+            # A restarted JVM cannot inherit authorization from its predecessor.
+            args.pop("add_ids", None)
+            args.pop("remove_ids", None)
+            page = self.store._task_storage("task_queue", **(args | {"ids": list(authorized)}))
+        self._queue_plan = owner, authorized
+        slots = page["slots"]
         waiting_metadata = []
-        for action in plan["actions"]:
-            identity, status = action["id"], action["status"]
-            if action["requeue"]:
-                self.store.set_task(identity, status="queued")
-            if action["preparing"] or (action["queued"] and slots):
-                task = self.store.task(identity)
-                if task is None or task["status"] != status:
+        while True:
+            for action in page["actions"]:
+                identity, status = action["id"], action["status"]
+                if identity not in self._authorized:
                     continue
-                try:
-                    self.begin(task)
-                    if action["queued"]:
-                        slots -= 1
-                except Exception as exc:
-                    self.fail(task, str(exc), retry=False)
-            elif action["keep_pending"] and identity in self.owner.engine.metadata_pending:
-                waiting_metadata.append(identity)
+                if status == "preparing" or (status == "queued" and slots):
+                    task = self.store.task(identity)
+                    if task is None or task["status"] != status:
+                        continue
+                    try:
+                        self.begin(task)
+                        if status == "queued":
+                            slots -= 1
+                    except Exception as exc:
+                        self.fail(task, str(exc), retry=False)
+                elif action["pending"]:
+                    waiting_metadata.append(identity)
+            if "cursor" not in page or (not slots and not page["tail_required"]):
+                break
+            page = self.store._task_storage(
+                "task_queue_page", owner=owner, generation=page["generation"], cursor=page["cursor"], slots=slots,
+            )
 
-        # A pending retry can occupy a spare slot but must yield to ready work.
+        # Pending metadata may occupy spare slots. It yields to authorized ready work.
         for identity in waiting_metadata[slots:]:
-            self.owner.engine.remove(identity)
+            engine.remove(identity)
 
     def _metrics(self, identity, s):
         return {
@@ -313,11 +325,12 @@ class Transfers:
                 self.fail(task, f"metadata_invalid: {exc}", retry=False)
                 return
         timestamp = time.monotonic()
+        state = native_state(s.state)
         observation = {
             "id": identity, "metadata": metadata, "accepted": accepted, "complete": s.is_seeding,
             "elapsed": timestamp - self.started.get(identity, timestamp), "peers": s.num_peers,
-            "checking": s.state in (lt.torrent_status.checking_files, lt.torrent_status.checking_resume_data),
-            "downloading": s.state == lt.torrent_status.downloading, "authorized": identity in self._authorized,
+            "checking": state in CHECKING,
+            "downloading": state == "downloading", "authorized": identity in self._authorized,
             "progress": s.progress, "previous_progress": task["progress"], "rate": s.download_rate,
             "payload_rate": s.download_payload_rate, "downloaded": s.total_payload_download,
             "previous_bytes": task["metrics"].get("downloaded", 0),
@@ -418,7 +431,7 @@ class Transfers:
             result = Path(directory) / Path(entry.file).name
             try:
                 payload = reconstruct_rollup(self.store, package, result)
-                info = validate_daily(payload, entry, self.store.root)
+                size = check_metadata(payload, entry, self.store.root)["size"]
             except (OSError, ValueError, RuntimeError) as exc:
                 log.info("Local reconstruction of %s unavailable: %s", entry.info_hash, exc)
                 return False
@@ -440,8 +453,8 @@ class Transfers:
                 try:
                     atomic_bytes(cached, payload, immutable=True)
                 except FileExistsError:
-                    validate_daily(cached.read_bytes(), entry, self.store.root)
-                self.store.activate_bt(entry, result, info.files().file_size(0))
+                    check_metadata(cached, entry, self.store.root)
+                self.store.activate_bt(entry, result, size)
                 self._complete(entry.info_hash, reconstructed=True)
                 self.preparation_jobs.pop(entry.info_hash, None)
         return True

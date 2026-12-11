@@ -9,7 +9,7 @@ from filelock import FileLock
 import pyarrow as pa
 
 from ..backend.spring import manage
-from ..bt.torrents import create_metadata, make_magnet, torrent_cache_path, validate_daily, verify_pieces
+from ..bt.torrents import create_metadata, make_magnet, torrent_cache_path, check_metadata, verify_pieces
 from ..catalog.magnet_manifest import ROLLUP_FORMAT, ROLLUP_PIECE_SIZE, ROLLUP_PYARROW
 from ..catalog.models import Entry, market_relative, period_bounds
 from ..layout import runtime_path
@@ -307,13 +307,13 @@ class Publisher:
 
     def _stage(self, entry, path, payload):
         root = self.store.root
-        validate_daily(payload, entry, root)
+        check_metadata(payload, entry, root)
         if not verify_pieces(payload, path):
             raise FQDBError("Market file failed native torrent piece verification")
         install_snapshot(root, entry, path)
         cached = torrent_cache_path(root, entry)
         if cached.exists():
-            validate_daily(cached.read_bytes(), entry, root)
+            check_metadata(cached, entry, root)
         else:
             atomic_bytes(cached, payload, immutable=True)
         if self.verify_seed is not None:
@@ -343,8 +343,7 @@ def import_native_publication(store, entry, source, metadata):
     entry.validate(store.root)
     if entry.sparse or source.is_symlink() or not source.is_file() or source.name != Path(entry.file).name:
         raise FQDBError("Migration needs a rich publication and its original single Parquet file")
-    info = validate_daily(metadata, entry, store.root)
-    trackers = [tracker.url for tracker in info.trackers()]
+    trackers = check_metadata(metadata, entry, store.root, trackers=True)["trackers"]
     entry = replace(entry, magnet=make_magnet(entry, trackers), torrent="")
     publisher = Publisher(store)
     staging = runtime_path(store.root, "staging")

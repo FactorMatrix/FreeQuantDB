@@ -3,9 +3,8 @@
 from functools import lru_cache
 
 from fqdb.backend.spring import manage
-from fqdb.bt.engine import discovery_settings
-from fqdb.bt.listen import native_listen_interfaces, normalize_listen
-from fqdb.bt.priority import PriorityManager, canonical_ip
+from fqdb.bt.listen import discovery_settings, native_listen_interfaces, normalize_listen
+from fqdb.bt.peer_rules import canonical_ip, normalize_rules, validate_rule
 from fqdb.util import FQDBError
 
 
@@ -42,6 +41,8 @@ class PeerSettings:
             if candidate := getattr(engine, "priority", None):
                 self._priority = candidate
                 return candidate
+            from fqdb.bt.priority import PriorityManager
+
             cfg = self.config.read()
             self._priority = PriorityManager(
                 engine.session, cfg.get("priority_rules", []), cfg["upload_limit"]
@@ -88,7 +89,7 @@ class PeerSettings:
         rules = manage("network.priority", {
             "current": self.config.read()["priority_rules"], "action": action, "item": item,
         })
-        self.config.update(priority_rules=PriorityManager.normalize_rules(rules))
+        self.config.update(priority_rules=normalize_rules(rules))
         self.apply_priority()
         return self.priority_status()
 
@@ -98,7 +99,7 @@ class PeerSettings:
             raise FQDBError(
                 "Automatic reconnect is not performed; rules apply to new connections, reconnect explicitly"
             )
-        rule = PriorityManager.validate_rule(ip, level, enabled, note)
+        rule = validate_rule(ip, level, enabled, note)
         return self._change_rule("set", rule)
 
     def remove_priority(self, ip):

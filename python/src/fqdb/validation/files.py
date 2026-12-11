@@ -9,7 +9,7 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from ..bt.torrents import torrent_cache_path, validate_daily, verify_pieces
+from ..bt.torrents import torrent_cache_path, check_metadata, verify_pieces
 from ..publish.paths import resolve_file
 from ..schema.assets import asset_contract, market_contract
 from ..schema.digest import logical_digest
@@ -143,8 +143,8 @@ def inspect_file(root, entry, schema, deep=True, cached=None):
             metadata = torrent_cache_path(root, entry)
             if metadata.exists():
                 payload = metadata.read_bytes()
-                ti = validate_daily(payload, entry, root)
-                pieces = "verified" if stat.st_size == ti.total_size() and verify_pieces(payload, path) else "damaged"
+                native = check_metadata(payload, entry, root)
+                pieces = "verified" if stat.st_size == native["size"] and verify_pieces(payload, path) else "damaged"
         except Exception as exc:
             pieces = f"torrent_invalid: {exc}"
     evidence = {"baseline": baseline, "digestMatch": digest, "pieces": pieces, "sparse": entry.sparse,

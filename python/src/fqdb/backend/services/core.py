@@ -8,7 +8,6 @@ import os
 import threading
 import time
 
-from fqdb.bt.engine import Engine
 from fqdb.config import Config, DataRootUnavailable
 from fqdb.easytier.hosts import EasyTierHosts
 from fqdb.easytier.windows import WindowsPublicEasyTier
@@ -41,6 +40,12 @@ _OVERVIEW_CHANGES = {
 @lru_cache(maxsize=128)
 def _worker_plan(operation, **facts):
     return manage(operation, facts)
+
+
+def _python_engine(root, settings, *, overlay_ip=None):
+    from fqdb.bt.engine import Engine
+
+    return Engine(root, settings, overlay_ip=overlay_ip)
 
 
 class Owner:
@@ -105,7 +110,7 @@ class Owner:
 
                     self._engine = JavaEngine(self.config.root, self.config.read(), overlay_ip=self.overlay_ip)
                 elif native == "python":
-                    self._engine = Engine(self.config.root, self.config.read(), overlay_ip=self.overlay_ip)
+                    self._engine = _python_engine(self.config.root, self.config.read(), overlay_ip=self.overlay_ip)
                     self.peers.apply_priority()
                 else:
                     raise FQDBError("Invalid FQDB_BT_RUNTIME")

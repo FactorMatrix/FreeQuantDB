@@ -18,10 +18,12 @@ import java.util.Set;
 public class TaskStorage implements ManagementDomain {
     private final ObjectMapper mapper;
     private final InventoryStorage inventory;
+    private final DownloadQueueStorage queue;
 
     public TaskStorage(ObjectMapper mapper, InventoryStorage inventory) {
         this.mapper = mapper;
         this.inventory = inventory;
+        this.queue = new DownloadQueueStorage(mapper);
     }
 
     @Override
@@ -29,12 +31,14 @@ public class TaskStorage implements ManagementDomain {
         return Set.of("storage.task_activity", "storage.remove_task_history", "storage.clear_task_history",
                 "storage.task_get", "storage.task_set", "storage.task_enqueue", "storage.task_resume", "storage.task_subscribe",
                 "storage.task_list", "storage.task_by_ids", "storage.task_overview", "storage.task_scheduled",
-                "storage.task_subscription", "storage.report_create", "storage.reports",
+                "storage.task_subscription", "storage.task_queue", "storage.task_queue_page", "storage.report_create", "storage.reports",
                 "storage.inventory_validate", "storage.inventory_write");
     }
 
     @Override
     public Object handle(String operation, Map<String, Object> args) {
+        if (operation.equals("storage.task_queue")) return queue.start(args);
+        if (operation.equals("storage.task_queue_page")) return queue.page(args);
         boolean read = Set.of("storage.task_activity", "storage.task_get", "storage.task_list", "storage.task_by_ids",
                 "storage.task_overview", "storage.task_scheduled", "storage.task_subscription", "storage.reports",
                 "storage.inventory_validate")

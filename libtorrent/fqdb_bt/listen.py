@@ -30,6 +30,16 @@ def native_listen_interfaces(address, discovery):
     return address
 
 
+def discovery_settings(enabled, listen):
+    """Map listening ports only when the session permits native discovery."""
+    from fqdb.backend.spring import manage
+
+    hosts = (endpoint.rsplit(":", 1)[0].strip("[]") for endpoint in listen.split(",") if endpoint)
+    return manage("bt.discovery", {"enabled": enabled, "non_loopback": enabled and any(
+        not ip_address(host).is_loopback for host in hosts
+    )})
+
+
 def overlay_listen(address):
     """One concrete virtual address; libtorrent must let the kernel choose the port."""
     try:

@@ -21,7 +21,8 @@ final class SqliteAccess {
             .ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSSSS'+00:00'").withZone(ZoneOffset.UTC);
     private SqliteAccess() {}
 
-    static String now() { return TIMESTAMP.format(Instant.now()); }
+    static String now() { return timestamp(Instant.now()); }
+    static String timestamp(Instant instant) { return TIMESTAMP.format(instant); }
 
     @FunctionalInterface
     interface Operation {

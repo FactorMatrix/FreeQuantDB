@@ -38,7 +38,7 @@ def wait_for(predicate, timeout=15):
 
 def test_empty_provider_is_truthful_and_never_allocates_native(data_root, monkeypatch):
     owner = Owner(Config(data_root))
-    monkeypatch.setattr("fqdb.backend.services.core.Engine", lambda *_: pytest.fail("No data must not create BT"))
+    monkeypatch.setattr("fqdb.backend.services.core._python_engine", lambda *_: pytest.fail("No data must not create BT"))
     try:
         result = owner.dispatch("provider_start", {})
         assert result["provider"] is False
@@ -327,9 +327,11 @@ def test_provider_status_excludes_uploads_from_unrelated_download_handles(data_r
             status=lambda: SimpleNamespace(upload_rate=upload_rate, num_peers=peers, is_seeding=True),
         )
 
+    handles = {e.info_hash: handle(0, 0) for e in store.entries()}
+    handles["SYNTHETIC-unrelated-download"] = handle(500, 3)
     owner._engine = SimpleNamespace(
-        handles={e.info_hash: handle(0, 0) for e in store.entries()}
-        | {"SYNTHETIC-unrelated-download": handle(500, 3)},
+        handles=handles,
+        statuses=lambda identities: {identity: handles[identity].status() for identity in identities},
         moves={},
         close=lambda: None,
     )

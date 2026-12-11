@@ -7,11 +7,10 @@ from itertools import islice
 from types import SimpleNamespace
 import time
 
-import libtorrent as lt
-
 from fqdb.backend.spring import manage, wait_native_job
 from fqdb.bt.listen import normalize_listen
-from fqdb.bt.torrents import torrent_cache_path, validate_daily
+from fqdb.bt.states import SEED_CHECKING, native_state
+from fqdb.bt.torrents import torrent_cache_path, check_metadata
 from fqdb.publish.paths import resolve_file
 from fqdb.util import FQDBError
 from .provision import permits_seed_verification, selected
@@ -342,11 +341,7 @@ class Seeding:
                 engine.remove(identity)
             elif identity not in engine.moves:
                 status = statuses.get(identity)
-                if status is None or not status.is_seeding and status.state not in (
-                    lt.torrent_status.queued_for_checking,
-                    lt.torrent_status.checking_resume_data,
-                    lt.torrent_status.checking_files,
-                ):
+                if status is None or not status.is_seeding and native_state(status.state) not in SEED_CHECKING:
                     self.native_error(identity, "本地文件未通过 BT 分片检查。")
                     engine.remove(identity)
         blocked = set(engine.handles) | self.native_issues.keys()
@@ -365,7 +360,7 @@ class Seeding:
             entry = wanted[identity]
             metadata = torrent_cache_path(root, entry)
             try:
-                validate_daily(metadata.read_bytes(), entry, root)
+                check_metadata(metadata, entry, root)
                 engine.add(
                     identity,
                     metadata,

@@ -6,6 +6,7 @@ import socket
 import struct
 from threading import Event, Thread
 from types import SimpleNamespace
+from uuid import uuid4
 
 import libtorrent as lt
 import pytest
@@ -91,8 +92,8 @@ def test_scheduler_reads_only_authorized_candidates_and_opens_bodies_in_start_or
         db_context, read_task, task_storage = lambda: database_connection(store), store.task, store._task_storage
 
         def traced_storage(operation, **args):
-            if operation == "task_scheduled":
-                queries.append(args)
+            if operation in ("task_scheduled", "task_queue", "task_queue_page"):
+                queries.append((operation, args))
             return task_storage(operation, **args)
 
         def track_decode(identity):
@@ -119,11 +120,11 @@ def test_scheduler_reads_only_authorized_candidates_and_opens_bodies_in_start_or
         with monkeypatch.context() as native:
             native.setattr(owner, "_engine", SimpleNamespace(metadata_pending={delayed}, remove=removed.append))
             assert transfers.has_work() and not decoded
-            assert len(queries) == 1 and queries[0]["first_only"]
+            assert len(queries) == 1 and queries[0][0] == "task_scheduled" and queries[0][1]["first_only"]
             transfers._start_ready({"max_active": 3})
             assert decoded == started == [old, due, preparing]
             assert failed == [old] and removed == [delayed]
-            assert any(not query["first_only"] for query in queries)
+            assert [operation for operation, _ in queries] == ["task_scheduled", "task_queue"]
             schedule = ("SELECT t.id,t.status,t.next_retry FROM json_each(?) AS a "
                         "CROSS JOIN tasks AS t ON t.id=a.value "
                         "WHERE t.status IN (SELECT value FROM json_each(?)) ORDER BY t.updated_at,t.id")
@@ -144,47 +145,119 @@ def test_scheduler_reads_only_authorized_candidates_and_opens_bodies_in_start_or
         owner.close()
 
 
-def test_full_native_queue_only_replans_when_observation_or_retry_deadline_changes(data_root, monkeypatch):
+def test_full_native_queue_uses_bounded_pages_and_authorizes_only_changes(data_root, monkeypatch):
     owner = Owner(loopback_config(data_root))
     try:
-        active = {"id": "active", "status": "checking", "next_retry": 0}
-        waiting = {"id": "due", "status": "retry_wait", "next_retry": 5}
-        queued = [{"id": str(i), "status": "queued", "next_retry": 0} for i in range(9_998)]
-        rows = [active, waiting, *queued]
-        calls, requeued = [], []
+        store, transfers = owner.store, owner.transfers
+        active, waiting = "active", "due"
+        queued = [f"{i:040x}" for i in range(9_998)]
         timestamp = 1
-        manage = transfer_service.manage
+        observed = []
+        with database_connection(store) as db:
+            db.executemany("INSERT INTO tasks(id,status,body,updated_at,next_retry) VALUES(?,?,'{}',?,?)", [
+                (active, "checking", "01", 0),
+                (waiting, "retry_wait", "02", 5),
+                *((identity, "queued", "03", 0) for identity in queued),
+                ("other-owner", "queued", "00", 0),
+            ])
+            db.execute("INSERT INTO hidden_task_history VALUES(?)", (waiting,))
+        original = store._task_storage
 
-        def plan(operation, arguments):
-            calls.append((operation, arguments["timestamp"], len(arguments["rows"])))
-            return manage(operation, arguments)
+        def trace(operation, **args):
+            result = original(operation, **args)
+            if operation.startswith("task_queue"):
+                observed.append((operation, args, result))
+            return result
 
-        def set_task(identity, **fields):
-            assert identity == waiting["id"]
-            requeued.append(identity)
-            waiting.update(fields)
-
-        monkeypatch.setattr(transfer_service, "manage", plan)
         monkeypatch.setattr(transfer_service, "time", SimpleNamespace(time=lambda: timestamp))
-        monkeypatch.setattr(owner.store, "scheduled_tasks", lambda *args: rows)
-        monkeypatch.setattr(owner.store, "set_task", set_task)
-        owner.transfers.activate([row["id"] for row in rows], queued=True)
+        monkeypatch.setattr(store, "_task_storage", trace)
+        transfers.activate([active, waiting, *queued], queued=True)
         with monkeypatch.context() as native:
             native.setattr(owner, "_engine", SimpleNamespace(metadata_pending=set()))
-            owner.transfers._start_ready({"max_active": 1})
-            for timestamp in (2, 3, 4):
-                owner.transfers._start_ready({"max_active": 1})
-            assert calls == [("downloads.queue", 1, 10_000)]
-            assert requeued == []
+            for timestamp in (1, 2, 3, 4):
+                transfers._start_ready({"max_active": 1})
+            assert all(result["actions"] == [] for _, _, result in observed)
+            assert len(observed[0][1]["ids"]) == 10_000
+            assert all("ids" not in request for _, request, _ in observed[1:])
+            assert store.task(waiting)["status"] == "retry_wait"
             timestamp = 5
-            owner.transfers._start_ready({"max_active": 1})
-            assert requeued == ["due"]
-            assert calls[-1] == ("downloads.queue", 5, 10_000)
-            timestamp = 6
-            owner.transfers._start_ready({"max_active": 1})
-            timestamp = 7
-            owner.transfers._start_ready({"max_active": 1})
-            assert [call[1] for call in calls] == [1, 5, 6]
+            transfers._start_ready({"max_active": 1})
+            assert store.task(waiting)["status"] == "queued"
+            with database_connection(store) as db:
+                assert not db.execute("SELECT 1 FROM hidden_task_history WHERE id=?", (waiting,)).fetchone()
+            assert observed[-1][2]["actions"] == []
+
+            # Explicit owner changes send only the different IDs. A stale JVM
+            # token must obtain a new complete authorization before doing work.
+            transfers._authorized.remove(queued[0])
+            transfers.activate(["other-owner"], queued=True)
+            transfers._start_ready({"max_active": 1})
+            assert observed[-1][1]["add_ids"] == ["other-owner"]
+            assert observed[-1][1]["remove_ids"] == [queued[0]]
+            transfers._queue_plan = str(uuid4()), frozenset(transfers._authorized)
+            transfers._start_ready({"max_active": 1})
+            assert observed[-2][2] == {"need_authorization": True}
+            assert len(observed[-1][1]["ids"]) == 10_000
+
+            # A free slot must expose only one bounded page even on a
+            # 10,000-row queue. Filling it should not fetch the rest.
+            store.set_task(active, status="complete")
+            store.set_task("other-owner", status="queued")
+            started = []
+            def begin(task):
+                started.append(task["id"])
+                store.set_task(task["id"], status="checking")
+            monkeypatch.setattr(transfers, "begin", begin)
+            observed.clear()
+            transfers._start_ready({"max_active": 1})
+            assert started == [queued[1]]
+            assert len(observed) == 1 and len(observed[0][2]["actions"]) == 32
+    finally:
+        owner.close()
+
+
+def test_queue_page_continues_after_launch_failures_and_preserves_late_preparation(data_root, monkeypatch):
+    owner = Owner(loopback_config(data_root))
+    try:
+        store, transfers = owner.store, owner.transfers
+        candidates = [f"{i:040x}" for i in range(80)]
+        prepared = "last-preparing"
+        with database_connection(store) as db:
+            db.executemany("INSERT INTO tasks(id,status,body,updated_at) VALUES(?,?,'{}',?)", [
+                *((identity, "queued", "01") for identity in candidates),
+                (prepared, "preparing", "02"),
+                ("forbidden", "queued", "00"),
+            ])
+        transfers.activate([*candidates, prepared], queued=True)
+        starts, pages = [], []
+        original = store._task_storage
+
+        def begin(task):
+            starts.append(task["id"])
+            if len(starts) <= 40:
+                raise ValueError("synthetic launch failure")
+            if task["status"] == "queued":
+                store.set_task(task["id"], status="checking")
+
+        def fail(task, reason, retry):
+            assert not retry and reason == "synthetic launch failure"
+            store.set_task(task["id"], status="failed", reason=reason)
+
+        def count(operation, **args):
+            result = original(operation, **args)
+            if operation.startswith("task_queue"):
+                pages.append((operation, len(result["actions"])))
+            return result
+
+        monkeypatch.setattr(transfers, "begin", begin)
+        monkeypatch.setattr(transfers, "fail", fail)
+        monkeypatch.setattr(store, "_task_storage", count)
+        with monkeypatch.context() as native:
+            native.setattr(owner, "_engine", SimpleNamespace(metadata_pending=set()))
+            transfers._start_ready({"max_active": 2})
+        assert starts == [*candidates[:41], prepared]
+        assert pages == [("task_queue", 32), ("task_queue_page", 32), ("task_queue_page", 1)]
+        assert store.task("forbidden")["status"] == "queued"
     finally:
         owner.close()
 

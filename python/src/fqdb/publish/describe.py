@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 
 
 from ..backend.spring import manage, wait_native_job
-from ..bt.torrents import create_metadata, make_magnet, torrent_cache_path, validate_daily, verify_pieces
+from ..bt.torrents import create_metadata, make_magnet, torrent_cache_path, check_metadata, verify_pieces
 from ..catalog.magnet import MagnetCatalog, dataset_path, package_path, parse_dataset, parse_package
 from ..catalog.magnet_manifest import json_object
 from ..catalog.models import Entry, period_bounds
@@ -56,7 +56,7 @@ def describe_public_package(store, catalog_path, input_path):
         stats["daily_rows"] = daily_rows(counts, first, last, index, approved_empty=_confirmed_zeros(previous))
         descriptor = stats | {"size_bytes": entry.size, "sha256": sha256(path), "magnet": entry.magnet}
         parse_package(catalog_path, descriptor, require_magnet=True)
-        validate_daily(payload, entry, store.root)
+        check_metadata(payload, entry, store.root)
         if not verify_pieces(payload, path):
             raise FQDBError("Authored package failed native torrent piece verification")
         current = store.validate_entry(entry)
@@ -64,7 +64,7 @@ def describe_public_package(store, catalog_path, input_path):
         manage("publication.destination", {"registered": not visible.exists() or store.active_revision(entry.key) is not None})
         target = torrent_cache_path(store.root, current)
         if target.exists():
-            validate_daily(target.read_bytes(), current, store.root)
+            check_metadata(target, current, store.root)
         else:
             atomic_bytes(target, payload, immutable=True)
         store.activate_bt(current, path, entry.size)

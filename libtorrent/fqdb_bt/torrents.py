@@ -4,8 +4,6 @@ from pathlib import Path
 import base64
 from functools import lru_cache
 
-import libtorrent as lt
-
 from .. import __version__
 from ..util import FQDBError, atomic_bytes, safe_path
 
@@ -16,15 +14,16 @@ PUBLIC_TRACKERS = (
 )
 # Older libtorrent versions lack WebTorrent settings. A 2.1 build with RTC
 # disabled may reject WSS, while the regular trackers retain independent tiers.
-WEBTORRENT_TRACKERS = (
-    (
-        "wss://tracker.webtorrent.dev",
-        "wss://tracker.openwebtorrent.com",
-        "wss://tracker.novage.com.ua",
-    )
-    if "webtorrent_stun_server" in lt.default_settings()
-    else ()
-)
+WEBTORRENT_TRACKERS = None
+
+
+@lru_cache(maxsize=1)
+def _webtorrent_trackers():
+    import libtorrent as lt
+
+    if "webtorrent_stun_server" not in lt.default_settings():
+        return ()
+    return ("wss://tracker.webtorrent.dev", "wss://tracker.openwebtorrent.com", "wss://tracker.novage.com.ua")
 
 
 def info_hash(info):
@@ -59,6 +58,8 @@ MAX_METADATA = 16 * 1024 * 1024
 
 
 def inspect(payload, root):
+    import libtorrent as lt
+
     if len(payload) > MAX_METADATA:
         raise FQDBError("Torrent metadata too large")
     info = lt.torrent_info(payload)
@@ -91,6 +92,23 @@ def validate_daily(payload, entry, root):
     return validate_info(inspect(payload, root), entry, root)
 
 
+def check_metadata(payload, entry, root, *, trackers=False):
+    """Read a trusted single-file torrent through the Java native binding."""
+    from fqdb.backend.spring import manage
+
+    name = Path(entry.file).name
+    safe_path(root, name)
+    if isinstance(payload, Path):
+        evidence = {"path": str(payload.absolute())}
+    else:
+        if len(payload) > MAX_METADATA:
+            raise FQDBError("Torrent metadata too large")
+        evidence = {"metadata": base64.b64encode(payload).decode("ascii")}
+    return manage("torrent.check_metadata", evidence | {
+        "identity": entry.info_hash, "name": name, "size": entry.size, "trackers": trackers,
+    })
+
+
 def metadata_torrent(info, trackers=()):
     from fqdb.backend.spring import manage
 
@@ -111,11 +129,12 @@ def use_public_trackers_if_missing(params):
     for index, url in enumerate(params.trackers):
         trackers[url] = tiers[index] if index < len(tiers) else 0
     # Keep an explicitly configured tracker set, including any private tracker.
-    defaults = PUBLIC_TRACKERS + WEBTORRENT_TRACKERS
+    webtorrent = _webtorrent_trackers() if WEBTORRENT_TRACKERS is None else WEBTORRENT_TRACKERS
+    defaults = PUBLIC_TRACKERS + webtorrent
     if trackers:
         if not set(PUBLIC_TRACKERS).issubset(trackers) or any(url not in defaults for url in trackers):
             return
-    missing = [url for url in (WEBTORRENT_TRACKERS if trackers else defaults) if url not in trackers]
+    missing = [url for url in (webtorrent if trackers else defaults) if url not in trackers]
     if missing:
         first_tier = max(trackers.values(), default=-1) + 1
         trackers.update({url: first_tier + index for index, url in enumerate(missing)})
@@ -146,6 +165,8 @@ def _validated_magnet(uri):
 
 def parse_magnet(uri):
     """Bridge the Java-validated magnet to the remaining Python native session."""
+    import libtorrent as lt
+
     normalized = _magnet_evidence(uri)["normalized"]
     try:
         return lt.parse_magnet_uri(normalized)

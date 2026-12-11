@@ -3,15 +3,10 @@
 from pathlib import Path
 from types import SimpleNamespace
 
-import libtorrent as lt
-
 from fqdb.backend.spring import manage
 
 
 def _status(row):
-    row = dict(row)
-    name = row["state"].lower()
-    row["state"] = getattr(lt.torrent_status, name, name)
     return SimpleNamespace(**row)
 
 

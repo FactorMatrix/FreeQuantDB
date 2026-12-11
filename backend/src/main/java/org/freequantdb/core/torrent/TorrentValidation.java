@@ -32,12 +32,13 @@ public class TorrentValidation implements ManagementDomain {
     static final int MAX_METADATA = 16 * 1024 * 1024;
 
     @Override
-    public Set<String> operations() { return Set.of("torrent.validate_info", "torrent.wrap_metadata", "torrent.make_magnet", "torrent.parse_magnet"); }
+    public Set<String> operations() { return Set.of("torrent.validate_info", "torrent.wrap_metadata", "torrent.make_magnet", "torrent.parse_magnet", "torrent.check_metadata"); }
 
     @Override
     public Object handle(String operation, Map<String, Object> args) {
         if (operation.equals("torrent.wrap_metadata")) return wrapMetadata(args);
         if (operation.equals("torrent.make_magnet")) return makeMagnet(args);
+        if (operation.equals("torrent.check_metadata")) return checkMetadata(args);
         if (operation.equals("torrent.parse_magnet")) {
             var result = MagnetParser.parse(args.get("uri"));
             return Map.of("normalized", result.normalized(), "identity", result.identity());
@@ -104,12 +105,44 @@ public class TorrentValidation implements ManagementDomain {
     }
 
     public static void checkCached(Path file, String identity, String expectedName, Object expectedSize) throws IOException {
+        checkedMetadata(readMetadata(file), identity, expectedName, expectedSize, false);
+    }
+
+    private static byte[] readMetadata(Path file) throws IOException {
         byte[] metadata;
         try (var input = Files.newInputStream(file)) { metadata = input.readNBytes(MAX_METADATA + 1); }
+        return metadata;
+    }
+
+    private static Map<String, Object> checkMetadata(Map<String, Object> args) {
+        if (!(args.get("identity") instanceof String identity) || !(args.get("name") instanceof String name))
+            throw new IllegalArgumentException("Invalid torrent metadata arguments");
+        byte[] metadata;
+        if (args.get("path") instanceof String path) {
+            try {
+                metadata = readMetadata(Path.of(path));
+            } catch (IOException error) {
+                throw new IllegalArgumentException("Could not read cached torrent metadata: " + error.getMessage(), error);
+            }
+        } else if (args.get("metadata") instanceof String encoded) {
+            if (encoded.length() > (MAX_METADATA + 2) / 3 * 4)
+                throw new IllegalArgumentException("Torrent metadata too large");
+            metadata = Base64.getDecoder().decode(encoded);
+        } else {
+            throw new IllegalArgumentException("Missing torrent metadata");
+        }
+        return checkedMetadata(metadata, identity, name, args.get("size"), Boolean.TRUE.equals(args.get("trackers")));
+    }
+
+    private static Map<String, Object> checkedMetadata(byte[] metadata, String identity, String expectedName,
+                                                       Object expectedSize, boolean trackers) {
         if (metadata.length > MAX_METADATA) throw new IllegalArgumentException("Torrent metadata too large");
+        TorrentSessionFiles.basename(expectedName);
         try (var info = new TorrentInfo(metadata)) {
             Entry body = Entry.bdecode(metadata);
             validate(info, body == null ? null : get(body, "info"), identity, expectedName, expectedSize);
+            if (!trackers) return Map.of("size", info.totalSize());
+            return Map.of("size", info.totalSize(), "trackers", info.trackers().stream().map(t -> t.url()).toList());
         }
     }
 

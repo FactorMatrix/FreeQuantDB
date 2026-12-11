@@ -5,7 +5,7 @@ from functools import lru_cache
 from itertools import chain
 
 from fqdb.backend.spring import manage
-from fqdb.bt.torrents import create_metadata, torrent_cache_path, validate_daily, verify_pieces
+from fqdb.bt.torrents import create_metadata, torrent_cache_path, check_metadata, verify_pieces
 from fqdb.catalog.magnet import MagnetCatalog
 from fqdb.catalog.models import Entry
 from fqdb.publish.paths import current_hash, resolve_file
@@ -41,18 +41,18 @@ def _metadata(root, entry, path):
     if cached.exists():
         try:
             payload = cached.read_bytes()
-            return validate_daily(payload, entry, root), False, payload
+            return check_metadata(payload, entry, root)["size"], False, payload
         except Exception as exc:
             raise FQDBError(f"invalid_torrent_metadata: {exc}") from exc
     identity, payload = create_metadata(path)
     manage("provider.metadata", {"expected": entry.info_hash, "actual": identity})
-    info = validate_daily(payload, entry, root)
+    size = check_metadata(payload, entry, root)["size"]
     try:
         atomic_bytes(cached, payload, immutable=True)
     except FileExistsError:
         payload = cached.read_bytes()
-        info = validate_daily(payload, entry, root)
-    return info, True, payload
+        size = check_metadata(payload, entry, root)["size"]
+    return size, True, payload
 
 
 def _fresh(path, snapshot, entry, evidence):
@@ -162,11 +162,11 @@ def prepare(store, verify_seed, settings, *, cancelled):
             evidence = cached.get(entry.info_hash)
             fresh = _fresh(path, resolve_file(root, entry, immutable=True), entry, evidence)
             if entry.sparse:
-                info, rebuilt, payload = _metadata(root, entry, path)
+                size, rebuilt, payload = _metadata(root, entry, path)
                 if not fresh:
                     if not verify_pieces(payload, path):
                         raise FQDBError("data_invalid: local BT piece hashes differ")
-                    store.activate_bt(entry, path, info.files().file_size(0))
+                    store.activate_bt(entry, path, size)
             else:
                 rebuilt = _prepare_rich(
                     store, entry, path, fresh and evidence["verification"] == "full", verify_seed

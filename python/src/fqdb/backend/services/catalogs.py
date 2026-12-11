@@ -5,7 +5,7 @@ from functools import lru_cache
 from stat import S_ISREG
 
 from fqdb.backend.spring import manage
-from fqdb.bt.torrents import MAX_METADATA, torrent_cache_path, validate_daily, verify_pieces
+from fqdb.bt.torrents import MAX_METADATA, torrent_cache_path, check_metadata, verify_pieces
 from fqdb.catalog.magnet import MagnetCatalog, default_catalog_source
 from fqdb.catalog.models import Entry
 from fqdb.catalog.remote import source_root
@@ -176,7 +176,7 @@ class Catalogs:
                     return {"status": "unavailable", "method": None}
                 with metadata.open("rb") as stream:
                     payload = stream.read(MAX_METADATA + 1)
-                    validate_daily(payload, entry, root)
+                    check_metadata(payload, entry, root)
             except (FileNotFoundError, RuntimeError, FQDBError):
                 return {"status": "unavailable", "method": None}
             valid = verify_pieces(payload, path)

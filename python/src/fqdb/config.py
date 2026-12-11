@@ -252,7 +252,7 @@ class Config:
     def update(self, **values):
         nodes = values.get("peer_nodes")
         if isinstance(nodes, list):
-            from .bt.priority import canonical_ip
+            from .bt.peer_rules import canonical_ip
 
             values["peer_nodes"] = [
                 row | {"ip": canonical_ip(row["ip"])} if isinstance(row, dict) and "ip" in row else row
