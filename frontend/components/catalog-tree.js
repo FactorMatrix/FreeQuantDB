@@ -1,7 +1,6 @@
 import { h, nextTick, renderContent, shallowReactive } from "../vue-workbench.js";
-import { categoryLabel } from "../ui.js";
+import { catalogLevels, categoryLabel } from "../ui.js";
 
-const levels = ["market", "asset", "data_type", "frequency"];
 let treeId = 0;
 
 export function matchesCatalogScope(row, path) {
@@ -13,7 +12,7 @@ export function buildCatalogTree(rows) {
   for (const row of rows) {
     let branch = roots;
     let path = "";
-    for (const level of levels) {
+    for (const level of catalogLevels) {
       const part = row[level];
       const label = categoryLabel(row, level);
       path = path ? `${path}/${part}` : part;

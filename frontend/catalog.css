@@ -291,10 +291,6 @@
   font-size: 11px;
 }
 
-.catalog-frequency {
-  font-weight: 550;
-}
-
 .catalog-date,
 .catalog-row-coverage {
   font-variant-numeric: tabular-nums;
@@ -340,10 +336,6 @@
 
 .catalog-tree .selected {
   font-weight: 650;
-}
-
-.dataset-identity .catalog-frequency {
-  color: var(--fg);
 }
 
 .catalog-detail-metrics .metric-card strong {

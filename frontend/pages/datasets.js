@@ -5,7 +5,7 @@ import { transferButtons, transferDialogs, updateSubscribeButton } from "../comp
 import { mountDeleteLocalDialog } from "../components/delete-local-dialog.js";
 import { mountDownloadDialog } from "../components/download-dialog.js";
 import { mountSubscriptionDialog } from "../components/subscriptions.js";
-import { $, $$, bindPager, bytes, categoryLabel, categoryOptions, datasetLabel, datasetName, esc, label, num, options, pager, pill, shortTime } from "../ui.js";
+import { $, $$, bindPager, bytes, categoryOptions, esc, label, num, options, pager, pill, scopeLabel, shortTime } from "../ui.js";
 
 const statuses = [
   ["", "全部"],
@@ -19,7 +19,6 @@ const statuses = [
 ];
 const columns = [
   ["dataset", "数据集"],
-  ["frequency", "频率"],
   ["", "状态"],
   ["local", "本地 / 目录包"],
   ["latest_local", "本地最新记录"],
@@ -68,10 +67,9 @@ function datasetRows(rows) {
   return rows.map((row) => `
     <tr data-scope="${esc(row.scope)}">
       <td>${row.subscriptionOnly
-        ? `<strong class="catalog-dataset-name">${esc(datasetLabel(row))}</strong>`
-        : `<button type="button" class="text-link catalog-dataset-name" data-open-dataset="${esc(row.dataset)}" data-frequency="${esc(row.frequency)}">${esc(datasetLabel(row))}</button>`}
-        <span class="cell-sub catalog-code">${esc(row.dataset)}</span></td>
-      <td class="catalog-frequency">${esc(categoryLabel(row, "frequency"))}</td>
+        ? `<strong class="catalog-dataset-name">${esc(scopeLabel(row))}</strong>`
+        : `<button type="button" class="text-link catalog-dataset-name" data-open-dataset="${esc(row.dataset)}" data-frequency="${esc(row.frequency)}">${esc(scopeLabel(row))}</button>`}
+        <span class="cell-sub catalog-code">${esc(row.scope)}</span></td>
       <td>${pill(row.status, row.status === "no_peers" ? "等待节点" : undefined)}</td>
       <td><div class="catalog-row-coverage">${row.published > 0 ? `<progress max="${row.published}" value="${row.local}" aria-label="本地数据包占目录数据包"></progress>` : ""}<span>${num(row.local)} / ${num(row.published)}</span></div></td>
       <td class="catalog-date scope-transfer-coverage">${esc(row.latest_local || "—")}${localRanges(row.local_ranges)}</td>
@@ -83,8 +81,7 @@ function datasetRows(rows) {
 }
 
 function sortValue(row, key) {
-  if (key === "dataset") return datasetLabel(row);
-  if (key === "frequency") return categoryLabel(row, "frequency");
+  if (key === "dataset") return scopeLabel(row);
   return row[key];
 }
 
@@ -94,7 +91,7 @@ function compare(a, b, { sort, direction }) {
   if (first == null && second != null) return 1;
   if (second == null && first != null) return -1;
   const order = typeof first === "number" ? first - second : (first || "").localeCompare(second || "", "zh-CN");
-  return direction * order || datasetLabel(a).localeCompare(datasetLabel(b), "zh-CN");
+  return direction * order || scopeLabel(a).localeCompare(scopeLabel(b), "zh-CN");
 }
 
 export async function datasets(ctx) {
@@ -214,7 +211,7 @@ export async function datasets(ctx) {
       if (filters.market && r.market !== filters.market) return false;
       if (filters.asset && r.asset !== filters.asset) return false;
       if (filters.frequency && r.frequency !== filters.frequency) return false;
-      const description = `${datasetLabel(r)} ${r.dataset} ${datasetName(r)} ${r.frequency} ${categoryLabel(r, "frequency")}`.toLowerCase();
+      const description = `${scopeLabel(r)} ${r.scope}`.toLowerCase();
       return search.every((term) => description.includes(term));
     });
     const filtered = matching.filter((r) => !filters.status || matchesStatus(r, filters.status));

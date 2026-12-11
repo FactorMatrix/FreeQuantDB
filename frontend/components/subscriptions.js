@@ -1,5 +1,5 @@
 import { renderMarkup } from "../vue-workbench.js";
-import { $, categoryLabel, datasetLabel, num, shortTime } from "../ui.js";
+import { $, num, scopeLabel, shortTime } from "../ui.js";
 
 const SECONDS_PER_HOUR = 3600;
 const DEFAULT_INTERVAL = 3 * SECONDS_PER_HOUR;
@@ -115,7 +115,7 @@ export function mountSubscriptionDialog(ctx, dialog, onChange) {
     dialog.dataset.scope = id;
     $("#subscription-title", dialog).textContent = scope ? "数据订阅" : "定时同步目录";
     $("#subscription-scope", form).textContent = scope
-      ? `${datasetLabel(scope)} · ${categoryLabel(scope, "frequency")}` : "仅同步目录";
+      ? scopeLabel(scope) : "仅同步目录";
     fields.schedule.value = body.at ? "daily" : "interval";
     fields.interval.value = (body.interval ?? DEFAULT_INTERVAL) / SECONDS_PER_HOUR;
     fields.at.value = body.at || "";

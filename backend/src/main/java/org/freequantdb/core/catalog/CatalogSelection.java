@@ -40,7 +40,7 @@ public class CatalogSelection implements ManagementDomain {
                 var current = new LinkedHashMap<String, Object>();
                 current.put("name", a.get("dataset"));
                 for (String k :
-                        List.of("name", "kind", "labels", "period_states", "provided_range"))
+                        List.of("name", "kind", "period_states", "provided_range"))
                     if (original.containsKey(k)) current.put(k, original.get(k));
                 current.putAll(CatalogPresentation.object(a, "proposal"));
                 yield current;
@@ -56,10 +56,11 @@ public class CatalogSelection implements ManagementDomain {
                                     + " before its package "
                                     + path);
                     var old = CatalogPresentation.object(records, path);
-                    if (old.isEmpty() || Boolean.TRUE.equals(old.get("hidden"))) {
-                        var visible = new HashMap<String, Object>();
-                        visible.put("digest", old.get("digest"));
+                    if (old.isEmpty() || Boolean.TRUE.equals(old.get("hidden")) || d.containsKey("catalog_labels")) {
+                        var visible = new HashMap<String, Object>(old);
+                        if (!visible.containsKey("digest")) visible.put("digest", null);
                         visible.put("hidden", false);
+                        if (d.containsKey("catalog_labels")) visible.put("catalog_labels", d.get("catalog_labels"));
                         records.put(path, visible);
                     }
                 }

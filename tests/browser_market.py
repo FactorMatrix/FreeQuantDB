@@ -92,9 +92,11 @@ def prepare(root):
     )
     atomic_json(
         mirror / remote_index,
-        dataset("合成镜像行情", list(market_fields("1d")), "instrument", "trading_date")
-        | {"labels": {"market": "样本市场", "asset": "样本股票", "frequency": "样本日频"}},
+        dataset("合成镜像行情", list(market_fields("1d")), "instrument", "trading_date"),
     )
+    atomic_json(mirror / "labels.json", {
+        "market": {"cn": "样本市场"}, "asset": {"stock": "样本股票"}, "frequency": {"1d": "样本日频"},
+    })
     atomic_json(
         mirror / remote_path,
         package("2026-10-08", "2026-10-08", 1200, "magnet:?xt=urn:btih:" + "22" * 20),
@@ -461,7 +463,7 @@ def check_dataset_management_tree(page):
     editor.get_by_role("button", name="关闭", exact=True).click()
     plan = page.locator("#download-dialog")
     etf.get_by_role("button", name="下载", exact=True).click()
-    expect(plan.locator("#download-scope")).to_have_text("cn / etf / base · 1d")
+    expect(plan.locator("#download-scope")).to_have_text("cn / etf / base / 1d")
     plan.get_by_role("button", name="关闭", exact=True).click()
     page.set_viewport_size({"width": 1440, "height": 1000})
 
@@ -473,7 +475,7 @@ def check_dataset_management_tree(page):
     opener = page.get_by_role("button", name="批量下载", exact=True)
     route = page.url
     opener.click()
-    expect(plan.locator("#download-scope")).to_contain_text("合成镜像行情")
+    expect(plan.locator("#download-scope")).to_contain_text("样本市场 / 样本股票 / base / 样本日频")
     expect(plan.locator('[name="year"]')).to_have_value("2026")
     expect(plan.locator('[name="month"]')).to_have_value("10")
     expect(page).to_have_url(route)
@@ -658,7 +660,7 @@ def check_query_catalog_tree(page):
         assert selected.value.ok
         assert parse_qs(urlsplit(selected.value.url).query) == {"dataset": ["cn/stock/base"], "frequency": ["1d"]}
         expect(stock).to_have_attribute("aria-pressed", "true")
-        expect(scope).to_contain_text("合成镜像行情")
+        expect(scope).to_contain_text("样本市场 / 样本股票 / base / 样本日频")
         expect(page.get_by_text("暂无本地数据", exact=True)).to_be_visible()
         expect(query).to_have_count(0)
         assert not requests
@@ -855,6 +857,12 @@ def check_query_instruments(browser, root):
 def check_catalog_tree(browser, root):
     client_root = root / "SYNTHETIC-catalog-tree"
     loopback_config(client_root)
+    atomic_json(client_root / "catalog" / "labels.json", {
+        "market": {"cn": "中国", "xx": "样本境外市场"},
+        "asset": {"etf": "ETF", "stock": "股票"},
+        "data_type": {"base": "基础行情", "nav": "基金净值"},
+        "frequency": {"1d": "日线", "1m": "分钟线"},
+    })
     scopes = {
         "cn/etf/base/1d": "合成基金日线",
         "cn/etf/base/1m": "合成基金分钟",
@@ -907,7 +915,7 @@ def check_catalog_tree(browser, root):
         details_button.click()
         details = page.locator("#coverage-details")
         expect(details).to_be_visible()
-        expect(details.locator("#coverage-selected-name")).to_contain_text(scopes["cn/etf/base/1m"])
+        expect(details.locator("#coverage-selected-name")).to_have_text("中国 / ETF / 基础行情 / 分钟线")
         details.get_by_role("button", name="关闭", exact=True).click()
         expect(details_button).to_be_focused()
         select(coverage_tree, "xx")
@@ -949,7 +957,7 @@ def check_catalog_tree(browser, root):
             box = button.bounding_box()
             assert 0 <= box["x"] and box["x"] + box["width"] <= 390
         rows.get_by_role("button", name="下载", exact=True).click()
-        expect(page.locator("#download-scope")).to_contain_text(scopes["cn/etf/base/1m"])
+        expect(page.locator("#download-scope")).to_have_text("中国 / ETF / 基础行情 / 分钟线")
         page.locator("#download-dialog").get_by_role("button", name="关闭", exact=True).click()
         rows.get_by_role("button", name="订阅", exact=True).click()
         expect(page.locator("#subscription-editor")).to_have_attribute("data-scope", "cn/etf/base/1m")
@@ -1128,7 +1136,7 @@ def main():
                     page.goto(entry)
             assert verified.value.ok and verified.value.json()["active"]
             summary = initial.value.json()
-            expect(page.locator("#overview-datasets")).to_contain_text("合成本地数据")
+            expect(page.locator("#overview-datasets")).to_contain_text("xx / index / constituents / daily")
             if summary.get("snapshot") and summary["snapshot"]["generation"] is None:
                 summary = page.request.get(initial.value.url).json()
             totals = summary["totals"]
@@ -1136,7 +1144,7 @@ def main():
             check_overview_snapshot(browser, client, summary)
             attention = page.get_by_role("region", name="需要处理")
             expect(attention).to_have_count(0)
-            expect(page.locator("#overview-datasets")).not_to_contain_text("合成镜像行情")
+            expect(page.locator("#overview-datasets")).not_to_contain_text("样本市场 / 样本股票 / base / 样本日频")
             overview = page.locator("#overview-datasets")
             expect(overview.get_by_role("columnheader", name="数据层")).to_have_count(0)
             expect(overview).not_to_contain_text("L5 结构行业")
@@ -1176,7 +1184,7 @@ def main():
                 }"""
             )
             page.locator("#dataset-search").fill("index constituents")
-            expect(page.locator("#dataset-table tbody")).to_contain_text("合成本地数据")
+            expect(page.locator("#dataset-table tbody")).to_contain_text("xx / index / constituents / daily")
             expect(page.locator("#dataset-count")).to_have_text("1 个数据范围")
             page.locator("#dataset-search").fill("L5 结构行业")
             expect(page.locator("#dataset-count")).to_have_text("0 个数据范围")
@@ -1185,7 +1193,7 @@ def main():
             page.locator("#asset-filter").select_option("index")
             page.locator("#frequency-filter").select_option("daily")
             expect(page.locator("#dataset-count")).to_have_text("1 个数据范围")
-            expect(table.locator("tbody")).to_contain_text("合成本地数据")
+            expect(table.locator("tbody")).to_contain_text("xx / index / constituents / daily")
             page.locator("#market-filter").select_option("")
             page.locator("#asset-filter").select_option("")
             page.locator("#frequency-filter").select_option("")
@@ -1204,7 +1212,7 @@ def main():
             page.set_viewport_size({"width": 1440, "height": 1000})
             check_dataset_actions(page)
 
-            page.get_by_role("button", name="合成本地数据", exact=True).click()
+            page.get_by_role("button", name="xx / index / constituents / daily", exact=True).click()
             expect(page.locator(".catalog-tree")).to_contain_text("xx")
             expect(page.locator("#context")).to_be_hidden()
             page.locator("#catalog-year").select_option("2026")
@@ -1232,7 +1240,7 @@ def main():
             expect(page.locator("#catalog-refresh-result")).to_contain_text("目录已同步，页面刷新失败")
             page.get_by_role("button", name="校验本地数据").click()
             page.locator('.sidebar [data-page="overview"]').click()
-            expect(page.locator("#overview-datasets")).to_contain_text("合成镜像行情")
+            expect(page.locator("#overview-datasets")).to_contain_text("样本市场 / 样本股票 / base / 样本日频")
             expect(attention).to_have_count(0)
             with refresh_failure(page, "job_status", 400) as calls:
                 page.get_by_role("button", name="更新磁力链接").click()
@@ -1262,7 +1270,7 @@ def main():
             expect(page.locator("#dataset-count")).to_have_text("3 个数据范围")
             page.locator('[data-dataset-status="missing"]').click()
             expect(page.locator("#dataset-count")).to_have_text("1 个数据范围")
-            page.get_by_role("button", name="合成镜像行情", exact=True).click()
+            page.get_by_role("button", name="样本市场 / 样本股票 / base / 样本日频", exact=True).click()
             expect(page.locator(f'[data-package-download="{remote_path}"]')).to_be_enabled()
             page.get_by_role("button", name="批量下载", exact=True).click()
             dialog = page.locator("#download-dialog")
@@ -1298,7 +1306,7 @@ def main():
             page.get_by_role("button", name="关闭同步提示").click()
             expect(page.locator("#catalog-refresh-result")).to_be_hidden()
             page.locator('.sidebar [data-page="overview"]').click()
-            expect(page.locator("#overview-datasets")).to_contain_text("合成镜像行情")
+            expect(page.locator("#overview-datasets")).to_contain_text("样本市场 / 样本股票 / base / 样本日频")
             page.screenshot(path=str(root / "04-failed-refresh.png"), full_page=True)
             page.locator('[data-open-dataset="cn/etf/base"]').click()
             page.get_by_role("tab", name="字段").click()

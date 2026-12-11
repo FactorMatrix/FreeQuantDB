@@ -1,5 +1,5 @@
 import { h, renderContent, renderMarkup } from "../vue-workbench.js";
-import { $, $$, categoryLabel, coverageStatusLabels, datasetLabel, empty, esc, num } from "../ui.js";
+import { $, $$, catalogLevels, categoryLabel, coverageStatusLabels, empty, esc, num, scopeLabel } from "../ui.js";
 import { matchesCatalogScope, mountCatalogTree } from "./catalog-tree.js";
 
 const revisionLabel = coverageStatusLabels.revision;
@@ -72,7 +72,7 @@ function timelineCell(row, level, title, yearAxis) {
       ${period === lastPeriod ? "" : 'tabindex="-1"'} aria-haspopup="dialog" aria-controls="coverage-details"
       aria-label="${esc(detail)}" title="${esc(detail)}"></button>`;
   }).join("");
-  const name = `${datasetLabel(row)} · ${categoryLabel(row, "frequency")} · ${title}`;
+  const name = `${scopeLabel(row)} · ${title}`;
   return `<td data-coverage-level="${level}">
     <div class="coverage-timeline-group">
       <button class="coverage-timeline-range" type="button" data-coverage-group="${level}"
@@ -206,10 +206,6 @@ export function bindOverviewCoverage(ctx, root) {
     }
   });
 
-  function rowLabel(row, separator = " · ") {
-    return `${datasetLabel(row)}${separator}${categoryLabel(row, "frequency")}`;
-  }
-
   function showCoverageTotal(filteredRows) {
     const published = filteredRows.reduce((sum, row) => sum + row.published, 0);
     const ready = filteredRows.reduce((sum, row) => sum + (row.counts.local || 0), 0);
@@ -237,7 +233,7 @@ export function bindOverviewCoverage(ctx, root) {
           <th scope="row" class="coverage-row-name">
             <button class="coverage-row-button" type="button" data-coverage-select="${esc(row.scope)}"
               aria-haspopup="dialog" aria-controls="coverage-details">
-              <strong>${esc(rowLabel(row, " / "))}</strong>
+              <strong>${esc(scopeLabel(row))}</strong>
               <span class="coverage-row-meta">${esc(row.scope)}</span>
             </button>
           </th>
@@ -252,7 +248,8 @@ export function bindOverviewCoverage(ctx, root) {
   }
 
   function refreshMatrix(datasets) {
-    const treeChanged = rows.length !== datasets.length || datasets.some((row, i) => row.scope !== rows[i].scope);
+    const treeChanged = rows.length !== datasets.length || datasets.some((row, i) =>
+      row.scope !== rows[i].scope || catalogLevels.some((key) => categoryLabel(row, key) !== categoryLabel(rows[i], key)));
     const periodsChanged = treeChanged || datasets.some((row, i) =>
       coverageLevels.some(([level]) => {
         const before = rows[i].coverage_timeline[level];
@@ -530,7 +527,7 @@ export function bindOverviewCoverage(ctx, root) {
     current = row;
     trigger = button;
     displayed = null;
-    heading.textContent = rowLabel(row);
+    heading.textContent = scopeLabel(row);
     summary.hidden = true;
     renderContent(view);
     const period = button.dataset.coveragePeriod || button.dataset.coverageTarget || String(currentYear);
@@ -599,6 +596,7 @@ export function bindOverviewCoverage(ctx, root) {
         return;
       }
       current = row;
+      heading.textContent = scopeLabel(row);
       if (generationChanged) {
         const focus = activeRequest.focus;
         const { first_year, last_year } = coverageYearBounds(row, currentYear);

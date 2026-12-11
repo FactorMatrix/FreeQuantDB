@@ -1,0 +1,34 @@
+import{E as O,a as o,d as g,g as w,j as $}from"./chunk-V3WDNGLW.js";var m=3600,N=3*m,q=["source","year","month","granularity","allow_daily_fallback"],T=["dataset","frequency","start_date","end_date","interval","at","timezone","download",...q];function S(d,i){return Object.fromEntries(i.filter(l=>d[l]!=null).map(l=>[l,d[l]]))}function A(d){if(!d)return"";let i=d.body,l=[i.enabled===!1?"\u5DF2\u505C\u7528":i.running_job?"\u6B63\u5728\u68C0\u67E5":d.next_run>0?`\u4E0B\u6B21\u68C0\u67E5 ${w(d.next_run*1e3)}`:"\u7B49\u5F85\u9996\u6B21\u68C0\u67E5"];if(i.last_check&&l.push(`\u4E0A\u6B21\u68C0\u67E5 ${w(i.last_check)}`),i.last_error)l.push(i.last_error);else if(i.last_result){let{added:n,updated:t,task_ids:b}=i.last_result;Number.isInteger(n)&&Number.isInteger(t)&&l.push(n+t?`${g(n+t)} \u9879\u65B0\u589E\u6216\u66F4\u65B0`:"\u65E0\u65B0\u589E\u6216\u66F4\u65B0"),b?.length&&l.push(`${g(b.length)} \u4E2A\u4E0B\u8F7D\u4EFB\u52A1`)}return l.join(" \xB7 ")}function R(d,i,l){O(i,`
+    <div class="drawer-top">
+      <h2 id="subscription-title"></h2>
+      <button class="button" id="subscribe-close" type="button">\u5173\u95ED</button>
+    </div>
+    <div class="panel-body">
+      <form id="subscribe-form">
+        <strong id="subscription-scope"></strong>
+        <div class="form-row">
+          <label>\u68C0\u67E5\u65B9\u5F0F<select name="schedule"><option value="interval">\u6309\u95F4\u9694\u68C0\u67E5</option><option value="daily">\u6BCF\u5929\u56FA\u5B9A\u65F6\u95F4</option></select></label>
+          <label id="subscribe-interval">\u95F4\u9694\uFF08\u5C0F\u65F6\uFF09<input name="interval" type="number" min="${10/m}" step="any"></label>
+          <label id="subscribe-at" hidden>\u6BCF\u5929\u65F6\u95F4<input name="at" type="time" step="1"></label>
+          <label id="subscribe-timezone" hidden>\u65F6\u533A<input name="timezone" placeholder="\u5982 Asia/Shanghai"></label>
+        </div>
+        <p class="panel-note"><span id="subscribe-source-label"></span> \xB7 <span id="subscribe-source"></span></p>
+        <p id="subscribe-scope-note" class="panel-note"></p>
+        <label class="check" id="subscribe-existing-download" hidden><input name="download" type="checkbox">\u81EA\u52A8\u4E0B\u8F7D\u6B64\u8303\u56F4\u7684\u6570\u636E\u5305</label>
+        <details class="subscription-range" hidden>
+          <summary>\u56DE\u8865\u65E5\u671F\u8303\u56F4\uFF08\u53EF\u9009\uFF09</summary>
+          <div class="form-row">
+            <label>\u5F00\u59CB\u65E5\u671F<input name="start_date" id="subscription-start" type="date"></label>
+            <label>\u7ED3\u675F\u65E5\u671F<input name="end_date" id="subscription-end" type="date"></label>
+          </div>
+          <small class="muted" id="subscribe-range-note"></small>
+        </details>
+        <p class="panel-note" id="subscribe-status" hidden></p>
+        <p class="error-callout" id="subscribe-error" role="alert" hidden></p>
+        <div class="action-row">
+          <button class="button button-primary" id="subscribe-submit" type="submit"></button>
+          <button class="button" id="subscribe-toggle" type="button" hidden></button>
+          <button class="button" id="subscribe-delete" type="button" hidden>\u5220\u9664\u8BA2\u9605</button>
+        </div>
+      </form>
+    </div>`);let n=o("#subscribe-form",i),t=n.elements,b=o(".subscription-range",n),h=o("#subscribe-toggle",n),f=o("#subscribe-delete",n),v=o("#subscribe-close",i),p=o("#subscribe-error",n),c=new Map,x,r,u,C;function k(){let e=t.schedule.value==="daily";o("#subscribe-interval",n).hidden=t.interval.disabled=e,o("#subscribe-at",n).hidden=t.at.disabled=!e,o("#subscribe-timezone",n).hidden=t.timezone.disabled=!e,t.interval.required=!e,t.at.required=t.timezone.required=e}function z(){let e=!!(r&&t.download.checked);b.hidden=t.start_date.disabled=t.end_date.disabled=!e;let s=o("#subscribe-scope-note",n);s.hidden=!r||!o("#subscribe-existing-download",n).hidden,s.textContent="\u76EE\u5F55\u6709\u65B0\u5305\u6216\u4FEE\u8BA2\u65F6\uFF0C\u81EA\u52A8\u4E0B\u8F7D\u6B64\u8303\u56F4\u7684\u6570\u636E\u3002"}function y(){let e=c.get(u),s=e?.body??{};o("#subscribe-source-label",n).textContent=s.source?"\u4EFB\u52A1\u6307\u5B9A\u6570\u636E\u6E90":"\u5F53\u524D\u6570\u636E\u6E90",o("#subscribe-source",n).textContent=s.source||x||"\u9ED8\u8BA4\u6570\u636E\u6E90",o("#subscribe-submit",n).textContent=e?"\u4FDD\u5B58\u4FEE\u6539":r?"\u4FDD\u5B58\u8BA2\u9605":"\u4FDD\u5B58\u5B9A\u65F6\u540C\u6B65",h.hidden=f.hidden=!e,h.textContent=s.enabled===!1?"\u542F\u7528":"\u505C\u7528",f.textContent=r?"\u5220\u9664\u8BA2\u9605":"\u5220\u9664\u5B9A\u65F6\u4EFB\u52A1";let a=o("#subscribe-status",n);a.hidden=!e,a.textContent=A(e),o("#subscribe-existing-download",n).hidden=!r||!e,z()}function D(e,s){r=e,u=r?`${r.dataset}/${r.frequency}`:"catalog",C=s;let a=c.get(u)?.body??{};i.dataset.scope=u,o("#subscription-title",i).textContent=r?"\u6570\u636E\u8BA2\u9605":"\u5B9A\u65F6\u540C\u6B65\u76EE\u5F55",o("#subscription-scope",n).textContent=r?$(r):"\u4EC5\u540C\u6B65\u76EE\u5F55",t.schedule.value=a.at?"daily":"interval",t.interval.value=(a.interval??N)/m,t.at.value=a.at||"",t.timezone.value=a.timezone||Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC",t.download.checked=!!(r&&(a.download??!0)),t.start_date.value=a.start_date||"",t.end_date.value=a.end_date||"",b.open=!!(a.start_date||a.end_date||a.year),o("#subscribe-range-note",n).textContent=a.year?`\u9650\u5B9A ${a.year} \u5E74${a.month?` ${a.month} \u6708`:""}`:"\u65E5\u671F\u7559\u7A7A\u65F6\u8DDF\u8FDB\u65B0\u53D1\u5E03\u3002",p.hidden=!0,k(),y(),i.showModal(),t.schedule.focus()}function E(){let e=c.get(u)?.body??{},s={...S(e,q),enabled:e.enabled!==!1,download:!!(r&&t.download.checked)};return r&&(s.dataset=r.dataset,s.frequency=r.frequency,t.start_date.value&&(s.start_date=t.start_date.value),t.end_date.value&&(s.end_date=t.end_date.value)),t.schedule.value==="daily"?(s.at=t.at.value,s.timezone=t.timezone.value.trim(),e.interval!=null&&(s.interval=e.interval)):(s.interval=Math.round(t.interval.valueAsNumber*m),e.timezone&&(s.timezone=e.timezone)),s}async function _(e){if(n.inert)return;let s=c.get(u);if(!(e!=="save"&&!s)){n.inert=v.disabled=!0,p.hidden=!0;try{if(e==="remove")await d.act("unsubscribe",{id:u}),c.delete(u);else{let a=e==="save"?E():{...S(s.body,T),enabled:s.body.enabled===!1},M=await d.act("subscribe",a);c.set(u,{...s,id:u,body:a,next_run:M.next_run})}e==="toggle"?y():i.close()}catch(a){p.textContent=a.message,p.hidden=!1;return}finally{n.inert=v.disabled=!1}await d.run(l)}}return t.schedule.onchange=k,t.download.onchange=z,n.onsubmit=e=>{e.preventDefault(),_("save")},h.onclick=()=>_("toggle"),f.onclick=()=>_("remove"),v.onclick=()=>i.close(),i.oncancel=e=>{n.inert&&e.preventDefault()},i.onclose=()=>{i.open||C?.focus({preventScroll:!0})},{open:D,update(e,s){c=new Map(e.map(a=>[a.id,a])),x=s,i.open&&y()}}}export{R as a};

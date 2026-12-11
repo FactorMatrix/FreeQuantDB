@@ -25,11 +25,15 @@ export const shortTime = (value) =>
   value
     ? new Date(value).toLocaleString("zh-CN", { hour12: false })
     : "暂无记录";
+export const catalogLevels = ["market", "asset", "data_type", "frequency"];
 export const categoryLabel = (row, key) => row.labels?.[key] || row[key] || "—";
-export const datasetName = (row) => row.dataset
-  ? ["market", "asset", "data_type"].map((key) => categoryLabel(row, key)).join(" / ") : "—";
-export const datasetLabel = (row) =>
-  row.name && row.name !== row.dataset ? row.name : datasetName(row);
+const displaySegments = (row, path) => path.split("/").map(
+  (part, index) => row.labels?.[catalogLevels[index]] || part,
+);
+export function scopeLabel(row) {
+  const path = row.scope || [row.dataset, row.frequency].filter(Boolean).join("/");
+  return path ? displaySegments(row, path).join(" / ") : "—";
+}
 export function categoryOptions(rows, key) {
   const choices = new Map();
   for (const row of rows) {
@@ -163,7 +167,7 @@ export function datasetOptions(rows, selected) {
   for (const row of rows) {
     const { market, dataset } = row;
     if (!markets.has(market)) markets.set(market, new Map());
-    markets.get(market).set(dataset, `${categoryLabel(row, "asset")} / ${categoryLabel(row, "data_type")}`);
+    markets.get(market).set(dataset, displaySegments(row, dataset).slice(1).join(" / "));
   }
   return categoryOptions(rows, "market")
     .map(

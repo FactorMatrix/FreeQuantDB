@@ -1,4 +1,4 @@
-import{a as ge,b as re,c as le}from"./chunk-YVCPTERM.js";import{a as ve}from"./chunk-TFZDWO7D.js";import{D as ae,E as q,F as he,a,b as Y,c as M,d as K,g as me,p as te,t as G,w as Z}from"./chunk-M44ENVYF.js";function Pe(e,t,d){return`<article class="catalog-source-row" role="listitem" data-catalog-source="${M(e)}">
+import{a as ge,b as re,c as le}from"./chunk-4GBB2L4S.js";import{a as ve}from"./chunk-UHCEOTYG.js";import{D as ae,E as q,F as he,a,b as Y,c as M,d as K,g as me,p as te,t as G,w as Z}from"./chunk-V3WDNGLW.js";function Pe(e,t,d){return`<article class="catalog-source-row" role="listitem" data-catalog-source="${M(e)}">
     <div class="catalog-source-info">
       <div class="catalog-source-address"><span>${M(e)}</span>${t===0?' <span class="catalog-source-default">\u9ED8\u8BA4</span>':""}</div>
       <div class="catalog-source-result" data-source-result role="status"></div>

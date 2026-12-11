@@ -1,5 +1,5 @@
 import { renderContent, renderMarkup } from "../vue-workbench.js";
-import { $, $$, bytes, categoryLabel, datasetLabel, esc, num, packageKind, packagePeriod } from "../ui.js";
+import { $, $$, bytes, esc, num, packageKind, packagePeriod, scopeLabel } from "../ui.js";
 
 const packageLabel = (item) => `${packagePeriod(item)} ${packageKind(item)}`;
 
@@ -17,7 +17,7 @@ export function mountDeleteLocalDialog(ctx, dialog, onDelete) {
         <button class="button" id="delete-local-close" type="button">关闭</button>
       </div>
       <div class="panel-body">
-        <h3>${esc(datasetLabel(row))} · ${esc(categoryLabel(row, "frequency"))}</h3>
+        <h3>${esc(scopeLabel(row))}</h3>
         <p id="delete-local-description">勾选要从本机删除的数据包。同一时期的本地旧版本也会删除，需要时可重新下载。</p>
         ${automatic ? '<p class="muted">此数据集已启用自动下载订阅，后续检查时可能再次下载。</p>' : ""}
         <form id="delete-local-form" aria-describedby="delete-local-description">

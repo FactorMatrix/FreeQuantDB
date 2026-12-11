@@ -94,12 +94,17 @@ def test_catalog_query_accepts_independent_verified_parquet_and_respects_finer_d
     scope = "synthetic/bond-like/observations/observed"
     index_path = dataset_path(scope)
     selected = {"dataset": "synthetic/bond-like/observations", "frequency": "observed"}
+    labels = {"market": "合成市场", "asset": "样例品类", "data_type": "定期观测", "frequency": "分钟观测"}
+    dictionary = {
+        "market": {"synthetic": labels["market"]},
+        "asset": {"bond-like": labels["asset"]},
+        "data_type": {"observations": labels["data_type"]},
+        "frequency": {"observed": labels["frequency"]},
+    }
     index = {
         "schema_version": SCHEMA_VERSION,
         "name": "SYNTHETIC catalogue quotes",
-        "labels": {
-            "market": "合成市场", "asset": "样例品类", "data_type": "定期观测", "frequency": "分钟观测",
-        },
+        "labels": {"market": "旧索引名称"},
         "kind": "market",
         "fields": ["asset code", "observed at", "2", "decimal.value"],
         "instrument_column": "asset code",
@@ -137,6 +142,7 @@ def test_catalog_query_accepts_independent_verified_parquet_and_respects_finer_d
         mirror = tmp_path / "mirror"
         export_public_catalog(author.store, mirror)
         assert (mirror / index_path).is_file()
+        atomic_json(mirror / "labels.json", dictionary)
         relative, _, body = copies[1]
         body["daily_rows"]["2025-03-05"] = 0
         atomic_json(mirror / relative, body)
@@ -155,10 +161,10 @@ def test_catalog_query_accepts_independent_verified_parquet_and_respects_finer_d
             assert client.post("/api/action/gateway_open", json={}).status_code == 200
             schema_response = client.get("/api/console/dataset", params=selected)
             assert schema_response.status_code == 200, schema_response.text
-            assert schema_response.json()["summary"]["labels"] == index["labels"]
+            assert schema_response.json()["summary"]["labels"] == labels
             summary = client.get("/api/console/summary", params={"include_runtime": "false"})
             assert summary.status_code == 200, summary.text
-            assert summary.json()["datasets"][0]["labels"] == index["labels"]
+            assert summary.json()["datasets"][0]["labels"] == labels
             schema = schema_response.json()["schema"]
             assert schema["query_supported"] and schema["time_filter_supported"] and schema["instrument_optional"]
             assert schema["field_order"] == index["fields"] and schema["timezone"] == "Asia/Tokyo"

@@ -107,8 +107,7 @@ def prepare_periods(root):
         {"2024": ["2024-04-15", "2024-10-21"], "20260318": ["2026-03-18"], "20261103": ["2026-11-03"]},
         kind="event",
     )
-    events_index = config.root / "catalog" / dataset_path("xx/stock/finance/events")
-    atomic_json(events_index, json.loads(events_index.read_bytes()) | {"labels": {"frequency": "事件更新"}})
+    atomic_json(config.root / "catalog" / "labels.json", {"frequency": {"events": "事件更新"}})
     calendar_scope = "xx/market/calendar/daily"
     today = date.today()
     current_month = today.strftime("%Y%m")
@@ -821,7 +820,7 @@ def check_loading_retry_and_stale_response(page):
         with page.expect_response(endpoint) as stale:
             held[0].continue_()
         stale.value.finished()
-        expect(details.locator("#coverage-selected-name")).to_contain_text("合成日历")
+        expect(details.locator("#coverage-selected-name")).to_have_text("xx / market / calendar / daily")
         expect(january).to_have_attribute("aria-pressed", "true")
 
         february = details.locator('[data-coverage-month="202502"]')
@@ -1422,7 +1421,7 @@ def check_boards(page, root):
     scope_button(events).click()
     expect(page.locator("#coverage-details:modal")).to_be_visible()
     expect(tile("year", "2026")).to_have_attribute("aria-pressed", "true")
-    expect(page.locator("#coverage-selected-name")).to_contain_text("合成财报事件")
+    expect(page.locator("#coverage-selected-name")).to_have_text("xx / stock / finance / 事件更新")
     expect(coverage.locator("section[data-coverage-stage]")).to_have_count(3)
     tile("month", "202611").click()
     expect(tile("month", "202611")).to_have_attribute("aria-pressed", "true")
@@ -1446,7 +1445,7 @@ def check_boards(page, root):
     expect_years(2003)
     expect(tile("day", today.strftime("%Y%m%d"))).to_have_attribute("aria-pressed", "true")
     expect_archive(tile("year", "2024"))
-    expect(page.locator("#coverage-selected-name")).to_contain_text("合成日历")
+    expect(page.locator("#coverage-selected-name")).to_have_text("xx / market / calendar / daily")
     if today.year != 2026:
         tile("year", "2026").click()
     tile("month", "202602").click()
@@ -1502,7 +1501,7 @@ def check_daily_missing(page):
     dialog = page.locator("#daily-missing-details")
     rows = dialog.locator("#daily-missing-list li[data-scope]")
     events = "xx/stock/finance/events"
-    event_name = "合成财报事件"
+    event_name = "xx / stock / finance / 事件更新"
     expect(card).to_contain_text("已录入 1 / 5")
     expect(card).not_to_contain_text(event_name)
     expect(trigger).to_have_text("缺 4")
@@ -1586,10 +1585,10 @@ def check_daily_missing_batch(page):
         pager = dialog.locator("#daily-missing-pager")
         pager.get_by_role("button", name="下一页", exact=True).tap()
         expect(rows).to_have_count(5)
-        expect(rows.last).to_contain_text("合成缺项数据库 35")
+        expect(rows.last).to_have_text("xx / synthetic / source-35 / 事件更新")
         dialog.locator("#daily-missing-search").fill("数据库 17")
         expect(rows).to_have_count(1)
-        expect(rows.first).to_contain_text("合成缺项数据库 17")
+        expect(rows.first).to_have_text("xx / synthetic / source-17 / 事件更新")
         assert dialog.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
         dialog.get_by_role("button", name="关闭", exact=True).tap()
         expect(dialog).to_be_hidden()

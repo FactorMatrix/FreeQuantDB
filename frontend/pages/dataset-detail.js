@@ -1,6 +1,6 @@
 import { renderMarkup, workbench } from "../vue-workbench.js";
 import {
-  $, $$, bindPager, bytes, categoryLabel, datasetLabel, datasetName, esc, metric, num, options, pager, pill, table,
+  $, $$, bindPager, bytes, esc, metric, num, options, pager, pill, scopeLabel, table,
 } from "../ui.js";
 import { bindPackages, packageColumns } from "../components/packages.js";
 import { mountDetailTree } from "../components/catalog-tree.js";
@@ -100,13 +100,9 @@ export async function detail(ctx) {
   if (!ctx.live()) return;
   const { schema, summary } = data;
   const tab = ctx.state.detailTab || "coverage";
-  const heading = datasetLabel(summary);
-  const categoryPath = datasetName(summary);
-  workbench.title = heading;
+  workbench.title = scopeLabel(summary);
   renderMarkup($("#view"), `
     <div class="dataset-identity">
-      ${categoryPath !== heading ? `<span>${esc(categoryPath)}</span>` : ""}
-      <span class="catalog-frequency">${esc(categoryLabel(summary, "frequency"))}</span>
       <code class="catalog-code">${esc(summary.scope)}</code>${pill(summary.status, statusText(ctx, summary.status))}
       <button type="button" class="button button-small" id="detail-query">查询数据</button>
     </div>

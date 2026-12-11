@@ -1,7 +1,7 @@
 import { renderMarkup } from "../vue-workbench.js";
 import { mountCatalogTree } from "../components/catalog-tree.js";
 import { bindInstrumentPicker } from "../components/instrument-picker.js";
-import { $, $$, categoryLabel, datasetLabel, esc, empty, num, options, pill, table, jsonDetails } from "../ui.js";
+import { $, $$, esc, empty, num, options, pill, scopeLabel, table, jsonDetails } from "../ui.js";
 
 async function selectQueryData(ctx) {
   const selection = ctx.selection();
@@ -93,7 +93,7 @@ export async function query(ctx) {
   ctx.state.querySelection = { dataset, frequency };
   activeScope = scope;
   tree.select(scope);
-  $("#query-scope", view).textContent = `${datasetLabel(data.summary)} · ${categoryLabel(data.summary, "frequency")}`;
+  $("#query-scope", view).textContent = scopeLabel(data.summary);
   if (focusScope === scope) requestAnimationFrame(() => {
     if (ctx.live()) $('[aria-pressed="true"]', directory)?.focus({ preventScroll: true });
   });

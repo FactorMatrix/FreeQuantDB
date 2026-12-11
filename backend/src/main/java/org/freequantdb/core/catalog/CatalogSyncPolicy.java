@@ -72,9 +72,15 @@ public class CatalogSyncPolicy implements ManagementDomain {
         for (var item : remote.entrySet()) {
             String path = item.getKey();
             Object desired = item.getValue(), local = current.get(path);
-            if (desired == null) continue;
             var record = object(previous, path);
             if (Boolean.TRUE.equals(record.get("manual"))) continue;
+            if (desired == null) {
+                if ("labels.json".equals(path) && local != null && Objects.equals(local, record.get("digest"))) {
+                    write.add(path);
+                    records.remove(path);
+                }
+                continue;
+            }
             if (local != null && !Objects.equals(local, desired)
                     && (record.isEmpty() || !Objects.equals(local, record.get("digest")))) continue;
             if (!Objects.equals(local, desired)) write.add(path);
@@ -94,16 +100,16 @@ public class CatalogSyncPolicy implements ManagementDomain {
     }
 
     private static Map<String, Object> labels(Map<String, Object> a) {
-        var d = object(a, "index");
         var defaults = object(a, "defaults");
-        var inline = object(d, "labels");
         var result = new TreeMap<String, Object>();
-        for (var k : defaults.keySet()) {
-            var translated = object(defaults, k).get(d.get(k));
-            if (translated != null && !inline.containsKey(k)) result.put(k, translated);
+        for (var index : CatalogPresentation.objects(a, "indexes")) {
+            var translated = new TreeMap<String, Object>();
+            for (var level : defaults.keySet()) {
+                var label = object(defaults, level).get(index.get(level));
+                if (label != null) translated.put(level, label);
+            }
+            if (!translated.isEmpty()) result.put((String) index.get("path"), translated);
         }
-        if (result.isEmpty()) return Map.of();
-        result.putAll(inline);
         return result;
     }
 
@@ -195,15 +201,11 @@ public class CatalogSyncPolicy implements ManagementDomain {
             boolean matches = Objects.equals(current, e.getValue());
             if (!matches) (current == null ? added : updated).add(p);
             var owner = matches ? record.get("source") : null;
-            records.put(
-                    p,
-                    Map.of(
-                            "digest",
-                            e.getValue(),
-                            "hidden",
-                            false,
-                            "source",
-                            owner == null ? source : owner));
+            var updatedRecord = new HashMap<String, Object>(Map.of(
+                    "digest", e.getValue(), "hidden", false, "source", owner == null ? source : owner));
+            if (owner != null && record.containsKey("catalog_labels"))
+                updatedRecord.put("catalog_labels", record.get("catalog_labels"));
+            records.put(p, updatedRecord);
         }
         for (var p : records.keySet()) {
             var record = object(records, p);

@@ -56,19 +56,12 @@
   list-style: none;
 }
 #daily-missing-list li {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) fit-content(42%);
-  align-items: baseline;
-  gap: 8px;
   padding: 7px 2px;
   border-bottom: 1px solid var(--line);
   overflow-wrap: anywhere;
 }
 #daily-missing-list li:last-child {
   border-bottom: 0;
-}
-#daily-missing-list small {
-  color: var(--muted);
 }
 #daily-missing-pager:empty {
   display: none;

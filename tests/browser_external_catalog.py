@@ -30,9 +30,9 @@ EVENT_LABELS = {
     "data_type": "独立披露",
     "frequency": "按披露更新",
 }
-EVENT_NAME = "模拟市场 & 自建源 / 合成研究 / 独立披露"
-EVENT_TITLE = f"{EVENT_NAME} · {EVENT_LABELS['frequency']}"
-MARKET_TYPE_LABEL = "价差分类（数据集定义）"
+EVENT_TITLE = " / ".join(EVENT_LABELS.values())
+MARKET_TYPE_LABEL = "价差分类（目录定义）"
+MARKET_TITLE = f"{EVENT_LABELS['market']} / curve / {MARKET_TYPE_LABEL} / 5m"
 DAY = "2025-03-03"
 PERIOD = "20250303"
 
@@ -64,7 +64,7 @@ def author_catalog(sender, root):
     }))
     market = publish(sender, root, MARKET, {
         "name": "合成独立价差行情",
-        "labels": {"data_type": MARKET_TYPE_LABEL},
+        "labels": {"data_type": "价差分类（旧索引标签）"},
         "kind": "market",
         "instrument_column": "series_key",
         "time_column": "captured_at",
@@ -80,7 +80,7 @@ def author_catalog(sender, root):
         "asset": {"research": EVENT_LABELS["asset"]},
         "data_type": {
             "disclosure": EVENT_LABELS["data_type"],
-            "spread-observation": "价差分类（目录定义）",
+            "spread-observation": MARKET_TYPE_LABEL,
         },
         "frequency": {"per-event": EVENT_LABELS["frequency"]},
     })
@@ -160,9 +160,8 @@ def verify_fields_and_query(page, receiver, scope, fields):
     dataset, frequency = scope.rsplit("/", 1)
     page.locator('.sidebar [data-page="datasets"]').click()
     dataset_row(page, scope).locator("[data-open-dataset]").click()
+    expect(page.locator("#title")).to_have_text(EVENT_TITLE if scope == EVENT else MARKET_TITLE)
     if scope == EVENT:
-        expect(page.locator("#title")).to_have_text(EVENT_NAME)
-        expect(page.locator(".dataset-identity .catalog-frequency")).to_have_text(EVENT_LABELS["frequency"])
         expect(page.locator(f'[data-tree-frequency="{frequency}"][data-dataset="{dataset}"]')).to_have_text(
             EVENT_LABELS["frequency"]
         )
@@ -174,8 +173,7 @@ def verify_fields_and_query(page, receiver, scope, fields):
     assert schema["query_supported"], f"Installed external dataset remains unqueryable: {scope}"
     assert list(schema["fields"]) == fields
     page.locator("#detail-query").click()
-    if scope == EVENT:
-        expect(page.locator("#query-scope")).to_have_text(EVENT_TITLE)
+    expect(page.locator("#query-scope")).to_have_text(EVENT_TITLE if scope == EVENT else MARKET_TITLE)
     query = page.locator("#query-form")
     expect(query.locator('[name="start"]')).to_have_value(DAY)
     expect(query.locator('[name="end"]')).to_have_value(DAY)
@@ -236,8 +234,8 @@ def check_browser(root):
                 for scope in packages:
                     expect(dataset_row(page, scope)).to_be_visible()
                 event_row = dataset_row(page, EVENT)
-                expect(event_row.locator("[data-open-dataset]")).to_have_text(EVENT_NAME)
-                expect(event_row.locator(".catalog-frequency")).to_have_text(EVENT_LABELS["frequency"])
+                expect(event_row.locator("[data-open-dataset]")).to_have_text(EVENT_TITLE)
+                expect(dataset_row(page, MARKET).locator("[data-open-dataset]")).to_have_text(MARKET_TITLE)
                 event_row.get_by_role("button", name="订阅", exact=True).click()
                 subscription = page.locator("#subscription-editor")
                 expect(subscription.locator("#subscription-scope")).to_have_text(EVENT_TITLE)

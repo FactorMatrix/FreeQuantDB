@@ -56,7 +56,7 @@ def parse_catalog_labels(payload):
 
 def parse_dataset(path, payload):
     identity = manage("manifest.dataset", {"path": path, "payload": payload})
-    return identity | payload
+    return identity | {key: value for key, value in payload.items() if key != "labels"}
 
 
 def validate_rollup(parent_period, rollup):

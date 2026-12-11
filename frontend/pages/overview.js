@@ -1,7 +1,7 @@
 import { renderMarkup } from "../vue-workbench.js";
 import { datasetCols, bindDatasetLinks } from "../components/datasets.js";
 import { bindOverviewCoverage, coverageLegend } from "../components/overview-coverage.js";
-import { $, $$, bindPager, bytes, categoryLabel, datasetLabel, esc, metric, num, packagePeriod, pager, pill, shortTime, table } from "../ui.js";
+import { $, $$, bindPager, bytes, esc, metric, num, packagePeriod, pager, pill, scopeLabel, shortTime, table } from "../ui.js";
 
 const idleTaskStates = new Set(["complete", "cancelled", "failed", "paused"]);
 const previewLength = 8;
@@ -35,8 +35,8 @@ function bindDailyMissing(view, datasets, scopes) {
   function render(offset = 0) {
     const query = search?.value.trim().toLowerCase() || "";
     const matched = query ? entries.filter((entry) => entry.search.includes(query)) : entries;
-    renderMarkup(list, matched.slice(offset, offset + missingPageSize).map(({ scope, name, frequency }) =>
-      `<li data-scope="${esc(scope)}"><span>${esc(name)}</span>${frequency ? `<small>${esc(frequency)}</small>` : ""}</li>`,
+    renderMarkup(list, matched.slice(offset, offset + missingPageSize).map(({ scope, name }) =>
+      `<li data-scope="${esc(scope)}">${esc(name)}</li>`,
     ).join(""));
     list.scrollTop = 0;
     empty.hidden = matched.length > 0;
@@ -50,10 +50,8 @@ function bindDailyMissing(view, datasets, scopes) {
     if (!entries) {
       const byScope = new Map(datasets.map((row) => [row.scope, row]));
       entries = scopes.map((scope) => {
-        const row = byScope.get(scope);
-        const name = row ? datasetLabel(row) : scope;
-        const frequency = row ? categoryLabel(row, "frequency") : "";
-        return { scope, name, frequency, search: `${name} ${frequency} ${scope}`.toLowerCase() };
+        const name = scopeLabel(byScope.get(scope) || { scope });
+        return { scope, name, search: `${name} ${scope}`.toLowerCase() };
       });
     }
     if (search) search.value = "";

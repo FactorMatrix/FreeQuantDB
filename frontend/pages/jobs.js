@@ -5,8 +5,6 @@ import {
   $$,
   bindPager,
   bytes,
-  categoryLabel,
-  datasetLabel,
   empty,
   esc,
   jsonDetails,
@@ -18,6 +16,7 @@ import {
   pill,
   rate,
   reasonText,
+  scopeLabel,
   shortTime,
   table,
 } from "../ui.js";
@@ -32,7 +31,6 @@ const filters = [
 const finishedStates = new Set(["complete", "failed", "cancelled"]);
 const queueLimit = 20;
 const scopeKey = (row) => [row.dataset, row.frequency].filter(Boolean).join("/");
-const scopeLabel = (row) => row.market ? `${datasetLabel(row)} · ${categoryLabel(row, "frequency")}` : scopeKey(row);
 const taskLabel = (state) => ({ waiting_metadata_peers: "等待种子节点", waiting_peers: "等待数据节点" })[state] || label(state);
 
 function taskActions(task) {
