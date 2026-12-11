@@ -263,22 +263,30 @@ public class SnapshotFiles implements ManagementDomain {
                 && HexFormat.of().formatHex(FileOperations.digest(path)).equals(entry.get("sha256"));
     }
 
-    private static Path immutable(Path root, Map<String, Object> entry) throws IOException {
-        return LocalFileEvidence.checked(root, ".state/history/" + identity(entry) + "/" + visible(root, entry).getFileName());
+    static Path immutable(Path root, Map<String, Object> entry) throws IOException {
+        return LocalFileEvidence.checked(root, historyName(entry));
     }
 
-    private static Path metadata(Path root, Map<String, Object> entry) throws IOException {
-        Path file = immutable(root, entry);
-        return LocalFileEvidence.checked(root, root.relativize(file).toString().replace('\\', '/') + ".btmeta");
+    static Path metadata(Path root, Map<String, Object> entry) throws IOException {
+        return LocalFileEvidence.checked(root, historyName(entry) + ".btmeta");
     }
 
-    private static Path visible(Path root, Map<String, Object> entry) throws IOException {
+    static Path visible(Path root, Map<String, Object> entry) throws IOException {
+        return LocalFileEvidence.checked(root, canonicalName(entry));
+    }
+
+    private static String historyName(Map<String, Object> entry) {
+        String file = canonicalName(entry);
+        return ".state/history/" + identity(entry) + "/" + file.substring(file.lastIndexOf('/') + 1);
+    }
+
+    private static String canonicalName(Map<String, Object> entry) {
         String file = (String) entry.get("file");
         String canonical = "data/" + CatalogManifest.filePath(entry.get("dataset") + "/" + entry.get("frequency"),
                 entry.get("period"));
         if (!canonical.equals(file))
             throw new IllegalArgumentException("Invalid snapshot path");
-        return LocalFileEvidence.checked(root, file);
+        return file;
     }
 
     private static String identity(Map<String, Object> entry) {

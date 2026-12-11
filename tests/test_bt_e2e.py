@@ -259,7 +259,6 @@ def test_public_catalog_download_activates_native_bytes_without_a_second_scan(no
     from fqdb import util
     from fqdb.bt import torrents
     from fqdb.publish.catalog import export_public_catalog
-    from fqdb.publish import paths
     from fqdb.backend.services.core import Owner
     from fqdb.validation import files
 
@@ -287,7 +286,7 @@ def test_public_catalog_download_activates_native_bytes_without_a_second_scan(no
     try:
         with monkeypatch.context() as guard:
             guard.setattr(engine, "flushed_for_read", delay_activation_until_released)
-            for module in (paths, util, files):
+            for module in (util, files):
                 guard.setattr(module, "sha256", unexpected_scan)
             guard.setattr(torrents, "verify_pieces", unexpected_scan)
             guard.setattr(files, "verify_pieces", unexpected_scan)

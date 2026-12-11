@@ -4,17 +4,17 @@ from __future__ import annotations
 
 from functools import lru_cache
 from itertools import islice
-from stat import S_ISREG
+from types import SimpleNamespace
 import time
 
 import libtorrent as lt
 
-from fqdb.backend.spring import manage
+from fqdb.backend.spring import manage, wait_native_job
 from fqdb.bt.listen import normalize_listen
 from fqdb.bt.torrents import torrent_cache_path, validate_daily
 from fqdb.publish.paths import resolve_file
-from fqdb.util import FQDBError, safe_path
-from .provision import permits_seed_verification, selected, selected_ids
+from fqdb.util import FQDBError
+from .provision import permits_seed_verification, selected
 
 SEED_RECONCILE_SECONDS = 2
 
@@ -193,51 +193,13 @@ class Seeding:
             self._reconcile_after = 0
 
     def _scan_candidates(self, cfg, native_issues, uploading):
-        active = {e.info_hash: e for e, _ in self.store.active()}
-        cached = self.store.verified_versions()
-        historical = manage("seeding.history", {
-            "active": list(active), "verified": list(cached), "uploading": sorted(uploading),
-            "keepOld": cfg["seed_old_versions"],
-        }) if cached else []
-        entries = active | self.store.entries_by_hash(historical)
-        included = selected_ids(entries.values(), cfg)
-        observations, details = [], {}
-        for identity, entry in entries.items():
-            if identity not in included:
-                continue
-            observation = {"id": identity, "nativeError": identity in native_issues}
-            try:
-                immutable = resolve_file(self.config.root, entry, immutable=True)
-                files = [immutable.stat()]
-                if identity in active:
-                    files.append(safe_path(self.config.root, entry.file).stat())
-                observation["files"] = [
-                    {"regular": S_ISREG(f.st_mode), "size": f.st_size, "mtime": f.st_mtime_ns,
-                     "device": str(f.st_dev), "inode": str(f.st_ino)} for f in files
-                ]
-                observation["metadata"] = torrent_cache_path(self.config.root, entry).is_file()
-                evidence = cached.get(identity)
-                if evidence:
-                    observation["verified"] = {"size": evidence["size"], "mtime": evidence["mtime_ns"]}
-            except FileNotFoundError:
-                observation["error"] = "published_but_local_missing"
-            except (FQDBError, OSError) as exc:
-                observation["error"] = "data_invalid"
-                details[identity] = str(exc)
-            observations.append(observation)
-        rejected = manage("seeding.classify", {"entries": observations}) if observations else {}
-        ready, issues = {}, []
-        for identity, entry in entries.items():
-            if identity not in included:
-                continue
-            if identity not in rejected:
-                ready[identity] = entry
-                continue
-            issue = {"entry": entry.to_dict(), "reason": rejected[identity]}
-            if issue["reason"] == "data_invalid":
-                issue["detail"] = details.get(identity, native_issues.get(identity, ""))
-            issues.append(issue)
-        return ready, issues
+        self.config.check_available()
+        result = wait_native_job("seeding.scan_inventory", {
+            "root": str(self.config.root), "path": str(self.store.path), "native_issues": native_issues,
+            "uploading": sorted(uploading), "keep_old": cfg["seed_old_versions"],
+            "scopes": cfg["provider_scopes"], "start": cfg["provider_start"], "end": cfg["provider_end"],
+        })
+        return {identity: SimpleNamespace(**entry) for identity, entry in result["candidates"].items()}, result["issues"]
 
     def _upload_activity(self, transfers):
         engine = self.owner._engine
@@ -245,11 +207,9 @@ class Seeding:
         if not self.enabled or not candidates or engine is None:
             return {}
         if transfers is None:
-            states = (
-                handle.status() for identity, handle in engine.handles.items()
-                if identity in candidates and identity not in engine.moves and handle.is_valid()
-            )
-            observations = ((s.upload_rate, s.num_peers) for s in states if s.is_seeding)
+            states = engine.statuses(identity for identity in engine.handles
+                                     if identity in candidates and identity not in engine.moves)
+            observations = ((s.upload_rate, s.num_peers) for s in states.values() if s.is_seeding)
         else:
             observations = (
                 (row["upload_rate"], row["peers"]) for row in transfers

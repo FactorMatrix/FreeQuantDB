@@ -52,9 +52,11 @@ public final class LocalFileEvidence {
         }
     }
 
-    private static IllegalArgumentException notRegular() {
-        return new IllegalArgumentException("本地删除只支持普通文件。");
+    static final class NotRegular extends IllegalArgumentException {
+        NotRegular() { super("本地删除只支持普通文件。"); }
     }
+
+    private static NotRegular notRegular() { return new NotRegular(); }
 
     private static Number unsigned(long value) {
         return value >= 0 ? Long.valueOf(value) : new BigInteger(Long.toUnsignedString(value));

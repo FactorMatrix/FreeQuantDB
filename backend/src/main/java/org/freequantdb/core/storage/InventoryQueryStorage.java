@@ -77,7 +77,7 @@ public class InventoryQueryStorage implements ManagementDomain {
         return ids.stream().map(bodies::get).toList();
     }
 
-    private Object byHash(Connection connection, Object ids) throws SQLException, JsonProcessingException {
+    Object byHash(Connection connection, Object ids) throws SQLException, JsonProcessingException {
         if (!(ids instanceof List<?>)) throw new IllegalArgumentException("Invalid package identities");
         var result = new LinkedHashMap<String, Object>();
         try (var statement = connection.prepareStatement(
@@ -111,7 +111,7 @@ public class InventoryQueryStorage implements ManagementDomain {
         return result;
     }
 
-    private Object verified(Connection connection, Object id) throws SQLException {
+    Object verified(Connection connection, Object id) throws SQLException {
         var result = new LinkedHashMap<String, Object>();
         String sql = "SELECT v.*,CASE WHEN b.hash IS NULL THEN 'full' ELSE 'bt' END AS verification "
                 + "FROM verified_versions v LEFT JOIN bt_verified_versions b ON b.hash=v.hash"
@@ -130,7 +130,7 @@ public class InventoryQueryStorage implements ManagementDomain {
         return id == null ? result : result.get(id);
     }
 
-    private Object active(Connection connection, Map<String, Object> args) throws SQLException, JsonProcessingException {
+    Object active(Connection connection, Map<String, Object> args) throws SQLException, JsonProcessingException {
         var sql = new StringBuilder("SELECT e.body,a.verified_at,a.mtime_ns,a.size,"
                 + "CASE WHEN b.hash IS NULL THEN 'full' ELSE 'bt' END AS verification "
                 + "FROM active a JOIN entries e ON e.hash=a.hash "
@@ -149,11 +149,13 @@ public class InventoryQueryStorage implements ManagementDomain {
             try (var rows = statement.executeQuery()) {
                 while (rows.next()) {
                     String body = rows.getString("body");
-                    var entry = mapper.readTree(body);
-                    String first = entry.path("start_date").asText(), last = entry.path("end_date").asText();
-                    if (args.get("first") instanceof String after && !after.isEmpty() && last.compareTo(after) < 0
-                            || args.get("last") instanceof String before && !before.isEmpty() && first.compareTo(before) > 0)
-                        continue;
+                    if (args.get("first") != null || args.get("last") != null) {
+                        var entry = mapper.readTree(body);
+                        String first = entry.path("start_date").asText(), last = entry.path("end_date").asText();
+                        if (args.get("first") instanceof String after && !after.isEmpty() && last.compareTo(after) < 0
+                                || args.get("last") instanceof String before && !before.isEmpty() && first.compareTo(before) > 0)
+                            continue;
+                    }
                     var row = new LinkedHashMap<String, Object>();
                     row.put("body", body);
                     for (String key : List.of("verified_at", "mtime_ns", "size", "verification"))

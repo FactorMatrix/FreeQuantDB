@@ -161,7 +161,16 @@ def test_coverage_api_reads_only_selected_scope_and_never_verifies_payload(data_
         atomic_json(root / "catalog" / relative, _description(size=file.stat().st_size))
         atomic_json(root / "catalog" / package_path(scope, "2026"), _description(first="2026-02-01"))
         atomic_json(root / "catalog" / package_path(scope, "202611"), _description(first="2026-11-01"))
-        monkeypatch.setattr("fqdb.catalog.verification._coverage", lambda *args: pytest.fail("deep scan"))
+        from fqdb.catalog import verification
+
+        run_job = verification.wait_native_job
+
+        def footer_only(operation, arguments):
+            assert operation == "parquet.evidence" and not arguments["deep"]
+            assert arguments["path"] == str(file)
+            return run_job(operation, arguments)
+
+        monkeypatch.setattr(verification, "wait_native_job", footer_only)
         monkeypatch.setattr("fqdb.catalog.verification.atomic_json", lambda *args: pytest.fail("cache write"))
         body = client.get(endpoint, params=params).json()
         assert (body["data_dir"], body["window_start"], body["window_end"], body["scope"]) == (
