@@ -74,7 +74,7 @@ fqdb subscribe cn/stock/base/1d --download
 
 ## 五、数据列表
 
-查看已发布的数据、字段和日期范围。 [数据列表](catalog/README.md#数据列表)
+查看已发布的数据（含ETF、LOF、指数分钟线）、字段和日期范围。 [数据列表](catalog/README.md#数据列表)
 
 ## 六、文档与许可
 
