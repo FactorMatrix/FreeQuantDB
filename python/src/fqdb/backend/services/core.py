@@ -5,7 +5,6 @@ from __future__ import annotations
 from functools import lru_cache
 import logging
 import threading
-import time
 
 from fqdb.bt.java_engine import JavaEngine
 from fqdb.config import Config, DataRootUnavailable
@@ -15,7 +14,7 @@ from fqdb.publish.publisher import Publisher
 from fqdb.schema.base import Dataset
 from fqdb.schema.registry import install_defaults
 from fqdb.backend.repositories.metadata import Store
-from fqdb.backend.spring import manage
+from fqdb.backend.spring import core, manage
 from fqdb.util import FQDBError
 from .actions import dispatch
 from .adapters import UpstreamSources
@@ -61,13 +60,13 @@ class Owner:
         self.closing = False
         self.last_error = None
         self.overview = None
-        self.thread = threading.Thread(target=self.run, name="fqdb-owner", daemon=True)
+        self._tick_callback = None
 
         self.peers = PeerSettings(self)
         self.public_easytier = WindowsPublicEasyTier(self.config, supported=overlay_ip is None)
         self.transfers = Transfers(self)
         self.seeding = Seeding(self)
-        self.easytier_hosts = EasyTierHosts(self.config, self._easytier_seed_target, supported=overlay_ip is None)
+        self.easytier_hosts = EasyTierHosts(self.config, supported=overlay_ip is None)
         self.checks = Checks(self.store, self.lock, self.transfers.activate)
         self.publisher = Publisher(self.store, verify_seed=lambda entry: self.seeding.verify(entry))
         self.catalogs = Catalogs(self)
@@ -84,7 +83,7 @@ class Owner:
         self.internal_jobs = {
             "transfer_prepare": self.transfers.prepare,
         }
-        self.jobs = Jobs(self.store, self.execute_job)
+        self.jobs = Jobs(self.store, self.execute_job, data_root=self.config.root)
         self.subscriptions = Subscriptions(self)
         self.internal_jobs["subscription_check"] = self.subscriptions.check
 
@@ -96,21 +95,14 @@ class Owner:
                 if not self.running:
                     raise FQDBError("The data worker has stopped")
                 self._engine = JavaEngine(self.config.root, self.config.read(), overlay_ip=self.overlay_ip)
+                if self._tick_callback is not None:
+                    manage("worker.tick_bind", {"callback": self._tick_callback, "session": self._engine._id})
+                self.sync_seed_authorization()
             return self._engine
 
-    def _easytier_seed_target(self):
-        with self.lock:
-            engine = self._engine
-            if (
-                self.closing or not self.seeding.enabled or engine is None or not engine.loopback_tcp_port
-                or not engine.session.is_listening()
-            ):
-                return None
-            for identity in engine.uploads:
-                handle = engine.handles.get(identity)
-                if handle is not None and handle.is_valid() and handle.status().is_seeding:
-                    return "127.0.0.1", engine.loopback_tcp_port
-            return None
+    def sync_seed_authorization(self):
+        session = self._engine._id if self._engine is not None and self.seeding.enabled and not self.closing else None
+        self.easytier_hosts.authorize(session)
 
     def set_gateway(self, enabled):
         with self.lock:
@@ -161,6 +153,7 @@ class Owner:
                 if decision["status"] == "kept":
                     return decision
                 if decision["status"] == "draining":
+                    self.subscriptions.drain()
                     self.background_draining = True
                     return decision
                 self.lifecycle_stopping = True
@@ -191,46 +184,78 @@ class Owner:
         return any(observe[name]() for name in checks)
 
     def start(self):
-        self.thread.start()
+        with self.lock:
+            if self._tick_callback is None:
+                self._tick_callback = core.register_job_callback(self._background_step)
+                self._start_tick()
         self.public_easytier.restore()
+
+    def _start_tick(self):
+        manage("worker.tick_start", {"callback": self._tick_callback, "root": str(self.config.root),
+                                     "session": self._engine._id if self._engine is not None else None})
+
+    def restart_tick(self):
+        """Reattach this authorized owner after its private JVM was restarted."""
+        with self.lock:
+            if not self.running or self.closing or self._tick_callback is None:
+                return
+            self._engine = None
+            self.jobs._open()
+            if self.subscriptions.active_requested:
+                self.subscriptions.activate_background()
+            self.seeding.clear_candidates()
+            self.seeding.native_issues.clear()
+            self.seeding._invalidate()
+            self.seeding._restore_pending = self.seeding.enabled
+            self.transfers.restart()
+            self.peers._applied_upload_limit = None
+            self._start_tick()
 
     def close(self):
         with self.lock:
             self.closing = True
+            self.subscriptions.drain()
             self.seeding.deactivate()
         self.public_easytier.close()
         self.easytier_hosts.close()
         # Active publication jobs still need native alerts while draining.
         self.jobs.close()
+        self.subscriptions.close()
         self.running = False
-        if self.thread.is_alive():
-            self.thread.join(timeout=30)
+        if self._tick_callback is not None:
+            try:
+                manage("worker.tick_close", {"callback": self._tick_callback})
+            finally:
+                core.unregister_job_callback(self._tick_callback)
+                self._tick_callback = None
         with self.lock:
+            self.seeding.clear_candidates()
             if self._engine is not None:
                 self._engine.close()
 
-    def run(self):
-        while self.running:
-            try:
-                self.config.check_available()
-                self.seeding.refresh_candidates()
-                with self.lock:
-                    self.tick()
-            except DataRootUnavailable as exc:
-                self.last_error = str(exc)
-                self.running = False
-                if handler := getattr(self, "storage_unavailable", None):
-                    handler(exc)
-                log.error("%s", exc)
+    def _background_step(self, request):
+        try:
+            if not self.running:
                 return
-            except Exception as exc:
-                self.last_error = str(exc)
-                log.exception("Service tick failed")
-            time.sleep(0.1)
+            if "root_error" in request:
+                raise DataRootUnavailable(request["root_error"])
+            self.seeding.refresh_candidates()
+            with self.lock:
+                if self.running:
+                    self.tick(polled=request.get("polled"), schedule_due=request["schedule_due"])
+        except DataRootUnavailable as exc:
+            self.last_error = str(exc)
+            self.running = False
+            if handler := getattr(self, "storage_unavailable", None):
+                handler(exc)
+            log.error("%s", exc)
+        except Exception as exc:
+            self.last_error = str(exc)
+            log.exception("Service tick failed")
 
-    def tick(self):
+    def tick(self, *, polled=None, schedule_due=True):
         if self._engine is not None:
-            self._engine.poll()
+            self._engine.poll(include_downloads=False, collected=polled == self._engine._id)
         plan = _worker_plan(
             "worker.tick", closing=self.closing, stopping=getattr(self, "lifecycle_stopping", False),
             native=self._engine is not None, gateway=self.gateway_enabled,
@@ -238,7 +263,8 @@ class Owner:
         )
         if not plan["schedule"]:
             return
-        self.subscriptions.schedule(manual_provider=plan["manual_provider"])
+        if schedule_due:
+            self.subscriptions.schedule(manual_provider=plan["manual_provider"])
         if not (plan["transfer"] or self._engine is not None or self._work_present(plan["checks"])):
             return
         self.transfers.tick(self.config.read())
@@ -313,25 +339,12 @@ class Owner:
 
     def transfer_status(self):
         with self.lock:
-            result = []
-            for identity, state in self._engine.statuses().items() if self._engine is not None else []:
-                result.append(
-                    {
-                        "id": identity,
-                        "seeding": state.is_seeding,
-                        "progress": float(state.progress),
-                        "peers": state.num_peers,
-                        "upload_rate": state.upload_rate,
-                        "download_rate": state.download_rate,
-                        "uploaded": max(state.all_time_upload, state.total_payload_upload),
-                    }
-                )
-            return result
+            return self._engine._call("transfers") if self._engine is not None else []
 
     def status(self):
         with self.lock:
-            transfers = self.transfer_status()
-            provision = self.seeding.status(transfers)
+            activity = self.seeding.overview(include_transfers=True)
+            transfers, provision = activity["transfers"], activity["provision"]
             return {
                 "data_dir": str(self.config.root),
                 "background_active": self.background_active,

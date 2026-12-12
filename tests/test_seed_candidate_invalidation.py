@@ -2,9 +2,7 @@
 
 import os
 import time
-from types import SimpleNamespace
 
-import libtorrent as lt
 import pytest
 
 from fqdb.bt.torrents import torrent_cache_path
@@ -26,24 +24,30 @@ def test_completion_is_announced_after_staging_cleanup(data_root, monkeypatch, c
         staging = runtime_path(data_root, "staging") / identity / final.name
         staging.parent.mkdir()
         os.link(final, staging)
-        handle = SimpleNamespace(torrent_file=lambda: lt.torrent_info(str(torrent_cache_path(data_root, entry))))
-        monkeypatch.setattr(owner.seeding, "wants_seed", lambda _: False)
+        if cleanup_error and (not hasattr(os, "geteuid") or os.geteuid() == 0):
+            pytest.skip("staging-directory permission denial requires an unprivileged POSIX account")
+        engine = owner.engine
+        handle = engine.add(identity, torrent_cache_path(data_root, entry), staging.parent)
+        deadline = time.monotonic() + 10
+        while not (handle.status().is_seeding and engine.flushed_for_read(identity, handle)):
+            assert time.monotonic() < deadline, "Native torrent did not finish flushing"
+            engine.poll()
+            time.sleep(0.02)
+        if cleanup_error:
+            staging.parent.chmod(0o555)
         events = []
-
-        def remove(_):
-            events.append("cleanup")
-            if cleanup_error:
-                raise OSError("synthetic cleanup failure")
 
         def completed():
             assert owner.store.task(identity)["status"] == "complete"
             assert staging.exists() == cleanup_error
             events.append("complete")
 
-        monkeypatch.setattr(owner.engine, "remove", remove)
         monkeypatch.setattr(owner, "invalidate_overview", completed)
-        owner.transfers.finish_file(owner.store.task(identity), handle, SimpleNamespace(save_path=str(staging.parent)))
-        assert events == ["cleanup", "complete"]
+        try:
+            owner.transfers.finish_file(identity)
+        finally:
+            staging.parent.chmod(0o755)
+        assert events == ["complete"]
         assert final.exists()
     finally:
         owner.close()

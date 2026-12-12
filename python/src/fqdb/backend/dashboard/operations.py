@@ -21,7 +21,8 @@ class OperationViews:
 
     def runtime(self):
         with self.owner.lock:
-            transfers = self.owner.transfer_status()
+            activity = self.owner.seeding.overview(include_transfers=True)
+            transfers = activity["transfers"]
             if transfers:
                 entries = self.store.entries_by_hash(t["id"] for t in transfers)
                 for transfer in transfers:
@@ -35,7 +36,7 @@ class OperationViews:
                     )
             return {
                 "provider": self.owner.seeding.enabled,
-                "provision": self.owner.seeding.status(transfers),
+                "provision": activity["provision"],
                 "provider_issues": self.owner.seeding.issues,
                 "settings": self.owner.config.read(),
                 "transfers": transfers,
@@ -50,12 +51,7 @@ class OperationViews:
         return self.store.reports()
 
     def logs(self):
-        path = runtime_path(self.owner.config.root, "logs") / "service.log"
-        if not path.exists():
-            return {"text": "Foreground service: logs are written to its terminal"}
-        with path.open("rb") as stream:
-            stream.seek(max(0, path.stat().st_size - 32000))
-            return {"text": stream.read().decode(errors="replace")}
+        return manage("worker.logs", {"root": str(self.owner.config.root), "foreground": True})
 
     def layout(self, **filters):
         root = self.store.root

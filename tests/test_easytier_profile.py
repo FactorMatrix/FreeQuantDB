@@ -11,9 +11,9 @@ import tomllib
 import pytest
 
 from fqdb.config import Config
-from fqdb.catalog.remote import MirrorRequestError
-from fqdb.catalog.magnet import OFFICIAL_SOURCE, MagnetCatalog
-from fqdb.easytier.supervisor import _core_config, _node, _profile
+from fqdb.catalog.magnet import OFFICIAL_SOURCE
+from easytier_probes import _core_config, _node
+from fqdb.easytier.profile import load_profile as _profile
 from fqdb.easytier.public import _public_config, read_public_config
 from fqdb.easytier.worker import initialize
 from fqdb.backend.services.core import Owner
@@ -489,23 +489,13 @@ def test_public_configuration_uses_github_archive_fallback(
 ):
     public = {"schema_version": 1, "bootstrap": ["tcp://relay.example:11010"]}
     requests = serve_github_snapshot(
-        monkeypatch, {"easytier.json": json.dumps(public).encode()}, raw_unavailable=True,
+        monkeypatch, {"easytier.json": json.dumps(public).encode()}, raw_unavailable=True, archive_failures=network_failures,
     )
-    read_remote = MagnetCatalog._read_remote
-    attempts = []
-
-    def interrupted(source, read):
-        attempts.append(source)
-        if len(attempts) <= network_failures:
-            raise FQDBError("GitHub archive fallback failed") from MirrorRequestError("TLS connection closed")
-        return read_remote(source, read)
-
-    monkeypatch.setattr(MagnetCatalog, "_read_remote", staticmethod(interrupted))
     monkeypatch.setenv("FQDB_DEFAULT_CATALOG_SOURCE", OFFICIAL_SOURCE)
     owner = Owner(Config(empty_data_root / "reader"))
     try:
         assert owner.dispatch("easytier_public_refresh", {}) == {"public_config": public | {"join_supported": False}}
-        assert len(attempts) == network_failures + 1
+        assert requests.count("https://codeload.github.com/FactorMatrix/FreeQuantDB/zip/main") >= network_failures + 1
         assert requests[0] == OFFICIAL_SOURCE.removesuffix("index.json") + "easytier.json"
         assert requests[1] == "https://codeload.github.com/FactorMatrix/FreeQuantDB/zip/main"
     finally:

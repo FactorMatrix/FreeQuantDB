@@ -56,7 +56,10 @@ public class TorrentJobs implements ManagementDomain {
             throw new IllegalArgumentException("Invalid torrent metadata arguments");
         }
         Path path = Path.of(name).toAbsolutePath();
-        return jobs.submit(() -> create(path, pieceSize, creator));
+        return jobs.submit(() -> {
+            var torrent = create(path, pieceSize, creator);
+            return Map.of("identity", torrent.identity(), "metadata", Base64.getEncoder().encodeToString(torrent.bytes()));
+        });
     }
 
     private Object submitVerification(Map<String, Object> args) {
@@ -66,10 +69,12 @@ public class TorrentJobs implements ManagementDomain {
         }
         Path path = Path.of(name).toAbsolutePath();
         byte[] metadata = Base64.getDecoder().decode(encoded);
-        return jobs.submit(() -> verify(path, metadata));
+        return jobs.submit(() -> Map.of("valid", verify(path, metadata)));
     }
 
-    private static Map<String, Object> create(Path path, int pieceSize, String creator) {
+    public record Metadata(String identity, byte[] bytes) {}
+
+    public static Metadata create(Path path, int pieceSize, String creator) {
         try {
             byte[] metadata = new TorrentBuilder()
                     .path(path.toFile())
@@ -78,25 +83,25 @@ public class TorrentJobs implements ManagementDomain {
                     .creator(creator)
                     .generate().entry().bencode();
             try (TorrentInfo info = new TorrentInfo(metadata)) {
-                return Map.of("identity", info.infoHashV1().toHex(), "metadata", Base64.getEncoder().encodeToString(metadata));
+                return new Metadata(info.infoHashV1().toHex(), metadata);
             }
         } catch (Exception error) {
             throw new CompletionException(error);
         }
     }
 
-    private static Map<String, Object> verify(Path path, byte[] metadata) {
+    public static boolean verify(Path path, byte[] metadata) {
         try (TorrentInfo info = new TorrentInfo(metadata)) {
             var files = info.files();
             int contentIndex = -1;
             for (int index = 0; index < files.numFiles(); index++) {
                 if (files.padFileAt(index)) continue;
                 if (contentIndex != -1 || files.fileFlags(index).and_(FileStorage.FLAG_SYMLINK).nonZero())
-                    return Map.of("valid", false);
+                    return false;
                 contentIndex = index;
             }
             if (contentIndex < 0 || Files.size(path) != files.fileSize(contentIndex)) {
-                return Map.of("valid", false);
+                return false;
             }
             // Checking runs in an isolated native session with all discovery and connections disabled.
             info.clearTrackers();
@@ -141,7 +146,7 @@ public class TorrentJobs implements ManagementDomain {
                 var error = new error_code();
                 session.swig().add_torrent(params.swig(), error);
                 if (error.value() != 0) throw new IllegalStateException(error.message());
-                return Map.of("valid", verdict.join());
+                return verdict.join();
             } finally {
                 session.stop();
             }

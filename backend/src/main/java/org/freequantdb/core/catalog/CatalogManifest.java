@@ -186,6 +186,10 @@ public class CatalogManifest implements ManagementDomain {
         }
     }
 
+    static final String ROLLUP_FORMAT = "fqdb-parquet-v1";
+    static final String ROLLUP_ARROW = "26.0.1";
+    static final int ROLLUP_PIECE_SIZE = 262144;
+
     public record Period(String kind, LocalDate start, LocalDate end) {}
 
     public static Period bounds(Object raw) {
@@ -247,7 +251,7 @@ public class CatalogManifest implements ManagementDomain {
         return identity(p.substring(0, p.length() - 11));
     }
 
-    private static void labels(Object value) {
+    static void labels(Object value) {
         var input =
                 fields(
                         value,
@@ -330,7 +334,7 @@ public class CatalogManifest implements ManagementDomain {
         return id;
     }
 
-    private static List<?> rollup(Object parent, Object recipe) {
+    static List<?> rollup(Object parent, Object recipe) {
         require(
                 parent instanceof String p && (p.length() == 4 || p.length() == 6),
                 "Rollups require a year or month parent");
@@ -343,9 +347,9 @@ public class CatalogManifest implements ManagementDomain {
                         Set.of(),
                         "Invalid rollup recipe fields");
         require(
-                "fqdb-parquet-v1".equals(roll.get("format"))
-                        && "26.0.1".equals(roll.get("pyarrow"))
-                        && equalsInt(roll.get("piece_size"), 262144),
+                ROLLUP_FORMAT.equals(roll.get("format"))
+                        && ROLLUP_ARROW.equals(roll.get("pyarrow"))
+                        && equalsInt(roll.get("piece_size"), ROLLUP_PIECE_SIZE),
                 "Unsupported rollup writer or piece size");
         require(
                 roll.get("inputs") instanceof List<?> parts
@@ -488,7 +492,7 @@ public class CatalogManifest implements ManagementDomain {
         return result;
     }
 
-    private static void root(Object raw) {
+    static void root(Object raw) {
         var p =
                 fields(
                         raw,

@@ -93,7 +93,8 @@ public final class InventoryRevisions implements ManagementDomain {
             require(
                     prior.get("size") == null
                             || incoming.get("size") == null
-                            || Objects.equals(prior.get("size"), incoming.get("size")),
+                            || prior.get("size") instanceof Number aSize && incoming.get("size") instanceof Number bSize
+                                    && aSize.toString().equals(bSize.toString()),
                     CONFLICT);
             boolean oldSparse = Boolean.TRUE.equals(prior.get("sparse"));
             base = "prior";

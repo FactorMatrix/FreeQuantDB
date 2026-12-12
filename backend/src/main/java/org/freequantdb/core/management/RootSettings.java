@@ -3,8 +3,6 @@ package org.freequantdb.core.management;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.freequantdb.core.files.FileOperations;
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.storage.LocalFileEvidence;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -21,52 +19,64 @@ import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 
 @Service
-public final class RootSettings implements ManagementDomain {
+public final class RootSettings {
     private static final List<String> POSITIVE = List.of("max_active", "connections_limit", "peer_timeout", "retry_interval");
     private static final List<String> NONNEGATIVE = List.of("upload_limit", "download_limit", "max_retries");
     private final Map<String, Object> defaults;
     private final ObjectMapper mapper;
-    private final AsyncOperations jobs;
 
-    public RootSettings(ObjectMapper mapper, AsyncOperations jobs) throws IOException {
+    public RootSettings(ObjectMapper mapper) throws IOException {
         this.mapper = mapper;
-        this.jobs = jobs;
         try (var stream = RootSettings.class.getResourceAsStream("/org/freequantdb/core/root-settings.json")) {
             defaults = mapper.readValue(stream, new TypeReference<>() {});
         }
     }
 
-    @Override public Set<String> operations() {
-        return Set.of("settings.read", "settings.write", "settings.remember_storage");
+    private record Cached(byte[] bytes, Map<String, Object> settings) {}
+    private final Map<Path, Cached> recent = new LinkedHashMap<>(32, 0.75f, true);
+
+    public Map<String, Object> readAt(Path file) throws IOException {
+        byte[] bytes;
+        try { bytes = Files.readAllBytes(file); }
+        catch (NoSuchFileException missing) { return defaults; }
+        synchronized (recent) {
+            Cached cached = recent.get(file);
+            if (cached != null && java.util.Arrays.equals(cached.bytes(), bytes)) return cached.settings();
+            var merged = settings(decode(bytes), Map.of());
+            recent.put(file, new Cached(bytes, merged));
+            if (recent.size() > 32) recent.remove(recent.keySet().iterator().next());
+            return merged;
+        }
     }
 
-    @Override public Object handle(String operation, Map<String, Object> args) {
-        if (operation.equals("settings.read")) return settings(cast(args.get("saved")), Map.of());
-        return jobs.submit(() -> {
-            try {
-                if (operation.equals("settings.remember_storage")) return remember(args);
-                Path root = Path.of((String) args.get("root")).toAbsolutePath().normalize();
-                Path file = LocalFileEvidence.checked(root, ".state/config.json");
-                var values = settings(readDocument(file), cast(args.get("updates")));
-                FileOperations.writeAtomic(file, mapper.writeValueAsBytes(values), false);
-                return Map.of("settings", values);
-            } catch (IOException error) {
-                throw new IllegalArgumentException("Settings could not be saved: " + error.getMessage(), error);
-            }
-        });
+    private Map<String, Object> decode(byte[] bytes) throws IOException {
+        Map<String, Object> document = mapper.readerFor(new TypeReference<Map<String, Object>>() {})
+                .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readValue(bytes);
+        if (document == null) throw new IOException("Expected a settings object");
+        return document;
     }
+
+    public Map<String, Object> writeAt(Path file, Map<String, Object> updates) throws IOException {
+        return writeAt(file, readDocument(file), updates);
+    }
+
+    public Map<String, Object> writeAt(Path file, Map<String, Object> saved, Map<String, Object> updates) throws IOException {
+        var values = settings(saved, updates);
+        FileOperations.writeAtomic(file, mapper.writeValueAsBytes(values), false);
+        return values;
+    }
+
+    public byte[] defaultDocument() throws IOException { return mapper.writeValueAsBytes(defaults); }
 
     private Map<String, Object> readDocument(Path file) throws IOException {
-        try (var input = Files.newInputStream(file)) {
-            Map<String, Object> document = mapper.readValue(input, new TypeReference<>() {});
-            if (document == null) throw new IOException("Expected a settings object in " + file);
-            return document;
+        try {
+            return decode(Files.readAllBytes(file));
         } catch (NoSuchFileException absent) {
             return new LinkedHashMap<>();
         }
     }
 
-    private Map<String, Object> remember(Map<String, Object> args) throws IOException {
+    public Map<String, Object> remember(Map<String, Object> args) throws IOException {
         Path file = Path.of((String) args.get("path")).toAbsolutePath().normalize();
         String root = (String) args.get("root"), alias = (String) args.get("alias");
         Object identity = args.get("identity");
@@ -113,8 +123,8 @@ public final class RootSettings implements ManagementDomain {
                 throw new IllegalArgumentException(key + " must be boolean");
         if (updates.containsKey("easytier_profile_id") && !(updates.get("easytier_profile_id") instanceof String id
                 && id.matches("public|[0-9a-f]{32}"))) throw new IllegalArgumentException("EasyTier 组网配置编号无效。");
-        if (updates.containsKey("peer_nodes")) checkNodes(updates.get("peer_nodes"));
         result.putAll(updates);
+        if (updates.containsKey("peer_nodes")) result.put("peer_nodes", nodes(updates.get("peer_nodes")));
         return result;
     }
 
@@ -128,9 +138,10 @@ public final class RootSettings implements ManagementDomain {
                 (minimum == 0 ? " must be a nonnegative integer" : " must be a positive integer"));
     }
 
-    private static void checkNodes(Object value) {
+    private static List<Map<String, Object>> nodes(Object value) {
         if (!(value instanceof List<?> rows)) throw new IllegalArgumentException("Peer nodes must be a list of node records");
         var seen = new HashSet<List<?>>();
+        var normalized = new java.util.ArrayList<Map<String, Object>>();
         for (Object row : rows) {
             if (!(row instanceof Map<?, ?> n) || !n.keySet().equals(Set.of("ip", "port", "enabled", "note")))
                 throw new IllegalArgumentException("Invalid peer node fields");
@@ -139,7 +150,10 @@ public final class RootSettings implements ManagementDomain {
             if (!(n.get("enabled") instanceof Boolean)) throw new IllegalArgumentException("Peer enabled must be a boolean");
             if (!(n.get("note") instanceof String note) || note.codePointCount(0, note.length()) > 240)
                 throw new IllegalArgumentException("Peer note must be a string of at most 240 characters");
-            if (!seen.add(List.of(n.get("ip"), port))) throw new IllegalArgumentException("Duplicate peer node");
+            String ip = org.freequantdb.core.network.IpAddress.canonical(n.get("ip"));
+            if (!seen.add(List.of(ip, port))) throw new IllegalArgumentException("Duplicate peer node");
+            normalized.add(Map.of("ip", ip, "port", port, "note", note, "enabled", n.get("enabled")));
         }
+        return normalized;
     }
 }

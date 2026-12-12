@@ -92,9 +92,9 @@ def test_uncertified_writer_keeps_packages_without_hiding_children(data_root, mo
     dates = ["2010-01-04", "2010-01-06"]
     store, dataset, pub = setup_store(data_root, dates, calendar=["2009-12-31", *dates, "2010-02-02"])
     pub.publish(dataset, "1d", market_frame(days=dates))
-    import fqdb.publish.publisher as publisher
+    import pyarrow as pa
 
-    monkeypatch.setattr(publisher, "ROLLUP_PYARROW", "unsupported-test-version")
+    monkeypatch.setattr(pa, "cpp_version", "unsupported-test-version")
     pub.aggregate(dataset, "1d", "month", "201001", complete=True)
     assert "rollup" not in package(store, "201001")
     mirror = data_root / "uncertified-mirror"

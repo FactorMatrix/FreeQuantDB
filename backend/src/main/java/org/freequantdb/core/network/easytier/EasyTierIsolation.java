@@ -89,7 +89,7 @@ public class EasyTierIsolation implements ManagementDomain {
         return new IllegalArgumentException("An explicit unicast EasyTier IPv4 address is required");
     }
 
-    private static String format(long ip) {
+    static String format(long ip) {
         return "%d.%d.%d.%d".formatted(ip >> 24, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255);
     }
 

@@ -5,6 +5,9 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectReader;
 import org.freequantdb.core.management.ManagementDomain;
+import org.freequantdb.core.catalog.CatalogMirrorSync;
+import org.freequantdb.core.catalog.CatalogEdits;
+import org.freequantdb.core.jobs.AsyncOperations;
 import org.freequantdb.core.network.NetworkProfiles;
 import org.springframework.stereotype.Service;
 
@@ -19,26 +22,54 @@ public final class EasyTierPublicConfig implements ManagementDomain {
     private static final int MAX_CATALOG = 32 * 1024 * 1024;
     private final ObjectReader json;
     private final NetworkProfiles profiles;
+    private final CatalogMirrorSync mirror;
+    private final CatalogEdits catalog;
+    private final AsyncOperations jobs;
+    private final ObjectMapper mapper;
 
-    public EasyTierPublicConfig(ObjectMapper mapper, NetworkProfiles profiles) {
+    public EasyTierPublicConfig(ObjectMapper mapper, NetworkProfiles profiles, CatalogMirrorSync mirror,
+                              CatalogEdits catalog, AsyncOperations jobs) {
+        this.mapper = mapper;
+        this.mirror = mirror;
+        this.catalog = catalog;
+        this.jobs = jobs;
         this.json = mapper.readerFor(Object.class).with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
                 .with(StreamReadFeature.STRICT_DUPLICATE_DETECTION.mappedFeature());
         this.profiles = profiles;
     }
 
     @Override public Set<String> operations() {
-        return Set.of("network.read_public_config", "network.public_refresh_source");
+        return Set.of("network.read_public_config", "network.public_refresh_source", "network.fetch_public_config", "network.store_public_config");
     }
 
     @Override public Object handle(String operation, Map<String, Object> args) {
         return switch (operation) {
             case "network.read_public_config" -> read(Path.of((String) args.get("directory")));
             case "network.public_refresh_source" -> refreshSource(args);
+            case "network.fetch_public_config" -> jobs.submit(() -> {
+                try {
+                    byte[] bytes = mirror.readComponent(null, args, "easytier.json");
+                    Object config = json.readValue(bytes);
+                    return Map.of("value", profiles.handle("network.public_config", java.util.Collections.singletonMap("config", config)));
+                } catch (IOException error) {
+                    throw new IllegalArgumentException("无法读取公共组网目录：" + error.getMessage(), error);
+                }
+            });
+            case "network.store_public_config" -> jobs.submit(() -> {
+                try {
+                    Object config = args.get("config");
+                    catalog.replaceComponent(Path.of((String) args.get("root")), "easytier.json",
+                            mapper.writerWithDefaultPrettyPrinter().writeValueAsBytes(config), (String) args.get("source"));
+                    return Map.of("public_config", profiles.handle("network.public_summary", Map.of("config", config)));
+                } catch (IOException error) {
+                    throw new IllegalArgumentException("无法保存公共组网目录：" + error.getMessage(), error);
+                }
+            });
             default -> throw new IllegalArgumentException("Unknown EasyTier public configuration operation");
         };
     }
 
-    private Object read(Path directory) {
+    Object read(Path directory) {
         try {
             directory = directory.toAbsolutePath().normalize();
             boolean canonical = directory.getFileName() != null && directory.getFileName().toString().equals(".state");

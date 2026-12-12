@@ -83,7 +83,7 @@ public class MirrorCatalog implements ManagementDomain {
         }
     }
 
-    private Map<String, Object> read(Map<String, Object> args) throws IOException {
+    Map<String, Object> read(Map<String, Object> args) throws IOException {
         String root = (String) args.get("root");
         boolean remote = Boolean.TRUE.equals(args.get("remote"));
         String relative = relative(args, remote);

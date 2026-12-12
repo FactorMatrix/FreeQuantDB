@@ -1,0 +1,232 @@
+package org.freequantdb.core.query;
+
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.freequantdb.core.catalog.CatalogManifest;
+import org.freequantdb.core.catalog.InventoryRevisions;
+import org.freequantdb.core.jobs.AsyncOperations;
+import org.freequantdb.core.management.ManagementDomain;
+import org.freequantdb.core.storage.InventoryQueryStorage;
+import org.freequantdb.core.storage.LocalFileEvidence;
+import org.springframework.stereotype.Service;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.time.LocalDate;
+import java.util.*;
+import java.util.concurrent.TimeUnit;
+
+/** Read from one inventory snapshot and verify selected immutable files through completion. */
+@Service
+public class VerifiedMarketRead implements ManagementDomain {
+    private final InventoryQueryStorage inventory;
+    private final MarketReadService parquet;
+    private final AsyncOperations jobs;
+    private final ObjectMapper mapper;
+
+    public VerifiedMarketRead(InventoryQueryStorage inventory, MarketReadService parquet, AsyncOperations jobs,
+                              ObjectMapper mapper) {
+        this.inventory = inventory;
+        this.parquet = parquet;
+        this.jobs = jobs;
+        this.mapper = mapper;
+    }
+
+    public Set<String> operations() { return Set.of("market.read_verified"); }
+
+    public Object handle(String op, Map<String, Object> args) {
+        var request = mapper.convertValue(args, Request.class);
+        return jobs.submit(() -> {
+            try { return read(request, null); }
+            catch (IOException e) { throw new UncheckedIOException(e.getMessage(), e); }
+        });
+    }
+
+    record Request(String root, String dataset, String frequency, String first, String last,
+                   Map<String, String> fields, String timezone, List<String> selected, List<String> symbols,
+                   boolean all, boolean partial, Long startTime, Long endTime, Long limit, long offset,
+                   String output, List<String> calendar, List<String> publishedDays, Map<String, String> pins,
+                   Set<String> contractHashes, String source, boolean synthetic,
+                   Map<String, Map<String, Map<String, Object>>> instruments) {
+        boolean includes(String day) { return first.compareTo(day) <= 0 && day.compareTo(last) <= 0; }
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record Entry(String info_hash, String period, String period_kind, String file, String schema_hash, Long size, String sha256,
+                 int schema_version, long version, String start_date, String end_date, List<String> trading_days,
+                 Map<String, String> daily_sources, Map<String, List<Integer>> day_groups) {
+        boolean sparse() { return schema_version == 2; }
+    }
+
+    record Local(Entry entry, Long size, Long modified) {
+        boolean matches(Path path) throws IOException {
+            if (path == null || size == null || modified == null) return false;
+            try {
+                var stamp = Files.readAttributes(path, BasicFileAttributes.class);
+                return stamp.isRegularFile() && stamp.size() == size
+                        && stamp.lastModifiedTime().to(TimeUnit.NANOSECONDS) == modified;
+            } catch (NoSuchFileException missing) { return false; }
+        }
+    }
+    record Supply(Local local, Path path, Map<String, List<Integer>> groups) {}
+
+    @SuppressWarnings("unchecked")
+    Map<String, Object> read(Request in, Boolean csv) throws IOException {
+        QuerySelection.checkBounds(in.first, in.last);
+        if (!in.all && in.symbols.isEmpty()) throw new IllegalArgumentException("At least one instrument is required");
+        var wanted = new TreeSet<String>();
+        if (in.publishedDays != null) {
+            in.publishedDays.stream().filter(in::includes).forEach(wanted::add);
+            if (wanted.isEmpty()) return Map.of("empty", true, "metadata",
+                    Map.of("selected_sources", Map.of(), "missing", List.of(), "stale", List.of(), "unavailable_packages", List.of()));
+        }
+        var root = Path.of(in.root).toRealPath();
+        var state = inventory.marketInventory(LocalFileEvidence.checked(root, ".state/state/index.sqlite3"),
+                in.dataset, in.frequency, in.first, in.last);
+        var published = state.published().stream().map(e -> mapper.convertValue(e, Entry.class)).toList();
+        var latest = new HashMap<String, String>();
+        var daily = new HashMap<String, String>();
+        for (var entry : published) {
+            latest.put(entry.period, entry.info_hash);
+            for (String day : entry.trading_days) {
+                if (!in.includes(day)) continue;
+                if (in.publishedDays == null) wanted.add(day);
+                if ("day".equals(entry.period_kind)) daily.put(day, entry.daily_sources.get(day));
+            }
+        }
+        if (in.publishedDays == null) in.calendar.stream().filter(in::includes).forEach(wanted::add);
+        var children = new TreeMap<String, RangeEvidence.Child>();
+        for (var row : state.children()) {
+            var child = mapper.convertValue(row, RangeEvidence.Child.class);
+            children.merge(child.day(), child, (a, b) -> InventoryRevisions.compare(a.slot(), b.slot()) > 0 ? a : b);
+        }
+        var unpinned = new TreeSet<>(wanted);
+        unpinned.removeAll(in.pins.keySet());
+        var pins = new HashSet<>(in.pins.values());
+        var supplies = new HashMap<String, Supply>();
+        var sources = new ArrayList<LocalSources.Source>();
+        var unindexed = new ArrayList<String>();
+        for (var row : state.active()) {
+            var entry = mapper.convertValue(row.get("body"), Entry.class);
+            var local = new Local(entry, number(row.get("size")), number(row.get("mtime_ns")));
+            Supply supply = null;
+            if (latest.getOrDefault(entry.period, entry.info_hash).equals(entry.info_hash)
+                    && requested(entry, in, unpinned, pins) && !stale(entry, children))
+                supply = inspect(root, local, in, unindexed);
+            var available = new ArrayList<String>();
+            if (supply != null) {
+                supplies.put(entry.info_hash, supply);
+                var days = entry.sparse() ? supply.groups.keySet() : entry.trading_days;
+                for (var day : days) {
+                    if (in.includes(day) && (in.publishedDays == null || wanted.contains(day))) {
+                        available.add(day);
+                        if (in.publishedDays == null) wanted.add(day);
+                    }
+                }
+                if (!available.isEmpty() && entry.schema_hash != null && !entry.schema_hash.isEmpty()
+                        && !in.contractHashes.contains(entry.schema_hash))
+                    throw new IllegalArgumentException("Dataset contract changed; stored content cannot be silently reinterpreted");
+            }
+            sources.add(new LocalSources.Source(entry.info_hash, entry.period, entry.sparse(), entry.version,
+                    entry.start_date, entry.end_date, supply != null && entry.sparse(), available,
+                    entry.trading_days.stream().filter(in::includes).toList(), entry.daily_sources));
+        }
+
+        var result = (Map<String, Object>) LocalSources.choose(new LocalSources.Query(List.copyOf(wanted), in.pins, daily, sources));
+        if (result.containsKey("conflict"))
+            return Map.of("type", "data", "error", "Conflicting content versions for trading day "
+                    + result.get("conflict") + "; rebuild affected packages");
+        var chosen = (Map<String, String>) result.get("chosen");
+        var missing = (List<String>) result.get("missing");
+        var stale = (List<String>) result.get("stale");
+        var unavailable = unavailable(in, published, supplies, chosen.keySet());
+        var readiness = (Map<String, Object>) ReadPolicy.readiness(
+                new ReadPolicy.Files(in.partial, chosen.size(), unindexed, unavailable, missing, stale));
+        if (!readiness.isEmpty()) return readiness;
+        var days = new ArrayList<MarketReadService.TradingDay>();
+        boolean sparse = false;
+        for (var pair : chosen.entrySet()) {
+            var supply = supplies.get(pair.getValue());
+            var entry = supply.local.entry;
+            var date = pair.getKey();
+            sparse |= entry.sparse();
+            days.add(new MarketReadService.TradingDay(date, supply.path.toString(), entry.file,
+                    supply.groups.get(date), entry.sparse(), in.instruments.getOrDefault(date, Map.of())));
+        }
+        var scanned = parquet.read(new MarketReadService.ReadRequest(days, in.frequency, in.fields, in.timezone,
+                in.selected, in.symbols, in.all, in.partial, in.startTime, in.endTime, in.limit, in.offset, in.output), csv);
+        for (var hash : new HashSet<>(chosen.values())) {
+            var supply = supplies.get(hash);
+            if (!supply.local.matches(supply.path)) return Map.of("type", "data", "error", "Market file changed while reading: " + supply.path);
+        }
+        var metadata = new LinkedHashMap<>((Map<String, Object>) scanned.get("metadata"));
+        metadata.put("format_version", 2);
+        metadata.put("synthetic", sparse ? null : in.synthetic);
+        metadata.put("source", sparse ? null : in.source);
+        metadata.put("timezone", in.timezone);
+        metadata.put("date_basis", sparse && "1d".equals(in.frequency) ? "observed Parquet trading_date" : "inclusive trading_date via verified row-group index");
+        metadata.put("missing", missing);
+        metadata.put("stale", stale);
+        metadata.put("unavailable_packages", unavailable);
+        metadata.put("coverage", in.calendar.isEmpty() ? "pending_calendar" : "calendar_known");
+        metadata.put("page_has_more", in.limit == null ? null : scanned.get("hasMore"));
+        metadata.put("selected_sources", chosen);
+        var reply = new LinkedHashMap<>(scanned);
+        reply.put("metadata", metadata);
+        return reply;
+    }
+
+    private static Long number(Object value) { return value instanceof Number n ? n.longValue() : null; }
+    private static boolean requested(Entry e, Request in, NavigableSet<String> unpinned, Set<String> pins) {
+        if (in.publishedDays == null || !e.sparse() || pins.contains(e.info_hash)) return true;
+        var first = unpinned.ceiling(e.start_date);
+        return first != null && first.compareTo(e.end_date) <= 0;
+    }
+
+    static boolean stale(Entry entry, NavigableMap<String, RangeEvidence.Child> children) {
+        if (!InventoryRevisions.needsChildDigests(entry.period_kind, entry.sparse())) return false;
+        var range = CatalogManifest.bounds(entry.period);
+        return children.subMap(range.start().toString(), true, range.end().toString(), true).values().stream()
+                .anyMatch(c -> !c.sparse() && InventoryRevisions.changed(entry.daily_sources, c.day(), c.digest()));
+    }
+
+    @SuppressWarnings("unchecked")
+    private Supply inspect(Path root, Local local, Request in, List<String> unindexed) throws IOException {
+        var e = local.entry;
+        try {
+            var visible = LocalFileEvidence.readable(root, e.file);
+            var path = LocalFileEvidence.readable(root, ".state/history/" + e.info_hash + "/" + Path.of(e.file).getFileName());
+            if (!local.matches(visible) || !local.matches(path)) return null;
+            if (!e.sparse()) return new Supply(local, path, e.day_groups);
+            var from = e.start_date.compareTo(in.first) > 0 ? e.start_date : in.first;
+            var to = e.end_date.compareTo(in.last) < 0 ? e.end_date : in.last;
+            var index = parquet.groups(new MarketReadService.GroupsRequest(path.toString(), in.fields, in.timezone,
+                    in.frequency, e.start_date, e.end_date, from, to));
+            if (index.get("groups") instanceof Map<?, ?> groups)
+                return new Supply(local, path, (Map<String, List<Integer>>) groups);
+            unindexed.add(e.period);
+            return null;
+        } catch (NoSuchFileException disappeared) { return null; }
+        catch (IOException e1) { throw new IOException("Invalid Parquet package " + e.file + ": " + e1.getMessage() + "; run check explicitly", e1); }
+    }
+
+    private static List<String> unavailable(Request in, List<Entry> published, Map<String, Supply> supplies, Set<String> chosen) {
+        if (in.publishedDays != null || !in.calendar.isEmpty() && Collections.min(in.calendar).compareTo(in.first) <= 0
+                && Collections.max(in.calendar).compareTo(in.last) >= 0) return List.of();
+        var covered = new TreeSet<>(chosen);
+        for (var e : published) if (e.sparse() && supplies.containsKey(e.info_hash)) dates(in, e).forEach(covered::add);
+        return published.stream().filter(e -> e.sparse() && !supplies.containsKey(e.info_hash)
+                && dates(in, e).anyMatch(d -> !covered.contains(d))).map(Entry::period).toList();
+    }
+
+    private static java.util.stream.Stream<String> dates(Request in, Entry e) {
+        LocalDate first = LocalDate.parse(e.start_date.compareTo(in.first) >= 0 ? e.start_date : in.first);
+        LocalDate last = LocalDate.parse(e.end_date.compareTo(in.last) <= 0 ? e.end_date : in.last);
+        return first.isAfter(last) ? java.util.stream.Stream.empty()
+                : first.datesUntil(last.plusDays(1)).map(LocalDate::toString);
+    }
+}

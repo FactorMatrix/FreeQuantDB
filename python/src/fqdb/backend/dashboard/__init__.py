@@ -1,8 +1,5 @@
 """Read-only view registry for the local console."""
 
-from functools import partial
-
-from fqdb.layout import runtime_path
 from fqdb.util import FQDBError
 from ..spring import manage
 from .catalog import CatalogViews
@@ -19,14 +16,7 @@ class Dashboard:
     def __init__(self, owner, *, background_overview=False):
         self.datasets = CatalogViews(owner, cache_coverage=background_overview)
         self.operations = OperationViews(owner)
-        self.overview = None
-        if background_overview:
-            self.overview = OverviewSnapshot(
-                runtime_path(owner.store.root, "state") / "dashboard-overview.json",
-                partial(self.datasets.summary, self.operations.runtime, include_runtime="false"),
-                owner.config.check_available,
-                on_invalidate=self.datasets.coverage_index.invalidate,
-            )
+        self.overview = OverviewSnapshot(self.datasets) if background_overview else None
         self._views = {
             "summary": self.summary,
             "browse": self.datasets.browse,

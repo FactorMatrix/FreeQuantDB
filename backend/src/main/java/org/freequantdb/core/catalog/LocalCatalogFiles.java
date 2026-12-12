@@ -1,0 +1,287 @@
+package org.freequantdb.core.catalog;
+
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.ObjectReader;
+import org.freequantdb.core.files.FileOperations;
+import org.freequantdb.core.jobs.AsyncOperations;
+import org.freequantdb.core.management.ManagementDomain;
+import org.freequantdb.core.storage.LocalFileEvidence;
+import org.springframework.stereotype.Service;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.util.*;
+
+import static org.freequantdb.core.catalog.CatalogPresentation.object;
+
+/** Read currently visible descriptor files; an interrupted catalog transaction never produces a mixed reply. */
+@Service
+public class LocalCatalogFiles implements ManagementDomain {
+    private static final String CHANGING = "磁力目录正在更新，请稍后刷新。";
+    private final ObjectReader reader;
+    private final CatalogSyncPolicy policy;
+    private final AsyncOperations jobs;
+
+    public LocalCatalogFiles(ObjectMapper json, CatalogSyncPolicy policy, AsyncOperations jobs) {
+        this.reader = json.readerFor(new TypeReference<Map<String, Object>>() {})
+                .with(JsonParser.Feature.STRICT_DUPLICATE_DETECTION).with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+        this.policy = policy;
+        this.jobs = jobs;
+    }
+
+    @Override public Set<String> operations() {
+        return Set.of("catalog.read_index", "catalog.read_indexes", "catalog.read_range",
+                "catalog.read_package", "catalog.read_source", "catalog.read_scope", "catalog.component_record");
+    }
+
+    @Override public Object handle(String operation, Map<String, Object> args) {
+        return jobs.submit(() -> {
+            try {
+                Path root = Path.of((String) args.get("root")).toAbsolutePath().normalize();
+                var before = stamp(root);
+                String scope = (String) args.get("scope"), primary = (String) args.get("primary");
+                Object answer = switch (operation) {
+                    case "catalog.read_index" -> index(root, indexPath(scope), primary);
+                    case "catalog.component_record" -> records(root).get((String) args.get("path"));
+                    case "catalog.read_source" -> source(root, indexPath(scope));
+                    case "catalog.read_package" -> visiblePackage(root, (String) args.get("path"));
+                    case "catalog.read_range" -> range(root, scope, primary, args);
+                    case "catalog.read_indexes" -> indexes(root, primary, new ArrayList<>());
+                    case "catalog.read_scope" -> queryIndex(root, primary, args);
+                    default -> throw new IllegalArgumentException("Unknown local catalog read");
+                };
+                if (!Objects.equals(before, stamp(root))) throw new IllegalArgumentException(CHANGING);
+                return Collections.singletonMap("value", answer);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e.getMessage(), e);
+            }
+        });
+    }
+
+    public boolean hasIndex(Path root, String scope, String primary) throws IOException {
+        return index(root,indexPath(scope),primary) != null;
+    }
+
+    public Map<String,Object> queryIndex(Path root,String primary,Map<String,Object> args) throws IOException {
+        if (args.get("dataset") instanceof String dataset && args.get("frequency") instanceof String frequency) {
+            String scope = dataset + "/" + frequency;
+            var row = index(root,indexPath(scope),primary);
+            if (row == null) throw new IllegalArgumentException("数据集目录中没有 " + scope);
+            return row;
+        }
+        var all = indexes(root,primary,new ArrayList<>());
+        var options = new HashMap<>(args);
+        options.put("indexes",all);
+        var selected = policy.handle("catalog.resolve",options);
+        return all.stream().filter(row -> selected.equals(row.get("scope"))).findFirst().orElseThrow();
+    }
+
+    private record Stamp(Object identity, Object modified, Object changed) {}
+
+    public static Object stamp(Path root) throws IOException {
+        Path state = root.resolve(".state/catalog");
+        if (Files.exists(state.resolve("transaction.json"))) throw new IllegalArgumentException(CHANGING);
+        try {
+            var attr = Files.readAttributes(state, BasicFileAttributes.class);
+            Object change = null;
+            if (state.getFileSystem().supportedFileAttributeViews().contains("unix"))
+                change = Files.getAttribute(state, "unix:ctime");
+            return new Stamp(attr.fileKey(), attr.lastModifiedTime(), change);
+        } catch (NoSuchFileException missing) {
+            return null;
+        }
+    }
+
+    public static String indexPath(String scope) { return CatalogManifest.identity(scope).get("scope") + "/index.json"; }
+
+    static String scopeOf(String path) {
+        if (path == null || !path.endsWith(".parquet.json"))
+            throw new IllegalArgumentException("Expected a Parquet package descriptor path");
+        var parts = path.split("/", 5);
+        if (parts.length != 5) throw new IllegalArgumentException("Invalid catalog package descriptor path");
+        return String.join("/", parts[0], parts[1], parts[2], parts[3]);
+    }
+
+    Map<String, Object> read(Path root, String name) throws IOException {
+        var file = LocalFileEvidence.checked(root, name);
+        if (Files.size(file) > MirrorCatalog.MAX_CATALOG)
+            throw new IllegalArgumentException("Catalog descriptor exceeds the supported size");
+        try (var in = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
+            Map<String, Object> result = reader.readValue(in);
+            if (result == null) throw new IOException("JSON must contain an object: " + name);
+            return result;
+        }
+    }
+
+    Map<String,Object> decode(byte[] bytes) throws IOException {
+        if (bytes == null || bytes.length > MirrorCatalog.MAX_CATALOG)
+            throw new IllegalArgumentException("Missing or oversized catalog descriptor");
+        Map<String,Object> value;
+        try { value = reader.readValue(bytes); }
+        catch (com.fasterxml.jackson.core.JsonParseException malformed) {
+            if (malformed.getOriginalMessage().startsWith("Duplicate field "))
+                throw new IOException("Duplicate JSON key " + malformed.getOriginalMessage().substring("Duplicate field ".length()), malformed);
+            throw malformed;
+        }
+        if (value == null) throw new IOException("JSON must contain an object");
+        return value;
+    }
+
+    private Map<String, Object> optional(Path root, String name) throws IOException {
+        try { return read(root, name); }
+        catch (NoSuchFileException missing) { return null; }
+    }
+
+    public Map<String, Object> declaration(Path root, String scope) throws IOException {
+        try { return rawIndex(root, indexPath(scope)); }
+        catch (NoSuchFileException absent) { return null; }
+    }
+
+    Map<String, Object> rawIndex(Path root, String path) throws IOException {
+        var raw = read(root, "catalog/" + path);
+        var result = new LinkedHashMap<>(CatalogManifest.dataset(path, raw));
+        result.putAll(raw);
+        result.remove("labels");
+        return result;
+    }
+
+    List<Map<String, Object>> label(Path root, List<Map<String, Object>> rows, String primary) throws IOException {
+        if (rows.isEmpty()) return rows;
+        var synced = records(root);
+        var locals = new ArrayList<Map<String, Object>>();
+        var labels = new HashMap<String, Object>();
+        for (var row : rows) {
+            String path = (String) row.get("path");
+            var record = object(synced, path);
+            if (record.get("catalog_labels") instanceof Map<?, ?> seen) labels.put(path, seen);
+            else if (record.containsKey("catalog_labels") || record.get("source") == null || Objects.equals(primary, record.get("source")))
+                locals.add(row);
+        }
+        if (!locals.isEmpty()) {
+            var defaults = optional(root, "catalog/labels.json");
+            if (defaults != null) {
+                CatalogManifest.labels(defaults);
+                labels.putAll(CatalogManifest.map(policy.handle("catalog.labels", Map.of("indexes", locals, "defaults", defaults))));
+            }
+        }
+        return rows.stream().map(row -> {
+            var translated = object(labels, (String) row.get("path"));
+            if (translated.isEmpty()) return row;
+            var withLabels = new LinkedHashMap<>(row);
+            withLabels.put("labels", translated);
+            return (Map<String, Object>) withLabels;
+        }).toList();
+    }
+
+    Map<String, Object> records(Path root) throws IOException {
+        var records = optional(root, ".state/catalog/sync.json");
+        return records == null ? Map.of() : object(records, "files");
+    }
+
+    public String source(Path root, String path) throws IOException {
+        var record = object(records(root), path);
+        if (record.get("source") == null) return null;
+        try {
+            var current = HexFormat.of().formatHex(FileOperations.digest(LocalFileEvidence.checked(root, "catalog/" + path)));
+            return current.equals(record.get("digest")) ? (String) record.get("source") : null;
+        } catch (NoSuchFileException missing) {
+            return null;
+        }
+    }
+
+    private Map<String, Object> index(Path root, String path, String primary) throws IOException {
+        try { return label(root, List.of(rawIndex(root, path)), primary).get(0); }
+        catch (NoSuchFileException missing) { return null; }
+    }
+
+    List<Map<String, Object>> indexes(Path root, String primary, List<Map<String, Object>> issues) throws IOException {
+        return indexes(root, paths(root, null, "index.json"), primary, issues);
+    }
+
+    List<Map<String, Object>> indexes(Path root, List<String> paths, String primary,
+                                      List<Map<String, Object>> issues) throws IOException {
+        var all = new ArrayList<Map<String, Object>>();
+        for (String path : paths) {
+            if (path.equals("index.json")) continue;
+            try { all.add(rawIndex(root, path)); }
+            catch (IOException | IllegalArgumentException e) { issues.add(issue(path, "dataset_descriptor", e)); }
+        }
+        return label(root, all, primary);
+    }
+
+    static Map<String, Object> issue(String path, String code, Exception e) {
+        var issue = new LinkedHashMap<String, Object>();
+        issue.put("path", path);
+        issue.put("code", code);
+        issue.put("message", path + ": " + e.getMessage());
+        issue.put("expected", null);
+        issue.put("observed", null);
+        return issue;
+    }
+
+    static List<String> paths(Path root, String scope, String suffix) throws IOException {
+        Path catalog = LocalFileEvidence.checked(root, "catalog");
+        Path base = scope == null ? catalog : LocalFileEvidence.checked(root, "catalog/" + CatalogManifest.identity(scope).get("scope"));
+        if (Files.notExists(base)) return List.of();
+        try (var files = Files.walk(base)) {
+            return files.filter(p -> suffix.equals("index.json") ? p.getFileName().toString().equals(suffix)
+                            : p.getFileName().toString().endsWith(suffix))
+                    .map(p -> catalog.relativize(p).toString().replace(java.io.File.separatorChar, '/')).sorted().toList();
+        }
+    }
+
+    Map<String, Object> packageFile(Path root, String path) throws IOException {
+        var raw = read(root, "catalog/" + path);
+        var result = new LinkedHashMap<String, Object>();
+        result.put("magnet", null);
+        result.putAll(raw);
+        result.putAll(CatalogManifest.parsePackage(Map.of("path", path, "payload", raw, "strict", false, "required", false)));
+        return result;
+    }
+
+    Map<String, Object> visiblePackage(Path root, String path) throws IOException {
+        try {
+            rawIndex(root, indexPath(scopeOf(path)));
+            return packageFile(root, path);
+        } catch (NoSuchFileException absent) {
+            throw new IllegalArgumentException("No visible catalog package: " + path);
+        }
+    }
+
+    public List<Object> range(Path root, String scope, String primary, Map<String, Object> args) throws IOException {
+        var index = index(root, indexPath(scope), primary);
+        var packages = new ArrayList<Map<String, Object>>();
+        String latest = null;
+        if (index != null) {
+            var options = new HashMap<>(args);
+            options.put("index", index);
+            options.put("paths", paths(root, scope, ".parquet.json"));
+            var plan = CatalogManifest.map(policy.handle("catalog.range", options));
+            latest = (String) plan.get("latest");
+            for (Object path : (List<?>) plan.get("paths")) {
+                try {
+                    var row = packageFile(root, (String) path);
+                    packages.add(row);
+                    latest = CatalogPresentation.max(latest, Collections.max(object(row, "daily_rows").keySet()));
+                } catch (NoSuchFileException removed) { /* Concurrent manual edits are picked up on the next read. */ }
+            }
+            for (Object item : (List<?>) plan.get("outside")) {
+                var candidate = (List<?>) item;
+                if (latest.compareTo((String) plan.get("target")) >= 0 || latest.compareTo((String) candidate.get(0)) >= 0) break;
+                try {
+                    var row = packageFile(root, (String) candidate.get(1));
+                    latest = CatalogPresentation.max(latest, Collections.max(object(row, "daily_rows").keySet()));
+                } catch (NoSuchFileException removed) { /* See above. */ }
+            }
+        }
+        return Arrays.asList(index, packages, latest == null || latest.isEmpty() ? null : latest);
+    }
+}

@@ -3,7 +3,7 @@ from functools import lru_cache
 
 from ..backend.spring import manage
 
-from ..schema.assets import dataset_contract, dataset_parts
+from ..schema.assets import dataset_contract
 from ..util import FQDBError, day, safe_path
 
 RICH_ENTRY_VERSION = 1
@@ -13,15 +13,6 @@ MAGNET_ENTRY_VERSION = 2
 @lru_cache(maxsize=8192)
 def period_bounds(kind, period):
     return tuple(manage("manifest.bounds", {"kind": kind, "period": period}))
-
-
-def market_relative(dataset, frequency, kind, period, suffix="parquet"):
-    dataset_parts(dataset)
-    period_bounds(kind, period)
-    prefix = f"{dataset}/{frequency}/{period[:4]}"
-    if kind != "year":
-        prefix += "/" + period[4:6]
-    return prefix + "/" + period + "." + suffix
 
 
 @lru_cache(maxsize=1024)
@@ -76,35 +67,10 @@ class Entry:
 
     @classmethod
     def from_magnet(cls, dataset, frequency, period, magnet, *, source=None, synthetic=None):
-        from ..bt.torrents import magnet_hash
-        from .magnet_manifest import package_path, scope_identity
-
-        kind = {4: "year", 6: "month", 8: "day"}.get(len(period) if isinstance(period, str) else None)
-        first, last = period_bounds(kind, period)
-        scope = scope_identity(f"{dataset}/{frequency}")
-        return cls(
-            dataset=dataset,
-            frequency=frequency,
-            trading_date=first,
-            version=1,
-            file="data/" + package_path(scope["scope"], period).removesuffix(".json"),
-            size=None,
-            sha256=None,
-            info_hash=magnet_hash(magnet),
-            timezone=None,
-            source=source,
-            license=None,
-            synthetic=synthetic,
-            published_at=None,
-            magnet=magnet,
-            schema_version=MAGNET_ENTRY_VERSION,
-            rows=None,
-            symbols=None,
-            period_kind=kind,
-            period=period,
-            start_date=first,
-            end_date=last,
-        )
+        return cls(**manage("manifest.magnet_entry", {
+            "dataset": dataset, "frequency": frequency, "period": period, "magnet": magnet,
+            "source": source, "synthetic": synthetic,
+        }))
 
     @property
     def sparse(self):

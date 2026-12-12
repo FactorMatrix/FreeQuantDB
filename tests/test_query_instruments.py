@@ -1,13 +1,12 @@
-from dataclasses import replace
+from database_helpers import database_connection
 from datetime import date
 from pathlib import Path
 from shutil import copyfile
 
 import pyarrow as pa
 import pyarrow.parquet as pq
-import pytest
 
-from fqdb.backend.repositories import descriptor_query
+from fqdb.catalog import magnet
 from fqdb.catalog.magnet_manifest import package_path
 from fqdb.demo import market_frame, market_schema
 from fqdb.publish.publisher import Publisher
@@ -25,6 +24,20 @@ def _suggestions(client, dataset, frequency):
     return response.json()
 
 
+def instrument_reads(monkeypatch):
+    native_request = magnet.wait_native_job
+    scans = []
+
+    def observed(operation, args):
+        result = native_request(operation, args)
+        if operation == "workbench.instruments":
+            scans.append(result["rowsScannedFiles"])
+        return result
+
+    monkeypatch.setattr(magnet, "wait_native_job", observed)
+    return scans
+
+
 def test_lists_complete_native_symbols_without_scanning_rows(data_root, monkeypatch):
     owner = Owner(loopback_config(data_root / "SYNTHETIC-native"))
     client = _open(owner)
@@ -37,22 +50,16 @@ def test_lists_complete_native_symbols_without_scanning_rows(data_root, monkeypa
         published = Publisher(owner.store).publish(schema.id, "1d", frame)
         (entry,) = published["entries"]
 
-        def reject_row_read(*args, **kwargs):
-            pytest.fail("Native instrument metadata should not scan Parquet rows")
-
-        with monkeypatch.context() as scoped:
-            scoped.setattr(pq.ParquetFile, "iter_batches", reject_row_read)
-            assert _suggestions(client, schema.id, "1d") == {"symbols": codes}
-            default = client.get("/api/console/dataset", params={"dataset": schema.id, "frequency": "1d"})
-            assert default.json()["symbols"] == codes[:100]
-
-        original = owner.store.entries_by_hash
-
-        def without_stored_symbols(identities):
-            return {key: replace(value, symbols=[]) for key, value in original(identities).items()}
-
-        monkeypatch.setattr(owner.store, "entries_by_hash", without_stored_symbols)
+        scans = instrument_reads(monkeypatch)
         assert _suggestions(client, schema.id, "1d") == {"symbols": codes}
+        assert scans == [0]
+        default = client.get("/api/console/dataset", params={"dataset": schema.id, "frequency": "1d"})
+        assert default.json()["symbols"] == codes[:100]
+
+        with database_connection(owner.store) as db:
+            db.execute("UPDATE entries SET body=json_set(body,'$.symbols',json('[]')) WHERE hash=?", (entry["info_hash"],))
+        assert _suggestions(client, schema.id, "1d") == {"symbols": codes}
+        assert scans == [0, 1]
         (owner.store.root / entry["file"]).unlink()
         assert _suggestions(client, schema.id, "1d") == {"symbols": []}
     finally:
@@ -73,17 +80,9 @@ def test_lists_symbols_from_a_sparse_native_package_and_excludes_an_old_revision
         sparse = _activate(owner.store, source)
         assert sparse.info_hash == rich.info_hash and sparse.symbols is None
 
-        scan = descriptor_query.wait_native_job
-        scans = []
-
-        def native_instrument_scan(operation, args):
-            if operation == "descriptor.parquet_instruments":
-                scans.append(args["descriptor"]["instrument"])
-            return scan(operation, args)
-
-        monkeypatch.setattr(descriptor_query, "wait_native_job", native_instrument_scan)
+        scans = instrument_reads(monkeypatch)
         assert _suggestions(client, DATASET, "1m") == {"symbols": [SYMBOL]}
-        assert scans == ["instrument"]
+        assert scans == [1]
         path = package_path(f"{DATASET}/1m", rich.period)
         payload = catalog.package_descriptor(path)
         descriptor = {

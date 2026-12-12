@@ -4,8 +4,6 @@ import org.apache.arrow.vector.ipc.ReadChannel;
 import org.apache.arrow.vector.ipc.message.MessageSerializer;
 import org.apache.arrow.vector.types.pojo.ArrowType;
 import org.apache.arrow.vector.types.pojo.Field;
-import org.apache.arrow.vector.types.pojo.Schema;
-import org.apache.parquet.arrow.schema.SchemaConverter;
 import org.apache.parquet.hadoop.ParquetFileReader;
 import org.apache.parquet.hadoop.metadata.ParquetMetadata;
 import org.apache.parquet.io.LocalInputFile;
@@ -79,13 +77,6 @@ final class ParquetAccess {
             }
             throw error;
         }
-    }
-
-    static String serializedSchema(FileMetaData meta) throws IOException {
-        String original = meta.getKeyValueMetaData().get("ARROW:schema");
-        if (original != null) return original;
-        Schema inferred = new SchemaConverter(true).fromParquet(meta.getSchema()).getArrowSchema();
-        return Base64.getEncoder().encodeToString(inferred.serializeAsMessage());
     }
 
     record Stamp(Object key, long size, FileTime modified, FileTime changed) {

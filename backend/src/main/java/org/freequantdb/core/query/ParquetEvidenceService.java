@@ -70,6 +70,26 @@ public class ParquetEvidenceService implements ManagementDomain {
         return inspect(new Request(path.toString(), fields, instrument, time, false, false, null, null));
     }
 
+    public Map<String, Object> inspect(Path path, List<String> fields, String instrument, String time,
+                                       boolean deep, boolean minute, String first, String last) throws IOException {
+        return inspect(new Request(path.toString(), fields, instrument, time, deep, minute, first, last));
+    }
+
+    /** Recover counts from the immutable footer when a pre-existing publication has no receipt. */
+    public static Map<String, Long> rowsByDay(Path file, Map<String, Object> groups) throws IOException {
+        try (var reader = ParquetAccess.open(file)) {
+            var blocks = reader.getRowGroups();
+            var counts = new TreeMap<String, Long>();
+            for (var day : groups.entrySet()) {
+                long count = 0;
+                for (Object group : (List<?>) day.getValue())
+                    count += blocks.get(((Number) group).intValue()).getRowCount();
+                counts.put(day.getKey(), count);
+            }
+            return counts;
+        }
+    }
+
     private Map<String, Object> inspect(Request in) throws IOException {
         try (var reader = ParquetAccess.open(Path.of(in.path()))) {
             var physical = reader.getFileMetaData().getSchema();
@@ -101,6 +121,11 @@ public class ParquetEvidenceService implements ManagementDomain {
                 "strings", physical.containsField(in.instrument())
                         && ParquetAccess.stringKey(physical.getType(in.instrument()), arrow.get(in.instrument())),
                 "dates", physical.containsField(in.time()) && ParquetAccess.timeKey(physical.getType(in.time()), arrow.get(in.time()))));
+    }
+
+    public Map<String,Object> statistics(Path path, List<String> fields, String instrument, String time, boolean minute)
+            throws IOException {
+        return statistics(new Request(path.toString(), fields, instrument, time, true, minute, "0001-01-01", "9999-12-31"));
     }
 
     private Map<String, Object> statistics(Request in) throws IOException {

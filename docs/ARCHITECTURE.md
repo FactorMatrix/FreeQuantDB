@@ -11,7 +11,7 @@
 
 ## 从哪里改业务
 
-SDK、命令行、网页和后台作业复用 Spring 域服务。Java 直接管理 SQLite、Parquet 读取和本地文件事务。Python 提供调用入口、数据根锁、DataFrame 转换和尚未迁移的操作适配。行情查询只交付选中的结果，深度校验读一次原文件。行情字段、标的后缀、单位和默认频率集中在 Spring 的市场合约文件中。[市场合约](../backend/src/main/resources/org/freequantdb/core/market-contracts.json)
+SDK、命令行、网页和后台作业复用 Spring 域服务。Java 直接管理 SQLite、Parquet 读取和本地文件事务。Python 提供 SDK、命令入口、DataFrame 转换和本机回调。数据根选择、挂载身份核对、目录读写锁和 SQLite 的一致性由 Java 管理。行情查询只交付选中的结果，深度校验读一次原文件。行情字段、标的后缀、单位和默认频率集中在 Spring 的市场合约文件中。[市场合约](../backend/src/main/resources/org/freequantdb/core/market-contracts.json)
 
 | 功能 | Java 入口 | 本机执行 |
 | --- | --- | --- |
@@ -25,12 +25,12 @@ SDK、命令行、网页和后台作业复用 Spring 域服务。Java 直接管�
 
 种子元数据、磁力链接、可信单文件校验和 v1、v2、混合种子的分片检查由 Java 调用 libtorrent。目录磁力与包说明在同一批次校验，目录文件事务、不可变快照、版本激活、本地删除、回滚和恢复由 Java 执行。SQLite 库、下载任务、作业调度、订阅调度、版本、校验记录、下载文件暂存及做种库存由 Java 管理。发布日线和分钟线时，Java 校验主键并生成逐日摘要和行组索引。日线整包校验提交一个作业，分钟线以标的分片记录排序索引。原 Parquet 写入及 PyArrow IPC 序列化用于重建既有内容身份。EasyTier 的进程、私有配置、路由、转发、种源控制、Linux 网络隔离和崩溃清理由 Java 管理。
 
-Java BT 会话处理下载、做种、续传和批量状态读取。构建和启动时均确认原生库提供对等节点类别接口。三个平台的原生库来自固定构建版本，见 [构建和验收](../.github/workflows/jlibtorrent-candidate.yml)。文件作业和下载调度仍有 Python 执行入口。
+后台的 Java 定时器驱动 libtorrent 会话。下载完成时，Java 等待磁盘写入结束，在发布锁内激活文件，然后按共享策略继续做种。构建和启动时均确认原生库提供对等节点类别接口。三个平台的原生库来自固定构建版本，见 [构建和验收](../.github/workflows/jlibtorrent-candidate.yml)。Python 保留外部质量回调、PyArrow 规范写入、部分维护作业编排和系统进程桥接。
 
 ## 一次请求怎样执行
 
-- **打开覆盖弹窗**。Java 启动后按 `catalog/index.json` 预热数据集，目录和本机核对各用一个后台线程。点击的范围优先于其他排队范围。页面先用看板的目录信息显示日期，再应用 Java 返回的逐日记录和本机状态。目录指纹一致时复用计算结果，发布记录保存在数据根下的 `.state/cache/calendars/`，最多 16 份、合计 32 MiB。下载、替换和本地文件状态在内存维护，目录同步或修改后重新核对。[覆盖规则](BUSINESS_RULES.md)
-- **使用 SDK 查询**。`fqdb.load()` 将请求交给 Spring 选定数据包和字段。Spring 先按范围和版本列出需要核验的文件。worker 批量读取本机证据，按需计算摘要或读取 Parquet 的日期索引。需要下载时，worker 按计划调用 libtorrent。数据就绪后，Java 读取需要的 Parquet 行组，将过滤结果写为 Arrow IPC，SDK 将结果转换为 DataFrame。
+- **打开覆盖弹窗**。Java 启动后按 `catalog/index.json` 预热数据集，目录和本机核对各用一个后台线程。点击的范围优先于其他排队范围。页面先用看板的目录信息显示日期，再应用 Java 返回的逐日记录和本机状态。目录指纹一致时复用计算结果，发布记录保存在数据根下的 `.state/cache/calendars/`，最多 16 份、合计 32 MiB。下载、替换和本地文件状态在内存维护，目录同步或修改后重新核对。首页和弹窗各自复用快照，同一范围的并发读取共用一次计算。[覆盖规则](BUSINESS_RULES.md)
+- **使用 SDK 查询**。`fqdb.load()` 将请求交给 Spring 选定数据包和字段。Spring 在同一个 SQLite 读事务中取得范围内的发布版本、本地文件及修订记录，再按范围和版本选包。worker 批量读取本机证据，按需计算摘要或读取 Parquet 的日期索引。需要下载时，worker 按计划调用 libtorrent。数据就绪后，Java 读取需要的 Parquet 行组，将过滤结果写为 Arrow IPC，SDK 将结果转换为 DataFrame。
 - **恢复下载和做种**。Java 定义可恢复的任务状态和每批自动做种的数量。worker 在一个 SQLite 事务中恢复本次授权的任务，用一次查询找出正在下载的包，将可恢复数量交给 Java。在执行返回的批次时，worker 保留已校验目录的顺序。
 - **关闭网页**。Java 结束该浏览器的管理租约。worker 按下载、订阅和做种状态管理后台的生命周期，将续传数据写回原来的数据根。
 

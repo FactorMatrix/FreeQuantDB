@@ -3,6 +3,8 @@ package org.freequantdb.core.storage;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.freequantdb.core.catalog.CatalogManifest;
+import org.freequantdb.core.catalog.EntryContract;
+import org.freequantdb.core.query.MarketDefinitions;
 import org.freequantdb.core.catalog.InventoryRevisions;
 import org.freequantdb.core.files.FileOperations;
 import org.freequantdb.core.jobs.AsyncOperations;
@@ -32,10 +34,11 @@ public class SnapshotFiles implements ManagementDomain {
     private final InventoryRevisions revisions;
     private final LocalRemovalFiles removals;
     private final ObjectMapper mapper;
+    private final MarketDefinitions definitions;
 
     public SnapshotFiles(AsyncOperations jobs, InventoryQueryStorage queries, InventoryVerificationStorage inventory,
                          InventoryStorage versions,
-                         InventoryRevisions revisions, LocalRemovalFiles removals, ObjectMapper mapper) {
+                         InventoryRevisions revisions, LocalRemovalFiles removals, ObjectMapper mapper, MarketDefinitions definitions) {
         this.jobs = jobs;
         this.queries = queries;
         this.inventory = inventory;
@@ -43,6 +46,7 @@ public class SnapshotFiles implements ManagementDomain {
         this.revisions = revisions;
         this.removals = removals;
         this.mapper = mapper;
+        this.definitions = definitions;
     }
 
     @Override public Set<String> operations() {
@@ -53,21 +57,24 @@ public class SnapshotFiles implements ManagementDomain {
         Path root = Path.of((String) args.get("root")).toAbsolutePath().normalize();
         return jobs.submit(() -> {
             try {
-                return switch (operation) {
-                    case "snapshot.stage" -> stage(root, entry(args.get("entry")), Path.of((String) args.get("source")));
-                    case "snapshot.activate" -> activate(root, entry(args.get("entry")), args);
-                    case "snapshot.accept_bt" -> acceptBt(root, entry(args.get("entry")), args);
-                    case "snapshot.rollback" -> rollback(root, entry(args.get("entry")), args);
-                    case "snapshot.recover" -> recoverAll(root);
-                    default -> throw new IllegalArgumentException("Unknown snapshot operation");
-                };
+                if ("snapshot.stage".equals(operation))
+                    return stage(root, entry(args.get("entry")), Path.of((String) args.get("source")));
+                try (var ignored = RootFileLock.acquire(LocalFileEvidence.checked(root, ".state/state/market-publish.lock"))) {
+                    return switch (operation) {
+                        case "snapshot.activate" -> activate(root, entry(args.get("entry")), args);
+                        case "snapshot.accept_bt" -> acceptBt(root, entry(args.get("entry")), args);
+                        case "snapshot.rollback" -> rollback(root, entry(args.get("entry")), args);
+                        case "snapshot.recover" -> recoverAll(root);
+                        default -> throw new IllegalArgumentException("Unknown snapshot operation");
+                    };
+                }
             } catch (IOException error) {
                 throw new IllegalArgumentException("Snapshot files are unavailable: " + error.getMessage(), error);
             }
         });
     }
 
-    private static Map<String, Object> stage(Path root, Map<String, Object> entry, Path source) throws IOException {
+    public static Map<String, Object> stage(Path root, Map<String, Object> entry, Path source) throws IOException {
         Path target = immutable(root, entry);
         if (!matchesHash(source, entry))
             throw new IllegalArgumentException("Staged market file does not match the trusted manifest");
@@ -80,7 +87,7 @@ public class SnapshotFiles implements ManagementDomain {
         Object sourceValue = args.get("bt_source");
         Path btSource = sourceValue instanceof String value ? Path.of(value) : null;
         Path source = immutable(root, entry), visible = visible(root, entry);
-        Path journal = journal(root, (String) args.get("journal"));
+        Path journal = journal(root, journalName(entry));
         var previous = active(root, InventoryStorage.key(entry));
         String verification = (String) args.get("verification");
         if (btSource == null) {
@@ -123,7 +130,71 @@ public class SnapshotFiles implements ManagementDomain {
         return Map.of("active", true);
     }
 
+    @FunctionalInterface public interface Receipt { void write(Map<String,Object> entry) throws IOException; }
+
+    /** Keep the prior active revision and its visible file if publishing the new descriptor fails. */
+    public Map<String,Object> commitPublication(Path root, Map<String,Object> incoming, boolean register, Receipt receipt) throws IOException {
+        EntryContract.validate(incoming, definitions, database(root));
+        try (var ignored = RootFileLock.acquire(LocalFileEvidence.checked(root, ".state/state/market-publish.lock"))) {
+            var previous = active(root, InventoryStorage.key(incoming));
+            var database = database(root);
+            String hash = identity(incoming);
+            boolean known = entry(queries.handle("inventory.by_hash", Map.of("path",database,"ids",List.of(hash)))).containsKey(hash);
+            var published = incoming;
+            try {
+                if (register) published = entry(SqliteAccess.transaction(database,false,connection -> versions.write(connection,incoming)));
+                if (Boolean.TRUE.equals(activate(root,published,Map.of("verification","full")).get("active"))) receipt.write(published);
+                return published;
+            } catch (IOException | RuntimeException failure) {
+                var undo = new LinkedHashMap<String,Object>();
+                undo.put("previous",previous);
+                undo.put("keep_entry",known);
+                try { rollback(root,published,undo); } catch (IOException | RuntimeException error) { failure.addSuppressed(error); }
+                throw failure;
+            }
+        }
+    }
+
+    public void activateVerified(Path root, Map<String, Object> entry) throws IOException {
+        try (var ignored = RootFileLock.acquire(LocalFileEvidence.checked(root, ".state/state/market-publish.lock"))) {
+            activate(root, entry, Map.of("verification", "full"));
+        }
+    }
+
+    public boolean recordAudit(Path root,Map<String,Object> entry,Path checked,List<Number> stamp) throws IOException {
+        try (var ignored = RootFileLock.acquire(LocalFileEvidence.checked(root,".state/state/market-publish.lock"))) {
+            if (!stamp.equals(LocalFileEvidence.stamp(checked))) return false;
+            Path canonical = visible(root,entry);
+            Object active = queries.handle("inventory.active_hash",Map.of("path",database(root),"key",InventoryStorage.key(entry)));
+            if (identity(entry).equals(active) && Files.isSameFile(checked,canonical))
+                return record(root,entry,Map.of("size",stamp.get(2),"mtime_ns",stamp.get(3)),"full",true);
+            activate(root,entry,Map.of("verification","full"));
+            return true;
+        }
+    }
+
+    public Map<String, Object> acceptDownload(Path root, Map<String, Object> entry, Path source, long nativeSize) throws IOException {
+        try (var ignored = RootFileLock.acquire(LocalFileEvidence.checked(root, ".state/state/market-publish.lock"))) {
+            return entry(acceptBt(root, entry, Map.of("source", source.toString(), "size", nativeSize)).get("entry"));
+        }
+    }
+
+    private String journalName(Map<String, Object> entry) throws IOException {
+        // These three identifiers use the ASCII scope and period grammar. Existing journals use
+        // the JSON array form with one space after each comma.
+        var key = InventoryStorage.key(entry);
+        var parts = new java.util.ArrayList<String>(3);
+        for (Object item : key) parts.add(mapper.writeValueAsString(item));
+        var encoded = ("[" + String.join(", ", parts) + "]").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        try {
+            return HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(encoded)) + ".json";
+        } catch (java.security.NoSuchAlgorithmException error) {
+            throw new IllegalStateException(error);
+        }
+    }
+
     private Map<String, Object> acceptBt(Path root, Map<String, Object> incoming, Map<String, Object> args) throws IOException {
+        EntryContract.validate(incoming, definitions, database(root));
         Path source = Path.of((String) args.get("source")).toAbsolutePath();
         String name = visible(root, incoming).getFileName().toString();
         if (!source.getFileName().toString().equals(name) || !Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS))
@@ -157,7 +228,7 @@ public class SnapshotFiles implements ManagementDomain {
         if (sized.get("size") == null)
             sized.put("size", size <= Integer.MAX_VALUE ? (Object) (int) size : Long.valueOf(size));
         var registered = entry(SqliteAccess.transaction(database, false, connection -> versions.write(connection, sized)));
-        activate(root, registered, Map.of("journal", args.get("journal"), "bt_source", source.toString(), "verification", method));
+        activate(root, registered, Map.of("bt_source", source.toString(), "verification", method));
         return Map.of("entry", registered);
     }
 
@@ -222,7 +293,11 @@ public class SnapshotFiles implements ManagementDomain {
     }
 
     private boolean record(Path root, Map<String, Object> entry, Path file, String verification, boolean activate) throws IOException {
-        var update = new LinkedHashMap<>(stat(file));
+        return record(root,entry,stat(file),verification,activate);
+    }
+
+    private boolean record(Path root,Map<String,Object> entry,Map<String,Object> verified,String verification,boolean activate) throws IOException {
+        var update = new LinkedHashMap<>(verified);
         update.put("id", identity(entry));
         update.put("path", database(root));
         update.put("key", InventoryStorage.key(entry));
@@ -263,11 +338,11 @@ public class SnapshotFiles implements ManagementDomain {
                 && HexFormat.of().formatHex(FileOperations.digest(path)).equals(entry.get("sha256"));
     }
 
-    static Path immutable(Path root, Map<String, Object> entry) throws IOException {
+    public static Path immutable(Path root, Map<String, Object> entry) throws IOException {
         return LocalFileEvidence.checked(root, historyName(entry));
     }
 
-    static Path metadata(Path root, Map<String, Object> entry) throws IOException {
+    public static Path metadata(Path root, Map<String, Object> entry) throws IOException {
         return LocalFileEvidence.checked(root, historyName(entry) + ".btmeta");
     }
 

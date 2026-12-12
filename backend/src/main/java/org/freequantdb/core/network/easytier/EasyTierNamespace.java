@@ -85,7 +85,7 @@ public final class EasyTierNamespace implements ManagementDomain {
         });
     }
 
-    private Map<String, Object> execute(String operation, Map<String, Object> args) throws IOException, InterruptedException {
+    Map<String, Object> execute(String operation, Map<String, Object> args) throws IOException, InterruptedException {
         if (operation.equals("easytier.namespace_start")) return start(args);
         if (operation.equals("easytier.namespace_stop")) {
             Network old = networks.remove(args.get("id"));
@@ -95,7 +95,7 @@ public final class EasyTierNamespace implements ManagementDomain {
         Network network = network(args);
         switch (operation) {
             case "easytier.namespace_wait_core" -> {
-                return Map.of("address", network.waitCore((String) args.get("core"), (int) args.get("pid"),
+                return Map.of("address", network.waitCore((String) args.get("core"), Math.toIntExact(((Number) args.get("pid")).longValue()),
                         EasyTierProcess.subnet(args.get("subnet")), Boolean.TRUE.equals(args.get("dhcp"))));
             }
             case "easytier.namespace_tun" -> network.inside(5, "ip", "tuntap", "add", "dev", TUN, "mode", "tun");

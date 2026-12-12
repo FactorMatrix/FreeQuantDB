@@ -1,6 +1,6 @@
 """Offline strict market queries and explicit old-data conversion."""
 
-from dataclasses import replace
+from database_helpers import database_connection
 
 import pandas as pd
 import pytest
@@ -89,7 +89,7 @@ def test_conflicting_period_versions_do_not_silently_merge(data_root):
         load(schema.id, data_dir=data_root, start=days[0], end=days[0])
 
 
-def test_corrupt_unverified_or_invalid_index_has_explicit_failure(data_root, monkeypatch):
+def test_corrupt_unverified_or_invalid_index_has_explicit_failure(data_root):
     days = ["2026-11-13"]
     store, schema = market_store(data_root, "future", "1m", days)
     entry = Entry(
@@ -103,13 +103,13 @@ def test_corrupt_unverified_or_invalid_index_has_explicit_failure(data_root, mon
     )
     from fqdb.backend.repositories.market import get_market_price
 
-    old_active = store.active
-    monkeypatch.setattr(
-        store, "active", lambda *a, **kw: [(replace(e, day_groups={}), c) for e, c in old_active(*a, **kw)]
-    )
+    with database_connection(store) as conn:
+        original = conn.execute("SELECT body FROM entries WHERE hash=?", (entry.info_hash,)).fetchone()[0]
+        conn.execute("UPDATE entries SET body=json_set(body, '$.day_groups', json('{}')) WHERE hash=?", (entry.info_hash,))
     with pytest.raises(MissingDataError, match="row-group"):
         get_market_price(store, schema.id, entry.symbols, days[0], days[0], frequency="1m")
-    monkeypatch.setattr(store, "active", old_active)
+    with database_connection(store) as conn:
+        conn.execute("UPDATE entries SET body=? WHERE hash=?", (original, entry.info_hash))
     path = data_root / entry.file
     path.unlink()
     with pytest.raises(MissingDataError, match="stale/unverified"):

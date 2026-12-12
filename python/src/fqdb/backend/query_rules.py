@@ -38,11 +38,6 @@ def check_dates(first, last):
     manage("query.bounds", {"start": first, "end": last})
 
 
-def page_bounds(limit, offset):
-    result = manage("query.page", {"limit": str(int(limit)), "offset": str(int(offset))})
-    return result["limit"], result["offset"]
-
-
 @lru_cache(maxsize=32)
 def contract_form(frequency, asset, limits):
     return manage("query.contract", {

@@ -1,5 +1,4 @@
 from database_helpers import database_connection
-from collections import Counter
 import pytest
 
 from fqdb.backend.dashboard.catalog import CatalogViews
@@ -35,35 +34,17 @@ def test_overview_uses_one_post_scan_task_query_and_one_projection_per_task(data
                 path = package_path(scope, f"202612{day:02}")
                 write(catalog.directory, path, description(f"2026-12-{day:02}", magnet=entry.magnet))
 
-        scan = catalog.scan
-        calls = []
+        store.set_task(active, status="downloading")
         operations = []
-        task_storage = store._task_storage
-        project = owner.transfers.task_states
+        read = catalog._read_catalog
 
-        def scan_and_start_transfer(**options):
-            result = scan(**options)
-            store.set_task(active, status="downloading")
-            calls.append("scanned")
-            return result
-
-        def traced_storage(operation, **args):
+        def trace(operation, **arguments):
             operations.append(operation)
-            return task_storage(operation, **args)
+            return read(operation, **arguments)
 
-        def project_once(tasks):
-            assert calls[0] == "scanned"
-            rows = list(tasks)
-            calls.append([task["id"] for task in rows])
-            return project(rows)
-
-        monkeypatch.setattr(catalog, "scan", scan_and_start_transfer)
-        monkeypatch.setattr(store, "_task_storage", traced_storage)
-        monkeypatch.setattr(owner.transfers, "task_states", project_once)
+        monkeypatch.setattr(catalog, "_read_catalog", trace)
         summary = CatalogViews(owner).summary(None, "false", include_activity=True)
-        assert operations.count("task_overview") == 1
-        assert len(calls) == 2
-        assert Counter(calls[1]) == Counter([active, failed, interrupted] + ([hidden] if with_packages else []))
+        assert operations == ["workbench.catalog_summary"]
         assert summary["task_counts"] == {"downloading": 1, "failed": 1, "paused": 1}
         assert summary["latest_task"]["id"] == failed
         assert summary["activity"] == {"ids": [active], "failed": 1}
@@ -71,10 +52,8 @@ def test_overview_uses_one_post_scan_task_query_and_one_projection_per_task(data
 
         if with_packages:
             operations.clear()
-            calls.clear()
             package = owner.catalogs.inspect(catalog_path=package_path(scope, "20261202"), readonly=True)["packages"][0]
-            assert operations.count("task_by_ids") == 1
-            assert calls == ["scanned", [hidden]]
+            assert operations == ["catalog.inspect_files"]
             assert package["task"]["id"] == hidden and "history_visible" not in package["task"]
     finally:
         owner.close()

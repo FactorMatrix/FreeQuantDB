@@ -164,7 +164,8 @@ def test_package_and_calendar_use_the_old_local_file_and_new_catalog_counts(cons
 
     def local_day():
         day = date.fromisoformat(entry.trading_date)
-        return console(client, "coverage", year=day.year, month=day.month)["days"][day.day - 1]
+        from workbench_http import checked_calendar
+        return checked_calendar(client, SCOPE | {"year": day.year, "month": day.month})["days"][day.day - 1]
 
     row = detail()
     assert row["version_status"] == "new_version" and row["coverage_download_status"] == "revision"
@@ -208,25 +209,21 @@ def test_summary_can_omit_native_status(console_client, monkeypatch):
     assert client.get("/api/console/summary", params={"include_runtime": "invalid"}).status_code == 400
 
 
-def test_catalog_views_read_without_the_catalog_write_lock(console_client, monkeypatch):
+def test_catalog_views_read_without_the_catalog_write_lock(console_client):
+    from filelock import FileLock
+
     client, owner = console_client
-    catalog = owner.catalogs.catalog
-
-    def reject_lock():
-        pytest.fail("Dashboard reads must not acquire the catalog write lock")
-
-    monkeypatch.setattr(catalog, "_locked", reject_lock)
-    assert console(client, "summary")["totals"]["local_files"] == 2
-    assert console(client, "dataset")["schema"]["query_supported"]
-    packages = console(client, "browse")["items"]
-    assert len(packages) == 2
-    response = client.get("/api/console/package", params={"catalog_path": packages[0]["path"]})
-    assert response.status_code == 200
-    assert response.json()["version_status"] == "current"
+    with FileLock(owner.catalogs.catalog.state / "lock"):
+        assert console(client, "summary")["totals"]["local_files"] == 2
+        assert console(client, "dataset")["schema"]["query_supported"]
+        packages = console(client, "browse")["items"]
+        assert len(packages) == 2
+        response = client.get("/api/console/package", params={"catalog_path": packages[0]["path"]})
+        assert response.status_code == 200
+        assert response.json()["version_status"] == "current"
 
 
-def test_catalog_views_only_inspect_the_selected_scope_or_package(console_client, monkeypatch):
-    from fqdb.catalog import magnet
+def test_catalog_views_only_inspect_the_selected_scope_or_package(console_client):
 
     client, owner = console_client
     other = "xx/instrument/reference/1d"
@@ -240,22 +237,12 @@ def test_catalog_views_only_inspect_the_selected_scope_or_package(console_client
         root / "catalog" / package_path(other, original.period),
         json_object(descriptor.read_bytes()) | {"magnet": "magnet:?xt=urn:btih:" + "12" * 20},
     )
-    inspect = magnet.inspect_package
-    inspected = []
-
-    def record_inspection(root, cache_dir, dataset, package, **options):
-        inspected.append(package["path"])
-        return inspect(root, cache_dir, dataset, package, **options)
-
-    monkeypatch.setattr(magnet, "inspect_package", record_inspection)
-    assert all(row["version_status"] == "current" for row in console(client, "browse")["items"])
-    assert len(inspected) == 2 and all(path.startswith(IDENTITY + "/") for path in inspected)
-    inspected.clear()
+    records = console(client, "browse")["items"]
+    assert len(records) == 2 and all(row["version_status"] == "current" for row in records)
+    assert all(row["path"].startswith(IDENTITY + "/") for row in records)
     assert console(client, "dataset")["schema"]["query_supported"]
-    assert len(inspected) == 2 and all(path.startswith(IDENTITY + "/") for path in inspected)
-    inspected.clear()
     package = client.get("/api/console/package", params={"catalog_path": relative}).json()
-    assert package["version_status"] == "current" and inspected == [relative]
+    assert package["version_status"] == "current" and package["path"] == relative
 
     # A replacement with identical size and mtime still invalidates the on-disk evidence.
     visible = root / original.file

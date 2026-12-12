@@ -3,6 +3,9 @@ package org.freequantdb.core.catalog;
 import static org.freequantdb.core.catalog.CatalogManifest.require;
 
 import org.freequantdb.core.management.ManagementDomain;
+import org.freequantdb.core.query.MarketDefinitions;
+import org.freequantdb.core.torrent.MagnetParser;
+import org.freequantdb.core.storage.RegistryStorage;
 import org.springframework.stereotype.Service;
 
 import java.util.*;
@@ -38,7 +41,26 @@ public class EntryContract implements ManagementDomain {
                 || Boolean.FALSE.equals(o);
     }
 
+    public static void validate(Map<String, Object> entry, MarketDefinitions definitions, String database) {
+        boolean sparse = Integer.valueOf(2).equals(entry.get("schema_version"));
+        var evidence = new HashMap<>(entry);
+        if (!sparse) evidence.put("symbols", null);
+        String dataset = (String) entry.get("dataset");
+        Object frequency = entry.get("frequency");
+        evidence.put("supported",sparse || definitions.supports(dataset,frequency) || RegistryStorage.declaresFrequency(database,dataset,frequency));
+        evidence.put("provenance", !empty(entry.get("source")) && !empty(entry.get("license")));
+        Object magnet = entry.get("magnet");
+        evidence.put("has_magnet", !empty(magnet));
+        validateFields(evidence);
+        if (!empty(magnet) && !MagnetParser.parse(magnet).identity().equals(entry.get("info_hash")))
+            throw new IllegalArgumentException("Magnet info-hash does not match trusted manifest");
+    }
+
     public Object handle(String op, Map<String, Object> p) {
+        return validateFields(p);
+    }
+
+    private static boolean validateFields(Map<String, Object> p) {
         var range = CatalogManifest.bounds(p.get("period"));
         require(range.kind().equals(p.get("period_kind")), "Invalid market package period");
         boolean sparse = Integer.valueOf(2).equals(p.get("schema_version"));

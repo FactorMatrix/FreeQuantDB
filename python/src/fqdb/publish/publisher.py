@@ -1,356 +1,58 @@
-"""Publish and aggregate market packages for a single local store."""
+"""Public bridge for publication, aggregation and explicit native-torrent imports."""
 
-from dataclasses import replace
+from base64 import b64encode
 from pathlib import Path
-import shutil
-import tempfile
 
-from filelock import FileLock
 import pyarrow as pa
 
-from ..backend.spring import manage
-from ..bt.torrents import create_metadata, make_magnet, torrent_cache_path, check_metadata, verify_pieces
-from ..catalog.magnet_manifest import ROLLUP_FORMAT, ROLLUP_PIECE_SIZE, ROLLUP_PYARROW
-from ..catalog.models import Entry, market_relative, period_bounds
-from ..layout import runtime_path
-from ..schema.digest import contract_hash
-from ..util import FQDBError, atomic_bytes, now, sha256
-from .catalog import _rollup_receipt, write_publication
-from .coverage import calendar_evidence, confirm_coverage, declared_coverage
+from .. import __version__
+from ..backend.spring import wait_native_job
+from ..catalog.models import Entry
+from ..schema.base import Dataset
 from .input import frames_by_day
-from .paths import immutable_file, install_snapshot
 from .reconstruct import frames_from_inputs
-from .spool import ParquetSpool
+from .spool import ArrowCodec
 
 
 class Publisher:
-    """Own an immutable publication and the switch to its active revision."""
-
     def __init__(self, store, *, verify_seed=None):
         self.store = store
         self.verify_seed = verify_seed
 
-    def publish(
-        self,
-        dataset,
-        frequency,
-        input_path,
-        version=1,
-        progress=None,
-        *,
-        granularity="day",
-        period=None,
-        trading_dates=None,
-        complete=False,
-        as_of=None,
-    ):
-        """Publish local rows with explicit per-row or per-group minute trading dates."""
-        original = self.store.dataset(dataset)
-        plan = manage("publication.begin", {
-            "kind": granularity, "complete": complete, "aggregate": False, "has_period": bool(period),
-        })
-        schema = original.for_frequency(frequency)
-        frames = frames_by_day(input_path, schema, frequency, trading_dates, period)
-        entries = []
-        if plan["daily"]:
-            for trading_day, frame in frames:
-                label = trading_day.replace("-", "")
-                if period is not None and label != period:
-                    raise FQDBError("Source trading day differs from requested daily period")
-                entries.append(
-                    self._write_package(
-                        original,
-                        schema,
-                        [(trading_day, frame)],
-                        "day",
-                        label,
-                        version=version,
-                        progress=progress,
-                        complete=complete,
-                        as_of=as_of,
-                    )
-                )
-        else:
-            entries.append(
-                self._write_package(
-                    original,
-                    schema,
-                    frames,
-                    granularity,
-                    str(period),
-                    version=version,
-                    progress=progress,
-                    complete=complete,
-                    as_of=as_of,
-                )
-            )
-        if not entries:
-            raise FQDBError("No market records to publish")
-        return {"entries": entries, "synthetic": original.synthetic, "external_publication": False}
+    def publish(self, dataset, frequency, input_path, version=1, progress=None, *,
+                granularity="day", period=None, trading_dates=None, complete=False, as_of=None):
+        return self._run(dataset, frequency, granularity, period, progress, complete, as_of, version, False,
+                         lambda schema: frames_by_day(input_path, schema, frequency, trading_dates, period, staging=self.store.root / ".state" / "staging"))
 
-    def aggregate(
-        self, dataset, frequency, granularity, period, *, progress=None, complete=False, as_of=None
-    ):
-        """Stream verified day/month packages into an independent package."""
-        plan = manage("publication.begin", {"kind": granularity, "complete": complete, "aggregate": True})
-        period = str(period)
-        first, last = period_bounds(granularity, period)
-        original = self.store.dataset(dataset)
-        schema = original.for_frequency(frequency)
-        entries = self._source_entries(schema, plan["sources"], first, last)
-        sources = self._select_sources(original, schema, entries, first, last)
-        inputs = [
-            {"period": entry.period, "sha256": entry.sha256, "info_hash": entry.info_hash}
-            for entry in sources
-        ]
-        rollup = None
-        if pa.__version__ == pa.cpp_version == ROLLUP_PYARROW:
-            rollup = {
-                "format": ROLLUP_FORMAT,
-                "pyarrow": ROLLUP_PYARROW,
-                "piece_size": ROLLUP_PIECE_SIZE,
-                "inputs": inputs,
-            }
-        result = self._write_package(
-            original,
-            schema,
-            frames_from_inputs(self.store, schema, inputs),
-            granularity,
-            period,
-            version=1,
-            progress=progress,
-            complete=complete,
-            as_of=as_of,
-            rollup=rollup,
-            expected_digests={d: h for entry in sources for d, h in entry.daily_sources.items()},
-            source_heads=({entry.info_hash for entry in entries}, plan["sources"]),
-        )
-        return {"entries": [result], "synthetic": original.synthetic, "external_publication": False}
+    def aggregate(self, dataset, frequency, granularity, period, *, progress=None, complete=False, as_of=None):
+        return self._run(dataset, frequency, granularity, period, progress, complete, as_of, 1, True, None)
 
-    def _source_entries(self, schema, kinds, first, last):
-        return [
-            entry
-            for entry in self.store.entries(schema.id, schema.active_frequency, first, last)
-            if entry.period_kind in kinds
-        ]
+    def _run(self, dataset, frequency, kind, period, progress, complete, as_of, version, aggregate, input_frames):
+        codec = ArrowCodec(progress)
 
-    def _select_sources(self, original, schema, entries, first, last):
-        active = {
-            entry.info_hash: cache
-            for entry, cache in self.store.active(schema.id, schema.active_frequency, first, last)
-        }
-        fingerprint = contract_hash(original)
-        def verified(entry):
-            evidence = active.get(entry.info_hash)
-            if not evidence or entry.sparse or entry.schema_hash != fingerprint:
-                return False
-            path = self.store.root / entry.file
-            try:
-                stat = path.stat()
-                return (
-                    stat.st_size == evidence["size"]
-                    and stat.st_mtime_ns == evidence["mtime_ns"]
-                    and sha256(path) == entry.sha256
-                )
-            except FileNotFoundError:
-                return False
+        def callback(request):
+            if request["action"] == "source":
+                schema = Dataset(**request["schema"]).for_frequency(frequency)
+                frames = (frames_from_inputs(self.store, schema, request["inputs"]) if "inputs" in request
+                          else input_frames(schema))
+                codec.source(schema, frames)
+                return {}
+            if request["action"] == "verify":
+                self.verify_seed(Entry(**request["entry"]))
+                return {}
+            raise ValueError("Unknown publication callback")
 
-        descriptor = declared_coverage(self.store.root, original, schema.active_frequency)
-        candidates = {entry.info_hash: entry for entry in entries}
-        facts = []
-        for entry in entries:
-            item = {
-                "id": entry.info_hash, "period": entry.period, "date": entry.trading_date, "sparse": entry.sparse,
-                "days": entry.days, "daily_sources": entry.daily_sources,
-            }
-            facts.append(item)
-        evidence = calendar_evidence(original, schema.active_frequency, descriptor) | {
-            "entries": facts, "verified": {}, "sealed": {},
-        }
-        while True:
-            plan = manage("publication.sources", evidence)
-            if not plan["verify"] and not plan["receipts"]:
-                return [candidates[identity] for identity in plan["sources"]]
-            for identity in plan["verify"]:
-                evidence["verified"][identity] = verified(candidates[identity])
-            for identity in plan["receipts"]:
-                entry = candidates[identity]
-                evidence["sealed"][identity] = bool(entry.complete or _rollup_receipt(self.store, entry).get("sealed"))
-
-    def _write_package(
-        self,
-        original,
-        schema,
-        frames,
-        kind,
-        period,
-        *,
-        version,
-        progress,
-        complete,
-        as_of,
-        rollup=None,
-        expected_digests=None,
-        source_heads=None,
-    ):
-        root = self.store.root
-        frequency = schema.active_frequency
-        relative = "data/" + market_relative(schema.id, frequency, kind, period)
-        staging = runtime_path(root, "staging")
-        staging.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=staging, prefix="market-publish-") as temporary:
-            path = Path(temporary) / Path(relative).name
-            content = ParquetSpool(schema).write(path, frames, progress)
-            days = tuple(sorted(content.groups))
-            day_counts = {d: sum(counts.values()) for d, counts in content.counts.items()}
-            digest = sha256(path)
-            key = schema.id, frequency, f"{kind}:{period}" if kind != "day" else days[0]
-            with self._publication_lock():
-                matching_sources = True
-                if source_heads is not None:
-                    first, last = period_bounds(kind, period)
-                    expected_heads, kinds = source_heads
-                    heads = self._source_entries(schema, kinds, first, last)
-                    matching_sources = {entry.info_hash for entry in heads} == expected_heads
-                as_of = confirm_coverage(
-                    original,
-                    frequency,
-                    days,
-                    kind,
-                    period,
-                    complete,
-                    as_of,
-                    content.counts,
-                    root=root,
-                )
-                previous = self.store.revisions(key)
-                latest = previous[-1] if previous else None
-                revision = manage("publication.revision", {
-                    "matching_sources": matching_sources,
-                    "matching_digests": expected_digests is None or expected_digests == content.digests,
-                    "same_bytes": bool(latest and latest.sha256 == digest),
-                    "same_day_index": bool(latest and latest.daily_sources == content.digests),
-                    "requested": int(version or 1), "current": latest.version if latest else 0,
-                })
-                if revision["reuse"]:
-                    return self._adopt_existing(latest, path, rollup=rollup, sealed=complete, day_counts=day_counts)
-                identity, payload = create_metadata(path, piece_size=ROLLUP_PIECE_SIZE)
-                entry = Entry(
-                    dataset=schema.id,
-                    frequency=frequency,
-                    trading_date=days[0],
-                    version=revision["version"],
-                    file=relative,
-                    size=path.stat().st_size,
-                    sha256=digest,
-                    info_hash=identity,
-                    timezone=schema.timezone,
-                    source=schema.source,
-                    license=schema.license,
-                    synthetic=schema.synthetic,
-                    published_at=now(),
-                    rows=content.rows,
-                    symbols=tuple(sorted(content.symbols)),
-                    schema_hash=contract_hash(original),
-                    format_version=2,
-                    period_kind=kind,
-                    period=period,
-                    start_date=days[0],
-                    end_date=days[-1],
-                    trading_days=days,
-                    day_groups=content.groups,
-                    daily_sources=content.digests,
-                    complete=complete,
-                    as_of=as_of,
-                )
-                entry = replace(entry, magnet=make_magnet(entry)).validate(root)
-                self._stage(entry, path, payload)
-                same = next((item for item in previous if item.info_hash == entry.info_hash), None)
-                active = self.store.active_revision(same.key) if same else None
-                action = manage("publication.activate", {
-                    "known": same is not None, "sparse": bool(same and same.sparse),
-                    "days_match": bool(same and same.daily_sources == entry.daily_sources),
-                    "active": bool(active and active[0].info_hash == same.info_hash),
-                })
-                if action == "register":
-                    return self._activate(entry, register=True, rollup=rollup, sealed=complete, day_counts=day_counts)
-                if action == "publish":
-                    write_publication(self.store, same, rollup=rollup, sealed=complete, day_counts=day_counts)
-                return same.to_dict()
-
-    def _adopt_existing(self, entry, path, *, rollup, sealed, day_counts):
-        root = self.store.root
-        if rollup is not None:
-            identity, _ = create_metadata(path, piece_size=ROLLUP_PIECE_SIZE)
-            manage("publication.adopt", {"rollup_identity": identity == entry.info_hash})
-        active = self.store.active_revision(entry.key)
-        visible = root / entry.file
-        snapshot = immutable_file(root, entry)
-        current = bool(active and active[0].info_hash == entry.info_hash)
-        present = visible.stat() if current and visible.is_file() else None
-        known_stat = bool(present and (present.st_size, present.st_mtime_ns) == (active[1]["size"], active[1]["mtime_ns"]))
-        proven = known_stat and snapshot.is_file() and sha256(snapshot) == entry.sha256 and (
-            visible.samefile(snapshot) or sha256(visible) == entry.sha256
-        )
-        if manage("publication.adopt", {"current": current, "present": known_stat, "proven_bytes": proven}) == "publish":
-            write_publication(self.store, entry, rollup=rollup, sealed=sealed, day_counts=day_counts)
-            return entry.to_dict()
-
-        # A trusted catalog may know this identity before the bytes arrive.
-        identity, payload = create_metadata(path)
-        manage("publication.adopt", {"metadata_identity": identity == entry.info_hash})
-        self._stage(entry, path, payload)
-        return self._activate(entry, register=False, rollup=rollup, sealed=sealed, day_counts=day_counts)
-
-    def _publication_lock(self):
-        return FileLock(runtime_path(self.store.root, "state") / "publication.lock", timeout=60)
-
-    def _stage(self, entry, path, payload):
-        root = self.store.root
-        check_metadata(payload, entry, root)
-        if not verify_pieces(payload, path):
-            raise FQDBError("Market file failed native torrent piece verification")
-        install_snapshot(root, entry, path)
-        cached = torrent_cache_path(root, entry)
-        if cached.exists():
-            check_metadata(cached, entry, root)
-        else:
-            atomic_bytes(cached, payload, immutable=True)
-        if self.verify_seed is not None:
-            self.verify_seed(entry)
-
-    def _activate(self, entry, *, register, rollup=None, sealed=False, day_counts=None):
-        active = self.store.active_revision(entry.key)
-        known = self.store.entries_by_hash([entry.info_hash])
-        try:
-            if register:
-                entry = self.store.add_entry(entry)
-            self.store.activate(entry)
-            current = self.store.active_revision(entry.key)
-            if current is not None and current[0].info_hash == entry.info_hash:
-                write_publication(self.store, entry, rollup=rollup, sealed=sealed, day_counts=day_counts)
-        except BaseException:
-            self.store.rollback_market_entry(
-                entry, active[0] if active else None, keep_entry=entry.info_hash in known
-            )
-            raise
-        return entry.to_dict()
+        return codec.call("publication.run", {
+            "root": str(self.store.root), "dataset": dataset, "frequency": frequency, "kind": kind,
+            "period": str(period) if period is not None else None, "as_of": str(as_of) if as_of else None,
+            "aggregate": aggregate, "requested": int(version or 1), "complete": complete, "creator": f"FreeQuantDB/{__version__}",
+            "verify_seed": self.verify_seed is not None, "pyarrow": pa.__version__, "cpp": pa.cpp_version,
+        }, callback)["value"]
 
 
 def import_native_publication(store, entry, source, metadata):
-    """Explicitly import verified legacy native metadata without changing its swarm."""
-    source = Path(source)
-    entry.validate(store.root)
-    if entry.sparse or source.is_symlink() or not source.is_file() or source.name != Path(entry.file).name:
-        raise FQDBError("Migration needs a rich publication and its original single Parquet file")
-    trackers = check_metadata(metadata, entry, store.root, trackers=True)["trackers"]
-    entry = replace(entry, magnet=make_magnet(entry, trackers), torrent="")
-    publisher = Publisher(store)
-    staging = runtime_path(store.root, "staging")
-    staging.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=staging, prefix="native-import-") as directory:
-        local = Path(directory) / source.name
-        shutil.copy2(source, local)
-        with publisher._publication_lock():
-            publisher._stage(entry, local, metadata)
-            return publisher._activate(entry, register=True)
+    """Import an explicit single-file release while preserving its exact swarm identity."""
+    return wait_native_job("publication.import_native", {
+        "root": str(store.root), "entry": entry.to_dict(), "source": str(Path(source).absolute()),
+        "metadata": b64encode(metadata).decode("ascii"),
+    })["value"]

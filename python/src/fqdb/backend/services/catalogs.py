@@ -2,18 +2,15 @@
 
 from dataclasses import replace
 from functools import lru_cache
-from stat import S_ISREG
 
 from fqdb.backend.spring import manage
-from fqdb.bt.torrents import MAX_METADATA, torrent_cache_path, check_metadata, verify_pieces
 from fqdb.catalog.magnet import MagnetCatalog, default_catalog_source
 from fqdb.catalog.models import Entry
 from fqdb.catalog.remote import source_root
 from fqdb.backend.repositories.market import local_sparse_dates
-from fqdb.util import FQDBError, now, safe_path, sha256
+from fqdb.util import FQDBError, now, safe_path
 from fqdb.validation.coverage import dates
 from fqdb.validation.files import inspect_file_stat
-from fqdb.backend.transfer_policy import transfer_rules
 
 
 def scope_bounds(start_date=None, end_date=None, year=None, month=None):
@@ -75,65 +72,14 @@ class Catalogs:
         self.owner, self.store, self.config = owner, owner.store, owner.config
         self.catalog = MagnetCatalog(self.store.root)
 
-    def _matches_active_file(self, package, evidence):
-        # An old release can have a different row count or size from the new descriptor.
-        # Recognize its own recorded stat and readable Parquet footer.
-        if not package["observed"].get("rows"):
-            return False
-        try:
-            stat = safe_path(self.store.root, package["file"]).stat()
-        except FileNotFoundError:
-            return False
-        return S_ISREG(stat.st_mode) and (stat.st_size, stat.st_mtime_ns) == evidence[1:]
-
-    def inspect(self, *, deep=False, catalog_path=None, scope=None, readonly=False, include_task_history=False):
-        scanned = self.catalog.scan(
-            deep=deep, path=catalog_path, scope=scope, readonly=readonly, include_file_stat=readonly,
+    def inspect(self, *, deep=False, catalog_path=None, scope=None, readonly=False, include_task_history=False,
+                operation="catalog.inspect_files", **options):
+        engine = self.owner._engine
+        return self.catalog._read_catalog(
+            operation, deep=deep, path=catalog_path, scope=scope, readonly=readonly,
+            history=include_task_history, session=engine._id if engine else None,
+            authorized=list(self.owner.transfers._authorized), **options,
         )
-        identities = {package.get("info_hash") for package in scanned["packages"]} - {None}
-        tasks = {}
-        if include_task_history:
-            history = []
-            recorded = list(self.store.overview_tasks(identities))
-            projected_rows = self.owner.transfers.task_states(task for task, _ in recorded)
-            for (task, visible), projected in zip(recorded, projected_rows):
-                if visible:
-                    history.append(projected)
-                if task["id"] in identities:
-                    tasks[task["id"]] = projected
-            scanned["visible_tasks"] = history
-        elif identities:
-            records = self.store.tasks_by_ids(list(identities))
-            tasks = {task["id"]: task for task in self.owner.transfers.task_states(records.values())}
-        if not scanned["packages"]:
-            return scanned
-        selected = scanned["datasets"][0] if scope is not None or catalog_path is not None else None
-        active = self.store.active_file_evidence(
-            (selected["dataset"], selected["frequency"]) if selected else None
-        )
-        versions = []
-        for package in scanned["packages"]:
-            file_stat = package.pop("_file_stat", None)
-            previous = active.get(package["file"])
-            identity = package.get("info_hash")
-            package["task"] = tasks.get(identity)
-            same = False
-            if previous and identity:
-                same = (
-                    bool(package["observed"].get("rows")) and file_stat == previous[1:]
-                    if readonly else self._matches_active_file(package, previous)
-                )
-            versions.append({
-                "file": package["file"], "local_hash": previous[0] if previous else None, "info_hash": identity,
-                "local_status": package["local_status"], "same_file": same,
-            })
-        for offset in range(0, len(versions), 256):
-            decisions = manage("catalog.versions", {"packages": versions[offset:offset + 256]})
-            for package, decision in zip(scanned["packages"][offset:offset + 256], decisions, strict=True):
-                if issue := decision.pop("issue", None):
-                    package["issues"].append(issue)
-                package.update(decision)
-        return scanned
 
     def _package(self, path, *, deep=False):
         packages = self.inspect(catalog_path=path, deep=deep)["packages"]
@@ -145,48 +91,7 @@ class Catalogs:
         return self._package(catalog_path, deep=True)
 
     def verify_hash(self, catalog_path):
-        package = self.catalog.package_descriptor(catalog_path)
-        root = self.store.root
-        path = safe_path(root, package["file"])
-
-        def stamp(local_file):
-            stat = local_file.stat()
-            if not S_ISREG(stat.st_mode):
-                raise FQDBError("The selected package is not a regular file")
-            return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
-
-        try:
-            before = stamp(path)
-        except FileNotFoundError:
-            return {"status": "missing", "method": None}
-        identity = package["info_hash"]
-        if not identity and not package.get("sha256"):
-            return {"status": "unavailable", "method": None}
-        entry = self.store.entries_by_hash([identity]).get(identity) if identity else None
-        expected = package.get("sha256") or (entry and entry.sha256)
-        if expected:
-            actual = sha256(path)
-            valid = actual == expected
-            result = {"method": "sha256", "expected": expected, "actual": actual}
-        else:
-            entry = self._entry(package)
-            metadata = torrent_cache_path(root, entry)
-            try:
-                if not metadata.is_file():
-                    return {"status": "unavailable", "method": None}
-                with metadata.open("rb") as stream:
-                    payload = stream.read(MAX_METADATA + 1)
-                    check_metadata(payload, entry, root)
-            except (FileNotFoundError, RuntimeError, FQDBError):
-                return {"status": "unavailable", "method": None}
-            valid = verify_pieces(payload, path)
-            result = {"method": "bt_pieces"}
-        if (
-            stamp(safe_path(root, package["file"])) != before
-            or self.catalog.package_descriptor(catalog_path) != package
-        ):
-            raise FQDBError("文件或磁力目录在校验期间发生了变化，请重新校验。")
-        return result | {"status": "verified" if valid else "mismatch"}
+        return self.catalog._read_catalog("catalog.verify_hash", path=catalog_path)
 
     def _entry(self, package):
         value = Entry.from_magnet(
@@ -260,73 +165,10 @@ class Catalogs:
         return ids
 
     def subscription_candidates(self, body, refreshed):
-        """Plan automatic enrollment from the same snapshot as the catalog check."""
-        dataset, frequency = body["dataset"], body["frequency"]
-        identity = f"{dataset}/{frequency}"
-        first, last = scope_bounds(*(body.get(key) for key in ("start_date", "end_date", "year", "month")))
-        candidates, descriptor, _, _ = _scope_snapshot(refreshed, dataset, frequency, first, last)
-        packages = [p for p in candidates if p["magnet_status"] == "available"]
-        previous = self.store.subscription_packages(identity)
-        selected, _, _ = plan_periods(packages, first, last, **_package_options(body))
-        changes = manage("catalog.enroll_changes", {
-            "first": first, "last": last, "previous": previous,
-            "packages": [{k: p[k] for k in ("path", "info_hash")} for p in packages],
-            "selected": [{k: p[k] for k in ("path", "info_hash", "end_date")} for p in selected],
-            "added": refreshed.get("added", []), "updated": refreshed.get("updated", []),
-        })
-        if changes["unchanged"]:
-            return [], None
-        observed = changes["observed"]
-        selected = [selected[i] for i in changes["positions"]]
-        if not selected:
-            return [], observed
+        from fqdb.backend.spring import wait_native_job
 
-        matches = self._missing_subscription_packages(descriptor, selected, first, last, previous or {})
-        return [self._entry(package).validate(self.store.root) for package in matches], observed
-
-    def _missing_subscription_packages(self, descriptor, selected, first, last, previous):
-        dataset, frequency = descriptor["dataset"], descriptor["frequency"]
-        start = max(min(p["start_date"] for p in selected), first or "")
-        end = min(max(p["end_date"] for p in selected), last or "9999-12-31")
-        active = self.store.active(dataset, frequency, start, end)
-        if not active:
-            return selected
-
-        local = {e.file: e.info_hash for e, _ in active}
-        verified = []
-        for entry, evidence in active:
-            try:
-                stat = safe_path(self.store.root, entry.file).stat()
-            except FileNotFoundError:
-                continue
-            if inspect_file_stat(stat, entry, evidence)["file"] == "verified_cached":
-                verified.append((entry, evidence))
-        ready = {entry.info_hash for entry, _ in verified}
-        schema = self.store.catalog_market_schema(descriptor)
-        proof = manage("catalog.enroll_proof", {
-            "local": local, "ready": sorted(ready), "previous": previous, "market": schema is not None,
-            "first": first, "last": last,
-            "packages": [{k: p[k] for k in ("info_hash", "file", "path", "daily_rows")} | {"rollup": bool(p.get("rollup"))}
-                         for p in selected],
-        })
-        wanted = set(proof["wanted"])
-        if not wanted:
-            positions = manage("catalog.uncovered", proof | {"covered": []})
-            return [selected[i] for i in positions]
-        covered = set()
-        for entry, evidence in verified:
-            if entry.sparse:
-                if not any(d in wanted for d in dates(max(start, entry.start), min(end, entry.end))):
-                    continue
-                try:
-                    covered.update(local_sparse_dates(self.store, schema, frequency, [(entry, evidence)]))
-                except (OSError, ValueError):
-                    # Unreadable local dates cannot establish package coverage.
-                    continue
-            else:
-                covered.update(entry.days)
-        positions = manage("catalog.uncovered", proof | {"covered": sorted(covered)})
-        return [selected[i] for i in positions]
+        result = wait_native_job("subscriptions.packages", {"root": str(self.store.root), "body": body, "snapshot": refreshed})
+        return [Entry(**row) for row in result["entries"]], result["observed"]
 
     def enqueue_subscription(self, entries, identity):
         with self.owner.lock:
@@ -335,16 +177,7 @@ class Catalogs:
         return tasks
 
     def resume_subscription(self, body):
-        """Recover this subscription's pending work after an explicit Gateway start."""
-        identity = f"{body['dataset']}/{body['frequency']}"
-        first, last = scope_bounds(*(body.get(key) for key in ("start_date", "end_date", "year", "month")))
-        tasks = self.store.subscription_tasks(identity, transfer_rules()["work"])
-        _, expected, _ = plan_periods([], first, last, **_package_options(body))
-        ids = manage("catalog.resume", {
-            "first": first, "last": last, "expected": expected, "allow_fallback": body.get("allow_daily_fallback"),
-            "tasks": [{key: task["body"]["entry"][key] for key in ("start_date", "end_date", "period_kind")}
-                      | {"id": task["id"]} for task in tasks],
-        })
+        ids = manage("subscriptions.resume_ids", {"root": str(self.store.root), "body": body})
         self.owner.transfers.activate(ids)
 
     def plan(self, scope, *, download=False):

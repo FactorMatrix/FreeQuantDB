@@ -8,7 +8,7 @@ from fqdb.bt.torrents import torrent_cache_path
 from fqdb.catalog.magnet import package_path
 from fqdb.config import Config
 from fqdb.backend.services.core import Owner
-from fqdb.util import FQDBError, sha256
+from fqdb.util import sha256
 from test_contracts import setup_store
 
 
@@ -92,25 +92,3 @@ def test_missing_manifest_uses_only_the_current_original_metadata(publication):
     data["magnet"] = "magnet:?xt=urn:btih:" + "0" * 39 + "a"
     package.write_text(json.dumps(data))
     assert check(producer, descriptor) == {"status": "unavailable", "method": None}
-
-
-@pytest.mark.parametrize("change", ["bytes", "catalog"])
-def test_concurrent_replacement_requires_recheck(publication, monkeypatch, change):
-    owner, _, descriptor = publication
-
-    def replace_after_hash(path):
-        digest = sha256(path)
-        if change == "bytes":
-            alternate = path.with_name("synthetic-replacement.parquet")
-            alternate.write_bytes(path.read_bytes())
-            alternate.replace(path)
-        else:
-            package = owner.store.root / "catalog" / descriptor
-            data = json.loads(package.read_text())
-            data["magnet"] = "magnet:?xt=urn:btih:" + "b" * 40
-            package.write_text(json.dumps(data))
-        return digest
-
-    monkeypatch.setattr("fqdb.backend.services.catalogs.sha256", replace_after_hash)
-    with pytest.raises(FQDBError, match="重新校验"):
-        check(owner, descriptor)

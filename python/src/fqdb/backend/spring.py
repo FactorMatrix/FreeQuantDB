@@ -22,6 +22,7 @@ class CoreUnavailable(FQDBError):
     """A missing or unusable dashboard runtime with an operator-facing remedy."""
 
 
+_RESPONSE_TIMEOUT = 60
 _source_cache = None
 _source_jars = {}
 
@@ -131,8 +132,9 @@ class _Channel:
                         self.callbacks.submit(self._callback, number, result)
                         continue
                     with self.lock:
-                        reply = self.pending.pop(int(number))
-                    reply.set_result(result)
+                        reply = self.pending.pop(int(number), None)
+                    if reply is not None:
+                        reply.set_result(result)
         except (OSError, KeyError, ValueError):
             self.process.kill()
         finally:
@@ -163,10 +165,13 @@ class _Channel:
             self.pending[number] = reply = Future()
             self.outgoing.put(str(number).encode() + b"\t" + wire + b"\n")
         try:
-            response = reply.result(timeout=60)
-        except TimeoutError:
-            self.process.kill()
-            raise
+            response = reply.result(timeout=_RESPONSE_TIMEOUT)
+        except TimeoutError as error:
+            # Dispatch already occurred. A late response belongs only to this request,
+            # while the same JVM still owns other requests and the live torrent session.
+            with self.lock:
+                self.pending.pop(number, None)
+            raise CoreUnavailable("Java 请求等待超时，后台仍可能继续执行。") from error
         if "error" in response:
             raise FQDBError(response["error"])
         return response["result"]
@@ -212,6 +217,15 @@ class CoreProcess:
                 os.close(null)
         _source_cache, _source_jars = None, {}
         self.__init__()
+
+    def abort(self):
+        """Stop this process's private runtime immediately after losing its storage."""
+        with self._lock:
+            self._stopping = True
+            channel = self._channel
+        if channel is not None and channel.process.poll() is None:
+            channel.process.kill()
+            channel.process.wait(timeout=5)
 
     def close(self):
         with self._lock:

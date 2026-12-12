@@ -24,6 +24,18 @@ class TorrentSessionTest {
     @TempDir Path directory;
 
     @Test
+    void providerActivityOnlyCountsEligibleStationarySeeds() {
+        var activity = new TorrentSession.SeedActivity(java.util.Set.of("seed", "moving", "unfinished"));
+        activity.observe("seed", false, true, 0, 0);
+        activity.observe("moving", true, true, 50, 2);
+        activity.observe("unrelated", false, true, 200, 3);
+        activity.observe("unfinished", false, false, 200, 3);
+        assertEquals(java.util.Map.of("seeding", true, "connected", false, "uploading", false), activity.result());
+        activity.observe("seed", false, true, 2, 1);
+        assertEquals(java.util.Map.of("seeding", true, "connected", true, "uploading", true), activity.result());
+    }
+
+    @Test
     void trustedDownloadFlushPromotionAndRestartKeepTheOriginalSwarm() throws Exception {
         Path sourceRoot = Files.createDirectory(directory.resolve("source"));
         Path targetRoot = Files.createDirectory(directory.resolve("target"));
@@ -77,10 +89,12 @@ class TorrentSessionTest {
             var bulkStatus = (Map<?, ?>) ((Map<?, ?>) rows.get(identity)).get("status");
             assertEquals(true, bulkStatus.get("is_seeding"));
             assertTrue(Files.isSameFile(staging, Path.of((String) bulkStatus.get("save_path"))));
+            assertThrows(IllegalArgumentException.class, () -> receiver.validateCompleted(manifest));
             await(() -> {
                 receiver.poll();
                 return receiver.flushed(identity);
             }, "native cache did not flush");
+            assertEquals(expected.length, receiver.validateCompleted(manifest));
             assertEquals(Boolean.TRUE, receiver.settings().get("close_redundant_connections"));
 
             var cache = targetRoot.resolve(".state/history").resolve(identity).resolve("synthetic.parquet.btmeta");
@@ -110,6 +124,36 @@ class TorrentSessionTest {
     }
 
     @Test
+    void nativeStatusStaysResponsiveWhileTheResumeDiskIsBlocked() throws Exception {
+        var entered = new java.util.concurrent.CountDownLatch(1);
+        var gate = new java.util.concurrent.CountDownLatch(1);
+        var settings = TorrentSessionSettings.startup("127.0.0.1:0", false, null, "", 0, 0, 64);
+        var payload = Files.writeString(directory.resolve("test.parquet"), "synthetic");
+        var metadata = new TorrentBuilder().path(payload.toFile()).flags(TorrentBuilder.V1_ONLY)
+                .pieceSize(16 * 1024).generate().entry().bencode();
+        var metadataFile = Files.write(directory.resolve("test.btmeta"), metadata);
+        try (var info = new TorrentInfo(metadata);
+             var session = new TorrentSession(new TorrentPolicy(), directory, false, null, settings, (dir,bytes) -> {
+                 entered.countDown();
+                 ResumeDataWriterTest.await(gate);
+                 return Files.write(Files.createTempFile(dir, ".resume-test-", ""), bytes);
+             })) {
+            try {
+                var identity = info.infoHashV1().toHex();
+                session.add(identity, metadataFile, directory, false, true, info.makeMagnetUri());
+                await(() -> seeding(session, identity), "test seed did not pass piece check");
+                session.saveResume(true);
+                await(() -> { session.poll(); return entered.getCount() == 0; }, "no native resume reply");
+                assertTimeoutPreemptively(Duration.ofSeconds(2), () -> {
+                    session.poll();
+                    assertTrue(seeding(session, identity));
+                    assertTrue(endpoint(session) > 0);
+                });
+            } finally { gate.countDown(); }
+        }
+    }
+
+    @Test
     @EnabledOnOs(OS.LINUX)
     void configuredRootAliasKeepsPathsInTheCanonicalRoot() throws Exception {
         Path real = Files.createDirectory(directory.resolve("real")).toRealPath();
@@ -133,6 +177,7 @@ class TorrentSessionTest {
         try (var session = new TorrentSession(new TorrentPolicy(), directory, true, overlay, settings)) {
             var endpoint = (List<?>) session.snapshot(false).get("overlay_endpoint");
             assertEquals(overlay, endpoint.get(0));
+            assertTrue(session.confirmBoundOverlay(), "Operating system should confirm the native TCP listener");
             assertEquals(session.snapshot(false).get("listen_port"), endpoint.get(1));
             assertEquals(Boolean.FALSE, session.settings().get("enable_dht"));
             assertEquals(Boolean.FALSE, session.settings().get("enable_outgoing_utp"));

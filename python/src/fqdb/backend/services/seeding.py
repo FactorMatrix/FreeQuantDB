@@ -3,17 +3,12 @@
 from __future__ import annotations
 
 from functools import lru_cache
-from itertools import islice
-from types import SimpleNamespace
 import time
 
 from fqdb.backend.spring import manage, wait_native_job
 from fqdb.bt.listen import normalize_listen
-from fqdb.bt.states import SEED_CHECKING, native_state
-from fqdb.bt.torrents import torrent_cache_path, check_metadata
-from fqdb.publish.paths import resolve_file
 from fqdb.util import FQDBError
-from .provision import permits_seed_verification, selected
+from .provision import selected
 
 SEED_RECONCILE_SECONDS = 2
 
@@ -37,15 +32,16 @@ class Seeding:
 
     def __init__(self, owner):
         self.owner, self.store, self.config, self.lock = owner, owner.store, owner.config, owner.lock
-        self.enabled = False
+        self._enabled = False
         self.automatic = False
         self.auto_activated = False
         self.parent_pid = None
         self.generation = 0
+        self.preparation = None
         self.verifying_seeds = set()
         self.issues = []
         self.native_issues = {}
-        self._candidates = None
+        self._snapshot = None
         self._restore_pending = False
         self._refresh_after = 0
         self._reconcile_after = 0
@@ -57,6 +53,16 @@ class Seeding:
             "prepared": 0,
             "issues": [],
         }
+
+    @property
+    def enabled(self):
+        return self._enabled
+
+    @enabled.setter
+    def enabled(self, value):
+        if self._enabled != value:
+            self._enabled = value
+            self.owner.sync_seed_authorization()
 
     def has_work(self):
         engine = self.owner._engine
@@ -71,13 +77,19 @@ class Seeding:
             }):
                 return
             self.enabled = self.automatic = True
-            self._candidates = None
+            self.clear_candidates()
             self._restore_pending = True
             self.native_issues.clear()
             self.state = self.state | {"checked": 0, "prepared": 0, "issues": []}
             self._invalidate()
 
+    def cancel_preparation(self):
+        if self.preparation is not None:
+            manage("provider.cancel_preparation", {"callback": self.preparation})
+            self.preparation = None
+
     def deactivate(self):
+        self.cancel_preparation()
         self.enabled = False
         self.automatic = False
         self.parent_pid = None
@@ -106,43 +118,21 @@ class Seeding:
         return self.owner.status()
 
     def verify(self, entry):
-        # Keep the owner polling native alerts while hashing runs in libtorrent.
+        identity = entry.info_hash
         with self.lock:
-            task = self.store.task(entry.info_hash)
-            if task and not permits_seed_verification(task["status"]):
-                raise FQDBError("Pause or cancel the active download before publishing the same content")
-            # A cached native handle may still have open descriptors for damaged
-            # bytes. Local publication must hash the newly validated snapshot.
-            self.owner.engine.remove(entry.info_hash)
-            try:
-                handle = self.owner.engine.add(
-                    entry.info_hash,
-                    torrent_cache_path(self.config.root, entry),
-                    resolve_file(self.config.root, entry, immutable=True).parent,
-                    recheck=True,
-                    upload_only=True,
-                    magnet=entry.magnet,
-                )
-            except Exception:
-                self.owner.engine.remove(entry.info_hash)
-                raise
-            self.verifying_seeds.add(entry.info_hash)
-        deadline = time.monotonic() + 60
+            engine = self.owner.engine
+            self.store._storage("seeding.verify_start", session=engine._id, entry=entry.to_dict())
+            engine._forget(identity)
+            engine._handle(identity)
+            engine.uploads.add(identity)
+            self.verifying_seeds.add(identity)
         try:
-            while not handle.status().is_seeding:
-                with self.lock:
-                    if not self.owner.thread.is_alive():
-                        self.owner.engine.poll()
-                    if entry.info_hash in self.owner.engine.errors:
-                        raise FQDBError(self.owner.engine.errors.pop(entry.info_hash))
-                if time.monotonic() > deadline:
-                    raise FQDBError("Local libtorrent seed verification timed out; catalog not published")
-                time.sleep(0.05)
+            wait_native_job("seeding.verify_wait", {"session": engine._id, "id": identity})
         finally:
             with self.lock:
-                self.verifying_seeds.discard(entry.info_hash)
+                self.verifying_seeds.discard(identity)
                 if not self.wants_seed(entry):
-                    self.owner.engine.remove(entry.info_hash)
+                    engine.remove(identity)
 
     def wants_seed(self, entry):
         return self.enabled and selected(entry, self.config.read())
@@ -153,9 +143,14 @@ class Seeding:
 
     def storage_changed(self, identity):
         # The next reconcile must wait for a scan that includes the installed file.
-        self._candidates = None
+        self.clear_candidates()
         self.native_issues.pop(identity, None)
         self._invalidate()
+
+    def clear_candidates(self):
+        if self._snapshot is not None:
+            manage("seeding.release_inventory", {"snapshot": self._snapshot})
+        self._snapshot = None
 
     def _invalidate(self):
         self._refresh_after = 0
@@ -175,7 +170,7 @@ class Seeding:
             native_issues = self.native_issues.copy()
             uploading = self.owner._engine.uploads.copy() if self.automatic and self.owner._engine else set()
         try:
-            ready, issues = self._scan_candidates(self.config.read(), native_issues, uploading)
+            result = self._scan_candidates(self.config.read(), native_issues, uploading)
         except Exception:
             with self.lock:
                 if self._refresh_after == deadline:
@@ -183,53 +178,34 @@ class Seeding:
             raise
         with self.lock:
             if self._refresh_after != deadline or self.owner.closing:
+                manage("seeding.release_inventory", {"snapshot": result["snapshot"]})
                 return
-            self._candidates = ready
-            self.issues = issues
+            self.clear_candidates()
+            self._snapshot = result["snapshot"]
+            self.issues = result["issues"]
             if self.enabled and self.owner._engine is None:
-                self._restore_pending = bool(ready)
+                self._restore_pending = bool(result["eligible"])
             self._refresh_after = time.monotonic() + interval
             self._reconcile_after = 0
 
     def _scan_candidates(self, cfg, native_issues, uploading):
         self.config.check_available()
-        result = wait_native_job("seeding.scan_inventory", {
+        return wait_native_job("seeding.scan_inventory", {
             "root": str(self.config.root), "path": str(self.store.path), "native_issues": native_issues,
             "uploading": sorted(uploading), "keep_old": cfg["seed_old_versions"],
             "scopes": cfg["provider_scopes"], "start": cfg["provider_start"], "end": cfg["provider_end"],
         })
-        return {identity: SimpleNamespace(**entry) for identity, entry in result["candidates"].items()}, result["issues"]
 
-    def _upload_activity(self, transfers):
+    def overview(self, *, include_transfers=False):
         engine = self.owner._engine
-        candidates = self._candidates
-        if not self.enabled or not candidates or engine is None:
-            return {}
-        if transfers is None:
-            states = engine.statuses(identity for identity in engine.handles
-                                     if identity in candidates and identity not in engine.moves)
-            observations = ((s.upload_rate, s.num_peers) for s in states.values() if s.is_seeding)
-        else:
-            observations = (
-                (row["upload_rate"], row["peers"]) for row in transfers
-                if row["id"] in candidates and row["id"] not in engine.moves and row["seeding"]
-            )
-        uploading = connected = seeding = False
-        for rate, peers in observations:
-            seeding = True
-            uploading = uploading or rate > 0
-            connected = connected or peers > 0
-            if uploading and connected:
-                break
-        return {"uploading": uploading, "connected": connected, "seeding": seeding}
-
-    def status(self, transfers=None):
-        candidates = self._candidates
-        return manage("seeding.native_state", {
-            "state": self.state, "issues": self.issues, "enabled": self.enabled, "auto_activated": self.auto_activated,
-            "eligible": len(candidates) if candidates is not None else None,
-            "observed": self._upload_activity(transfers),
+        return manage("seeding.inventory_state", {
+            "root": str(self.config.root), "session": engine._id if engine is not None else None,
+            "snapshot": self._snapshot, "include_transfers": include_transfers, "state": self.state,
+            "issues": self.issues, "enabled": self.enabled, "auto_activated": self.auto_activated,
         })
+
+    def status(self):
+        return self.overview()["provision"]
 
     def start(self, args):
         from .provision import prepare
@@ -260,6 +236,7 @@ class Seeding:
         with self.lock:
             if listen is not None:
                 self.owner.peers.settings({"listen": listen})
+            self.cancel_preparation()
             self.generation += 1
             generation = self.generation
             self.enabled = False
@@ -267,7 +244,7 @@ class Seeding:
             self.parent_pid = None
             self.issues = []
             self.native_issues.clear()
-            self._candidates = None
+            self.clear_candidates()
             self._restore_pending = False
             self._invalidate()
             self.state = {
@@ -286,7 +263,7 @@ class Seeding:
             if cancelled():
                 return self.owner.status()
             try:
-                prepared = prepare(self.store, self.verify, settings, cancelled=cancelled)
+                prepared = prepare(self, settings, cancelled=cancelled)
             except Exception:
                 if not cancelled():
                     self.state = {
@@ -302,9 +279,8 @@ class Seeding:
                 if cancelled():
                     return self.owner.status()
                 if prepared["eligible"] and listen is not None:
-                    session = self.owner.engine.session
                     port = int(listen.rsplit(":", 1)[1])
-                    if not session.is_listening() or (port and session.listen_port() != port):
+                    if not self.owner.engine._call("await_listener", port=port):
                         self.state = prepared | {
                             "status": "invalid_data",
                             "message": f"无法在 {listen} 上监听 BT 连接。",
@@ -325,48 +301,19 @@ class Seeding:
                 return self.owner.status()
 
     def reconcile(self):
-        wanted = self._candidates if self.enabled else {}
-        if wanted is None:
+        if self.enabled and self._snapshot is None:
             return
         now = time.monotonic()
         if now < self._reconcile_after:
             return
         self._reconcile_after = now + SEED_RECONCILE_SECONDS
-        root = self.config.root
-        engine = self.owner.engine
-        uploading = engine.uploads - self.verifying_seeds
-        statuses = engine.statuses(identity for identity in uploading if identity in wanted and identity not in engine.moves)
-        for identity in uploading:
-            if identity not in wanted:
-                engine.remove(identity)
-            elif identity not in engine.moves:
-                status = statuses.get(identity)
-                if status is None or not status.is_seeding and native_state(status.state) not in SEED_CHECKING:
-                    self.native_error(identity, "本地文件未通过 BT 分片检查。")
-                    engine.remove(identity)
-        blocked = set(engine.handles) | self.native_issues.keys()
-        available = wanted.keys() - blocked
-        available.difference_update(self.owner.transfers.active_ids(available))
-        if not available:
-            self._restore_pending = False
-            return
-        plan = manage("seeding.restore", {"available": len(available), "automatic": self.automatic})
-        self._restore_pending = plan["pending"]
+        result = self.owner.engine.reconcile_seeds(
+            self.store, self._snapshot if self.enabled else None, self.verifying_seeds, self.native_issues,
+            self.owner.transfers._authorized, self.automatic,
+        )
+        self._restore_pending = result["pending"]
+        if result["issues"]:
+            self.native_issues.update(result["issues"])
+            self._invalidate()
         if self._restore_pending:
             self._reconcile_after = 0
-        # Preserve the verified inventory order. Only the count crosses the JVM pipe.
-        candidates = (identity for identity in wanted if identity in available)
-        for identity in islice(candidates, plan["count"]):
-            entry = wanted[identity]
-            metadata = torrent_cache_path(root, entry)
-            try:
-                check_metadata(metadata, entry, root)
-                engine.add(
-                    identity,
-                    metadata,
-                    resolve_file(root, entry, immutable=True).parent,
-                    upload_only=True,
-                    magnet=entry.magnet,
-                )
-            except Exception as exc:
-                self.native_error(identity, str(exc))

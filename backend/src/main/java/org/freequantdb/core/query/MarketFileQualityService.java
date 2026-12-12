@@ -86,6 +86,10 @@ public class MarketFileQualityService implements ManagementDomain {
         return Map.of("id", id);
     }
 
+    Map<String,Object> inspectFile(Map<String,Object> args) throws IOException {
+        return inspect(mapper.convertValue(args,Request.class));
+    }
+
     private Map<String, Object> inspect(Request request) throws IOException {
         try (var file = new Inspection(request, minuteIndex)) {
             if (file.unindexed()) return Map.of("unindexed", true);

@@ -71,7 +71,7 @@ public class RangeEvidence implements ManagementDomain {
         };
     }
 
-    private static Object probes(Inputs input) {
+    static Map<String, Object> probes(Inputs input) {
         var stat = new ArrayList<String>();
         var archives = new ArrayList<String>();
         var ranges = new TreeMap<String, String>();
@@ -110,7 +110,7 @@ public class RangeEvidence implements ManagementDomain {
         return Map.of("stat", stat, "archives", archives, "spans", spans, "source", source);
     }
 
-    private static Object current(History input) {
+    static List<String> current(History input) {
         var latest = new TreeMap<String, Child>();
         for (var child : input.children())
             latest.merge(
@@ -135,7 +135,7 @@ public class RangeEvidence implements ManagementDomain {
         return result;
     }
 
-    private static Object dates(Dates input) {
+    static Map<String, Object> dates(Dates input) {
         var trusted = new LinkedHashMap<String, String>();
         var aliases = new LinkedHashMap<String, String>();
         var checksum = new ArrayList<String>();

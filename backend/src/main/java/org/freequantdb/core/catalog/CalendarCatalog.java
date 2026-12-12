@@ -65,7 +65,8 @@ public final class CalendarCatalog implements ManagementDomain {
             task -> background(task, "fqdb-calendar-maintenance"));
     private final Map<Key, Scope> scopes = new LinkedHashMap<>();
     private final Set<String> diskCacheInvalidated = new LinkedHashSet<>();
-    private final Map<WatchKey, Key> directories = new HashMap<>();
+    private record Watched(Key scope, boolean payloads) {}
+    private final Map<WatchKey, Watched> directories = new HashMap<>();
     private final WatchService watcher;
     private volatile Path warmRoot;
     private FileStamp warmRegistry;
@@ -149,6 +150,8 @@ public final class CalendarCatalog implements ManagementDomain {
         volatile Runnable catalogTask;
         volatile Runnable localTask;
         LocalStamp localStamp;
+        long localGeneration;
+        long checkedGeneration;
         long checkedAt;
         long nextAudit;
         long focusedUntil;
@@ -187,6 +190,7 @@ public final class CalendarCatalog implements ManagementDomain {
                 number(args, "last_year", 9999, "结束年份"), number(args, "year", 9999, "选中年份"),
                 number(args, "month", 12, "选中月份"));
         long now = System.nanoTime();
+        drainChanges();
         if (updating(key)) throw new IllegalArgumentException("磁力目录正在更新，请稍后刷新。");
         var stamp = stamp(key);
         if (stamp.index() == null) throw new NoSuchFileException(scope + "/index.json");
@@ -200,6 +204,7 @@ public final class CalendarCatalog implements ManagementDomain {
             schedule(key, entry, now, true, localStamp);
             catalogReady = entry.published != null;
             verified = entry.checked != null && entry.localTask == null
+                    && entry.checkedGeneration == entry.localGeneration && entry.catalogTask == null
                     && Objects.equals(entry.localStamp, localStamp) && now >= entry.retryAfter;
             view = entry.checked != null ? entry.checked : catalogReady ? entry.published : entry.header;
         }
@@ -293,7 +298,7 @@ public final class CalendarCatalog implements ManagementDomain {
         if (entry.published == null || entry.localTask != null) return;
         boolean localChanged = focused && !Objects.equals(entry.localStamp, localStamp);
         boolean expired = focused ? now - entry.checkedAt >= FOCUSED_LOCAL_TTL : now >= entry.nextAudit;
-        if (entry.checked == null || expired || localChanged && now - entry.checkedAt >= FAST_LOCAL_TTL) {
+        if (entry.checked == null || entry.checkedGeneration != entry.localGeneration || expired || localChanged && now - entry.checkedAt >= FAST_LOCAL_TTL) {
             startLocalRead(key, entry, focused);
         }
     }
@@ -372,6 +377,7 @@ public final class CalendarCatalog implements ManagementDomain {
     private void startLocalRead(Key key, Scope entry, boolean focused) {
         var published = entry.published;
         var previous = entry.checked;
+        long generation = entry.localGeneration;
         entry.localTask = () -> {
             try {
                 if (!current(key, entry)) return;
@@ -383,6 +389,7 @@ public final class CalendarCatalog implements ManagementDomain {
                     if (entry.published == published) {
                         entry.checked = checked;
                         entry.localStamp = base;
+                        entry.checkedGeneration = generation;
                         entry.checkedAt = System.nanoTime();
                         entry.nextAudit = entry.checkedAt + IDLE_LOCAL_TTL
                                 + Math.floorMod(key.scope().hashCode(), 60) * TimeUnit.SECONDS.toNanos(1);
@@ -423,7 +430,10 @@ public final class CalendarCatalog implements ManagementDomain {
         Files.walkFileTree(directory, Set.of(), 3, new SimpleFileVisitor<>() {
             @Override public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) throws IOException {
                 if (!dir.equals(dir.toRealPath())) return FileVisitResult.SKIP_SUBTREE;
-                watch(dir, key, entry);
+                watch(dir, key, entry, false);
+                Path payload = key.root().resolve("data").resolve(catalog.relativize(dir));
+                if (Files.isDirectory(payload, LinkOption.NOFOLLOW_LINKS) && payload.equals(payload.toRealPath()))
+                    watch(payload, key, entry, true);
                 return FileVisitResult.CONTINUE;
             }
 
@@ -544,14 +554,14 @@ public final class CalendarCatalog implements ManagementDomain {
         }
     }
 
-    private void watch(Path dir, Key key, Scope entry) {
+    private void watch(Path dir, Key key, Scope entry, boolean payloads) {
         if (watcher == null) return;
         synchronized (scopes) {
             if (scopes.get(key) != entry) return;
             try {
                 var watched = dir.register(watcher, StandardWatchEventKinds.ENTRY_CREATE,
                         StandardWatchEventKinds.ENTRY_DELETE, StandardWatchEventKinds.ENTRY_MODIFY);
-                directories.put(watched, key);
+                directories.put(watched, new Watched(key, payloads));
             } catch (IOException | UnsupportedOperationException error) {
                 // Managed sync invalidation and revalidation still work on this filesystem.
             }
@@ -563,9 +573,15 @@ public final class CalendarCatalog implements ManagementDomain {
         synchronized (scopes) {
             WatchKey changed;
             while ((changed = watcher.poll()) != null) {
-                var key = directories.get(changed);
+                var watched = directories.get(changed);
                 changed.pollEvents();
-                if (key != null) {
+                if (watched == null) continue;
+                Key key = watched.scope();
+                if (watched.payloads()) {
+                    Scope entry = scopes.get(key);
+                    if (entry != null) synchronized (entry) { entry.localGeneration++; }
+                    if (!changed.reset()) directories.remove(changed);
+                } else {
                     diskCacheInvalidated.add(key.scope());
                     if (diskCacheInvalidated.size() > MAX_SCOPES * 2) {
                         diskCacheInvalidated.remove(diskCacheInvalidated.iterator().next());
@@ -585,7 +601,7 @@ public final class CalendarCatalog implements ManagementDomain {
             if (localTask != null) localReads.queue.remove(localTask);
         }
         directories.entrySet().removeIf(item -> {
-            if (!key.equals(item.getValue())) return false;
+            if (!key.equals(item.getValue().scope())) return false;
             item.getKey().cancel();
             return true;
         });

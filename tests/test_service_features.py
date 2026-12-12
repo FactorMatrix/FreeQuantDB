@@ -115,14 +115,14 @@ def test_async_check_and_direct_check_leave_status_available(data_root, monkeypa
     setup_store(data_root)
     owner = core.Owner(Config(data_root))
     entered, release = threading.Event(), threading.Event()
-    original = checks.inspect_file
+    original = checks.codec_answer
 
     def slow_inspect(*args, **kwargs):
         entered.set()
         assert release.wait(10), "Synthetic release signal missing"
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(checks, "inspect_file", slow_inspect)
+    monkeypatch.setattr(checks, "codec_answer", slow_inspect)
     owner.start()
     app = Workbench(owner, "SYNTHETIC-service-test")
     client = app.client(headers={"Authorization": "Bearer SYNTHETIC-service-test"})
@@ -285,16 +285,12 @@ def test_disabling_subscription_during_selection_prevents_stale_enrollment(data_
     owner = core.Owner(Config(data_root).ensure())
     owner.config.update(auto_seed=False)
     entered, release = threading.Event(), threading.Event()
-    enqueued = []
-
-    def candidates(body, result):
+    def refresh(args):
         entered.set()
-        assert release.wait(5)
-        return [], {"SYNTHETIC-package.json": "SYNTHETIC-identity"}
+        assert release.wait(10)
+        return {"source": args["source"], "packages": []}
 
-    monkeypatch.setattr(owner.catalogs, "refresh", lambda args: {"source": args["source"]})
-    monkeypatch.setattr(owner.catalogs, "subscription_candidates", candidates)
-    monkeypatch.setattr(owner.catalogs, "enqueue_subscription", lambda *_: enqueued.append(True))
+    monkeypatch.setattr(owner.catalogs, "refresh", refresh)
     options = {"dataset": schema.id, "download": True}
     identity = owner.dispatch("subscribe", options)["id"]
     owner.activate_gateway()
@@ -308,7 +304,7 @@ def test_disabling_subscription_during_selection_prevents_stale_enrollment(data_
     finally:
         release.set()
         owner.close()
-    assert not enqueued
+    assert store.tasks() == []
     assert store.subscription_packages(identity) is None
     assert store.subscription(identity)["body"]["enabled"] is False
 

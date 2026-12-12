@@ -1,5 +1,6 @@
 package org.freequantdb.core.management;
 
+import org.freequantdb.core.network.IpAddress;
 import java.math.BigInteger;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
@@ -25,13 +26,14 @@ public class PeerPolicy implements ManagementDomain {
 
     @Override
     public Set<String> operations() {
-        return Set.of("peers.upload_limit", "peers.settings", "peers.endpoint", "peers.priority_view",
+        return Set.of("peers.ip", "peers.upload_limit", "peers.settings", "peers.endpoint", "peers.priority_view",
                 "peers.priority_levels", "peers.priority_rule", "peers.priority_rules");
     }
 
     @Override
     public Object handle(String operation, Map<String, Object> args) {
         return switch (operation) {
+            case "peers.ip" -> IpAddress.canonical(args.get("ip"));
             case "peers.upload_limit" -> uploadLimit(args);
             case "peers.settings" -> settings(args);
             case "peers.endpoint" -> endpoint(args);
@@ -88,7 +90,9 @@ public class PeerPolicy implements ManagementDomain {
         if (args.containsKey("enabled") && !(args.get("enabled") instanceof Boolean)) {
             throw new IllegalArgumentException("enabled must be boolean");
         }
-        return args;
+        var result = new LinkedHashMap<>(args);
+        result.put("ip", IpAddress.canonical(args.get("ip")));
+        return result;
     }
 
     private static Map<String, Object> priorityRule(Map<String, Object> rule) {
@@ -107,7 +111,7 @@ public class PeerPolicy implements ManagementDomain {
         if (!(note instanceof String text) || text.codePointCount(0, text.length()) > 240) {
             throw new IllegalArgumentException("Priority note must be a string of at most 240 characters");
         }
-        return Map.of("ip", ip, "level", level, "enabled", enabled, "note", note);
+        return Map.of("ip", IpAddress.canonical(ip), "level", level, "enabled", enabled, "note", note);
     }
 
     private static List<Map<String, Object>> priorityRules(Map<String, Object> args) {

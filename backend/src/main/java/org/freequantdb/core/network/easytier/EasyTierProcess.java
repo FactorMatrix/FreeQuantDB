@@ -34,7 +34,7 @@ import java.util.regex.Pattern;
 /** Own only the private no-TUN runtime. The privileged Linux namespace has its own supervisor. */
 @Service
 public class EasyTierProcess implements ManagementDomain {
-    private static final String BUILD = "2.7.1-0d9c52b1-20261115";
+    static final String BUILD = "2.7.1-0d9c52b1-20261115";
     private static final int MAX_RPC_BYTES = 16 * 1024 * 1024;
     private static final boolean WINDOWS = System.getProperty("os.name").toLowerCase(Locale.ROOT).startsWith("windows");
     private static final boolean LINUX = "Linux".equals(System.getProperty("os.name"));
@@ -117,7 +117,7 @@ public class EasyTierProcess implements ManagementDomain {
         return text;
     }
 
-    private String start(Map<String, Object> args) throws IOException {
+    String start(Map<String, Object> args) throws IOException {
         Path program = path(args.get("binary"));
         Path config = path(args.get("config"));
         int rpc = port(args.get("rpc"));
@@ -146,7 +146,7 @@ public class EasyTierProcess implements ManagementDomain {
         return launch(builder(argv, cwd), job, 5).id();
     }
 
-    private Map<String, Object> startIsolated(Map<String, Object> args) throws IOException {
+    Map<String, Object> startIsolated(Map<String, Object> args) throws IOException {
         if (!LINUX || !(args.get("namespace") instanceof String namespace) || !namespace.matches("fqdb-et-[0-9a-f]{16}")) {
             throw new IllegalArgumentException("Invalid EasyTier Linux network namespace");
         }
@@ -212,7 +212,7 @@ public class EasyTierProcess implements ManagementDomain {
         return child.process().isAlive() ? null : child.process().exitValue();
     }
 
-    private boolean stop(Map<String, Object> args) {
+    boolean stop(Map<String, Object> args) {
         Child child = children.remove(args.get("id"));
         if (child == null) return false;
         child.close();
@@ -280,7 +280,7 @@ public class EasyTierProcess implements ManagementDomain {
         throw new IllegalArgumentException("Invalid EasyTier command");
     }
 
-    private static byte[] output(List<String> argv, Path cwd, int seconds)
+    static byte[] output(List<String> argv, Path cwd, int seconds)
             throws IOException, InterruptedException, ExecutionException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
         Process process = builder(argv, cwd).start();
@@ -316,7 +316,7 @@ public class EasyTierProcess implements ManagementDomain {
         return null;
     }
 
-    private static List<String> findRuntime() throws InterruptedException {
+    static List<String> findRuntime() throws InterruptedException {
         if (!LINUX) return List.of();
         var paths = new ArrayList<String>();
         for (String name : List.of("easytier-core", "easytier-cli")) {

@@ -1,0 +1,145 @@
+package org.freequantdb.core.catalog;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.freequantdb.core.files.FileOperations;
+import org.freequantdb.core.jobs.AsyncOperations;
+import org.freequantdb.core.management.ManagementDomain;
+import org.freequantdb.core.query.MarketDefinitions;
+import org.freequantdb.core.query.ParquetEvidenceService;
+import org.freequantdb.core.storage.InventoryQueryStorage;
+import org.freequantdb.core.storage.LocalFileEvidence;
+import org.freequantdb.core.storage.SnapshotFiles;
+import org.freequantdb.core.torrent.TorrentJobs;
+import org.freequantdb.core.torrent.TorrentValidation;
+import org.springframework.stereotype.Service;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.*;
+import java.util.*;
+
+/** Prepare a standardized Parquet outside the catalog lock and commit the same verified identity under it. */
+@Service
+public class AuthoredPackage implements ManagementDomain {
+    private final LocalCatalogFiles catalog;
+    private final CatalogTransactions transactions;
+    private final CatalogEdits edits;
+    private final MarketDefinitions market;
+    private final PublicationMirror mirrors;
+    private final PublicationPolicy policy;
+    private final ParquetEvidenceService parquet;
+    private final TorrentValidation torrents;
+    private final SnapshotFiles snapshots;
+    private final InventoryQueryStorage inventory;
+    private final ObjectMapper json;
+    private final AsyncOperations jobs;
+
+    public AuthoredPackage(LocalCatalogFiles catalog, CatalogEdits edits, MarketDefinitions market, PublicationMirror mirrors,
+                          PublicationPolicy policy, ParquetEvidenceService parquet, TorrentValidation torrents,
+                          SnapshotFiles snapshots, InventoryQueryStorage inventory, ObjectMapper json, AsyncOperations jobs, CatalogTransactions transactions) {
+        this.transactions = transactions;
+        this.catalog = catalog;
+        this.edits = edits;
+        this.market = market;
+        this.mirrors = mirrors;
+        this.policy = policy;
+        this.parquet = parquet;
+        this.torrents = torrents;
+        this.snapshots = snapshots;
+        this.inventory = inventory;
+        this.json = json;
+        this.jobs = jobs;
+    }
+
+    @Override public Set<String> operations() { return Set.of("publication.describe"); }
+
+    @Override public Object handle(String op, Map<String,Object> args) {
+        return jobs.submit(() -> {
+            try {
+                Path root = Path.of((String)args.get("root")).toRealPath();
+                if (!(args.get("path") instanceof String descriptor) || !descriptor.endsWith(".parquet.json"))
+                    throw new IllegalArgumentException("Supply the canonical catalog-relative Parquet descriptor path");
+                String scope = LocalCatalogFiles.scopeOf(descriptor);
+                String period = descriptor.substring(descriptor.lastIndexOf('/') + 1, descriptor.length() - ".parquet.json".length());
+                if (!descriptor.equals(CatalogManifest.filePath(scope, period) + ".json"))
+                    throw new IllegalArgumentException("Supply the canonical catalog-relative Parquet descriptor path");
+                Path staging = LocalFileEvidence.checked(root,".state/staging");
+                Files.createDirectories(staging);
+                Path work = Files.createTempDirectory(staging,"describe-package-");
+                Path content = work.resolve(period + ".parquet");
+                try {
+                    String indexPath = LocalCatalogFiles.indexPath(scope);
+                    var index = catalog.rawIndex(root,indexPath);
+                    var prepared = prepare(root,content,descriptor,period,index,args);
+                    try (var ignored = transactions.lock(root)) {
+                        if (!index.equals(catalog.rawIndex(root,indexPath)))
+                            throw new IllegalArgumentException("Dataset index changed while preparing its descriptor");
+                        return Map.of("value",commit(root,content,descriptor,scope,period,prepared));
+                    }
+                } finally {
+                    Files.deleteIfExists(work.resolve("verified.btmeta"));
+                    Files.deleteIfExists(content);
+                    Files.delete(work);
+                }
+            } catch (IOException error) { throw new UncheckedIOException(error.getMessage(), error); }
+        });
+    }
+
+    private record Prepared(Map<String,Object> entry, Map<String,Object> descriptor, List<Number> stamp) {}
+
+    private Prepared prepare(Path root, Path content, String descriptor, String period, Map<String,Object> index,
+                         Map<String,Object> args) throws IOException {
+        Path source = Path.of((String)args.get("source"));
+        if (!Files.isRegularFile(source)) throw new IllegalArgumentException("Supply an existing standardized input Parquet file");
+        Files.copy(source, content);
+        var stats = parquet.statistics(content, PublicationPolicy.list(index,"fields"), (String)index.get("instrument_column"),
+                (String)index.get("time_column"), market.usesMinuteIndex(index));
+        var torrent = TorrentJobs.create(content, 256 * 1024, (String)args.get("creator"));
+        String magnet = (String)torrents.handle("torrent.make_magnet", Map.of("identity", torrent.identity(),
+                "name", content.getFileName().toString(), "trackers", List.of()));
+        var entry = MagnetEntries.entry((String)index.get("dataset"), (String)index.get("frequency"), period, magnet);
+        long size = Files.size(content);
+        entry.put("size", size);
+        var receipt = mirrors.receipt(root, SnapshotFiles.immutable(root, entry), "authored");
+        var previous = CatalogPresentation.object(CatalogPresentation.object(receipt,"package"),"daily_rows");
+        var empty = previous.entrySet().stream().filter(e -> e.getValue() instanceof Number n && n.longValue() == 0)
+                .map(Map.Entry::getKey).toList();
+        var published = new LinkedHashMap<>(CatalogPresentation.object(stats,"statistics"));
+        published.put("daily_rows", policy.handle("publication.counts", Map.of("counts", stats.get("counts"), "index", index,
+                "first", entry.get("start_date"), "last", entry.get("end_date"), "approved_empty", empty)));
+        published.put("size_bytes", size);
+        published.put("sha256", HexFormat.of().formatHex(FileOperations.digest(content)));
+        published.put("magnet", magnet);
+        CatalogManifest.parsePackage(Map.of("path", descriptor, "payload", published, "strict", true, "required", true));
+        TorrentValidation.checkedMetadata(torrent.bytes(), torrent.identity(), content.getFileName().toString(), size, false);
+        if (!TorrentJobs.verify(content, torrent.bytes())) throw new IllegalArgumentException("Authored package failed native torrent piece verification");
+        Files.write(content.resolveSibling("verified.btmeta"), torrent.bytes(), StandardOpenOption.CREATE_NEW);
+        return new Prepared(entry,published,LocalFileEvidence.stamp(content));
+    }
+
+    private Map<String,Object> commit(Path root, Path content, String descriptor, String scope, String period,
+                                      Prepared evidence) throws IOException {
+        var entry = evidence.entry();
+        var published = evidence.descriptor();
+        if (!evidence.stamp().equals(LocalFileEvidence.stamp(content)))
+            throw new IllegalArgumentException("Parquet changed while preparing its descriptor");
+        String id = (String)entry.get("info_hash");
+        long size = ((Number)entry.get("size")).longValue();
+        var key = List.of(entry.get("dataset"), entry.get("frequency"),
+                "day".equals(entry.get("period_kind")) ? entry.get("trading_date") : entry.get("period_kind") + ":" + period);
+        var selection = Map.<String,Object>of("path", LocalFileEvidence.checked(root,".state/state/index.sqlite3").toString(), "key", key);
+        if (Files.exists(LocalFileEvidence.checked(root,(String)entry.get("file"))) && inventory.handle("inventory.active_hash", selection) == null)
+            throw new IllegalArgumentException("The canonical destination already contains an unregistered file");
+        Path metadata = SnapshotFiles.metadata(root,entry);
+        try {
+            if (Files.notExists(metadata)) FileOperations.installImmutable(content.resolveSibling("verified.btmeta"), metadata, true);
+        } catch (FileAlreadyExistsException concurrent) { /* Validate the concurrently installed metadata below. */ }
+        TorrentValidation.checkCached(metadata, id, content.getFileName().toString(), size);
+        snapshots.acceptDownload(root, entry, content, size);
+        if (!id.equals(inventory.handle("inventory.active_hash", selection)))
+            throw new IllegalArgumentException("A newer local package revision is already active");
+        edits.write("catalog.write_package", root, Map.of("scope", scope, "period", period, "package", published));
+        FileOperations.writeAtomic(metadata.resolveSibling("authored.json"), json.writeValueAsBytes(Map.of("package",published)), false);
+        return Map.of("path",descriptor,"info_hash",id,"package",published,"external_publication",false);
+    }
+}

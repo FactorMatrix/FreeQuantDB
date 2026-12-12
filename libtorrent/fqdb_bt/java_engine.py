@@ -109,8 +109,8 @@ class JavaEngine:
         value = self._refresh_listener().get("overlay_endpoint")
         return tuple(value) if value else None
 
-    def poll(self):
-        state = self._call("poll")
+    def poll(self, *, include_downloads=True, collected=False):
+        state = self._call("poll", include_downloads=include_downloads, collected=collected)
         self._downloads = {identity: _status(row) for identity, row in state.pop("downloads").items()}
         self.errors.update(state.pop("errors"))
         self.moves.difference_update(state.pop("moved"))
@@ -132,6 +132,13 @@ class JavaEngine:
         if upload_only and identity not in self.handles:
             self.uploads.add(identity)
         return self._handle(identity)
+
+    def started(self, identity, *, metadata):
+        self._forget(identity)
+        if metadata:
+            self.metadata_pending.add(identity)
+            self.metadata_audit[identity] = {"metadata_validated": False, "payload_before_validation": 0}
+        self._handle(identity)
 
     def add_magnet(self, identity, magnet, save_path):
         self._call("add_magnet", identity=identity, magnet=magnet, save=str(Path(save_path).absolute()))
@@ -159,12 +166,18 @@ class JavaEngine:
     def promote(self, identity, source, final):
         self._call("promote", identity=identity, source=str(Path(source).absolute()),
                    destination=str(Path(final).absolute()))
+        self.promoted(identity)
+
+    def promoted(self, identity):
         self.moves.add(identity)
         self.uploads.add(identity)
         self._downloads.pop(identity, None)
 
     def remove(self, identity, *, forget_resume=False):
         self._call("remove", identity=identity, forget_resume=forget_resume)
+        self._forget(identity)
+
+    def _forget(self, identity):
         self.handles.pop(identity, None)
         self.uploads.discard(identity)
         self.moves.discard(identity)
@@ -172,6 +185,19 @@ class JavaEngine:
         self.metadata_audit.pop(identity, None)
         self._downloads.pop(identity, None)
         self.errors.pop(identity, None)
+
+    def reconcile_seeds(self, store, snapshot, verifying, blocked, authorized, automatic):
+        result = manage("seeding.reconcile_inventory", {
+            "session": self._id, "path": str(store.path), "root": str(store.root), "snapshot": snapshot,
+            "authorized": list(authorized),
+            "verifying": list(verifying), "blocked": list(blocked), "automatic": automatic,
+        })
+        for identity in result["removed"]:
+            self._forget(identity)
+        for identity in result["added"]:
+            self.uploads.add(identity)
+            self._handle(identity)
+        return result
 
     def connect(self, peers):
         self._call("connect", peers=[_peer(endpoint) for endpoint in peers])

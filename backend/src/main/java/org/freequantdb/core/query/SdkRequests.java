@@ -52,20 +52,20 @@ public class SdkRequests implements ManagementDomain {
                 "lookupAlias", a.get("dataset") instanceof String name && !name.contains("/"));
     }
 
-    private static Object aliasName(Object value) {
+    static Object aliasName(Object value) {
         if (!(value instanceof String name) || name.isEmpty() || name.contains("/"))
             throw new IllegalArgumentException("Alias must be a nonempty name without slashes");
         return name;
     }
 
-    private static Object alias(Map<String, Object> a) {
+    static Map<String,Object> alias(Map<String, Object> a) {
         if (a.get("frequencies") instanceof Collection<?> frequencies
                 && !frequencies.contains(a.get("frequency")))
             throw new IllegalArgumentException("Alias frequency is not declared by its dataset");
         return Map.of("dataset", a.get("dataset"), "frequency", a.get("frequency"));
     }
 
-    private static Object request(Map<String, Object> a) {
+    static Object request(Map<String, Object> a) {
         Object scope = a.get("dataset");
         if (scope instanceof String raw) {
             if (!raw.contains("/") && a.get("alias") instanceof Map<?, ?> alias)
@@ -96,7 +96,7 @@ public class SdkRequests implements ManagementDomain {
         return Map.of("source", "generic");
     }
 
-    private static Object transfer(Map<String, Object> a) {
+    static Map<String,Object> transfer(Map<String, Object> a) {
         boolean tasks = Boolean.TRUE.equals(a.get("hasTasks"));
         var status = a.get("status");
         var result = new LinkedHashMap<String, Object>();
