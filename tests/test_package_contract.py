@@ -50,7 +50,8 @@ def test_only_fqdb_is_shipped_and_installed(data_root):
         assert {name.removeprefix("fqdb/frontend/static/") for name in static_files} <= {
             name.partition("/frontend/")[2] for name in names if "/frontend/" in name
         }
-        assert any(name.endswith("/libtorrent/fqdb_bt/engine.py") for name in names)
+        assert any(name.endswith("/libtorrent/fqdb_bt/java_engine.py") for name in names)
+        assert not any(name.endswith("/libtorrent/fqdb_bt/engine.py") for name in names)
         jar = archive.extractfile(next(n for n in names if n.endswith("/src/fqdb/_jvm/fqdb-core.jar"))).read()
         assert any(n.endswith("/backend/pom.xml") for n in names)
         assert any(n.endswith("/scripts/frontend/package-lock.json") for n in names)
@@ -58,8 +59,21 @@ def test_only_fqdb_is_shipped_and_installed(data_root):
     assert len(wheels) == 1
     with zipfile.ZipFile(wheels[0]) as archive:
         names = archive.namelist()
-        assert archive.read("fqdb/_jvm/fqdb-core.jar") == jar
-        assert archive.read("fqdb/bt/engine.py") == (source / "libtorrent/fqdb_bt/engine.py").read_bytes()
+        from io import BytesIO
+        import platform
+
+        wheel_jar = archive.read("fqdb/_jvm/fqdb-core.jar")
+        with zipfile.ZipFile(BytesIO(jar)) as source_jar, zipfile.ZipFile(BytesIO(wheel_jar)) as trimmed_jar:
+            source_classes = {n: source_jar.read(n) for n in source_jar.namelist() if n.startswith("BOOT-INF/classes/")}
+            trimmed_classes = {n: trimmed_jar.read(n) for n in trimmed_jar.namelist() if n.startswith("BOOT-INF/classes/")}
+            assert trimmed_classes == source_classes and trimmed_classes
+            machine = platform.machine().lower()
+            if sys.platform == "linux" and machine in ("x86_64", "amd64"):
+                assert any(n.startswith("BOOT-INF/lib/jlibtorrent-linux-x86_64-") for n in trimmed_jar.namelist())
+                assert not any(n.startswith(("BOOT-INF/lib/jlibtorrent-windows-", "BOOT-INF/lib/jlibtorrent-linux-arm64-")) for n in trimmed_jar.namelist())
+                assert not any(n.startswith("BOOT-INF/lib/sqlite-jdbc-") and "-natives-windows.jar" in n for n in trimmed_jar.namelist())
+        assert archive.read("fqdb/bt/java_engine.py") == (source / "libtorrent/fqdb_bt/java_engine.py").read_bytes()
+        assert "fqdb/bt/engine.py" not in names
         executable = "java.exe" if os.name == "nt" else "java"
         assert f"fqdb/_jvm/runtime/bin/{executable}" in names
         assert not wheels[0].name.endswith("-any.whl")

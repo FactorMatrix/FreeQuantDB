@@ -62,6 +62,15 @@ final class ResumeDataWriter implements AutoCloseable {
                 if (removed != null) pendingBytes -= removed.length;
                 digests.remove(id);
             }
+            if (guard.available()) {
+                try {
+                    Path root = guard.checked();
+                    var directory = TorrentSessionFiles.inside(root, root, root.resolve(".state/state"));
+                    Files.deleteIfExists(directory.resolve(id + ".fastresume"));
+                } catch (IOException | RuntimeException error) {
+                    LOG.log(Level.WARNING, "Could not discard BT resume data for " + id, error);
+                }
+            }
         }
     }
 

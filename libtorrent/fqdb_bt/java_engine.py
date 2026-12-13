@@ -49,6 +49,9 @@ class _Session:
         if "listen_interfaces" in values:
             self.engine._refresh_listener()
 
+    def add_dht_node(self, endpoint):
+        self.engine._call("add_dht_node", peer=_peer(endpoint))
+
 
 class _Priority:
     def __init__(self, engine):
@@ -62,7 +65,7 @@ class _Priority:
 
 
 class JavaEngine:
-    def __init__(self, root, settings, *, overlay_ip=None, bootstrap=None):
+    def __init__(self, root, settings, *, overlay_ip=None, bootstrap=None, native_settings=None):
         options = {
             "root": str(Path(root).absolute()), "listen": settings["listen"],
             "overlay": overlay_ip, "discovery": settings["discovery"],
@@ -72,6 +75,8 @@ class JavaEngine:
         }
         if bootstrap is not None:
             options["bootstrap"] = bootstrap
+        if native_settings is not None:
+            options["settings"] = dict(native_settings)
         self._id = manage("bt.session.open", options)
         self.discovery = settings["discovery"] if overlay_ip is None else False
         self.session = _Session(self)

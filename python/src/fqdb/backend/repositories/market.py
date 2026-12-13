@@ -9,7 +9,7 @@ import pandas as pd
 import pyarrow as pa
 
 from fqdb.backend.query_rules import check_dates, probe_market_index, selection
-from fqdb.backend.spring import manage, wait_native_job
+from fqdb.backend.spring import wait_native_job
 from fqdb.catalog.magnet import MagnetCatalog
 from fqdb.schema.digest import readable_contract_hashes
 from fqdb.publish.paths import resolve_file

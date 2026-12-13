@@ -105,7 +105,7 @@ public class TransferWorker implements ManagementDomain {
                     }
                 }
                 try {
-                    session.remove(id);
+                    session.remove(id, false);
                     java.nio.file.Files.deleteIfExists(flushed.path());
                     return Map.<String, Object>of("promoted", false);
                 } catch (IOException | RuntimeException error) {

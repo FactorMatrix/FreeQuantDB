@@ -618,7 +618,6 @@ def test_public_join_uses_current_catalog_configuration_without_private_inputs(e
     published.write_text(json.dumps(relay))
     monkeypatch.setenv("FQDB_DEFAULT_CATALOG_SOURCE", str(mirror / "index.json"))
     owner = Owner(Config(empty_data_root / "reader"))
-    directory = owner.config.root / ".state"
     args = {"role": "join"}
     profile = {
         "public_network": True,

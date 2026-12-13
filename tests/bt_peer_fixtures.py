@@ -39,7 +39,15 @@ LOCAL_TRACKER = "http://127.0.0.1:1/announce"
 def isolated_dht_engine(config, router, listen, discovery=True, **settings):
     from fqdb.bt.java_engine import JavaEngine
 
-    engine = JavaEngine(config.root, config.read() | {"listen": listen, "discovery": discovery},
-                        bootstrap=f"127.0.0.1:{router.listen_port()}")
-    engine.session.apply_settings(LOCAL_DHT_OPTIONS | settings)
+    startup = LOCAL_DHT_OPTIONS | settings
+    router_endpoint = f"127.0.0.1:{router.listen_port()}"
+    dht_enabled = startup.get("enable_dht", discovery)
+    engine = JavaEngine(
+        config.root,
+        config.read() | {"listen": listen, "discovery": discovery},
+        bootstrap="" if dht_enabled else router_endpoint,
+        native_settings=startup,
+    )
+    if dht_enabled:
+        engine.session.add_dht_node(("127.0.0.1", router.listen_port()))
     return engine

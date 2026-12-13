@@ -1,6 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
-from threading import Event
 
 import pytest
 

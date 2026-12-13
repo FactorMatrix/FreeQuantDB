@@ -73,11 +73,31 @@ def test_public_easytier_join_requires_explicit_local_action(data_root, monkeypa
         owner.close()
 
 
-def test_windows_easytier_profiles_and_routes_are_local_only(data_root, monkeypatch):
+def test_windows_easytier_profiles_and_routes_are_local_only(data_root, tmp_path, monkeypatch):
+    import os
+    import sys
+    from fqdb.backend import spring
+
+    isolated = None
+    if sys.platform == "linux":
+        scripts = tmp_path / "tools"
+        scripts.mkdir()
+        for name in ("easytier-cli", "easytier-core"):
+            script = scripts / name
+            script.write_text(
+                "#!" + sys.executable + "\nimport sys, time, signal\n"
+                + f"if '--version' in sys.argv: print('{name} 2.7.1-0d9c52b1-20261115'); sys.exit()\n"
+                + ("print('[]')\n" if name.endswith("cli") else
+                   "signal.signal(signal.SIGTERM, lambda *_: sys.exit())\nwhile True: time.sleep(.1)\n")
+            )
+            script.chmod(0o700)
+        monkeypatch.setenv("PATH", str(scripts) + os.pathsep + os.environ["PATH"])
+        isolated = spring.CoreProcess()
+        monkeypatch.setattr(spring, "core", isolated)
+
     owner = Owner(Config(data_root))
     client_easytier = owner.public_easytier
     monkeypatch.setattr(client_easytier, "supported", True)
-    monkeypatch.setattr(client_easytier, "_worker", lambda stop, *_: stop.wait(2))
     credentials = data_root / "synthetic-auth.toml"
     credentials.write_text('network_name = "synthetic-network"\nnetwork_secret = "synthetic-secret"\n')
     credentials.chmod(0o600)
@@ -106,10 +126,15 @@ def test_windows_easytier_profiles_and_routes_are_local_only(data_root, monkeypa
             Workbench(owner, "test-token").client() as browser,
             Workbench(owner, "test-token", container=True).client(headers=auth) as container,
         ):
+            assert browser.post(
+                "/api/action/local_delete_preview", json={}, headers=auth | {"X-Forwarded-For": "127.0.0.1"},
+            ).status_code == 404
             for action, args in actions.items():
                 path = f"/api/action/{action}"
                 assert browser.post(path, json=args).status_code == 401
-                assert browser.post(path, json=args, headers=auth | {"X-Forwarded-For": "127.0.0.1"}).status_code == 404
+                assert browser.post(
+                    path, json=args, headers=auth | {"Origin": "https://untrusted.example"},
+                ).status_code == 403
                 assert container.post(path, json=args).status_code == 404
 
             browser.headers.update(auth)
@@ -131,6 +156,8 @@ def test_windows_easytier_profiles_and_routes_are_local_only(data_root, monkeypa
             assert post("easytier_public_status", {}).json()["profile_id"] == "public"
     finally:
         owner.close()
+        if isolated is not None:
+            isolated.close()
 
 
 def test_local_web_security_real_publish_query_and_settings(data_root):

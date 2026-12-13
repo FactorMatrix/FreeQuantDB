@@ -76,7 +76,7 @@ public class TorrentSessions implements ManagementDomain {
                 "bt.session.accept_metadata", "bt.session.poll", "bt.session.snapshot", "bt.session.remove",
                 "bt.session.flush", "bt.session.promote", "bt.session.connect", "bt.session.connect_peer",
                 "bt.session.save_resume", "bt.session.metadata", "bt.session.status", "bt.session.settings",
-                "bt.session.apply", "bt.session.priority_set", "bt.session.priority_view",
+                "bt.session.apply", "bt.session.add_dht_node", "bt.session.priority_set", "bt.session.priority_view",
                 "bt.session.statuses", "bt.session.transfers", "bt.session.seed_port", "bt.session.listener", "bt.session.await_listener", "bt.session.validate_completed", "bt.session.capabilities");
     }
 
@@ -134,6 +134,7 @@ public class TorrentSessions implements ManagementDomain {
             case "bt.session.settings" -> { return runtime.settings(); }
             case "bt.session.apply" -> runtime.apply(settings(args.get("settings")),
                     args.get("discovery") instanceof Boolean discovery ? discovery : null);
+            case "bt.session.add_dht_node" -> runtime.addDhtNode(endpoint(args.get("peer")));
             case "bt.session.priority_set" -> {
                 return runtime.configurePriority(peerPolicy, priorityRules(args));
             }
@@ -148,9 +149,11 @@ public class TorrentSessions implements ManagementDomain {
             throw new IllegalArgumentException("This jlibtorrent build does not expose native peer-class scheduling");
         boolean discovery = enabled(args, "discovery");
         String overlay = optionalString(args, "overlay");
+        var overrides = args.containsKey("settings") && args.get("settings") != null ? settings(args.get("settings")) : null;
         var settings = TorrentSessionSettings.startup(string(args, "listen"), discovery, overlay,
                 args.get("bootstrap") instanceof String bootstrap ? bootstrap : TorrentSessionSettings.DHT_BOOTSTRAP,
-                number(args, "upload_limit"), number(args, "download_limit"), number(args, "connections_limit"));
+                number(args, "upload_limit"), number(args, "download_limit"), number(args, "connections_limit"),
+                overrides);
         var runtime = new TorrentSession(policy, path(args, "root"), discovery, overlay, settings);
         try {
             runtime.configurePriority(peerPolicy, args.containsKey("priority_rules") ? priorityRules(args) : List.of());

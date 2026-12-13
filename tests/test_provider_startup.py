@@ -113,9 +113,9 @@ def test_changed_valid_file_is_revalidated_automatically(data_root, monkeypatch)
     checked = []
     validate = provision.validate_parquet
 
-    def recording(path, entry, schema):
+    def recording(path, entry, schema, *, root=None):
         checked.append(entry.info_hash)
-        return validate(path, entry, schema)
+        return validate(path, entry, schema, root=root)
 
     monkeypatch.setattr(provision, "validate_parquet", recording)
     owner = Owner(Config(data_root))

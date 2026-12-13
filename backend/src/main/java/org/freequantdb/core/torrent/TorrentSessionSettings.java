@@ -38,6 +38,12 @@ final class TorrentSessionSettings {
 
     static SettingsPack startup(String listen, boolean discovery, String overlay, String bootstrap,
                                 int uploadLimit, int downloadLimit, int connectionsLimit) {
+        return startup(listen, discovery, overlay, bootstrap, uploadLimit, downloadLimit, connectionsLimit, null);
+    }
+
+    static SettingsPack startup(String listen, boolean discovery, String overlay, String bootstrap,
+                                int uploadLimit, int downloadLimit, int connectionsLimit,
+                                Map<String, Object> overrides) {
         SettingsPack settings = network(listen, discovery, overlay);
         settings.setBoolean(bool_types.allow_multiple_connections_per_ip.swigValue(), true)
                 .uploadRateLimit(uploadLimit).downloadRateLimit(downloadLimit).connectionsLimit(connectionsLimit);
@@ -49,6 +55,7 @@ final class TorrentSessionSettings {
         settings.setMaxMetadataSize(TorrentValidation.MAX_METADATA);
         // An overlay must never use the public DHT, even if later asked to reconnect.
         settings.setDhtBootstrapNodes(overlay == null ? bootstrap : "");
+        if (overrides != null && !overrides.isEmpty()) applyUpdates(settings, overrides, overlay != null);
         return settings;
     }
 
@@ -84,6 +91,11 @@ final class TorrentSessionSettings {
 
     static SettingsPack updates(Map<String, Object> values, boolean overlay) {
         var settings = new SettingsPack();
+        applyUpdates(settings, values, overlay);
+        return settings;
+    }
+
+    private static void applyUpdates(SettingsPack settings, Map<String, Object> values, boolean overlay) {
         values.forEach((key, value) -> {
             if (BOOLEANS.containsKey(key) && value instanceof Boolean enabled) {
                 if (overlay && enabled && (key.equals("enable_dht") || key.equals("enable_lsd")
@@ -102,7 +114,6 @@ final class TorrentSessionSettings {
                 throw new IllegalArgumentException("Invalid native setting: " + key);
             }
         });
-        return settings;
     }
 
     static Map<String, Object> view(SettingsPack nativeSettings) {

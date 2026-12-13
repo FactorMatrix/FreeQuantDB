@@ -134,7 +134,7 @@ final class TorrentSession implements AutoCloseable {
     }
 
     private void awaitOverlay() throws IOException {
-        double end = now() + 5;
+        double end = now() + 15;
         while (now() < end && overlayPort == null) {
             nativeSession.wait_for_alert_ms(50);
             drainAlerts();
@@ -1045,6 +1045,16 @@ final class TorrentSession implements AutoCloseable {
 
     synchronized void connectPeer(String identity, Endpoint endpoint) {
         torrent(identity).handle.connectPeer(new TcpEndpoint(endpoint.host(), endpoint.port()));
+    }
+
+    synchronized void addDhtNode(Endpoint endpoint) {
+        if (overlay != null) throw new IllegalArgumentException("Overlay discovery is disabled");
+        var pair = new string_int_pair(endpoint.host(), endpoint.port());
+        try {
+            nativeSession.add_dht_node(pair);
+        } finally {
+            pair.delete();
+        }
     }
 
     synchronized Map<String, Object> settings() {

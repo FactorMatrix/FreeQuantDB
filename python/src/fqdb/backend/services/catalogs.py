@@ -7,10 +7,7 @@ from fqdb.backend.spring import manage
 from fqdb.catalog.magnet import MagnetCatalog, default_catalog_source
 from fqdb.catalog.models import Entry
 from fqdb.catalog.remote import source_root
-from fqdb.backend.repositories.market import local_sparse_dates
-from fqdb.util import FQDBError, now, safe_path
-from fqdb.validation.coverage import dates
-from fqdb.validation.files import inspect_file_stat
+from fqdb.util import FQDBError, now
 
 
 def scope_bounds(start_date=None, end_date=None, year=None, month=None):

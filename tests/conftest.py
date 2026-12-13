@@ -20,7 +20,10 @@ def empty_data_root(tmp_path):
     if selected:
         root = Path(selected).expanduser().resolve()
         root.mkdir(parents=True, exist_ok=True)
-        return Path(tempfile.mkdtemp(dir=root, prefix="case-"))
+        case_dir = Path(tempfile.mkdtemp(dir=root, prefix="case-"))
+        data_dir = case_dir / "data-root"
+        data_dir.mkdir()
+        return data_dir
     root = tmp_path / "data-root"
     root.mkdir()
     return root

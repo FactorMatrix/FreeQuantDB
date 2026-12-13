@@ -1,6 +1,5 @@
 from base64 import b64encode
 import json
-from pathlib import Path
 import secrets
 import stat
 import sys

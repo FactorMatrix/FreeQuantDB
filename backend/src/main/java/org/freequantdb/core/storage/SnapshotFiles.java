@@ -216,7 +216,8 @@ public class SnapshotFiles implements ManagementDomain {
         if (Files.isRegularFile(saved, LinkOption.NOFOLLOW_LINKS) && evidence instanceof Map<?, ?> verified
                 && ((Number) verified.get("size")).longValue() == size
                 && stat(saved).entrySet().stream().allMatch(item -> verified.get(item.getKey()) instanceof Number value
-                        && value.longValue() == ((Number) item.getValue()).longValue())) {
+                        && value.longValue() == ((Number) item.getValue()).longValue())
+                && Files.mismatch(source, saved) == -1L) {
             method = (String) verified.get("verification");
         } else {
             FileOperations.atomicLink(source, saved, false);

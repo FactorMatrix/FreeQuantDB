@@ -9,6 +9,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from ..backend.spring import core, wait_native_job
+from ..schema.digest import canonical_table
 from ..schema.market import arrow_schema
 from ..schema.trading_days import MINUTE_DAY_INDEX
 from ..util import FQDBError
@@ -53,9 +54,9 @@ class ArrowCodec:
                 if data.attrs:
                     data = data.copy(deep=False)
                     data.attrs.clear()
-                table = pa.Table.from_pandas(data, schema=self.physical, preserve_index=False).replace_schema_metadata(None)
+                table = canonical_table(data, self.physical)
                 with open(request["output"], "xb") as fp, pa.ipc.new_stream(fp, table.schema) as stream:
-                    stream.write_table(table.combine_chunks())
+                    stream.write_table(table)
                 if self.progress:
                     self.progress(request["number"], None, f"validated {day}")
                 return {"day": day}
