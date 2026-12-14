@@ -62,7 +62,7 @@ jobs:
           cp native-jars/core-jni-linux-x86_64/jlibtorrent-linux-x86_64-*.jar verified-jni/
           cp native-jars/core-jni-linux-arm64/jlibtorrent-linux-arm64-*.jar verified-jni/
           cp native-jars/core-jni-windows-x86_64/jlibtorrent-windows-*.jar verified-jni/
-          bash scripts/install_jlibtorrent_artifacts.sh verified-jni
+          bash scripts/retry_transient_maven.sh bash scripts/install_jlibtorrent_artifacts.sh verified-jni
       - run: bash scripts/verify_java.sh -f backend/pom.xml -Dfqdb.requirePatchedPeerClasses=true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

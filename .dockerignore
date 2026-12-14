@@ -1,6 +1,7 @@
 **
 !pyproject.toml
 !setup.py
+!scripts/retry_transient_maven.sh
 !scripts/verify_java.sh
 !scripts/install_jlibtorrent_artifacts.sh
 !scripts/prepare_jlibtorrent_sources.sh

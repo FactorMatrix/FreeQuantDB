@@ -27,10 +27,10 @@ COPY --from=native-windows /native/jlibtorrent-windows-*.jar /
 
 FROM jdk AS compiled-core
 COPY backend/ ./
-COPY scripts/verify_java.sh scripts/install_jlibtorrent_artifacts.sh /tmp/
+COPY scripts/retry_transient_maven.sh scripts/verify_java.sh scripts/install_jlibtorrent_artifacts.sh /tmp/
 RUN --mount=type=cache,target=/root/.m2/repository \
     --mount=type=bind,from=native-jars,target=/native-jars \
-    bash /tmp/install_jlibtorrent_artifacts.sh /native-jars && \
+    bash /tmp/retry_transient_maven.sh bash /tmp/install_jlibtorrent_artifacts.sh /native-jars && \
     bash /tmp/verify_java.sh -Dfqdb.requirePatchedPeerClasses=true && cp target/fqdb-core.jar /fqdb-core.jar
 
 # CI supplies its tested architecture-independent JAR as a named build context.
