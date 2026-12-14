@@ -11,11 +11,13 @@
   "time_column": "effective_date",
   "provided_range": {
     "start_date": "2005-01-04",
-    "end_date": "2026-12-11"
+    "end_date": "2026-12-14"
   },
   "period_states": {
     "2026-12-05": "empty",
     "2026-12-06": "empty",
-    "2026-12-10": "empty"
+    "2026-12-10": "empty",
+    "2026-12-12": "empty",
+    "2026-12-13": "empty"
   }
 }
