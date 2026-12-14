@@ -48,6 +48,13 @@ class CommandLine:
         command = args.pop("command")
         args.pop("data_dir")
         try:
+            if command == "skill":
+                if root.data_dir is not None:
+                    raise ValueError("fqdb skill does not use --data-dir")
+                result = handler(None, args)
+                if result is not None:
+                    print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
+                return
             if command == "easytier":
                 if root.data_dir is not None:
                     raise ValueError("Use the EasyTier instance directory in its local profile")

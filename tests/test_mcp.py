@@ -162,11 +162,15 @@ def test_mcp_stdio_and_cli_skill_commands(data_root, tmp_path):
     assert Client(data_root).endpoint() is None
 
     skill_dest = tmp_path / "skills-home"
+    bad_home = tmp_path / "bad-home"
+    (bad_home / ".fqdb").mkdir(parents=True)
+    (bad_home / ".fqdb/config.json").write_text('{"layout": 1}', encoding="utf-8")
+    skill_env = env | {"HOME": str(bad_home)}
     installed = subprocess.run(
         [sys.executable, "-m", "fqdb", "skill", "--install", str(skill_dest)],
         text=True,
         capture_output=True,
-        env=env,
+        env=skill_env,
         timeout=30,
     )
     assert installed.returncode == 0, installed.stderr
