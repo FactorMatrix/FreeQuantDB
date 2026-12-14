@@ -8,6 +8,7 @@ from urllib.parse import quote
 import libtorrent as lt
 import pytest
 
+from fqdb.backend.services.core import Owner
 from fqdb.bt.java_engine import JavaEngine
 from fqdb.bt.listen import discovery_settings
 from fqdb.bt.torrents import create_metadata
@@ -27,7 +28,8 @@ from gateway_helpers import loopback_config
 def test_router_mappings_follow_discovery_and_bind(enabled, listen, mapped):
     settings = discovery_settings(enabled, listen)
     assert settings["enable_upnp"] is settings["enable_natpmp"] is mapped
-    assert settings["enable_dht"] is settings["enable_lsd"] is enabled
+    assert settings["enable_dht"] is enabled
+    assert not settings["enable_lsd"]
 
 
 def test_native_dht_config_retains_bootstraps_and_includes_ipv6_bootstrap(data_root):
@@ -132,3 +134,35 @@ def test_native_peer_introduces_both_endpoints_over_bep55(data_root):
             assert datagram[0] == 0x41  # BEP 29 uTP SYN, version 1
     finally:
         engine.close()
+
+
+def test_network_profile_and_session_stats_wire_to_native_session(data_root):
+    config = loopback_config(data_root)
+    saved = config.read()
+    assert saved["network_profile"] == "home"
+    assert saved["hot_set_size"] == 64
+    assert saved["legacy_rotation"] is False
+    assert saved["connections_limit"] == 50
+
+    with pytest.raises(ValueError, match="network_profile"):
+        config.update(network_profile="invalid")
+
+    owner = Owner(config)
+    try:
+        native = owner.engine.session.get_settings()
+        assert native["connections_limit"] == 50
+        assert native["dht_upload_rate_limit"] == 8000
+        assert native["active_seeds"] == 32
+        stats = owner.engine._call("stats")
+        assert stats["network_profile"] == "home"
+        assert stats["hot_set_size"] == 64
+
+        owner.peers.settings({"network_profile": "server", "hot_set_size": 16, "legacy_rotation": True})
+        assert owner.config.read()["network_profile"] == "server"
+        updated = owner.engine.session.get_settings()
+        assert updated["connections_limit"] == 200
+        assert updated["dht_upload_rate_limit"] == 32000
+        assert updated["active_seeds"] == 128
+        assert owner.engine._call("stats")["network_profile"] == "server"
+    finally:
+        owner.close()

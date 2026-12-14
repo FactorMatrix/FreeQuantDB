@@ -28,7 +28,9 @@ public class TorrentSessions implements ManagementDomain {
         this.peerPolicy = peerPolicy;
     }
 
-    public record SeedFile(String name, Long size, String magnet) {}
+    public record SeedFile(String name, Long size, String magnet, String scope) {
+        public SeedFile(String name, Long size, String magnet) { this(name, size, magnet, null); }
+    }
 
     public Map<String, Object> reconcileSeeds(String id, Path root, Map<String, SeedFile> candidates, List<String> order,
                                               Set<String> verifying, Set<String> blocked, boolean automatic) {
@@ -75,9 +77,11 @@ public class TorrentSessions implements ManagementDomain {
         return Set.of("bt.session.open", "bt.session.close", "bt.session.add", "bt.session.add_magnet",
                 "bt.session.accept_metadata", "bt.session.poll", "bt.session.snapshot", "bt.session.remove",
                 "bt.session.flush", "bt.session.promote", "bt.session.connect", "bt.session.connect_peer",
-                "bt.session.save_resume", "bt.session.metadata", "bt.session.status", "bt.session.settings",
-                "bt.session.apply", "bt.session.add_dht_node", "bt.session.priority_set", "bt.session.priority_view",
-                "bt.session.statuses", "bt.session.transfers", "bt.session.seed_port", "bt.session.listener", "bt.session.await_listener", "bt.session.validate_completed", "bt.session.capabilities");
+                "bt.session.save_resume", "bt.session.metadata", "bt.session.status", "bt.session.statuses",
+                "bt.session.transfers", "bt.session.stats", "bt.session.seed_port", "bt.session.listener",
+                "bt.session.await_listener", "bt.session.validate_completed", "bt.session.capabilities",
+                "bt.session.settings", "bt.session.apply", "bt.session.add_dht_node", "bt.session.priority_set",
+                "bt.session.priority_view");
     }
 
     @Override public Object handle(String operation, Map<String, Object> args) {
@@ -103,8 +107,10 @@ public class TorrentSessions implements ManagementDomain {
                 if (sessions.remove(key, runtime)) runtime.close();
             }
             case "bt.session.add" -> runtime.add(string(args, "identity"), path(args, "torrent"), path(args, "save"),
-                    enabled(args, "recheck"), enabled(args, "upload"), optionalString(args, "magnet"));
-            case "bt.session.add_magnet" -> runtime.addMagnet(string(args, "identity"), string(args, "magnet"), path(args, "save"));
+                    enabled(args, "recheck"), enabled(args, "upload"), optionalString(args, "magnet"),
+                    optionalString(args, "scope"));
+            case "bt.session.add_magnet" -> runtime.addMagnet(string(args, "identity"), string(args, "magnet"),
+                    path(args, "save"), optionalString(args, "scope"));
             case "bt.session.accept_metadata" -> {
                 var item = manifest(args);
                 boolean ready = runtime.acceptMetadata(item);
@@ -119,6 +125,7 @@ public class TorrentSessions implements ManagementDomain {
             case "bt.session.await_listener" -> { return runtime.awaitListener(number(args,"port")); }
             case "bt.session.seed_port" -> { return runtime.seedingPort(); }
             case "bt.session.transfers" -> { return runtime.transferStatus(); }
+            case "bt.session.stats" -> { return runtime.stats(); }
             case "bt.session.remove" -> runtime.remove(string(args, "identity"), !enabled(args, "forget_resume"));
             case "bt.session.flush" -> { return runtime.flushed(string(args, "identity")); }
             case "bt.session.promote" -> runtime.promote(string(args, "identity"), path(args, "source"), path(args, "destination"));
@@ -149,12 +156,20 @@ public class TorrentSessions implements ManagementDomain {
             throw new IllegalArgumentException("This jlibtorrent build does not expose native peer-class scheduling");
         boolean discovery = enabled(args, "discovery");
         String overlay = optionalString(args, "overlay");
+        NetworkProfile profile = overlay != null ? NetworkProfile.OVERLAY
+                : NetworkProfile.parse(optionalString(args, "network_profile"));
         var overrides = args.containsKey("settings") && args.get("settings") != null ? settings(args.get("settings")) : null;
         var settings = TorrentSessionSettings.startup(string(args, "listen"), discovery, overlay,
                 args.get("bootstrap") instanceof String bootstrap ? bootstrap : TorrentSessionSettings.DHT_BOOTSTRAP,
                 number(args, "upload_limit"), number(args, "download_limit"), number(args, "connections_limit"),
-                overrides);
-        var runtime = new TorrentSession(policy, path(args, "root"), discovery, overlay, settings);
+                profile, overrides);
+        int hotSetSize = args.get("hot_set_size") instanceof Number size
+                ? Math.max(0, size.intValue()) : profile.defaultHotSetSize();
+        boolean legacyRotation = enabled(args, "legacy_rotation");
+        double probeSeconds = args.get("probe_seconds") instanceof Number p && p.doubleValue() >= 0
+                ? p.doubleValue() : profile.probeSeconds();
+        var runtime = new TorrentSession(policy, path(args, "root"), discovery, overlay, settings, null,
+                hotSetSize, profile, legacyRotation, probeSeconds);
         try {
             runtime.configurePriority(peerPolicy, args.containsKey("priority_rules") ? priorityRules(args) : List.of());
         } catch (RuntimeException error) {
@@ -171,7 +186,8 @@ public class TorrentSessions implements ManagementDomain {
 
     private static TorrentSession.Manifest manifest(Map<String, Object> args) {
         return new TorrentSession.Manifest(string(args, "identity"), string(args, "name"),
-                args.get("size") instanceof Number size ? size.longValue() : null, string(args, "magnet"));
+                args.get("size") instanceof Number size ? size.longValue() : null, string(args, "magnet"),
+                optionalString(args, "scope"));
     }
 
     private static int number(Map<?, ?> args, String key) {

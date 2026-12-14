@@ -64,6 +64,8 @@ jobs:
           cp native-jars/core-jni-windows-x86_64/jlibtorrent-windows-*.jar verified-jni/
           bash scripts/retry_transient_maven.sh bash scripts/install_jlibtorrent_artifacts.sh verified-jni
       - run: bash scripts/verify_java.sh -f backend/pom.xml -Dfqdb.requirePatchedPeerClasses=true
+      - name: Run 20k BT scale and scope-rendezvous gate
+        run: python3 scripts/verify_bt_scale.py --mode multi-loopback --count 20000
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: verified-jni-input

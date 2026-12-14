@@ -258,8 +258,10 @@ public class TransferWorker implements ManagementDomain {
     }
 
     private static TorrentSession.Manifest manifest(String id, Map<?, ?> entry) {
+        String scope = entry.get("dataset") instanceof String d && entry.get("frequency") instanceof String f
+                ? d + "/" + f : null;
         return new TorrentSession.Manifest(id, Path.of((String) entry.get("file")).getFileName().toString(),
-                entry.get("size") instanceof Number size ? size.longValue() : null, (String) entry.get("magnet"));
+                entry.get("size") instanceof Number size ? size.longValue() : null, (String) entry.get("magnet"), scope);
     }
 
     private Map<String, Object> failAttempt(TorrentSession session, Map<String, Object> args) {

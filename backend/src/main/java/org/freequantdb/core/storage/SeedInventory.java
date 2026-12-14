@@ -158,8 +158,10 @@ public class SeedInventory implements ManagementDomain {
             if (reason == null) {
                 String file = (String) body.get("file");
                 String magnet = (String) body.get("magnet");
+                String scope = body.get("dataset") instanceof String d && body.get("frequency") instanceof String f
+                        ? d + "/" + f : null;
                 ready.put(id, new TorrentSessions.SeedFile(file.substring(file.lastIndexOf('/') + 1),
-                        body.get("size") instanceof Number n ? n.longValue() : null, magnet));
+                        body.get("size") instanceof Number n ? n.longValue() : null, magnet, scope));
             } else {
                 var issue = new LinkedHashMap<String, Object>();
                 issue.put("entry", body);

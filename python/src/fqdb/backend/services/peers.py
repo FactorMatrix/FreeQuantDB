@@ -96,8 +96,11 @@ class PeerSettings:
             self.apply_upload_limit(result["upload_limit"])
             native = {
                 "download_rate_limit": result["download_limit"],
-                "connections_limit": result["connections_limit"],
             }
+            if "network_profile" in args:
+                native["network_profile"] = result["network_profile"]
+            if "connections_limit" in args or "network_profile" not in args:
+                native["connections_limit"] = result["connections_limit"]
             if plan["network_changed"]:
                 engine.discovery = result["discovery"]
                 listen = native_listen_interfaces(result["listen"], engine.discovery)

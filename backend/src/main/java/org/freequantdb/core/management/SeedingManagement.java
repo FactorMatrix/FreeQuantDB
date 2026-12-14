@@ -14,7 +14,7 @@ import java.util.Set;
 /** Authorize which verified identities may be offered and how a native session should restore them. */
 @Service
 public class SeedingManagement implements ManagementDomain {
-    private static final int AUTO_RESTORE_BATCH = 8;
+    private static final int AUTO_RESTORE_BATCH = 256;
     private final ObjectMapper mapper;
 
     public SeedingManagement(ObjectMapper mapper) {

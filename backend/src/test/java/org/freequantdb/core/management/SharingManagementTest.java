@@ -40,10 +40,10 @@ class SharingManagementTest {
                         Map.of("id", "old", "files", List.of(original, replaced), "verified", verified, "nativeError", true),
                         Map.of("id", "incomplete", "files", List.of(original), "verified", verified),
                         Map.of("id", "ready", "files", List.of(original), "verified", verified, "metadata", true)))));
-        assertEquals(Map.of("count", 8, "pending", true), seed.handle("seeding.restore",
+        assertEquals(Map.of("count", 256, "pending", true), seed.handle("seeding.restore",
                 Map.of("available", 10_000, "automatic", true)));
-        assertEquals(Map.of("count", 8, "pending", false), seed.handle("seeding.restore",
-                Map.of("available", 8, "automatic", true)));
+        assertEquals(Map.of("count", 256, "pending", false), seed.handle("seeding.restore",
+                Map.of("available", 256, "automatic", true)));
         assertEquals(Map.of("count", 10_000, "pending", false), seed.handle("seeding.restore",
                 Map.of("available", 10_000, "automatic", false)));
     }

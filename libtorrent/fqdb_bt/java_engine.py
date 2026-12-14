@@ -75,6 +75,12 @@ class JavaEngine:
         }
         if bootstrap is not None:
             options["bootstrap"] = bootstrap
+        if "network_profile" in settings:
+            options["network_profile"] = settings["network_profile"]
+        if "hot_set_size" in settings:
+            options["hot_set_size"] = settings["hot_set_size"]
+        if "legacy_rotation" in settings:
+            options["legacy_rotation"] = bool(settings["legacy_rotation"])
         if native_settings is not None:
             options["settings"] = dict(native_settings)
         self._id = manage("bt.session.open", options)

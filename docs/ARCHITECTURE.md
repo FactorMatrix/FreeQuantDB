@@ -9,6 +9,8 @@
 | [python/](../python/src/fqdb/) | Python SDK、CLI、DataFrame 转换，以及尚未迁移的文件、PyArrow 写入和平台桥接。 |
 | [libtorrent/](../libtorrent/) | 原生 libtorrent 及 JNI 构建。执行磁力解析、连接、分片传输和校验、限速、续传和做种。 |
 
+> **万级做种收敛设计**：超过数十个热种（默认 `hot_set_size = 64`）的历史数据包以静默 `AUTO_MANAGED | SEED_MODE` 排队托管，由 `RendezvousLookup` / `AnnounceScheduler` 基于 `fqdb:rv1:supply:<scope>` 与 `demand:<scope>` + BEP 44 需求槽位实现按范围发现和 NAT 出站唤醒，受 `NetworkProfile`（`home` / `server`）与 `DhtBudget` 限流保护；BEP 52 Hybrid 封档合包仅保留设计草案见 [BUNDLE_STANDARD_DRAFT.md](BUNDLE_STANDARD_DRAFT.md)。
+
 ## 从哪里改业务
 
 SDK、命令行、网页和后台作业复用 Spring 域服务。Java 直接管理 SQLite、Parquet 读取和本地文件事务。Python 提供 SDK、命令入口、DataFrame 转换和本机回调。数据根选择、挂载身份核对、目录读写锁和 SQLite 的一致性由 Java 管理。行情查询只交付选中的结果，深度校验读一次原文件。行情字段、标的后缀、单位和默认频率集中在 Spring 的市场合约文件中。[市场合约](../backend/src/main/resources/org/freequantdb/core/market-contracts.json)

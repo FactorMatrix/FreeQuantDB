@@ -42,7 +42,7 @@ public class TorrentPolicy implements ManagementDomain {
     private static Map<String, Boolean> discovery(Map<String, Object> args) {
         boolean enabled = enabled(args, "enabled");
         boolean mapPorts = enabled && enabled(args, "non_loopback");
-        return Map.of("enable_dht", enabled, "enable_lsd", enabled, "enable_upnp", mapPorts, "enable_natpmp", mapPorts);
+        return Map.of("enable_dht", enabled, "enable_lsd", false, "enable_upnp", mapPorts, "enable_natpmp", mapPorts);
     }
 
     private static Map<String, Object> seedLookup(Map<String, Object> args) {

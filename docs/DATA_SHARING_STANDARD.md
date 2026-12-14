@@ -342,3 +342,12 @@ fqdb -d "$PWD/author" publish cn/stock/base/1d --aggregate --granularity year --
 同步新目录后，显式下载、范围下载和自动订阅队列都会先尝试查找配方里完全匹配的本地输入。客户端离线验证子包 SHA-256，在临时位置重建，然后对比父包的字节数、整包 SHA-256 和原磁力 info-hash，并用 libtorrent 校验全部分片。全部匹配才切换本地文件，并可用原磁力继续做种。缺输入、解析器版本不合或哈希不符时，原来的文件和续传状态仍可用，按父包原磁力继续下载。
 
 已封档的父包进入新公开根索引，归入该父包的精确子包身份从默认入口省略。原文件保留给已经持有它的用户。子包修订或新增应触发重新验证封档，旧父包不覆盖新子版本。既有磁力描述没有配方时，仍按原磁力下载。
+
+## 规模化 BT 分发与作用域会合
+
+随着全量数据包增长至数万规模，继续让每个 `.parquet` 独立高频宣告 DHT 会压垮家用网络与 DHT 配额。FQDB 采用作用域会合与静默排队机制：
+
+- **作用域会合（`fqdb:rv1:`）**：节点只按数据集范围（`dataset/frequency`，如 `cn/stock/base/1d`）在 DHT 上维护供给会合点 `sha1("fqdb:rv1:supply:" + scope)` 与需求会合点 `sha1("fqdb:rv1:demand:" + scope)`；下载端从需求 BEP 44 槽位（`fqdb:rv1:demand-slot:<scope>:<0..3>`）发布需求，由 NAT 后的做种节点主动唤醒排队种子并出站直连。
+- **静默排队与兼容热集合**：默认通过 `hot_set_size = 64` 维持少量最近种子的传统逐文件 DHT 宣告以兼容旧客户端；其余历史种子以 `AUTO_MANAGED | SEED_MODE` 静默排队，平时不触发 DHT 宣告，仅在入站连接或 NAT 需求匹配时按需唤醒。全局 DHT 请求统一受 `DhtBudget` 令牌桶限制。
+- **网络档位与可达性自适应**：`root-settings.json` 支持 `network_profile`（`home` / `server`），其中家用默认值限定 `connections_limit = 50`、`dht_upload_rate_limit = 8000`、`active_seeds = 32`、DHT 稳态速率 `0.2 ops/s`。节点根据端口映射、入站连接与配置在 `probing` / `reachable` / `nat` 间自动切换。
+- **历史封档合包草案**：当单节点常驻种子超过约 3–5 万个或冷启/内存超出门禁时再按 [封档历史周期 Hybrid 合包规范草案](BUNDLE_STANDARD_DRAFT.md) 实施 BEP 52 Hybrid 多文件合包（当前仅作规范预研，未开启合包编码实现）。
