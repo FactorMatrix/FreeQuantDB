@@ -40,7 +40,7 @@ public class WorkerManagement implements ManagementDomain {
         boolean open = "gateway".equals(command) && !stopGateway ||
                 "provider".equals(command) && ("start".equals(operation) || "run".equals(operation));
         boolean activate = switch (command) {
-            case "gateway", "service", "status", "logs", "jobs", "provider", "settings" -> false;
+            case "gateway", "service", "status", "logs", "jobs", "provider", "settings", "mcp", "skill" -> false;
             case "task" -> "retry".equals(operation) || "resume".equals(operation);
             default -> true;
         };

@@ -3,6 +3,7 @@ include backend/pom.xml backend/runtime-modules.txt
 recursive-include backend/src *.java *.properties
 recursive-include backend/src/main/resources *.json
 recursive-include docs *.md
+recursive-include skills *.md
 recursive-include examples *.py
 recursive-include tests *.py
 recursive-include frontend *.html *.css *.js *.png *.svg *.woff2 *.txt

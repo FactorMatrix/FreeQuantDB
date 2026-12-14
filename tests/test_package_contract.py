@@ -20,7 +20,7 @@ def test_only_fqdb_is_shipped_and_installed(data_root):
     source.mkdir()
     for name in ("pyproject.toml", "setup.py", "README.md", "LICENSE", "MANIFEST.in"):
         shutil.copy2(repo / name, source / name)
-    for name in ("python", "frontend", "libtorrent", "docs", "examples", "scripts", "tests", "backend"):
+    for name in ("python", "frontend", "libtorrent", "docs", "skills", "examples", "scripts", "tests", "backend"):
         if (repo / name).exists():
             shutil.copytree(
                 repo / name,
@@ -53,6 +53,7 @@ def test_only_fqdb_is_shipped_and_installed(data_root):
         assert any(name.endswith("/libtorrent/fqdb_bt/java_engine.py") for name in names)
         assert not any(name.endswith("/libtorrent/fqdb_bt/engine.py") for name in names)
         jar = archive.extractfile(next(n for n in names if n.endswith("/src/fqdb/_jvm/fqdb-core.jar"))).read()
+        assert any(n.endswith("/skills/fqdb/SKILL.md") for n in names)
         assert any(n.endswith("/backend/pom.xml") for n in names)
         assert any(n.endswith("/scripts/frontend/package-lock.json") for n in names)
     wheels = list(distribution.glob("fqdb-*.whl"))
@@ -86,6 +87,8 @@ def test_only_fqdb_is_shipped_and_installed(data_root):
             "fqdb/web/app.py", "fqdb/backend/controllers/app.py", "fqdb/backend/controllers/access.py",
         }.isdisjoint(names)
         assert "fqdb/api.py" in names and "fqdb/service/daemon.py" in names
+        assert "fqdb/ai/mcp.py" in names
+        assert archive.read("fqdb/ai/SKILL.md") == (source / "skills/fqdb/SKILL.md").read_bytes()
         assert static_files <= set(names)
         assert not any(name.startswith("fqdb/web/static/") for name in names)
         for name in static_files:
@@ -130,10 +133,12 @@ import sys
 root = Path(sys.argv[1])
 sys.path.insert(0, str(root))
 import fqdb
+from fqdb import ai
 from fqdb.catalog import models
 from fqdb import query
-for module in (fqdb, fqdb.catalog, fqdb.web, models, query):
+for module in (fqdb, fqdb.ai, fqdb.catalog, fqdb.web, models, query):
     assert Path(module.__file__).is_relative_to(root), module.__file__
+assert ai.SKILL_FILE.is_relative_to(root) and ai.SKILL_FILE.is_file() and ai.read_skill()
 assert importlib.util.find_spec("free_quant_db") is None
 assert callable(fqdb.catalog.add) and callable(fqdb.web.run)
 assert importlib.util.find_spec("fqdb.web.app") is None

@@ -158,6 +158,11 @@ class BuildPy(build_py):
                 destination = Path(self.build_lib) / "fqdb/frontend/static" / source.relative_to(assets)
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(source, destination)
+        skill = ROOT / "skills/fqdb/SKILL.md"
+        if skill.is_file():
+            destination = Path(self.build_lib) / "fqdb/ai/SKILL.md"
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(skill, destination)
         copy_core(self.build_lib, wheel=not self.editable_mode)
         if not self.editable_mode:
             jar = Path(self.build_lib) / PACKAGE_JAR

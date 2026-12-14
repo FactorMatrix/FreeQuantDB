@@ -83,6 +83,30 @@ def _publish(client, args):
     return client.call("publish", args)
 
 
+def _mcp(client, _):
+    from ..ai.mcp import run_stdio
+
+    run_stdio(data_dir=client.config.root)
+
+
+def _skill(_, args):
+    from ..ai import SKILL_FILE, install_skill, read_skill
+
+    if args["install"] is not None:
+        installed = install_skill(args["install"], overwrite=args["overwrite"])
+        return {"installed": str(installed), "source": str(SKILL_FILE)}
+    if args["path"]:
+        if args["json"]:
+            return {"path": str(SKILL_FILE)}
+        print(SKILL_FILE)
+        return None
+    content = read_skill()
+    if args["json"]:
+        return {"path": str(SKILL_FILE), "content": content}
+    print(content, end="" if content.endswith("\n") else "\n")
+    return None
+
+
 def register(cli):
     cli.add("init", "Save a default data root; other commands initialize automatically", _init)
     gateway = cli.add("gateway", "Open the management web UI on this computer", _gateway)
@@ -121,3 +145,9 @@ def register(cli):
     publish.add_argument(
         "--aggregate", action="store_true", help="Build a verified month from days or a year from months and days"
     )
+    cli.add("mcp", "Run an AI stdio MCP endpoint for local market data", _mcp)
+    skill = cli.add("skill", "Print or install the bundled FreeQuantDB Agent Skill", _skill)
+    skill.add_argument("--path", action="store_true", help="Print the path to SKILL.md")
+    skill.add_argument("--install", metavar="DIRECTORY", help="Install fqdb/SKILL.md under DIRECTORY")
+    skill.add_argument("--overwrite", action="store_true", help="Overwrite an existing SKILL.md on install")
+    skill.add_argument("--json", action="store_true", help="Output skill metadata as JSON")
