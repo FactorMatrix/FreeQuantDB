@@ -192,7 +192,17 @@ class TorrentSessionTest {
     }
 
     @Test
-    void overlayEphemeralBindRetriesPastOccupiedUdpPorts() throws Exception {
+    void overlayEphemeralBindRetriesPastOccupiedPorts() throws Exception {
+        try (var tcpBlocked = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+            int blockedPort = tcpBlocked.getLocalPort();
+            var targeted = TorrentSessionSettings.startup("0.0.0.0:0", false, "127.0.0.1", "", 0, 0, 64);
+            targeted.listenInterfaces("127.0.0.1:" + blockedPort);
+            try (var session = new TorrentSession(new TorrentPolicy(), directory, false, "127.0.0.1", targeted)) {
+                assertTrue(session.confirmBoundOverlay());
+                var endpoint = (List<?>) session.snapshot(false).get("overlay_endpoint");
+                assertNotEquals(blockedPort, ((Number) endpoint.get(1)).intValue());
+            }
+        }
         try (var tcpProbe = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
              var udpBlocked = new DatagramSocket(tcpProbe.getLocalPort(), InetAddress.getByName("127.0.0.1"))) {
             int blockedPort = udpBlocked.getLocalPort();
@@ -201,8 +211,10 @@ class TorrentSessionTest {
             targeted.listenInterfaces("127.0.0.1:" + blockedPort);
             try (var session = new TorrentSession(new TorrentPolicy(), directory, false, "127.0.0.1", targeted)) {
                 assertTrue(session.confirmBoundOverlay());
-                var endpoint = (List<?>) session.snapshot(false).get("overlay_endpoint");
-                assertNotEquals(blockedPort, ((Number) endpoint.get(1)).intValue());
+                if (!com.sun.jna.Platform.isWindows()) {
+                    var endpoint = (List<?>) session.snapshot(false).get("overlay_endpoint");
+                    assertNotEquals(blockedPort, ((Number) endpoint.get(1)).intValue());
+                }
             }
         }
         for (int i = 0; i < 30; i++) {

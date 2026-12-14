@@ -88,6 +88,7 @@ final class TorrentSession implements AutoCloseable {
     private double checkUploadsAt;
     private Integer overlayPort;
     private String lastListenEvent;
+    private boolean overlayBindFailed;
     private TorrentSessionPriority priority;
     private boolean closed;
 
@@ -222,17 +223,38 @@ final class TorrentSession implements AutoCloseable {
 
     private void awaitOverlay() throws IOException {
         double end = now() + 15;
+        int rebinds = 0;
         while (now() < end && overlayPort == null) {
             nativeSession.wait_for_alert_ms(50);
             drainAlerts();
             if (overlayPort == null && nativeSession.is_listening() && nativeSession.listen_port() > 0) {
                 confirmBoundOverlay();
+            } else if (overlayPort == null && overlayBindFailed && !nativeSession.is_listening()) {
+                overlayBindFailed = false;
+                if (rebinds++ >= 8) {
+                    throw new IllegalArgumentException("Could not bind the overlay TCP listener to " + overlay
+                            + ": " + lastListenEvent);
+                }
+                rebindOverlay();
             }
         }
         if (overlayPort == null)
             throw new IllegalArgumentException("No confirmed overlay TCP listener on " + overlay + " (port="
                     + nativeSession.listen_port() + ", listening=" + nativeSession.is_listening() + ", configured="
                     + settings().get("listen_interfaces") + ", event=" + lastListenEvent + ")");
+    }
+
+    private void rebindOverlay() {
+        var pack = new settings_pack();
+        try {
+            var ip = new Address(overlay);
+            String endpoint = ip.isV4() ? overlay + ":0" : "[" + overlay + "]:0";
+            pack.set_str(settings_pack.string_types.listen_interfaces.swigValue(), endpoint);
+            nativeSession.apply_settings(pack);
+            nativeSession.reopen_network_sockets();
+        } finally {
+            pack.delete();
+        }
     }
 
     synchronized boolean confirmBoundOverlay() throws IOException {
@@ -949,11 +971,10 @@ final class TorrentSession implements AutoCloseable {
                 if (overlay != null) {
                     lastListenEvent = "FAILED " + listen.socketType() + " " + listen.address() + ":"
                             + listen.port() + " (" + listen.message() + ")";
+                    if (overlayPort == null) overlayBindFailed = true;
                 }
-                if (listen.socketType() == SocketType.TCP) {
-                    if (overlay != null && overlayPort == null)
-                        throw new IllegalArgumentException("Could not bind the overlay TCP listener to " + overlay + ": " + listen.message());
-                    if (Objects.equals(loopbackPort, listen.port())) loopbackPort = null;
+                if (listen.socketType() == SocketType.TCP && Objects.equals(loopbackPort, listen.port())) {
+                    loopbackPort = null;
                 }
             } else if (alert instanceof PortmapAlert portmap) {
                 if (reachability.onPortmap(portmap.externalPort())) announceScheduler.resetDueTimers(eventTime);
