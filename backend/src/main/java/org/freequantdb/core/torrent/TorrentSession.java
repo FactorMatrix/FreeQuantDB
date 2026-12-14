@@ -945,10 +945,16 @@ final class TorrentSession implements AutoCloseable {
                 var ip = listen.address().toString();
                 if (ip.equals("127.0.0.1") || ip.equals("0.0.0.0")) loopbackPort = listen.port();
                 if (ip.equals(overlay) && listen.port() > 0) overlayPort = listen.port();
-            } else if (alert instanceof ListenFailedAlert listen && listen.socketType() == SocketType.TCP) {
-                if (overlay != null && overlayPort == null)
-                    throw new IllegalArgumentException("Could not bind the overlay TCP listener to " + overlay + ": " + listen.message());
-                if (Objects.equals(loopbackPort, listen.port())) loopbackPort = null;
+            } else if (alert instanceof ListenFailedAlert listen) {
+                if (overlay != null) {
+                    lastListenEvent = "FAILED " + listen.socketType() + " " + listen.address() + ":"
+                            + listen.port() + " (" + listen.message() + ")";
+                }
+                if (listen.socketType() == SocketType.TCP) {
+                    if (overlay != null && overlayPort == null)
+                        throw new IllegalArgumentException("Could not bind the overlay TCP listener to " + overlay + ": " + listen.message());
+                    if (Objects.equals(loopbackPort, listen.port())) loopbackPort = null;
+                }
             } else if (alert instanceof PortmapAlert portmap) {
                 if (reachability.onPortmap(portmap.externalPort())) announceScheduler.resetDueTimers(eventTime);
             } else if (alert instanceof PortmapErrorAlert) {

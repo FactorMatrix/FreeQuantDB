@@ -8,6 +8,9 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 
+import java.net.DatagramSocket;
+import java.net.InetAddress;
+import java.net.ServerSocket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -183,6 +186,31 @@ class TorrentSessionTest {
             assertEquals(Boolean.FALSE, session.settings().get("enable_outgoing_utp"));
             assertThrows(IllegalArgumentException.class,
                     () -> session.apply(java.util.Map.of("enable_dht", true), null));
+            assertThrows(IllegalArgumentException.class,
+                    () -> session.apply(java.util.Map.of("max_retry_port_bind", 0), null));
+        }
+    }
+
+    @Test
+    void overlayEphemeralBindRetriesPastOccupiedUdpPorts() throws Exception {
+        try (var tcpProbe = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
+             var udpBlocked = new DatagramSocket(tcpProbe.getLocalPort(), InetAddress.getByName("127.0.0.1"))) {
+            int blockedPort = udpBlocked.getLocalPort();
+            tcpProbe.close();
+            var targeted = TorrentSessionSettings.startup("0.0.0.0:0", false, "127.0.0.1", "", 0, 0, 64);
+            targeted.listenInterfaces("127.0.0.1:" + blockedPort);
+            try (var session = new TorrentSession(new TorrentPolicy(), directory, false, "127.0.0.1", targeted)) {
+                assertTrue(session.confirmBoundOverlay());
+                var endpoint = (List<?>) session.snapshot(false).get("overlay_endpoint");
+                assertNotEquals(blockedPort, ((Number) endpoint.get(1)).intValue());
+            }
+        }
+        for (int i = 0; i < 30; i++) {
+            var settings = TorrentSessionSettings.startup("0.0.0.0:0", false, "127.0.0.1", "", 0, 0, 64);
+            try (var session = new TorrentSession(new TorrentPolicy(), directory, false, "127.0.0.1", settings)) {
+                assertTrue(session.confirmBoundOverlay());
+                assertTrue(((Number) session.settings().get("max_retry_port_bind")).intValue() > 0);
+            }
         }
     }
 

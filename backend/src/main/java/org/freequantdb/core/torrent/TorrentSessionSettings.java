@@ -92,6 +92,8 @@ final class TorrentSessionSettings {
         return mutableDhtAlerts ? (BASE_ALERT_MASK | Alert.DHT_NOTIFICATION.to_int()) : BASE_ALERT_MASK;
     }
 
+    private static final int OVERLAY_PORT_BIND_RETRIES = 32;
+
     static SettingsPack network(String listen, boolean discovery, String overlay) {
         if (overlay != null) {
             if (overlay.contains("%") || !Address.isValid(overlay))
@@ -117,7 +119,8 @@ final class TorrentSessionSettings {
         if (overlay != null) {
             settings.setString(string_types.outgoing_interfaces.swigValue(), overlay);
             settings.setBoolean(bool_types.listen_system_port_fallback.swigValue(), false);
-            settings.maxRetryPortBind(0);
+            // Binding an ephemeral :0 port still pairs a UDP socket; retry past occupied UDP ports.
+            settings.maxRetryPortBind(OVERLAY_PORT_BIND_RETRIES);
         }
         return settings;
     }
@@ -161,8 +164,8 @@ final class TorrentSessionSettings {
                     throw new IllegalArgumentException("Overlay discovery is disabled");
                 settings.setBoolean(BOOLEANS.get(key), enabled);
             } else if (INTEGERS.containsKey(key) && value instanceof Number number && number.intValue() >= 0) {
-                if (overlay && key.equals("max_retry_port_bind") && number.intValue() != 0)
-                    throw new IllegalArgumentException("Overlay cannot retry on a different port");
+                if (overlay && key.equals("max_retry_port_bind") && number.intValue() != OVERLAY_PORT_BIND_RETRIES)
+                    throw new IllegalArgumentException("Overlay cannot change max_retry_port_bind");
                 settings.setInteger(INTEGERS.get(key), number.intValue());
             } else if (STRINGS.containsKey(key) && value instanceof String string && !overlay) {
                 settings.setString(STRINGS.get(key), string);
