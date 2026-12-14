@@ -50,9 +50,13 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
         this.calendars = calendars;
     }
 
-    @Override public Set<String> operations() { return Set.of("http.listen"); }
+    @Override public Set<String> operations() { return Set.of("http.listen", "http.stop"); }
 
     @Override public synchronized Object handle(String operation, Map<String, Object> args) {
+        if (operation.equals("http.stop")) {
+            stopListener();
+            return true;
+        }
         if (server != null) throw new IllegalStateException("HTTP listener already active");
         try {
             assets = Path.of((String) args.get("assets")).toRealPath();
@@ -79,9 +83,23 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
         return Map.of("port", server.getAddress().getPort());
     }
 
-    @Override public synchronized void destroy() {
-        if (server != null) server.stop(1);
-        if (requests != null) requests.shutdownNow();
+    @Override public void destroy() { stopListener(); }
+
+    private synchronized void stopListener() {
+        if (server != null) {
+            server.stop(1);
+            server = null;
+        }
+        if (requests != null) {
+            requests.shutdown();
+            try {
+                if (!requests.awaitTermination(2, TimeUnit.SECONDS)) requests.shutdownNow();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                requests.shutdownNow();
+            }
+            requests = null;
+        }
     }
 
     private void serve(HttpExchange exchange) {
@@ -111,7 +129,14 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
                 respond(exchange, new NativeBridge.Reply(status, gate.get("body")));
                 return;
             }
-            var permit = bridge.invoke("enter", Map.of("root", gate.get("checkRoot"), "gateway", gate.get("needsGateway")));
+            NativeBridge.Reply permit;
+            try {
+                permit = bridge.invoke("enter", Map.of("root", gate.get("checkRoot"), "gateway", gate.get("needsGateway")));
+            } catch (IOException disconnected) {
+                // Request was never dispatched; signal retryable worker shutdown instead of dropping 0 bytes.
+                respondQuietly(exchange, new NativeBridge.Reply(503, Map.of("error", "worker_stopping", "retryable", true)));
+                return;
+            }
             if (permit.status() != 200) {
                 respond(exchange, permit);
                 return;
@@ -242,6 +267,10 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
 
     private void respond(HttpExchange x, NativeBridge.Reply result) throws IOException {
         GatewayContent.bytes(x, result.status(), "application/json", json.writeValueAsBytes(result.value()), true);
+    }
+
+    private void respondQuietly(HttpExchange x, NativeBridge.Reply result) {
+        try { respond(x, result); } catch (IOException ignored) { }
     }
 
     private static Map<String, Object> parameters(String value) {

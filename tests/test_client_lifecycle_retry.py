@@ -131,3 +131,26 @@ def test_gateway_open_returns_the_endpoint_that_accepted_its_lease(monkeypatch, 
     assert worker.open_gateway(port=12345, persistent=persistent) == (new, {"session_id": "SYNTHETIC-lease"})
     assert attempts == [old, new]
     assert ports == [12345, 12345]
+
+
+def test_real_daemon_shutdown_rejects_stale_endpoint_without_remote_protocol_error(data_root, monkeypatch):
+    client = Client(data_root)
+    endpoint = client.ensure()
+    try:
+        assert client.call("shutdown") == {"status": "stopping"}
+        calls = []
+        endpoints = iter([endpoint, None])
+        real_endpoint = client.endpoint
+
+        def switching_endpoint():
+            value = next(endpoints, None)
+            calls.append(value)
+            return value if value is not None else real_endpoint()
+
+        monkeypatch.setattr(client, "endpoint", switching_endpoint)
+        plan = client.call("plan", {"dataset": "cn/stock/base", "frequency": "1d"})
+        assert plan["items"] == []
+        assert calls[0] == endpoint
+    finally:
+        if client.endpoint() is not None:
+            client.call("shutdown")

@@ -266,6 +266,16 @@ class CoreProcess:
         self.warm()
         return config["port"]
 
+    def stop_http(self):
+        with self._lock:
+            self._http = None
+            channel = self._channel
+        if channel is not None and not channel.closed and channel.process.poll() is None:
+            try:
+                channel.request({"kind": "management", "operation": "http.stop", "args": {}})
+            except (ConnectionError, CoreUnavailable):
+                pass
+
     def register_job_callback(self, callback):
         identity = uuid4().hex
         with self._lock:

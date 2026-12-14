@@ -154,6 +154,7 @@ def _serve(config, port, *, bt_port=None):
                 owner.restart_tick()
                 manage("worker.monitor_start", monitor_args)
         owner.lifecycle_stopping = True
+        endpoint_path.unlink(missing_ok=True)
         # Finish HTTP responses (including a shutdown acknowledgement) before closing native handles.
         deadline = time.monotonic() + 4
         while time.monotonic() < deadline:
@@ -162,6 +163,10 @@ def _serve(config, port, *, bt_port=None):
                     break
             time.sleep(0.02)
     finally:
+        if owner is not None:
+            owner.lifecycle_stopping = True
+        endpoint_path.unlink(missing_ok=True)
+        core.stop_http()
         if callback is not None:
             try:
                 manage("worker.monitor_close", {"callback": callback})
