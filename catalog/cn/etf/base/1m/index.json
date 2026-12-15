@@ -17,7 +17,7 @@
   "time_column": "datetime",
   "provided_range": {
     "start_date": "2005-02-23",
-    "end_date": "2026-12-14"
+    "end_date": "2026-12-15"
   },
   "period_states": {
     "2005-02-26": "empty",

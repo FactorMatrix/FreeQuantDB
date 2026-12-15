@@ -15,7 +15,7 @@
   "time_column": "ex_dividend_date",
   "provided_range": {
     "start_date": "2005-01-04",
-    "end_date": "2026-12-14"
+    "end_date": "2026-12-15"
   },
   "period_states": {
     "2026-12-05": "empty",
