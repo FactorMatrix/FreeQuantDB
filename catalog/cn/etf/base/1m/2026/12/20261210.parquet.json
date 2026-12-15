@@ -1,0 +1,13 @@
+{
+  "instruments": 1746,
+  "rows": 419040,
+  "end_date": "2026-12-10",
+  "start_date": "2026-12-10",
+  "trading_days": 1,
+  "daily_rows": {
+    "2026-12-10": 419040
+  },
+  "size_bytes": 3606687,
+  "sha256": "425bfbedef320d360d9791db5c16e3f82c6b522d44907d89e3feb2c950c1fcfb",
+  "magnet": "magnet:?xt=urn:btih:38772c421867e35fe1447916ce4fdac7ff8cb805&dn=20261210.parquet"
+}
