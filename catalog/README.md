@@ -18,7 +18,7 @@ fqdb download cn/stock/base/1d --year 2026
 <tr><th>产品</th><th>数据类型</th><th>数据集</th><th>频率</th><th>开始时间&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</th><th>最新时间&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</th><th>包含字段</th></tr>
 </thead>
 <tbody>
-<tr><td rowspan="7"><code>stock</code></td><td rowspan="2"><code>base</code></td><td><code>cn/stock/base</code></td><td>1d</td><td>2005-01-04</td><td><!-- latest:cn/stock/base/1d -->2026-12-14</td><td>开高低收、<br>成交量/额、<br>前收、<br>涨/跌停价</td></tr>
+<tr><td rowspan="7"><code>stock</code></td><td rowspan="2"><code>base</code></td><td><code>cn/stock/base</code></td><td>1d</td><td>2005-01-04</td><td><!-- latest:cn/stock/base/1d -->2026-12-16</td><td>开高低收、<br>成交量/额、<br>前收、<br>涨/跌停价</td></tr>
 <tr><td><code>cn/stock/base</code></td><td>1min</td><td>2005-01-04</td><td><!-- latest:cn/stock/base/1m -->2026-12-14</td><td>开高低收、<br>成交量/额</td></tr>
 <tr><td><code>finance</code></td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
 <tr><td rowspan="2"><code>info</code></td><td><a href="cn/stock/info/st/index.json"><code>cn/stock/info/st</code></a><br><a href="cn/stock/info/st/state.json">状态默认值</a></td><td>事件</td><td>2005-01-04</td><td><!-- latest:cn/stock/info/st -->2026-12-14</td><td>生效日、ST 状态</td></tr>
