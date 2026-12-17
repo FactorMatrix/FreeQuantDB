@@ -12,7 +12,7 @@ from .magnet_manifest import (
     parse_package,
     parse_root,
 )
-from .remote import github_archive_location, source_root
+from .remote import source_root
 
 __all__ = [
     "MagnetCatalog",
@@ -79,8 +79,7 @@ class MagnetCatalog:
 
     @staticmethod
     def _mirror_transport(source):
-        archive = github_archive_location(source)
-        return {"base": source, "archive": archive[0] if archive else None, "prefix": archive[1] if archive else None}
+        return {"base": source}
 
     def test_source(self, source):
         return wait_native_job("catalog.test_mirror", {

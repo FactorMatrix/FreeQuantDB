@@ -3,31 +3,16 @@
 from base64 import b64decode
 from contextlib import contextmanager
 from pathlib import Path
-import re
 from urllib.parse import urlparse, urlunparse
 
 from ..backend.spring import wait_native_job
 from ..util import FQDBError
 
 MAX_CATALOG = 32 * 1024 * 1024
-_GITHUB_PATH = re.compile(r"/([A-Za-z0-9-]+)/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)(/[^%]*)?")
 
 
 class MirrorRequestError(FQDBError):
     """A connection failure which permits the GitHub archive fallback."""
-
-
-def github_archive_location(root):
-    source = urlparse(root)
-    if source.scheme != "https" or source.netloc.lower() != "raw.githubusercontent.com":
-        return None
-    match = _GITHUB_PATH.fullmatch(source.path)
-    if match is None:
-        return None
-    owner, repository, ref, directory = match.groups()
-    if any(part in (".", "..") for part in (repository, ref, *(directory or "").split("/"))):
-        return None
-    return f"https://codeload.github.com/{owner}/{repository}/zip/{ref}", f"{repository}-{ref}{directory or ''}/"
 
 
 def source_root(source):

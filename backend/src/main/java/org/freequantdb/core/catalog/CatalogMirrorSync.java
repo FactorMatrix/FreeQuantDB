@@ -16,12 +16,30 @@ import java.nio.file.*;
 import java.security.*;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.regex.Pattern;
 
 import static org.freequantdb.core.catalog.CatalogPresentation.object;
 
 /** Validate a complete upstream snapshot before taking the local catalog writer lock and applying its merge. */
 @Service
 public class CatalogMirrorSync implements ManagementDomain {
+    private static final Pattern GITHUB_PATH = Pattern.compile("/([A-Za-z0-9-]+)/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)(/[^%]*)?");
+
+    static Map<String,String> githubArchive(String source) {
+        final URI uri;
+        try { uri = URI.create(source); } catch (IllegalArgumentException error) { return Map.of(); }
+        if (!"https".equals(uri.getScheme()) || !"raw.githubusercontent.com".equalsIgnoreCase(uri.getRawAuthority()))
+            return Map.of();
+        var match = GITHUB_PATH.matcher(uri.getRawPath());
+        if (!match.matches()) return Map.of();
+        String owner = match.group(1), repo = match.group(2), ref = match.group(3);
+        String directory = match.group(4) == null ? "" : match.group(4);
+        var parts = new ArrayList<>(Arrays.asList(directory.split("/", -1)));
+        parts.add(repo); parts.add(ref);
+        if (parts.contains(".") || parts.contains("..")) return Map.of();
+        return Map.of("archive", "https://codeload.github.com/" + owner + "/" + repo + "/zip/" + ref,
+                      "prefix", repo + "-" + ref + directory + "/");
+    }
     private static final List<String> COMPONENTS = List.of("index.json", "labels.json", "easytier.json", "README.md");
     private static final int FETCH_CONCURRENCY = 4;
     private final ExecutorService downloads = Executors.newFixedThreadPool(FETCH_CONCURRENCY);
@@ -145,8 +163,9 @@ public class CatalogMirrorSync implements ManagementDomain {
         try {
             return action.apply(raw, false);
         } catch (ConnectionLost failure) {
-            if (!(args.get("archive") instanceof String url)) throw failure;
-            try (var archive = CatalogArchive.open(URI.create(url), (String)args.get("prefix"))) {
+            var fallback = args.get("archive") instanceof String ? args : githubArchive(source);
+            if (!(fallback.get("archive") instanceof String url)) throw failure;
+            try (var archive = CatalogArchive.open(URI.create(url), (String)fallback.get("prefix"))) {
                 return action.apply(archive::read, true);
             } catch (CatalogArchive.NetworkFailure e) {
                 throw new ConnectionLost(failure.getMessage() + ". GitHub archive fallback failed: " + e.getMessage());
