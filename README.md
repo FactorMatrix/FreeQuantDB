@@ -36,13 +36,12 @@ fqdb gateway
 ```python
 import fqdb
 
-# 本地缺包时自动下载。instruments 可填单个代码或列表，省略查全部。
-# factos 可填字段名或列表，默认全字段，自动保留 instrument 和时间列。
+# 查询分钟行情，缺失数据自动下载
 df = fqdb.load("cn/stock/base/1m", start="2005-01-04", end="2026-12-09",
                instruments="000001.SZ", factos=["close", "volume"])
 print(df.head())
 
-# 预先下载日线。日期包含首尾，省略 end 取最新发布日。
+# 下载日线数据
 fqdb.download("cn/stock/base", start="2005-01-04", end="2026-12-09")
 ```
 
