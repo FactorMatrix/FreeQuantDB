@@ -1,6 +1,5 @@
 """Read-only dashboard views of the current on-disk magnet catalog."""
 
-from fqdb.schema.assets import symbol_overrides
 from .coverage import service_date
 from uuid import uuid4
 from ..spring import manage
@@ -62,8 +61,3 @@ class CatalogViews:
             offset=offset,
             limit=limit,
         )
-
-    def query(self, args, *, limit, offset, export):
-        return self.owner.catalogs.inspect(readonly=True, operation="workbench.query",
-                                           query=args | {"limit": limit, "offset": offset, "export": export,
-                                                         "patternOverrides": symbol_overrides()})

@@ -45,10 +45,19 @@ public class CoreApplication {
         var responses = System.out;
         System.setOut(System.err);
         try (var context = new SpringApplicationBuilder(CoreApplication.class)
+                .registerShutdownHook(args.length == 0 || !args[0].equals("provider"))
                 .web(WebApplicationType.NONE).bannerMode(Banner.Mode.OFF)
                 .logStartupInfo(false).run(args);
              var input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8))) {
             var mapper = context.getBean(ObjectMapper.class);
+            if (args.length > 0 && args[0].equals("provider")) {
+                context.getBean(org.freequantdb.core.runtime.ForegroundProvider.class).run(args,responses);
+                return;
+            }
+            if (args.length > 0 && args[0].equals("mcp")) {
+                context.getBean(org.freequantdb.core.mcp.McpServer.class).serve(args, input, responses);
+                return;
+            }
             var nativeBridge = context.getBean(NativeBridge.class);
             nativeBridge.connect(responses);
             var catalog = context.getBean(CatalogController.class);

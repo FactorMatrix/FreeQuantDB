@@ -23,6 +23,12 @@ SDK、命令行、网页和后台作业复用 Spring 域服务。Java 直接管�
 | 行情查询与检查 | [query/](../backend/src/main/java/org/freequantdb/core/query/) 处理合约、所需包、投影、标的与时间过滤、分页、排序、通用数据集查询和目录校验。 | Java 按需读取 Parquet 行组，通过 Arrow 交付行情结果，Python SDK 转为 DataFrame。 |
 | 组网 | [network/](../backend/src/main/java/org/freequantdb/core/network/) 和管理服务决定组网配置、角色、权限和节点策略。 | Java 管理 EasyTier 进程、私有配置、路由、转发和 Linux 网络隔离。[easytier/](../python/src/fqdb/easytier/) 保留命令入口和平台参数适配。 |
 
+## 独立 Java 入口
+
+[运行方式和限制](JAVA_MIGRATION.md)列出了可独立使用的功能。Spring 通过标准输入输出提供 MCP，直接使用目录、SQLite、Parquet 和 JNI 域服务。前台下载和做种在操作期间持有数据根的独占锁。检测到同根常驻服务时，MCP 通过已验证的本机端点提交下载。
+
+浏览器会话由监听进程内的 GatewayLeases 保存。一次性链接、事件流连接和断开后的宽限期在 Java 内更新。浏览器直接向 Spring 提交查询，Java 负责查询与 CSV 导出。Python 扩展的标的正则表达式由本机进程传入，HTTP 请求不能覆盖。常驻工作台仍需要 Python 处理生命周期和部分操作。
+
 ## Java 迁移进度
 
 种子元数据、磁力链接、可信单文件校验和 v1、v2、混合种子的分片检查由 Java 调用 libtorrent。目录磁力与包说明在同一批次校验，目录文件事务、不可变快照、版本激活、本地删除、回滚和恢复由 Java 执行。SQLite 库、下载任务、作业调度、订阅调度、版本、校验记录、下载文件暂存及做种库存由 Java 管理。发布日线和分钟线时，Java 校验主键并生成逐日摘要和行组索引。日线整包校验提交一个作业，分钟线以标的分片记录排序索引。原 Parquet 写入及 PyArrow IPC 序列化用于重建既有内容身份。EasyTier 的进程、私有配置、路由、转发、种源控制、Linux 网络隔离和崩溃清理由 Java 管理。

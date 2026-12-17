@@ -24,7 +24,9 @@ class GatewayHttpShutdownTest {
     @Test
     void disconnectedEnterReturnsRetryable503AndStopClosesListener() throws Exception {
         var json = new ObjectMapper();
-        var gateway = new GatewayHttp(json, new NativeBridge(json), new GatewayPolicy(), mock(CalendarCatalog.class));
+        var gateway = new GatewayHttp(json, new NativeBridge(json), new GatewayPolicy(), mock(CalendarCatalog.class),
+                new GatewayLeases(json), new org.springframework.beans.factory.support.StaticListableBeanFactory()
+                .getBeanProvider(org.freequantdb.core.runtime.LocalRuntime.class));
         @SuppressWarnings("unchecked")
         var listening = (Map<String, Object>) gateway.handle("http.listen", Map.of(
                 "port", 0,

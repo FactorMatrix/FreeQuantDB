@@ -31,9 +31,12 @@ public class JobScheduler implements ManagementDomain {
     private final ObjectMapper mapper;
     private final CalendarCatalog calendars;
     private final TransferStaging staging;
+    private final org.springframework.beans.factory.ObjectProvider<org.freequantdb.core.catalog.CatalogSources> sources;
 
     public JobScheduler(JobStorage storage, JobManagement policy, NativeBridge bridge, ObjectMapper mapper,
-                        CalendarCatalog calendars, TransferStaging staging) {
+                        CalendarCatalog calendars, TransferStaging staging,
+                        org.springframework.beans.factory.ObjectProvider<org.freequantdb.core.catalog.CatalogSources> sources) {
+        this.sources = sources;
         this.storage = storage; this.policy = policy; this.bridge = bridge; this.mapper = mapper;
         this.calendars = calendars;
         this.staging = staging;
@@ -51,7 +54,7 @@ public class JobScheduler implements ManagementDomain {
             if (!(args.get("path") instanceof String path) || !(args.get("callback") instanceof String callback))
                 throw new IllegalArgumentException("Invalid job scheduler configuration");
             storage.handle("job.initialize", Map.of("path", path));
-            var scheduler = schedulers.computeIfAbsent(callback, ignored -> new Scheduler(path, callback, args.get("root") instanceof String value ? new WorkerRoot(Path.of(value)) : null,
+            var scheduler = schedulers.computeIfAbsent(callback, ignored -> new Scheduler(path, callback, Boolean.TRUE.equals(args.get("standalone")), args.get("root") instanceof String value ? new WorkerRoot(Path.of(value)) : null,
                     args.get("inflight") instanceof List<?> values ? values : List.of(), Boolean.TRUE.equals(args.get("closed"))));
             scheduler.tick();
             return Map.of("id", callback);
@@ -66,7 +69,12 @@ public class JobScheduler implements ManagementDomain {
             case "jobs.scheduler_list" -> scheduler.list();
             case "jobs.scheduler_set" -> scheduler.set(args.get("id"), map(args.get("values")));
             case "jobs.scheduler_finish" -> scheduler.finish(args);
-            case "jobs.scheduler_close" -> scheduler.close();
+            case "jobs.scheduler_close" -> {
+                var result = scheduler.close();
+                if (scheduler.standalone && Boolean.TRUE.equals(((Map<?,?>)result).get("closed")))
+                    schedulers.remove(scheduler.callback, scheduler);
+                yield result;
+            }
             default -> throw new IllegalArgumentException("Unknown job scheduler operation");
         };
     }
@@ -80,6 +88,7 @@ public class JobScheduler implements ManagementDomain {
     private final class Scheduler {
         private final String path;
         private final String callback;
+        private final boolean standalone;
         private final WorkerRoot root;
         private final ExecutorService pool = Executors.newFixedThreadPool(2);
         private final Set<String> authorized = new HashSet<>();
@@ -88,8 +97,9 @@ public class JobScheduler implements ManagementDomain {
         private boolean forgotten;
 
         @SuppressWarnings("unchecked")
-        Scheduler(String path, String callback, WorkerRoot root, List<?> inflight, boolean closed) {
+        Scheduler(String path, String callback, boolean standalone, WorkerRoot root, List<?> inflight, boolean closed) {
             this.root = root;
+            this.standalone = standalone;
             if (root != null) root.requireDatabase(Path.of(path));
             this.path = path; this.callback = callback;
             var rows = (List<Map<String, Object>>) call("owner_jobs", Map.of("owner", callback));
@@ -115,7 +125,9 @@ public class JobScheduler implements ManagementDomain {
             if (root == null || !"transfer_prepare".equals(job.get("kind"))) return null;
             var args = map(job.get("args"));
             var entry = map(args.get("entry"));
-            return "day".equals(entry.getOrDefault("period_kind", "day")) ? entry : null;
+            // A standalone JVM stages the exact published bytes for every period.
+            // Reconstructing archives locally requires the canonical PyArrow writer.
+            return standalone || "day".equals(entry.getOrDefault("period_kind", "day")) ? entry : null;
         }
 
         private Object call(String op, Map<String, Object> args) {
@@ -163,6 +175,13 @@ public class JobScheduler implements ManagementDomain {
                     finish(Map.of("id", id, "success", true, "result", Map.of("save_path", prepared.get("save_path"))));
                     return;
                 }
+                if (root != null && "catalog_refresh".equals(row.get("kind"))) {
+                    var result = sources.getObject().refresh(root,map(row.get("args")).get("source"),
+                            org.freequantdb.core.catalog.CatalogLocation.defaultSource(),false);
+                    finish(Map.of("id",id,"success",true,"result",result));
+                    return;
+                }
+                if (standalone) throw new IllegalArgumentException("Unsupported standalone job");
                 var request = new LinkedHashMap<String, Object>();
                 request.put("callback", callback); request.put("id", id);
                 request.put("kind", row.get("kind")); request.put("args", row.get("args"));

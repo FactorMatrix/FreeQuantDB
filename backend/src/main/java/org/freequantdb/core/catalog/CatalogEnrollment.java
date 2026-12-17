@@ -23,9 +23,7 @@ public final class CatalogEnrollment implements ManagementDomain {
                 "catalog.enroll_changes",
                 "catalog.enroll_proof",
                 "catalog.uncovered",
-                "catalog.resume",
-                "catalog.force",
-                "catalog.queueable");
+                "catalog.resume");
     }
 
     @Override
@@ -39,12 +37,6 @@ public final class CatalogEnrollment implements ManagementDomain {
             case "catalog.enroll_proof" -> proof(a);
             case "catalog.uncovered" -> uncovered(a);
             case "catalog.resume" -> resume(a);
-            case "catalog.force" ->
-                    List.of("complete", "failed", "cancelled")
-                                    .contains(a.getOrDefault("status", ""))
-                            || "paused".equals(a.get("status"))
-                                    && Boolean.TRUE.equals(a.get("resume"));
-            case "catalog.queueable" -> !Set.of("ready", "no_magnet").contains(a.get("action"));
             default -> throw new IllegalArgumentException("Unknown catalog enrollment operation");
         };
     }

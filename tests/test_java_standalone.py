@@ -1,0 +1,114 @@
+"""Exercise the executable JAR with no Python or separate worker on the receiving side."""
+import json
+import os
+from pathlib import Path
+import subprocess
+
+import pytest
+
+from fqdb.backend.services.core import Owner
+from fqdb.backend.spring import _command
+from fqdb.service.client import Client
+from fqdb.util import sha256
+from gateway_helpers import loopback_config
+from magnet_helpers import mirror
+from test_contracts import DAYS, STOCK, setup_store
+
+
+def java_env(root):
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "FQDB_"))}
+    env.update(FQDB_USER_CONFIG=str(root.parent / "java-only.json"), PATH=str(Path(_command()[0]).parent))
+    return env
+
+
+def standalone(root, requests):
+    result = subprocess.run(
+        [*_command(), "mcp", "--data-dir", str(root)], check=True, capture_output=True, timeout=80,
+        text=True, encoding="utf-8", env=java_env(root),
+        input="".join(json.dumps({"jsonrpc": "2.0", "id": index, "method": "tools/call",
+                                  "params": {"name": name, "arguments": args}}) + "\n"
+                      for index, (name, args) in enumerate(requests)),
+    )
+    replies = [json.loads(line) for line in result.stdout.splitlines()]
+    assert [reply["id"] for reply in replies] == list(range(len(requests))), result.stderr
+    return [reply["result"] for reply in replies]
+
+
+def test_standalone_reads_order_and_limits_without_a_worker(data_root):
+    setup_store(data_root)
+    query = {"dataset": "cn/stock/base/1d", "start": DAYS[0], "end": DAYS[1]}
+    status, page, invalid, missing = standalone(data_root, [
+        ("status", {}), ("load_market_data", query | {"limit": 3}),
+        ("load_market_data", query | {"limit": 0}),
+        ("load_market_data", query | {"start": "1999-01-01", "end": "1999-01-02"}),
+    ])
+    assert not status["structuredContent"]["service_running"]
+    data = page["structuredContent"]
+    assert (data["total_rows"], data["returned_rows"], data["truncated"]) == (4, 3, True)
+    assert [(row["instrument"], row["trading_date"]) for row in data["rows"]] == [
+        (STOCK[0], DAYS[0]), (STOCK[0], DAYS[1]), (STOCK[1], DAYS[0]),
+    ]
+    assert invalid["isError"] and missing["isError"]
+    assert Client(data_root).endpoint() is None
+
+
+def test_standalone_foreground_download(data_root):
+    source = data_root / "source"
+    setup_store(source)
+    receiver = Client(loopback_config(data_root / "receiver"))
+    provider = subprocess.Popen([*_command(), "provider", "run", "-d", str(source)],
+                                env=java_env(source), text=True, encoding="utf-8", stdout=subprocess.PIPE)
+    try:
+        import concurrent.futures
+        with concurrent.futures.ThreadPoolExecutor(1) as reader:
+            try:
+                state = json.loads(reader.submit(provider.stdout.readline).result(timeout=30))
+            except Exception:
+                provider.kill()
+                raise
+        assert state["eligible"] > 0
+        port = state["listen_port"]
+        receiver.call("peers_add", {"ip": "127.0.0.1", "port": port})
+        assert receiver.endpoint() is None
+        first = {"dataset": "cn/stock/base/1d", "start": DAYS[0], "end": DAYS[0]}
+        output = standalone(receiver.config.root, [
+            ("refresh_catalog", {"source": str(mirror(source))}),
+            ("download_market_data", first | {"timeout": 35}),
+            ("load_market_data", first),
+        ])
+        refreshed, download, loaded = output
+        assert not refreshed["isError"], refreshed
+        assert not download["isError"], download
+        transfer = download["structuredContent"]
+        assert transfer["status"] == "complete", transfer
+        assert transfer["tasks"][0]["metrics"]["bt_pieces_verified"]
+        assert transfer["tasks"][0]["metrics"]["downloaded"] > 0
+        relative = transfer["tasks"][0]["body"]["entry"]["file"]
+        assert sha256(receiver.config.root / relative) == sha256(source / relative)
+        assert loaded["structuredContent"]["total_rows"] == 2
+        assert receiver.endpoint() is None
+    finally:
+        provider.terminate()
+        try:
+            provider.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            provider.kill()
+            provider.wait()
+            raise
+        if receiver.endpoint():
+            receiver.call("shutdown")
+
+
+def test_conflicting_batch_rolls_back_inventory_and_queue(data_root):
+    owner = Owner(loopback_config(data_root))
+    try:
+        items = [{"action": "verify_or_download", "package": {
+            "dataset": "cn/stock/base", "frequency": "1d", "period": day.replace("-", ""),
+            "magnet": "magnet:?xt=urn:btih:" + "a" * 40, "size_bytes": 100,
+        }} for day in DAYS[:2]]
+        with pytest.raises(ValueError):
+            owner.catalogs._enqueue(items)
+        assert not owner.store.tasks()
+        assert not owner.store.entries()
+    finally:
+        owner.close()

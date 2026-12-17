@@ -258,6 +258,7 @@ class CoreProcess:
         with self._lock:
             if self._http is not None:
                 raise RuntimeError("This worker already has an HTTP listener")
+            native.bind(self, config)
             self._http = native, config
             channel = self._channel
             if channel is not None and not channel.closed and channel.process.poll() is None:

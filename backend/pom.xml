@@ -185,6 +185,14 @@
         </dependency>
     </dependencies>
     <build>
+        <resources>
+            <resource><directory>src/main/resources</directory></resource>
+            <resource>
+                <directory>../skills/fqdb</directory>
+                <includes><include>SKILL.md</include></includes>
+                <targetPath>org/freequantdb/core</targetPath>
+            </resource>
+        </resources>
         <finalName>fqdb-core</finalName>
         <plugins>
             <plugin>

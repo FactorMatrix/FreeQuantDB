@@ -3,11 +3,10 @@
 from dataclasses import replace
 from functools import lru_cache
 
-from fqdb.backend.spring import manage
+from fqdb.backend.spring import manage, wait_native_job
 from fqdb.catalog.magnet import MagnetCatalog, default_catalog_source
 from fqdb.catalog.models import Entry
-from fqdb.catalog.remote import source_root
-from fqdb.util import FQDBError, now
+from fqdb.util import FQDBError
 
 
 def scope_bounds(start_date=None, end_date=None, year=None, month=None):
@@ -52,16 +51,6 @@ def _empty_plan_status(preview):
 @lru_cache(maxsize=64)
 def _item_action(magnet_status, version_status):
     return manage("catalog.item", {"magnet_status": magnet_status, "version_status": version_status})
-
-
-@lru_cache(maxsize=64)
-def _should_enqueue(action):
-    return manage("catalog.queueable", {"action": action})
-
-
-@lru_cache(maxsize=64)
-def _force_task(status, resume):
-    return manage("catalog.force", {"status": status, "resume": resume})
 
 
 class Catalogs:
@@ -149,21 +138,16 @@ class Catalogs:
         return preview
 
     def _enqueue(self, items, *, resume_paused=False):
-        ids = []
         with self.owner.lock:
-            for item in items:
-                if not _should_enqueue(item["action"]):
-                    continue
-                entry = self.store.add_magnet(self._entry(item["package"]))
-                old = self.store.task(entry.info_hash)
-                force = old is not None and _force_task(old["status"], resume_paused)
-                ids.append(self.store.enqueue(entry, force=force))
+            ids = self.store._storage(
+                "task_packages", root=str(self.store.root), resume=resume_paused,
+                items=[{"action": item["action"], "package": {key: item["package"].get(key) for key in
+                       ("dataset", "frequency", "period", "magnet", "size_bytes")}} for item in items],
+            )
             self.owner.transfers.activate(ids)
         return ids
 
     def subscription_candidates(self, body, refreshed):
-        from fqdb.backend.spring import wait_native_job
-
         result = wait_native_job("subscriptions.packages", {"root": str(self.store.root), "body": body, "snapshot": refreshed})
         return [Entry(**row) for row in result["entries"]], result["observed"]
 
@@ -207,76 +191,30 @@ class Catalogs:
 
         return export_public_catalog(self.store, output_dir, dry_run=dry_run, **scope)
 
-    def refresh(self, body):
-        sources = self.config.read()["sources"]
-        source = body.get("source") or (sources[0] if sources else default_catalog_source())
-        if not isinstance(source, str) or not source.strip():
-            raise FQDBError("A catalog source address is required")
-        try:
-            with self.owner.storage_lock:
-                result = self.catalog.sync(source)
-        except Exception as exc:
-            self._record_source(source, "catalog_unavailable", error=str(exc))
-            raise
-        self._record_source(
-            source,
-            "catalog_available",
-            result={
-                key: result[key]
-                for key in ("added", "updated", "removed", "hidden", "unchanged")
-                if key in result
-            },
-        )
-        return result
+    def _source_operation(self, operation, source, **fields):
+        self.config.check_available()
+        return wait_native_job(operation, {
+            "root": str(self.store.root), "default_source": default_catalog_source(), "source": source, **fields,
+        })["value"]
 
-    def _record_source(self, source, status, **details):
-        with self.owner.lock:
-            checks = self.config.read()["source_checks"]
-            self.config.update(
-                source_checks=checks | {source: {"checked_at": now(), "status": status, **details}}
-            )
+    def refresh(self, body):
+        with self.owner.storage_lock:
+            return self._source_operation("catalog.refresh", body.get("source"))
 
     def add(self, source):
-        # Sync before saving so a failed import cannot replace the working mirror.
-        result = self.refresh({"source": source})
-        with self.owner.lock:
-            sources = self.config.read()["sources"]
-            self.config.update(sources=manage("dataset.source", {"action": "activate", "sources": sources, "source": source}))
-        return result
-
-    @staticmethod
-    def _source_address(source):
-        if not isinstance(source, str) or not source.strip() or not source.strip().isprintable():
-            raise FQDBError("A catalog source address is required")
-        return source.strip()
+        with self.owner.storage_lock:
+            return self._source_operation("catalog.refresh", source, activate=True)
 
     def save_source(self, source, previous=None, make_default=False):
-        """Save a catalog address independently from refreshing its snapshot."""
-        if type(make_default) is not bool:
-            raise FQDBError("make_default must be boolean")
-        source = self._source_address(source)
-        root = source_root(source)
-        saved = list(self.config.read()["sources"] or [default_catalog_source()])
-        roots = []
-        for item in saved:
-            try:
-                roots.append(source_root(item))
-            except (ValueError, OSError):
-                roots.append(None)
-        saved = manage("dataset.source", {
-            "action": "save", "sources": saved, "roots": roots, "root": root,
-            "source": source, "previous": previous, "make_default": make_default,
-        })
-        return {"sources": self.config.update(sources=saved)["sources"]}
+        return self._source_operation("catalog.save_source", source, previous=previous, make_default=make_default)
 
     def test_source(self, source):
-        return self.catalog.test_source(self._source_address(source))
+        if not isinstance(source, str) or not source.strip() or not source.strip().isprintable():
+            raise FQDBError("A catalog source address is required")
+        return self.catalog.test_source(source.strip())
 
     def remove(self, source):
-        sources = self.config.read()["sources"]
-        remaining = manage("dataset.source", {"action": "remove", "sources": sources, "source": source})
-        settings = self.config.update(sources=remaining)
-        return {"sources": settings["sources"], "removed": source}
+        return self._source_operation("catalog.remove_source", source)
 
     def import_local(self, source, relative=None):
         with self.owner.storage_lock:

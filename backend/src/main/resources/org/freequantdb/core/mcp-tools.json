@@ -1,0 +1,250 @@
+[
+  {
+    "name": "status",
+    "description": "Inspect FreeQuantDB local root, worker status, and dataset counts without starting a background service.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "data_dir": {
+          "type": "string",
+          "description": "Optional data root directory overriding server default."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_datasets",
+    "description": "List registered datasets and supported frequencies in the local FreeQuantDB root.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "data_dir": {
+          "type": "string",
+          "description": "Optional data root directory overriding server default."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "dataset_schema",
+    "description": "Inspect fields, column types, time column, and frequencies for a dataset.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "dataset": {
+          "type": "string",
+          "description": "Dataset id or scoped path, e.g. cn/stock/base or cn/etf/base/1m."
+        },
+        "data_dir": {
+          "type": "string",
+          "description": "Optional data root directory overriding server default."
+        }
+      },
+      "required": [
+        "dataset"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "catalog_entries",
+    "description": "Browse local catalog package entries filtered by dataset, frequency, or date range without starting a worker.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "dataset": {
+          "type": "string",
+          "description": "Optional dataset id filter, e.g. cn/stock/base."
+        },
+        "frequency": {
+          "type": "string",
+          "description": "Optional frequency filter, e.g. 1d, 1m."
+        },
+        "start_date": {
+          "type": "string",
+          "description": "Optional inclusive start date (YYYY-MM-DD)."
+        },
+        "end_date": {
+          "type": "string",
+          "description": "Optional inclusive end date (YYYY-MM-DD)."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5000,
+          "description": "Maximum entries to return (default 200)."
+        },
+        "data_dir": {
+          "type": "string",
+          "description": "Optional data root directory overriding server default."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "load_market_data",
+    "description": "Load quantitative market data via FreeQuantDB Java query engine. Defaults to auto_download=false (offline-first).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "dataset": {
+          "type": "string",
+          "description": "Dataset path with optional frequency, e.g. cn/etf/base/1m."
+        },
+        "start": {
+          "type": "string",
+          "description": "Optional inclusive start date (YYYY-MM-DD)."
+        },
+        "end": {
+          "type": "string",
+          "description": "Optional inclusive end date (YYYY-MM-DD)."
+        },
+        "instruments": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ],
+          "description": "Optional instrument code or list of codes, e.g. 510050.SH."
+        },
+        "factos": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ],
+          "description": "Optional factor/column names to return alongside instrument and time columns."
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Optional exact column projection."
+        },
+        "adjust": {
+          "type": "string",
+          "description": "Adjustment mode (default: none)."
+        },
+        "allow_partial": {
+          "type": "boolean",
+          "description": "Allow returning locally available subset when some days are missing."
+        },
+        "start_time": {
+          "type": "string",
+          "description": "Optional intraday start timestamp/time filter."
+        },
+        "end_time": {
+          "type": "string",
+          "description": "Optional intraday end timestamp/time filter."
+        },
+        "auto_download": {
+          "type": "boolean",
+          "description": "Fetch missing packages via BT if not locally present (default: false)."
+        },
+        "timeout": {
+          "type": "number",
+          "description": "Optional download timeout in seconds."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5000,
+          "description": "Maximum rows to serialize in response (default 200)."
+        },
+        "data_dir": {
+          "type": "string",
+          "description": "Optional data root directory overriding server default."
+        }
+      },
+      "required": [
+        "dataset"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "download_market_data",
+    "description": "Explicitly download published packages covering a date range via the FreeQuantDB worker.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "dataset": {
+          "type": "string",
+          "description": "Dataset path with optional frequency, e.g. cn/stock/base/1d."
+        },
+        "start": {
+          "type": "string",
+          "description": "Optional inclusive start date (YYYY-MM-DD)."
+        },
+        "end": {
+          "type": "string",
+          "description": "Optional inclusive end date (YYYY-MM-DD)."
+        },
+        "instruments": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ],
+          "description": "Optional instrument code or list for validation/selection."
+        },
+        "background": {
+          "type": "boolean",
+          "description": "Queue download in background without waiting (default: false)."
+        },
+        "timeout": {
+          "type": "number",
+          "description": "Optional wait timeout in seconds."
+        },
+        "data_dir": {
+          "type": "string",
+          "description": "Optional data root directory overriding server default."
+        }
+      },
+      "required": [
+        "dataset"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "refresh_catalog",
+    "description": "Synchronize magnet catalog descriptors from configured or supplied source.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "description": "Optional catalog source URL or directory."
+        },
+        "data_dir": {
+          "type": "string",
+          "description": "Optional data root directory overriding server default."
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+]

@@ -16,6 +16,8 @@ FreeQuantDB 内置标准 **MCP (Model Context Protocol)** stdio 服务端与 **A
 fqdb mcp -d /path/to/fqdb-data
 ```
 
+也可以[直接运行 JAR 或 Java 容器](JAVA_MIGRATION.md)。两种入口共用 Spring 中的工具定义、参数处理和结果生成。独立运行时，显式前台下载在当前进程内完成。后台下载要求已有同数据根的常驻服务。
+
 ### 客户端配置示例
 
 ```json

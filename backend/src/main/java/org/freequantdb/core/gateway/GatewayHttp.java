@@ -5,6 +5,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.freequantdb.core.catalog.CalendarCatalog;
+import org.freequantdb.core.catalog.CatalogLocation;
+import org.freequantdb.core.runtime.LocalRuntime;
+import org.freequantdb.core.storage.LocalFileEvidence;
+import org.springframework.beans.factory.ObjectProvider;
 import org.freequantdb.core.management.ManagementDomain;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.stereotype.Controller;
@@ -35,6 +39,10 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
     private final NativeBridge bridge;
     private final GatewayPolicy access;
     private final CalendarCatalog calendars;
+    private final GatewayLeases leases;
+    private String leaseOwner;
+    private final ObjectProvider<LocalRuntime> runtime;
+    private String primary;
     private HttpServer server;
     private ExecutorService requests;
     private Path assets;
@@ -43,7 +51,10 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
     private boolean container;
     private List<?> seedPeers;
 
-    public GatewayHttp(ObjectMapper json, NativeBridge bridge, GatewayPolicy access, CalendarCatalog calendars) {
+    public GatewayHttp(ObjectMapper json, NativeBridge bridge, GatewayPolicy access, CalendarCatalog calendars,
+                       GatewayLeases leases, ObjectProvider<LocalRuntime> runtime) {
+        this.runtime = runtime;
+        this.leases = leases;
         this.json = json;
         this.bridge = bridge;
         this.access = access;
@@ -62,6 +73,8 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
             assets = Path.of((String) args.get("assets")).toRealPath();
             dataDir = Path.of((String) args.get("dataDir")).toRealPath();
             token = (String) args.get("token");
+            primary = (String)args.getOrDefault("primary",CatalogLocation.root(CatalogLocation.defaultSource()));
+            leaseOwner = (String)args.getOrDefault("leaseOwner",java.util.UUID.randomUUID().toString());
             container = Boolean.TRUE.equals(args.get("container"));
             seedPeers = (List<?>) args.get("seedPeers");
             // Send headers and the first body bytes promptly on a persistent client connection.
@@ -78,6 +91,7 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
         }, new ThreadPoolExecutor.CallerRunsPolicy());
         server.setExecutor(requests);
         server.createContext("/", this::serve);
+        leases.bind(leaseOwner,Boolean.TRUE.equals(args.get("resident")),Boolean.TRUE.equals(args.get("resumeBackground")));
         server.start();
         calendars.warm(dataDir);
         return Map.of("port", server.getAddress().getPort());
@@ -88,6 +102,7 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
     private synchronized void stopListener() {
         if (server != null) {
             server.stop(1);
+            leases.release(leaseOwner);
             server = null;
         }
         if (requests != null) {
@@ -131,7 +146,8 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
             }
             NativeBridge.Reply permit;
             try {
-                permit = bridge.invoke("enter", Map.of("root", gate.get("checkRoot"), "gateway", gate.get("needsGateway")));
+                permit = bridge.invoke("enter", Map.of("root", gate.get("checkRoot"), "gateway", gate.get("needsGateway"),
+                        "query", path.equals("/api/query")));
             } catch (IOException disconnected) {
                 // Request was never dispatched; signal retryable worker shutdown instead of dropping 0 bytes.
                 respondQuietly(exchange, new NativeBridge.Reply(503, Map.of("error", "worker_stopping", "retryable", true)));
@@ -144,7 +160,7 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
             entered = true;
             GatewayContent.headers(exchange, path);
             try {
-                route(exchange, path, cookie, authenticated, gate);
+                route(exchange, path, cookie, authenticated, gate, permit.value());
             } catch (IllegalArgumentException e) {
                 respond(exchange, new NativeBridge.Reply(400, Map.of("error", String.valueOf(e.getMessage()))));
             }
@@ -172,19 +188,19 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
                 supplied.getBytes(StandardCharsets.UTF_8));
     }
 
-    private void route(HttpExchange x, String path, String cookie, boolean authenticated, Map<?, ?> gate) throws IOException {
+    private void route(HttpExchange x, String path, String cookie, boolean authenticated, Map<?, ?> gate, Object patterns) throws IOException {
         var params = parameters(x.getRequestURI().getRawQuery());
         String method = x.getRequestMethod();
         if (method.equals("GET") || method.equals("HEAD")) {
             if (path.equals("/")) {
                 String session = (String) params.getOrDefault("session", "");
-                if (container && !authenticated && !Boolean.TRUE.equals(bridge.invoke("lease.claim", Map.of("id", session)).value())) {
+                if (container && !authenticated && !Boolean.TRUE.equals(leases.browser(leaseOwner,"claim",Map.of("id",session)))) {
                     GatewayContent.text(x, 401, "text/plain; charset=utf-8",
                             "请运行 docker compose exec fqdb fqdb gateway --url-only 获取管理链接。");
                     return;
                 }
-                var entry = bridge.invoke("entry", Map.of("id", session, "supplied", params.containsKey("session")));
-                if (entry.status() == 303) {
+                var entry = leases.browser(leaseOwner,"entry",Map.of("id",session,"supplied",params.containsKey("session")));
+                if ("redirect".equals(entry)) {
                     x.getResponseHeaders().set("Location", "/");
                     x.sendResponseHeaders(303, -1);
                     return;
@@ -193,8 +209,17 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
                 GatewayContent.file(x, assets, "index.html", false);
             } else if (path.startsWith("/static/")) {
                 GatewayContent.file(x, assets, path.substring(8), true);
-            } else if (Set.of("/api/health", "/api/status", "/api/reports", "/api/logs").contains(path)) {
-                respond(x, bridge.invoke(path.substring(5), Map.of()));
+            } else if (path.equals("/api/health")) {
+                respond(x,new NativeBridge.Reply(200,Map.of("data_dir",dataDir.toString(),"status","running","container",container)));
+            } else if (path.equals("/api/reports")) {
+                var db = LocalFileEvidence.checked(dataDir,".state/state/index.sqlite3");
+                var reports = runtime.getObject().call("storage.reports",Map.of("path",db.toString()));
+                respond(x,new NativeBridge.Reply(200,reports));
+            } else if (path.equals("/api/logs")) {
+                var logs = runtime.getObject().call("worker.logs",Map.of("root",dataDir.toString(),"foreground",true));
+                respond(x,new NativeBridge.Reply(200,logs));
+            } else if (path.equals("/api/status")) {
+                respond(x,bridge.invoke("status",Map.of()));
             } else if (path.equals("/api/console/coverage")) {
                 try {
                     respond(x, new NativeBridge.Reply(200, calendars.read(dataDir, params)));
@@ -231,12 +256,21 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
                 respond(x, result);
                 return;
             }
-            if (path.equals("/api/console/plan") || path.equals("/api/query")) {
-                var reply = bridge.invoke(path.endsWith("/plan") ? "plan" : "query", body);
-                if (reply.status() == 200 && path.equals("/api/query") && Boolean.TRUE.equals(body.get("export"))) {
+            if (path.equals("/api/console/plan")) {
+                respond(x,bridge.invoke("plan",body));
+                return;
+            }
+            if (path.equals("/api/query")) {
+                body.put("patternOverrides", patterns instanceof Map<?,?> ? patterns : Map.of());
+                if (!body.containsKey("limit")) body.put("limit",100);
+                if (!body.containsKey("offset")) body.put("offset",0);
+                if (!body.containsKey("export")) body.put("export",false);
+                var result = runtime.getObject().await("workbench.query",Map.of("root",dataDir.toString(),
+                        "primary",primary,"readonly",true,"authorized",List.of(),"query",body));
+                if (Boolean.TRUE.equals(body.get("export"))) {
                     x.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"data.csv\"");
-                    GatewayContent.text(x, 200, "text/csv; charset=utf-8", (String) reply.value());
-                } else respond(x, reply);
+                    GatewayContent.text(x,200,"text/csv; charset=utf-8",(String)result.get("value"));
+                } else respond(x,new NativeBridge.Reply(200,result.get("value")));
                 return;
             }
         }
@@ -244,8 +278,9 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
     }
 
     private void events(HttpExchange x, String session) throws IOException {
-        var attached = bridge.invoke("lease.attach", Map.of("id", session));
-        if (attached.value() == null) {
+        String owner = leaseOwner;
+        var attached = leases.browser(owner,"attach",Map.of("id",session));
+        if (attached == null) {
             respond(x, new NativeBridge.Reply(410, Map.of("error", "Gateway session has ended")));
             return;
         }
@@ -254,14 +289,14 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
             x.sendResponseHeaders(200, 0);
             var out = x.getResponseBody();
             while (!Thread.currentThread().isInterrupted()) {
-                var state = bridge.invoke("lease.heartbeat", Map.of("id", session));
-                out.write(("data: " + json.writeValueAsString(state.value()) + "\n\n").getBytes(StandardCharsets.UTF_8));
+                var state = leases.browser(owner,"heartbeat",Map.of("id",session,"browser",true));
+                out.write(("data: " + json.writeValueAsString(state) + "\n\n").getBytes(StandardCharsets.UTF_8));
                 out.flush();
-                if (!(state.value() instanceof Map<?, ?> lease) || !Boolean.TRUE.equals(lease.get("active"))) break;
+                if (!(state instanceof Map<?, ?> lease) || !Boolean.TRUE.equals(lease.get("active"))) break;
                 try { Thread.sleep(2000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
             }
         } finally {
-            bridge.invoke("lease.detach", Map.of("id", session, "connection", attached.value()));
+            leases.browser(owner,"detach",Map.of("id",session,"connection",attached));
         }
     }
 

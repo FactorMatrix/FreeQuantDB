@@ -38,16 +38,33 @@ public final class SdkMarket implements ManagementDomain {
         this.jobs = jobs;
     }
 
-    public Set<String> operations() { return Set.of("sdk.load", "sdk.download"); }
+    public Set<String> operations() { return Set.of("sdk.load", "sdk.download", "sdk.schema", "sdk.records"); }
 
     public Object handle(String operation, Map<String,Object> args) {
         return jobs.submit(() -> {
-            try { return run(args, operation.equals("sdk.load")); }
+            try {
+                if (operation.equals("sdk.schema")) return Map.of("value", schema(args));
+                return run(args, !operation.equals("sdk.download"), operation.equals("sdk.records"));
+            }
             catch (IOException e) { throw new UncheckedIOException(e.getMessage(), e); }
         });
     }
 
-    private Map<String,Object> run(Map<String,Object> args, boolean load) throws IOException {
+    private Map<String,Object> schema(Map<String,Object> args) throws IOException {
+        Path root = Path.of((String) args.get("root")).toRealPath();
+        String id = (String) args.get("dataset");
+        var db = LocalFileEvidence.checked(root, ".state/state/index.sqlite3");
+        var body = (Map<String,Object>) registry.handle("registry.dataset", Map.of("path", db.toString(), "id", id));
+        if (body == null) throw new IllegalArgumentException("Unregistered dataset: " + id);
+        for (String frequency : (List<String>) body.get("frequencies")) {
+            var declaration = catalog.declaration(root, id + "/" + frequency);
+            if (declaration != null)
+                body = contracts.forSdk(body, frequency, declaration, Map.of()).body();
+        }
+        return body;
+    }
+
+    private Map<String,Object> run(Map<String,Object> args, boolean load, boolean records) throws IOException {
         Path root = Path.of((String)args.get("root")).toRealPath();
         String dataset = (String)args.get("dataset"), frequency = (String)args.get("frequency");
         var db = LocalFileEvidence.checked(root, ".state/state/index.sqlite3");
@@ -103,12 +120,12 @@ public final class SdkMarket implements ManagementDomain {
             selected = (Map<String,Object>)selection.handle("query.select",criteria);
         }
         if (policy.get("error") != null) return Map.of("type","data","error",policy.get("error"));
-        return read(root, dataset, frequency, contract, args, selected, plan, policy);
+        return read(root, dataset, frequency, contract, args, selected, plan, policy, records);
     }
 
     private Map<String,Object> read(Path root, String dataset, String frequency, MarketRegistryView.Contract contract,
                                     Map<String,Object> args, Map<String,Object> selected, Map<String,Object> plan,
-                                    Map<String,Object> policy) {
+                                    Map<String,Object> policy, boolean records) {
         var body = contract.body();
         var calendars = (Map<String,List<String>>)body.getOrDefault("calendars",Map.of());
         var fields = (List<String>)selected.get("fields");
@@ -121,7 +138,7 @@ public final class SdkMarket implements ManagementDomain {
                 contracts.readableHashes(body,frequency),(String)body.get("source"),Boolean.TRUE.equals(body.get("synthetic")),
                 (Map<String,Map<String,Map<String,Object>>>)body.getOrDefault("instruments",Map.of()));
         try {
-            var result = new LinkedHashMap<>(reader.read(request,null));
+            var result = new LinkedHashMap<>(records ? reader.records(request, (int) args.get("limit")) : reader.read(request,null));
             if (result.containsKey("error")) return result;
             var metadata = new LinkedHashMap<>((Map<String,Object>)result.get("metadata"));
             var gaps = (Collection<?>)plan.get("unavailable_days");

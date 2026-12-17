@@ -78,7 +78,6 @@ class Owner:
             "aggregate": lambda args, progress: self.aggregate(args, progress),
             "source_fetch": self.upstream.fetch,
             "scan": lambda args, progress: self.catalogs.scan(**args, progress=progress),
-            "catalog_refresh": lambda args, progress: self.catalogs.refresh(args),
         }
         self.internal_jobs = {
             "transfer_prepare": self.transfers.prepare,
@@ -319,7 +318,7 @@ class Owner:
             self.overview.invalidate()
 
     def submit_job(self, kind, args=None):
-        if kind not in self.public_jobs:
+        if kind != "catalog_refresh" and kind not in self.public_jobs:
             raise FQDBError("Unsupported service job kind")
         return self.jobs.submit(kind, args or {})
 

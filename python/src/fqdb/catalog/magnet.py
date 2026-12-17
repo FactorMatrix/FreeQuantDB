@@ -90,8 +90,7 @@ class MagnetCatalog:
         source = source_root(default_catalog_source() if source is None else source)
         primary = source_root(default_catalog_source())
         return wait_native_job("catalog.sync_mirror", {
-            "root": str(self.root), "source": source, "default_source": primary, "primary": source == primary,
-            "official": source == source_root(OFFICIAL_SOURCE), **self._mirror_transport(source),
+            "root": str(self.root), "source": source, "default_source": primary, **self._mirror_transport(source),
         })["value"]
 
     def _write(self, operation, scope, **args):

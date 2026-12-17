@@ -76,6 +76,16 @@ public class VerifiedMarketRead implements ManagementDomain {
 
     @SuppressWarnings("unchecked")
     Map<String, Object> read(Request in, Boolean csv) throws IOException {
+        return read(in, csv, 0);
+    }
+
+    Map<String, Object> records(Request in, int limit) throws IOException {
+        if (limit < 1 || limit > 5000) throw new IllegalArgumentException("Invalid row limit");
+        return read(in, false, limit);
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> read(Request in, Boolean csv, int recordLimit) throws IOException {
         QuerySelection.checkBounds(in.first, in.last);
         if (!in.all && in.symbols.isEmpty()) throw new IllegalArgumentException("At least one instrument is required");
         var wanted = new TreeSet<String>();
@@ -158,7 +168,7 @@ public class VerifiedMarketRead implements ManagementDomain {
                     supply.groups.get(date), entry.sparse(), in.instruments.getOrDefault(date, Map.of())));
         }
         var scanned = parquet.read(new MarketReadService.ReadRequest(days, in.frequency, in.fields, in.timezone,
-                in.selected, in.symbols, in.all, in.partial, in.startTime, in.endTime, in.limit, in.offset, in.output), csv);
+                in.selected, in.symbols, in.all, in.partial, in.startTime, in.endTime, in.limit, in.offset, in.output), csv, recordLimit);
         for (var hash : new HashSet<>(chosen.values())) {
             var supply = supplies.get(hash);
             if (!supply.local.matches(supply.path)) return Map.of("type", "data", "error", "Market file changed while reading: " + supply.path);

@@ -151,6 +151,10 @@ final class DownloadQueueStorage {
         return active;
     }
 
+    synchronized void release(Map<String,Object> args) {
+        owners.remove(key(args));
+    }
+
     synchronized Set<String> authorized(Path database) {
         long time = System.nanoTime();
         var result = new HashSet<String>();

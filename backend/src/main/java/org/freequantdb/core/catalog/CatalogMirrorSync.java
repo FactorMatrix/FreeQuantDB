@@ -72,12 +72,20 @@ public class CatalogMirrorSync implements ManagementDomain {
         return jobs.submit(() -> {
             try {
                 Path root = Path.of((String)args.get("root")).toAbsolutePath().normalize();
-                return Map.of("value", op.equals("catalog.test_mirror") ? fetch(root, null, args) : sync(root,args));
+                return Map.of("value", op.equals("catalog.test_mirror") ? fetch(root, null, args) : sync(root, syncOptions(root, args)));
             } catch (IOException error) { throw new UncheckedIOException(error.getMessage(), error); }
         });
     }
 
-    private Map<String,Object> sync(Path root, Map<String,Object> args) throws IOException {
+    private Map<String,Object> syncOptions(Path root, Map<String,Object> args) {
+        var options = new HashMap<>(CatalogLocation.sync(root.toString(), (String) args.get("source"),
+                (String) args.get("default_source")));
+        for (var key : List.of("base", "prefix", "archive"))
+            if (args.containsKey(key)) options.put(key, args.get(key));
+        return options;
+    }
+
+    Map<String,Object> sync(Path root, Map<String,Object> args) throws IOException {
         Path lock = LocalFileEvidence.checked(root,".state/catalog/sync.lock");
         Files.createDirectories(lock.getParent());
         try (var single = RootFileLock.acquire(lock)) {

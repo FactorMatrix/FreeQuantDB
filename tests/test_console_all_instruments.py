@@ -52,29 +52,35 @@ def test_blank_instrument_request_reads_only_the_projected_page(query_client, mo
     owner.store.register(schema)
     Publisher(owner.store).publish(DATASET, "1d", market_frame(days=days, symbols=SYMBOLS))
 
-    reads = []
     native_request = magnet.wait_native_job
 
-    def observed(operation, args):
-        result = native_request(operation, args)
-        if operation == "workbench.query":
-            reads.append(result)
-        return result
+    def no_python_query(operation, args):
+        assert operation != "workbench.query", "HTTP queries must stay in Spring"
+        return native_request(operation, args)
 
-    monkeypatch.setattr(magnet, "wait_native_job", observed)
+    monkeypatch.setattr(magnet, "wait_native_job", no_python_query)
+
+    def checked_page(**options):
+        page = request(client, **options).json()
+        direct = native_request("workbench.query", {
+            "root": str(owner.store.root), "readonly": True, "authorized": [],
+            "primary": magnet.source_root(magnet.default_catalog_source()),
+            "query": {"dataset": DATASET, "frequency": "1d", "offset": 0, "export": False} | options,
+        })
+        assert direct["value"] == page
+        assert (direct["projection"], direct["rowsRead"], direct["groupsRead"]) == (fields, 2, 1)
+        return page
+
     fields = ["close", "trading_date"]
     options = {"start_date": days[0], "end_date": days[-1], "fields": fields, "limit": 1}
-    first = request(client, **options).json()
-    assert [(read["projection"], read["rowsRead"], read["groupsRead"]) for read in reads] == [(fields, 2, 1)]
+    first = checked_page(**options)
     assert first["next_offset"] == 1 and len(first["records"]) == 1
     assert list(first["records"][0]) == fields
     assert first["records"][0]["trading_date"].startswith(days[0])
     assert len(first["metadata"]["selected_sources"]) == len(days)
     assert first["metadata"]["record_audit"] == "not_run" and "record_gaps" not in first["metadata"]
 
-    reads.clear()
-    last = request(client, **options, instruments=[], offset=5).json()
-    assert [(read["projection"], read["rowsRead"], read["groupsRead"]) for read in reads] == [(fields, 2, 1)]
+    last = checked_page(**options, instruments=[], offset=5)
     assert last["next_offset"] is None and len(last["records"]) == 1
     assert last["records"][0]["trading_date"].startswith(days[-1])
 

@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from zipfile import ZipFile
 
 from setuptools import Distribution, find_packages, setup
@@ -19,6 +20,17 @@ from setuptools.command.sdist import sdist
 
 ROOT = Path(__file__).resolve().parent
 PACKAGE_JAR = Path("fqdb/_jvm/fqdb-core.jar")
+# Optional x64 Linux build host. The supplied Windows JRE must execute both checks.
+WINE = os.environ.get("FQDB_BUILD_WINDOWS_WINE")
+WINDOWS = sys.platform == "win32" or bool(WINE)
+if WINE and (sys.platform != "linux" or platform.machine().lower() not in {"x86_64", "amd64"}
+             or not os.environ.get("FQDB_BUILD_JAVA_RUNTIME")):
+    raise RuntimeError("Windows cross-builds require Linux x64, Wine and FQDB_BUILD_JAVA_RUNTIME.")
+
+
+def java_command(runtime):
+    executable = runtime / "bin" / ("java.exe" if WINDOWS else "java")
+    return [WINE, str(executable)] if WINE else [str(executable)]
 
 
 def copy_core(package_root, *, wheel=False):
@@ -47,7 +59,7 @@ def copy_core(package_root, *, wheel=False):
 
 def copy_platform_core(jar, destination):
     machine = platform.machine().lower()
-    if sys.platform == "win32" and machine in ("amd64", "x86_64"):
+    if WINDOWS and machine in ("amd64", "x86_64"):
         torrent, sqlite = "windows", "windows"
     elif sys.platform == "linux" and machine in ("amd64", "x86_64"):
         torrent, sqlite = "linux-x86_64", "linux"
@@ -130,12 +142,12 @@ def link_runtime(destination):
             "--add-modules", modules,
             "--strip-debug", "--no-header-files", "--no-man-pages", "--compress=1", "--output", str(destination),
         ], check=True)
-    if sys.platform == "linux":
+    if sys.platform == "linux" and not WINDOWS:
         # Jackson uses java.beans from java.desktop. Our headless subprocess never opens X11 or ALSA.
         for library in ("libawt_xawt.so", "libjsound.so", "libjawt.so", "libsplashscreen.so"):
             (destination / "lib" / library).unlink(missing_ok=True)
-    executable = destination / "bin" / ("java.exe" if os.name == "nt" else "java")
-    settings = subprocess.run([executable, "-XshowSettings:properties", "-version"],
+    java = java_command(destination)
+    settings = subprocess.run([*java, "-XshowSettings:properties", "-version"],
                               capture_output=True, text=True, errors="replace", check=True).stderr
     machine = platform.machine().lower()
     expected_arch = {"x86_64": "amd64", "arm64": "aarch64"}.get(machine, machine)
@@ -143,7 +155,9 @@ def link_runtime(destination):
         rf"(?m)^\s*os\.arch\s*=\s*{re.escape(expected_arch)}\s*$", settings
     ):
         raise RuntimeError(f"The platform wheel requires Java 17 for {machine}.")
-    installed = subprocess.check_output([executable, "--list-modules"], text=True)
+    if WINDOWS and not re.search(r"(?m)^\s*os\.name\s*=\s*Windows", settings):
+        raise RuntimeError("Expected a Windows Java runtime")
+    installed = subprocess.check_output([*java, "--list-modules"], text=True)
     missing = set(modules.split(",")) - {line.split("@", 1)[0] for line in installed.splitlines()}
     if missing:
         raise RuntimeError(f"The platform runtime lacks required modules: {', '.join(sorted(missing))}")
@@ -172,10 +186,13 @@ class BuildPy(build_py):
 
 
 def verify_java_bt(jar, runtime):
-    executable = runtime / "bin" / ("java.exe" if os.name == "nt" else "java")
     request = {"kind": "management", "operation": "bt.session.capabilities", "args": {}}
-    result = subprocess.run([str(executable), "-jar", str(jar)], input=f"1\t{json.dumps(request)}\n",
-                            text=True, encoding="utf-8", capture_output=True, timeout=60)
+    # Wine does not implement the Windows JVM's available() on anonymous stdin pipes.
+    with tempfile.TemporaryFile() as stdin:
+        stdin.write(f"1\t{json.dumps(request)}\n".encode())
+        stdin.seek(0)
+        result = subprocess.run([*java_command(runtime), "-jar", os.path.relpath(jar) if WINE else str(jar)],
+                                stdin=stdin, text=True, encoding="utf-8", capture_output=True, timeout=90)
     response = result.stdout.strip().partition("\t")[2]
     if result.returncode or not response or json.loads(response).get("result") != {"peer_classes": True}:
         raise RuntimeError("The wheel requires the patched JNI artifacts. Run scripts/install_jlibtorrent_artifacts.sh <native-jars> before building the core.")
@@ -190,7 +207,7 @@ class PlatformDistribution(Distribution):
 class PlatformWheel(bdist_wheel):
     def get_tag(self):
         _, _, platform = super().get_tag()
-        return "py3", "none", platform
+        return "py3", "none", "win_amd64" if WINE else platform
 
 
 class SourceDistribution(sdist):

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from functools import lru_cache
 import os
 import subprocess
 import sys
@@ -23,11 +22,6 @@ from fqdb.backend.spring import core, manage, wait_native_job
 
 class _WorkerStopping(FQDBError):
     """The server rejected this request before dispatch during idle shutdown."""
-
-
-@lru_cache(maxsize=32)
-def _transfer_wait_status(statuses):
-    return manage("downloads.wait", {"statuses": statuses})
 
 
 def _check_stopping(response):
@@ -233,12 +227,9 @@ class Client:
             raise FQDBError(f"Unknown local read: {route.path}")
 
     def wait(self, result, timeout=300):
-        ids = list(result.get("task_ids", []))
-        deadline = None if timeout is None else time.monotonic() + timeout
-        while ids and (deadline is None or time.monotonic() < deadline):
-            selected = self.call("transfer_states", {"ids": ids})
-            status = _transfer_wait_status(tuple(dict.fromkeys(task["status"] for task in selected)))
-            if status != "waiting":
-                return result | {"status": status, "tasks": selected}
-            time.sleep(0.2)
-        return result | ({"status": "timeout", "task_ids": ids} if ids else {})
+        self.config.check_available()
+        outcome = wait_native_job("downloads.wait_tasks", {
+            "root": str(self.config.root), "ids": list(result.get("task_ids", ())), "timeout": timeout,
+        })
+        outcome.pop("ready")
+        return result | outcome

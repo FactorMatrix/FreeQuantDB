@@ -3,9 +3,9 @@
 from base64 import b64decode
 from contextlib import contextmanager
 from pathlib import Path
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import urlparse
 
-from ..backend.spring import wait_native_job
+from ..backend.spring import manage, wait_native_job
 from ..util import FQDBError
 
 MAX_CATALOG = 32 * 1024 * 1024
@@ -16,19 +16,10 @@ class MirrorRequestError(FQDBError):
 
 
 def source_root(source):
-    source = str(source)
-    value = urlparse(source)
-    if value.scheme in ("http", "https"):
-        if value.hostname in ("github.com", "www.github.com"):
-            raise FQDBError("Use a GitHub Raw catalog URL, not a repository/blob HTML page")
-        if not value.hostname or value.username is not None:
-            raise FQDBError("Catalog mirror requires a host and cannot embed credentials")
-        path = value.path.rstrip("/").removesuffix("/index.json")
-        return urlunparse(value._replace(path=path, query="", fragment="")).rstrip("/")
-    if value.scheme and not (len(value.scheme) == 1 and source[1:2] == ":"):
-        raise FQDBError("Catalog sources must be local paths or HTTP(S) URLs")
-    path = Path(source).expanduser().resolve()
-    return str(path.parent if path.name == "index.json" else path)
+    value = str(source)
+    if not urlparse(value).scheme or len(urlparse(value).scheme) == 1:
+        value = str(Path(source).expanduser().resolve())
+    return manage("catalog.location", {"source": value})
 
 
 def _checked(result):

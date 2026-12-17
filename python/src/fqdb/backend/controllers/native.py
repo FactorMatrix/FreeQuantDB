@@ -13,19 +13,18 @@ from ..spring import manage
 
 class WorkerPorts:
     def __init__(self, owner, dashboard, container):
+        from fqdb.catalog.magnet import default_catalog_source
+        from fqdb.catalog.remote import source_root
+
+        self.query_options = {"primary": source_root(default_catalog_source())}
         self.owner = owner
         self.dashboard = dashboard
         self.container = container
         self.seed_admin = SeedAdmin.configured() if container else None
         self._ports = {
-            "enter": self.enter, "leave": self.leave, "entry": self.entry, "action": self.action,
-            "view": self.view, "query": self.query, "plan": dashboard.operations.plan,
-            "health": lambda: {"data_dir": str(owner.config.root), "status": "running", "container": container},
-            "status": owner.status, "reports": dashboard.operations.reports, "logs": dashboard.operations.logs,
-            "lease.attach": lambda id: owner.lifetime.attach(id),
-            "lease.detach": lambda id, connection: owner.lifetime.detach(id, connection),
-            "lease.claim": lambda id: owner.lifetime.claim_browser_entry(id),
-            "lease.heartbeat": lambda id: owner.lifetime.heartbeat(id, browser=True),
+            "enter": self.enter, "leave": self.leave, "action": self.action,
+            "view": self.view, "plan": dashboard.operations.plan,
+            "status": owner.status,
         }
 
     def __call__(self, operation, args):
@@ -43,26 +42,24 @@ class WorkerPorts:
         except Exception as exc:
             return 400, {"error": str(exc), "type": type(exc).__name__}
 
-    def enter(self, root, gateway):
+    def enter(self, root, gateway, query=False):
         owner = self.owner
         if root:
             owner.config.check_available()
         if gateway and not owner.lifetime.has_gateway():
             raise NativeResponse(403, {"error": "管理界面未开启，请运行 fqdb gateway"})
+        if query:
+            from fqdb.schema.assets import symbol_overrides
+            patterns = symbol_overrides()
         with owner.lifecycle_lock:
             if owner.lifecycle_stopping:
                 raise NativeResponse(503, {"error": "worker_stopping", "retryable": True})
             owner.lifecycle_requests += 1
+        return patterns if query else None
 
     def leave(self):
         with self.owner.lifecycle_lock:
             self.owner.lifecycle_requests -= 1
-
-    def entry(self, id, supplied):
-        if self.owner.lifetime.browser_entry(id, supplied) == "redirect":
-            raise NativeResponse(303, None)
-        if self.dashboard.overview is not None:
-            self.dashboard.overview.status()
 
     def view(self, name, params, local=False, seed=False):
         value = self.dashboard.view(name, params)
@@ -77,10 +74,9 @@ class WorkerPorts:
                          desktop_choose=desktop.get("choose", False), desktop_open=desktop.get("open", False))
         return value
 
-    def query(self, **args):
-        export = args.pop("export", False)
-        limit, offset = args.pop("limit", 100), args.pop("offset", 0)
-        return self.dashboard.datasets.query(args, limit=limit, offset=offset, export=export)
+    def bind(self, listener, config):
+        config.update(self.query_options)
+        self.owner.lifetime.bind(listener, config)
 
     def action(self, name, body, bridge=None):
         owner = self.owner

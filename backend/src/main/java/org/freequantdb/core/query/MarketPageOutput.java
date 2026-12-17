@@ -34,7 +34,14 @@ final class MarketPageOutput implements MarketOutput {
     final List<Map<String, Object>> records = new ArrayList<>();
     private int[] positions;
 
-    MarketPageOutput(MarketReadService.ReadRequest in, boolean csv) {
+    // SDK order groups symbols first, keeping each symbol in chronological order.
+    // Retain only the requested prefix while auditing the full selection.
+    private final int limit;
+    private final TreeMap<String,Deque<Map<String,Object>>> prefix = new TreeMap<>();
+    private int retained;
+
+    MarketPageOutput(MarketReadService.ReadRequest in, boolean csv, int limit) {
+        this.limit = limit;
         fields = in.selected();
         types = in.fields();
         zone = ZoneId.of(in.timezone());
@@ -45,7 +52,10 @@ final class MarketPageOutput implements MarketOutput {
         positions = fields.stream().mapToInt(projection::indexOf).toArray();
     }
 
-    public void append(Group row) {
+    public void append(Group row) { append(row, null); }
+
+    void append(Group row, String symbol) {
+        if (limit > 0 && retained == limit && symbol.compareTo(prefix.lastKey()) >= 0) return;
         var record = new LinkedHashMap<String, Object>();
         for (int i = 0; i < positions.length; i++) {
             String name = fields.get(i);
@@ -57,7 +67,7 @@ final class MarketPageOutput implements MarketOutput {
                                 case "string" -> row.getString(column, 0);
                                 case "date" ->
                                         LocalDate.ofEpochDay(row.getInteger(column, 0))
-                                                + (csv ? "" : "T00:00:00.000");
+                                                + (csv || limit > 0 ? "" : "T00:00:00.000");
                                 case "timestamp" -> timestamp(row.getLong(column, 0));
                                 case "float64" -> {
                                     double x = row.getDouble(column, 0);
@@ -69,24 +79,45 @@ final class MarketPageOutput implements MarketOutput {
                             };
             record.put(name, value);
         }
-        records.add(record);
+        if (limit == 0) {
+            records.add(record);
+            return;
+        }
+        if (retained == limit) {
+            var tail = prefix.lastEntry().getValue();
+            tail.removeLast();
+            if (tail.isEmpty()) prefix.pollLastEntry();
+        } else retained++;
+        prefix.computeIfAbsent(symbol, ignored -> new ArrayDeque<>()).addLast(record);
     }
 
     private String timestamp(long us) {
         var timestamp =
                 Instant.ofEpochSecond(
                         Math.floorDiv(us, 1000000), Math.floorMod(us, 1000000) * 1000);
-        if (!csv) return ISO_MILLIS.format(timestamp);
+        if (limit == 0 && !csv) return ISO_MILLIS.format(timestamp);
         var local = timestamp.atZone(zone);
         String fraction =
                 local.getNano() == 0
                         ? ""
                         : String.format(Locale.ROOT, ".%06d", local.getNano() / 1000);
         String offset = local.getOffset().getId();
-        return LOCAL.format(local) + fraction + (offset.equals("Z") ? "+00:00" : offset);
+        String formatted = LOCAL.format(local);
+        return (limit > 0 ? formatted.replace(' ', 'T') : formatted) + fraction + (offset.equals("Z") ? "+00:00" : offset);
     }
 
-    public void finish() {}
+    Map<String,String> dtypes() {
+        var result = new LinkedHashMap<String,String>();
+        for (String field : fields) result.put(field, switch (types.get(field)) {
+            case "string" -> "str";
+            case "date" -> "object";
+            case "timestamp" -> "datetime64[us, " + zone + "]";
+            default -> types.get(field);
+        });
+        return result;
+    }
+
+    public void finish() { prefix.values().forEach(records::addAll); }
 
     public void close() {}
 }

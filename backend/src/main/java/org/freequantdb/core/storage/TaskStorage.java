@@ -14,6 +14,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.freequantdb.core.catalog.EntryContract;
+import org.freequantdb.core.catalog.MagnetEntries;
 
 /** Read task activity and manage finished history in the existing data-root database. */
 @Service
@@ -49,14 +51,19 @@ public class TaskStorage implements ManagementDomain {
     @Override
     public Set<String> operations() {
         return Set.of("storage.task_activity", "storage.remove_task_history", "storage.clear_task_history",
-                "storage.task_get", "storage.task_set", "storage.task_observe", "storage.task_enqueue", "storage.task_resume", "storage.task_subscribe",
+                "storage.task_get", "storage.task_set", "storage.task_observe", "storage.task_enqueue", "storage.task_packages", "storage.task_resume", "storage.task_subscribe",
                 "storage.task_list", "storage.task_by_ids", "storage.task_overview", "storage.task_scheduled",
-                "storage.task_subscription", "storage.task_queue", "storage.task_queue_page", "storage.report_create", "storage.reports",
+                "storage.task_subscription", "storage.task_queue", "storage.task_queue_page", "storage.task_queue_release", "storage.report_create", "storage.reports",
                 "storage.inventory_validate", "storage.inventory_write");
     }
 
     @Override
     public Object handle(String operation, Map<String, Object> args) {
+        if (operation.equals("storage.task_packages")) return packages(args);
+        if (operation.equals("storage.task_queue_release")) {
+            queue.release(args);
+            return true;
+        }
         if (operation.equals("storage.task_queue")) return queue.start(args);
         if (operation.equals("storage.task_queue_page")) return queue.page(args);
         boolean read = Set.of("storage.task_activity", "storage.task_get", "storage.task_list", "storage.task_by_ids",
@@ -249,6 +256,45 @@ public class TaskStorage implements ManagementDomain {
                 return rows.getLong(1);
             }
         }
+    }
+
+    /** Keep inventory revisions and the entire user selection in a single transaction. */
+    @SuppressWarnings("unchecked")
+    private Object packages(Map<String,Object> args) {
+        var root = new WorkerRoot(Path.of((String)args.get("root")));
+        String database = (String)args.get("path");
+        root.requireDatabase(Path.of(database));
+        var entries = new ArrayList<Map<String,Object>>();
+        for (var item : (List<Map<String,Object>>)args.get("items")) {
+            if (Set.of("ready", "no_magnet").contains(item.get("action"))) continue;
+            var pkg = (Map<String,Object>)item.get("package");
+            var entry = MagnetEntries.entry((String)pkg.get("dataset"), (String)pkg.get("frequency"),
+                    (String)pkg.get("period"), (String)pkg.get("magnet"));
+            entry.put("size",pkg.get("size_bytes"));
+            EntryContract.validateMagnet(entry);
+            try {
+                LocalFileEvidence.checked(root.checked(), (String)entry.get("file"));
+            } catch (java.io.IOException e) {
+                throw new IllegalArgumentException("Cannot validate package path", e);
+            }
+            entries.add(entry);
+        }
+        if (entries.isEmpty()) return List.of();
+        root.checked();
+        return SqliteAccess.transaction(database,false,connection -> {
+            var ids = new ArrayList<String>();
+            for (var entry : entries) {
+                var resolved = inventory.write(connection,entry);
+                String id = (String)resolved.get("info_hash");
+                var old = (Map<?,?>)get(connection,id);
+                boolean force = old != null && (Set.of("complete","failed","cancelled").contains(old.get("status"))
+                        || "paused".equals(old.get("status")) && Boolean.TRUE.equals(args.get("resume")));
+                enqueue(connection,Map.of("id",id,"entry",resolved,"force",force,"kind","day"));
+                ids.add(id);
+            }
+            root.checked();
+            return ids;
+        });
     }
 
     private Object enqueue(Connection connection, Map<String, Object> args)

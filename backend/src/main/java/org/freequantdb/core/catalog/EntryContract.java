@@ -41,13 +41,23 @@ public class EntryContract implements ManagementDomain {
                 || Boolean.FALSE.equals(o);
     }
 
+    public static void validateMagnet(Map<String,Object> entry) {
+        require(Integer.valueOf(2).equals(entry.get("schema_version")), "Expected a sparse magnet entry");
+        validate(entry, true);
+    }
+
     public static void validate(Map<String, Object> entry, MarketDefinitions definitions, String database) {
+        String dataset = (String)entry.get("dataset");
+        Object frequency = entry.get("frequency");
+        validate(entry, Integer.valueOf(2).equals(entry.get("schema_version")) || definitions.supports(dataset,frequency)
+                || RegistryStorage.declaresFrequency(database,dataset,frequency));
+    }
+
+    private static void validate(Map<String,Object> entry, boolean supported) {
         boolean sparse = Integer.valueOf(2).equals(entry.get("schema_version"));
         var evidence = new HashMap<>(entry);
         if (!sparse) evidence.put("symbols", null);
-        String dataset = (String) entry.get("dataset");
-        Object frequency = entry.get("frequency");
-        evidence.put("supported",sparse || definitions.supports(dataset,frequency) || RegistryStorage.declaresFrequency(database,dataset,frequency));
+        evidence.put("supported",supported);
         evidence.put("provenance", !empty(entry.get("source")) && !empty(entry.get("license")));
         Object magnet = entry.get("magnet");
         evidence.put("has_magnet", !empty(magnet));

@@ -10,7 +10,7 @@ import pandas as pd
 
 from fqdb.backend.query_rules import _wire_names
 from fqdb.backend.repositories.market import (
-    published_market_schema, result_frame,
+    result_frame,
 )
 from fqdb.backend.repositories.metadata import Store
 from fqdb.backend.services.sdk_download import plan_status
@@ -43,10 +43,7 @@ def list_datasets(*, data_dir=None):
 def dataset_schema(dataset, *, data_dir=None):
     store = _store(data_dir)
     identity = manage("sdk.schema_id", {"root": str(store.root), "dataset": dataset})
-    descriptor = store.dataset(identity)
-    for frequency in descriptor.frequencies:
-        descriptor = published_market_schema(store, descriptor, frequency)
-    return descriptor.to_dict()
+    return wait_native_job("sdk.schema", {"root": str(store.root), "dataset": identity})["value"]
 
 
 def _options(dataset, timeout, *, background=False, auto=True, partial=False):

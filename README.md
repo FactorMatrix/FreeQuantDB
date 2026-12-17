@@ -77,6 +77,6 @@ fqdb subscribe cn/stock/base/1d --download
 
 ## 六、文档与许可
 
-[管理网页](docs/DASHBOARD.md) · [数据格式与目录](docs/MARKET_DATA.md) · [AI 集成](docs/AI_INTEGRATION.md) · [Python 与开发环境](docs/PYTHON_SUPPORT.md) · [架构](docs/ARCHITECTURE.md)
+[管理网页](docs/DASHBOARD.md) · [数据格式与目录](docs/MARKET_DATA.md) · [AI 集成](docs/AI_INTEGRATION.md) · [独立 Java 运行](docs/JAVA_MIGRATION.md) · [Python 与开发环境](docs/PYTHON_SUPPORT.md) · [架构](docs/ARCHITECTURE.md)
 
 软件采用 [Apache-2.0](LICENSE) 许可。

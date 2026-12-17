@@ -47,12 +47,6 @@ class OperationViews:
                 "subscriptions": self.store.subscriptions(),
             }
 
-    def reports(self):
-        return self.store.reports()
-
-    def logs(self):
-        return manage("worker.logs", {"root": str(self.owner.config.root), "foreground": True})
-
     def layout(self, **filters):
         root = self.store.root
         paths = {"data": root / "data", "catalog": root / "catalog"}

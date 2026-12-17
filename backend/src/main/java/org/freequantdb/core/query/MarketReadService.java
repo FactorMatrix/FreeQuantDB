@@ -87,6 +87,10 @@ public class MarketReadService implements ManagementDomain {
     }
 
     Map<String,Object> read(ReadRequest in, Boolean csv) throws IOException {
+        return read(in, csv, 0);
+    }
+
+    Map<String,Object> read(ReadRequest in, Boolean csv, int recordLimit) throws IOException {
         boolean daily = in.frequency().equals("1d");
         String time = daily ? "trading_date" : "datetime";
         boolean fast = in.all() && in.limit() != null;
@@ -98,10 +102,10 @@ public class MarketReadService implements ManagementDomain {
         }
         var selected = List.copyOf(projected);
         var output = in.selected();
-        var state = new ReadState(in, daily, fast);
+        var state = new ReadState(in, daily, fast, recordLimit > 0);
 
         try (MarketOutput arrow = csv == null ? new ArrowMarketOutput(Path.of(in.output()), output, in.fields(), in.timezone())
-                : new MarketPageOutput(in, csv);
+                : new MarketPageOutput(in, csv, recordLimit);
              var sources = new SourceReader(in.fields(), in.timezone())) {
             for (var day : in.days().stream().sorted(Comparator.comparing(TradingDay::date)).toList()) {
                 var file = sources.open(day.path());
@@ -165,7 +169,13 @@ public class MarketReadService implements ManagementDomain {
             var result = new java.util.LinkedHashMap<String,Object>(Map.of("hasMore", state.hasMore, "metadata", metadata, "groupsRead", state.groupsRead,
                     "filesOpened", sources.opens, "projection", output, "rowsRead", state.rowsRead,
                     "reorder", reorder));
-            if (arrow instanceof MarketPageOutput page) result.put("records",page.records);
+            if (arrow instanceof MarketPageOutput page) {
+                result.put("records", page.records);
+                if (recordLimit > 0) {
+                    result.put("total_rows", state.rows);
+                    result.put("dtypes", page.dtypes());
+                }
+            }
             return result;
         }
     }
@@ -197,13 +207,13 @@ public class MarketReadService implements ManagementDomain {
         boolean hasMore;
         int groupsRead;
 
-        ReadState(ReadRequest in, boolean daily, boolean fast) {
+        ReadState(ReadRequest in, boolean daily, boolean fast, boolean records) {
             this.in = in;
             this.daily = daily;
             this.fast = fast;
             symbols = new TreeSet<>(in.symbols());
             symbolFilter = Set.copyOf(in.symbols());
-            order = in.limit() == null && (in.all() || symbols.size() > 1) ? new MarketRowOrder() : null;
+            order = !records && in.limit() == null && (in.all() || symbols.size() > 1) ? new MarketRowOrder() : null;
             offset = in.limit() == null ? 0 : in.offset();
             if (daily) {
                 for (var day : in.days()) {
@@ -256,7 +266,8 @@ public class MarketReadService implements ManagementDomain {
                 hasMore = true;
                 return fast;
             }
-            arrow.append(row);
+            if (arrow instanceof MarketPageOutput page) page.append(row, symbol);
+            else arrow.append(row);
             if (order != null) order.add(symbol, rows);
             rows++;
             return false;

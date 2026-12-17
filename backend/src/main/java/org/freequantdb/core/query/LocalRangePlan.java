@@ -42,19 +42,34 @@ public class LocalRangePlan implements ManagementDomain {
         this.mapper = mapper;
     }
 
-    public Set<String> operations() { return Set.of("query.range_local", "sdk.prepare_range"); }
+    public Set<String> operations() { return Set.of("query.range_local", "sdk.transfer_plan"); }
 
     public Object handle(String op, Map<String, Object> args) {
         return jobs.submit(() -> {
             try {
-                var plan = plan(args);
-                if (!op.equals("sdk.prepare_range")) return plan;
-                if (Boolean.TRUE.equals(args.get("refreshed"))) plan.put("needs_latest", false);
-                return Map.of("plan", plan, "policy", ReadPolicy.fromPlan(plan,
-                        Boolean.TRUE.equals(args.get("partial")), !Boolean.FALSE.equals(args.get("auto"))));
+                if (op.equals("query.range_local")) return plan(args);
+                return transferPlan(args);
             }
             catch (IOException error) { throw new UncheckedIOException(error.getMessage(), error); }
         });
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String,Object> transferPlan(Map<String,Object> args) throws IOException {
+        if (!(args.getOrDefault("require_complete", false) instanceof Boolean strict))
+            throw new IllegalArgumentException("require_complete must be boolean");
+        var plan = plan(args);
+        boolean refreshed = Boolean.TRUE.equals(args.get("refreshed"));
+        if (refreshed) plan.put("needs_latest",false);
+        var policy = ReadPolicy.fromPlan(plan,!strict,true);
+        if (!refreshed && Boolean.TRUE.equals(policy.get("refresh")))
+            return Collections.singletonMap("refresh", plan.get("refresh_source"));
+        var packages = (List<Map<String,Object>>)plan.get("missing_packages");
+        var items = Boolean.TRUE.equals(policy.get("enqueue"))
+                ? packages.stream().map(pkg -> Map.of("package",pkg,"action","verify_or_download")).toList()
+                : List.of();
+        plan.put("missing_packages",packages.stream().map(pkg -> pkg.get("path")).toList());
+        return Map.of("plan", plan, "items", items, "status",items.isEmpty() ? policy.get("status") : "queued");
     }
 
     record Contract(Map<String, String> fields, String timezone, Set<String> calendar) {}

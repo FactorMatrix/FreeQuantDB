@@ -11,7 +11,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.freequantdb.core.management.ManagementDomain;
 import org.springframework.stereotype.Service;
 
-/** Browser, terminal and resident gateway lifetimes. The owner stores the most recent snapshot. */
+/** Serialized lease changes for HTTP, terminal and resident gateways. Tokens stay in the JVM. */
 @Service
 public class GatewayLeases implements ManagementDomain {
     public static class Lease {
@@ -27,6 +27,7 @@ public class GatewayLeases implements ManagementDomain {
         public Map<String, Lease> sessions = new HashMap<>();
     }
 
+    private final Map<String,State> owners = new HashMap<>();
     private final ObjectMapper mapper;
     private final SecureRandom random = new SecureRandom();
 
@@ -34,10 +35,30 @@ public class GatewayLeases implements ManagementDomain {
 
     @Override public Set<String> operations() { return Set.of("gateway.lease"); }
 
-    @Override public Object handle(String operation, Map<String, Object> args) {
-        State state = mapper.convertValue(args.get("state"), State.class);
-        double now = ((Number) args.get("now")).doubleValue();
-        double ttl = ((Number) args.get("ttl")).doubleValue();
+    synchronized void bind(String owner, boolean resident, boolean background) {
+        var state = new State();
+        state.resident = resident;
+        state.background = background;
+        owners.put(owner,state);
+    }
+
+    synchronized void release(String owner) { owners.remove(owner); }
+
+    Object browser(String owner, String action, Map<String,Object> values) {
+        var args = new HashMap<>(values);
+        args.put("owner",owner);
+        args.put("action",action);
+        return handle("gateway.lease",args).get("result");
+    }
+
+    @Override public synchronized Map<String,Object> handle(String operation, Map<String, Object> args) {
+        String owner = (String)args.get("owner");
+        if (owner == null || owner.isEmpty()) throw new IllegalArgumentException("Missing lease owner");
+        State previous = owners.get(owner);
+        State state = previous == null ? new State() : mapper.convertValue(previous, State.class);
+        if (previous == null) state.resident = Boolean.TRUE.equals(args.get("resident"));
+        double now = args.get("now") instanceof Number value ? value.doubleValue() : System.nanoTime()/1e9;
+        double ttl = 30.0;
         state.sessions.values().removeIf(s -> s.deadline <= now);
         String id = (String) args.get("id");
         Lease lease = state.sessions.get(id);
@@ -119,12 +140,15 @@ public class GatewayLeases implements ManagementDomain {
             default -> throw new IllegalArgumentException("Unknown gateway lease operation");
         }
         var reply = new LinkedHashMap<String, Object>();
-        reply.put("state", state);
+        // Confirm native activation before issuing a token. Concurrent heartbeats stay valid.
+        if (activate && !Boolean.TRUE.equals(args.get("activated"))) return Map.of("activate",true);
+        if (!available(state) || "stop".equals(op)) owners.remove(owner);
+        else owners.put(owner,state);
+        reply.put("background",state.background);
         reply.put("result", result);
         reply.put("activate", activate);
         reply.put("interactive", !state.sessions.isEmpty());
         reply.put("gateway", available(state));
-        reply.put("next_expiry", state.sessions.values().stream().map(s -> s.deadline).min(Double::compare).orElse(null));
         return reply;
     }
 

@@ -14,6 +14,7 @@
 !backend/src/main/resources/org/freequantdb/core/*.json
 !backend/src/main/resources/org/freequantdb/core/network/easytier-runtime.json
 !backend/src/main/resources/org/freequantdb/core/network/easytier-windows-private.ps1
+!skills/fqdb/SKILL.md
 !MANIFEST.in
 !README.md
 !LICENSE

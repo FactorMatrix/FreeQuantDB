@@ -27,6 +27,7 @@ COPY --from=native-windows /native/jlibtorrent-windows-*.jar /
 
 FROM jdk AS compiled-core
 COPY backend/ ./
+COPY skills/fqdb/SKILL.md /skills/fqdb/SKILL.md
 COPY scripts/retry_transient_maven.sh scripts/verify_java.sh scripts/install_jlibtorrent_artifacts.sh /tmp/
 RUN --mount=type=cache,target=/root/.m2/repository \
     --mount=type=bind,from=native-jars,target=/native-jars \
@@ -41,15 +42,37 @@ COPY backend/runtime-modules.txt ./
 RUN jlink --add-modules "$(cat runtime-modules.txt)" --strip-debug --no-header-files \
     --no-man-pages --compress=1 --output /core/runtime
 
+# Standalone Java CLI for stdio MCP, foreground downloads and explicit seeding.
+FROM debian:trixie-slim AS java-runtime
+COPY --from=core-runtime /core/runtime /opt/fqdb/runtime
+COPY --from=selected-core /fqdb-core.jar /opt/fqdb/fqdb-core.jar
+RUN groupadd --gid 10001 fqdb && \
+    useradd --uid 10001 --gid fqdb --create-home fqdb && \
+    install -d -o fqdb -g fqdb /data /home/fqdb/.config/fqdb && \
+    /opt/fqdb/runtime/bin/java -version
+ENV FQDB_DATA_DIR=/data
+USER fqdb:fqdb
+WORKDIR /home/fqdb
+VOLUME ["/data"]
+ENTRYPOINT ["/opt/fqdb/runtime/bin/java", "-XX:+ExitOnOutOfMemoryError", "-jar", "/opt/fqdb/fqdb-core.jar"]
+CMD ["mcp"]
+
+# An optional named context supplies reviewed dependencies for offline builds.
+FROM scratch AS python-wheels
+
 FROM python:3.11-slim-trixie
 
 ENV PYTHONUNBUFFERED=1 \
     FQDB_DATA_DIR=/data
 
 RUN --mount=type=bind,target=/build,rw --mount=type=cache,target=/root/.cache/pip \
+    --mount=type=bind,from=python-wheels,target=/tmp/wheels \
     --mount=type=bind,from=selected-core,source=/fqdb-core.jar,target=/tmp/fqdb-core.jar \
     --mount=type=bind,from=core-runtime,source=/core/runtime,target=/tmp/fqdb-runtime \
     install -Dm644 /tmp/fqdb-core.jar /build/python/src/fqdb/_jvm/fqdb-core.jar && \
+    if [ -n "$(find /tmp/wheels -maxdepth 1 -name '*.whl' -print -quit)" ]; then \
+        export PIP_NO_INDEX=1 PIP_FIND_LINKS=/tmp/wheels; \
+    fi && \
     FQDB_BUILD_JAVA_RUNTIME=/tmp/fqdb-runtime python -m pip install --disable-pip-version-check --only-binary=:all: /build && \
     python -m pip check && \
     FQDB_AUTOSTART=0 python -c "from fqdb.backend.spring import _command; import subprocess; subprocess.run([_command()[0], '-version'], check=True)"
