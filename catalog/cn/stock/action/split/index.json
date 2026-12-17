@@ -13,7 +13,7 @@
   "time_column": "ex_date",
   "provided_range": {
     "start_date": "2005-01-04",
-    "end_date": "2026-12-15"
+    "end_date": "2026-12-16"
   },
   "period_states": {
     "2026-12-01": "empty",
@@ -27,6 +27,9 @@
     "2026-12-09": "empty",
     "2026-12-10": "empty",
     "2026-12-11": "empty",
-    "2026-12-15": "empty"
+    "2026-12-12": "empty",
+    "2026-12-13": "empty",
+    "2026-12-15": "empty",
+    "2026-12-16": "empty"
   }
 }
