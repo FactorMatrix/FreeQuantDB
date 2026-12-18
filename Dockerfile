@@ -45,7 +45,7 @@ RUN jlink --add-modules "$(cat runtime-modules.txt)" --strip-debug --no-header-f
 # An optional named context supplies reviewed dependencies for offline builds.
 FROM scratch AS python-wheels
 
-FROM python:3.11-slim-trixie
+FROM python:3.11-slim-trixie AS python-sdk
 
 ENV PYTHONUNBUFFERED=1 \
     FQDB_DATA_DIR=/data
@@ -72,7 +72,7 @@ VOLUME ["/data"]
 EXPOSE 8787/tcp 46881/tcp 46881/udp
 CMD ["python", "-m", "fqdb"]
 
-# Standalone Java CLI for stdio MCP, foreground downloads and explicit seeding.
+# Default runtime: standalone Java resident service.
 FROM debian:trixie-slim AS java-runtime
 COPY --from=core-runtime /core/runtime /opt/fqdb/runtime
 COPY --from=selected-core /fqdb-core.jar /opt/fqdb/fqdb-core.jar
@@ -85,4 +85,5 @@ USER fqdb:fqdb
 WORKDIR /home/fqdb
 VOLUME ["/data"]
 ENTRYPOINT ["/opt/fqdb/runtime/bin/java", "-XX:+ExitOnOutOfMemoryError", "-jar", "/opt/fqdb/fqdb-core.jar"]
-CMD ["mcp"]
+EXPOSE 8787/tcp 46881/tcp 46881/udp
+CMD ["service", "run"]
