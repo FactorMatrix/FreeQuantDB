@@ -1,4 +1,4 @@
-package org.freequantdb.core.gateway;
+package org.freequantdb.security;
 
 import org.springframework.stereotype.Component;
 
@@ -9,18 +9,18 @@ public final class RequestAdmission {
     private boolean checking;
     private boolean stopping = true;
 
-    synchronized void open() {
+    public synchronized void open() {
         if (active != 0) throw new IllegalStateException("Previous listener still draining");
         checking = stopping = false;
     }
 
-    synchronized boolean enter() {
+    public synchronized boolean enter() {
         if (checking || stopping) return false;
         active++;
         return true;
     }
 
-    synchronized void leave() {
+    public synchronized void leave() {
         active--;
         notifyAll();
     }
@@ -37,7 +37,7 @@ public final class RequestAdmission {
         checking = false;
     }
 
-    synchronized void drain() {
+    public synchronized void drain() {
         stopping = true;
         long deadline = System.nanoTime() + 4_000_000_000L;
         while (active > 0) {

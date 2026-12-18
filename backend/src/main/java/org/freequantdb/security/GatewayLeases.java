@@ -1,4 +1,4 @@
-package org.freequantdb.core.gateway;
+package org.freequantdb.security;
 
 import java.security.SecureRandom;
 import java.util.Base64;
@@ -35,16 +35,16 @@ public class GatewayLeases implements ManagementDomain {
 
     @Override public Set<String> operations() { return Set.of("gateway.lease"); }
 
-    synchronized void bind(String owner, boolean resident, boolean background) {
+    public synchronized void bind(String owner, boolean resident, boolean background) {
         var state = new State();
         state.resident = resident;
         state.background = background;
         owners.put(owner,state);
     }
 
-    synchronized void release(String owner) { owners.remove(owner); }
+    public synchronized void release(String owner) { owners.remove(owner); }
 
-    Object browser(String owner, String action, Map<String,Object> values) {
+    public Object browser(String owner, String action, Map<String,Object> values) {
         var args = new HashMap<>(values);
         args.put("owner",owner);
         args.put("action",action);

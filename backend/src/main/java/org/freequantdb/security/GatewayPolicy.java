@@ -1,4 +1,4 @@
-package org.freequantdb.core.gateway;
+package org.freequantdb.security;
 
 import java.util.Collection;
 import java.util.List;
