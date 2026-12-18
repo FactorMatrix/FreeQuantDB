@@ -12,7 +12,6 @@ from fqdb.easytier.profile import (
 )
 from fqdb.easytier.public import refresh_public_config
 from fqdb.util import FQDBError
-from .sdk_download import sdk_download
 from ..spring import manage
 
 if TYPE_CHECKING:
@@ -127,7 +126,7 @@ ACTIONS = {
     "register": Action(lambda owner, args: owner.register(args), locked=True),
     "plan": Action(lambda owner, args: owner.catalogs.plan(args)),
     "sync": Action(lambda owner, args: owner.catalogs.plan(args, download=True)),
-    "sdk_download": Action(sdk_download),
+    "sdk_download": Action(lambda owner, args: owner.catalogs.download_range(args)),
     "update": Action(lambda owner, args: owner.catalogs.refresh(args)),
     "download_package": Action(lambda owner, args: owner.catalogs.download_package(**args)),
     "source": Action(lambda owner, args: owner.catalogs.add(args["source"])),

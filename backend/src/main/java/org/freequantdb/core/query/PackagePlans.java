@@ -17,6 +17,7 @@ import java.util.*;
 public final class PackagePlans implements ManagementDomain {
     private final DatasetManagement datasets;
     private final CatalogEnrollment enrollment;
+    private final CatalogSources sources;
     private final DownloadManagement downloads;
     private final RegistryStorage registry;
     private final TaskStorage tasks;
@@ -26,9 +27,10 @@ public final class PackagePlans implements ManagementDomain {
     private final LocalCatalogFiles files;
     private final AsyncOperations jobs;
 
-    public PackagePlans(DatasetManagement datasets, CatalogEnrollment enrollment, DownloadManagement downloads,
+    public PackagePlans(CatalogSources sources, DatasetManagement datasets, CatalogEnrollment enrollment, DownloadManagement downloads,
                         RegistryStorage registry, TaskStorage tasks, LocalRangePlan ranges,
                         CatalogInspection inspection, CatalogTransactions transactions, LocalCatalogFiles files, AsyncOperations jobs) {
+        this.sources = sources;
         this.datasets = datasets;
         this.enrollment = enrollment;
         this.downloads = downloads;
@@ -42,7 +44,7 @@ public final class PackagePlans implements ManagementDomain {
     }
 
     public Set<String> operations() {
-        return Set.of("catalog.plan","catalog.enqueue","catalog.download_package","workbench.plan");
+        return Set.of("sdk.enqueue","catalog.plan","catalog.enqueue","catalog.download_package","workbench.plan");
     }
 
     public Object handle(String op, Map<String,Object> args) {
@@ -74,10 +76,40 @@ public final class PackagePlans implements ManagementDomain {
         return (Map<String,Object>)datasets.handle("dataset.plan",args);
     }
 
+    private Map<String,Object> enqueueRange(WorkerRoot guard, String db, Map<String,Object> args) throws IOException {
+        var body = (Map<String,Object>) args.get("body");
+        if (!Set.of("dataset","frequency","start","end","require_complete").containsAll(body.keySet()))
+            throw new IllegalArgumentException("Unexpected download parameters");
+        var request = new HashMap<>(body);
+        String source = (String)args.getOrDefault("default_source", CatalogLocation.defaultSource());
+        request.put("root",guard.checked().toString());
+        request.put("primary",CatalogLocation.root(source));
+        request.put("start_date",body.get("start"));
+        request.put("end_date",body.get("end"));
+        for (boolean refreshed = false; ; refreshed = true) {
+            Object mirror;
+            try (var lock = transactions.lock(guard.checked())) {
+                request.put("refreshed",refreshed);
+                var plan = ranges.transferPlan(request);
+                if (!plan.containsKey("refresh")) {
+                    List<?> items = (List<?>)plan.get("items");
+                    Object ids = items.isEmpty() ? List.of() : tasks.handle("storage.task_packages",
+                            Map.of("root",guard.checked().toString(),"path",db,"items",items,"resume",false));
+                    return Map.of("task_ids",ids,"plan",plan.get("plan"),"status",plan.get("status"));
+                }
+                if (refreshed) throw new IllegalStateException("Catalog refresh did not converge");
+                mirror = plan.get("refresh");
+            }
+            // Mirror installation takes the catalog lock itself. Replan against the installed snapshot.
+            sources.refresh(guard,mirror,source,false);
+        }
+    }
+
     private Map<String,Object> execute(String op, Map<String,Object> args) throws IOException {
         Path root = Path.of((String)args.get("root")).toRealPath();
         var guard = new WorkerRoot(root);
         String db = LocalFileEvidence.checked(root,".state/state/index.sqlite3").toString();
+        if (op.equals("sdk.enqueue")) return enqueueRange(guard,db,args);
         // Hold the same catalog lock across recovery, selection and SQLite enrollment.
         // Cache writes during inspection must not masquerade as a concurrent refresh.
         try (var lock = transactions.lock(root)) {

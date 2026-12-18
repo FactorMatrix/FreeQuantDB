@@ -38,16 +38,6 @@ class Catalogs:
                               year=year, month=month, granularity=granularity,
                               allow_daily_fallback=allow_daily_fallback))
 
-    def _enqueue(self, items, *, resume_paused=False):
-        with self.owner.lock:
-            ids = self.store._storage(
-                "task_packages", root=str(self.store.root), resume=resume_paused,
-                items=[{"action": item["action"], "package": {key: item["package"].get(key) for key in
-                       ("dataset", "frequency", "period", "magnet", "size_bytes")}} for item in items],
-            )
-            self.owner.transfers.activate(ids)
-        return ids
-
     def subscription_candidates(self, body, refreshed):
         result = wait_native_job("subscriptions.packages", {"root": str(self.store.root), "body": body, "snapshot": refreshed})
         return [Entry(**row) for row in result["entries"]], result["observed"]
@@ -75,6 +65,13 @@ class Catalogs:
         if download:
             return self._submit("catalog.enqueue", body)
         return self.inspect(operation="catalog.plan", body=body)
+
+    def download_range(self, body):
+        with self.owner.storage_lock:
+            result = self.catalog._read_catalog("sdk.enqueue", default_source=default_catalog_source(), body=body)
+            if result["task_ids"]:
+                self.owner.transfers.activate(result["task_ids"])
+            return result
 
     def download_package(self, catalog_path):
         return self._submit("catalog.download_package", {"catalog_path": catalog_path})

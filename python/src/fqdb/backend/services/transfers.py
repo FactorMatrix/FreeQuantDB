@@ -74,12 +74,11 @@ class Transfers:
         return sorted(self._authorized.intersection(downloading_ids))
 
     def states(self, ids):
-        if not isinstance(ids, list) or any(not isinstance(identity, str) for identity in ids):
-            raise FQDBError("Expected a list of transfer task IDs")
-        records = self.store.tasks_by_ids(ids)
-        if any(identity not in records for identity in ids):
-            raise FQDBError("Selected transfer task no longer exists")
-        return self.task_states(records[identity] for identity in ids)
+        engine = self.owner._engine
+        return self.store._storage(
+            "downloads.selected_states", ids=ids, session=engine._id if engine else None,
+            authorized=list(self._authorized),
+        )
 
     def has_work(self):
         return bool(self._authorized and self.store.scheduled_tasks(

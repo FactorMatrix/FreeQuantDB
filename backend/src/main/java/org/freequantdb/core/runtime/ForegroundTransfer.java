@@ -17,16 +17,15 @@ public final class ForegroundTransfer {
     public Map<String,Object> download(Root root, Map<String,Object> options, boolean strict, Number timeout)
             throws IOException, InterruptedException {
         try (var lock = root.lock()) {
-            var request = new HashMap<>(options);
-            request.put("require_complete",strict);
-            var result = runtime.await("sdk.transfer_plan",request);
-            if (result.containsKey("refresh")) {
-                root.refresh(result.get("refresh"));
-                request.put("refreshed",true);
-                result = runtime.await("sdk.transfer_plan",request);
-            }
-            List<String> ids = root.storage("storage.task_packages", Map.of("root",root.path(),"items",result.remove("items")));
-            result.put("task_ids",ids);
+            var body = new HashMap<String,Object>();
+            body.put("dataset",options.get("dataset"));
+            body.put("frequency",options.get("frequency"));
+            body.put("start",options.get("start_date"));
+            body.put("end",options.get("end_date"));
+            body.put("require_complete",strict);
+            var result = new LinkedHashMap<>((Map<String,Object>)runtime.await("sdk.enqueue",Map.of(
+                    "root",root.path(),"default_source",root.defaultSource(),"body",body)).get("value"));
+            var ids = (List<String>)result.get("task_ids");
             return execute(root,result,ids,timeout);
         }
     }

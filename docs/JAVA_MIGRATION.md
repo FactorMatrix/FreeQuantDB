@@ -46,7 +46,7 @@ docker run --rm -v fqdb-data:/data fqdb-java provider run
 | --- | --- |
 | MCP | `CoreApplication` 直接启动 `McpServer`。Python SDK 使用同一个 Java 请求处理器，按需启动现有常驻服务。 |
 | 目录 | `CatalogSources` 管理来源、刷新状态和配置锁。交互刷新和调度作业复用 `CatalogMirrorSync` 校验、合并和提交。 |
-| 下载 | `LocalRangePlan` 计算补包范围。批量入库与任务入队共用 SQLite 事务。前台模式调用 `TransferWorker`、`JobScheduler`、`TorrentSessions` 和 `SnapshotFiles`。SDK、CLI 和 MCP 等待常驻任务时使用 `TransferWait`。 |
+| 下载 | SDK 和 MCP 共用 `PackagePlans`，通过 `LocalRangePlan` 计算补包范围。需要刷新时先释放目录锁，同步一次后重新持锁选包。批量入库与任务入队共用 SQLite 事务。前台模式调用 `TransferWorker`、`JobScheduler`、`TorrentSessions` 和 `SnapshotFiles`。SDK、CLI 和 MCP 等待常驻任务时使用 `TransferWait`。后台下载直接返回任务编号。读取指定任务时由 `TransferWorker` 保留请求顺序，读取不会恢复已暂停的任务。 |
 | 订阅 | `JobScheduler` 直接调用 `SubscriptionOwner`。在目录同步前检查订阅，选包后再次检查订阅版本，避免停用订阅后仍提交下载。 |
 | 网页 | 请求准入、会话、一次性链接、SSE、健康检查、日志、报告、下载计划、查询和导出在 Java 处理。运行状态、部分视图与操作仍经过原 worker。 |
 | 待迁移 | 常驻服务、部分 CLI 和定时作业、EasyTier 隔离 worker、发布与校验编排仍有 Python 路径。迁移这些入口后才能移除相应回调和依赖。 |
@@ -67,12 +67,12 @@ python -m build --wheel
 
 ## 本轮验证记录
 
-基线为 `70057ed`。计数覆盖整个生产源码树，包含 SDK、CLI、适配器和后台模块。直接依赖按 Python 项目声明与 Maven 非测试依赖计数。
+基线为 `70057ed`。源码统计包含 SDK 入队迁移。安装包和查询性能取自 `7a72ddc`。计数覆盖整个生产源码树，包含 SDK、CLI、适配器和后台模块。直接依赖按 Python 项目声明与 Maven 非测试依赖计数。
 
 | 指标 | 基线 | 本轮 |
 | --- | ---: | ---: |
-| Java 文件 / 有效行 | 179 / 32,026 | 190 / 33,665 |
-| Python 文件 / 有效行 | 117 / 7,529 | 117 / 6,928 |
+| Java 文件 / 有效行 | 179 / 32,026 | 190 / 33,710 |
+| Python 文件 / 有效行 | 117 / 7,529 | 116 / 6,879 |
 | Java / Python 直接依赖 | 23 / 5 | 23 / 5 |
 | 显式 Java 桥接调用点 | 19 | 12 |
 | Linux x86-64 wheel 字节 | 68,144,285 | 68,208,808 |

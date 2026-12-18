@@ -149,16 +149,11 @@ def test_invalid_range_request_never_contacts_catalog_or_worker(data_root, monke
 def test_load_propagates_unsuccessful_transfers(data_root, monkeypatch, status):
     def transfer(_self, action, args, **kwargs):
         assert action == "sdk_download" and args["require_complete"]
-        return {"status": "queued", "task_ids": ["synthetic-task"]}
-
-    def wait(_self, result, timeout):
-        assert timeout == 4
-        return result | {"status": status}
+        return {"status": "queued" if status == "timeout" else "failed", "task_ids": ["synthetic-task"]}
 
     monkeypatch.setattr(Client, "call", transfer)
-    monkeypatch.setattr(Client, "wait", wait)
     with pytest.raises(MissingDataError, match=f"Download {status}.*synthetic-task"):
-        fqdb.load("cn/stock/base", start="2026-01-04", end="2026-01-04", data_dir=data_root, timeout=4)
+        fqdb.load("cn/stock/base", start="2026-01-04", end="2026-01-04", data_dir=data_root, timeout=0)
 
 
 @pytest.mark.parametrize(("operation", "option"), [
@@ -171,3 +166,15 @@ def test_invalid_sdk_options_fail_before_opening_root(monkeypatch, operation, op
     monkeypatch.setattr("fqdb.query._store", lambda *a: pytest.fail("opened a data root for invalid input"))
     with pytest.raises(ValueError, match="boolean|nonnegative"):
         operation("cn/stock/base", **option)
+
+
+def test_background_download_returns_without_polling(data_root, monkeypatch):
+    submitted = {"status": "queued", "task_ids": ["synthetic-unpersisted"]}
+
+    def transfer(_self, action, args, **kwargs):
+        assert action == "sdk_download" and not args["require_complete"]
+        return submitted
+
+    monkeypatch.setattr(Client, "call", transfer)
+    assert fqdb.download("cn/stock/base", start="2026-01-04", end="2026-01-04",
+                         data_dir=data_root, background=True, timeout=0) == submitted

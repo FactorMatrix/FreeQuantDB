@@ -72,9 +72,9 @@ public final class SdkMarket implements ManagementDomain {
         Map<String,Object> previous = (Map<String,Object>)args.get("transfer");
         boolean recheck = false;
         if (previous != null) {
-            var outcome = SdkRequests.transfer(previous);
-            if (outcome.get("error") != null) return Map.of("type", "data", "error", outcome.get("error"));
-            recheck = Boolean.TRUE.equals(outcome.get("recheck"));
+            String error = SdkRequests.transferError(previous,dataset + "/" + frequency);
+            if (error != null) return Map.of("type","data","error",error);
+            recheck = !((List<?>)previous.get("task_ids")).isEmpty();
         }
 
         var schema = (Map<String,Object>)registry.handle("registry.dataset", Map.of("path",db.toString(),"id",dataset));
@@ -111,7 +111,7 @@ public final class SdkMarket implements ManagementDomain {
             selection.handle("query.instruments",args);
         }
 
-        var plan = previous == null || recheck ? ranges.plan(args) : (Map<String,Object>)args.get("completedPlan");
+        var plan = previous == null || recheck ? ranges.plan(args) : (Map<String,Object>)previous.get("plan");
         var policy = ReadPolicy.fromPlan(plan,partial,auto && previous == null);
         if (Boolean.TRUE.equals(policy.get("fetch"))) return Map.of("fetch",true,"complete",load && !partial);
         if (!load) return Map.of("value",Map.of("status",policy.get("status"),"task_ids",List.of(),"plan",plan));

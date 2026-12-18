@@ -15,8 +15,7 @@ public class SdkRequests implements ManagementDomain {
                 "sdk.aliasName",
                 "sdk.alias",
                 "sdk.request",
-                "sdk.descriptor",
-                "sdk.transfer");
+                "sdk.descriptor");
     }
 
     public Object handle(String operation, Map<String, Object> a) {
@@ -26,7 +25,6 @@ public class SdkRequests implements ManagementDomain {
             case "sdk.alias" -> alias(a);
             case "sdk.request" -> request(a);
             case "sdk.descriptor" -> descriptor(a);
-            case "sdk.transfer" -> transfer(a);
             default -> throw new IllegalArgumentException("Unknown SDK operation");
         };
     }
@@ -96,45 +94,32 @@ public class SdkRequests implements ManagementDomain {
         return Map.of("source", "generic");
     }
 
-    static Map<String,Object> transfer(Map<String, Object> a) {
-        boolean tasks = Boolean.TRUE.equals(a.get("hasTasks"));
-        var status = a.get("status");
-        var result = new LinkedHashMap<String, Object>();
-        result.put("wait", tasks && !Boolean.TRUE.equals(a.get("background")));
-        result.put("grade", "complete".equals(status));
-        result.put("recheck", tasks);
-        boolean failed =
-                Boolean.TRUE.equals(a.get("reading"))
-                        && ("timeout".equals(status) || "failed".equals(status));
-        result.put("needsDetails", failed && !a.containsKey("tasks"));
-        String error = null;
-        if (failed && a.containsKey("tasks")) {
-            var details = new ArrayList<String>();
-            for (Object value : (Collection<?>) a.get("tasks")) {
-                if (value instanceof Map<?, ?> t
-                        && Set.of("paused", "failed", "cancelled").contains(t.get("status"))) {
-                    Object reason = t.get("reason");
-                    details.add(
-                            t.get("id")
-                                    + " ("
-                                    + (reason == null || "".equals(reason)
-                                            ? t.get("status")
-                                            : reason)
-                                    + ")");
-                }
+    static String transferError(Map<String,Object> transfer, String scope) {
+        Object status = transfer.get("status");
+        if (!"timeout".equals(status) && !"failed".equals(status)) return null;
+        var details = new ArrayList<String>();
+        for (Object value : (Collection<?>) transfer.getOrDefault("tasks",List.of())) {
+            if (value instanceof Map<?, ?> t
+                    && Set.of("paused", "failed", "cancelled").contains(t.get("status"))) {
+                Object reason = t.get("reason");
+                details.add(
+                        t.get("id")
+                                + " ("
+                                + (reason == null || "".equals(reason)
+                                        ? t.get("status")
+                                        : reason)
+                                + ")");
             }
-            if (details.isEmpty())
-                details.addAll(
-                        ((Collection<?>) a.get("ids")).stream().map(String::valueOf).toList());
-            error =
-                    "Download "
-                            + status
-                            + " for "
-                            + a.get("scope")
-                            + ": "
-                            + String.join(", ", details);
         }
-        result.put("error", error);
-        return result;
+        if (details.isEmpty())
+            details.addAll(
+                    ((Collection<?>) transfer.get("task_ids")).stream().map(String::valueOf).toList());
+        return
+                "Download "
+                        + status
+                        + " for "
+                        + scope
+                        + ": "
+                        + String.join(", ", details);
     }
 }

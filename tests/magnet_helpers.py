@@ -5,6 +5,9 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Event, Thread
 
+from fqdb.backend.spring import manage, wait_native_job
+from fqdb.catalog.magnet import default_catalog_source
+from fqdb.catalog.remote import source_root
 from fqdb.publish.catalog import export_public_catalog
 from fqdb.backend.repositories.metadata import Store
 
@@ -43,3 +46,16 @@ def paused_mirror(directory):
             release.set()
             server.shutdown()
             thread.join()
+
+def range_plan(store, dataset, frequency, start=None, end=None):
+    """Inspect Java's pre-enrollment plan without creating tasks."""
+    plan = wait_native_job("query.range_local", {
+        "root": str(store.root), "dataset": dataset, "frequency": frequency,
+        "start_date": start, "end_date": end, "primary": source_root(default_catalog_source()),
+    })
+    plan.pop("ready")
+    return plan
+
+
+def plan_status(plan):
+    return manage("sdk.plan_policy", {"plan": plan, "partial": False, "auto": True})["status"]

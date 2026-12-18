@@ -42,12 +42,26 @@ public class TransferWorker implements ManagementDomain {
     }
 
     @Override public Set<String> operations() {
-        return Set.of("downloads.observe_session", "downloads.task_views", "downloads.start_attempt",
+        return Set.of("downloads.selected_states", "downloads.observe_session", "downloads.task_views", "downloads.start_attempt",
                 "downloads.fail_attempt", "downloads.control_attempt", "downloads.complete_attempt", "downloads.finish_attempt", "downloads.run_queue", "seeding.verify_start", "seeding.verify_wait");
     }
 
     @Override public Object handle(String operation, Map<String, Object> args) {
         String id = (String) args.get("session");
+        if (operation.equals("downloads.selected_states")) {
+            if (!(args.get("ids") instanceof List<?> ids) || !ids.stream().allMatch(String.class::isInstance))
+                throw new IllegalArgumentException("Expected a list of transfer task IDs");
+            if (ids.isEmpty()) return List.of();
+            // Finish SQLite I/O before taking the session lock. Preserve caller order and duplicates.
+            var rows = (List<?>)storage.handle("storage.task_by_ids", Map.of("path",args.get("path"),"ids",ids));
+            var records = new HashMap<Object,Object>();
+            for (Object row : rows) records.put(((Map<?,?>)row).get("id"),row);
+            if (!records.keySet().containsAll(ids))
+                throw new IllegalArgumentException("Selected transfer task no longer exists");
+            var view = new HashMap<>(args);
+            view.put("tasks",ids.stream().map(records::get).toList());
+            return id == null ? taskViews(null,view) : sessions.withSession(id, session -> taskViews(session,view));
+        }
         if (operation.equals("downloads.finish_attempt")) {
             var root = new WorkerRoot(Path.of((String) args.get("root")));
             root.requireDatabase(Path.of((String) args.get("path")));

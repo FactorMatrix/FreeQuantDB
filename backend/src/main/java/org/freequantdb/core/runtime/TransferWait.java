@@ -26,13 +26,18 @@ public final class TransferWait implements ManagementDomain {
 
     @PreDestroy void close() { waits.shutdownNow(); }
 
-    public Set<String> operations() { return Set.of("downloads.wait_tasks"); }
+    public Set<String> operations() { return Set.of("downloads.wait_tasks","sdk.finish"); }
 
     public Object handle(String operation, Map<String,Object> args) {
         long start = System.nanoTime();
         return jobs.submit(waits, () -> {
             try {
                 var root = runtime.getObject().open((String)args.get("root"),null);
+                if (operation.equals("sdk.finish")) {
+                    var transfer = (Map<String,Object>)args.get("transfer");
+                    return Map.of("value",finish(root,transfer,(Number)args.get("timeout"),
+                            Boolean.TRUE.equals(args.get("background")),start));
+                }
                 return waitFor(root, (List<?>)args.get("ids"), (Number)args.get("timeout"), start);
             } catch (IOException e) {
                 throw new IllegalArgumentException("Cannot read transfer state: " + e.getMessage(), e);
@@ -41,6 +46,21 @@ public final class TransferWait implements ManagementDomain {
                 throw new IllegalArgumentException("Transfer wait interrupted",e);
             }
         });
+    }
+
+    /** A submitted background request returns immediately. Only completed transfers can be graded. */
+    public Map<String,Object> finish(LocalRuntime.Root root, Map<String,Object> transfer, Number timeout,
+                                     boolean background, long start) throws IOException, InterruptedException {
+        var ids = (List<?>)transfer.get("task_ids");
+        if (background || ids.isEmpty()) return transfer;
+        var result = new LinkedHashMap<>(transfer);
+        if ("queued".equals(result.get("status"))) result.putAll(waitFor(root,ids,timeout,start));
+        if ("complete".equals(result.get("status"))) {
+            Map<String,Object> policy = runtime.getObject().call("sdk.plan_policy",
+                    Map.of("plan",result.get("plan"),"auto",true));
+            result.put("status",policy.get("status"));
+        }
+        return result;
     }
 
     public Map<String,Object> waitFor(LocalRuntime.Root root, List<?> ids, Number timeout, long start)
@@ -59,12 +79,7 @@ public final class TransferWait implements ManagementDomain {
                     continue;
                 }
             } else {
-                List<Map<String,Object>> rows = root.storage("storage.task_by_ids", Map.of("ids",ids));
-                var records = new HashMap<Object,Map<String,Object>>();
-                for (var row : rows) records.put(row.get("id"),row);
-                if (!records.keySet().containsAll(ids)) throw new IllegalArgumentException("Selected transfer task no longer exists");
-                tasks = local.call("downloads.task_views", Map.of("tasks",ids.stream().map(records::get).toList(),
-                        "authorized",List.of()));
+                tasks = root.storage("downloads.selected_states", Map.of("ids",ids,"authorized",List.of()));
             }
             String status = local.call("downloads.wait",Map.of("statuses",
                     tasks.stream().map(t -> t.get("status")).distinct().toList()));

@@ -4,12 +4,12 @@ import json
 import pytest
 
 from fqdb.backend.services.core import Owner
-from fqdb.backend.services.sdk_download import plan_status, range_plan
+from magnet_helpers import plan_status, range_plan
 from fqdb.catalog.magnet_manifest import package_path
 from fqdb.publish.paths import immutable_file
 from gateway_helpers import loopback_config
 from test_contracts import DAYS, setup_store
-from test_magnet_catalog import DATASET_BODY, SCOPE, description, install_mirror
+from test_magnet_catalog import DATASET_BODY, SCOPE, description, http_mirror, install_mirror
 
 
 DATASET, FREQUENCY = SCOPE.rsplit("/", 1)
@@ -95,45 +95,50 @@ def test_revision_and_lost_immutable_copy_reenter_the_queue(data_root):
 
 
 @pytest.mark.parametrize("with_bounds", [True, False])
-def test_explicit_newer_dates_refresh_the_original_mirror_once(data_root, monkeypatch, with_bounds):
+def test_explicit_newer_dates_refresh_the_original_mirror_once(data_root, with_bounds):
     owner = Owner(loopback_config(data_root / "SYNTHETIC-reader"))
     source = data_root / "SYNTHETIC-source"
     first, following = "2026-01-02", "2026-01-03"
     index = DATASET_BODY | ({"provided_range": {"start_date": first, "end_date": first}} if with_bounds else {})
     packages = {package_path(SCOPE, "20260102"): description(first, "a")}
+    with http_mirror(source) as (url, calls):
+        try:
+            install_mirror(source, packages, dataset=index)
+            owner.catalogs.refresh({"source": url})
+            assert not range_plan(owner.store, DATASET, FREQUENCY, first)["needs_catalog"]
+            calls.clear()
+            plan = range_plan(owner.store, DATASET, FREQUENCY, following, following)
+            assert plan["needs_catalog"]
+            # A new declaration of zero needs only the updated JSON, with no data task.
+            updated = index | {"period_states": {following: "empty"}}
+            if with_bounds:
+                updated["provided_range"] = {"start_date": first, "end_date": following}
+            install_mirror(source, packages, dataset=updated)
+            result = owner.dispatch("sdk_download", {"dataset": DATASET, "frequency": FREQUENCY,
+                                                     "start": following, "end": following, "require_complete": True})
+            assert result["task_ids"] == [] and result["status"] == "empty"
+            assert sum(path == "/index.json" for path, _ in calls) == 1
+            # The installed index already covers the start. An omitted end follows the mirror forward.
+            latest = "2026-01-04"
+            updated["period_states"][latest] = "empty"
+            if with_bounds:
+                updated["provided_range"]["end_date"] = latest
+            install_mirror(source, packages, dataset=updated)
+            cached = range_plan(owner.store, DATASET, FREQUENCY, following)
+            assert cached["end"] == following and cached["needs_latest"] and not cached["needs_catalog"]
+            refreshed = owner.dispatch("sdk_download", {"dataset": DATASET, "frequency": FREQUENCY, "start": following})
+            assert refreshed["plan"]["end"] == latest and not refreshed["plan"]["needs_latest"]
+            assert refreshed["status"] == "empty" and not refreshed["task_ids"] and sum(path == "/index.json" for path, _ in calls) == 2
+        finally:
+            owner.close()
+
+
+@pytest.mark.parametrize("key", ["root", "primary", "refreshed", "default_source", "items"])
+def test_sdk_body_cannot_override_owner_or_catalog(data_root, key):
+    owner = Owner(loopback_config(data_root))
     try:
-        install_mirror(source, packages, dataset=index)
-        owner.catalogs.refresh({"source": str(source)})
-        assert not range_plan(owner.store, DATASET, FREQUENCY, first)["needs_catalog"]
-        calls = []
-        refresh = owner.catalogs.refresh
-
-        def check_source(args):
-            calls.append(args["source"])
-            return refresh(args)
-
-        monkeypatch.setattr(owner.catalogs, "refresh", check_source)
-        plan = range_plan(owner.store, DATASET, FREQUENCY, following, following)
-        assert plan["needs_catalog"]
-        # A new declaration of zero needs only the updated JSON, with no data task.
-        updated = index | {"period_states": {following: "empty"}}
-        if with_bounds:
-            updated["provided_range"] = {"start_date": first, "end_date": following}
-        install_mirror(source, packages, dataset=updated)
-        result = owner.dispatch("sdk_download", {"dataset": DATASET, "frequency": FREQUENCY,
-                                                 "start": following, "end": following, "require_complete": True})
-        assert result["task_ids"] == [] and result["status"] == "empty"
-        assert len(calls) == 1 and str(source) in calls[0]
-        # The installed index already covers the start. An omitted end follows the mirror forward.
-        latest = "2026-01-04"
-        updated["period_states"][latest] = "empty"
-        if with_bounds:
-            updated["provided_range"]["end_date"] = latest
-        install_mirror(source, packages, dataset=updated)
-        cached = range_plan(owner.store, DATASET, FREQUENCY, following)
-        assert cached["end"] == following and cached["needs_latest"] and not cached["needs_catalog"]
-        refreshed = owner.dispatch("sdk_download", {"dataset": DATASET, "frequency": FREQUENCY, "start": following})
-        assert refreshed["plan"]["end"] == latest and not refreshed["plan"]["needs_latest"]
-        assert refreshed["status"] == "empty" and not refreshed["task_ids"] and len(calls) == 2
+        with pytest.raises(ValueError, match="Unexpected download parameters"):
+            owner.dispatch("sdk_download", {"dataset": DATASET, "frequency": FREQUENCY, key: True})
+        assert not owner.store.tasks()
     finally:
         owner.close()

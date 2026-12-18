@@ -42,20 +42,19 @@ public class LocalRangePlan implements ManagementDomain {
         this.mapper = mapper;
     }
 
-    public Set<String> operations() { return Set.of("query.range_local", "sdk.transfer_plan"); }
+    public Set<String> operations() { return Set.of("query.range_local"); }
 
     public Object handle(String op, Map<String, Object> args) {
         return jobs.submit(() -> {
             try {
-                if (op.equals("query.range_local")) return plan(args);
-                return transferPlan(args);
+                return plan(args);
             }
             catch (IOException error) { throw new UncheckedIOException(error.getMessage(), error); }
         });
     }
 
     @SuppressWarnings("unchecked")
-    private Map<String,Object> transferPlan(Map<String,Object> args) throws IOException {
+    Map<String,Object> transferPlan(Map<String,Object> args) throws IOException {
         if (!(args.getOrDefault("require_complete", false) instanceof Boolean strict))
             throw new IllegalArgumentException("require_complete must be boolean");
         var plan = plan(args);

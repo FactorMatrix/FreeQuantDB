@@ -156,21 +156,10 @@ final class McpTools {
                 var payload = new LinkedHashMap<>(request);
                 payload.put("require_complete",strict);
                 transfer = root.exchange(endpoint, "/api/action/sdk_download",payload);
-                if (!background) transfer.putAll(waits.waitFor(root,(List<?>)transfer.get("task_ids"),timeout,System.nanoTime()));
             }
-            var ids = (List<?>) transfer.get("task_ids");
-            if (!ids.isEmpty() && "complete".equals(transfer.get("status"))) {
-                Map<String,Object> policy = runtime.call("sdk.plan_policy", Map.of("plan",transfer.get("plan"),"auto",true));
-                transfer.put("status",policy.get("status"));
-            }
+            transfer = waits.finish(root,transfer,timeout,background,System.nanoTime());
             if (!load) return transfer;
-            var facts = new LinkedHashMap<>(transfer);
-            facts.put("hasTasks",!ids.isEmpty());
-            facts.put("ids",ids);
-            facts.put("reading",true);
-            facts.put("scope", request.get("dataset") + "/" + request.get("frequency"));
-            options.put("transfer",facts);
-            options.put("completedPlan",transfer.get("plan"));
+            options.put("transfer",transfer);
             result = runtime.await("sdk.records",options);
         }
         if (result.containsKey("error")) throw new IllegalArgumentException((String) result.get("error"));

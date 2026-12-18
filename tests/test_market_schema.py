@@ -30,7 +30,7 @@ from fqdb.schema.trading_days import encode_minute_day_groups
 from fqdb.backend.services.core import Owner
 from fqdb.backend.repositories.metadata import Store
 from fqdb.backend.repositories.query import get_price
-from fqdb.backend.services.sdk_download import range_plan
+from magnet_helpers import range_plan
 from fqdb.util import FQDBError, atomic_bytes
 from fqdb.validation.files import validate_parquet
 from fqdb.validation.quality import validate

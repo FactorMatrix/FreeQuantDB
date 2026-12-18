@@ -13,7 +13,6 @@ from fqdb.backend.repositories.market import (
     result_frame,
 )
 from fqdb.backend.repositories.metadata import Store
-from fqdb.backend.services.sdk_download import plan_status
 from fqdb.backend.spring import manage, wait_native_job
 from fqdb.config import Config
 from fqdb.catalog.magnet import default_catalog_source
@@ -85,27 +84,12 @@ def _arguments(store, request, instruments, *, fields=None, factos=None, adjust=
     }
 
 
-def _transfer_facts(result, *, background=False, reading=None):
-    return {
-        "status": result["status"], "hasTasks": bool(result["task_ids"]), "ids": result["task_ids"],
-        "tasks": [{key: task.get(key) for key in ("id", "status", "reason")} for task in result.get("tasks", ())],
-        "background": background, "reading": reading is not None, "scope": reading,
-    }
-
-
-def _transfer_policy(result, *, background=False, reading=None):
-    return manage("sdk.transfer", _transfer_facts(result, background=background, reading=reading))
-
-
 def _fetch(store, request, timeout, *, background=False, require_complete=False):
     connection = Client(store.root)
     result = connection.call("sdk_download", request | {"require_complete": require_complete}, timeout=None)
-    if not _transfer_policy(result, background=background)["wait"]:
-        return result
-    result = connection.wait(result, timeout)
-    if _transfer_policy(result)["grade"]:
-        result["status"] = plan_status(result["plan"])
-    return result
+    return wait_native_job("sdk.finish", {
+        "root": str(store.root), "transfer": result, "background": background, "timeout": timeout,
+    })["value"]
 
 
 def download(dataset, start=None, end=None, *, instruments=None, data_dir=None, background=False, timeout=None):
@@ -146,10 +130,7 @@ def load(
         args.update(partial=allow_partial, auto=auto_download, output=str(output))
         result = wait_native_job("sdk.load", args)
         if result.get("fetch"):
-            transfer = _fetch(store, request, timeout, require_complete=result["complete"])
-            args["transfer"] = _transfer_facts(transfer, reading=f"{request['dataset']}/{request['frequency']}")
-            if not transfer["task_ids"]:
-                args["completedPlan"] = transfer["plan"]
+            args["transfer"] = _fetch(store, request, timeout, require_complete=result["complete"])
             result = wait_native_job("sdk.load", args)
         schema = SimpleNamespace(fields=result.get("fields", {}), timezone=result.get("timezone"))
         return result_frame(result, output, schema, list(schema.fields))

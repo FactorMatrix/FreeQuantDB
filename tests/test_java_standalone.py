@@ -125,7 +125,7 @@ def test_conflicting_batch_rolls_back_inventory_and_queue(data_root):
             "magnet": "magnet:?xt=urn:btih:" + "a" * 40, "size_bytes": 100,
         }} for day in DAYS[:2]]
         with pytest.raises(ValueError):
-            owner.catalogs._enqueue(items)
+            owner.store._storage("task_packages", root=str(owner.store.root), items=items, resume=False)
         assert not owner.store.tasks()
         assert not owner.store.entries()
     finally:

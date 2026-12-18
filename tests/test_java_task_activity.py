@@ -77,3 +77,23 @@ def test_native_observations_commit_metrics_and_state_without_reviving_paused_ta
     assert states["paused"]["status"] == "paused" and states["paused"]["metrics"] == {"downloaded": 10}
     assert states["metadata"]["status"] == "waiting_metadata_peers" and states["metadata"]["progress"] == 0
     assert states["stalled"]["status"] == "checking" and states["stalled"]["reason"] == "original"
+
+
+def test_selected_states_preserve_order_and_observe_without_resuming(data_root):
+    store = Store(data_root)
+    for identity in ("first", "second"):
+        store.enqueue({"info_hash": identity})
+        store.set_task(identity, status="downloading")
+
+    def selected(ids):
+        return store._storage("downloads.selected_states", ids=ids, authorized=["first"])
+
+    assert selected([]) == []
+    assert [(t["id"], t["status"]) for t in selected(["second", "first", "second"])] == [
+        ("second", "paused"), ("first", "downloading"), ("second", "paused"),
+    ]
+    assert store.task("second")["status"] == "downloading"
+    with pytest.raises(ValueError, match="no longer exists"):
+        selected(["first", "missing"])
+    with pytest.raises(ValueError, match="list of transfer"):
+        selected([None])
