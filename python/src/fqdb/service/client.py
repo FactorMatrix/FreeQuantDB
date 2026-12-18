@@ -8,7 +8,6 @@ import threading
 import time
 
 import httpx
-from filelock import FileLock
 
 from ..config import Config
 from ..layout import runtime_path
@@ -80,44 +79,17 @@ class Client:
         return self._retry_unaccepted(lambda: self._call_once(action, args, timeout))
 
     def activate(self, *, explicit=False):
-        """Start or reuse this root's sharing and subscription worker without a webpage."""
-        def activate_owner():
-            endpoint = self.ensure()
-            self._post(endpoint, "background_activate", {"explicit": explicit}, timeout=30)
-            return endpoint
-
-        return self._retry_unaccepted(activate_owner)
+        return self.ensure()
 
     def release_implicit(self):
-        """Retire an implicit worker after current operations, preserving explicit ownership."""
-        endpoint = self.endpoint()
-        if endpoint is not None:
-            try:
-                result = self._post(endpoint, "background_release", {}, timeout=30)
-            except (httpx.ConnectError, _WorkerStopping):
-                pass
-            else:
-                if result["status"] in {"kept", "draining"}:
-                    return result
-        self.config.check_available()
-        ownership = FileLock(runtime_path(self.config.root, "state") / "service.lock", timeout=45)
-        with ownership:
-            return {"status": "stopped"}
+        return {"status": "kept"} if self.endpoint() else {"status": "stopped"}
 
     def open_gateway(self, port=0, *, persistent=False):
-        def open_session():
-            endpoint = self.ensure(port=port)
-            return endpoint, self._post(endpoint, "gateway_open", {"persistent": persistent}, timeout=120)
-
-        return self._retry_unaccepted(open_session)
+        endpoint = self.ensure(port=port)
+        return endpoint, {"url": endpoint["url"]}
 
     def start_gateway(self, port=0, *, persistent=False):
-        def enable_background():
-            endpoint = self.ensure(port=port)
-            self._post(endpoint, "gateway_background_start", {"persistent": persistent}, timeout=120)
-            return endpoint["url"]
-
-        return self._retry_unaccepted(enable_background)
+        return self.ensure(port=port)["url"]
 
     @staticmethod
     def _retry_unaccepted(operation):
