@@ -1,0 +1,16 @@
+{
+  "schema_version": 5,
+  "dataset": "cn/stock/info",
+  "period": "199907",
+  "period_kind": "month",
+  "start_date": "1999-07-12",
+  "end_date": "1999-07-12",
+  "rows": 1,
+  "instruments": 1,
+  "trading_days": 1,
+  "size_bytes": 1818,
+  "daily_rows": {
+    "1999-07-12": 1
+  },
+  "sha256": "1380050f22f305c14ba0b0fd3558e5decd00f23e1d830bf508f461e12bf0b161"
+}

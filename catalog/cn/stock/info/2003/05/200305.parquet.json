@@ -1,0 +1,17 @@
+{
+  "schema_version": 5,
+  "dataset": "cn/stock/info",
+  "period": "200305",
+  "period_kind": "month",
+  "start_date": "2003-05-23",
+  "end_date": "2003-05-30",
+  "rows": 2,
+  "instruments": 2,
+  "trading_days": 2,
+  "size_bytes": 1852,
+  "daily_rows": {
+    "2003-05-23": 1,
+    "2003-05-30": 1
+  },
+  "sha256": "bbd49de17edcb5d5b7a45913ed7a0bc8dc4cabbf67eedb266a159bc220d1a11a"
+}

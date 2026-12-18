@@ -1,0 +1,26 @@
+{
+  "schema_version": 5,
+  "name": "证券信息",
+  "kind": "event",
+  "fields": [
+    "instrument",
+    "announcement_date",
+    "effective_date",
+    "events"
+  ],
+  "instrument_column": "instrument",
+  "time_column": "announcement_date",
+  "provided_range": {
+    "start_date": "2005-01-01",
+    "end_date": "2026-12-17"
+  },
+  "period_states": {
+    "2026-12-05": "empty",
+    "2026-12-06": "empty",
+    "2026-12-12": "empty",
+    "2026-12-13": "empty",
+    "2026-12-15": "empty",
+    "2026-12-16": "empty",
+    "2026-12-17": "empty"
+  }
+}

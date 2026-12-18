@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "default_state": {
+    "is_st": false,
+    "is_suspended": false
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "schema_version": 5,
+  "dataset": "cn/stock/info",
+  "period": "200411",
+  "period_kind": "month",
+  "start_date": "2004-11-18",
+  "end_date": "2004-11-18",
+  "rows": 1,
+  "instruments": 1,
+  "trading_days": 1,
+  "size_bytes": 1818,
+  "daily_rows": {
+    "2004-11-18": 1
+  },
+  "sha256": "c84838515ce1c8b85de67fb335a953f61d666fea897aa1e74e7584ec7426a887"
+}
