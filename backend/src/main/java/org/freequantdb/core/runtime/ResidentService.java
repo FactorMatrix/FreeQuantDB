@@ -74,6 +74,7 @@ public final class ResidentService {
             while (stop.getCount() != 0) {
                 root.path();
                 long now = System.nanoTime();
+                synchronized (engine) {
                 if (!manual && now >= nextSchedule) {
                     var scheduled = runtime.<Map<String,Object>>call("subscriptions.owner_tick",subscription);
                     engine.authorize((List<String>)scheduled.get("queued"),false);
@@ -113,6 +114,7 @@ public final class ResidentService {
                     output.flush();
                     reported = true;
                 }
+                }
                 if (stop.await(200,TimeUnit.MILLISECONDS)) return;
             }
         } finally {
@@ -147,12 +149,22 @@ public final class ResidentService {
                     } else if (exchange.getRequestMethod().equals("GET")) {
                         switch (route) {
                             case "/api/health", "/api/status" -> body = Map.of("data_dir",root.path(),"status","running","service_running",true);
+                            case "/api/console/tasks" -> body = Map.of("tasks",root.storage("storage.task_list",Map.of()));
                             case "/api/reports" -> body = root.storage("storage.reports",Map.of());
                             case "/api/logs" -> body = runtime.call("worker.logs",Map.of("root",root.path(),"foreground",true));
                             default -> { status = 501; body = Map.of("error","Route not migrated"); }
                         }
                     } else if (exchange.getRequestMethod().equals("POST") && route.equals("/api/action/shutdown")) {
                         body = Map.of("status","stopping"); stop.countDown();
+                    } else if (exchange.getRequestMethod().equals("POST") && route.startsWith("/api/action/")) {
+                        var request = json.readValue(exchange.getRequestBody(), new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>() {});
+                        try {
+                            synchronized (engine) {
+                                body = action(root,engine,route.substring(12),request);
+                            }
+                        } catch (IllegalArgumentException failure) {
+                            status = 400; body = Map.of("error",String.valueOf(failure.getMessage()));
+                        }
                     } else {
                         status = 501; body = Map.of("error","Action not migrated");
                     }
@@ -177,6 +189,39 @@ public final class ResidentService {
                 server.stop(0); throw failure;
             }
         }
+        @SuppressWarnings("unchecked")
+        private Object action(LocalRuntime.Root root, ForegroundTransfer.Engine engine, String name, Map<String,Object> body) {
+            var args = new HashMap<String,Object>();
+            args.put("root",root.path());
+            args.put("primary",root.primary());
+            args.put("default_source",root.defaultSource());
+            args.put("scheduler",engine.scheduler);
+            args.put("authorized",engine.ids());
+            args.put("body",body);
+            switch (name) {
+                case "sync", "download_package", "sdk_download" -> {
+                    var result = (Map<String,Object>)runtime.await(name.equals("sdk_download") ? "sdk.enqueue" : "catalog.enqueue",args).get("value");
+                    engine.authorize((List<String>)result.get("task_ids"),true);
+                    return result;
+                }
+                case "subscribe" -> {
+                    return runtime.<Map<String,Object>>call("subscriptions.owner_subscribe",args).get("result");
+                }
+                case "plan" -> { return runtime.await("catalog.plan",args).get("value"); }
+                case "update" -> { return root.refresh(body.get("source")); }
+                case "task" -> {
+                    if (!Set.of("resume","retry").contains(body.get("operation")))
+                        throw new IllegalArgumentException("Task operation not migrated");
+                    Object raw = body.get("ids");
+                    if (!(raw instanceof List<?> ids) || ids.isEmpty() || ids.stream().anyMatch(id -> !(id instanceof String)))
+                        throw new IllegalArgumentException("Expected task ids");
+                    engine.authorize((List<String>)ids,true);
+                    return Map.of("task_ids",ids);
+                }
+                default -> throw new IllegalArgumentException("Action not migrated: " + name);
+            }
+        }
+
         @Override public void close() throws IOException {
             server.stop(1);
             Files.deleteIfExists(registration);
