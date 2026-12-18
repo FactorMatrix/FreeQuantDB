@@ -1,6 +1,10 @@
-package org.freequantdb.core.catalog;
+package org.freequantdb.modules.catalog.repository;
 
-import org.freequantdb.core.coverage.CoverageService;
+import org.freequantdb.modules.catalog.controller.CatalogController;
+import org.freequantdb.modules.catalog.service.CatalogPresentation;
+import org.freequantdb.modules.catalog.service.PackageCatalog;
+import org.freequantdb.modules.query.service.CoverageService;
+
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -38,7 +42,7 @@ public class CatalogRepository {
         };
     }
 
-    synchronized Object read(CatalogController.Request request) {
+    public synchronized Object read(CatalogController.Request request) {
         var key = new Key(request.generation(), request.today());
         var snapshot = snapshots.get(key);
         if (snapshot == null) {

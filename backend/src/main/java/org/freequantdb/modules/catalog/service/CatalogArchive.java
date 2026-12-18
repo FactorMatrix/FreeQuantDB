@@ -1,4 +1,4 @@
-package org.freequantdb.core.catalog;
+package org.freequantdb.modules.catalog.service;
 
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry;
 import org.apache.commons.compress.archivers.zip.ZipFile;

@@ -1,9 +1,13 @@
-package org.freequantdb.core.storage;
+package org.freequantdb.modules.storage.service;
+
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.infrastructure.filesystem.FileOperations;
+import org.freequantdb.infrastructure.sqlite.WorkerRoot;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.storage.model.LocalFileEvidence;
+import org.freequantdb.modules.storage.repository.LocalRemovalStorage;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.freequantdb.core.files.FileOperations;
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.management.ManagementDomain;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -112,7 +116,7 @@ public class LocalRemovalFiles implements ManagementDomain {
         return finish(root, journal, id, files);
     }
 
-    boolean recover(Path root, String name) throws IOException {
+    public boolean recover(Path root, String name) throws IOException {
         var match = JOURNAL.matcher(name);
         if (!match.matches()) throw new IllegalArgumentException("无效的本地删除记录。");
         Path journal = journal(root, name);

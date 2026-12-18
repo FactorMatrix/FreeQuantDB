@@ -1,4 +1,10 @@
-package org.freequantdb.core.catalog;
+package org.freequantdb.modules.catalog.service;
+
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.catalog.model.CalendarEvidence;
+import org.freequantdb.modules.catalog.model.CatalogManifest;
+import org.freequantdb.modules.query.service.CoverageService;
+import org.freequantdb.modules.storage.model.LocalFileEvidence;
 
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -6,9 +12,6 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectReader;
 import jakarta.annotation.PreDestroy;
-import org.freequantdb.core.coverage.CoverageService;
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.storage.LocalFileEvidence;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;

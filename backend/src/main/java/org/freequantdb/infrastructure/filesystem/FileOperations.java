@@ -1,7 +1,8 @@
-package org.freequantdb.core.files;
+package org.freequantdb.infrastructure.filesystem;
 
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.management.ManagementDomain;
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;

@@ -1,4 +1,4 @@
-package org.freequantdb.core.torrent;
+package org.freequantdb.infrastructure.torrent;
 
 import com.frostwire.jlibtorrent.alerts.SessionStatsAlert;
 import com.frostwire.jlibtorrent.swig.libtorrent;

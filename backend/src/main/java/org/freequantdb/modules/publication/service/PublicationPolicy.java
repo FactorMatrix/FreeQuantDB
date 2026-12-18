@@ -1,8 +1,11 @@
-package org.freequantdb.core.catalog;
+package org.freequantdb.modules.publication.service;
 
-import static org.freequantdb.core.catalog.CatalogManifest.require;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.catalog.model.CatalogManifest;
+import org.freequantdb.modules.catalog.service.CatalogPresentation;
 
-import org.freequantdb.core.management.ManagementDomain;
+import static org.freequantdb.modules.catalog.model.CatalogManifest.require;
+
 import org.springframework.stereotype.Service;
 
 import java.time.*;
@@ -30,7 +33,7 @@ public class PublicationPolicy implements ManagementDomain {
     }
 
     @SuppressWarnings("unchecked")
-    static <T> List<T> list(Map<String, Object> data, String key) {
+    public static <T> List<T> list(Map<String, Object> data, String key) {
         return data.get(key) instanceof List<?> v ? (List<T>) v : List.of();
     }
 
@@ -70,7 +73,7 @@ public class PublicationPolicy implements ManagementDomain {
                     require(number >= 1 && number <= 12, "month must be between 1 and 12");
                     if (options.get("year") == null) options.remove("month");
                 }
-                yield org.freequantdb.core.management.ScopeBounds.resolve(options);
+                yield org.freequantdb.modules.catalog.service.ScopeBounds.resolve(options);
             }
             case "publication.receipt" -> receipt(a);
             case "publication.begin" -> {

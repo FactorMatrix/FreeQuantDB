@@ -1,21 +1,24 @@
-package org.freequantdb.core.catalog;
+package org.freequantdb.modules.catalog.service;
+
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.infrastructure.torrent.TransferWorker;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.catalog.model.CatalogEvidence;
+import org.freequantdb.modules.catalog.model.CatalogManifest;
+import org.freequantdb.modules.download.repository.TaskStorage;
+import org.freequantdb.modules.query.service.CoverageService;
+import org.freequantdb.modules.storage.model.LocalFileEvidence;
+import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.*;
-import org.freequantdb.core.coverage.CoverageService;
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.storage.InventoryQueryStorage;
-import org.freequantdb.core.storage.LocalFileEvidence;
-import org.freequantdb.core.storage.TaskStorage;
-import org.freequantdb.core.torrent.TransferWorker;
 import org.springframework.stereotype.Service;
 
-import static org.freequantdb.core.catalog.CatalogPresentation.object;
-import static org.freequantdb.core.catalog.CatalogPresentation.objects;
+import static org.freequantdb.modules.catalog.service.CatalogPresentation.object;
+import static org.freequantdb.modules.catalog.service.CatalogPresentation.objects;
 
 /** Join published packages with local inventory and the worker's authorized transfer session in one JVM. */
 @Service
@@ -31,11 +34,11 @@ public class CatalogInspection implements ManagementDomain {
     private final CoverageService coverage;
     private final CatalogPresentation presentation;
     private final LocalCatalogFiles files;
-    private final org.freequantdb.core.query.WorkbenchQueries queries;
+    private final org.freequantdb.modules.query.service.WorkbenchQueries queries;
 
     public CatalogInspection(LocalCatalogScan scanner, InventoryQueryStorage inventory, TransferWorker transfers,
                              TaskStorage tasks, AsyncOperations jobs, CoverageService coverage, CatalogPresentation presentation,
-                             LocalCatalogFiles files, org.freequantdb.core.query.WorkbenchQueries queries) {
+                             LocalCatalogFiles files, org.freequantdb.modules.query.service.WorkbenchQueries queries) {
         this.scanner = scanner;
         this.inventory = inventory;
         this.transfers = transfers;
@@ -121,7 +124,7 @@ public class CatalogInspection implements ManagementDomain {
         return cache == null ? load.read() : cache.read(name,load);
     }
 
-    Map<String,Object> buildOverview(Map<String,Object> args) throws IOException {
+    public Map<String,Object> buildOverview(Map<String,Object> args) throws IOException {
         var cache = workspace(args);
         long version = cache == null ? 0 : cache.generation();
         var inspected = inspect(args);

@@ -1,12 +1,16 @@
-package org.freequantdb.core.catalog;
+package org.freequantdb.modules.catalog.service;
+
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.infrastructure.network.NetworkProfiles;
+import org.freequantdb.infrastructure.sqlite.RootFileLock;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.catalog.model.CatalogLocation;
+import org.freequantdb.modules.catalog.model.CatalogManifest;
+import org.freequantdb.modules.publication.service.PublicationPolicy;
+import org.freequantdb.modules.storage.model.LocalFileEvidence;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.network.NetworkProfiles;
-import org.freequantdb.core.storage.LocalFileEvidence;
-import org.freequantdb.core.storage.RootFileLock;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -18,7 +22,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.regex.Pattern;
 
-import static org.freequantdb.core.catalog.CatalogPresentation.object;
+import static org.freequantdb.modules.catalog.service.CatalogPresentation.object;
 
 /** Validate a complete upstream snapshot before taking the local catalog writer lock and applying its merge. */
 @Service

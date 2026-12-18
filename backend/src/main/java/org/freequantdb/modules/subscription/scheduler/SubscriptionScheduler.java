@@ -1,6 +1,10 @@
-package org.freequantdb.core.management;
+package org.freequantdb.modules.subscription.scheduler;
 
-import org.freequantdb.core.storage.RegistryStorage;
+import org.freequantdb.interfaces.sdk.JobScheduler;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.storage.repository.RegistryStorage;
+import org.freequantdb.modules.subscription.service.SubscriptionManagement;
+
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;

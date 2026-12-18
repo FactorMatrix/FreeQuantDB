@@ -1,4 +1,8 @@
-package org.freequantdb.core.query;
+package org.freequantdb.modules.query.service;
+
+import org.freequantdb.infrastructure.parquet.ArrowFieldLabels;
+import org.freequantdb.infrastructure.parquet.ParquetAccess;
+import org.freequantdb.infrastructure.parquet.ParquetJson;
 
 import org.apache.arrow.vector.types.pojo.Field;
 import org.apache.parquet.example.data.simple.convert.GroupRecordConverter;

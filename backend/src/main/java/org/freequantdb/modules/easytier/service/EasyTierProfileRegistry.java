@@ -1,12 +1,12 @@
-package org.freequantdb.core.network.easytier;
+package org.freequantdb.modules.easytier.service;
+
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.infrastructure.network.NetworkProfiles;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.management.EasyTierRoutes;
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.network.NetworkProfiles;
 import org.springframework.stereotype.Service;
 import org.tomlj.Toml;
 

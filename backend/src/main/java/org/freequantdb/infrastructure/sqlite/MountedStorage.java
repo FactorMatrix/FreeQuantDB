@@ -1,4 +1,4 @@
-package org.freequantdb.core.storage;
+package org.freequantdb.infrastructure.sqlite;
 
 import java.io.IOException;
 import java.nio.file.Files;

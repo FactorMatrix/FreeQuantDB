@@ -1,4 +1,4 @@
-package org.freequantdb.core.network.easytier;
+package org.freequantdb.modules.easytier.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -14,8 +14,8 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
-import static org.freequantdb.core.network.easytier.LinuxNamespaceCommands.startIo;
-import static org.freequantdb.core.network.easytier.LinuxNamespaceCommands.terminate;
+import static org.freequantdb.modules.easytier.service.LinuxNamespaceCommands.startIo;
+import static org.freequantdb.modules.easytier.service.LinuxNamespaceCommands.terminate;
 
 /** Read the unprivileged worker's private listener proof and stream authorized peer deltas. */
 final class EasyTierBtWorkerPipe {

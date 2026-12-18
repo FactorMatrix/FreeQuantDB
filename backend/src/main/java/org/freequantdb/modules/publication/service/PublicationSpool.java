@@ -1,11 +1,12 @@
-package org.freequantdb.core.storage;
+package org.freequantdb.modules.publication.service;
+
+import org.freequantdb.modules.query.service.MinuteDayIndex;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.arrow.memory.RootAllocator;
 import org.apache.arrow.vector.TimeStampMicroTZVector;
 import org.apache.arrow.vector.VarCharVector;
 import org.apache.arrow.vector.ipc.ArrowStreamReader;
-import org.freequantdb.core.query.MinuteDayIndex;
 import org.springframework.stereotype.Service;
 
 import java.io.BufferedInputStream;

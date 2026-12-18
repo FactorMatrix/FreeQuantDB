@@ -1,4 +1,4 @@
-package org.freequantdb.core.catalog;
+package org.freequantdb.modules.catalog.service;
 
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLContext;

@@ -1,10 +1,11 @@
-package org.freequantdb.core.runtime;
+package org.freequantdb.runtime;
+
+import org.freequantdb.infrastructure.sqlite.RootFileLock;
+import org.freequantdb.infrastructure.sqlite.WorkerRoot;
+import org.freequantdb.interfaces.sdk.ManagementController;
+import org.freequantdb.modules.storage.model.LocalFileEvidence;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.freequantdb.core.management.ManagementController;
-import org.freequantdb.core.storage.LocalFileEvidence;
-import org.freequantdb.core.storage.WorkerRoot;
-import org.freequantdb.core.storage.RootFileLock;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -80,22 +81,28 @@ public final class LocalRuntime {
         call("registry.initialize", Map.of("path", db.toString()));
         if (Files.exists(LocalFileEvidence.checked(guard.checked(), ".state/commits")))
             await("snapshot.recover", Map.of("root", guard.checked().toString()));
-        return new Root(guard, db.toString(), state, (String)options.getOrDefault("default_source",
-                org.freequantdb.core.catalog.CatalogLocation.defaultSource()));
+        return new Root(guard, db.toString(), state, (String)options.get("registry"), (String)options.getOrDefault("default_source",
+                org.freequantdb.modules.catalog.model.CatalogLocation.defaultSource()));
     }
 
     public final class Root {
         private final WorkerRoot guard;
         private final String db;
+        private final String registry;
         private final Map<String,Object> state;
 
         private final String defaultSource;
 
-        Root(WorkerRoot guard, String db, Map<String,Object> state, String defaultSource) {
+        Root(WorkerRoot guard, String db, Map<String,Object> state, String registry, String defaultSource) {
+            this.registry = registry;
             this.defaultSource = defaultSource;
             this.guard = guard;
             this.db = db;
             this.state = state;
+        }
+
+        void select() {
+            await("root.remember",Map.of("state",state,"registry",registry,"select",true));
         }
 
         public String path() { return guard.checked().toString(); }
@@ -103,7 +110,7 @@ public final class LocalRuntime {
         public String defaultSource() { return defaultSource; }
 
         public String primary() {
-            return org.freequantdb.core.catalog.CatalogLocation.root(defaultSource);
+            return org.freequantdb.modules.catalog.model.CatalogLocation.root(defaultSource);
         }
 
         public Object refresh(Object source) {
@@ -126,10 +133,20 @@ public final class LocalRuntime {
             return call(operation, args);
         }
 
+        Map<String,Object> updateSettings(Map<String,Object> updates) {
+            var result = await("root.write", Map.of("state",state,"updates",updates));
+            return (Map<String,Object>) result.get("settings");
+        }
+
+        Map<String,Object> changePeer(String kind, String action, Map<String,Object> item) {
+            return await("root.peers", Map.of("state",state,"kind",kind,"action",action,"item",item,
+                    "reconnect",Boolean.TRUE.equals(item.get("reconnect"))));
+        }
+
         public String openSession(Map<String,Object> settings) {
             var input = new HashMap<String,Object>();
             input.put("root",path());
-            for (String key : List.of("listen","discovery","upload_limit","download_limit","connections_limit",
+            for (String key : List.of("overlay","listen","discovery","upload_limit","download_limit","connections_limit",
                     "priority_rules","network_profile","hot_set_size","legacy_rotation"))
                 if (settings.containsKey(key)) input.put(key,settings.get(key));
             return call("bt.session.open", input);
@@ -148,9 +165,9 @@ public final class LocalRuntime {
             return await("seeding.scan_inventory",options);
         }
 
-        public void advance(String session, List<String> ids, Map<String,Object> settings) {
+        public void advance(String session, List<String> ids, Map<String,Object> settings, boolean seed) {
             await("downloads.advance_session", Map.of("session",session,"authorized",ids,"root",path(),
-                    "path",db,"enabled",false,"settings",settings,"verifying",List.of(),
+                    "path",db,"enabled",seed,"settings",settings,"verifying",List.of(),
                     "peer_timeout",settings.get("peer_timeout"),"max_retries",settings.get("max_retries"),
                     "retry_interval",settings.get("retry_interval")));
         }

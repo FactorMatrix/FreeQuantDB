@@ -1,11 +1,12 @@
-package org.freequantdb.core.network.easytier;
+package org.freequantdb.modules.easytier.service;
+
+import org.freequantdb.infrastructure.network.NetworkProfiles;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.jna.Library;
 import com.sun.jna.Native;
 import jakarta.annotation.PreDestroy;
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.network.NetworkProfiles;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;

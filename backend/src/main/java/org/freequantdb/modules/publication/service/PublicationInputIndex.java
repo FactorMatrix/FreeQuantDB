@@ -1,15 +1,18 @@
-package org.freequantdb.core.catalog;
+package org.freequantdb.modules.publication.service;
 
-import static org.freequantdb.core.catalog.CatalogManifest.require;
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.catalog.model.CatalogManifest;
+import org.freequantdb.modules.catalog.service.CatalogPresentation;
+import org.freequantdb.modules.catalog.service.ScopeBounds;
+import org.freequantdb.modules.query.service.MinuteDayIndex;
+
+import static org.freequantdb.modules.catalog.model.CatalogManifest.require;
 
 import org.apache.arrow.memory.RootAllocator;
 import org.apache.arrow.vector.IntVector;
 import org.apache.arrow.vector.VarCharVector;
 import org.apache.arrow.vector.ipc.ArrowStreamReader;
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.management.ScopeBounds;
-import org.freequantdb.core.query.MinuteDayIndex;
 import org.springframework.stereotype.Service;
 
 import java.io.*;

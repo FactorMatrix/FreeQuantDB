@@ -1,15 +1,21 @@
-package org.freequantdb.core.storage;
+package org.freequantdb.infrastructure.sqlite;
+
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.infrastructure.filesystem.FileOperations;
+import org.freequantdb.infrastructure.torrent.TorrentValidation;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.catalog.model.CatalogManifest;
+import org.freequantdb.modules.catalog.model.EntryContract;
+import org.freequantdb.modules.catalog.model.InventoryRevisions;
+import org.freequantdb.modules.query.service.MarketDefinitions;
+import org.freequantdb.modules.storage.model.LocalFileEvidence;
+import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
+import org.freequantdb.modules.storage.repository.InventoryStorage;
+import org.freequantdb.modules.storage.repository.InventoryVerificationStorage;
+import org.freequantdb.modules.storage.service.LocalRemovalFiles;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.freequantdb.core.catalog.CatalogManifest;
-import org.freequantdb.core.catalog.EntryContract;
-import org.freequantdb.core.query.MarketDefinitions;
-import org.freequantdb.core.catalog.InventoryRevisions;
-import org.freequantdb.core.files.FileOperations;
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.torrent.TorrentValidation;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -347,7 +353,7 @@ public class SnapshotFiles implements ManagementDomain {
         return LocalFileEvidence.checked(root, historyName(entry) + ".btmeta");
     }
 
-    static Path visible(Path root, Map<String, Object> entry) throws IOException {
+    public static Path visible(Path root, Map<String, Object> entry) throws IOException {
         return LocalFileEvidence.checked(root, canonicalName(entry));
     }
 

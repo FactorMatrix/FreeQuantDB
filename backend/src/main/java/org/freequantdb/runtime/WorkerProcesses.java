@@ -1,13 +1,15 @@
-package org.freequantdb.core.management;
+package org.freequantdb.runtime;
+
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.infrastructure.sqlite.RootFileLock;
+import org.freequantdb.infrastructure.sqlite.WorkerRoot;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.settings.service.RootSettings;
+import org.freequantdb.modules.storage.model.LocalFileEvidence;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
-import org.freequantdb.core.gateway.NativeBridge;
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.storage.LocalFileEvidence;
-import org.freequantdb.core.storage.RootFileLock;
-import org.freequantdb.core.storage.WorkerRoot;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -30,14 +32,12 @@ import java.util.concurrent.TimeUnit;
 final class WorkerProcesses implements ManagementDomain {
     private final ObjectMapper mapper;
     private final RootSettings settings;
-    private final NativeBridge bridge;
     private final AsyncOperations jobs;
     private final ExecutorService startup = Executors.newFixedThreadPool(2);
 
-    WorkerProcesses(RootSettings settings, ObjectMapper mapper, NativeBridge bridge, AsyncOperations jobs) {
+    WorkerProcesses(RootSettings settings, ObjectMapper mapper, AsyncOperations jobs) {
         this.mapper = mapper;
         this.settings = settings;
-        this.bridge = bridge;
         this.jobs = jobs;
     }
 
@@ -129,6 +129,7 @@ final class WorkerProcesses implements ManagementDomain {
             if (!Files.isRegularFile(file)) return null;
             Map<String, Object> record = mapper.readValue(file.toFile(), new TypeReference<>() {});
             if (!(record.get("token") instanceof String token) || !(record.get("url") instanceof String url)) return null;
+            if (!(record.get("pid") instanceof Number pid) || !alive(pid.longValue())) return null;
             URI uri = URI.create(url);
             if (!"http".equals(uri.getScheme()) || !"127.0.0.1".equals(uri.getHost()) || uri.getPort() < 1
                     || uri.getUserInfo() != null || uri.getQuery() != null || uri.getFragment() != null || !uri.getPath().isEmpty()) return null;
@@ -140,7 +141,7 @@ final class WorkerProcesses implements ManagementDomain {
             if (connection.getResponseCode() / 100 != 2) return null;
             try (var input = connection.getInputStream()) {
                 var health = mapper.readTree(input.readNBytes(32768));
-                return root.toString().equals(health.path("data_dir").textValue()) ? record : null;
+                return health.path("pid").asLong() == pid.longValue() && root.toString().equals(health.path("data_dir").textValue()) ? record : null;
             }
         } catch (IOException | RuntimeException unavailable) { return null; }
         finally { if (connection != null) connection.disconnect(); }
@@ -164,9 +165,19 @@ final class WorkerProcesses implements ManagementDomain {
                     Thread.sleep(100);
                 }
             }
-            var spawned = bridge.invoke("job.execute", Map.of("callback", args.get("callback"), "port", port));
-            if (spawned.status() != 200 || !(spawned.value() instanceof Number pid)) throw new IOException("Could not launch FQDB data worker");
-            child = ProcessHandle.of(pid.longValue()).orElse(null);
+            String executable = ProcessHandle.current().info().command()
+                    .orElseThrow(() -> new IOException("Cannot locate current Java executable"));
+            Path jar = Path.of(System.getProperty("java.class.path")).toAbsolutePath();
+            if (!Files.isRegularFile(jar)) throw new IOException("Expected executable FreeQuantDB JAR");
+            var log = LocalFileEvidence.checked(root, ".state/logs/service.log");
+            var launch = new ProcessBuilder(executable,"-jar",jar.toString(),"service","run","--data-dir",root.toString());
+            launch.environment().put("FQDB_WEB_PORT",Integer.toString(port));
+            for (String key : java.util.List.of("FQDB_USER_CONFIG","FQDB_DATA_DIR","FQDB_DEFAULT_CATALOG_SOURCE")) {
+                if (args.get(key) instanceof String value) launch.environment().put(key,value);
+            }
+            var process = launch.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(log.toFile())).start();
+            child = process.toHandle();
+            process.getOutputStream().close();
             while (System.nanoTime() < deadline && child != null && child.isAlive()) {
                 guard.checked();
                 active = endpoint(root);

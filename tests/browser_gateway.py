@@ -22,7 +22,7 @@ os.environ["FQDB_AUTOSTART"] = "0"
 
 from fqdb.catalog.magnet_manifest import SCHEMA_VERSION
 from fqdb.service.client import Client
-from fqdb.service.daemon import process_alive
+from fqdb.backend.spring import manage
 from fqdb.util import atomic_json
 from gateway_helpers import loopback_config
 
@@ -787,7 +787,7 @@ def check_background_reopen(pw, client, start_foreground, evidence):
         first.screenshot(path=str(evidence / "background-stopped.png"), full_page=True)
         until(lambda: client.endpoint() is None)
         if os.name == "posix":
-            until(lambda: not process_alive(endpoint["pid"]))
+            until(lambda: not manage("worker.alive", {"pid": endpoint["pid"]}))
         with socket.socket() as probe:
             probe.settimeout(2)
             assert probe.connect_ex(("127.0.0.1", port)) != 0

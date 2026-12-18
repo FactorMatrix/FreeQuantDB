@@ -1,10 +1,12 @@
-package org.freequantdb.core.storage;
+package org.freequantdb.modules.storage.repository;
+
+import org.freequantdb.infrastructure.sqlite.SqliteAccess;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.query.service.MarketDefinitions;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.query.MarketDefinitions;
 import org.springframework.stereotype.Service;
 
 import java.sql.Connection;
@@ -233,7 +235,7 @@ public class RegistryStorage implements ManagementDomain {
         }
     }
 
-    static Object packageSelectionPut(Connection connection,Object id,Object packages,ObjectMapper mapper) throws SQLException, JsonProcessingException {
+    public static Object packageSelectionPut(Connection connection,Object id,Object packages,ObjectMapper mapper) throws SQLException, JsonProcessingException {
         if (packages == null) return true;
         try (var statement = connection.prepareStatement("INSERT INTO subscription_packages VALUES(?,?) "
                 + "ON CONFLICT(id) DO UPDATE SET body=excluded.body")) {

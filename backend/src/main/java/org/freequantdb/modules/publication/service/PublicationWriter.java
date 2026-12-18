@@ -1,17 +1,22 @@
-package org.freequantdb.core.catalog;
+package org.freequantdb.modules.publication.service;
 
-import static org.freequantdb.core.catalog.CatalogManifest.require;
-import static org.freequantdb.core.catalog.CatalogPresentation.object;
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.infrastructure.sqlite.RootFileLock;
+import org.freequantdb.infrastructure.sqlite.WorkerRoot;
+import org.freequantdb.interfaces.http.NativeBridge;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.catalog.model.CatalogManifest;
+import org.freequantdb.modules.catalog.service.ScopeBounds;
+import org.freequantdb.modules.query.service.MarketDefinitions;
+import org.freequantdb.modules.query.vo.MarketRegistryView;
+import org.freequantdb.modules.storage.model.LocalFileEvidence;
+import org.freequantdb.modules.storage.repository.RegistryStorage;
+
+import static org.freequantdb.modules.catalog.model.CatalogManifest.require;
+import static org.freequantdb.modules.catalog.service.CatalogPresentation.object;
 
 import jakarta.annotation.PreDestroy;
 
-import org.freequantdb.core.gateway.NativeBridge;
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.management.ScopeBounds;
-import org.freequantdb.core.query.MarketDefinitions;
-import org.freequantdb.core.query.MarketRegistryView;
-import org.freequantdb.core.storage.*;
 import org.springframework.stereotype.Service;
 
 import java.io.*;

@@ -1,7 +1,10 @@
-package org.freequantdb.core.catalog;
+package org.freequantdb.modules.catalog.controller;
+
+import org.freequantdb.interfaces.sdk.CoreRequest;
+import org.freequantdb.modules.catalog.repository.CatalogRepository;
+import org.freequantdb.modules.catalog.service.PackageCatalog;
 
 import java.time.LocalDate;
-import org.freequantdb.interfaces.sdk.CoreRequest;
 import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Controller;

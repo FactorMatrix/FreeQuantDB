@@ -1,4 +1,4 @@
-package org.freequantdb.core.network.easytier;
+package org.freequantdb.modules.easytier.service;
 
 import jakarta.annotation.PreDestroy;
 import org.springframework.stereotype.Service;

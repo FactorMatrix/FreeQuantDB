@@ -1,12 +1,12 @@
-package org.freequantdb.core.network.easytier;
+package org.freequantdb.modules.easytier.service;
+
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.infrastructure.network.NetworkManagement;
+import org.freequantdb.infrastructure.sqlite.WorkerRoot;
+import org.freequantdb.infrastructure.torrent.TorrentSessions;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
 
 import jakarta.annotation.PreDestroy;
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.management.EasyTierRoutes;
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.management.NetworkManagement;
-import org.freequantdb.core.torrent.TorrentSessions;
-import org.freequantdb.core.storage.WorkerRoot;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;

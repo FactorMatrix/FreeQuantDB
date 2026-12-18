@@ -1,4 +1,4 @@
-package org.freequantdb.core.gateway;
+package org.freequantdb.interfaces.http;
 
 import java.io.IOException;
 import java.io.PrintStream;

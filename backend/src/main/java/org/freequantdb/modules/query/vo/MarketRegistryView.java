@@ -1,8 +1,11 @@
-package org.freequantdb.core.query;
+package org.freequantdb.modules.query.vo;
+
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.query.model.MarketContract;
+import org.freequantdb.modules.query.service.MarketDefinitions;
+import org.freequantdb.modules.storage.repository.RegistryStorage;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.storage.RegistryStorage;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -49,7 +52,7 @@ public class MarketRegistryView implements ManagementDomain {
         return contract(body, frequency, index, patternOverrides, false);
     }
 
-    Contract forSdk(Map<String,Object> body, String frequency, Map<String,Object> index, Map<String,Map<String,String>> overrides) {
+    public Contract forSdk(Map<String,Object> body, String frequency, Map<String,Object> index, Map<String,Map<String,String>> overrides) {
         return contract(body, frequency, index, overrides, true);
     }
 

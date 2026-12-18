@@ -1,4 +1,4 @@
-package org.freequantdb.core.storage;
+package org.freequantdb.infrastructure.sqlite;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import org.sqlite.SQLiteConfig;
@@ -16,20 +16,20 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 
 /** Run one bounded transaction against an existing data-root database. */
-final class SqliteAccess {
+public final class SqliteAccess {
     private static final DateTimeFormatter TIMESTAMP = DateTimeFormatter
             .ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSSSS'+00:00'").withZone(ZoneOffset.UTC);
     private SqliteAccess() {}
 
-    static String now() { return timestamp(Instant.now()); }
-    static String timestamp(Instant instant) { return TIMESTAMP.format(instant); }
+    public static String now() { return timestamp(Instant.now()); }
+    public static String timestamp(Instant instant) { return TIMESTAMP.format(instant); }
 
     @FunctionalInterface
-    interface Operation {
-        Object run(Connection connection) throws SQLException, JsonProcessingException;
+    public interface Operation<T> {
+        T run(Connection connection) throws SQLException, JsonProcessingException;
     }
 
-    static Object initialize(Object filename) {
+    public static Object initialize(Object filename) {
         if (!(filename instanceof String name) || name.isEmpty())
             throw new IllegalArgumentException("Invalid database path");
         Path path = Path.of(name).toAbsolutePath();
@@ -69,7 +69,7 @@ final class SqliteAccess {
         }
     }
 
-    static Object transaction(Object filename, boolean readOnly, Operation operation) {
+    public static <T> T transaction(Object filename, boolean readOnly, Operation<T> operation) {
         if (!(filename instanceof String name) || name.isEmpty())
             throw new IllegalArgumentException("Invalid database path");
         Path path = Path.of(name).toAbsolutePath();
@@ -81,7 +81,7 @@ final class SqliteAccess {
         if (!readOnly) config.setTransactionMode(SQLiteConfig.TransactionMode.IMMEDIATE);
         try (var connection = DriverManager.getConnection("jdbc:sqlite:" + path, config.toProperties())) {
             connection.setAutoCommit(false);
-            Object result = operation.run(connection);
+            T result = operation.run(connection);
             connection.commit();
             return result;
         } catch (SQLException | JsonProcessingException error) {

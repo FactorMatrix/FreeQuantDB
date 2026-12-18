@@ -1,4 +1,6 @@
-package org.freequantdb.core.torrent;
+package org.freequantdb.infrastructure.torrent;
+
+import org.freequantdb.interfaces.sdk.ManagementDomain;
 
 import com.frostwire.jlibtorrent.Entry;
 import com.frostwire.jlibtorrent.AddTorrentParams;
@@ -8,7 +10,6 @@ import com.frostwire.jlibtorrent.Sha1Hash;
 import com.frostwire.jlibtorrent.TorrentInfo;
 import com.frostwire.jlibtorrent.swig.entry;
 import com.frostwire.jlibtorrent.swig.libtorrent;
-import org.freequantdb.core.management.ManagementDomain;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;

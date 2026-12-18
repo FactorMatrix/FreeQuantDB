@@ -1,4 +1,6 @@
-package org.freequantdb.core.query;
+package org.freequantdb.modules.query.service;
+
+import org.freequantdb.infrastructure.parquet.ParquetJson;
 
 import org.apache.parquet.example.data.Group;
 

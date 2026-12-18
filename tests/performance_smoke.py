@@ -8,15 +8,13 @@ import platform
 import resource
 import time
 
-import libtorrent as lt
-
 os.environ["FQDB_AUTOSTART"] = "0"
 
 from fqdb.config import Config
 from test_contracts import sample_frame, sample_schema
 from fqdb.publish.publisher import Publisher
 from fqdb.backend.repositories.metadata import Store
-from fqdb.backend.repositories.query import get_price
+from fqdb.api import get_price
 
 
 def main():
@@ -38,14 +36,13 @@ def main():
     publish_seconds = time.perf_counter() - begin
     begin = time.perf_counter()
     query = get_price(
-        store, "000100.SZ", days[-30] if len(days) >= 30 else days[0], days[-1], fields=["close", "volume"]
+        "000100.SZ", days[-30] if len(days) >= 30 else days[0], days[-1], data_dir=root, fields=["close", "volume"]
     )
     query_seconds = time.perf_counter() - begin
     report = {
         "synthetic": True,
         "platform": platform.platform(),
         "python": platform.python_version(),
-        "libtorrent": lt.__version__,
         "daily_torrents": len(result["entries"]),
         "rows": sum(e["rows"] for e in result["entries"]),
         "data_bytes": sum(e["size"] for e in result["entries"]),
@@ -54,7 +51,7 @@ def main():
         "query_fields": ["close", "volume"],
         "query_seconds": query_seconds,
         "peak_process_rss_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
-        "note": "One offline process; includes Python/Arrow/libtorrent imports; OS cache uncontrolled; no throughput guarantee or production multi-market claim.",
+        "note": "Offline synthetic input. RSS covers the Python process only. OS cache uncontrolled.",
     }
     (root / "SYNTHETIC-performance.json").write_text(json.dumps(report, indent=2))
     print(json.dumps(report), flush=True)

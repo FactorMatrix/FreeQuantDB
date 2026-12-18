@@ -1,15 +1,16 @@
-package org.freequantdb.core.management;
+package org.freequantdb.interfaces.sdk;
+
+import org.freequantdb.infrastructure.sqlite.WorkerRoot;
+import org.freequantdb.modules.catalog.service.CalendarCatalog;
+import org.freequantdb.modules.catalog.service.CatalogSources;
+import org.freequantdb.modules.download.service.TransferStaging;
+import org.freequantdb.modules.storage.repository.JobStorage;
+import org.freequantdb.modules.subscription.service.SubscriptionOwner;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
-import org.freequantdb.core.catalog.CalendarCatalog;
 import org.springframework.beans.factory.ObjectProvider;
-import org.freequantdb.core.catalog.CatalogSources;
-import org.freequantdb.core.gateway.NativeBridge;
-import org.freequantdb.core.storage.JobStorage;
-import org.freequantdb.core.storage.TransferStaging;
-import org.freequantdb.core.storage.WorkerRoot;
 import java.nio.file.Path;
 import org.springframework.stereotype.Service;
 
@@ -23,25 +24,24 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Own bounded job scheduling; unfinished file operations are invoked through the private bridge. */
+/** Bounded scheduling of Java jobs for a locked data root. */
 @Service
 public class JobScheduler implements ManagementDomain {
     private final Map<String, Scheduler> schedulers = new ConcurrentHashMap<>();
     private final JobStorage storage;
     private final JobManagement policy;
-    private final NativeBridge bridge;
     private final ObjectMapper mapper;
     private final CalendarCatalog calendars;
     private final TransferStaging staging;
     private final ObjectProvider<CatalogSources> sources;
     private final ObjectProvider<SubscriptionOwner> subscriptions;
 
-    public JobScheduler(JobStorage storage, JobManagement policy, NativeBridge bridge, ObjectMapper mapper,
+    public JobScheduler(JobStorage storage, JobManagement policy, ObjectMapper mapper,
                         CalendarCatalog calendars, TransferStaging staging,
                         ObjectProvider<CatalogSources> sources, ObjectProvider<SubscriptionOwner> subscriptions) {
         this.subscriptions = subscriptions;
         this.sources = sources;
-        this.storage = storage; this.policy = policy; this.bridge = bridge; this.mapper = mapper;
+        this.storage = storage; this.policy = policy; this.mapper = mapper;
         this.calendars = calendars;
         this.staging = staging;
     }
@@ -58,7 +58,7 @@ public class JobScheduler implements ManagementDomain {
             if (!(args.get("path") instanceof String path) || !(args.get("callback") instanceof String callback))
                 throw new IllegalArgumentException("Invalid job scheduler configuration");
             storage.handle("job.initialize", Map.of("path", path));
-            var scheduler = schedulers.computeIfAbsent(callback, ignored -> new Scheduler(path, callback, Boolean.TRUE.equals(args.get("standalone")), args.get("root") instanceof String value ? new WorkerRoot(Path.of(value)) : null,
+            var scheduler = schedulers.computeIfAbsent(callback, ignored -> new Scheduler(path, callback, args.get("root") instanceof String value ? new WorkerRoot(Path.of(value)) : null,
                     args.get("inflight") instanceof List<?> values ? values : List.of(), Boolean.TRUE.equals(args.get("closed"))));
             scheduler.tick();
             return Map.of("id", callback);
@@ -75,7 +75,7 @@ public class JobScheduler implements ManagementDomain {
             case "jobs.scheduler_finish" -> scheduler.finish(args);
             case "jobs.scheduler_close" -> {
                 var result = scheduler.close();
-                if (scheduler.standalone && Boolean.TRUE.equals(((Map<?,?>)result).get("closed")))
+                if (Boolean.TRUE.equals(((Map<?,?>)result).get("closed")))
                     schedulers.remove(scheduler.callback, scheduler);
                 yield result;
             }
@@ -92,7 +92,6 @@ public class JobScheduler implements ManagementDomain {
     private final class Scheduler {
         private final String path;
         private final String callback;
-        private final boolean standalone;
         private final WorkerRoot root;
         private final ExecutorService pool = Executors.newFixedThreadPool(2);
         private final Set<String> authorized = new HashSet<>();
@@ -101,9 +100,8 @@ public class JobScheduler implements ManagementDomain {
         private boolean forgotten;
 
         @SuppressWarnings("unchecked")
-        Scheduler(String path, String callback, boolean standalone, WorkerRoot root, List<?> inflight, boolean closed) {
+        Scheduler(String path, String callback, WorkerRoot root, List<?> inflight, boolean closed) {
             this.root = root;
-            this.standalone = standalone;
             if (root != null) root.requireDatabase(Path.of(path));
             this.path = path; this.callback = callback;
             var rows = (List<Map<String, Object>>) call("owner_jobs", Map.of("owner", callback));
@@ -179,7 +177,7 @@ public class JobScheduler implements ManagementDomain {
                 }
                 if (root != null && "catalog_refresh".equals(row.get("kind"))) {
                     var result = sources.getObject().refresh(root,map(row.get("args")).get("source"),
-                            org.freequantdb.core.catalog.CatalogLocation.defaultSource(),false);
+                            org.freequantdb.modules.catalog.model.CatalogLocation.defaultSource(),false);
                     finish(Map.of("id",id,"success",true,"result",result));
                     return;
                 }
@@ -189,15 +187,7 @@ public class JobScheduler implements ManagementDomain {
                     finish(Map.of("id",id,"success",true,"result",result));
                     return;
                 }
-                if (standalone) throw new IllegalArgumentException("Unsupported standalone job");
-                var request = new LinkedHashMap<String, Object>();
-                request.put("callback", callback); request.put("id", id);
-                request.put("kind", row.get("kind")); request.put("args", row.get("args"));
-                var reply = bridge.invoke("job.execute", request);
-                if (reply.status() != 200) {
-                    String error = reply.value() instanceof Map<?, ?> value ? String.valueOf(value.get("error")) : "Job execution failed";
-                    set(id, Map.of("status", "failed", "error", error));
-                }
+                throw new IllegalArgumentException("Unsupported job: " + row.get("kind"));
             } catch (Exception error) {
                 set(id, Map.of("status", "failed", "error", String.valueOf(error.getMessage())));
             } finally {

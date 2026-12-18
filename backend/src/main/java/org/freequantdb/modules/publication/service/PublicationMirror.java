@@ -1,13 +1,20 @@
-package org.freequantdb.core.catalog;
+package org.freequantdb.modules.publication.service;
+
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.infrastructure.filesystem.FileOperations;
+import org.freequantdb.infrastructure.sqlite.SnapshotFiles;
+import org.freequantdb.infrastructure.torrent.TorrentValidation;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.catalog.model.CatalogManifest;
+import org.freequantdb.modules.catalog.model.InventoryRevisions;
+import org.freequantdb.modules.catalog.service.LocalCatalogFiles;
+import org.freequantdb.modules.catalog.service.ScopeBounds;
+import org.freequantdb.modules.storage.model.LocalFileEvidence;
+import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
+import org.freequantdb.modules.storage.repository.RegistryStorage;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.freequantdb.core.files.FileOperations;
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.management.ScopeBounds;
-import org.freequantdb.core.storage.*;
-import org.freequantdb.core.torrent.TorrentValidation;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -15,8 +22,8 @@ import java.io.UncheckedIOException;
 import java.nio.file.*;
 import java.util.*;
 
-import static org.freequantdb.core.catalog.CatalogPresentation.object;
-import static org.freequantdb.core.catalog.CatalogPresentation.objects;
+import static org.freequantdb.modules.catalog.service.CatalogPresentation.object;
+import static org.freequantdb.modules.catalog.service.CatalogPresentation.objects;
 
 @Service
 public class PublicationMirror implements ManagementDomain {
@@ -205,7 +212,7 @@ public class PublicationMirror implements ManagementDomain {
 
     private List<?> selected(Map<String,Object> filters) { return (List<?>) export.handle("publication.export_candidates", filters); }
 
-    Map<String,Object> receipt(Path root, Path file, String name) throws IOException {
+    public Map<String,Object> receipt(Path root, Path file, String name) throws IOException {
         try {
             String path = root.relativize(file.resolveSibling(name + ".json")).toString().replace(java.io.File.separatorChar, '/');
             return files.read(root, path);

@@ -1,13 +1,15 @@
-package org.freequantdb.core.catalog;
+package org.freequantdb.modules.catalog.model;
+
+import org.freequantdb.infrastructure.filesystem.FileOperations;
+import org.freequantdb.infrastructure.torrent.TorrentSessions;
+import org.freequantdb.modules.catalog.service.CatalogPresentation;
+import org.freequantdb.modules.download.repository.TaskStorage;
+import org.freequantdb.modules.download.service.DownloadManagement;
+import org.freequantdb.modules.query.service.ParquetEvidenceService;
+import org.freequantdb.modules.storage.model.LocalFileEvidence;
+import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.freequantdb.core.management.DownloadManagement;
-import org.freequantdb.core.files.FileOperations;
-import org.freequantdb.core.query.ParquetEvidenceService;
-import org.freequantdb.core.storage.InventoryQueryStorage;
-import org.freequantdb.core.storage.LocalFileEvidence;
-import org.freequantdb.core.storage.TaskStorage;
-import org.freequantdb.core.torrent.TorrentSessions;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -74,7 +76,7 @@ public final class CalendarEvidence {
     }
 
     /** Inspect the package for a catalog scan. A writable scan also stores verified evidence for later calendar reads. */
-    Map<String, Object> inspectPackage(Path root, Map<String, Object> index, Map<String, Object> row,
+    public Map<String, Object> inspectPackage(Path root, Map<String, Object> index, Map<String, Object> row,
                                        boolean deep, boolean minute, boolean readonly, boolean fileStat, boolean absent) {
         String relative = (String) row.get("file");
         var expected = new LinkedHashMap<String, Object>();
@@ -222,7 +224,7 @@ public final class CalendarEvidence {
         return years;
     }
 
-    static boolean missingDirectory(Path root, String relative) {
+    public static boolean missingDirectory(Path root, String relative) {
         try {
             var directory = LocalFileEvidence.checked(root, relative);
             return !Files.readAttributes(directory, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).isDirectory();

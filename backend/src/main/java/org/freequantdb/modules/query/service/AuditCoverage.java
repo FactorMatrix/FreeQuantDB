@@ -1,11 +1,13 @@
-package org.freequantdb.core.query;
+package org.freequantdb.modules.query.service;
+
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.infrastructure.parquet.ParquetAccess;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.storage.model.LocalFileEvidence;
 
 import org.apache.parquet.example.data.simple.convert.GroupRecordConverter;
 import org.apache.parquet.io.ColumnIOFactory;
 import org.apache.parquet.schema.MessageType;
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.storage.LocalFileEvidence;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;

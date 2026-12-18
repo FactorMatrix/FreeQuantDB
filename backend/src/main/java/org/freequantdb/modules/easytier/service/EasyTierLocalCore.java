@@ -1,4 +1,4 @@
-package org.freequantdb.core.network.easytier;
+package org.freequantdb.modules.easytier.service;
 
 import org.springframework.stereotype.Component;
 
@@ -76,7 +76,7 @@ final class EasyTierLocalCore {
             try {
                 EasyTierPrivateFiles.write(file, text.getBytes(StandardCharsets.UTF_8), true);
                 identity = processes.start(Map.of("binary", binaries.get(0).toString(), "config", file.toString(),
-                        "rpc", rpc, "subnet", profile.get("ipv4_subnet"), "interpreter", interpreter));
+                        "rpc", rpc, "subnet", profile.get("ipv4_subnet"), "interpreter", interpreter == null ? "" : interpreter));
             } catch (IOException | RuntimeException error) {
                 cleanup();
                 throw error;

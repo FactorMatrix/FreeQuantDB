@@ -1,10 +1,10 @@
-package org.freequantdb.core.network.easytier;
+package org.freequantdb.modules.easytier.service;
+
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.management.EasyTierRoutes;
-import org.freequantdb.core.management.ManagementDomain;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -27,11 +27,11 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
-import static org.freequantdb.core.network.easytier.LinuxNamespaceCommands.matches;
-import static org.freequantdb.core.network.easytier.LinuxNamespaceCommands.natArguments;
-import static org.freequantdb.core.network.easytier.LinuxNamespaceCommands.readReady;
-import static org.freequantdb.core.network.easytier.LinuxNamespaceCommands.stamp;
-import static org.freequantdb.core.network.easytier.LinuxNamespaceCommands.terminate;
+import static org.freequantdb.modules.easytier.service.LinuxNamespaceCommands.matches;
+import static org.freequantdb.modules.easytier.service.LinuxNamespaceCommands.natArguments;
+import static org.freequantdb.modules.easytier.service.LinuxNamespaceCommands.readReady;
+import static org.freequantdb.modules.easytier.service.LinuxNamespaceCommands.stamp;
+import static org.freequantdb.modules.easytier.service.LinuxNamespaceCommands.terminate;
 
 /** Own the privileged Linux namespace, its fail-closed NAT, and public swarm refresh. */
 @Service
@@ -362,7 +362,9 @@ public final class EasyTierNamespace implements ManagementDomain {
                 throw new IllegalArgumentException("Supply an unprivileged local EasyTier worker account");
             }
             final Path home = EasyTierProcess.path(args.get("home"));
-            final Path python = EasyTierProcess.path(args.get("interpreter"));
+            Path executable = Path.of(System.getProperty("java.home"),"bin","java");
+            Path archive = Path.of(System.getProperty("java.class.path")).toAbsolutePath();
+            if (!Files.isRegularFile(archive)) throw new IOException("An installed Java core is required");
             if (!matches(state, stateStamp)) throw new IOException("EasyTier worker directory changed");
             var privateOptions = new LinkedHashMap<String, Object>();
             for (var option : options.entrySet()) {
@@ -373,10 +375,9 @@ public final class EasyTierNamespace implements ManagementDomain {
             if (Boolean.TRUE.equals(args.get("public"))) privateOptions.put("public", true);
             var command = new ProcessBuilder(tools.get("ip"), "netns", "exec", name, tools.get("setpriv"),
                     "--reuid=" + uid, "--regid=" + gid, "--clear-groups", "--no-new-privs",
-                    python.toString(), "-m", "fqdb.easytier.worker", mapper.writeValueAsString(privateOptions));
+                    executable.toString(), "-jar", archive.toString(), "overlay-worker", mapper.writeValueAsString(privateOptions));
             command.environment().put("HOME", home.toString());
-            command.environment().put("FQDB_AUTOSTART", "0");
-            command.environment().put("PYTHONNOUSERSITE", "1");
+            command.environment().keySet().retainAll(Set.of("HOME","PATH","LANG"));
             command.redirectError(ProcessBuilder.Redirect.INHERIT);
             EasyTierBtWorkerPipe launched = new EasyTierBtWorkerPipe(command.start(), gid, mapper);
             worker = launched;

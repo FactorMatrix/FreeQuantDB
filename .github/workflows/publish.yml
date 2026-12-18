@@ -126,7 +126,7 @@ jobs:
           docker buildx create --driver docker-container --use
           core=(--build-arg CORE_SOURCE=verified --build-context verified=python/src/fqdb/_jvm)
           docker buildx build "${core[@]}" --platform linux/${{ matrix.arch }} --load -t fqdb-release .
-          docker run --rm -i --network none fqdb-release python - < scripts/check_bundled_runtime.py
+          bash scripts/check_java_container.sh fqdb-release
           docker buildx build "${core[@]}" --platform linux/${{ matrix.arch }} --metadata-file image.json \
             --output "type=image,name=$image,push-by-digest=true,name-canonical=true,push=true" .
           jq -er '."containerimage.digest"' image.json > digest-${{ matrix.arch }}

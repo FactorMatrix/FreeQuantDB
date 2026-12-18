@@ -1,9 +1,11 @@
-package org.freequantdb.core.storage;
+package org.freequantdb.modules.storage.repository;
+
+import org.freequantdb.infrastructure.sqlite.SqliteAccess;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.catalog.model.InventoryRevisions;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.freequantdb.core.catalog.InventoryRevisions;
-import org.freequantdb.core.management.ManagementDomain;
 import org.springframework.stereotype.Service;
 
 import java.nio.file.Path;
@@ -134,7 +136,7 @@ public class InventoryQueryStorage implements ManagementDomain {
             for (var body : archives) {
                 boolean sparse = body.get("schema_version") instanceof Number version && version.intValue() == 2;
                 if (InventoryRevisions.needsChildDigests((String) body.get("period_kind"), sparse)) {
-                    var bounds = org.freequantdb.core.catalog.CatalogManifest.bounds((String) body.get("period"));
+                    var bounds = org.freequantdb.modules.catalog.model.CatalogManifest.bounds((String) body.get("period"));
                     ranges.merge(bounds.start().toString(), bounds.end().toString(), (a, b) -> a.compareTo(b) > 0 ? a : b);
                 }
             }
@@ -208,7 +210,7 @@ public class InventoryQueryStorage implements ManagementDomain {
         return ids.stream().map(bodies::get).toList();
     }
 
-    Object byHash(Connection connection, Object ids) throws SQLException, JsonProcessingException {
+    public Object byHash(Connection connection, Object ids) throws SQLException, JsonProcessingException {
         if (!(ids instanceof List<?>)) throw new IllegalArgumentException("Invalid package identities");
         var result = new LinkedHashMap<String, Object>();
         try (var statement = connection.prepareStatement(
@@ -242,7 +244,7 @@ public class InventoryQueryStorage implements ManagementDomain {
         return result;
     }
 
-    Object verified(Connection connection, Object id) throws SQLException {
+    public Object verified(Connection connection, Object id) throws SQLException {
         var result = new LinkedHashMap<String, Object>();
         String sql = "SELECT v.*,CASE WHEN b.hash IS NULL THEN 'full' ELSE 'bt' END AS verification "
                 + "FROM verified_versions v LEFT JOIN bt_verified_versions b ON b.hash=v.hash"
@@ -261,7 +263,7 @@ public class InventoryQueryStorage implements ManagementDomain {
         return id == null ? result : result.get(id);
     }
 
-    Object active(Connection connection, Map<String, Object> args) throws SQLException, JsonProcessingException {
+    public Object active(Connection connection, Map<String, Object> args) throws SQLException, JsonProcessingException {
         var sql = new StringBuilder("SELECT e.body,a.verified_at,a.mtime_ns,a.size,"
                 + "CASE WHEN b.hash IS NULL THEN 'full' ELSE 'bt' END AS verification "
                 + "FROM active a JOIN entries e ON e.hash=a.hash "

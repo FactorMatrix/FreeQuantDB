@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from .config import Config
 from .service.client import Client
 from .startup import autostart_enabled, select_client
 

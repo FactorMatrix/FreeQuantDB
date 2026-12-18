@@ -1,4 +1,6 @@
-package org.freequantdb.core.management;
+package org.freequantdb.infrastructure.network;
+
+import org.freequantdb.interfaces.sdk.ManagementDomain;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;

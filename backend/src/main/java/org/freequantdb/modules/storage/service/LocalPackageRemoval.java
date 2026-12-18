@@ -1,15 +1,20 @@
-package org.freequantdb.core.storage;
+package org.freequantdb.modules.storage.service;
+
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.infrastructure.sqlite.RootFileLock;
+import org.freequantdb.infrastructure.sqlite.SqliteAccess;
+import org.freequantdb.infrastructure.sqlite.WorkerRoot;
+import org.freequantdb.infrastructure.torrent.LocalTorrentRemoval;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.catalog.model.CatalogManifest;
+import org.freequantdb.modules.catalog.model.EntryContract;
+import org.freequantdb.modules.catalog.service.LocalCatalogScan;
+import org.freequantdb.modules.download.service.DownloadManagement;
+import org.freequantdb.modules.query.service.MarketDefinitions;
+import org.freequantdb.modules.storage.model.LocalFileEvidence;
+import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.freequantdb.core.catalog.CatalogManifest;
-import org.freequantdb.core.catalog.EntryContract;
-import org.freequantdb.core.catalog.LocalCatalogScan;
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.management.DownloadManagement;
-import org.freequantdb.core.management.LocalMaintenance;
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.query.MarketDefinitions;
-import org.freequantdb.core.torrent.LocalTorrentRemoval;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;

@@ -1,7 +1,15 @@
-package org.freequantdb.core.storage;
+package org.freequantdb.modules.download.repository;
 
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.management.DownloadManagement;
+import org.freequantdb.infrastructure.sqlite.SqliteAccess;
+import org.freequantdb.infrastructure.sqlite.WorkerRoot;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.catalog.service.MagnetEntries;
+import org.freequantdb.modules.download.service.DownloadManagement;
+import org.freequantdb.modules.storage.model.LocalFileEvidence;
+import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
+import org.freequantdb.modules.storage.repository.InventoryStorage;
+import org.freequantdb.modules.storage.repository.RegistryStorage;
+
 import org.springframework.stereotype.Service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -14,9 +22,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import org.freequantdb.core.catalog.EntryContract;
-import org.freequantdb.core.catalog.MagnetEntries;
-
 /** Read task activity and manage finished history in the existing data-root database. */
 @Service
 public class TaskStorage implements ManagementDomain {
@@ -33,7 +38,7 @@ public class TaskStorage implements ManagementDomain {
     /** Validate the complete report and enqueue every authorized repair in a single SQLite transaction. */
     @SuppressWarnings("unchecked")
     public List<String> enqueueRepair(Path db, List<Map<String,Object>> entries, InventoryQueryStorage queries,
-                                      org.freequantdb.core.management.LocalMaintenance maintenance) {
+                                      org.freequantdb.modules.storage.service.LocalMaintenance maintenance) {
         if (entries.isEmpty()) return List.of();
         return (List<String>)SqliteAccess.transaction(db.toString(),false,connection -> {
             var ids = entries.stream().map(e -> e.get("info_hash")).toList();

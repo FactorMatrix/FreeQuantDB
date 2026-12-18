@@ -1,4 +1,7 @@
-package org.freequantdb.core.torrent;
+package org.freequantdb.infrastructure.torrent;
+
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
 
 import com.frostwire.jlibtorrent.AddTorrentParams;
 import com.frostwire.jlibtorrent.AlertListener;
@@ -15,8 +18,6 @@ import com.frostwire.jlibtorrent.alerts.TorrentCheckedAlert;
 import com.frostwire.jlibtorrent.swig.error_code;
 import com.frostwire.jlibtorrent.swig.int_string_map;
 import com.frostwire.jlibtorrent.swig.settings_pack;
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.management.ManagementDomain;
 import org.springframework.stereotype.Service;
 
 import java.nio.file.Path;

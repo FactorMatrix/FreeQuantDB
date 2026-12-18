@@ -1,10 +1,11 @@
-package org.freequantdb.core.mcp;
+package org.freequantdb.interfaces.mcp;
+
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.*;
 import jakarta.annotation.PreDestroy;
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.management.ManagementDomain;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 

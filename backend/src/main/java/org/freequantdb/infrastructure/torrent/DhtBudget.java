@@ -1,4 +1,4 @@
-package org.freequantdb.core.torrent;
+package org.freequantdb.infrastructure.torrent;
 
 /** Token-bucket budget capping outbound DHT operations regardless of torrent count. */
 final class DhtBudget {

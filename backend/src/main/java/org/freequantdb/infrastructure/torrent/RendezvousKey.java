@@ -1,4 +1,4 @@
-package org.freequantdb.core.torrent;
+package org.freequantdb.infrastructure.torrent;
 
 import com.frostwire.jlibtorrent.Sha1Hash;
 import com.frostwire.jlibtorrent.Vectors;

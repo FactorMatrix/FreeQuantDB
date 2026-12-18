@@ -1,4 +1,4 @@
-package org.freequantdb.core.network.easytier;
+package org.freequantdb.modules.easytier.service;
 
 import com.sun.jna.Library;
 import com.sun.jna.Native;

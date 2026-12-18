@@ -1,4 +1,4 @@
-package org.freequantdb.core.catalog;
+package org.freequantdb.modules.catalog.service;
 
 import org.brotli.dec.BrotliInputStream;
 import com.github.luben.zstd.ZstdInputStream;

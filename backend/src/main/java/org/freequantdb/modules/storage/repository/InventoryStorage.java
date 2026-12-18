@@ -1,9 +1,10 @@
-package org.freequantdb.core.storage;
+package org.freequantdb.modules.storage.repository;
+
+import org.freequantdb.modules.catalog.model.InventoryRevisions;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.freequantdb.core.catalog.InventoryRevisions;
 import org.springframework.stereotype.Repository;
 
 import java.sql.Connection;
@@ -25,7 +26,7 @@ public class InventoryStorage {
         this.revisions = revisions;
     }
 
-    static List<Object> key(Map<String, Object> entry) {
+    public static List<Object> key(Map<String, Object> entry) {
         Object kind = entry.get("period_kind");
         Object day = "day".equals(kind) ? entry.get("trading_date") : kind + ":" + entry.get("period");
         return List.of(entry.get("dataset"), entry.get("frequency"), day);

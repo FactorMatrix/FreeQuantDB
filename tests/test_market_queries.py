@@ -11,7 +11,8 @@ from fqdb.demo import market_frame, market_schema
 from fqdb.publish.publisher import Publisher
 from fqdb.query import load
 from fqdb.backend.repositories.metadata import Store
-from fqdb.backend.repositories.query import MissingDataError, get_price
+from fqdb.query import MissingDataError
+from fqdb.api import get_price
 from fqdb.util import FQDBError
 
 
@@ -101,19 +102,18 @@ def test_corrupt_unverified_or_invalid_index_has_explicit_failure(data_root):
             period="2026",
         )["entries"][0]
     )
-    from fqdb.backend.repositories.market import get_market_price
 
     with database_connection(store) as conn:
         original = conn.execute("SELECT body FROM entries WHERE hash=?", (entry.info_hash,)).fetchone()[0]
         conn.execute("UPDATE entries SET body=json_set(body, '$.day_groups', json('{}')) WHERE hash=?", (entry.info_hash,))
     with pytest.raises(MissingDataError, match="row-group"):
-        get_market_price(store, schema.id, entry.symbols, days[0], days[0], frequency="1m")
+        get_price(entry.symbols, days[0], days[0], dataset=schema.id, frequency="1m", data_dir=store.root)
     with database_connection(store) as conn:
         conn.execute("UPDATE entries SET body=? WHERE hash=?", (original, entry.info_hash))
     path = data_root / entry.file
     path.unlink()
-    with pytest.raises(MissingDataError, match="stale/unverified"):
-        get_market_price(store, schema.id, entry.symbols, days[0], days[0], frequency="1m")
+    with pytest.raises(MissingDataError, match="Missing verified local packages"):
+        get_price(entry.symbols, days[0], days[0], dataset=schema.id, frequency="1m", data_dir=store.root)
 
 
 def test_separate_day_files_with_conflicting_minute_keys_fail_even_paged(data_root):
@@ -130,7 +130,7 @@ def test_separate_day_files_with_conflicting_minute_keys_fail_even_paged(data_ro
     for limit in (None, 1):
         with pytest.raises(MissingDataError, match="conflicting trading-day primary keys"):
             get_price(
-                store,
+                data_dir=store.root,
                 instruments=["RB2701.SHFE"],
                 dataset=schema.id,
                 frequency="1m",

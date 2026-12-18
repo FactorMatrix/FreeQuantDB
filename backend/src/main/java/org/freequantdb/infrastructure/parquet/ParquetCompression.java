@@ -1,4 +1,4 @@
-package org.freequantdb.core.query;
+package org.freequantdb.infrastructure.parquet;
 
 import com.github.luben.zstd.Zstd;
 import io.airlift.compress.lz4.Lz4Decompressor;

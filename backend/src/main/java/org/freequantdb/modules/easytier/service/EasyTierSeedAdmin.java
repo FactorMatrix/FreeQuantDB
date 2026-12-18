@@ -1,11 +1,12 @@
-package org.freequantdb.core.network.easytier;
+package org.freequantdb.modules.easytier.service;
+
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.infrastructure.network.NetworkProfiles;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
 
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.network.NetworkProfiles;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -51,7 +52,7 @@ public class EasyTierSeedAdmin implements ManagementDomain {
                 if (!Path.of(path).isAbsolute()) return null;
                 var peers = new java.util.LinkedHashSet<>(Set.of("127.0.0.1", "::1"));
                 if (args.get("peer") instanceof String peer && !peer.isEmpty()) {
-                    peers.add(org.freequantdb.core.network.IpAddress.controlPeer(peer));
+                    peers.add(org.freequantdb.infrastructure.network.IpAddress.controlPeer(peer));
                 }
                 return Map.of("path", path, "peers", peers);
             } catch (IllegalArgumentException invalid) { return null; }

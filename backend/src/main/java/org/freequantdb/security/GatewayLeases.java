@@ -1,5 +1,7 @@
 package org.freequantdb.security;
 
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.HashMap;
@@ -8,7 +10,6 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.freequantdb.core.management.ManagementDomain;
 import org.springframework.stereotype.Service;
 
 /** Serialized lease changes for HTTP, terminal and resident gateways. Tokens stay in the JVM. */
@@ -159,7 +160,7 @@ public class GatewayLeases implements ManagementDomain {
         return state.resident || state.background || !state.sessions.isEmpty();
     }
 
-    String token(int length) {
+    public String token(int length) {
         byte[] bytes = new byte[length];
         random.nextBytes(bytes);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);

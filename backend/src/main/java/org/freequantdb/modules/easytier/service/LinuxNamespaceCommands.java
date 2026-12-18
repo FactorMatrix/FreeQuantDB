@@ -1,4 +1,4 @@
-package org.freequantdb.core.network.easytier;
+package org.freequantdb.modules.easytier.service;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;

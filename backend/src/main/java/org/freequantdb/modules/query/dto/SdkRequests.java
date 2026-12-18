@@ -1,7 +1,9 @@
-package org.freequantdb.core.query;
+package org.freequantdb.modules.query.dto;
 
-import org.freequantdb.core.catalog.CatalogManifest;
-import org.freequantdb.core.management.ManagementDomain;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.catalog.model.CatalogManifest;
+import org.freequantdb.modules.query.service.QuerySelection;
+
 import org.springframework.stereotype.Service;
 
 import java.util.*;
@@ -50,20 +52,20 @@ public class SdkRequests implements ManagementDomain {
                 "lookupAlias", a.get("dataset") instanceof String name && !name.contains("/"));
     }
 
-    static Object aliasName(Object value) {
+    public static Object aliasName(Object value) {
         if (!(value instanceof String name) || name.isEmpty() || name.contains("/"))
             throw new IllegalArgumentException("Alias must be a nonempty name without slashes");
         return name;
     }
 
-    static Map<String,Object> alias(Map<String, Object> a) {
+    public static Map<String,Object> alias(Map<String, Object> a) {
         if (a.get("frequencies") instanceof Collection<?> frequencies
                 && !frequencies.contains(a.get("frequency")))
             throw new IllegalArgumentException("Alias frequency is not declared by its dataset");
         return Map.of("dataset", a.get("dataset"), "frequency", a.get("frequency"));
     }
 
-    static Object request(Map<String, Object> a) {
+    public static Object request(Map<String, Object> a) {
         Object scope = a.get("dataset");
         if (scope instanceof String raw) {
             if (!raw.contains("/") && a.get("alias") instanceof Map<?, ?> alias)
@@ -94,7 +96,7 @@ public class SdkRequests implements ManagementDomain {
         return Map.of("source", "generic");
     }
 
-    static String transferError(Map<String,Object> transfer, String scope) {
+    public static String transferError(Map<String,Object> transfer, String scope) {
         Object status = transfer.get("status");
         if (!"timeout".equals(status) && !"failed".equals(status)) return null;
         var details = new ArrayList<String>();

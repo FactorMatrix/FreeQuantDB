@@ -11,11 +11,13 @@ class Store:
     def __init__(self, root, *, check_available=None):
         self.root = Path(root)
         self._check_available = check_available
+        self.path = self.root / ".state/state/index.sqlite3"
+        self._storage("registry.initialize")
 
     def _storage(self, operation, **args):
         if self._check_available:
             self._check_available()
-        return manage(operation, {"path": str(self.root / ".state/state/index.sqlite3"), **args})
+        return manage(operation, {"path": str(self.path), **args})
 
     def datasets(self):
         return self._storage("registry.datasets")
@@ -36,3 +38,19 @@ class Store:
 
     def register_default(self, dataset):
         return self._storage("registry.register_default", id=dataset.id, body=dataset.to_dict())
+
+    def entries(self, dataset=None, frequency=None, start_date=None, end_date=None, latest=True):
+        from fqdb.catalog.models import Entry
+        rows = self._storage("inventory.entries", dataset=dataset, frequency=frequency,
+                             first=start_date, last=end_date, latest=latest)
+        return [Entry(**row) for row in rows]
+
+    def tasks(self):
+        return self._storage("storage.task_list")
+
+    def active(self, dataset=None, frequency=None, start_date=None, end_date=None):
+        import json
+        from fqdb.catalog.models import Entry
+        rows = self._storage("inventory.active", dataset=dataset, frequency=frequency,
+                             first=start_date, last=end_date)
+        return [(Entry(**json.loads(row["body"])), row) for row in rows]

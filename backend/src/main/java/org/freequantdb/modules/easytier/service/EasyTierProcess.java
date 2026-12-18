@@ -1,4 +1,7 @@
-package org.freequantdb.core.network.easytier;
+package org.freequantdb.modules.easytier.service;
+
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.jna.Library;
@@ -7,8 +10,6 @@ import com.sun.jna.Pointer;
 import com.sun.jna.Memory;
 import com.sun.jna.win32.StdCallLibrary;
 import jakarta.annotation.PreDestroy;
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.management.ManagementDomain;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -133,6 +134,7 @@ public class EasyTierProcess implements ManagementDomain {
                 argv.addAll(0, List.of(setpriv.toString(), "--no-new-privs", "--pdeathsig", "KILL", "/bin/sh", "-c",
                         "test \"$PPID\" = \"$1\" || exit 1; shift; exec \"$@\"", "fqdb-easytier", Long.toString(ProcessHandle.current().pid())));
             } else {
+                if ("".equals(args.get("interpreter"))) throw new IOException("EasyTier requires setpriv on Linux");
                 Path interpreter = path(args.get("interpreter"));
                 argv.addAll(0, List.of(interpreter.toString(), "-IS", "-c", LINUX_CHILD_DEATH,
                         Long.toString(ProcessHandle.current().pid())));

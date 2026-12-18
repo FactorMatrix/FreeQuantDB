@@ -1,8 +1,9 @@
-package org.freequantdb.core.network.easytier;
+package org.freequantdb.modules.easytier.service;
+
+import org.freequantdb.infrastructure.network.NetworkManagement;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
 
 import jakarta.annotation.PreDestroy;
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.management.NetworkManagement;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -187,7 +188,7 @@ final class EasyTierConnections implements ManagementDomain {
 
         void run(Change change) throws IOException, InterruptedException {
             Settings settings = change.settings();
-            var root = new org.freequantdb.core.storage.WorkerRoot(settings.directory().getParent());
+            var root = new org.freequantdb.infrastructure.sqlite.WorkerRoot(settings.directory().getParent());
             Map<String, Object> profile = change.custom();
             if (change.profile().equals("public")) {
                 profile = map(publicConfig.read(settings.directory()));

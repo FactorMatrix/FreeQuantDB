@@ -1,4 +1,4 @@
-package org.freequantdb.core.query;
+package org.freequantdb.infrastructure.parquet;
 
 import org.apache.arrow.vector.ipc.ReadChannel;
 import org.apache.arrow.vector.ipc.message.MessageSerializer;
@@ -28,7 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
-final class ParquetAccess {
+public final class ParquetAccess {
     private static final long FOOTER_AGE_NANOS = Duration.ofSeconds(20).toNanos();
     private static final LinkedHashMap<Stamp, Footer> FOOTERS = new LinkedHashMap<>(16, .75f, true);
 
@@ -44,18 +44,18 @@ final class ParquetAccess {
         }
     }
 
-    static ParquetMetadata footer(Path path) throws IOException {
+    public static ParquetMetadata footer(Path path) throws IOException {
         var stamp = Stamp.read(path);
         var cached = cached(stamp);
         if (cached != null) return cached;
         try (var reader = open(new LocalInputFile(path), stamp, null)) { return reader.getFooter(); }
     }
 
-    static ParquetFileReader open(Path path) throws IOException {
+    public static ParquetFileReader open(Path path) throws IOException {
         return open(new LocalInputFile(path), Stamp.read(path), null);
     }
 
-    static ParquetFileReader open(LocalInputFile input, Stamp stamp, SeekableInputStream stream) throws IOException {
+    public static ParquetFileReader open(LocalInputFile input, Stamp stamp, SeekableInputStream stream) throws IOException {
         var cached = cached(stamp);
         if (cached == null) {
             var opened = stream == null ? ParquetFileReader.open(input, options())
@@ -79,8 +79,8 @@ final class ParquetAccess {
         }
     }
 
-    record Stamp(Object key, long size, FileTime modified, FileTime changed) {
-        static Stamp read(Path path) throws IOException {
+    public record Stamp(Object key, long size, FileTime modified, FileTime changed) {
+        public static Stamp read(Path path) throws IOException {
             if (path.getFileSystem().supportedFileAttributeViews().contains("unix")) {
                 var values = Files.readAttributes(path, "unix:fileKey,size,lastModifiedTime,ctime");
                 return new Stamp(values.get("fileKey"), (Long) values.get("size"),
@@ -96,7 +96,7 @@ final class ParquetAccess {
                 .withCodecFactory(new ParquetCompression()).build();
     }
 
-    static List<Field> arrowSchema(FileMetaData meta) throws IOException {
+    public static List<Field> arrowSchema(FileMetaData meta) throws IOException {
         String raw = meta.getKeyValueMetaData().get("ARROW:schema");
         if (raw == null) return null;
         try (var stream = new ReadChannel(Channels.newChannel(new ByteArrayInputStream(Base64.getDecoder().decode(raw))))) {
@@ -106,18 +106,18 @@ final class ParquetAccess {
         }
     }
 
-    static Map<String, Field> arrowFields(FileMetaData meta) throws IOException {
+    public static Map<String, Field> arrowFields(FileMetaData meta) throws IOException {
         var list = arrowSchema(meta);
         return list == null ? Map.of() : list.stream().collect(Collectors.toMap(Field::getName, f -> f));
     }
 
-    static boolean stringKey(Type physical, Field arrow) {
+    public static boolean stringKey(Type physical, Field arrow) {
         return physical.getLogicalTypeAnnotation() instanceof LogicalTypeAnnotation.StringLogicalTypeAnnotation
                 && (arrow == null || (arrow.getType() instanceof ArrowType.Utf8
                 || arrow.getType() instanceof ArrowType.LargeUtf8) && arrow.getDictionary() == null);
     }
 
-    static boolean timeKey(Type physical, Field arrow) {
+    public static boolean timeKey(Type physical, Field arrow) {
         if (ParquetJson.date(physical)) return true;
         return physical.getLogicalTypeAnnotation() instanceof LogicalTypeAnnotation.TimestampLogicalTypeAnnotation time
                 && ParquetJson.zone(arrow, time) != null;

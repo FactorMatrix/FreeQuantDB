@@ -1,14 +1,19 @@
-package org.freequantdb.core.management;
+package org.freequantdb.modules.subscription.service;
 
-import org.freequantdb.core.catalog.LocalCatalogFiles;
-import org.freequantdb.core.catalog.CatalogSources;
-import org.freequantdb.core.catalog.CatalogLocation;
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.query.SubscriptionPackages;
-import org.freequantdb.core.storage.LocalFileEvidence;
-import org.freequantdb.core.storage.RegistryStorage;
-import org.freequantdb.core.storage.TaskStorage;
-import org.freequantdb.core.storage.WorkerRoot;
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.infrastructure.sqlite.WorkerRoot;
+import org.freequantdb.interfaces.sdk.JobScheduler;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.catalog.model.CatalogLocation;
+import org.freequantdb.modules.catalog.service.CatalogSources;
+import org.freequantdb.modules.catalog.service.LocalCatalogFiles;
+import org.freequantdb.modules.download.repository.TaskStorage;
+import org.freequantdb.modules.query.service.SubscriptionPackages;
+import org.freequantdb.modules.settings.service.RootSettings;
+import org.freequantdb.modules.storage.model.LocalFileEvidence;
+import org.freequantdb.modules.storage.repository.RegistryStorage;
+import org.freequantdb.modules.subscription.scheduler.SubscriptionScheduler;
+
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -78,7 +83,7 @@ public final class SubscriptionOwner implements ManagementDomain {
         }
     }
 
-    Map<String,Object> runScheduled(String scheduler, String job, Map<String,Object> request) {
+    public Map<String,Object> runScheduled(String scheduler, String job, Map<String,Object> request) {
         var owner = owners.get(scheduler);
         if (owner == null) throw new IllegalStateException("Subscription owner has closed");
         return (Map<String,Object>)owner.run(request, job).get("result");

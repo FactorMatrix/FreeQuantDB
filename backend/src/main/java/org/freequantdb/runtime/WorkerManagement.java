@@ -1,4 +1,6 @@
-package org.freequantdb.core.management;
+package org.freequantdb.runtime;
+
+import org.freequantdb.interfaces.sdk.ManagementDomain;
 
 import java.util.List;
 import java.util.Map;

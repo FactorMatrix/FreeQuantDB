@@ -1,13 +1,14 @@
-package org.freequantdb.core.query;
+package org.freequantdb.modules.query.service;
+
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.catalog.model.CatalogManifest;
+import org.freequantdb.modules.catalog.model.InventoryRevisions;
+import org.freequantdb.modules.storage.model.LocalFileEvidence;
+import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.freequantdb.core.catalog.CatalogManifest;
-import org.freequantdb.core.catalog.InventoryRevisions;
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.storage.InventoryQueryStorage;
-import org.freequantdb.core.storage.LocalFileEvidence;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;

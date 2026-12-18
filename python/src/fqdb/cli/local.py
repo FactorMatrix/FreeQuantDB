@@ -20,7 +20,7 @@ def _gateway(client, args):
     from ..web import run
 
     if args["stop"]:
-        return client.call("gateway_background_stop")
+        return client.call("shutdown")
     run(
         open_browser=not args["no_browser"],
         port=args["port"],

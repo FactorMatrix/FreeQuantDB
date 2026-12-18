@@ -22,7 +22,7 @@ def _module_entrypoint():
     if sys.argv and sys.argv[0] == "-m":
         original = sys.orig_argv
         return any(
-            flag == "-m" and module in {"fqdb", "fqdb.__main__", "fqdb.service.daemon"}
+            flag == "-m" and module in {"fqdb", "fqdb.__main__"}
             for flag, module in zip(original, original[1:])
         )
     return False

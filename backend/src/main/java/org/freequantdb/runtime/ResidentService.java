@@ -1,17 +1,16 @@
-package org.freequantdb.core.runtime;
+package org.freequantdb.runtime;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.freequantdb.modules.download.repository.DownloadRecoveryRepository;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
-import com.sun.net.httpserver.HttpServer;
-import java.net.InetSocketAddress;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.security.MessageDigest;
-import java.nio.charset.StandardCharsets;
+import org.freequantdb.interfaces.http.GatewayHttp;
 import java.io.PrintStream;
+import java.io.BufferedReader;
+import java.nio.file.Path;
+import org.freequantdb.modules.easytier.service.EasyTierIsolatedWorker;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.*;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -23,10 +22,94 @@ public final class ResidentService {
     private final ObjectMapper json;
     private final ForegroundTransfer transfers;
 
-    public ResidentService(LocalRuntime runtime, ObjectMapper json, ForegroundTransfer transfers) {
+    private final GatewayHttp gateway;
+    private final DownloadRecoveryRepository recovery;
+
+    public ResidentService(GatewayHttp gateway, LocalRuntime runtime, ObjectMapper json,
+                           ForegroundTransfer transfers, DownloadRecoveryRepository recovery) {
+        this.recovery = recovery;
         this.transfers = transfers;
+        this.gateway = gateway;
         this.runtime = runtime;
         this.json = json;
+    }
+
+    @SuppressWarnings("unchecked")
+    public void overlay(String raw, BufferedReader input, PrintStream output) throws IOException, InterruptedException {
+        var options = json.readValue(raw,Map.class);
+        String instance = runtime.call("easytier.instance_init",Map.of("directory",options.get("instance_dir")));
+        var root = runtime.open(Path.of(instance,"data-root").toString(),
+                Map.of("registry",Path.of(instance,"selection.json").toString()));
+        try (var lock = root.lock(); var engine = transfers.new Engine(root)) {
+            engine.settings.put("overlay",options.get("virtual_ip"));
+            engine.settings.put("discovery",false);
+            var session = Map.<String,Object>of("session",engine.session());
+            Map<String,Object> listener = runtime.call("bt.session.listener",session);
+            if (!(listener.get("overlay_endpoint") instanceof List<?> endpoint)
+                    || !endpoint.get(0).equals(options.get("virtual_ip")))
+                throw new IOException("Unexpected EasyTier listener");
+            if (Boolean.TRUE.equals(options.get("public")))
+                runtime.call("bt.session.apply",Map.of("session",engine.session(),"settings",Map.of("enable_ip_notifier",false)));
+            output.println(json.writeValueAsString(Map.of("ip",endpoint.get(0),"port",endpoint.get(1),
+                    "listener_pid",listener.get("pid"))));
+            output.flush();
+            String authorization = input.readLine();
+            if (authorization == null) return;
+            Map<?,?> first = json.readValue(authorization,Map.class);
+            engine.overlayPeers(EasyTierIsolatedWorker.peers(List.of(), first == null ? Map.of() : first));
+            if (options.get("catalog") instanceof String source)
+                runtime.await("catalog.import_files",Map.of("root",root.path(),"primary",root.primary(),"source",source));
+            var pending = new LinkedHashSet<Object>();
+            if (options.get("package") instanceof String descriptor) {
+                var enrolled = (Map<?,?>)runtime.await("catalog.download_package", Map.of("root",root.path(),
+                        "primary",root.primary(),"authorized",List.of(),"body",Map.of("catalog_path",descriptor))).get("value");
+                var ids = (List<String>)enrolled.get("task_ids");
+                pending.addAll(ids);
+                engine.authorize(ids,true);
+            }
+            var commands = new ArrayBlockingQueue<Optional<String>>(128);
+            Thread reader = new Thread(() -> {
+                try {
+                    for (String line; (line = input.readLine()) != null;) commands.put(Optional.of(line));
+                } catch (IOException ignored) {
+                    // The namespace owner closes the pipe when withdrawing authorization.
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                } finally {
+                    if (!commands.offer(Optional.empty())) { commands.clear(); commands.offer(Optional.empty()); }
+                }
+            },"fqdb-overlay-control");
+            reader.setDaemon(true);
+            reader.start();
+            engine.seeding = true;
+            Map<String,Object> inventory = root.scanSeeds(engine.settings);
+            try {
+                while (true) {
+                    var command = commands.poll(200,TimeUnit.MILLISECONDS);
+                    if (command != null && command.isEmpty()) break;
+                    if (command != null) engine.overlayPeers(EasyTierIsolatedWorker.peers(
+                            (List<Map<String,Object>>)engine.settings.get("peer_nodes"), json.readValue(command.get(),Map.class)));
+                    if (!endpoint.equals(runtime.<Map<String,Object>>call("bt.session.listener",session).get("overlay_endpoint")))
+                        throw new IOException("EasyTier listener changed");
+                    engine.tick();
+                    if (engine.retireCompleted()) {
+                        release(inventory);
+                        inventory = root.scanSeeds(engine.settings);
+                    }
+                    Map<String,Object> state = root.storage("seeding.reconcile_inventory",Map.of("root",root.path(),
+                            "session",engine.session(),"snapshot",inventory.get("snapshot"),"verifying",List.of(),
+                            "authorized",engine.ids(),"blocked",List.of(),"automatic",true));
+                    if (!((Map<?,?>)state.get("issues")).isEmpty()) throw new IOException("Overlay seed reconciliation failed");
+                    if (pending.isEmpty()) continue;
+                    List<?> rows = root.storage("storage.task_by_ids",Map.of("ids",List.copyOf(pending)));
+                    if (rows.size() != pending.size()) throw new IOException("Unknown overlay task");
+                    var result = EasyTierIsolatedWorker.events(rows,pending);
+                    for (Object event : (List<?>)result.get("events")) output.println(json.writeValueAsString(event));
+                    output.flush();
+                    if (result.containsKey("error")) throw new IOException((String)result.get("error"));
+                }
+            } finally { release(inventory); }
+        }
     }
 
     public void run(String[] args, PrintStream output) throws IOException, InterruptedException {
@@ -44,11 +127,27 @@ public final class ResidentService {
         Runtime.getRuntime().addShutdownHook(shutdown);
         try (var lock = root.lock()) {
             boolean scheduled = "service".equals(args[0]);
-            try (var engine = transfers.new Engine(root)) {
+            boolean container = "1".equals(System.getenv("FQDB_CONTAINER"));
+            int port = 0;
+            if (scheduled) {
+                if (container) {
+                    Map<String,Object> ports = runtime.call("worker.container_prepare", Map.of("root",root.path()));
+                    port = ((Number)ports.get("web")).intValue();
+                } else port = Integer.parseInt(System.getenv().getOrDefault("FQDB_WEB_PORT","0"));
+            }
+            try (var engine = transfers.new Engine(root);
+                 var network = scheduled ? new ResidentNetwork(runtime,root,engine.scheduler) : null) {
+                engine.network = network;
+                engine.seeding = !scheduled || Boolean.TRUE.equals(engine.settings.get("auto_seed"));
+                if (engine.seeding) engine.session();
+                if (scheduled) {
+                    network.restore(engine.settings);
+                    engine.authorize(recovery.unfinished(Path.of(root.path())),true);
+                }
                 var subscription = Map.<String,Object>of("root",root.path(),"scheduler",engine.scheduler,
                         "default_source",root.defaultSource());
                 if (scheduled) runtime.call("subscriptions.owner_activate",subscription);
-                try (var http = scheduled ? new ResidentHttp(root, engine, stop) : null) {
+                try (var http = scheduled ? gateway.start(root, new ResidentWorkbench(runtime,root,engine,stop), port, container) : null) {
                     runOwner(root,engine,scheduled ? subscription : null,stop,output);
                 } finally {
                     if (scheduled) runtime.call("subscriptions.owner_close",subscription);
@@ -66,7 +165,6 @@ public final class ResidentService {
                           Map<String,Object> subscription, CountDownLatch stop, PrintStream output)
             throws IOException, InterruptedException {
         boolean manual = subscription == null;
-        boolean seed = manual || Boolean.TRUE.equals(engine.settings.get("auto_seed"));
         long started = System.nanoTime(), nextScan = started, nextSchedule = started;
         Map<String,Object> inventory = null;
         boolean reported = false;
@@ -75,45 +173,56 @@ public final class ResidentService {
                 root.path();
                 long now = System.nanoTime();
                 synchronized (engine) {
-                if (!manual && now >= nextSchedule) {
-                    var scheduled = runtime.<Map<String,Object>>call("subscriptions.owner_tick",subscription);
-                    engine.authorize((List<String>)scheduled.get("queued"),false);
-                    engine.authorize((List<String>)scheduled.get("resume"),true);
-                    nextSchedule = now + TimeUnit.SECONDS.toNanos(1);
-                }
-                if (seed && inventory == null) engine.session();
-                var state = engine.tick();
-                if (engine.retireCompleted()) nextScan = now;
-                if (seed) {
-                    if (now >= nextScan) {
-                        var snapshot = root.scanSeeds(engine.settings);
-                        if (inventory != null) release(inventory);
-                        inventory = snapshot;
-                        nextScan = now + TimeUnit.SECONDS.toNanos(30);
+                    if (!manual && now >= nextSchedule) {
+                        var scheduled = runtime.<Map<String,Object>>call("subscriptions.owner_tick",subscription);
+                        engine.authorize((List<String>)scheduled.get("queued"),false);
+                        engine.authorize((List<String>)scheduled.get("resume"),true);
+                        nextSchedule = now + TimeUnit.SECONDS.toNanos(1);
                     }
-                    if (manual && !((Map<?,?>)state.get("errors")).isEmpty())
-                        throw new IOException("Native provider reported a storage or transfer failure");
-                    Map<String,Object> reconciliation = root.storage("seeding.reconcile_inventory", Map.of(
-                            "root",root.path(),"session",engine.session(),"snapshot",inventory.get("snapshot"),
-                            "verifying",List.of(),"authorized",engine.ids(),"blocked",List.of(),"automatic",!manual));
-                    if (!((Map<?,?>)reconciliation.get("issues")).isEmpty())
-                        throw new IOException("Could not load verified seed inventory");
-                    if (!reported) {
-                        if (!Boolean.TRUE.equals(state.get("listening")) || ((Number)state.get("listen_port")).intValue() < 1) {
-                            if (now-started > TimeUnit.SECONDS.toNanos(10))
-                                throw new IOException("Cannot bind native BT listener");
-                        } else if (!Boolean.TRUE.equals(reconciliation.get("pending"))) {
-                            output.println(json.writeValueAsString(Map.of("listen_port",state.get("listen_port"),
-                                    "eligible",inventory.get("eligible"),"excluded",((List<?>)inventory.get("issues")).size())));
-                            output.flush();
-                            reported = true;
+                    if (engine.providerParent != null && !WorkerProcesses.alive(engine.providerParent))
+                        engine.provider(false,Map.of());
+                    if (engine.rescan) {
+                        nextScan = now;
+                        engine.rescan = false;
+                    }
+                    if (engine.seeding && inventory == null) engine.session();
+                    var state = engine.tick();
+                    if (engine.retireCompleted()) nextScan = now;
+                    if (engine.seeding) {
+                        if (now >= nextScan) {
+                            var snapshot = root.scanSeeds(engine.settings);
+                            if (inventory != null) release(inventory);
+                            inventory = snapshot;
+                            engine.issues = (List<?>)snapshot.get("issues");
+                            nextScan = now + TimeUnit.SECONDS.toNanos(30);
                         }
+                        if (manual && !((Map<?,?>)state.get("errors")).isEmpty())
+                            throw new IOException("Native provider reported a storage or transfer failure");
+                        Map<String,Object> reconciliation = root.storage("seeding.reconcile_inventory", Map.of(
+                                "root",root.path(),"session",engine.session(),"snapshot",inventory.get("snapshot"),
+                                "verifying",List.of(),"authorized",engine.ids(),"blocked",List.of(),"automatic",!manual));
+                        Map<String,Object> observed = root.storage("seeding.inventory_state", Map.of(
+                                "root",root.path(),"session",engine.session(),"snapshot",inventory.get("snapshot"),
+                                "enabled",true,"state",Map.of(),"issues",engine.issues));
+                        engine.provision = (Map<String,Object>)observed.get("provision");
+                        if (!((Map<?,?>)reconciliation.get("issues")).isEmpty())
+                            throw new IOException("Could not load verified seed inventory");
+                        if (!reported) {
+                            if (!Boolean.TRUE.equals(state.get("listening")) || ((Number)state.get("listen_port")).intValue() < 1) {
+                                if (now-started > TimeUnit.SECONDS.toNanos(10))
+                                    throw new IOException("Cannot bind native BT listener");
+                            } else if (!Boolean.TRUE.equals(reconciliation.get("pending"))) {
+                                output.println(json.writeValueAsString(Map.of("listen_port",state.get("listen_port"),
+                                        "eligible",inventory.get("eligible"),"excluded",((List<?>)inventory.get("issues")).size())));
+                                output.flush();
+                                reported = true;
+                            }
+                        }
+                    } else if (!reported) {
+                        output.println(json.writeValueAsString(Map.of("status","running","auto_seed",false)));
+                        output.flush();
+                        reported = true;
                     }
-                } else if (!reported) {
-                    output.println(json.writeValueAsString(Map.of("status","running","auto_seed",false)));
-                    output.flush();
-                    reported = true;
-                }
                 }
                 if (stop.await(200,TimeUnit.MILLISECONDS)) return;
             }
@@ -125,127 +234,4 @@ public final class ResidentService {
     private void release(Map<String,Object> inventory) {
         runtime.call("seeding.release_inventory",Map.of("snapshot",inventory.get("snapshot")));
     }
-    /** Standalone authenticated listener; unsupported legacy actions fail explicitly. */
-    private final class ResidentHttp implements AutoCloseable {
-        private final HttpServer server;
-        private final Path registration;
-        private final String token = UUID.randomUUID().toString() + UUID.randomUUID();
-        ResidentHttp(LocalRuntime.Root root, ForegroundTransfer.Engine engine, CountDownLatch stop) throws IOException {
-            int port = Integer.parseInt(System.getenv().getOrDefault("FQDB_WEB_PORT","8787"));
-            boolean container = "1".equals(System.getenv("FQDB_CONTAINER"));
-            server = HttpServer.create(new InetSocketAddress(container ? "0.0.0.0" : "127.0.0.1",port),32);
-            server.createContext("/", exchange -> {
-                try (exchange) {
-                    String route = exchange.getRequestURI().getPath();
-                    String auth = exchange.getRequestHeaders().getFirst("Authorization");
-                    boolean authenticated = auth != null && MessageDigest.isEqual(
-                            auth.getBytes(StandardCharsets.UTF_8),("Bearer " + token).getBytes(StandardCharsets.UTF_8));
-                    if (exchange.getRequestMethod().equals("GET") && (route.equals("/") || route.startsWith("/static/"))) {
-                        String asset = route.equals("/") ? "index.html" : route.substring(8);
-                        if (!asset.matches("[a-zA-Z0-9_./-]+") || asset.contains("..")) {
-                            exchange.sendResponseHeaders(404,-1); return;
-                        }
-                        try (var input = ResidentService.class.getResourceAsStream("/workbench/" + asset)) {
-                            if (input == null) { exchange.sendResponseHeaders(404,-1); return; }
-                            String type = asset.endsWith(".html") ? "text/html; charset=utf-8" :
-                                    asset.endsWith(".js") ? "text/javascript; charset=utf-8" :
-                                    asset.endsWith(".css") ? "text/css; charset=utf-8" :
-                                    asset.endsWith(".svg") ? "image/svg+xml" :
-                                    asset.endsWith(".png") ? "image/png" : "application/octet-stream";
-                            exchange.getResponseHeaders().set("Content-Type",type);
-                            exchange.getResponseHeaders().set("X-Content-Type-Options","nosniff");
-                            byte[] bytes = input.readAllBytes();
-                            exchange.sendResponseHeaders(200,bytes.length);
-                            exchange.getResponseBody().write(bytes);
-                            return;
-                        }
-                    }
-                    Object body;
-                    int status = 200;
-                    if (route.equals("/healthz") && exchange.getRequestMethod().equals("GET")) {
-                        body = Map.of("status","running");
-                    } else if (!authenticated) {
-                        status = 401; body = Map.of("error","Service token required");
-                    } else if (exchange.getRequestMethod().equals("GET")) {
-                        switch (route) {
-                            case "/api/health", "/api/status" -> body = Map.of("data_dir",root.path(),"status","running","service_running",true);
-                            case "/api/console/tasks" -> body = Map.of("tasks",root.storage("storage.task_list",Map.of()));
-                            case "/api/reports" -> body = root.storage("storage.reports",Map.of());
-                            case "/api/logs" -> body = runtime.call("worker.logs",Map.of("root",root.path(),"foreground",true));
-                            default -> { status = 501; body = Map.of("error","Route not migrated"); }
-                        }
-                    } else if (exchange.getRequestMethod().equals("POST") && route.equals("/api/action/shutdown")) {
-                        body = Map.of("status","stopping"); stop.countDown();
-                    } else if (exchange.getRequestMethod().equals("POST") && route.startsWith("/api/action/")) {
-                        var request = json.readValue(exchange.getRequestBody(), new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>() {});
-                        try {
-                            synchronized (engine) {
-                                body = action(root,engine,route.substring(12),request);
-                            }
-                        } catch (IllegalArgumentException failure) {
-                            status = 400; body = Map.of("error",String.valueOf(failure.getMessage()));
-                        }
-                    } else {
-                        status = 501; body = Map.of("error","Action not migrated");
-                    }
-                    byte[] bytes = json.writeValueAsBytes(body);
-                    exchange.getResponseHeaders().set("Content-Type","application/json");
-                    exchange.sendResponseHeaders(status,bytes.length);
-                    exchange.getResponseBody().write(bytes);
-                }
-            });
-            registration = Path.of(root.path(),".state/state/service.json");
-            server.start();
-            try {
-                Path tmp = Files.createTempFile(registration.getParent(),".service-",".tmp");
-                try {
-                    if (Files.getFileStore(tmp).supportsFileAttributeView("posix"))
-                        Files.setPosixFilePermissions(tmp,java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"));
-                    Files.write(tmp,json.writeValueAsBytes(Map.of("url","http://127.0.0.1:"+server.getAddress().getPort(),
-                            "pid",ProcessHandle.current().pid(),"token",token)));
-                    Files.move(tmp,registration,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
-                } finally { Files.deleteIfExists(tmp); }
-            } catch (IOException | RuntimeException failure) {
-                server.stop(0); throw failure;
-            }
-        }
-        @SuppressWarnings("unchecked")
-        private Object action(LocalRuntime.Root root, ForegroundTransfer.Engine engine, String name, Map<String,Object> body) {
-            var args = new HashMap<String,Object>();
-            args.put("root",root.path());
-            args.put("primary",root.primary());
-            args.put("default_source",root.defaultSource());
-            args.put("scheduler",engine.scheduler);
-            args.put("authorized",engine.ids());
-            args.put("body",body);
-            switch (name) {
-                case "sync", "download_package", "sdk_download" -> {
-                    var result = (Map<String,Object>)runtime.await(name.equals("sdk_download") ? "sdk.enqueue" : "catalog.enqueue",args).get("value");
-                    engine.authorize((List<String>)result.get("task_ids"),true);
-                    return result;
-                }
-                case "subscribe" -> {
-                    return runtime.<Map<String,Object>>call("subscriptions.owner_subscribe",args).get("result");
-                }
-                case "plan" -> { return runtime.await("catalog.plan",args).get("value"); }
-                case "update" -> { return root.refresh(body.get("source")); }
-                case "task" -> {
-                    if (!Set.of("resume","retry").contains(body.get("operation")))
-                        throw new IllegalArgumentException("Task operation not migrated");
-                    Object raw = body.get("ids");
-                    if (!(raw instanceof List<?> ids) || ids.isEmpty() || ids.stream().anyMatch(id -> !(id instanceof String)))
-                        throw new IllegalArgumentException("Expected task ids");
-                    engine.authorize((List<String>)ids,true);
-                    return Map.of("task_ids",ids);
-                }
-                default -> throw new IllegalArgumentException("Action not migrated: " + name);
-            }
-        }
-
-        @Override public void close() throws IOException {
-            server.stop(1);
-            Files.deleteIfExists(registration);
-        }
-    }
-
 }

@@ -1,4 +1,6 @@
-package org.freequantdb.core.management;
+package org.freequantdb.modules.easytier.service;
+
+import org.freequantdb.interfaces.sdk.ManagementDomain;
 
 import java.math.BigInteger;
 import java.util.ArrayList;

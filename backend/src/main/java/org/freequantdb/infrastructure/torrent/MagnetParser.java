@@ -1,4 +1,4 @@
-package org.freequantdb.core.torrent;
+package org.freequantdb.infrastructure.torrent;
 
 import com.frostwire.jlibtorrent.AddTorrentParams;
 import java.net.URLDecoder;

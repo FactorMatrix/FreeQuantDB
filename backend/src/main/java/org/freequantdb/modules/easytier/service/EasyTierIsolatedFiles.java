@@ -1,8 +1,8 @@
-package org.freequantdb.core.network.easytier;
+package org.freequantdb.modules.easytier.service;
+
+import org.freequantdb.infrastructure.network.NetworkProfiles;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.freequantdb.core.management.EasyTierRoutes;
-import org.freequantdb.core.network.NetworkProfiles;
 import org.springframework.stereotype.Component;
 import org.tomlj.Toml;
 

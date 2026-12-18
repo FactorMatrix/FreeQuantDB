@@ -9,7 +9,8 @@ from fqdb.publish.publisher import Publisher
 from fqdb.publish.paths import immutable_file
 from fqdb.schema.base import Dataset
 from fqdb.backend.repositories.metadata import Store
-from fqdb.backend.repositories.query import MissingDataError, get_price
+from fqdb.query import MissingDataError
+from fqdb.api import get_price
 from fqdb.util import FQDBError, safe_path
 from fqdb.validation.coverage import coverage
 from fqdb.validation.files import inspect_file, passed
@@ -55,27 +56,27 @@ def test_current_package_identities_query_and_revision_corruption(data_root):
     assert len({day.info_hash, month["info_hash"], year["info_hash"]}) == 3
     original = immutable_file(data_root, day).read_bytes()
     assert Publisher(store).publish(schema.id, "1d", source)["entries"][0]["info_hash"] == day.info_hash
-    result = get_price(store, STOCK, DAYS[0], DAYS[1], fields=["close"])
+    result = get_price(STOCK, DAYS[0], DAYS[1], fields=["close"], data_dir=store.root)
     assert isinstance(result.index, pd.RangeIndex) and result.columns.tolist() == ["close"]
     assert result.shape == (4, 1) and result.attrs["synthetic"]
-    assert get_price(store, STOCK[0], DAYS[0], DAYS[0], fields=["volume"]).iloc[0, 0] == 100
+    assert get_price(STOCK[0], DAYS[0], DAYS[0], fields=["volume"], data_dir=store.root).iloc[0, 0] == 100
     with pytest.raises(FQDBError, match="Unavailable"):
-        get_price(store, STOCK[0], DAYS[0], DAYS[1], fields=["unknown"])
+        get_price(STOCK[0], DAYS[0], DAYS[1], fields=["unknown"], data_dir=store.root)
     with pytest.raises(FQDBError, match="adjust_type|unadjusted"):
-        get_price(store, STOCK[0], DAYS[0], DAYS[1], adjust_type="pre")
+        get_price(STOCK[0], DAYS[0], DAYS[1], adjust_type="pre", data_dir=store.root)
     with pytest.raises(MissingDataError, match=DAYS[2]):
-        get_price(store, STOCK[0], DAYS[0], DAYS[2])
+        get_price(STOCK[0], DAYS[0], DAYS[2], data_dir=store.root)
     assert passed(inspect_file(data_root, day, schema))
     sample_frame(days=[DAYS[0]], correction=10).to_csv(source, index=False)
     revised = Publisher(store).publish(schema.id, "1d", source)["entries"][0]
     assert revised["version"] == 2 and revised["file"] == day.file
     assert immutable_file(data_root, day).read_bytes() == original
-    assert get_price(store, STOCK[0], DAYS[0], DAYS[0], fields=["close"]).iloc[0, 0] == 20.5
+    assert get_price(STOCK[0], DAYS[0], DAYS[0], fields=["close"], data_dir=store.root).iloc[0, 0] == 20.5
     path = data_root / revised["file"]
     with path.open("r+b") as f:
         f.write(b"BROKEN")
     with pytest.raises(MissingDataError, match="unverified|verified|changed"):
-        get_price(store, STOCK[0], DAYS[0], DAYS[0])
+        get_price(STOCK[0], DAYS[0], DAYS[0], data_dir=store.root)
     assert (
         inspect_file(data_root, store.entries(schema.id, "1d", DAYS[0], DAYS[0])[0], schema)["file"]
         == "damaged"
@@ -143,7 +144,7 @@ def test_future_night_partition_offline_price_query(data_root):
     night = sample_frame("future", [DAYS[1]], frequency="1m", night=True)
     result = Publisher(store).publish(schema.id, "1m", night)
     assert result["entries"][0]["trading_date"] == DAYS[1]
-    prices = get_price(store, FUTURE[0], DAYS[1], DAYS[1], dataset=schema.id, frequency="1m")
+    prices = get_price(FUTURE[0], DAYS[1], DAYS[1], dataset=schema.id, frequency="1m", data_dir=store.root)
     assert prices.columns.tolist() == list(schema.fields_for("1m")) and len(prices) == 1
     assert str(prices.datetime.iloc[0].date()) == DAYS[0]
 
@@ -151,8 +152,8 @@ def test_future_night_partition_offline_price_query(data_root):
 def test_query_distinguishes_missing_symbol_and_legal_absence(data_root):
     store, _, _ = setup_store(data_root)
     with pytest.raises(MissingDataError, match="no local records"):
-        get_price(store, "999999.SZ", DAYS[0], DAYS[1], fields=["close"])
-    legal = get_price(store, "000001.SZ", DAYS[0], DAYS[1], fields=["close"])
+        get_price("999999.SZ", DAYS[0], DAYS[1], fields=["close"], data_dir=store.root)
+    legal = get_price("000001.SZ", DAYS[0], DAYS[1], fields=["close"], data_dir=store.root)
     assert legal.empty and len(legal.attrs["legal_absences"]) == 2
 
 

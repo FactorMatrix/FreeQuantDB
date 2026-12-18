@@ -1,4 +1,4 @@
-package org.freequantdb.core.catalog;
+package org.freequantdb.modules.catalog.service;
 
 import java.io.IOException;
 import java.time.Duration;

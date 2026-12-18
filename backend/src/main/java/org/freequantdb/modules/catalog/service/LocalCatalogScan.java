@@ -1,10 +1,13 @@
-package org.freequantdb.core.catalog;
+package org.freequantdb.modules.catalog.service;
+
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.catalog.model.CalendarEvidence;
+import org.freequantdb.modules.catalog.model.CatalogManifest;
+import org.freequantdb.modules.query.service.MarketDefinitions;
+import org.freequantdb.modules.storage.model.LocalFileEvidence;
 
 import jakarta.annotation.PreDestroy;
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.query.MarketDefinitions;
-import org.freequantdb.core.storage.LocalFileEvidence;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;

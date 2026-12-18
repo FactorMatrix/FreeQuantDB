@@ -1,4 +1,4 @@
-package org.freequantdb.core.network;
+package org.freequantdb.infrastructure.network;
 
 import java.net.InetAddress;
 import java.net.UnknownHostException;

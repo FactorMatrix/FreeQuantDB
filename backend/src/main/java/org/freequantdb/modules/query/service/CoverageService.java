@@ -1,4 +1,4 @@
-package org.freequantdb.core.coverage;
+package org.freequantdb.modules.query.service;
 
 import java.time.LocalDate;
 import java.time.YearMonth;

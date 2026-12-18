@@ -1,4 +1,4 @@
-package org.freequantdb.core.management;
+package org.freequantdb.modules.download.vo;
 
 import java.util.LinkedHashMap;
 import java.util.List;

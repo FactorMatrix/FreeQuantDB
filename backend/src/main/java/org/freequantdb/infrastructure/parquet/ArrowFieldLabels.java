@@ -1,4 +1,4 @@
-package org.freequantdb.core.query;
+package org.freequantdb.infrastructure.parquet;
 
 import org.apache.arrow.vector.types.pojo.ArrowType;
 import org.apache.arrow.vector.types.pojo.Field;
@@ -7,8 +7,8 @@ import java.util.Locale;
 import java.util.stream.Collectors;
 
 /** Public physical type labels used by the workbench for independently authored descriptors. */
-final class ArrowFieldLabels {
-    static String label(Field field) {
+public final class ArrowFieldLabels {
+    public static String label(Field field) {
         var type = field.getType();
         if (type instanceof ArrowType.Int n)
             return (n.getIsSigned() ? "int" : "uint") + n.getBitWidth();

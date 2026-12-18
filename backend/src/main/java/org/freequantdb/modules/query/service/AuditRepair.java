@@ -1,13 +1,14 @@
-package org.freequantdb.core.query;
+package org.freequantdb.modules.query.service;
 
-import static org.freequantdb.core.query.AuditCoverage.*;
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.download.repository.TaskStorage;
+import org.freequantdb.modules.storage.model.LocalFileEvidence;
+import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
+import org.freequantdb.modules.storage.service.LocalMaintenance;
 
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.management.LocalMaintenance;
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.storage.InventoryQueryStorage;
-import org.freequantdb.core.storage.LocalFileEvidence;
-import org.freequantdb.core.storage.TaskStorage;
+import static org.freequantdb.modules.query.service.AuditCoverage.*;
+
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;

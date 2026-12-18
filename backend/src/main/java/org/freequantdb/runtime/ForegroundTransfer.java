@@ -1,6 +1,8 @@
-package org.freequantdb.core.runtime;
+package org.freequantdb.runtime;
 
-import org.freequantdb.core.runtime.LocalRuntime.Root;
+import org.freequantdb.modules.download.dto.TaskCommand;
+
+import org.freequantdb.runtime.LocalRuntime.Root;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -71,27 +73,133 @@ public final class ForegroundTransfer {
         return result;
     }
 
-    /** One root lock, scheduler and native queue per process. No arbitrary task is resumed on startup. */
+    /** A single native queue and scheduler for the locked root. */
     final class Engine implements AutoCloseable {
         private final Root root;
         final Map<String,Object> settings;
         final String scheduler = UUID.randomUUID().toString();
         private final Map<String,Object> queue = new HashMap<>();
-        private final List<?> peers;
+        private List<?> peers;
+        boolean seeding;
+        ResidentNetwork network;
+        Long providerParent;
+        boolean rescan;
+        Map<String,Object> provision = Map.of("status","stopped");
+        List<?> issues = List.of();
         private final Set<String> pending = new LinkedHashSet<>();
         private long connect;
         private String session;
 
         Engine(Root root) {
             this.root = root;
-            settings = root.settings();
-            peers = ((List<Map<String,Object>>)settings.get("peer_nodes")).stream()
-                    .filter(p -> Boolean.TRUE.equals(p.get("enabled")))
-                    .map(p -> Map.of("host",p.get("ip"),"port",p.get("port"))).toList();
+            settings = new HashMap<>(root.settings());
+            refreshNodes();
             queue.put("scheduler",scheduler);
             queue.put("owner",scheduler);
             for (String key : List.of("max_active","max_retries","retry_interval")) queue.put(key,settings.get(key));
-            root.storage("jobs.scheduler_open",Map.of("root",root.path(),"callback",scheduler,"standalone",true));
+            root.storage("jobs.scheduler_open",Map.of("root",root.path(),"callback",scheduler));
+        }
+
+        void overlayPeers(List<Map<String,Object>> peers) {
+            settings.putAll(root.updateSettings(Map.of("peer_nodes",peers)));
+            refreshNodes();
+        }
+
+        void refreshNodes() {
+            peers = ((List<Map<String,Object>>)settings.get("peer_nodes")).stream()
+                    .filter(p -> Boolean.TRUE.equals(p.get("enabled")))
+                    .map(p -> Map.of("host",p.get("ip"),"port",p.get("port"))).toList();
+        }
+
+        synchronized Object peer(String op, Map<String,Object> body) {
+            boolean node = op.startsWith("peers_");
+            if (!op.endsWith("_list")) {
+                String action = op.endsWith("_remove") ? "remove" : op.endsWith("_enable") ? "enable" : "set";
+                var item = new HashMap<>(body);
+                if (action.equals("set")) {
+                    item.putIfAbsent("enabled",true);
+                    if (node) item.putIfAbsent("note","");
+                }
+                settings.putAll(root.changePeer(node ? "nodes" : "priority",action,item));
+                refreshNodes();
+            }
+            if (node) return Map.of("nodes",settings.get("peer_nodes"));
+            if (session != null) return runtime.call(op.endsWith("_list") ? "bt.session.priority_view" : "bt.session.priority_set",
+                    Map.of("session",session,"priority_rules",settings.get("priority_rules")));
+            return runtime.call("peers.priority_view",Map.of("active",false,"rules",settings.get("priority_rules"),
+                    "global_upload_limit",settings.get("upload_limit")));
+        }
+
+        synchronized Object provider(boolean enable, Map<String,Object> options) {
+            if (!enable) {
+                if (options.get("parent_pid") instanceof Number pid && !Objects.equals(providerParent,pid.longValue()))
+                    throw new IllegalArgumentException("Another foreground process owns this provider");
+                seeding = false;
+                providerParent = null;
+                if (session != null) root.storage("seeding.reconcile_inventory", Map.of(
+                        "root",root.path(),"session",session,"verifying",List.of(),"authorized",ids(),
+                        "blocked",List.of(),"automatic",false));
+                provision = Map.of("status","stopped");
+                return provision;
+            }
+            if (options.containsKey("listen") && !Objects.equals(settings.get("listen"),options.get("listen")))
+                throw new IllegalArgumentException("Change the saved listener before starting the service");
+            Map<String,Object> plan = runtime.call("seeding.setup",Map.of("options",options,"current",settings));
+            var next = new LinkedHashMap<>(settings);
+            if (plan.get("settings") instanceof Map<?,?> overrides) next.putAll((Map<String,Object>)overrides);
+            var candidate = root.scanSeeds(next);
+            try {
+                if (((Number)candidate.get("eligible")).intValue() == 0)
+                    return Map.of("enabled",false,"eligible",0,"issues",candidate.get("issues"));
+                String active = session();
+                if (plan.get("settings") instanceof Map<?,?> updates)
+                    settings.putAll(root.updateSettings((Map<String,Object>)updates));
+                runtime.call("bt.session.upload_policy",Map.of("session",active,"seed_limit",settings.get("upload_limit")));
+                Map<String,Object> listener = runtime.call("bt.session.listener", Map.of("session",active));
+                providerParent = options.get("parent_pid") instanceof Number pid ? pid.longValue() : null;
+                seeding = true;
+                rescan = true;
+                return Map.of("enabled",true,"eligible",candidate.get("eligible"),"listen_port",listener.get("listen_port"));
+            } finally {
+                runtime.call("seeding.release_inventory",Map.of("snapshot",candidate.get("snapshot")));
+            }
+        }
+
+        String activeSession() { return session; }
+
+        synchronized Object control(TaskCommand command) {
+            for (String id : command.ids())
+                if (root.storage("storage.task_get", Map.of("id",id)) == null)
+                    throw new IllegalArgumentException("Unknown task");
+            var tasks = new ArrayList<Object>();
+            for (String id : command.ids()) {
+                var request = new HashMap<String,Object>();
+                request.put("id",id);
+                request.put("session",session);
+                request.put("authorized",pending.contains(id));
+                request.put("operation",command.operation().name());
+                Map<String,Object> result = root.storage("downloads.control_attempt",request);
+                if (Boolean.TRUE.equals(result.get("authorize"))) pending.add(id);
+                else pending.remove(id);
+                tasks.add(result.get("task"));
+            }
+            queue.put("ids",ids());
+            return tasks.size() == 1 ? tasks.get(0) : Map.of("tasks",tasks,"task_ids",command.ids());
+        }
+
+        synchronized Object configure(Map<String,Object> changes) {
+            if (!Set.of("upload_limit","download_limit","connections_limit","peer_timeout","retry_interval",
+                    "max_active","max_retries","hot_set_size","legacy_rotation","network_profile").containsAll(changes.keySet()))
+                throw new IllegalArgumentException("Unsupported live setting");
+            settings.putAll(root.updateSettings(changes));
+            for (String key : List.of("max_active","max_retries","retry_interval")) queue.put(key,settings.get(key));
+            if (session != null) {
+                runtime.call("bt.session.upload_policy",Map.of("session",session,"seed_limit",settings.get("upload_limit")));
+                runtime.call("bt.session.apply",Map.of("session",session,"settings",Map.of(
+                        "download_rate_limit",settings.get("download_limit"),"connections_limit",settings.get("connections_limit"),
+                        "network_profile",settings.get("network_profile"))));
+            }
+            return new LinkedHashMap<>(settings);
         }
 
         String session() {
@@ -121,7 +229,7 @@ public final class ForegroundTransfer {
             if (pending.isEmpty()) return false;
             boolean changed = false;
             for (var task : states()) {
-                if (org.freequantdb.core.management.DownloadManagement.needsAuthorization(task.get("status"))) continue;
+                if (org.freequantdb.modules.download.service.DownloadManagement.needsAuthorization(task.get("status"))) continue;
                 var id = (String)task.get("id");
                 pending.remove(id);
                 changed = true;
@@ -146,9 +254,13 @@ public final class ForegroundTransfer {
             queue.remove("ids");
             for (var error : ((Map<String,String>)state.get("errors")).entrySet())
                 if (pending.contains(error.getKey())) fail(root,queue,error.getKey(),error.getValue(),false);
-            root.advance(session,ids,settings);
-            if (now >= connect && !peers.isEmpty()) {
-                runtime.call("bt.session.connect",Map.of("session",session,"peers",peers));
+            root.advance(session,ids,settings,seeding);
+            if (now >= connect) {
+                var targets = new ArrayList<Object>(peers);
+                if (network != null) for (var peer : network.endpoints())
+                    targets.add(Map.of("host",peer.get(0),"port",peer.get(1)));
+                if (!targets.isEmpty())
+                    runtime.call("bt.session.connect",Map.of("session",session,"peers",targets));
                 connect = now + 1_000_000_000L;
             }
             return state;

@@ -1,6 +1,11 @@
 package org.freequantdb;
 
+import org.freequantdb.interfaces.http.NativeBridge;
 import org.freequantdb.interfaces.sdk.CoreRequest;
+import org.freequantdb.interfaces.sdk.ManagementController;
+import org.freequantdb.modules.catalog.controller.CatalogController;
+import org.freequantdb.modules.easytier.service.EasyTierCrashReaper;
+
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -13,10 +18,6 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.freequantdb.core.catalog.CatalogController;
-import org.freequantdb.core.gateway.NativeBridge;
-import org.freequantdb.core.management.ManagementController;
-import org.freequantdb.core.network.easytier.EasyTierCrashReaper;
 import org.springframework.boot.Banner;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -38,16 +39,20 @@ public class CoreApplication {
                 .logStartupInfo(false).run(args);
              var input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8))) {
             var mapper = context.getBean(ObjectMapper.class);
+            if (args.length == 2 && args[0].equals("overlay-worker")) {
+                context.getBean(org.freequantdb.runtime.ResidentService.class).overlay(args[1],input,responses);
+                return;
+            }
             if (args.length > 0 && java.util.Set.of("provider","service").contains(args[0])) {
-                context.getBean(org.freequantdb.core.runtime.ResidentService.class).run(args,responses);
+                context.getBean(org.freequantdb.runtime.ResidentService.class).run(args,responses);
                 return;
             }
             if (args.length > 0 && !args[0].equals("mcp")) {
-                context.getBean(org.freequantdb.core.cli.TransferCli.class).run(args,responses);
+                context.getBean(org.freequantdb.interfaces.cli.TransferCli.class).run(args,responses);
                 return;
             }
             if (args.length > 0) {
-                context.getBean(org.freequantdb.core.mcp.McpServer.class).serve(args, input, responses);
+                context.getBean(org.freequantdb.interfaces.mcp.McpServer.class).serve(args, input, responses);
                 return;
             }
             var nativeBridge = context.getBean(NativeBridge.class);

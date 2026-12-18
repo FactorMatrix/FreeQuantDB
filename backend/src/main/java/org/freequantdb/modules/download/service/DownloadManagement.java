@@ -1,4 +1,6 @@
-package org.freequantdb.core.management;
+package org.freequantdb.modules.download.service;
+
+import org.freequantdb.interfaces.sdk.ManagementDomain;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -30,7 +32,7 @@ public class DownloadManagement implements ManagementDomain {
 
     public static boolean needsAuthorization(Object status) { return WORK.contains(status); }
 
-    static boolean inProgress(Object status) {
+    public static boolean inProgress(Object status) {
         return WORK.contains(status) || "validating".equals(status) || "moving".equals(status);
     }
 

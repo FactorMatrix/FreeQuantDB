@@ -1,4 +1,6 @@
-package org.freequantdb.core.management;
+package org.freequantdb.modules.catalog.service;
+
+import org.freequantdb.interfaces.sdk.ManagementDomain;
 
 import java.util.*;
 import org.springframework.stereotype.Service;

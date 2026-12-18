@@ -80,7 +80,7 @@ jobs:
           FQDB_AUTOSTART: '0'
         run: |
           if [[ "$RUNNER_OS" == Linux ]]; then
-            docker run --rm -i --network none fqdb-core-test python - < scripts/check_bundled_runtime.py
+            bash scripts/check_java_container.sh fqdb-core-test
           else
             python scripts/check_bundled_runtime.py
           fi

@@ -1,6 +1,7 @@
-package org.freequantdb.core.catalog;
+package org.freequantdb.modules.catalog.model;
 
-import org.freequantdb.core.management.ManagementDomain;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;

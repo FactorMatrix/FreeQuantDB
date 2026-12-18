@@ -1,12 +1,13 @@
-package org.freequantdb.core.cli;
+package org.freequantdb.interfaces.cli;
+
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.runtime.ForegroundTransfer;
+import org.freequantdb.runtime.LocalRuntime;
+import org.freequantdb.runtime.TransferWait;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.runtime.ForegroundTransfer;
-import org.freequantdb.core.runtime.LocalRuntime;
-import org.freequantdb.core.runtime.TransferWait;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 
@@ -77,6 +78,13 @@ public final class TransferCli implements ManagementDomain {
                     fqdb service run [-d DIRECTORY]
                     fqdb provider run [-d DIRECTORY]
                     fqdb mcp [-d DIRECTORY]""");
+            return;
+        }
+        if (args.equals(List.of("gateway","--url-only")) || args.equals(List.of("gateway"))) {
+            var root = runtime.getObject().open(directory,null);
+            var endpoint = root.endpoint();
+            Map<String,Object> ticket = root.exchange(endpoint,"/api/action/gateway_open",Map.of());
+            output.println(endpoint.get("url") + "/?session=" + ticket.get("session_id"));
             return;
         }
         String command = args.remove(0);
@@ -150,7 +158,7 @@ public final class TransferCli implements ManagementDomain {
             if (endpoint!=null) return root.exchange(endpoint,"/api/status",null);
             boolean inUse;
             try (var lock = root.lock()) { inUse = false; }
-            catch (org.freequantdb.core.storage.RootFileLock.Busy busy) { inUse = true; }
+            catch (org.freequantdb.infrastructure.sqlite.RootFileLock.Busy busy) { inUse = true; }
             var status = new LinkedHashMap<String,Object>();
             status.put("data_dir",root.path());
             status.put("service_running",false);

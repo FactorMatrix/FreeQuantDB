@@ -1,4 +1,4 @@
-package org.freequantdb.core.query;
+package org.freequantdb.infrastructure.parquet;
 
 import org.apache.arrow.vector.types.pojo.ArrowType;
 import org.apache.arrow.vector.types.pojo.Field;
@@ -27,12 +27,12 @@ import java.util.Locale;
 import java.util.UUID;
 
 /** Convert projected Parquet values to the JSON types the workbench can represent exactly. */
-final class ParquetJson {
+public final class ParquetJson {
     private static final BigInteger JSON_INT_LIMIT = BigInteger.ONE.shiftLeft(53);
     private static final DateTimeFormatter SECONDS = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss");
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss");
 
-    static Object get(Group row, int column, Type type, Field arrow) {
+    public static Object get(Group row, int column, Type type, Field arrow) {
         int count = row.getFieldRepetitionCount(column);
         if (type.isRepetition(Type.Repetition.REPEATED)) {
             var entries = new ArrayList<Object>(count);
@@ -151,7 +151,7 @@ final class ParquetJson {
         return result;
     }
 
-    static boolean timestamp(Type type) {
+    public static boolean timestamp(Type type) {
         return type.getLogicalTypeAnnotation() instanceof LogicalTypeAnnotation.TimestampLogicalTypeAnnotation;
     }
 
@@ -159,13 +159,13 @@ final class ParquetJson {
         return type.getLogicalTypeAnnotation() instanceof LogicalTypeAnnotation.DateLogicalTypeAnnotation;
     }
 
-    static ZoneId zone(Field arrow, LogicalTypeAnnotation.TimestampLogicalTypeAnnotation time) {
+    public static ZoneId zone(Field arrow, LogicalTypeAnnotation.TimestampLogicalTypeAnnotation time) {
         if (arrow != null && arrow.getType() instanceof ArrowType.Timestamp stamp)
             return stamp.getTimezone() == null ? null : ZoneId.of(stamp.getTimezone());
         return time.isAdjustedToUTC() ? ZoneOffset.UTC : null;
     }
 
-    static Instant instant(long time, LogicalTypeAnnotation.TimeUnit unit) {
+    public static Instant instant(long time, LogicalTypeAnnotation.TimeUnit unit) {
         long perSecond = 1_000_000_000 / nanosPerTick(unit);
         return Instant.ofEpochSecond(Math.floorDiv(time, perSecond), Math.floorMod(time, perSecond) * nanosPerTick(unit));
     }

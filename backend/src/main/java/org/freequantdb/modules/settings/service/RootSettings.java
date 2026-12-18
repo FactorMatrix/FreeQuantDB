@@ -1,9 +1,9 @@
-package org.freequantdb.core.management;
+package org.freequantdb.modules.settings.service;
+
+import org.freequantdb.infrastructure.filesystem.FileOperations;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.freequantdb.core.files.FileOperations;
-
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
@@ -153,7 +153,7 @@ public final class RootSettings {
             if (!(n.get("enabled") instanceof Boolean)) throw new IllegalArgumentException("Peer enabled must be a boolean");
             if (!(n.get("note") instanceof String note) || note.codePointCount(0, note.length()) > 240)
                 throw new IllegalArgumentException("Peer note must be a string of at most 240 characters");
-            String ip = org.freequantdb.core.network.IpAddress.canonical(n.get("ip"));
+            String ip = org.freequantdb.infrastructure.network.IpAddress.canonical(n.get("ip"));
             if (!seen.add(List.of(ip, port))) throw new IllegalArgumentException("Duplicate peer node");
             normalized.add(Map.of("ip", ip, "port", port, "note", note, "enabled", n.get("enabled")));
         }

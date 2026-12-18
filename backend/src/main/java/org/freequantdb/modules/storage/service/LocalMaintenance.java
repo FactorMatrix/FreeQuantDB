@@ -1,4 +1,7 @@
-package org.freequantdb.core.management;
+package org.freequantdb.modules.storage.service;
+
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.download.service.DownloadManagement;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;

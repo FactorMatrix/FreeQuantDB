@@ -1,4 +1,5 @@
 ARG CORE_SOURCE=compiled-core
+ARG RUNTIME_SOURCE=core-runtime
 FROM maven:3.9-eclipse-temurin-17 AS jdk
 WORKDIR /core
 
@@ -74,14 +75,15 @@ EXPOSE 8787/tcp 46881/tcp 46881/udp
 CMD ["python", "-m", "fqdb"]
 
 # Default runtime: standalone Java resident service.
+FROM ${RUNTIME_SOURCE} AS selected-runtime
 FROM debian:trixie-slim AS java-runtime
-RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*
-COPY --from=core-runtime /core/runtime /opt/fqdb/runtime
+COPY --from=selected-runtime /core/runtime /opt/fqdb/runtime
 COPY --from=selected-core /fqdb-core.jar /opt/fqdb/fqdb-core.jar
 RUN groupadd --gid 10001 fqdb && \
     useradd --uid 10001 --gid fqdb --create-home fqdb && \
     install -d -o fqdb -g fqdb /data /home/fqdb/.config/fqdb && \
     /opt/fqdb/runtime/bin/java -version
+RUN printf '%s\n' '#!/bin/sh' 'exec /opt/fqdb/runtime/bin/java -XX:+ExitOnOutOfMemoryError -jar /opt/fqdb/fqdb-core.jar "$@"' > /usr/local/bin/fqdb && chmod 755 /usr/local/bin/fqdb
 ENV FQDB_DATA_DIR=/data FQDB_CONTAINER=1
 USER fqdb:fqdb
 WORKDIR /home/fqdb

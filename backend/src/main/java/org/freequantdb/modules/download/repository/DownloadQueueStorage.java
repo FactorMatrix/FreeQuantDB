@@ -1,9 +1,10 @@
-package org.freequantdb.core.storage;
+package org.freequantdb.modules.download.repository;
+
+import org.freequantdb.infrastructure.sqlite.SqliteAccess;
+import org.freequantdb.modules.download.service.DownloadManagement;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.freequantdb.core.management.DownloadManagement;
-
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.SQLException;

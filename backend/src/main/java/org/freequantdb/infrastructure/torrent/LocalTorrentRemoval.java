@@ -1,4 +1,4 @@
-package org.freequantdb.core.torrent;
+package org.freequantdb.infrastructure.torrent;
 
 import org.springframework.stereotype.Component;
 import java.nio.file.Path;

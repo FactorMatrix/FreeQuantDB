@@ -1,8 +1,9 @@
-package org.freequantdb.core.network.easytier;
+package org.freequantdb.modules.easytier.service;
 
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.network.NetworkProfiles;
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.infrastructure.network.NetworkProfiles;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -18,7 +19,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
-import static org.freequantdb.core.network.easytier.EasyTierHostProfileFiles.Document;
+import static org.freequantdb.modules.easytier.service.EasyTierHostProfileFiles.Document;
 
 /** Stores the editable host and isolated CLI profiles. Management reads never open a referenced credential. */
 @Service
@@ -106,7 +107,7 @@ final class EasyTierManagedNetworks implements ManagementDomain {
         result.put("profile", profile);
         result.put("supported", c.linux());
         String command = c.linux() && profile != null && error == null
-                ? "sudo " + shellArg(c.interpreter()) + " -I -m fqdb easytier run --config " + shellArg(path.toString()) : null;
+                ? (c.interpreter() == null ? "sudo fqdb" : "sudo " + shellArg(c.interpreter()) + " -I -m fqdb") + " easytier run --config " + shellArg(path.toString()) : null;
         result.put("command", command);
         result.put("public_config", files.summary(publicInfo));
         if (error != null) result.put("error", error);

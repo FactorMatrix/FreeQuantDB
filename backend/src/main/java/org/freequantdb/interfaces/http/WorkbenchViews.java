@@ -1,11 +1,12 @@
 package org.freequantdb.interfaces.http;
 
-import org.freequantdb.core.catalog.CatalogInspection;
-import org.freequantdb.core.storage.TaskStorage;
-import org.freequantdb.core.torrent.TransferWorker;
-import org.freequantdb.core.management.DownloadManagement;
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.management.TaskView;
+import org.freequantdb.infrastructure.torrent.TransferWorker;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.catalog.service.CatalogInspection;
+import org.freequantdb.modules.download.repository.TaskStorage;
+import org.freequantdb.modules.download.service.DownloadManagement;
+import org.freequantdb.modules.download.vo.TaskView;
+
 import org.springframework.stereotype.Service;
 
 import java.util.HashMap;

@@ -1,6 +1,7 @@
-package org.freequantdb.core.torrent;
+package org.freequantdb.infrastructure.torrent;
 
-import org.freequantdb.core.storage.WorkerRoot;
+import org.freequantdb.infrastructure.sqlite.WorkerRoot;
+
 import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.file.*;

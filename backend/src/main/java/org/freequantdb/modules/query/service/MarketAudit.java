@@ -1,19 +1,20 @@
-package org.freequantdb.core.query;
+package org.freequantdb.modules.query.service;
 
-import static org.freequantdb.core.query.AuditCoverage.*;
-import static org.freequantdb.core.query.MaintenancePlan.id;
-import static org.freequantdb.core.query.MaintenancePlan.sparse;
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.infrastructure.sqlite.SnapshotFiles;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.download.repository.TaskStorage;
+import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
+
+import static org.freequantdb.modules.query.service.AuditCoverage.*;
+import static org.freequantdb.modules.query.service.MaintenancePlan.id;
+import static org.freequantdb.modules.query.service.MaintenancePlan.sparse;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import jakarta.annotation.PreDestroy;
 
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.storage.InventoryQueryStorage;
-import org.freequantdb.core.storage.SnapshotFiles;
-import org.freequantdb.core.storage.TaskStorage;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;

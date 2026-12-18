@@ -1,7 +1,9 @@
-package org.freequantdb.core.catalog;
+package org.freequantdb.modules.catalog.model;
 
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.torrent.MagnetParser;
+import org.freequantdb.infrastructure.torrent.MagnetParser;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.catalog.service.CatalogPresentation;
+
 import org.springframework.stereotype.Service;
 
 import java.math.BigInteger;
@@ -94,7 +96,7 @@ public class CatalogManifest implements ManagementDomain {
         };
     }
 
-    static void require(boolean yes, String error) {
+    public static void require(boolean yes, String error) {
         if (!yes) throw new IllegalArgumentException(error);
     }
 
@@ -123,7 +125,7 @@ public class CatalogManifest implements ManagementDomain {
     }
 
     @SuppressWarnings("unchecked")
-    static Map<String, Object> map(Object value) {
+    public static Map<String, Object> map(Object value) {
         return (Map<String, Object>) value;
     }
 
@@ -177,7 +179,7 @@ public class CatalogManifest implements ManagementDomain {
         return result;
     }
 
-    static LocalDate date(Object v) {
+    public static LocalDate date(Object v) {
         if (!matches(DATE, v) || ((String) v).startsWith("0000")) return null;
         try {
             return LocalDate.parse((String) v);
@@ -186,9 +188,9 @@ public class CatalogManifest implements ManagementDomain {
         }
     }
 
-    static final String ROLLUP_FORMAT = "fqdb-parquet-v1";
-    static final String ROLLUP_ARROW = "26.0.1";
-    static final int ROLLUP_PIECE_SIZE = 262144;
+    public static final String ROLLUP_FORMAT = "fqdb-parquet-v1";
+    public static final String ROLLUP_ARROW = "26.0.1";
+    public static final int ROLLUP_PIECE_SIZE = 262144;
 
     public record Period(String kind, LocalDate start, LocalDate end) {}
 
@@ -251,7 +253,7 @@ public class CatalogManifest implements ManagementDomain {
         return identity(p.substring(0, p.length() - 11));
     }
 
-    static void labels(Object value) {
+    public static void labels(Object value) {
         var input =
                 fields(
                         value,
@@ -269,7 +271,7 @@ public class CatalogManifest implements ManagementDomain {
                     "Catalog " + e.getKey() + " labels must map scope codes to display strings");
     }
 
-    static Map<String, Object> dataset(Object path, Object payload) {
+    public static Map<String, Object> dataset(Object path, Object payload) {
         var id = new LinkedHashMap<>(datasetIdentity(path));
         var d =
                 fields(
@@ -334,7 +336,7 @@ public class CatalogManifest implements ManagementDomain {
         return id;
     }
 
-    static List<?> rollup(Object parent, Object recipe) {
+    public static List<?> rollup(Object parent, Object recipe) {
         require(
                 parent instanceof String p && (p.length() == 4 || p.length() == 6),
                 "Rollups require a year or month parent");
@@ -390,7 +392,7 @@ public class CatalogManifest implements ManagementDomain {
         return ChronoUnit.DAYS.between(p.start, p.end) + 1;
     }
 
-    static Map<String, Object> parsePackage(Map<String, Object> a) {
+    public static Map<String, Object> parsePackage(Map<String, Object> a) {
         var loc = fromPath(a.get("path"));
         var range = loc.range;
         var p =
@@ -492,7 +494,7 @@ public class CatalogManifest implements ManagementDomain {
         return result;
     }
 
-    static void root(Object raw) {
+    public static void root(Object raw) {
         var p =
                 fields(
                         raw,

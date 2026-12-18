@@ -1,13 +1,18 @@
-package org.freequantdb.core.catalog;
+package org.freequantdb.modules.publication.service;
+
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.infrastructure.filesystem.FileOperations;
+import org.freequantdb.infrastructure.sqlite.SnapshotFiles;
+import org.freequantdb.infrastructure.torrent.TorrentJobs;
+import org.freequantdb.infrastructure.torrent.TorrentValidation;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.catalog.model.CatalogManifest;
+import org.freequantdb.modules.catalog.service.CatalogEdits;
+import org.freequantdb.modules.catalog.service.CatalogTransactions;
+import org.freequantdb.modules.catalog.service.LocalCatalogFiles;
+import org.freequantdb.modules.query.service.ParquetEvidenceService;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.freequantdb.core.files.FileOperations;
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.query.ParquetEvidenceService;
-import org.freequantdb.core.storage.SnapshotFiles;
-import org.freequantdb.core.torrent.TorrentJobs;
-import org.freequantdb.core.torrent.TorrentValidation;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -15,7 +20,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.*;
 import java.util.*;
 
-import static org.freequantdb.core.catalog.CatalogPresentation.object;
+import static org.freequantdb.modules.catalog.service.CatalogPresentation.object;
 
 /** Compute receipts and publish a verified immutable package while the caller holds the catalog lock. */
 @Service

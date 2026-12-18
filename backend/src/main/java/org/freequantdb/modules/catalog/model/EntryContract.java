@@ -1,11 +1,13 @@
-package org.freequantdb.core.catalog;
+package org.freequantdb.modules.catalog.model;
 
-import static org.freequantdb.core.catalog.CatalogManifest.require;
+import org.freequantdb.infrastructure.torrent.MagnetParser;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.catalog.service.CatalogPresentation;
+import org.freequantdb.modules.query.service.MarketDefinitions;
+import org.freequantdb.modules.storage.repository.RegistryStorage;
 
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.query.MarketDefinitions;
-import org.freequantdb.core.torrent.MagnetParser;
-import org.freequantdb.core.storage.RegistryStorage;
+import static org.freequantdb.modules.catalog.model.CatalogManifest.require;
+
 import org.springframework.stereotype.Service;
 
 import java.util.*;

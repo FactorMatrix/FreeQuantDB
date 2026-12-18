@@ -1,8 +1,8 @@
-package org.freequantdb.core.network.easytier;
+package org.freequantdb.modules.easytier.service;
+
+import org.freequantdb.interfaces.sdk.ManagementDomain;
 
 import jakarta.annotation.PreDestroy;
-import org.freequantdb.core.management.EasyTierRoutes;
-import org.freequantdb.core.management.ManagementDomain;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;

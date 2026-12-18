@@ -1,4 +1,6 @@
-package org.freequantdb.core.torrent;
+package org.freequantdb.infrastructure.torrent;
+
+import org.freequantdb.infrastructure.network.PeerPolicy;
 
 import com.frostwire.jlibtorrent.Address;
 import com.frostwire.jlibtorrent.Sha1Hash;
@@ -9,8 +11,6 @@ import com.frostwire.jlibtorrent.swig.peer_info;
 import com.frostwire.jlibtorrent.swig.peer_info_vector;
 import com.frostwire.jlibtorrent.swig.session_handle;
 import com.frostwire.jlibtorrent.swig.settings_pack;
-import org.freequantdb.core.management.PeerPolicy;
-
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;

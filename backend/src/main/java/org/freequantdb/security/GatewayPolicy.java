@@ -1,16 +1,17 @@
 package org.freequantdb.security;
 
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import org.freequantdb.core.management.ManagementDomain;
 import org.springframework.stereotype.Service;
 
 /** Shared by local API clients and the workbench. Transports supply socket facts, never authorization decisions. */
 @Service
 public class GatewayPolicy implements ManagementDomain {
-    private static final Set<String> LOCAL_FILES = Set.of("local_delete", "local_delete_preview");
+    private static final Set<String> LOCAL_FILES = Set.of("local_delete", "local_delete_preview", "catalog_describe", "catalog_import");
     private static final Set<String> EASYTIER_HOST = Set.of(
             "easytier_profile_get", "easytier_profile_save",
             "easytier_network_list", "easytier_network_get", "easytier_network_save", "easytier_host_status",
@@ -78,7 +79,7 @@ public class GatewayPolicy implements ManagementDomain {
         boolean seed = peer != null && ((Collection<?>) args.getOrDefault("seedPeers", List.of())).contains(peer);
         if (path.startsWith("/api/action/")) {
             var name = path.substring("/api/action/".length()).replaceFirst("/+$", "");
-            if (LOCAL_FILES.contains(name) && !local || EASYTIER_HOST.contains(name) && container
+            if (LOCAL_FILES.contains(name) && !local || EASYTIER_HOST.contains(name) && !local
                     || SEED_CONTROL.contains(name) && !seed) {
                 return Map.of("status", 404, "body", Map.of("detail", "Not Found"));
             }

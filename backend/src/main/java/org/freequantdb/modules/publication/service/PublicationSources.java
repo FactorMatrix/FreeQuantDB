@@ -1,9 +1,13 @@
-package org.freequantdb.core.catalog;
+package org.freequantdb.modules.publication.service;
 
-import org.freequantdb.core.files.FileOperations;
-import org.freequantdb.core.storage.InventoryQueryStorage;
-import org.freequantdb.core.storage.LocalFileEvidence;
-import org.freequantdb.core.storage.SnapshotFiles;
+import org.freequantdb.infrastructure.filesystem.FileOperations;
+import org.freequantdb.infrastructure.sqlite.SnapshotFiles;
+import org.freequantdb.modules.catalog.model.CatalogManifest;
+import org.freequantdb.modules.catalog.service.CatalogPresentation;
+import org.freequantdb.modules.catalog.service.LocalCatalogFiles;
+import org.freequantdb.modules.storage.model.LocalFileEvidence;
+import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
+
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;

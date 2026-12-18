@@ -1,10 +1,13 @@
-package org.freequantdb.core.query;
+package org.freequantdb.modules.query.service;
 
-import org.freequantdb.core.catalog.LocalCatalogFiles;
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.storage.LocalFileEvidence;
-import org.freequantdb.core.storage.RegistryStorage;
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.catalog.service.LocalCatalogFiles;
+import org.freequantdb.modules.query.dto.SdkRequests;
+import org.freequantdb.modules.query.vo.MarketRegistryView;
+import org.freequantdb.modules.storage.model.LocalFileEvidence;
+import org.freequantdb.modules.storage.repository.RegistryStorage;
+
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;

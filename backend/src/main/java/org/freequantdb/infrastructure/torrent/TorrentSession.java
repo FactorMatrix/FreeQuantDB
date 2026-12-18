@@ -1,4 +1,8 @@
-package org.freequantdb.core.torrent;
+package org.freequantdb.infrastructure.torrent;
+
+import org.freequantdb.infrastructure.network.PeerPolicy;
+import org.freequantdb.modules.download.service.TorrentPolicy;
+import org.freequantdb.modules.seeding.service.SeedingManagement;
 
 import com.frostwire.jlibtorrent.AddTorrentParams;
 import com.frostwire.jlibtorrent.Address;
@@ -14,10 +18,6 @@ import com.frostwire.jlibtorrent.TorrentStatus;
 import com.frostwire.jlibtorrent.Vectors;
 import com.frostwire.jlibtorrent.alerts.*;
 import com.frostwire.jlibtorrent.swig.*;
-import org.freequantdb.core.management.PeerPolicy;
-import org.freequantdb.core.management.SeedingManagement;
-import org.freequantdb.core.management.TorrentPolicy;
-
 import java.io.IOException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
@@ -44,7 +44,7 @@ final class TorrentSession implements AutoCloseable {
 
     private final TorrentPolicy policy;
     private final Path configuredRoot;
-    private final org.freequantdb.core.storage.WorkerRoot rootGuard;
+    private final org.freequantdb.infrastructure.sqlite.WorkerRoot rootGuard;
     private final Path root;
     private final session nativeSession;
     private final SessionHandle sessionHandle;
@@ -186,7 +186,7 @@ final class TorrentSession implements AutoCloseable {
                 : new DhtBudget(this.networkProfile.dhtBudgetRate(), this.networkProfile.dhtBudgetCapacity());
         configuredRoot = root.toAbsolutePath().normalize();
         this.root = configuredRoot.toRealPath();
-        rootGuard = org.freequantdb.core.storage.WorkerRoot.forNativeSession(this.root);
+        rootGuard = org.freequantdb.infrastructure.sqlite.WorkerRoot.forNativeSession(this.root);
         resumeWriter = stage == null ? new ResumeDataWriter(rootGuard, rootGuard.managed())
                 : new ResumeDataWriter(rootGuard, rootGuard.managed(), stage);
         this.discovery = discovery && overlay == null;

@@ -1,6 +1,7 @@
-package org.freequantdb.core.network.easytier;
+package org.freequantdb.modules.easytier.service;
 
-import org.freequantdb.core.management.ManagementDomain;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;

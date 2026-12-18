@@ -1,26 +1,29 @@
-package org.freequantdb.core.gateway;
+package org.freequantdb.interfaces.http;
 
-import org.freequantdb.interfaces.http.GatewayContent;
-
-import org.freequantdb.security.GatewayPolicy;
+import org.freequantdb.modules.download.dto.TaskCommand;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.validation.Valid;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.boot.web.server.WebServer;
+import java.util.Collections;
+import org.freequantdb.modules.catalog.service.CalendarCatalog;
+import org.freequantdb.modules.storage.model.LocalFileEvidence;
+import org.freequantdb.runtime.LocalRuntime;
+import org.freequantdb.runtime.ResidentWorkbench;
 import org.freequantdb.security.GatewayLeases;
+import org.freequantdb.security.GatewayPolicy;
 import org.freequantdb.security.RequestAdmission;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpServer;
-import org.freequantdb.core.catalog.CalendarCatalog;
-import org.freequantdb.core.catalog.CatalogLocation;
-import org.freequantdb.core.runtime.LocalRuntime;
-import org.freequantdb.core.storage.LocalFileEvidence;
 import org.springframework.beans.factory.ObjectProvider;
-import org.freequantdb.core.management.ManagementDomain;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.stereotype.Controller;
 
 import java.io.IOException;
-import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
@@ -35,97 +38,72 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.SynchronousQueue;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
 
-/** The public worker listener. Only named native operations may cross the private worker pipe. */
+/** Authenticated workbench controller for one locked data root. */
 @Controller
-public final class GatewayHttp implements ManagementDomain, DisposableBean {
+public final class GatewayHttp implements DisposableBean {
     static final TypeReference<Map<String, Object>> OBJECT = new TypeReference<>() {};
     private final ObjectMapper json;
-    private final NativeBridge bridge;
+    private volatile ResidentWorkbench workbench;
+    private record Reply(int status, Object value) {}
+
+    public synchronized java.io.Closeable start(LocalRuntime.Root root, ResidentWorkbench owner, int port, boolean container) throws IOException {
+        if (server != null) throw new IllegalStateException("HTTP listener already active");
+        workbench = owner;
+        try {
+            listen(Path.of(root.path()),root.primary(),port,container,leases.token(32));
+            publish(ProcessHandle.current().pid());
+            return this::stopListener;
+        } catch (IOException | RuntimeException failure) {
+            stopListener();
+            throw failure;
+        }
+    }
     private final GatewayPolicy access;
     private final RequestAdmission admission;
-    private org.freequantdb.core.storage.WorkerRoot guard;
-    private Object patternOverrides;
+    private org.freequantdb.infrastructure.sqlite.WorkerRoot guard;
     private final CalendarCatalog calendars;
     private final GatewayLeases leases;
     private String leaseOwner;
     private final ObjectProvider<LocalRuntime> runtime;
     private String primary;
-    private HttpServer server;
-    private ExecutorService requests;
-    private Path assets;
+    private WebServer server;
     private Path dataDir;
     private String token;
     private byte[] published;
     private boolean container;
-    private List<?> seedPeers;
 
-    public GatewayHttp(ObjectMapper json, NativeBridge bridge, GatewayPolicy access, CalendarCatalog calendars,
+    public GatewayHttp(ObjectMapper json, GatewayPolicy access, CalendarCatalog calendars,
                        GatewayLeases leases, RequestAdmission admission, ObjectProvider<LocalRuntime> runtime) {
         this.admission = admission;
         this.runtime = runtime;
         this.leases = leases;
         this.json = json;
-        this.bridge = bridge;
+
         this.access = access;
         this.calendars = calendars;
     }
 
-    @Override public Set<String> operations() { return Set.of("http.listen", "http.ready", "http.stop"); }
-
-    @Override public synchronized Object handle(String operation, Map<String, Object> args) {
-        if (operation.equals("http.ready")) {
-            if (server == null || !guard.managed()) throw new IllegalStateException("No managed workbench listener");
-            try { return publish(((Number)args.get("pid")).longValue()); }
-            catch (IOException error) { throw new IllegalArgumentException("Cannot register workbench endpoint",error); }
-        }
-        if (operation.equals("http.stop")) {
-            stopListener();
-            return true;
-        }
-        if (server != null) throw new IllegalStateException("HTTP listener already active");
-        try {
-            assets = Path.of((String) args.get("assets")).toRealPath();
-            dataDir = Path.of((String) args.get("dataDir")).toRealPath();
-            guard = org.freequantdb.core.storage.WorkerRoot.forNativeSession(dataDir);
-            patternOverrides = args.get("patternOverrides");
-            token = (String) args.get("token");
-            if (token == null) token = leases.token(32);
-            if (token.isBlank()) throw new IllegalArgumentException("Empty workbench token");
-            primary = (String)args.getOrDefault("primary",CatalogLocation.root(CatalogLocation.defaultSource()));
-            leaseOwner = (String)args.getOrDefault("leaseOwner",java.util.UUID.randomUUID().toString());
-            container = Boolean.TRUE.equals(args.get("container"));
-            seedPeers = (List<?>) args.get("seedPeers");
-            // Send headers and the first body bytes promptly on a persistent client connection.
-            System.getProperties().putIfAbsent("sun.net.httpserver.nodelay", "true");
-            server = HttpServer.create(new InetSocketAddress(container ? "0.0.0.0" : "127.0.0.1",
-                    ((Number) args.get("port")).intValue()), 128);
-        } catch (IOException e) {
-            throw new IllegalArgumentException("Cannot start workbench listener: " + e.getMessage(), e);
-        }
-        requests = new ThreadPoolExecutor(2, 64, 60, TimeUnit.SECONDS, new SynchronousQueue<>(), r -> {
-            Thread thread = new Thread(r, "fqdb-http");
-            thread.setDaemon(true);
-            return thread;
-        }, new ThreadPoolExecutor.CallerRunsPolicy());
-        server.setExecutor(requests);
-        server.createContext("/", this::serve);
-        leases.bind(leaseOwner,Boolean.TRUE.equals(args.get("resident")),Boolean.TRUE.equals(args.get("resumeBackground")));
+    synchronized int listen(Path root, String primary, int port, boolean container, String token) throws IOException {
+        if (server != null || token.isBlank()) throw new IllegalStateException("Invalid listener state");
+        dataDir = root.toRealPath();
+        guard = org.freequantdb.infrastructure.sqlite.WorkerRoot.forNativeSession(dataDir);
+        this.token = token;
+        this.primary = primary;
+        this.container = container;
+        leaseOwner = java.util.UUID.randomUUID().toString();
+        leases.bind(leaseOwner,true,true);
         admission.open();
-        server.start();
+        server = WorkbenchServer.start(port, container, this, (request,response,chain) ->
+                authorize((HttpServletRequest)request,(HttpServletResponse)response,chain));
         calendars.warm(dataDir);
-        return Map.of("port", server.getAddress().getPort(), "token",token);
+        return server.getPort();
     }
 
-    // Called on the private management channel only after the worker and BT listener are ready.
     private String publish(long pid) throws IOException {
         if (pid < 1) throw new IllegalArgumentException("Invalid worker PID");
         Path file = LocalFileEvidence.checked(guard.checked(),".state/state/service.json");
-        String url = "http://127.0.0.1:" + server.getAddress().getPort();
+        String url = "http://127.0.0.1:" + server.getPort();
         byte[] record = json.writeValueAsBytes(Map.of("url",url,"pid",pid,"token",token));
         Path directory = file.getParent();
         Path temporary = Files.getFileStore(directory).supportsFileAttributeView("posix")
@@ -166,84 +144,106 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
         if (server != null) {
             admission.drain();
             withdraw();
-            server.stop(1);
+            server.stop();
+            server.destroy();
             leases.release(leaseOwner);
             server = null;
-        }
-        if (requests != null) {
-            requests.shutdown();
-            try {
-                if (!requests.awaitTermination(2, TimeUnit.SECONDS)) requests.shutdownNow();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                requests.shutdownNow();
-            }
-            requests = null;
+            workbench = null;
         }
     }
 
-    private void serve(HttpExchange exchange) {
+    private void authorize(HttpServletRequest request, HttpServletResponse x, FilterChain chain)
+            throws IOException, ServletException {
         boolean entered = false;
-        try (exchange) {
-            var headers = exchange.getRequestHeaders();
-            String path = exchange.getRequestURI().getPath();
-            var authority = URI.create("http://" + headers.getFirst("Host"));
+        try {
+            GatewayContent.headers(x);
+            String path = request.getRequestURI();
+            var authority = URI.create("http://" + request.getHeader("Host"));
             String cookie = "fqdb_" + (authority.getPort() == -1 ? 80 : authority.getPort());
-            boolean authenticated = authenticated(exchange, cookie);
+            boolean authenticated = authenticated(request, cookie);
             var facts = new HashMap<String, Object>();
             facts.put("path", path);
             facts.put("host", authority.getHost());
             facts.put("base", "http://" + authority.getRawAuthority());
-            facts.put("origin", headers.getFirst("Origin"));
-            facts.put("fetchSite", headers.getFirst("Sec-Fetch-Site"));
-            var peer = exchange.getRemoteAddress().getAddress();
-            facts.put("peer", peer.isLoopbackAddress() && peer.getAddress().length == 16 ? "::1" : peer.getHostAddress());
-            facts.put("forwarded", headers.keySet().stream().map(String::toLowerCase)
+            facts.put("origin", request.getHeader("Origin"));
+            facts.put("fetchSite", request.getHeader("Sec-Fetch-Site"));
+            String peer = request.getRemoteAddr();
+            facts.put("peer", peer);
+            facts.put("forwarded", Collections.list(request.getHeaderNames()).stream().map(String::toLowerCase)
                     .anyMatch(s -> Set.of("via", "forwarded", "x-real-ip").contains(s) || s.startsWith("x-forwarded-")));
             facts.put("container", container);
             facts.put("authenticated", authenticated);
-            facts.put("seedPeers", seedPeers);
+            facts.put("seedPeers", List.of());
             var gate = (Map<?, ?>) access.handle("gateway.access", facts);
             int status = (int) gate.get("status");
             if (status != 200) {
-                respond(exchange, new NativeBridge.Reply(status, gate.get("body")));
+                respond(request,x, new Reply(status, gate.get("body")));
                 return;
             }
-            if (!bridge.connected() || !admission.enter()) {
-                respondQuietly(exchange, new NativeBridge.Reply(503, Map.of("error", "worker_stopping", "retryable", true)));
+            if (workbench == null || !admission.enter()) {
+                respond(request,x, new Reply(503, Map.of("error", "worker_stopping", "retryable", true)));
                 return;
             }
             entered = true;
             if (Boolean.TRUE.equals(gate.get("checkRoot"))) {
                 try { guard.checked(); }
                 catch (IllegalArgumentException unavailable) {
-                    respond(exchange,new NativeBridge.Reply(503,Map.of("error",unavailable.getMessage(),"type","DataRootUnavailable")));
+                    respond(request,x,new Reply(503,Map.of("error",unavailable.getMessage(),"type","DataRootUnavailable")));
                     return;
                 }
             }
             if (Boolean.TRUE.equals(gate.get("needsGateway"))
                     && !Boolean.TRUE.equals(leases.browser(leaseOwner,"available",Map.of()))) {
-                respond(exchange,new NativeBridge.Reply(403,Map.of("error","管理界面未开启，请运行 fqdb gateway")));
+                respond(request,x,new Reply(403,Map.of("error","管理界面未开启，请运行 fqdb gateway")));
                 return;
             }
-            GatewayContent.headers(exchange, path);
+            request.setAttribute("fqdb.access",gate);
+            request.setAttribute("fqdb.cookie",cookie);
+            request.setAttribute("fqdb.authenticated",authenticated);
+            // Executors owned by the parent context can outlive this servlet context.
+            var thread = Thread.currentThread();
+            var loader = thread.getContextClassLoader();
             try {
-                route(exchange, path, cookie, authenticated, gate);
-            } catch (IllegalArgumentException e) {
-                respond(exchange, new NativeBridge.Reply(400, Map.of("error", String.valueOf(e.getMessage()))));
+                thread.setContextClassLoader(getClass().getClassLoader());
+                chain.doFilter(request,x);
+            } finally {
+                thread.setContextClassLoader(loader);
             }
-        } catch (IOException | IllegalArgumentException e) {
-            // Disconnected browsers release their native request lease in the same way as completed responses.
+        } catch (IllegalArgumentException invalid) {
+            if (!x.isCommitted()) respond(request,x,new Reply(400, Map.of("error","Invalid request")));
         } finally {
             if (entered) admission.leave();
         }
     }
 
-    private boolean authenticated(HttpExchange exchange, String name) {
-        String supplied = exchange.getRequestHeaders().getFirst("Authorization");
+    @ExceptionHandler({org.springframework.http.converter.HttpMessageNotReadableException.class,
+            org.springframework.web.bind.MethodArgumentNotValidException.class})
+    void invalidBody(HttpServletRequest request, HttpServletResponse x) throws IOException {
+        respond(request,x,new Reply(400,Map.of("error","Invalid request body")));
+    }
+
+    @ExceptionHandler(IllegalArgumentException.class)
+    void badRequest(HttpServletRequest request, HttpServletResponse x, IllegalArgumentException error) throws IOException {
+        respond(request,x,new Reply(400,Map.of("error",String.valueOf(error.getMessage()))));
+    }
+
+    @ExceptionHandler(RuntimeException.class)
+    void internalError(HttpServletRequest request, HttpServletResponse x, RuntimeException error) throws IOException {
+        System.err.println("Workbench request failed: " + error.getClass().getSimpleName());
+        respond(request,x,new Reply(500,Map.of("error","Workbench request failed")));
+    }
+
+    @PostMapping("/api/action/task")
+    @ResponseBody
+    public Object control(@Valid @RequestBody TaskCommand command) {
+        return workbench.control(command);
+    }
+
+    private boolean authenticated(HttpServletRequest request, String name) {
+        String supplied = request.getHeader("Authorization");
         if (supplied != null && supplied.startsWith("Bearer ")) supplied = supplied.substring(7);
         if (supplied == null || supplied.isEmpty()) {
-            for (String line : exchange.getRequestHeaders().getOrDefault("Cookie", List.of())) {
+            for (String line : Collections.list(request.getHeaders("Cookie"))) {
                 for (String part : line.split(";")) {
                     String item = part.strip();
                     if (item.startsWith(name + "=")) supplied = item.substring(name.length() + 1);
@@ -254,133 +254,172 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
                 supplied.getBytes(StandardCharsets.UTF_8));
     }
 
-    private void route(HttpExchange x, String path, String cookie, boolean authenticated, Map<?, ?> gate) throws IOException {
-        var params = parameters(x.getRequestURI().getRawQuery());
-        String method = x.getRequestMethod();
+    @RequestMapping(path="/**", method={RequestMethod.GET,RequestMethod.HEAD,RequestMethod.POST})
+    public void route(HttpServletRequest request, HttpServletResponse x) throws IOException {
+        String path = request.getRequestURI();
+        String cookie = (String)request.getAttribute("fqdb.cookie");
+        boolean authenticated = Boolean.TRUE.equals(request.getAttribute("fqdb.authenticated"));
+        var gate = (Map<?,?>)request.getAttribute("fqdb.access");
+        var params = parameters(request.getQueryString());
+        String method = request.getMethod();
         if (method.equals("GET") || method.equals("HEAD")) {
-            if (path.equals("/")) {
+            if (path.equals("/healthz")) {
+                guard.checked();
+                respond(request,x,new Reply(200,Map.of("pid",ProcessHandle.current().pid())));
+            } else if (path.equals("/")) {
                 String session = (String) params.getOrDefault("session", "");
                 if (container && !authenticated && !Boolean.TRUE.equals(leases.browser(leaseOwner,"claim",Map.of("id",session)))) {
-                    GatewayContent.text(x, 401, "text/plain; charset=utf-8",
+                    GatewayContent.text(request,x, 401, "text/plain; charset=utf-8",
                             "请运行 docker compose exec fqdb fqdb gateway --url-only 获取管理链接。");
+                    return;
+                }
+                if (container && !authenticated) {
+                    x.setHeader("Set-Cookie", cookie + "=" + token + "; Path=/; HttpOnly; SameSite=Strict");
+                    x.setHeader("Location","/");
+                    x.setStatus(303);
                     return;
                 }
                 var entry = leases.browser(leaseOwner,"entry",Map.of("id",session,"supplied",params.containsKey("session")));
                 if ("redirect".equals(entry)) {
-                    x.getResponseHeaders().set("Location", "/");
-                    x.sendResponseHeaders(303, -1);
+                    x.setHeader("Location", "/");
+                    x.setStatus(303);
                     return;
                 }
-                x.getResponseHeaders().set("Set-Cookie", cookie + "=" + token + "; Path=/; HttpOnly; SameSite=Strict");
-                GatewayContent.file(x, assets, "index.html", false);
+                x.setHeader("Set-Cookie", cookie + "=" + token + "; Path=/; HttpOnly; SameSite=Strict");
+                GatewayContent.file(request, x, "index.html", false);
             } else if (path.startsWith("/static/")) {
-                GatewayContent.file(x, assets, path.substring(8), true);
+                GatewayContent.file(request, x, path.substring(8), true);
             } else if (path.equals("/api/health")) {
-                respond(x,new NativeBridge.Reply(200,Map.of("data_dir",dataDir.toString(),"status","running","container",container)));
+                respond(request,x,new Reply(200,Map.of("data_dir",dataDir.toString(),"status","running","pid",ProcessHandle.current().pid(),"container",container)));
             } else if (path.equals("/api/reports")) {
                 var db = LocalFileEvidence.checked(dataDir,".state/state/index.sqlite3");
                 var reports = runtime.getObject().call("storage.reports",Map.of("path",db.toString()));
-                respond(x,new NativeBridge.Reply(200,reports));
+                respond(request,x,new Reply(200,reports));
             } else if (path.equals("/api/logs")) {
                 var logs = runtime.getObject().call("worker.logs",Map.of("root",dataDir.toString(),"foreground",true));
-                respond(x,new NativeBridge.Reply(200,logs));
+                respond(request,x,new Reply(200,logs));
             } else if (path.equals("/api/status")) {
-                respond(x,bridge.invoke("status",Map.of()));
+                respond(request,x,new Reply(200,workbench.status()));
             } else if (path.equals("/api/console/coverage")) {
                 try {
-                    respond(x, new NativeBridge.Reply(200, calendars.read(dataDir, params)));
+                    respond(request,x, new Reply(200, calendars.read(dataDir, params)));
                 } catch (NoSuchFileException error) {
-                    respond(x, new NativeBridge.Reply(404, Map.of("error", "数据集目录中没有该范围。")));
+                    respond(request,x, new Reply(404, Map.of("error", "数据集目录中没有该范围。")));
                 } catch (IOException error) {
-                    respond(x, new NativeBridge.Reply(503, Map.of("error", "目录暂时无法读取，请稍后重试。")));
+                    respond(request,x, new Reply(503, Map.of("error", "目录暂时无法读取，请稍后重试。")));
                 }
             } else if (path.startsWith("/api/console/")) {
                 String name = path.substring(13);
-                boolean nativeView = Set.of("tasks","dataset","instruments").contains(name);
-                var reply = bridge.invoke(nativeView ? "transfer_context" : "view", nativeView ? Map.of() :
-                        Map.of("name",name,"params",params,"local",gate.get("local"),"seed",gate.get("seed")));
-                if (nativeView && reply.status() == 200) {
-                    var context = json.convertValue(reply.value(),OBJECT);
-                    reply = new NativeBridge.Reply(200,transferView(name,params,context));
+                if (name.equals("layout")) {
+                    var layout = new LinkedHashMap<>(json.convertValue(workbench.view(name,params),OBJECT));
+                    layout.put("storage_can_switch", Boolean.TRUE.equals(gate.get("local")));
+                    respond(request,x,new Reply(200,layout));
+                    return;
                 }
-                respond(x,reply);
+                if (name.equals("features") || name.equals("settings")) {
+                    var capabilities = access.handle("gateway.capabilities",Map.of("local",gate.get("local"),"seed",gate.get("seed"),
+                            "container",container,"public",true,"hosts",true,"platform",System.getProperty("os.name").toLowerCase()));
+                    var result = new LinkedHashMap<>(json.convertValue(capabilities,OBJECT));
+                    if (name.equals("settings")) result.putAll(json.convertValue(workbench.view(name,params),OBJECT));
+                    respond(request,x,new Reply(200,result));
+                    return;
+                }
+                boolean nativeView = Set.of("tasks","dataset","instruments").contains(name);
+                Object result = nativeView ? transferView(name,params,workbench.context())
+                        : workbench.view(name,params);
+                respond(request,x,new Reply(200,result));
             } else if (path.startsWith("/api/gateway/")) {
-                events(x, path.substring(13));
+                events(request,x, path.substring(13));
             } else {
-                respond(x, new NativeBridge.Reply(404, Map.of("detail", "Not Found")));
+                respond(request,x, new Reply(404, Map.of("detail", "Not Found")));
             }
             return;
         }
         if (method.equals("POST")) {
             Map<String, Object> body;
             try {
-                body = json.readValue(x.getRequestBody(), OBJECT);
+                body = json.readValue(request.getInputStream(), OBJECT);
                 if (body == null) throw new IllegalArgumentException();
             } catch (IOException | IllegalArgumentException e) {
-                respond(x, new NativeBridge.Reply(422, Map.of("detail", "Expected a JSON object")));
+                respond(request,x, new Reply(422, Map.of("detail", "Expected a JSON object")));
                 return;
             }
             if (path.startsWith("/api/action/")) {
                 String name = path.substring(12);
                 Object target = access.handle("gateway.action", Map.of("name", name, "body", body,
                         "overview", true, "container", container));
+                if ("storage".equals(target)) {
+                    if (!Boolean.TRUE.equals(gate.get("local"))) {
+                        respond(request,x,new Reply(404,Map.of("detail","Not Found")));
+                        return;
+                    }
+                    String op = (String) access.handle("gateway.storage", Map.of("operation",name.substring(8),
+                            "fields",List.copyOf(body.keySet()),"container",container,"gateway",true));
+                    var change = workbench.storage(op,body.get("path"));
+                    respond(request,x,new Reply(200,change));
+                    if (change.containsKey("url")) { x.flushBuffer(); workbench.shutdown(); }
+                    return;
+                }
                 boolean release = "background_release".equals(target);
                 boolean exclusive = release && admission.reserve(1);
-                NativeBridge.Reply result;
+                Reply result;
                 boolean stopping = false;
                 try {
-                    result = bridge.invoke("action", Map.of("name", name, "body", body,
-                            "bridge", target, "exclusive", exclusive));
+                    Object value = switch (name) {
+                        case "gateway_open" -> leases.browser(leaseOwner,"open",Map.of("activated",true,"persistent",true));
+                        case "gateway_heartbeat", "gateway_close" -> {
+                            var options = new HashMap<>(body);
+                            options.put("id",body.get("session_id"));
+                            options.remove("now");
+                            yield leases.browser(leaseOwner,name.substring(8),options);
+                        }
+                        default -> workbench.action(name,body);
+                    };
+                    result = new Reply(200,value);
                     stopping = result.status()==200 && ("shutdown".equals(target) ||
-                            exclusive && result.value() instanceof Map<?,?> value && "stopping".equals(value.get("status")));
+                            exclusive && result.value() instanceof Map<?,?> state && "stopping".equals(state.get("status")));
                 } finally {
                     if (exclusive || stopping) admission.finish(stopping);
                 }
                 if (result.status() == 200 && "overview_refresh".equals(target)) calendars.invalidate();
-                respond(x, result);
+                respond(request,x, result);
+                if (stopping) { x.flushBuffer(); workbench.shutdown(); }
                 return;
             }
             if (path.equals("/api/console/plan")) {
                 var result = runtime.getObject().await("workbench.plan",Map.of("root",dataDir.toString(),
                         "primary",primary,"readonly",true,"authorized",List.of(),"body",body));
-                respond(x,new NativeBridge.Reply(200,result.get("value")));
+                respond(request,x,new Reply(200,result.get("value")));
                 return;
             }
             if (path.equals("/api/query")) {
-                // Only an embedded client can supply mutable third-party symbol definitions.
-                Object patterns = patternOverrides;
-                if (patterns == null) {
-                    var extension = bridge.invoke("symbol_overrides", Map.of());
-                    if (extension.status()!=200) { respond(x,extension); return; }
-                    patterns = extension.value();
-                }
-                body.put("patternOverrides",patterns);
+                body.put("patternOverrides",Map.of());
                 if (!body.containsKey("limit")) body.put("limit",100);
                 if (!body.containsKey("offset")) body.put("offset",0);
                 if (!body.containsKey("export")) body.put("export",false);
                 var result = runtime.getObject().await("workbench.query",Map.of("root",dataDir.toString(),
                         "primary",primary,"readonly",true,"authorized",List.of(),"query",body));
                 if (Boolean.TRUE.equals(body.get("export"))) {
-                    x.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"data.csv\"");
-                    GatewayContent.text(x,200,"text/csv; charset=utf-8",(String)result.get("value"));
-                } else respond(x,new NativeBridge.Reply(200,result.get("value")));
+                    x.setHeader("Content-Disposition", "attachment; filename=\"data.csv\"");
+                    GatewayContent.text(request,x,200,"text/csv; charset=utf-8",(String)result.get("value"));
+                } else respond(request,x,new Reply(200,result.get("value")));
                 return;
             }
         }
-        respond(x, new NativeBridge.Reply(404, Map.of("detail", "Not Found")));
+        respond(request,x, new Reply(404, Map.of("detail", "Not Found")));
     }
 
-    private void events(HttpExchange x, String session) throws IOException {
+    private void events(HttpServletRequest request, HttpServletResponse x, String session) throws IOException {
         String owner = leaseOwner;
         var attached = leases.browser(owner,"attach",Map.of("id",session));
         if (attached == null) {
-            respond(x, new NativeBridge.Reply(410, Map.of("error", "Gateway session has ended")));
+            respond(request,x, new Reply(410, Map.of("error", "Gateway session has ended")));
             return;
         }
         try {
-            x.getResponseHeaders().set("Content-Type", "text/event-stream; charset=utf-8");
-            x.sendResponseHeaders(200, 0);
-            var out = x.getResponseBody();
+            x.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+            x.setStatus(200);
+            var out = x.getOutputStream();
             while (!Thread.currentThread().isInterrupted()) {
                 var state = leases.browser(owner,"heartbeat",Map.of("id",session,"browser",true));
                 out.write(("data: " + json.writeValueAsString(state) + "\n\n").getBytes(StandardCharsets.UTF_8));
@@ -393,12 +432,8 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
         }
     }
 
-    private void respond(HttpExchange x, NativeBridge.Reply result) throws IOException {
-        GatewayContent.bytes(x, result.status(), "application/json", json.writeValueAsBytes(result.value()), true);
-    }
-
-    private void respondQuietly(HttpExchange x, NativeBridge.Reply result) {
-        try { respond(x, result); } catch (IOException ignored) { }
+    private void respond(HttpServletRequest request, HttpServletResponse x, Reply result) throws IOException {
+        GatewayContent.bytes(request,x, result.status(), "application/json", json.writeValueAsBytes(result.value()), true);
     }
 
     private Object transferView(String name, Map<String,Object> params, Map<String,Object> context) throws IOException {

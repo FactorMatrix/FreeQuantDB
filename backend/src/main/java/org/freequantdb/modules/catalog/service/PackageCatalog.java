@@ -1,11 +1,11 @@
-package org.freequantdb.core.catalog;
+package org.freequantdb.modules.catalog.service;
 
 import java.util.*;
 import java.util.stream.IntStream;
 
 /** Paginate a dataset's observed packages without walking the storage mount. */
-final class PackageCatalog {
-    record Filters(String year, String month, String status, String start, String end, int offset, int limit) {}
+public final class PackageCatalog {
+    public record Filters(String year, String month, String status, String start, String end, int offset, int limit) {}
     private record Item(int position, String period, String start, String end, String status, List<String> months) {}
 
     private List<Item> items;
@@ -15,12 +15,12 @@ final class PackageCatalog {
     private final List<Map<String,Object>> packages;
     private Map<String,Object> summary;
 
-    synchronized Map<String,Object> summary() {
+    public synchronized Map<String,Object> summary() {
         if (summary == null) summary = CatalogPresentation.scope(index, packages);
         return summary;
     }
 
-    PackageCatalog(Map<String,Object> index, List<Map<String, Object>> packages) {
+    public PackageCatalog(Map<String,Object> index, List<Map<String, Object>> packages) {
         this.index = index;
         this.packages = packages;
     }
@@ -49,7 +49,7 @@ final class PackageCatalog {
         monthsByYear = availableMonths;
     }
 
-    Map<String, Object> page(Filters f) {
+    public Map<String, Object> page(Filters f) {
         indexBrowse();
         var selected = new ArrayList<Integer>();
         int total = 0;

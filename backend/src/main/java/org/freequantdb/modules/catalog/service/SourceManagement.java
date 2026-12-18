@@ -1,4 +1,6 @@
-package org.freequantdb.core.management;
+package org.freequantdb.modules.catalog.service;
+
+import org.freequantdb.interfaces.sdk.ManagementDomain;
 
 import java.util.ArrayList;
 import java.util.HashSet;

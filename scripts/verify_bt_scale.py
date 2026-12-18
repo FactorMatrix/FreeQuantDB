@@ -63,7 +63,7 @@ def _assert_thresholds(metrics: dict, *, min_queued: int) -> None:
 
 def run_loopback_suite(cp: str, count: int) -> dict:
     proc = subprocess.run(
-        ["java", "-cp", cp, "org.freequantdb.core.torrent.BtScaleGate", "--role", "suite", "--count", str(count)],
+        ["java", "-cp", cp, "org.freequantdb.infrastructure.torrent.BtScaleGate", "--role", "suite", "--count", str(count)],
         capture_output=True,
         text=True,
         check=True,
@@ -184,7 +184,7 @@ def run_distributed(cp: str, count: int, *, use_netns: bool) -> dict:
         allow_local = "false" if use_netns else "true"
         for name, ip in specs:
             base_cmd = [
-                "java", "-cp", cp, "org.freequantdb.core.torrent.BtScaleGate",
+                "java", "-cp", cp, "org.freequantdb.infrastructure.torrent.BtScaleGate",
                 "--role", "node", "--root", str(tmp / name), "--listen", f"{ip}:0",
                 "--allow_local_dht", allow_local, *role_configs[name],
             ]

@@ -1,14 +1,15 @@
-package org.freequantdb.core.network.easytier;
+package org.freequantdb.modules.easytier.service;
+
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.infrastructure.network.NetworkProfiles;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.catalog.service.CatalogEdits;
+import org.freequantdb.modules.catalog.service.CatalogMirrorSync;
 
 import com.fasterxml.jackson.core.StreamReadFeature;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectReader;
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.catalog.CatalogMirrorSync;
-import org.freequantdb.core.catalog.CatalogEdits;
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.network.NetworkProfiles;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;

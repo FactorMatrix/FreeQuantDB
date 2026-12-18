@@ -1,10 +1,13 @@
-package org.freequantdb.core.catalog;
+package org.freequantdb.modules.catalog.service;
+
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.infrastructure.network.NetworkProfiles;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.catalog.model.CatalogManifest;
+import org.freequantdb.modules.publication.service.PublicationPolicy;
+import org.freequantdb.modules.storage.model.LocalFileEvidence;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.network.NetworkProfiles;
-import org.freequantdb.core.storage.LocalFileEvidence;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -12,7 +15,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.*;
 import java.util.*;
 
-import static org.freequantdb.core.catalog.CatalogPresentation.object;
+import static org.freequantdb.modules.catalog.service.CatalogPresentation.object;
 
 /** Authored dataset and package catalog commits run under the same lock as mirror synchronization. */
 @Service
@@ -196,7 +199,7 @@ public class CatalogEdits implements ManagementDomain {
         return paths.keySet().stream().sorted().toList();
     }
 
-    void write(String op, Path root, Map<String,Object> args) throws IOException {
+    public void write(String op, Path root, Map<String,Object> args) throws IOException {
         String scope = (String) args.get("scope"), index = LocalCatalogFiles.indexPath(scope);
         var docs = new LinkedHashMap<String,Map<String,Object>>();
         if ("catalog.write_index".equals(op)) docs.put(index, object(args, "index"));

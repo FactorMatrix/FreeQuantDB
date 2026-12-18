@@ -1,6 +1,7 @@
-package org.freequantdb.core.management;
+package org.freequantdb.infrastructure.network;
 
-import org.freequantdb.core.network.IpAddress;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+
 import java.math.BigInteger;
 import java.net.InetAddress;
 import java.net.UnknownHostException;

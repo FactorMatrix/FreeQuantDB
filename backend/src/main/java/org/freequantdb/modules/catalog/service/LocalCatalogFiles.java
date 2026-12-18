@@ -1,14 +1,16 @@
-package org.freequantdb.core.catalog;
+package org.freequantdb.modules.catalog.service;
+
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.infrastructure.filesystem.FileOperations;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.catalog.model.CatalogManifest;
+import org.freequantdb.modules.storage.model.LocalFileEvidence;
 
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectReader;
-import org.freequantdb.core.files.FileOperations;
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.storage.LocalFileEvidence;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -20,7 +22,7 @@ import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.*;
 
-import static org.freequantdb.core.catalog.CatalogPresentation.object;
+import static org.freequantdb.modules.catalog.service.CatalogPresentation.object;
 
 /** Read currently visible descriptor files; an interrupted catalog transaction never produces a mixed reply. */
 @Service
@@ -102,7 +104,7 @@ public class LocalCatalogFiles implements ManagementDomain {
 
     public static String indexPath(String scope) { return CatalogManifest.identity(scope).get("scope") + "/index.json"; }
 
-    static String scopeOf(String path) {
+    public static String scopeOf(String path) {
         if (path == null || !path.endsWith(".parquet.json"))
             throw new IllegalArgumentException("Expected a Parquet package descriptor path");
         var parts = path.split("/", 5);
@@ -110,7 +112,7 @@ public class LocalCatalogFiles implements ManagementDomain {
         return String.join("/", parts[0], parts[1], parts[2], parts[3]);
     }
 
-    Map<String, Object> read(Path root, String name) throws IOException {
+    public Map<String, Object> read(Path root, String name) throws IOException {
         var file = LocalFileEvidence.checked(root, name);
         if (Files.size(file) > MirrorCatalog.MAX_CATALOG)
             throw new IllegalArgumentException("Catalog descriptor exceeds the supported size");
@@ -145,7 +147,7 @@ public class LocalCatalogFiles implements ManagementDomain {
         catch (NoSuchFileException absent) { return null; }
     }
 
-    Map<String, Object> rawIndex(Path root, String path) throws IOException {
+    public Map<String, Object> rawIndex(Path root, String path) throws IOException {
         var raw = read(root, "catalog/" + path);
         var result = new LinkedHashMap<>(CatalogManifest.dataset(path, raw));
         result.putAll(raw);
@@ -227,7 +229,7 @@ public class LocalCatalogFiles implements ManagementDomain {
         return issue;
     }
 
-    static List<String> paths(Path root, String scope, String suffix) throws IOException {
+    public static List<String> paths(Path root, String scope, String suffix) throws IOException {
         Path catalog = LocalFileEvidence.checked(root, "catalog");
         Path base = scope == null ? catalog : LocalFileEvidence.checked(root, "catalog/" + CatalogManifest.identity(scope).get("scope"));
         if (Files.notExists(base)) return List.of();

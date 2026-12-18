@@ -3,16 +3,13 @@
 from __future__ import annotations
 
 import os
-import subprocess
-import threading
 import time
 
 import httpx
 
 from ..config import Config
-from ..layout import runtime_path
 from ..util import FQDBError
-from fqdb.backend.spring import _command, core, manage, wait_native_job
+from fqdb.backend.spring import manage, wait_native_job
 
 DEFAULT_INTERVAL = 60
 
@@ -42,25 +39,15 @@ class Client:
         self.config.check_available()
         return manage("worker.endpoint", {"root": str(self.config.root)})
 
-    def _spawn(self, request):
-        flags = ({"start_new_session": True} if os.name != "nt" else
-                 {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS})
-        with (runtime_path(self.config.root, "logs") / "service.log").open("ab") as log:
-            process = subprocess.Popen(
-                _command() + ["service", "run", "--data-dir", str(self.config.root)],
-                stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=os.environ | {"FQDB_WEB_PORT": str(request["port"])}, **flags,
-            )
-        threading.Thread(target=process.wait, name="fqdb-worker-exit", daemon=True).start()
-        return process.pid
-
     def ensure(self, port=0):
-        """Start the data-root owner and return its verified local endpoint."""
+        """Ask the JVM to start or reuse the owner of this data root."""
         self.config.check_available()
-        callback = core.register_job_callback(self._spawn)
-        try:
-            return wait_native_job("worker.start", {"root": str(self.config.root), "port": port, "callback": callback})["endpoint"]
-        finally:
-            core.unregister_job_callback(callback)
+        options = {key: os.environ[key] for key in (
+            "FQDB_USER_CONFIG", "FQDB_DATA_DIR", "FQDB_DEFAULT_CATALOG_SOURCE",
+        ) if key in os.environ}
+        return wait_native_job("worker.start", {
+            "root": str(self.config.root), "port": port, **options,
+        })["endpoint"]
 
     @staticmethod
     def _post(endpoint, action, args, timeout):
@@ -85,8 +72,12 @@ class Client:
         return {"status": "kept"} if self.endpoint() else {"status": "stopped"}
 
     def open_gateway(self, port=0, *, persistent=False):
-        endpoint = self.ensure(port=port)
-        return endpoint, {"url": endpoint["url"]}
+        def request():
+            endpoint = self.ensure(port=port)
+            lease = self._post(endpoint, "gateway_open", {"persistent": persistent}, 120)
+            return endpoint, lease
+
+        return self._retry_unaccepted(request)
 
     def start_gateway(self, port=0, *, persistent=False):
         return self.ensure(port=port)["url"]

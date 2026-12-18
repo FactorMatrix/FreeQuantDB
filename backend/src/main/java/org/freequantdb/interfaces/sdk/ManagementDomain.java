@@ -1,4 +1,4 @@
-package org.freequantdb.core.management;
+package org.freequantdb.interfaces.sdk;
 
 import java.util.Map;
 import java.util.Set;

@@ -109,11 +109,6 @@ class _Channel:
         self.native = native
         self.callbacks = ThreadPoolExecutor(max_workers=16, thread_name_prefix="fqdb-native")
 
-    def start_http(self, config):
-        response = self.request({"kind": "management", "operation": "http.listen", "args": config})
-        config["port"] = response["port"]
-        config["token"] = response["token"]
-
     def _write(self):
         try:
             with self.process.stdin as stream:
@@ -195,7 +190,6 @@ class CoreProcess:
         self._lock = Lock()
         self._channel = None
         self._stopping = False
-        self._http = None
         self._job_callbacks = {}
         self._management_capacity = BoundedSemaphore(8)
         self._catalog_capacity = BoundedSemaphore(8)
@@ -242,41 +236,8 @@ class CoreProcess:
             if self._channel is None or self._channel.closed or self._channel.process.poll() is not None:
                 if self._channel is not None:
                     self._channel.close()
-                channel = _Channel(self._dispatch)
-                if self._http is None:
-                    self._channel = channel
-                else:
-                    _, config = self._http
-                    try:
-                        channel.start_http(config)
-                    except BaseException:
-                        channel.close()
-                        raise
-                    self._channel = channel
+                self._channel = _Channel(self._dispatch)
             return self._channel
-
-    def listen(self, native, config):
-        with self._lock:
-            if self._http is not None:
-                raise RuntimeError("This worker already has an HTTP listener")
-            native.bind(self, config)
-            self._http = native, config
-            channel = self._channel
-            if channel is not None and not channel.closed and channel.process.poll() is None:
-                channel.start_http(config)
-                return config["port"]
-        self.warm()
-        return config["port"]
-
-    def stop_http(self):
-        with self._lock:
-            self._http = None
-            channel = self._channel
-        if channel is not None and not channel.closed and channel.process.poll() is None:
-            try:
-                channel.request({"kind": "management", "operation": "http.stop", "args": {}})
-            except (ConnectionError, CoreUnavailable):
-                pass
 
     def register_job_callback(self, callback):
         identity = uuid4().hex
@@ -295,10 +256,7 @@ class CoreProcess:
             if callback is None:
                 return 410, {"error": "Job execution bridge is unavailable"}
             return 200, callback(args)
-        http = self._http
-        if http is None:
-            return 503, {"error": "Worker HTTP bridge is unavailable"}
-        return http[0](operation, args)
+        raise FQDBError("Unknown SDK callback")
 
     def coverage(self, snapshot, today, window, receiving=None):
         generation = snapshot.generation

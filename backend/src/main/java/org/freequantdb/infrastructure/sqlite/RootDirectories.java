@@ -1,13 +1,15 @@
-package org.freequantdb.core.storage;
+package org.freequantdb.infrastructure.sqlite;
+
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.infrastructure.filesystem.FileOperations;
+import org.freequantdb.infrastructure.network.NetworkManagement;
+import org.freequantdb.infrastructure.network.PeerPolicy;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.settings.service.RootSettings;
+import org.freequantdb.modules.storage.model.LocalFileEvidence;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.freequantdb.core.files.FileOperations;
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.management.RootSettings;
-import org.freequantdb.core.management.PeerPolicy;
-import org.freequantdb.core.management.NetworkManagement;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -114,7 +116,7 @@ final class RootDirectories implements ManagementDomain {
             var options = new LinkedHashMap<>((Map<String, Object>) flags);
             options.put("root", explicit != null); options.put("saved", saved != null);
             options.put("envRoot", environment != null && !environment.isEmpty());
-            state.put("selection", org.freequantdb.core.management.WorkerManagement.selectionSteps(options, List.copyOf(previous)));
+            state.put("selection", org.freequantdb.runtime.WorkerManagement.selectionSteps(options, List.copyOf(previous)));
         }
         state.put("layout", layout(root));
         return state;

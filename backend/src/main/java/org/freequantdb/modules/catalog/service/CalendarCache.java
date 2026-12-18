@@ -1,4 +1,8 @@
-package org.freequantdb.core.catalog;
+package org.freequantdb.modules.catalog.service;
+
+import org.freequantdb.infrastructure.filesystem.FileOperations;
+import org.freequantdb.modules.catalog.model.CatalogManifest;
+import org.freequantdb.modules.storage.model.LocalFileEvidence;
 
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.JsonParser;
@@ -8,9 +12,6 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectReader;
-import org.freequantdb.core.files.FileOperations;
-import org.freequantdb.core.storage.LocalFileEvidence;
-
 import java.io.IOException;
 import java.io.OutputStream;
 import java.math.BigInteger;

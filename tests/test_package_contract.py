@@ -86,7 +86,7 @@ def test_only_fqdb_is_shipped_and_installed(data_root):
         assert {
             "fqdb/web/app.py", "fqdb/backend/controllers/app.py", "fqdb/backend/controllers/access.py",
         }.isdisjoint(names)
-        assert "fqdb/api.py" in names and "fqdb/service/daemon.py" in names
+        assert "fqdb/api.py" in names and "fqdb/service/daemon.py" not in names
         assert "fqdb/ai/mcp.py" in names
         assert archive.read("fqdb/ai/SKILL.md") == (source / "skills/fqdb/SKILL.md").read_bytes()
         assert static_files <= set(names)

@@ -1,13 +1,18 @@
-package org.freequantdb.core.storage;
+package org.freequantdb.modules.seeding.service;
+
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.infrastructure.sqlite.SnapshotFiles;
+import org.freequantdb.infrastructure.sqlite.SqliteAccess;
+import org.freequantdb.infrastructure.torrent.TorrentSessions;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.download.repository.TaskStorage;
+import org.freequantdb.modules.download.service.DownloadManagement;
+import org.freequantdb.modules.storage.model.LocalFileEvidence;
+import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
-import org.freequantdb.core.torrent.TorrentSessions;
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.management.SeedingManagement;
-import org.freequantdb.core.management.DownloadManagement;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;

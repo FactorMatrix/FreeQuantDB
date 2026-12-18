@@ -1,7 +1,9 @@
-package org.freequantdb.core.storage;
+package org.freequantdb.modules.storage.repository;
 
-import org.freequantdb.core.catalog.InventoryRevisions;
-import org.freequantdb.core.management.ManagementDomain;
+import org.freequantdb.infrastructure.sqlite.SqliteAccess;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.catalog.model.InventoryRevisions;
+
 import org.springframework.stereotype.Service;
 
 import java.sql.Connection;

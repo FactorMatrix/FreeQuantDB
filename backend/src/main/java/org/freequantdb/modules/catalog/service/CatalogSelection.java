@@ -1,9 +1,9 @@
-package org.freequantdb.core.catalog;
+package org.freequantdb.modules.catalog.service;
 
-import static org.freequantdb.core.catalog.CatalogManifest.require;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
 
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.management.ScopeBounds;
+import static org.freequantdb.modules.catalog.model.CatalogManifest.require;
+
 import org.springframework.stereotype.Service;
 
 import java.util.*;

@@ -1,7 +1,10 @@
-package org.freequantdb.core.catalog;
+package org.freequantdb.modules.catalog.service;
 
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.torrent.MagnetParser;
+import org.freequantdb.infrastructure.torrent.MagnetParser;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.catalog.model.CatalogManifest;
+import org.freequantdb.modules.catalog.model.EntryContract;
+
 import org.springframework.stereotype.Service;
 
 import java.util.LinkedHashMap;

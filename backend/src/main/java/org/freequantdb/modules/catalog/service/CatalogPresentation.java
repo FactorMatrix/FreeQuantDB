@@ -1,8 +1,9 @@
-package org.freequantdb.core.catalog;
+package org.freequantdb.modules.catalog.service;
 
-import org.freequantdb.core.coverage.CoverageService;
-import org.freequantdb.core.management.TaskView;
-import org.freequantdb.core.management.ManagementDomain;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.download.vo.TaskView;
+import org.freequantdb.modules.query.service.CoverageService;
+
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
@@ -39,20 +40,20 @@ public class CatalogPresentation implements ManagementDomain {
     }
 
     @SuppressWarnings("unchecked")
-    static Map<String, Object> object(Map<String, Object> row, String key) {
+    public static Map<String, Object> object(Map<String, Object> row, String key) {
         return row.get(key) instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.of();
     }
 
     @SuppressWarnings("unchecked")
-    static List<Map<String, Object>> objects(Map<String, Object> row, String key) {
+    public static List<Map<String, Object>> objects(Map<String, Object> row, String key) {
         return row.get(key) instanceof List<?> list ? (List<Map<String, Object>>) list : List.of();
     }
 
-    static long number(Map<String, ?> row, String key) {
+    public static long number(Map<String, ?> row, String key) {
         return row.get(key) instanceof Number n ? n.longValue() : 0;
     }
 
-    static String status(Map<String, Object> p) {
+    public static String status(Map<String, Object> p) {
         var local = p.get("local_status");
         var magnet = p.get("magnet_status");
         if ("invalid".equals(local) || "invalid".equals(magnet)) return "anomaly";
@@ -70,7 +71,7 @@ public class CatalogPresentation implements ManagementDomain {
         return "missing".equals(local) && "available".equals(magnet) ? "missing" : "pending";
     }
 
-    static Map<String, Object> project(Map<String, Object> p) {
+    public static Map<String, Object> project(Map<String, Object> p) {
         var observed = object(p, "observed");
         Object range = null;
         if ("available".equals(p.get("local_status"))) {

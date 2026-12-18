@@ -4,14 +4,19 @@ import pytest
 
 import fqdb
 from fqdb.backend.repositories.metadata import Store
-from fqdb.backend.repositories.query import MissingDataError
+from fqdb.query import MissingDataError
 from fqdb.catalog.magnet import MagnetCatalog
 from fqdb.demo import market_frame, market_schema
 from fqdb.publish.publisher import Publisher
 from fqdb.service.client import Client
 from gateway_helpers import loopback_config
 from magnet_helpers import mirror
-from test_gateway_lifecycle import shutdown
+from gateway_helpers import wait_for
+
+
+def shutdown(client):
+    client.call("shutdown")
+    wait_for(lambda: client.endpoint() is None)
 
 
 def test_load_fetches_only_uncached_dates_and_requested_frequency(data_root, monkeypatch):

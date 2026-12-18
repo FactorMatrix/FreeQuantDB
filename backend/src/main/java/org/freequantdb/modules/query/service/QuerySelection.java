@@ -1,6 +1,7 @@
-package org.freequantdb.core.query;
+package org.freequantdb.modules.query.service;
 
-import org.freequantdb.core.management.ManagementDomain;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+
 import org.springframework.stereotype.Service;
 
 import java.math.BigInteger;
@@ -24,7 +25,7 @@ public class QuerySelection implements ManagementDomain {
                 "query.invalidSymbols");
     }
 
-    static void checkBounds(String start, String end) {
+    public static void checkBounds(String start, String end) {
         if (start != null && end != null && start.compareTo(end) > 0)
             throw new IllegalArgumentException("start must not exceed end");
     }

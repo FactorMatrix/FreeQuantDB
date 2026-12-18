@@ -1,11 +1,10 @@
 package org.freequantdb.interfaces.http;
 
-import com.sun.net.httpserver.HttpExchange;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Locale;
 import java.util.Map;
@@ -20,40 +19,41 @@ public final class GatewayContent {
     private static final Pattern RANGE = Pattern.compile("bytes=(\\d*)-(\\d*)");
     private static final Pattern VERSIONED_ASSET = Pattern.compile("assets/[a-z0-9-]+-[A-Z0-9]{8}\\.(js|css)");
 
-    public static void headers(HttpExchange x, String path) {
-        var h = x.getResponseHeaders();
-        h.set("X-Content-Type-Options", "nosniff");
-        h.set("Content-Security-Policy", "default-src 'self'; style-src 'self'; script-src 'self'; frame-ancestors 'none'");
-        h.set("Referrer-Policy", "no-referrer");
-        h.set("Cache-Control", "no-store");
+    public static void headers(HttpServletResponse x) {
+        x.setHeader("X-Content-Type-Options", "nosniff");
+        x.setHeader("Content-Security-Policy", "default-src 'self'; style-src 'self'; script-src 'self'; frame-ancestors 'none'");
+        x.setHeader("Referrer-Policy", "no-referrer");
+        x.setHeader("Cache-Control", "no-store");
     }
 
-    public static void file(HttpExchange x, Path root, String name, boolean cached) throws IOException {
-        Path candidate = root.resolve(name).normalize();
-        if (!candidate.startsWith(root) || !Files.isRegularFile(candidate) || !candidate.toRealPath().startsWith(root)) {
-            text(x, 404, "application/json", "{\"detail\":\"Not Found\"}");
+    public static void file(HttpServletRequest request, HttpServletResponse x, String name, boolean cached) throws IOException {
+        byte[] data;
+        if (!name.matches("[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*[.](html|js|css|svg|png|woff2|txt)")) {
+            x.setStatus(404);
             return;
         }
+        try (var stream = GatewayContent.class.getResourceAsStream("/workbench/" + name)) {
+            if (stream == null) { x.setStatus(404); return; }
+            data = stream.readAllBytes();
+        }
         String type = TYPES.getOrDefault(name.substring(name.lastIndexOf('.') + 1), "application/octet-stream");
-        var headers = x.getResponseHeaders();
         boolean text = type.startsWith("text/") || type.equals("image/svg+xml");
-        if (text) headers.set("Vary", "Accept-Encoding");
+        if (text) x.setHeader("Vary", "Accept-Encoding");
         if (cached) {
-            headers.set("Cache-Control", VERSIONED_ASSET.matcher(name).matches()
+            x.setHeader("Cache-Control", VERSIONED_ASSET.matcher(name).matches()
                     ? "private, max-age=31536000, immutable" : "private, no-cache");
-            String etag = "\"" + Long.toHexString(Files.size(candidate)) + "-" +
-                    Long.toHexString(Files.getLastModifiedTime(candidate).toMillis()) + "\"";
-            headers.set("ETag", etag);
-            String prior = x.getRequestHeaders().getFirst("If-None-Match");
+            String etag = "\"" + Integer.toHexString(Arrays.hashCode(data)) + "\"";
+            x.setHeader("ETag", etag);
+            String prior = request.getHeader("If-None-Match");
             if (prior != null && Arrays.stream(prior.split(",")).map(String::strip)
                     .anyMatch(tag -> tag.equals(etag) || tag.equals("W/" + etag) || tag.equals("*"))) {
-                x.sendResponseHeaders(304, -1);
+                x.setStatus(304);
                 return;
             }
         }
-        byte[] data = Files.readAllBytes(candidate);
-        headers.set("Accept-Ranges", "bytes");
-        String range = x.getRequestHeaders().getFirst("Range");
+
+        x.setHeader("Accept-Ranges", "bytes");
+        String range = request.getHeader("Range");
         if (range != null) {
             var match = RANGE.matcher(range);
             try {
@@ -65,38 +65,33 @@ public final class GatewayContent {
                 long end = match.group(2).isEmpty() || match.group(1).isEmpty() ? data.length - 1L :
                         Math.min(Long.parseLong(match.group(2)), data.length - 1L);
                 if (start > end) throw new IllegalArgumentException();
-                headers.set("Content-Range", "bytes " + start + "-" + end + "/" + data.length);
-                bytes(x, 206, type, Arrays.copyOfRange(data, (int) start, (int) end + 1), false);
+                x.setHeader("Content-Range", "bytes " + start + "-" + end + "/" + data.length);
+                bytes(request, x, 206, type, Arrays.copyOfRange(data, (int) start, (int) end + 1), false);
             } catch (IllegalArgumentException e) {
-                headers.set("Content-Range", "bytes */" + data.length);
-                x.sendResponseHeaders(416, -1);
+                x.setHeader("Content-Range", "bytes */" + data.length);
+                x.setStatus(416);
             }
-        } else bytes(x, 200, type, data, text);
+        } else bytes(request, x, 200, type, data, text);
     }
 
-    public static void text(HttpExchange x, int status, String type, String content) throws IOException {
-        bytes(x, status, type, content.getBytes(StandardCharsets.UTF_8), false);
+    public static void text(HttpServletRequest request, HttpServletResponse x, int status, String type, String content) throws IOException {
+        bytes(request, x, status, type, content.getBytes(StandardCharsets.UTF_8), false);
     }
 
-    public static void bytes(HttpExchange x, int status, String type, byte[] data, boolean compress) throws IOException {
-        var headers = x.getResponseHeaders();
-        headers.set("Content-Type", type);
+    public static void bytes(HttpServletRequest request, HttpServletResponse x, int status, String type, byte[] data, boolean compress) throws IOException {
+        x.setHeader("Content-Type", type);
         if (compress && data.length >= 1024) {
-            headers.set("Vary", "Accept-Encoding");
-            if (gzipAccepted(x.getRequestHeaders().getFirst("Accept-Encoding"))) {
+            x.setHeader("Vary", "Accept-Encoding");
+            if (gzipAccepted(request.getHeader("Accept-Encoding"))) {
                 var buffer = new ByteArrayOutputStream();
                 try (var output = new GZIPOutputStream(buffer)) { output.write(data); }
                 data = buffer.toByteArray();
-                headers.set("Content-Encoding", "gzip");
+                x.setHeader("Content-Encoding", "gzip");
             }
         }
-        if (x.getRequestMethod().equals("HEAD") || data.length == 0) {
-            headers.set("Content-Length", Integer.toString(data.length));
-            x.sendResponseHeaders(status, -1);
-        } else {
-            x.sendResponseHeaders(status, data.length);
-            x.getResponseBody().write(data);
-        }
+        x.setStatus(status);
+        x.setContentLength(data.length);
+        if (!request.getMethod().equals("HEAD")) x.getOutputStream().write(data);
     }
 
     private static boolean gzipAccepted(String header) {

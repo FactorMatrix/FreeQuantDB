@@ -1,4 +1,7 @@
-package org.freequantdb.core.management;
+package org.freequantdb.modules.subscription.service;
+
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.catalog.service.ScopeBounds;
 
 import java.time.DateTimeException;
 import java.time.Instant;

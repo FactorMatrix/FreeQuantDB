@@ -1,12 +1,13 @@
-package org.freequantdb.core.catalog;
+package org.freequantdb.modules.catalog.service;
 
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.management.DatasetManagement;
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.management.RootSettings;
-import org.freequantdb.core.storage.LocalFileEvidence;
-import org.freequantdb.core.storage.RootFileLock;
-import org.freequantdb.core.storage.WorkerRoot;
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.infrastructure.sqlite.RootFileLock;
+import org.freequantdb.infrastructure.sqlite.WorkerRoot;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.catalog.model.CatalogLocation;
+import org.freequantdb.modules.settings.service.RootSettings;
+import org.freequantdb.modules.storage.model.LocalFileEvidence;
+
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;

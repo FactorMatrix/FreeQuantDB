@@ -1,8 +1,9 @@
-package org.freequantdb.core.query;
+package org.freequantdb.modules.query.service;
+
+import org.freequantdb.interfaces.sdk.ManagementDomain;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-import org.freequantdb.core.management.ManagementDomain;
 import org.springframework.stereotype.Service;
 
 import java.util.*;

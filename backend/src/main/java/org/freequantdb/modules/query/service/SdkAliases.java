@@ -1,13 +1,15 @@
-package org.freequantdb.core.query;
+package org.freequantdb.modules.query.service;
+
+import org.freequantdb.infrastructure.filesystem.FileOperations;
+import org.freequantdb.infrastructure.sqlite.RootFileLock;
+import org.freequantdb.infrastructure.sqlite.WorkerRoot;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.query.dto.SdkRequests;
+import org.freequantdb.modules.storage.model.LocalFileEvidence;
+import org.freequantdb.modules.storage.repository.RegistryStorage;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.freequantdb.core.files.FileOperations;
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.storage.LocalFileEvidence;
-import org.freequantdb.core.storage.RegistryStorage;
-import org.freequantdb.core.storage.RootFileLock;
-import org.freequantdb.core.storage.WorkerRoot;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;

@@ -1,9 +1,10 @@
-package org.freequantdb.core.mcp;
+package org.freequantdb.interfaces.mcp;
 
-import org.freequantdb.core.runtime.LocalRuntime;
-import org.freequantdb.core.runtime.TransferWait;
-import org.freequantdb.core.runtime.ForegroundTransfer;
-import org.freequantdb.core.runtime.LocalRuntime.Root;
+import org.freequantdb.runtime.LocalRuntime.Root;
+import org.freequantdb.runtime.ForegroundTransfer;
+import org.freequantdb.runtime.LocalRuntime;
+import org.freequantdb.runtime.TransferWait;
+
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;

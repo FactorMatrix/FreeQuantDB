@@ -1,4 +1,4 @@
-package org.freequantdb.core.query;
+package org.freequantdb.modules.query.service;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;

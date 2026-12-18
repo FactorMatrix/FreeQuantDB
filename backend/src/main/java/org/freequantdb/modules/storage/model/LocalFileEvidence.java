@@ -1,4 +1,4 @@
-package org.freequantdb.core.storage;
+package org.freequantdb.modules.storage.model;
 
 import com.sun.jna.Native;
 import com.sun.jna.Pointer;
@@ -80,7 +80,7 @@ public final class LocalFileEvidence {
         }
     }
 
-    static List<Number> directoryIdentity(Path directory) throws IOException {
+    public static List<Number> directoryIdentity(Path directory) throws IOException {
         if (WINDOWS) return Windows.stamp(directory, true).subList(0, 2);
         var attributes = Files.readAttributes(directory, "unix:dev,ino,mode", NO_FOLLOW);
         if (((Integer) attributes.get("mode") & 0170000) != 0040000)
@@ -88,7 +88,7 @@ public final class LocalFileEvidence {
         return List.of((Number) attributes.get("dev"), unsigned((Long) attributes.get("ino")));
     }
 
-    static final class NotRegular extends IllegalArgumentException {
+    public static final class NotRegular extends IllegalArgumentException {
         NotRegular() { super("本地删除只支持普通文件。"); }
     }
 

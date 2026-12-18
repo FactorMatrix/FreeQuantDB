@@ -1,9 +1,10 @@
-package org.freequantdb.core.torrent;
+package org.freequantdb.infrastructure.torrent;
+
+import org.freequantdb.infrastructure.network.PeerPolicy;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.download.service.TorrentPolicy;
 
 import jakarta.annotation.PreDestroy;
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.management.PeerPolicy;
-import org.freequantdb.core.management.TorrentPolicy;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;

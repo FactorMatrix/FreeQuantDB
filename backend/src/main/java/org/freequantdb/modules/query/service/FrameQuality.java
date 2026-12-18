@@ -1,15 +1,16 @@
-package org.freequantdb.core.query;
+package org.freequantdb.modules.query.service;
 
-import static org.freequantdb.core.query.AuditCoverage.*;
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.catalog.service.ScopeBounds;
+
+import static org.freequantdb.modules.query.service.AuditCoverage.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.apache.arrow.memory.RootAllocator;
 import org.apache.arrow.vector.*;
 import org.apache.arrow.vector.ipc.ArrowStreamReader;
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.management.ScopeBounds;
 import org.springframework.stereotype.Service;
 
 import java.io.*;

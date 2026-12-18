@@ -1,8 +1,9 @@
-package org.freequantdb.core.network.easytier;
+package org.freequantdb.modules.easytier.service;
+
+import org.freequantdb.infrastructure.network.NetworkProfiles;
+import org.freequantdb.modules.catalog.model.CatalogManifest;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.freequantdb.core.catalog.CatalogManifest;
-import org.freequantdb.core.network.NetworkProfiles;
 import org.springframework.stereotype.Component;
 import org.tomlj.Toml;
 import org.tomlj.TomlArray;

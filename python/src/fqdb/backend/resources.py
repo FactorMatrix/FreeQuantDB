@@ -4,7 +4,6 @@ from pathlib import Path
 from zipfile import ZipFile
 import json
 
-from fqdb.util import FQDBError, atomic_json, safe_path, sha256
 
 DESCRIPTION_POINTS_TO_RESOURCE = True
 

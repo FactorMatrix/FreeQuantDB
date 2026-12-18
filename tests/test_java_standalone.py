@@ -6,7 +6,6 @@ import subprocess
 
 import pytest
 
-from fqdb.backend.services.core import Owner
 from fqdb.backend.spring import _command
 from fqdb.service.client import Client
 from fqdb.util import sha256
@@ -68,7 +67,7 @@ def test_standalone_foreground_download(data_root):
                 raise
         assert state["eligible"] > 0
         port = state["listen_port"]
-        receiver.call("peers_add", {"ip": "127.0.0.1", "port": port})
+        receiver.config.change_peers("nodes", "set", {"ip": "127.0.0.1", "port": port, "enabled": True, "note": ""})
         assert receiver.endpoint() is None
         first = {"dataset": "cn/stock/base/1d", "start": DAYS[0], "end": DAYS[0]}
         output = standalone(receiver.config.root, [
@@ -118,21 +117,20 @@ def test_standalone_foreground_download(data_root):
 
 
 def test_conflicting_batch_rolls_back_inventory_and_queue(data_root):
-    owner = Owner(loopback_config(data_root))
-    try:
-        items = [{"action": "verify_or_download", "package": {
-            "dataset": "cn/stock/base", "frequency": "1d", "period": day.replace("-", ""),
-            "magnet": "magnet:?xt=urn:btih:" + "a" * 40, "size_bytes": 100,
-        }} for day in DAYS[:2]]
-        with pytest.raises(ValueError):
-            owner.store._storage("task_packages", root=str(owner.store.root), items=items, resume=False)
-        assert not owner.store.tasks()
-        assert not owner.store.entries()
-    finally:
-        owner.close()
+    from fqdb.backend.repositories.metadata import Store
+    from fqdb.util import FQDBError
+    store = Store(loopback_config(data_root).root)
+    items = [{"action": "verify_or_download", "package": {
+        "dataset": "cn/stock/base", "frequency": "1d", "period": day.replace("-", ""),
+        "magnet": "magnet:?xt=urn:btih:" + "a" * 40, "size_bytes": 100,
+    }} for day in DAYS[:2]]
+    with pytest.raises(FQDBError):
+        store._storage("storage.task_packages", root=str(store.root), items=items, resume=False)
+    assert not store._storage("storage.task_list")
+    assert not store.entries()
 
 
-def test_java_service_downloads_saved_subscription_without_python_or_http(data_root):
+def test_java_service_downloads_saved_subscription_without_python(data_root):
     import concurrent.futures
     from contextlib import contextmanager
 
@@ -172,7 +170,7 @@ def test_java_service_downloads_saved_subscription_without_python_or_http(data_r
     scope = schema.id + "/1d"
     catalog = str(mirror(source))
     with owner(source, "provider") as (_, provider):
-        receiver.call("peers_add", {"ip": "127.0.0.1", "port": provider["listen_port"]})
+        receiver.config.change_peers("nodes", "set", {"ip": "127.0.0.1", "port": provider["listen_port"], "enabled": True, "note": ""})
         cli("update", "--source", catalog)
         selection = cli("subscribe", scope, "--source", catalog, "--download",
                         "--start-date", DAYS[0], "--end-date", DAYS[0])
@@ -183,7 +181,7 @@ def test_java_service_downloads_saved_subscription_without_python_or_http(data_r
         assert cli("tasks")["tasks"] == []
         with owner(root, "service") as (child, status):
             assert status["listen_port"] > 0
-            assert not (root / ".state/state/service.json").exists()
+            assert receiver.endpoint()["pid"] == child.pid
             assert cli("status")["data_root_in_use"]
 
             def delivered():
@@ -200,7 +198,7 @@ def test_java_service_downloads_saved_subscription_without_python_or_http(data_r
 
 def test_java_catalog_describe_preserves_external_file(data_root):
     from fqdb.catalog.magnet import MagnetCatalog, package_path
-    from test_sharing_standard import SCOPE, event_file, event_index
+    from event_fixture import SCOPE, event_file, event_index
 
     root = loopback_config(data_root / "SYNTHETIC-external").root
     MagnetCatalog(root).write_dataset(SCOPE, event_index())
@@ -222,7 +220,7 @@ def test_java_catalog_describe_preserves_external_file(data_root):
 def test_catalog_command_uses_existing_gateway_for_external_file(data_root):
     from fqdb.catalog.magnet import MagnetCatalog, package_path
     from fqdb.cli.catalogs import _catalog
-    from test_sharing_standard import SCOPE, event_file, event_index
+    from event_fixture import SCOPE, event_file, event_index
 
     client = Client(loopback_config(data_root / "SYNTHETIC-active").root)
     MagnetCatalog(client.config.root).write_dataset(SCOPE, event_index())

@@ -1,4 +1,6 @@
-package org.freequantdb.core.network;
+package org.freequantdb.infrastructure.network;
+
+import org.freequantdb.interfaces.sdk.ManagementDomain;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -8,7 +10,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
-import org.freequantdb.core.management.ManagementDomain;
 import org.springframework.stereotype.Service;
 
 @Service

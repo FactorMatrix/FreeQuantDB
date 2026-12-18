@@ -1,6 +1,8 @@
-package org.freequantdb.core.catalog;
+package org.freequantdb.modules.catalog.model;
 
-import org.freequantdb.core.management.ManagementDomain;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.catalog.service.CatalogPresentation;
+
 import org.springframework.stereotype.Service;
 
 import java.util.*;
@@ -77,7 +79,7 @@ public class CatalogEvidence implements ManagementDomain {
         return Map.of("local_status", local, "coverage_status", coverage, "issues", issues);
     }
 
-    static Map<String, Object> version(Map<String, Object> p) {
+    public static Map<String, Object> version(Map<String, Object> p) {
         var local = p.get("local_hash");
         var current = p.get("info_hash");
         var status = p.get("local_status");

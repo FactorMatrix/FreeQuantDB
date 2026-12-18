@@ -1,8 +1,9 @@
-package org.freequantdb.core.query;
+package org.freequantdb.modules.query.service;
+
+import org.freequantdb.interfaces.sdk.ManagementDomain;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.freequantdb.core.management.ManagementDomain;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -44,7 +45,7 @@ public final class MarketDefinitions implements ManagementDomain {
     }
 
     @SuppressWarnings("unchecked")
-    Map<String,String> symbolPatterns(String market, String asset) {
+    public Map<String,String> symbolPatterns(String market, String asset) {
         if (!(markets.get(market) instanceof Map<?,?> geo) || !(geo.get("assets") instanceof Map<?,?> assets)
                 || !(assets.get(asset) instanceof Map<?,?> spec)) return Map.of();
         var overrides = (Map<String,String>) spec.get("exchange_patterns");
@@ -67,7 +68,7 @@ public final class MarketDefinitions implements ManagementDomain {
     }
 
     @SuppressWarnings("unchecked")
-    Map<String, String> columns(String frequency, String asset, boolean limits) {
+    public Map<String, String> columns(String frequency, String asset, boolean limits) {
         return (Map<String, String>) fields.get(form(frequency, asset, limits));
     }
 
@@ -125,9 +126,9 @@ public final class MarketDefinitions implements ManagementDomain {
         return spec;
     }
 
-    boolean supportsLimits(String asset) { return limitAssets.contains(asset); }
+    public boolean supportsLimits(String asset) { return limitAssets.contains(asset); }
 
-    boolean hasMinuteExtensions(String asset) { return minuteExtensions.containsKey(asset); }
+    public boolean hasMinuteExtensions(String asset) { return minuteExtensions.containsKey(asset); }
 
     private String form(String frequency, String asset, boolean limits) {
         if ("1m".equals(frequency)) return "minute";
@@ -181,7 +182,7 @@ public final class MarketDefinitions implements ManagementDomain {
     }
 
     @SuppressWarnings("unchecked")
-    List<Map<String,String>> contractVariants(String frequency, String asset) {
+    public List<Map<String,String>> contractVariants(String frequency, String asset) {
         var basic = columns(frequency, asset, false);
         if ("1m".equals(frequency) && minuteExtensions.get(asset) instanceof Map<?, ?> extension) {
             var extended = new LinkedHashMap<>(basic);

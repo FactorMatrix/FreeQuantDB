@@ -1,7 +1,8 @@
-package org.freequantdb.core.jobs;
+package org.freequantdb.common.jobs;
+
+import org.freequantdb.interfaces.sdk.ManagementDomain;
 
 import jakarta.annotation.PreDestroy;
-import org.freequantdb.core.management.ManagementDomain;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;

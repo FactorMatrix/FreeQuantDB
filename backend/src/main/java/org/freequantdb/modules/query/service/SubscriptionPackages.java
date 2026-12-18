@@ -1,17 +1,18 @@
-package org.freequantdb.core.query;
+package org.freequantdb.modules.query.service;
+
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.catalog.service.CatalogEnrollment;
+import org.freequantdb.modules.catalog.service.MagnetEntries;
+import org.freequantdb.modules.catalog.service.ScopeBounds;
+import org.freequantdb.modules.download.repository.TaskStorage;
+import org.freequantdb.modules.download.service.DownloadManagement;
+import org.freequantdb.modules.storage.model.LocalFileEvidence;
+import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
+import org.freequantdb.modules.storage.repository.RegistryStorage;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.freequantdb.core.catalog.CatalogEnrollment;
-import org.freequantdb.core.catalog.MagnetEntries;
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.management.DownloadManagement;
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.management.ScopeBounds;
-import org.freequantdb.core.storage.InventoryQueryStorage;
-import org.freequantdb.core.storage.LocalFileEvidence;
-import org.freequantdb.core.storage.RegistryStorage;
-import org.freequantdb.core.storage.TaskStorage;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;

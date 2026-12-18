@@ -1,13 +1,14 @@
-package org.freequantdb.core.torrent;
+package org.freequantdb.infrastructure.torrent;
 
-import org.freequantdb.core.management.DownloadManagement;
-import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.management.ManagementDomain;
-import org.freequantdb.core.management.JobScheduler;
-import org.freequantdb.core.storage.TaskStorage;
-import org.freequantdb.core.storage.SnapshotFiles;
-import org.freequantdb.core.storage.WorkerRoot;
-import org.freequantdb.core.management.SeedingManagement;
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.infrastructure.sqlite.SnapshotFiles;
+import org.freequantdb.infrastructure.sqlite.WorkerRoot;
+import org.freequantdb.interfaces.sdk.JobScheduler;
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.download.repository.TaskStorage;
+import org.freequantdb.modules.download.service.DownloadManagement;
+import org.freequantdb.modules.seeding.service.SeedingManagement;
+
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;

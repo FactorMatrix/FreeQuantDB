@@ -1,8 +1,10 @@
-package org.freequantdb.core.query;
+package org.freequantdb.modules.query.model;
+
+import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.query.service.MarketDefinitions;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-import org.freequantdb.core.management.ManagementDomain;
 import org.springframework.stereotype.Service;
 
 import java.util.*;
@@ -121,7 +123,7 @@ public class MarketContract implements ManagementDomain {
         return Map.of("fields", fields, "perFrequency", per);
     }
 
-    record Catalog(
+    public record Catalog(
             String kind,
             String frequency,
             boolean declared,
@@ -137,7 +139,7 @@ public class MarketContract implements ManagementDomain {
         return !"event".equals(kind);
     }
 
-    static String catalogShape(Catalog c) {
+    public static String catalogShape(Catalog c) {
         if (!c.declared()
                 || !marketKind(c.kind())
                 || (c.keys() != null && !c.keys().equals(c.expectedKeys()))) return "descriptor";
