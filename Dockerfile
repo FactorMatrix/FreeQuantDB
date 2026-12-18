@@ -42,21 +42,6 @@ COPY backend/runtime-modules.txt ./
 RUN jlink --add-modules "$(cat runtime-modules.txt)" --strip-debug --no-header-files \
     --no-man-pages --compress=1 --output /core/runtime
 
-# Standalone Java CLI for stdio MCP, foreground downloads and explicit seeding.
-FROM debian:trixie-slim AS java-runtime
-COPY --from=core-runtime /core/runtime /opt/fqdb/runtime
-COPY --from=selected-core /fqdb-core.jar /opt/fqdb/fqdb-core.jar
-RUN groupadd --gid 10001 fqdb && \
-    useradd --uid 10001 --gid fqdb --create-home fqdb && \
-    install -d -o fqdb -g fqdb /data /home/fqdb/.config/fqdb && \
-    /opt/fqdb/runtime/bin/java -version
-ENV FQDB_DATA_DIR=/data
-USER fqdb:fqdb
-WORKDIR /home/fqdb
-VOLUME ["/data"]
-ENTRYPOINT ["/opt/fqdb/runtime/bin/java", "-XX:+ExitOnOutOfMemoryError", "-jar", "/opt/fqdb/fqdb-core.jar"]
-CMD ["mcp"]
-
 # An optional named context supplies reviewed dependencies for offline builds.
 FROM scratch AS python-wheels
 
@@ -85,4 +70,19 @@ USER fqdb:fqdb
 WORKDIR /home/fqdb
 VOLUME ["/data"]
 EXPOSE 8787/tcp 46881/tcp 46881/udp
-CMD ["python", "-m", "fqdb.service.daemon", "--container"]
+CMD ["python", "-m", "fqdb"]
+
+# Standalone Java CLI for stdio MCP, foreground downloads and explicit seeding.
+FROM debian:trixie-slim AS java-runtime
+COPY --from=core-runtime /core/runtime /opt/fqdb/runtime
+COPY --from=selected-core /fqdb-core.jar /opt/fqdb/fqdb-core.jar
+RUN groupadd --gid 10001 fqdb && \
+    useradd --uid 10001 --gid fqdb --create-home fqdb && \
+    install -d -o fqdb -g fqdb /data /home/fqdb/.config/fqdb && \
+    /opt/fqdb/runtime/bin/java -version
+ENV FQDB_DATA_DIR=/data
+USER fqdb:fqdb
+WORKDIR /home/fqdb
+VOLUME ["/data"]
+ENTRYPOINT ["/opt/fqdb/runtime/bin/java", "-XX:+ExitOnOutOfMemoryError", "-jar", "/opt/fqdb/fqdb-core.jar"]
+CMD ["mcp"]
