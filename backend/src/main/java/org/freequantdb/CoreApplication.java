@@ -1,6 +1,6 @@
 package org.freequantdb;
 
-import org.freequantdb.core.CoreRequest;
+import org.freequantdb.interfaces.sdk.CoreRequest;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -12,31 +12,18 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
-import com.fasterxml.jackson.databind.json.JsonMapper;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import org.freequantdb.core.catalog.CatalogController;
 import org.freequantdb.core.gateway.NativeBridge;
 import org.freequantdb.core.management.ManagementController;
 import org.freequantdb.core.network.easytier.EasyTierCrashReaper;
 import org.springframework.boot.Banner;
-import org.springframework.context.annotation.Bean;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 
 @SpringBootApplication(scanBasePackages = "org.freequantdb")
 public class CoreApplication {
-    @Bean
-    ObjectMapper objectMapper() {
-        return JsonMapper.builder()
-                .addModule(new JavaTimeModule())
-                .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
-                .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
-                .build();
-    }
 
     public static void main(String[] args) throws Exception {
         if (args.length > 0 && args[0].equals(EasyTierCrashReaper.ENTRYPOINT)) {

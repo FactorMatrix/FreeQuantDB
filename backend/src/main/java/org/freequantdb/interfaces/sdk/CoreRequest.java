@@ -1,4 +1,4 @@
-package org.freequantdb.core;
+package org.freequantdb.interfaces.sdk;
 
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;

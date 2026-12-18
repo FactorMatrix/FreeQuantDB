@@ -3,7 +3,7 @@ package org.freequantdb.core.management;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import org.freequantdb.core.CoreRequest;
+import org.freequantdb.interfaces.sdk.CoreRequest;
 import org.springframework.stereotype.Controller;
 
 @Controller
