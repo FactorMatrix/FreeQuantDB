@@ -1,6 +1,5 @@
 """Registered dataset schemas and saved subscription selections."""
 
-from fqdb.backend.query_rules import market_kind
 from fqdb.backend.spring import manage
 from fqdb.catalog.magnet import MagnetCatalog
 from fqdb.schema.base import Dataset
@@ -22,18 +21,6 @@ class RegistryRepository(Database):
             return Dataset(**row)
         if required:
             raise FQDBError(f"Unregistered dataset: {id}")
-
-    def catalog_market_schema(self, index):
-        """Return a native market schema only when the catalog declares compatible columns."""
-        if not index or not market_kind(index.get("kind")):
-            return None
-        schema = self.dataset(index["dataset"], required=False)
-        if schema is None:
-            return None
-        frequency = index["frequency"]
-        compatible = schema.with_catalog_fields(frequency, index["fields"], kind=index.get("kind"),
-                                                keys=[index["instrument_column"], index["time_column"]], adapt=False)
-        return compatible.for_frequency(frequency) if compatible else None
 
     def datasets(self):
         return self._storage("registry.datasets")

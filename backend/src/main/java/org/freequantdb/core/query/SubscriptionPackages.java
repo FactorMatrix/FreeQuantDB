@@ -5,7 +5,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.freequantdb.core.catalog.CatalogEnrollment;
 import org.freequantdb.core.catalog.MagnetEntries;
 import org.freequantdb.core.jobs.AsyncOperations;
-import org.freequantdb.core.management.DatasetManagement;
 import org.freequantdb.core.management.DownloadManagement;
 import org.freequantdb.core.management.ManagementDomain;
 import org.freequantdb.core.management.ScopeBounds;
@@ -25,7 +24,7 @@ import java.util.*;
 @Service
 @SuppressWarnings("unchecked")
 public class SubscriptionPackages implements ManagementDomain {
-    private final DatasetManagement datasets;
+    private final PackagePlans plans;
     private final CatalogEnrollment enrollment;
     private final RegistryStorage registry;
     private final InventoryQueryStorage inventory;
@@ -35,10 +34,10 @@ public class SubscriptionPackages implements ManagementDomain {
     private final AsyncOperations jobs;
     private final ObjectMapper mapper;
 
-    public SubscriptionPackages(DatasetManagement datasets, CatalogEnrollment enrollment, RegistryStorage registry,
+    public SubscriptionPackages(PackagePlans plans, CatalogEnrollment enrollment, RegistryStorage registry,
                                InventoryQueryStorage inventory, TaskStorage tasks, LocalRangePlan ranges,
                                MarketReadService parquet, AsyncOperations jobs, ObjectMapper mapper) {
-        this.datasets = datasets; this.enrollment = enrollment; this.registry = registry; this.inventory = inventory;
+        this.plans = plans; this.enrollment = enrollment; this.registry = registry; this.inventory = inventory;
         this.tasks = tasks; this.ranges = ranges; this.parquet = parquet; this.jobs = jobs; this.mapper = mapper;
     }
 
@@ -54,16 +53,10 @@ public class SubscriptionPackages implements ManagementDomain {
     }
 
     private static String db(Path root) { return root.resolve(".state/state/index.sqlite3").toString(); }
-    private Map<String,Object> periods(Map<String,Object> body, ScopeBounds.Bounds bounds, List<?> packages) {
-        var args = new HashMap<>(body);
-        args.put("packages",packages); args.put("start",bounds.first()); args.put("end",bounds.last());
-        return (Map<String,Object>)datasets.handle("dataset.plan",args);
-    }
-
     public List<String> resume(Path root, Map<String,Object> body) {
         var bounds = ScopeBounds.resolve(body);
         var args = new HashMap<String,Object>();
-        args.put("expected",periods(body,bounds,List.of()).get("expected"));
+        args.put("expected",plans.periods(body,bounds,List.of()).get("expected"));
         args.put("first",bounds.first()); args.put("last",bounds.last());
         args.put("allow_fallback",body.get("allow_daily_fallback"));
         var rows = (List<Map<String,Object>>)tasks.handle("storage.task_subscription",Map.of("path",db(root),
@@ -81,18 +74,13 @@ public class SubscriptionPackages implements ManagementDomain {
     public Map<String,Object> select(Path root, Map<String,Object> body, Map<String,Object> snapshot) throws IOException {
         var bounds = ScopeBounds.resolve(body);
         String scope = body.get("dataset") + "/" + body.get("frequency");
-        var indexes = (List<Map<String,Object>>)snapshot.getOrDefault("datasets",List.of());
-        var index = indexes.stream().filter(row -> scope.equals(row.get("scope"))).findFirst().orElse(Map.of());
-        var scoped = ((List<Map<String,Object>>)snapshot.get("packages")).stream().filter(row -> scope.equals(row.get("scope"))).toList();
+        var candidates = plans.candidates(scope,bounds,snapshot,true);
+        var index = candidates.index();
+        var packages = candidates.packages();
         var args = new HashMap<String,Object>();
         args.put("first",bounds.first()); args.put("last",bounds.last());
-        args.put("provided",index.get("provided_range")); args.put("states",index.getOrDefault("period_states",Map.of()));
-        args.put("packages",scoped);
-        var positions = (Map<?,?>)enrollment.handle("catalog.scope_candidates",args);
-        var packages = ((List<Integer>)positions.get("positions")).stream().map(scoped::get)
-                .filter(row -> "available".equals(row.get("magnet_status"))).toList();
         var previous = registry.handle("registry.subscription_packages",Map.of("path",db(root),"id",scope));
-        var plan = periods(body,bounds,packages);
+        var plan = plans.periods(body,bounds,packages);
         var selected = ((List<Integer>)plan.get("positions")).stream().map(packages::get).toList();
         args.put("previous",previous); args.put("packages",packages); args.put("selected",selected);
         args.put("added",snapshot.getOrDefault("added",List.of())); args.put("updated",snapshot.getOrDefault("updated",List.of()));
@@ -106,9 +94,7 @@ public class SubscriptionPackages implements ManagementDomain {
         var needed = missing(root,bounds,index,changed,previous);
         var entries = new ArrayList<Map<String,Object>>();
         for (var p : needed) {
-            var entry = MagnetEntries.entry((String)p.get("dataset"),(String)p.get("frequency"),(String)p.get("period"),(String)p.get("magnet"));
-            entry.put("size",p.get("size_bytes"));
-            entries.add(entry);
+            entries.add(MagnetEntries.fromPackage(p));
         }
         result.put("entries",entries);
         return result;

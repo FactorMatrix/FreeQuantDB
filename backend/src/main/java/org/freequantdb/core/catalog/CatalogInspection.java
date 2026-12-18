@@ -130,7 +130,7 @@ public class CatalogInspection implements ManagementDomain {
     }
 
     @SuppressWarnings("unchecked")
-    private Map<String,Object> inspect(Map<String,Object> args) throws IOException {
+    public Map<String,Object> inspect(Map<String,Object> args) throws IOException {
         var options = new HashMap<>(args);
         options.put("include_file_stat", true);
         var result = new LinkedHashMap<>(scanner.scan(options));

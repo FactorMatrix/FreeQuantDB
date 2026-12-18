@@ -2,7 +2,6 @@
 
 from contextlib import ExitStack
 from contextvars import ContextVar
-import threading
 import time
 
 import httpx
@@ -32,10 +31,6 @@ class Workbench:
     def __init__(self, owner, token, *, container=False, background_overview=False):
         if not hasattr(owner, "lifetime"):
             owner.lifetime = Lifetime(owner)
-        if not hasattr(owner, "lifecycle_lock"):
-            owner.lifecycle_lock = threading.RLock()
-            owner.lifecycle_requests = 0
-            owner.lifecycle_stopping = False
         dashboard = Dashboard(owner, background_overview=background_overview)
         if dashboard.overview is not None:
             owner.overview = dashboard.overview

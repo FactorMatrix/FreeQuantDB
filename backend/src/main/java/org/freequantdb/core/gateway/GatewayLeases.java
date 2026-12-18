@@ -55,7 +55,10 @@ public class GatewayLeases implements ManagementDomain {
         String owner = (String)args.get("owner");
         if (owner == null || owner.isEmpty()) throw new IllegalArgumentException("Missing lease owner");
         State previous = owners.get(owner);
-        State state = previous == null ? new State() : mapper.convertValue(previous, State.class);
+        // Only activation has a prepare/commit handshake. A heartbeat mutates one session under this lock.
+        boolean prepare = ("open".equals(args.get("action")) || "background".equals(args.get("action")))
+                && !Boolean.TRUE.equals(args.get("activated"));
+        State state = previous == null ? new State() : prepare ? mapper.convertValue(previous, State.class) : previous;
         if (previous == null) state.resident = Boolean.TRUE.equals(args.get("resident"));
         double now = args.get("now") instanceof Number value ? value.doubleValue() : System.nanoTime()/1e9;
         double ttl = 30.0;

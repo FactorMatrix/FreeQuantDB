@@ -42,31 +42,31 @@ def stop(root):
     assert client.endpoint() is None
 
 
-def test_download_cli_passes_path_frequency_and_period_to_the_backend(monkeypatch):
+def test_download_cli_passes_path_frequency_and_period_to_the_backend(monkeypatch, data_root):
     from fqdb.cli import application
 
     calls = []
 
-    class ClientStub:
-        def call(self, action, args):
-            calls.append((action, args))
-            return {"task_ids": []}
+    from fqdb.cli import transfers
 
-        def wait(self, result):
-            return result
+    def capture(operation, request):
+        assert operation == "cli.transfer"
+        calls.append((request["command"], request["body"]))
+        return {"value": {"task_ids": []}}
 
-    monkeypatch.setattr(application, "select_client", lambda *args, **options: (ClientStub(), None))
+    monkeypatch.setattr(application, "select_client", lambda *args, **options: (Client(data_root), None))
+    monkeypatch.setattr(transfers, "wait_native_job", capture)
     for category in ("stock", "etf", "lof", "index", "future"):
         dataset = f"cn/{category}/base"
         application.main(["download", dataset + "/1d", "--year", "2026"])
         action, args = calls[-1]
-        assert (action, args["dataset"], args["frequency"], args["year"]) == ("sync", dataset, "1d", 2026)
+        assert (action, args["dataset"], args["frequency"], args["year"]) == ("download", dataset, "1d", 2026)
 
     application.main([
         "download", "cn/stock/base/1m", "--start-date", "2026-12-09", "--end-date", "2026-12-09",
     ])
     action, args = calls[-1]
-    assert (action, args["dataset"], args["frequency"]) == ("sync", "cn/stock/base", "1m")
+    assert (action, args["dataset"], args["frequency"]) == ("download", "cn/stock/base", "1m")
     assert args["start_date"] == args["end_date"] == "2026-12-09"
 
     with pytest.raises(SystemExit) as rejected:

@@ -2,6 +2,7 @@ package org.freequantdb.core.management;
 
 import jakarta.annotation.PreDestroy;
 import org.freequantdb.core.gateway.NativeBridge;
+import org.freequantdb.core.gateway.RequestAdmission;
 import org.freequantdb.core.storage.WorkerRoot;
 import org.springframework.stereotype.Service;
 
@@ -22,7 +23,12 @@ final class WorkerSupervision implements ManagementDomain {
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor();
     private final Map<String, Monitor> monitors = new ConcurrentHashMap<>();
 
-    WorkerSupervision(NativeBridge bridge) { this.bridge = bridge; }
+    private final RequestAdmission admission;
+
+    WorkerSupervision(NativeBridge bridge, RequestAdmission admission) {
+        this.bridge = bridge;
+        this.admission = admission;
+    }
 
     @Override public Set<String> operations() { return Set.of("worker.monitor_start", "worker.monitor_close"); }
 
@@ -77,9 +83,13 @@ final class WorkerSupervision implements ManagementDomain {
                 long now = System.nanoTime();
                 if (Boolean.TRUE.equals(observation.get("busy"))) lastWork = now;
                 else if (now >= earliest && now - lastWork >= TimeUnit.SECONDS.toNanos(3)) {
-                    // The owner rechecks leases and pending requests under its admission lock before acknowledging.
-                    if (Boolean.TRUE.equals(call("stop_if_idle", Map.of()))) close();
-                    else lastWork = now;
+                    if (!admission.reserve(0)) { lastWork = now; return; }
+                    boolean stop = false;
+                    try {
+                        stop = Boolean.TRUE.equals(call("stop_if_idle", Map.of()));
+                        if (stop) close();
+                        else lastWork = now;
+                    } finally { admission.finish(stop); }
                 }
             } catch (IOException | RuntimeException error) {
                 if (Thread.currentThread().isInterrupted()) return;

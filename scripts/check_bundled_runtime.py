@@ -84,6 +84,18 @@ def main():
     assert find_spec("fqdb.bt.engine") is None and find_spec("fqdb.bt.priority") is None
 
     with tempfile.TemporaryDirectory(prefix="fqdb-java-torrent-") as directory:
+        # Check the installed Java entry points without Python or system Java on the child PATH.
+        root = Path(directory) / "standalone"
+        env = dict(os.environ, PATH=str(runtime.parent), FQDB_USER_CONFIG=str(root.parent / "selection.json"))
+        env.pop("JAVA_HOME", None)
+        message = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "status", "arguments": {}}}
+        reply = subprocess.run([*command, "mcp", "-d", str(root)], env=env, capture_output=True, timeout=60,
+                               input=json.dumps(message) + "\n", text=True, encoding="utf-8", check=True)
+        assert not json.loads(reply.stdout)["result"]["structuredContent"]["service_running"]
+        plan = subprocess.run([*command, "plan", "xx/test/base/1d", "-d", str(root)], env=env,
+                              capture_output=True, timeout=60, text=True, encoding="utf-8", check=True)
+        assert json.loads(plan.stdout)["items"] == []
+        assert not (root / ".state/state/service.json").exists()
         check_market_parquet(Path(directory), wait_native_job)
         sample = Path(directory) / "synthetic.parquet"
         sample.write_bytes(b"synthetic native runtime" * 1024)

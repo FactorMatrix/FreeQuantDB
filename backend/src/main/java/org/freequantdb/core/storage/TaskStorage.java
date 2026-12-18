@@ -268,10 +268,7 @@ public class TaskStorage implements ManagementDomain {
         for (var item : (List<Map<String,Object>>)args.get("items")) {
             if (Set.of("ready", "no_magnet").contains(item.get("action"))) continue;
             var pkg = (Map<String,Object>)item.get("package");
-            var entry = MagnetEntries.entry((String)pkg.get("dataset"), (String)pkg.get("frequency"),
-                    (String)pkg.get("period"), (String)pkg.get("magnet"));
-            entry.put("size",pkg.get("size_bytes"));
-            EntryContract.validateMagnet(entry);
+            var entry = MagnetEntries.fromPackage(pkg);
             try {
                 LocalFileEvidence.checked(root.checked(), (String)entry.get("file"));
             } catch (java.io.IOException e) {

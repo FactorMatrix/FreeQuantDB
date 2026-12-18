@@ -4,6 +4,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
 import org.freequantdb.core.catalog.CalendarCatalog;
+import org.springframework.beans.factory.ObjectProvider;
+import org.freequantdb.core.catalog.CatalogSources;
 import org.freequantdb.core.gateway.NativeBridge;
 import org.freequantdb.core.storage.JobStorage;
 import org.freequantdb.core.storage.TransferStaging;
@@ -31,11 +33,13 @@ public class JobScheduler implements ManagementDomain {
     private final ObjectMapper mapper;
     private final CalendarCatalog calendars;
     private final TransferStaging staging;
-    private final org.springframework.beans.factory.ObjectProvider<org.freequantdb.core.catalog.CatalogSources> sources;
+    private final ObjectProvider<CatalogSources> sources;
+    private final ObjectProvider<SubscriptionOwner> subscriptions;
 
     public JobScheduler(JobStorage storage, JobManagement policy, NativeBridge bridge, ObjectMapper mapper,
                         CalendarCatalog calendars, TransferStaging staging,
-                        org.springframework.beans.factory.ObjectProvider<org.freequantdb.core.catalog.CatalogSources> sources) {
+                        ObjectProvider<CatalogSources> sources, ObjectProvider<SubscriptionOwner> subscriptions) {
+        this.subscriptions = subscriptions;
         this.sources = sources;
         this.storage = storage; this.policy = policy; this.bridge = bridge; this.mapper = mapper;
         this.calendars = calendars;
@@ -178,6 +182,12 @@ public class JobScheduler implements ManagementDomain {
                 if (root != null && "catalog_refresh".equals(row.get("kind"))) {
                     var result = sources.getObject().refresh(root,map(row.get("args")).get("source"),
                             org.freequantdb.core.catalog.CatalogLocation.defaultSource(),false);
+                    finish(Map.of("id",id,"success",true,"result",result));
+                    return;
+                }
+                if (root != null && "subscription_check".equals(row.get("kind"))) {
+                    var result = subscriptions.getObject().runScheduled(callback,id,map(row.get("args")));
+                    calendars.invalidate();
                     finish(Map.of("id",id,"success",true,"result",result));
                     return;
                 }

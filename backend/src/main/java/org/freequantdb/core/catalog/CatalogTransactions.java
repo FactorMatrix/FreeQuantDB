@@ -54,7 +54,7 @@ public class CatalogTransactions implements ManagementDomain {
         });
     }
 
-    RootFileLock lock(Path root) throws IOException {
+    public RootFileLock lock(Path root) throws IOException {
         Path path = LocalFileEvidence.checked(root, ".state/catalog/lock");
         Files.createDirectories(path.getParent());
         RootFileLock held = RootFileLock.acquire(path);

@@ -53,7 +53,11 @@ def test_folder_actions_require_an_active_local_workbench(empty_data_root):
             )
             assert rejected.status_code == 403
         with Workbench(owner, "test-token", container=True).client() as client:
-            assert not client.get("/api/console/layout", headers=headers).json()["storage_can_switch"]
+            # The second listener has no claim on the first listener's session.
+            assert client.get("/api/console/layout", headers=headers).status_code == 403
+            assert client.post("/api/action/gateway_open", json={}, headers=headers).is_success
+            layout = client.get("/api/console/layout", headers=headers)
+            assert layout.is_success and not layout.json()["storage_can_switch"]
             assert (
                 client.post(prefix + "switch", json={"path": str(data)}, headers=headers).status_code == 403
             )

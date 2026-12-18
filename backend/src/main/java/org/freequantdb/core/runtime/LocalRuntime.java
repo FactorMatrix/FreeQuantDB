@@ -100,6 +100,8 @@ public final class LocalRuntime {
 
         public String path() { return guard.checked().toString(); }
 
+        public String defaultSource() { return defaultSource; }
+
         public String primary() {
             return org.freequantdb.core.catalog.CatalogLocation.root(defaultSource);
         }

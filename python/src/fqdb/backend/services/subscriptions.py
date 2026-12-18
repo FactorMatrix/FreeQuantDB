@@ -2,7 +2,7 @@
 
 import time
 
-from fqdb.backend.spring import manage, wait_native_job
+from fqdb.backend.spring import manage
 from fqdb.catalog.magnet import default_catalog_source
 from fqdb.catalog.remote import source_root
 
@@ -54,18 +54,10 @@ class Subscriptions:
     def schedule(self, *, manual_provider=False):
         result = self._call("tick", manual_provider=manual_provider, default_source=default_catalog_source())
         self.work = result["work"]
+        if result["queued"]:
+            self.owner.transfers.activate(result["queued"], queued=True)
         if result["resume"]:
             self.owner.transfers.activate(result["resume"])
 
     def _current(self, identity, generation):
         return self._call("current", id=identity, generation=generation)
-
-    def check(self, args, progress):
-        checked = self._call("check", request=args)
-        if not checked["count"]:
-            return {"catalog": {}, "subscriptions": {}}
-        snapshot = self.owner.catalogs.refresh({"source": args["source"]})
-        result = wait_native_job("subscriptions.owner_enroll", self._args(
-            checked=checked, snapshot=snapshot, job_id=getattr(progress, "job_id", None)))
-        self.owner.transfers.activate(result["authorized"], queued=True)
-        return result["result"]

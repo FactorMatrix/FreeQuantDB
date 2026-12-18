@@ -18,7 +18,7 @@ from fqdb.service.client import Client
 from fqdb.backend.services.subscriptions import DEFAULT_INTERVAL, next_run
 from fqdb.backend.services.jobs import Jobs
 from workbench_http import Workbench
-from magnet_helpers import mirror
+from magnet_helpers import mirror, paused_mirror
 from test_contracts import setup_store
 from gateway_helpers import gateway_session, loopback_config
 
@@ -212,13 +212,13 @@ def test_persisted_interrupted_job_requires_new_explicit_request(data_root):
         owner.close()
 
 
-def test_interrupted_check_resumes_subscription_only_after_gateway_activation(data_root, monkeypatch):
+def test_interrupted_check_resumes_subscription_only_after_gateway_activation(data_root):
     store, schema, _ = setup_store(data_root)
     Jobs(store, lambda *_: {}).close()
     identity = "SYNTHETIC-interrupted-subscription"
     stamp = "2026-11-17T00:00:00Z"
     body = {"dataset": schema.id, "frequency": "1d", "download": False, "running_job": identity}
-    subscription = store.subscribe(body)
+    subscription = store.subscribe(body | {"source": str(mirror(data_root))})
     with database_connection(store) as db:
         db.execute(
             "INSERT INTO service_jobs VALUES(?,?,?,'running',0,NULL,NULL,NULL,?,?)",
@@ -226,7 +226,6 @@ def test_interrupted_check_resumes_subscription_only_after_gateway_activation(da
         )
     owner = core.Owner(Config(data_root).ensure())
     owner.config.update(auto_seed=False)
-    monkeypatch.setattr(owner.catalogs, "refresh", lambda args: {"packages": [], "source": args["source"]})
     try:
         owner.subscriptions.schedule()
         assert len(owner.jobs.list()) == 1
@@ -245,26 +244,17 @@ def test_interrupted_check_resumes_subscription_only_after_gateway_activation(da
         owner.close()
 
 
-def test_gateway_batches_due_catalog_checks_and_keeps_idle_schedule(data_root, monkeypatch):
+def test_gateway_batches_due_catalog_checks_and_keeps_idle_schedule(data_root):
     store, schema, _ = setup_store(data_root)
     owner = core.Owner(Config(data_root).ensure())
     owner.config.update(auto_seed=False)
-    refreshed, calls = threading.Event(), []
-
-    def refresh(args):
-        calls.append(args["source"])
-        refreshed.set()
-        return {"packages": [], "source": args["source"]}
-
-    monkeypatch.setattr(owner.catalogs, "refresh", refresh)
     try:
-        local_catalog = str(data_root / "SYNTHETIC-catalog")
+        local_catalog = str(mirror(data_root))
         missing_scope = owner.subscriptions.subscribe({"source": local_catalog, "download": True})
         assert missing_scope["id"] == "catalog" and not missing_scope["download"]
         owner.subscriptions.subscribe({"source": local_catalog, "dataset": schema.id})
         owner.activate_gateway()
         owner.start()
-        assert refreshed.wait(5)
         end = time.monotonic() + 5
         while time.monotonic() < end:
             rows = store.subscriptions()
@@ -274,36 +264,31 @@ def test_gateway_batches_due_catalog_checks_and_keeps_idle_schedule(data_root, m
         assert len(rows) == 2 and all(row["body"].get("last_check") for row in rows)
         assert all(row["body"]["last_result"]["task_ids"] == [] for row in rows)
         assert all(row["next_run"] > time.time() + DEFAULT_INTERVAL - 10 for row in rows)
-        assert calls == [local_catalog]
+        jobs = owner.jobs.list()
+        assert len(jobs) == 1 and jobs[0]["status"] == "complete"
+        assert jobs[0]["result"]["catalog"]["package_count"] == 2
         assert owner._engine is None and not owner.gateway_enabled and owner.has_work()
     finally:
         owner.close()
 
 
-def test_disabling_subscription_during_selection_prevents_stale_enrollment(data_root, monkeypatch):
+def test_disabling_subscription_during_selection_prevents_stale_enrollment(data_root):
     store, schema, _ = setup_store(data_root)
     owner = core.Owner(Config(data_root).ensure())
     owner.config.update(auto_seed=False)
-    entered, release = threading.Event(), threading.Event()
-    def refresh(args):
-        entered.set()
-        assert release.wait(10)
-        return {"source": args["source"], "packages": []}
-
-    monkeypatch.setattr(owner.catalogs, "refresh", refresh)
-    options = {"dataset": schema.id, "download": True}
-    identity = owner.dispatch("subscribe", options)["id"]
-    owner.activate_gateway()
-    owner.start()
-    try:
-        assert entered.wait(5)
-        job = store.subscription(identity)["body"]["running_job"]
-        owner.dispatch("subscribe", options | {"enabled": False})
-        assert owner.jobs.get(job)["status"] == "cancelled"
-        release.set()
-    finally:
-        release.set()
-        owner.close()
+    with paused_mirror(mirror(data_root)) as (source, entered, release):
+        options = {"dataset": schema.id, "download": True, "source": source}
+        identity = owner.dispatch("subscribe", options)["id"]
+        owner.activate_gateway()
+        owner.start()
+        try:
+            assert entered.wait(10)
+            job = store.subscription(identity)["body"]["running_job"]
+            owner.dispatch("subscribe", options | {"enabled": False})
+            assert owner.jobs.get(job)["status"] == "cancelled"
+        finally:
+            release.set()
+            owner.close()
     assert store.tasks() == []
     assert store.subscription_packages(identity) is None
     assert store.subscription(identity)["body"]["enabled"] is False

@@ -78,7 +78,7 @@ public class WorkerManagement implements ManagementDomain {
         if (!on(args, "background") || on(args, "manual_seed")) {
             return Map.of("status", "kept", "reason", "active_work");
         }
-        if (((Number) args.get("requests")).intValue() > 1 || on(args, "work")) {
+        if (!on(args,"exclusive") || on(args, "work")) {
             return Map.of("status", "draining", "reason", "active_work");
         }
         return Map.of("status", args.containsKey("work") ? "stopping" : "inspect");

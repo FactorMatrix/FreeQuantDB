@@ -182,7 +182,15 @@ def test_catalog_only_subscription_queues_new_packages_and_can_stop_after_delist
         assert reader.dispatch("subscribe", options)["id"] == scope
         generation = reader.store.subscription(scope)["body"]["generation"]
         check = {"source": str(mirror), "checks": {scope: generation}, "download": True}
-        assert reader.subscriptions.check(check, lambda *_: None)["subscriptions"][scope] == {"task_ids": []}
+        from fqdb.backend.spring import wait_native_job
+
+        def scheduled_check():
+            result = wait_native_job("subscriptions.owner_run", {
+                "scheduler": reader.jobs.scheduler, "root": str(reader.store.root), "request": check,
+            })
+            return result["result"]["subscriptions"][scope]
+
+        assert scheduled_check() == {"task_ids": []}
 
         day = "20250303"
         path = package_path(scope, day)
@@ -191,7 +199,7 @@ def test_catalog_only_subscription_queues_new_packages_and_can_stop_after_delist
         author.dispatch("catalog_describe", {"catalog_path": path, "input_path": str(source)})
         original = author.store.active()[0][0]
         export_public_catalog(author.store, mirror)
-        outcome = reader.subscriptions.check(check, lambda *_: None)["subscriptions"][scope]
+        outcome = scheduled_check()
         assert outcome["task_ids"] == [original.info_hash]
         task = reader.store.task(original.info_hash)
         assert task["status"] == "queued" and task["body"]["subscription_id"] == scope
@@ -207,7 +215,7 @@ def test_catalog_only_subscription_queues_new_packages_and_can_stop_after_delist
             "catalog_path": package_path(scope, "202503"), "input_path": str(source),
         })
         export_public_catalog(author.store, mirror)
-        outcome = reader.subscriptions.check(check, lambda *_: None)["subscriptions"][scope]
+        outcome = scheduled_check()
         assert outcome["task_ids"] == [second["info_hash"]]
         assert reader.store.dataset(dataset, required=False) is None
 

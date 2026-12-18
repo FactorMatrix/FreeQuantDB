@@ -1,6 +1,8 @@
 package org.freequantdb.core.management;
 
 import org.freequantdb.core.catalog.LocalCatalogFiles;
+import org.freequantdb.core.catalog.CatalogSources;
+import org.freequantdb.core.catalog.CatalogLocation;
 import org.freequantdb.core.jobs.AsyncOperations;
 import org.freequantdb.core.query.SubscriptionPackages;
 import org.freequantdb.core.storage.LocalFileEvidence;
@@ -28,18 +30,20 @@ public final class SubscriptionOwner implements ManagementDomain {
     private final TaskStorage tasks;
     private final LocalCatalogFiles catalog;
     private final AsyncOperations io;
+    private final CatalogSources sources;
     private final Map<String,Owner> owners = new ConcurrentHashMap<>();
 
     public SubscriptionOwner(RegistryStorage registry, SubscriptionManagement policy, SubscriptionScheduler schedule,
                              JobScheduler jobs, RootSettings settings, SubscriptionPackages packages, TaskStorage tasks,
-                             LocalCatalogFiles catalog, AsyncOperations io) {
+                             LocalCatalogFiles catalog, AsyncOperations io, CatalogSources sources) {
+        this.sources = sources;
         this.registry = registry; this.policy = policy; this.schedule = schedule; this.jobs = jobs;
         this.settings = settings; this.packages = packages; this.tasks = tasks; this.catalog = catalog; this.io = io;
     }
 
     @Override public Set<String> operations() {
         return Set.of("subscriptions.owner_activate","subscriptions.owner_subscribe","subscriptions.owner_unsubscribe",
-                "subscriptions.owner_tick","subscriptions.owner_current","subscriptions.owner_check","subscriptions.owner_enroll",
+                "subscriptions.owner_tick","subscriptions.owner_current","subscriptions.owner_run",
                 "subscriptions.owner_drain","subscriptions.owner_close");
     }
 
@@ -51,16 +55,22 @@ public final class SubscriptionOwner implements ManagementDomain {
             return true;
         }
         Owner owner = owners.computeIfAbsent(id,k -> new Owner(k,args));
-        if (operation.equals("subscriptions.owner_enroll")) return io.submit(() -> owner.enroll(args));
+        if (operation.equals("subscriptions.owner_run"))
+            return io.submit(() -> owner.run((Map<String,Object>)args.get("request"),null));
         synchronized (owner) {
             try {
                 return switch (operation) {
                     case "subscriptions.owner_activate" -> owner.activate();
                     case "subscriptions.owner_subscribe" -> owner.subscribe((Map<String,Object>)args.get("body"),(String)args.get("primary"));
                     case "subscriptions.owner_unsubscribe" -> owner.remove((String)args.get("id"));
-                    case "subscriptions.owner_tick" -> owner.tick(Boolean.TRUE.equals(args.get("manual_provider")),(String)args.get("default_source"));
+                    case "subscriptions.owner_tick" -> {
+                        var state = new LinkedHashMap<>(owner.tick(Boolean.TRUE.equals(args.get("manual_provider")),
+                                (String)args.get("default_source")));
+                        state.put("queued",owner.draining ? List.of() : List.copyOf(owner.queued));
+                        owner.queued.clear();
+                        yield state;
+                    }
                     case "subscriptions.owner_current" -> owner.current((String)args.get("id"),args.get("generation"));
-                    case "subscriptions.owner_check" -> owner.check((Map<String,Object>)args.get("request"));
                     case "subscriptions.owner_drain" -> { owner.draining = true; yield true; }
                     default -> throw new IllegalArgumentException("Unknown subscription owner action");
                 };
@@ -68,7 +78,14 @@ public final class SubscriptionOwner implements ManagementDomain {
         }
     }
 
+    Map<String,Object> runScheduled(String scheduler, String job, Map<String,Object> request) {
+        var owner = owners.get(scheduler);
+        if (owner == null) throw new IllegalStateException("Subscription owner has closed");
+        return (Map<String,Object>)owner.run(request, job).get("result");
+    }
+
     private final class Owner {
+        final Set<String> queued = new LinkedHashSet<>();
         final WorkerRoot guard;
         final Path root;
         final String db, scheduler;
@@ -190,7 +207,19 @@ public final class SubscriptionOwner implements ManagementDomain {
             return policy.handle("subscriptions.current",args);
         }
 
-        Map<String,Object> check(Map<String,Object> request) {
+        Map<String,Object> run(Map<String,Object> request, String job) {
+            Map<String,Object> checked;
+            synchronized (this) { checked = check(request); }
+            if (((Number)checked.get("count")).intValue()==0) return Map.of("authorized",List.of(),
+                    "result",Map.of("catalog",Map.of(),"subscriptions",Map.of()));
+            try {
+                // Do not hold the owner lock across network I/O. Recheck generation before each write.
+                var snapshot = sources.refresh(guard,request.get("source"),CatalogLocation.defaultSource(),false);
+                return enroll(checked,snapshot,job);
+            } catch (IOException failure) { throw new UncheckedIOException(failure); }
+        }
+
+        private Map<String,Object> check(Map<String,Object> request) {
             if (draining) return Map.of("count",0,"downloads",List.of());
             var ids = (Map<String,Object>)request.get("checks");
             var selected = rows().stream().filter(r -> ids.containsKey(r.get("id"))).toList();
@@ -198,9 +227,7 @@ public final class SubscriptionOwner implements ManagementDomain {
                     "download",request.get("download")));
         }
 
-        Map<String,Object> enroll(Map<String,Object> args) {
-            var checked = (Map<String,Object>)args.get("checked");
-            var snapshot = (Map<String,Object>)args.get("snapshot");
+        private Map<String,Object> enroll(Map<String,Object> checked, Map<String,Object> snapshot, String job) {
             var outcomes = new LinkedHashMap<String,Object>();
             var authorized = new LinkedHashSet<String>();
             for (var selection : (List<Map<String,Object>>)checked.get("downloads")) {
@@ -212,7 +239,7 @@ public final class SubscriptionOwner implements ManagementDomain {
                     var chosen = packages.select(guard.checked(),body,snapshot);
                     synchronized (this) {
                         if (current(id,generation) == null) continue;
-                        if (args.get("job_id") instanceof String job && !Boolean.TRUE.equals(jobs.handle("jobs.scheduler_set",
+                        if (job != null && !Boolean.TRUE.equals(jobs.handle("jobs.scheduler_set",
                                 Map.of("scheduler",scheduler,"id",job,"values",Map.of("progress",((Number)selection.get("offset")).doubleValue()
                                         / ((Number)checked.get("count")).intValue(),"detail","queueing subscribed packages")))))
                             throw new IllegalArgumentException("Job cancelled; completed immutable files remain");
@@ -220,6 +247,7 @@ public final class SubscriptionOwner implements ManagementDomain {
                         submit.put("path",db); submit.put("subscription_id",id); submit.putAll(chosen);
                         var ids = (List<String>)tasks.handle("storage.task_subscribe",submit);
                         outcomes.put(id,Map.of("task_ids",ids)); authorized.addAll(ids);
+                        if (job != null) queued.addAll(ids);
                     }
                 } catch (RuntimeException | IOException failure) { outcomes.put(id,Map.of("error",String.valueOf(failure.getMessage()))); }
             }

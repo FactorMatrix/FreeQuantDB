@@ -1,17 +1,34 @@
 # 独立 Java 运行
 
-使用 Java 17 和[已验证的 JNI 工件](PYTHON_SUPPORT.md)构建。下列命令分别启动标准输入输出 MCP 服务和前台做种进程。安装包中的 Java 运行环境和 JAR 也能直接使用。
+使用 Java 17 和[已验证的 JNI 工件](PYTHON_SUPPORT.md)构建。按需选择一个入口运行。安装包中的 Java 运行环境和 JAR 也能直接使用。
 
 ```bash
 mvn -f backend/pom.xml -Dfqdb.requirePatchedPeerClasses=true verify
 java -jar backend/target/fqdb-core.jar mcp -d ~/.fqdb
 java -jar backend/target/fqdb-core.jar provider run -d ~/.fqdb
+java -jar backend/target/fqdb-core.jar service run -d ~/.fqdb
 ```
 
 - MCP 支持状态、数据集、字段、目录条目、刷新、查询和下载。查询默认离线。显式前台下载使用同根的常驻服务，未启动服务时使用当前 JVM。后台下载需要常驻服务。详见 [MCP 使用说明](AI_INTEGRATION.md)。
+- `service run` 在前台运行定时任务，启动时读取已有订阅和网络设置，检查已启用的订阅并恢复相应的未完成任务。自动做种遵循 `auto_seed`。它不启动网页。需要更改配置时先停止该进程。
 - 前台做种读取已有的做种范围、监听地址、限速和已校验的库存。首行 JSON 的 `listen_port` 是实际 BT 端口，`eligible` 是符合条件的包数。按 Ctrl+C 停止。命令本身不开 HTTP 管理端口。
 - 一个数据根只允许一个持锁的下载或做种实例。前台模式不会在退出后继续传输。独立 JVM 下载已发布的原包，按 BT 分片和本地安装流程验证。它不在本机从日包或月包合成归档，也不自动建立 EasyTier 网络。
-- `fqdb gateway` 和默认 Compose 镜像仍使用 Python 启动和协调常驻 worker。若需要工作台、订阅、自动接力做种或发布，请使用这些入口。
+- `fqdb gateway` 和默认 Compose 镜像仍使用 Python 启动和协调常驻 worker。若需要工作台或发布，请使用这些入口。
+
+## 独立传输命令
+
+设置 `ROOT` 为测试数据根，`MIRROR` 为标准目录的本地路径或索引地址，`SCOPE` 为其中一个含频率的数据集路径。以下示例会执行下载并保存订阅。
+
+```bash
+JAR=backend/target/fqdb-core.jar
+java -jar "$JAR" update --source "$MIRROR" -d "$ROOT"
+java -jar "$JAR" plan "$SCOPE" --year 2025 -d "$ROOT"
+java -jar "$JAR" download "$SCOPE" --year 2025 -d "$ROOT"
+java -jar "$JAR" subscribe "$SCOPE" --source "$MIRROR" --interval 10800 --download -d "$ROOT"
+java -jar "$JAR" service run -d "$ROOT"
+```
+
+`sync` 与 `download` 相同。指定 `--background` 时需要已有的工作台服务接收任务。直接运行 JAR 时，`-d` 只选择本次目录。原 `fqdb` 命令仍保留用户目录选择和自动启动行为。
 
 ## Java 容器
 
@@ -30,12 +47,13 @@ docker run --rm -v fqdb-data:/data fqdb-java provider run
 | MCP | `CoreApplication` 直接启动 `McpServer`。Python SDK 使用同一个 Java 请求处理器，按需启动现有常驻服务。 |
 | 目录 | `CatalogSources` 管理来源、刷新状态和配置锁。交互刷新和调度作业复用 `CatalogMirrorSync` 校验、合并和提交。 |
 | 下载 | `LocalRangePlan` 计算补包范围。批量入库与任务入队共用 SQLite 事务。前台模式调用 `TransferWorker`、`JobScheduler`、`TorrentSessions` 和 `SnapshotFiles`。SDK、CLI 和 MCP 等待常驻任务时使用 `TransferWait`。 |
-| 网页 | 会话、一次性链接、SSE、健康检查、日志、报告、查询和导出在 Java 处理。请求准入、运行状态、部分视图、计划与操作仍经过原 worker。 |
+| 订阅 | `JobScheduler` 直接调用 `SubscriptionOwner`。在目录同步前检查订阅，选包后再次检查订阅版本，避免停用订阅后仍提交下载。 |
+| 网页 | 请求准入、会话、一次性链接、SSE、健康检查、日志、报告、下载计划、查询和导出在 Java 处理。运行状态、部分视图与操作仍经过原 worker。 |
 | 待迁移 | 常驻服务、部分 CLI 和定时作业、EasyTier 隔离 worker、发布与校验编排仍有 Python 路径。迁移这些入口后才能移除相应回调和依赖。 |
 
 ### 保留 PyArrow 的原因
 
-分片和种子身份取决于文件的全部字节。既有归档采用固定的 PyArrow Parquet 编码参数、Arrow IPC 摘要、行组和分钟索引。不同写入器的页编码、统计信息、页脚元数据或压缩结果发生变化都会影响文件身份。当前没有验证通过的纯 Java 等字节写入器，发布和归档重建仍保留原编码路径。`test_spool_codec_identity.py` 对比当前写入路径和原配方，不能据此认定其他写入器也能生成相同文件。
+分片和种子身份取决于文件的全部字节。既有归档采用固定的 PyArrow Parquet 编码参数、Arrow IPC 摘要、行组和分钟索引。不同写入器的页编码、统计信息、页脚元数据或压缩结果发生变化都会影响文件身份。当前没有验证通过的纯 Java 等字节写入器，发布和归档重建仍保留原编码路径。`test_spool_codec_identity.py` 对比当前写入路径和原配方。另用测试类 `ParquetIdentityProbe` 直接复制同一组合成文件的压缩行组，用 Java 重写页脚，两个文件的 SHA-256 均改变。日线 4 行在字节偏移 1997 首次出现差异，分钟线 24 行在偏移 8063 首次出现差异。该路径无法用于复刻已发布的种子。
 
 ### 复现
 
@@ -46,3 +64,28 @@ python -m build --wheel
 ```
 
 独立传输测试用合成数据启动两个 JVM，验证收到分片、整包 SHA-256 和下载后的查询。测试驱动及准备数据使用 Python。审计脚本统计生产 Java 和 Python 的文件、近似有效行、直接依赖以及显式桥接调用点，同时列出测试与脚本。有效行排除注释和空白，Python 另排除文档字符串。调用点统计不等同于业务迁移百分比。
+
+## 本轮验证记录
+
+基线为 `70057ed`。计数覆盖整个生产源码树，包含 SDK、CLI、适配器和后台模块。直接依赖按 Python 项目声明与 Maven 非测试依赖计数。
+
+| 指标 | 基线 | 本轮 |
+| --- | ---: | ---: |
+| Java 文件 / 有效行 | 179 / 32,026 | 190 / 33,665 |
+| Python 文件 / 有效行 | 117 / 7,529 | 117 / 6,928 |
+| Java / Python 直接依赖 | 23 / 5 | 23 / 5 |
+| 显式 Java 桥接调用点 | 19 | 12 |
+| Linux x86-64 wheel 字节 | 68,144,285 | 68,208,808 |
+| Windows x64 wheel 字节 | 65,836,631 | 65,898,101 |
+| Python CLI 启动到首次 MCP 查询完成 | 2,815.77 ms | 2,688.44 ms |
+| Python CLI 已启动后的 MCP 查询 | 22.74 ms | 16.68 ms |
+
+使用同一台 Linux x86-64 主机、Python 3.11、Java 17 和相同的两日四行合成行情。轮换运行基线 CLI、本轮 CLI 和本轮 JAR 各三次。首次结果取三次中位数，热查询取每进程追加 20 次共 60 次的中位数。三条路径的规范化 JSON 结果一致。直接启动 JAR 的首查和热查分别为 2,288.40 ms 和 15.83 ms。这组数据只衡量小请求的进程启动与调用开销，未测大文件吞吐量。
+
+Windows 两个包使用同一套交叉构建工具，基线使用旧应用和旧 JAR。Wine 验证了 Windows JRE、JNI 和 MCP 状态请求，原生 Windows 仍需独立验证。Linux 安装验证覆盖无系统 Java、浏览器访问、查询、恢复做种与退出。两个断网 Java 容器共享回环网络，实传 2,884 字节，分片和整包 SHA-256 校验通过。未涉及公网可达性测试。
+
+后续移除 Python 常驻进程的顺序如下。
+
+1. 将工作台使用的任务授权、限速、做种恢复和状态投影接到同一套 Java 常驻会话，验证进程中断、根目录切换和磁盘失联恢复。
+2. 迁移剩余网页操作、EasyTier 隔离进程和启动管理。保留本机权限检查，验证 Windows 和 Linux 生命周期后切换默认启动入口。
+3. 迁移发布、回追与校验编排。单独隔离旧字节格式需要的编解码和用户扩展。待原生工作台全量通过后再移除旧进程、依赖和失效测试。

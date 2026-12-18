@@ -14,7 +14,6 @@ from fqdb.schema.trading_days import MINUTE_DAY_INDEX
 from fqdb.backend.services.core import Owner
 from fqdb.util import FQDBError, atomic_json, sha256
 from workbench_http import Workbench
-from fqdb.backend.dashboard.catalog import CatalogViews
 
 
 SCOPE = "xx/stock/forecast/1d"
@@ -134,9 +133,10 @@ def test_catalog_query_accepts_independent_verified_parquet_and_respects_finer_d
             assert checked["coverage_status"] == "verified"
             copies.append((relative, source, result["package"]))
 
-        active_month = CatalogViews(author).query(selected | {
+        active_month = author.catalogs.inspect(operation="workbench.query", readonly=True, query=selected | {
             "start_date": "2025-03-04", "end_date": "2025-03-04", "fields": ["2"],
-        }, limit=1, offset=0, export=False)
+            "limit": 1, "offset": 0, "export": False,
+        })
         assert active_month["records"] == [{"2": "9007199254740993"}]
 
         mirror = tmp_path / "mirror"

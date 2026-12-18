@@ -38,6 +38,9 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
     private final ObjectMapper json;
     private final NativeBridge bridge;
     private final GatewayPolicy access;
+    private final RequestAdmission admission;
+    private org.freequantdb.core.storage.WorkerRoot guard;
+    private Object patternOverrides;
     private final CalendarCatalog calendars;
     private final GatewayLeases leases;
     private String leaseOwner;
@@ -52,7 +55,8 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
     private List<?> seedPeers;
 
     public GatewayHttp(ObjectMapper json, NativeBridge bridge, GatewayPolicy access, CalendarCatalog calendars,
-                       GatewayLeases leases, ObjectProvider<LocalRuntime> runtime) {
+                       GatewayLeases leases, RequestAdmission admission, ObjectProvider<LocalRuntime> runtime) {
+        this.admission = admission;
         this.runtime = runtime;
         this.leases = leases;
         this.json = json;
@@ -72,6 +76,8 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
         try {
             assets = Path.of((String) args.get("assets")).toRealPath();
             dataDir = Path.of((String) args.get("dataDir")).toRealPath();
+            guard = org.freequantdb.core.storage.WorkerRoot.forNativeSession(dataDir);
+            patternOverrides = args.get("patternOverrides");
             token = (String) args.get("token");
             primary = (String)args.getOrDefault("primary",CatalogLocation.root(CatalogLocation.defaultSource()));
             leaseOwner = (String)args.getOrDefault("leaseOwner",java.util.UUID.randomUUID().toString());
@@ -92,6 +98,7 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
         server.setExecutor(requests);
         server.createContext("/", this::serve);
         leases.bind(leaseOwner,Boolean.TRUE.equals(args.get("resident")),Boolean.TRUE.equals(args.get("resumeBackground")));
+        admission.open();
         server.start();
         calendars.warm(dataDir);
         return Map.of("port", server.getAddress().getPort());
@@ -101,6 +108,7 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
 
     private synchronized void stopListener() {
         if (server != null) {
+            admission.drain();
             server.stop(1);
             leases.release(leaseOwner);
             server = null;
@@ -144,32 +152,33 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
                 respond(exchange, new NativeBridge.Reply(status, gate.get("body")));
                 return;
             }
-            NativeBridge.Reply permit;
-            try {
-                permit = bridge.invoke("enter", Map.of("root", gate.get("checkRoot"), "gateway", gate.get("needsGateway"),
-                        "query", path.equals("/api/query")));
-            } catch (IOException disconnected) {
-                // Request was never dispatched; signal retryable worker shutdown instead of dropping 0 bytes.
+            if (!bridge.connected() || !admission.enter()) {
                 respondQuietly(exchange, new NativeBridge.Reply(503, Map.of("error", "worker_stopping", "retryable", true)));
                 return;
             }
-            if (permit.status() != 200) {
-                respond(exchange, permit);
+            entered = true;
+            if (Boolean.TRUE.equals(gate.get("checkRoot"))) {
+                try { guard.checked(); }
+                catch (IllegalArgumentException unavailable) {
+                    respond(exchange,new NativeBridge.Reply(503,Map.of("error",unavailable.getMessage(),"type","DataRootUnavailable")));
+                    return;
+                }
+            }
+            if (Boolean.TRUE.equals(gate.get("needsGateway"))
+                    && !Boolean.TRUE.equals(leases.browser(leaseOwner,"available",Map.of()))) {
+                respond(exchange,new NativeBridge.Reply(403,Map.of("error","管理界面未开启，请运行 fqdb gateway")));
                 return;
             }
-            entered = true;
             GatewayContent.headers(exchange, path);
             try {
-                route(exchange, path, cookie, authenticated, gate, permit.value());
+                route(exchange, path, cookie, authenticated, gate);
             } catch (IllegalArgumentException e) {
                 respond(exchange, new NativeBridge.Reply(400, Map.of("error", String.valueOf(e.getMessage()))));
             }
         } catch (IOException | IllegalArgumentException e) {
             // Disconnected browsers release their native request lease in the same way as completed responses.
         } finally {
-            if (entered) {
-                try { bridge.invoke("leave", Map.of()); } catch (IOException ignored) { }
-            }
+            if (entered) admission.leave();
         }
     }
 
@@ -188,7 +197,7 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
                 supplied.getBytes(StandardCharsets.UTF_8));
     }
 
-    private void route(HttpExchange x, String path, String cookie, boolean authenticated, Map<?, ?> gate, Object patterns) throws IOException {
+    private void route(HttpExchange x, String path, String cookie, boolean authenticated, Map<?, ?> gate) throws IOException {
         var params = parameters(x.getRequestURI().getRawQuery());
         String method = x.getRequestMethod();
         if (method.equals("GET") || method.equals("HEAD")) {
@@ -251,17 +260,37 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
                 String name = path.substring(12);
                 Object target = access.handle("gateway.action", Map.of("name", name, "body", body,
                         "overview", true, "container", container));
-                var result = bridge.invoke("action", Map.of("name", name, "body", body, "bridge", target));
+                boolean release = "background_release".equals(target);
+                boolean exclusive = release && admission.reserve(1);
+                NativeBridge.Reply result;
+                boolean stopping = false;
+                try {
+                    result = bridge.invoke("action", Map.of("name", name, "body", body,
+                            "bridge", target, "exclusive", exclusive));
+                    stopping = result.status()==200 && ("shutdown".equals(target) ||
+                            exclusive && result.value() instanceof Map<?,?> value && "stopping".equals(value.get("status")));
+                } finally {
+                    if (exclusive || stopping) admission.finish(stopping);
+                }
                 if (result.status() == 200 && "overview_refresh".equals(target)) calendars.invalidate();
                 respond(x, result);
                 return;
             }
             if (path.equals("/api/console/plan")) {
-                respond(x,bridge.invoke("plan",body));
+                var result = runtime.getObject().await("workbench.plan",Map.of("root",dataDir.toString(),
+                        "primary",primary,"readonly",true,"authorized",List.of(),"body",body));
+                respond(x,new NativeBridge.Reply(200,result.get("value")));
                 return;
             }
             if (path.equals("/api/query")) {
-                body.put("patternOverrides", patterns instanceof Map<?,?> ? patterns : Map.of());
+                // Only an embedded client can supply mutable third-party symbol definitions.
+                Object patterns = patternOverrides;
+                if (patterns == null) {
+                    var extension = bridge.invoke("symbol_overrides", Map.of());
+                    if (extension.status()!=200) { respond(x,extension); return; }
+                    patterns = extension.value();
+                }
+                body.put("patternOverrides",patterns);
                 if (!body.containsKey("limit")) body.put("limit",100);
                 if (!body.containsKey("offset")) body.put("offset",0);
                 if (!body.containsKey("export")) body.put("export",false);

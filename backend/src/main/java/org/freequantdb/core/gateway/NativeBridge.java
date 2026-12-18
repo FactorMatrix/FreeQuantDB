@@ -21,6 +21,8 @@ public final class NativeBridge {
 
     public NativeBridge(ObjectMapper mapper) { this.mapper = mapper; }
 
+    boolean connected() { return pipe != null; }
+
     public void connect(PrintStream output) { pipe = output; }
 
     public Reply invoke(String op, Map<String, ?> arguments) throws IOException {

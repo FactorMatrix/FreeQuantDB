@@ -86,6 +86,24 @@ def test_standalone_foreground_download(data_root):
         relative = transfer["tasks"][0]["body"]["entry"]["file"]
         assert sha256(receiver.config.root / relative) == sha256(source / relative)
         assert loaded["structuredContent"]["total_rows"] == 2
+
+        def cli(command):
+            result = subprocess.run(
+                [*_command(), command, first["dataset"], "--start-date", DAYS[1], "--end-date", DAYS[1],
+                 "-d", str(receiver.config.root)], capture_output=True, text=True, timeout=55, env=java_env(source),
+            )
+            assert result.returncode == 0, result.stderr
+            return json.loads(result.stdout)
+
+        preview = cli("plan")
+        assert len(preview["items"]) == 1 and preview["items"][0]["action"] == "verify_or_download"
+        received = cli("download")
+        assert received["status"] == "complete"
+        task = received["tasks"][0]
+        assert task["metrics"]["bt_pieces_verified"] and task["metrics"]["downloaded"] > 0
+        relative = task["body"]["entry"]["file"]
+        assert sha256(receiver.config.root / relative) == sha256(source / relative)
+        assert cli("sync")["task_ids"] == []
         assert receiver.endpoint() is None
     finally:
         provider.terminate()
@@ -112,3 +130,63 @@ def test_conflicting_batch_rolls_back_inventory_and_queue(data_root):
         assert not owner.store.entries()
     finally:
         owner.close()
+
+
+def test_java_service_downloads_saved_subscription_without_python_or_http(data_root):
+    import concurrent.futures
+    from contextlib import contextmanager
+
+    from gateway_helpers import wait_for
+
+    @contextmanager
+    def owner(root, mode):
+        child = subprocess.Popen([*_command(), mode, "run", "-d", str(root)], env=java_env(root),
+                                 text=True, encoding="utf-8", stdout=subprocess.PIPE)
+        try:
+            with concurrent.futures.ThreadPoolExecutor(1) as reader:
+                try:
+                    status = json.loads(reader.submit(child.stdout.readline).result(timeout=40))
+                except BaseException:
+                    child.kill()
+                    raise
+            yield child, status
+        finally:
+            child.terminate()
+            try:
+                child.wait(timeout=25)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+                raise
+
+    def cli(*args):
+        response = subprocess.run([*_command(), *args, "-d", str(root)], env=java_env(root), capture_output=True,
+                                  text=True, encoding="utf-8", timeout=45)
+        assert response.returncode == 0, response.stderr
+        return json.loads(response.stdout)
+
+    source = data_root / "SYNTHETIC-source"
+    store, schema, _ = setup_store(source)
+    root = data_root / "SYNTHETIC-service"
+    receiver = Client(loopback_config(root))
+    scope = schema.id + "/1d"
+    catalog = str(mirror(source))
+    with owner(source, "provider") as (_, provider):
+        receiver.call("peers_add", {"ip": "127.0.0.1", "port": provider["listen_port"]})
+        cli("update", "--source", catalog)
+        selection = cli("subscribe", scope, "--source", catalog, "--download",
+                        "--start-date", DAYS[0], "--end-date", DAYS[0])
+        assert selection["id"] == scope and selection["download"]
+        first = store.entries(schema.id, "1d", DAYS[0], DAYS[0])[0]
+        with owner(root, "service") as (child, status):
+            assert status["listen_port"] > 0
+            assert not (root / ".state/state/service.json").exists()
+
+            def delivered():
+                assert child.poll() is None
+                path = root / first.file
+                return path.is_file() and sha256(path) == sha256(source / first.file)
+
+            wait_for(delivered, timeout=45)
+        assert not (root / store.entries(schema.id, "1d", DAYS[1], DAYS[1])[0].file).exists()
+        assert cli("plan", scope, "--start-date", DAYS[0], "--end-date", DAYS[0])["items"][0]["action"] == "ready"

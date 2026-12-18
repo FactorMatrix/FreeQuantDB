@@ -8,7 +8,6 @@ import os
 import secrets
 import signal
 import threading
-import time
 
 from filelock import FileLock, Timeout
 
@@ -19,6 +18,7 @@ from fqdb.backend.controllers.native import WorkerPorts
 from fqdb.backend.dashboard import Dashboard
 from fqdb.backend.spring import core, manage
 from fqdb.frontend import STATIC_DIR
+from fqdb.schema.assets import symbol_overrides
 from fqdb.backend.services.core import Owner
 from fqdb.backend.services.lifetime import Lifetime
 
@@ -84,14 +84,11 @@ def _serve(config, port, *, bt_port=None):
         owner = Owner(config)
         owner.storage_unavailable = storage_unavailable
         owner.lifetime = Lifetime(owner, resident=container)
-        owner.lifecycle_requests = 0
-        owner.lifecycle_lock = threading.RLock()
         owner.lifecycle_stopping = False
         token = secrets.token_urlsafe(32)
         dashboard = Dashboard(owner, background_overview=True)
         owner.overview = overview = dashboard.overview
         ports = WorkerPorts(owner, dashboard, container)
-        owner.lifecycle_exiting = stopping.is_set
 
         def shutdown():
             owner.lifecycle_stopping = True
@@ -105,7 +102,7 @@ def _serve(config, port, *, bt_port=None):
                 signal.signal(signum, lambda sig, frame: stopping.set())
         port = core.listen(ports, {
             "port": port, "token": token, "container": container, "assets": str(STATIC_DIR),
-            "dataDir": str(owner.config.root),
+            "dataDir": str(owner.config.root), "patternOverrides": symbol_overrides(),
             "seedPeers": sorted(ports.seed_admin.peers) if ports.seed_admin else [],
         })
         url = f"http://127.0.0.1:{port}"
@@ -131,11 +128,10 @@ def _serve(config, port, *, bt_port=None):
                     if owner.seeding.parent_pid == request["value"]:
                         owner.dispatch("provider_stop", {"parent_pid": request["value"]})
             elif action == "stop_if_idle":
-                with owner.lifecycle_lock:
-                    if owner.lifecycle_requests or owner.has_work() or owner.lifetime.has_gateway():
-                        return False
-                    owner.shutdown()
-                    return True
+                if owner.has_work() or owner.lifetime.has_gateway():
+                    return False
+                owner.shutdown()
+                return True
             elif action == "storage_unavailable":
                 storage_unavailable(request["value"])
             elif action == "shutdown":
@@ -155,13 +151,6 @@ def _serve(config, port, *, bt_port=None):
                 manage("worker.monitor_start", monitor_args)
         owner.lifecycle_stopping = True
         endpoint_path.unlink(missing_ok=True)
-        # Finish HTTP responses (including a shutdown acknowledgement) before closing native handles.
-        deadline = time.monotonic() + 4
-        while time.monotonic() < deadline:
-            with owner.lifecycle_lock:
-                if not owner.lifecycle_requests:
-                    break
-            time.sleep(0.02)
     finally:
         if owner is not None:
             owner.lifecycle_stopping = True

@@ -25,9 +25,9 @@ SDK、命令行、网页和后台作业复用 Spring 域服务。Java 直接管�
 
 ## 独立 Java 入口
 
-[运行方式和限制](JAVA_MIGRATION.md)列出了可独立使用的功能。Spring 通过标准输入输出提供 MCP，直接使用目录、SQLite、Parquet 和 JNI 域服务。前台下载和做种在操作期间持有数据根的独占锁。检测到同根常驻服务时，MCP 通过已验证的本机端点提交下载。
+[运行方式和限制](JAVA_MIGRATION.md)列出了可独立使用的功能。Spring 通过标准输入输出提供 MCP，直接使用目录、SQLite、Parquet 和 JNI 域服务。独立命令 `service run` 持有数据根的独占锁，按已保存的订阅刷新目录、校验版本并入队。它与 `provider run`、前台下载共用原生会话管理实现，不开放 HTTP 端口。若同根工作台已运行，MCP 和传输命令通过已验证的本机端点提交下载。
 
-浏览器会话由监听进程内的 GatewayLeases 保存。一次性链接、事件流连接和断开后的宽限期在 Java 内更新。浏览器直接向 Spring 提交查询，Java 负责查询与 CSV 导出。Python 扩展的标的正则表达式由本机进程传入，HTTP 请求不能覆盖。常驻工作台仍需要 Python 处理生命周期和部分操作。
+浏览器会话由监听进程内的 GatewayLeases 保存。一次性链接、事件流连接和断开后的宽限期在 Java 内更新。`RequestAdmission` 协调新请求和退出。浏览器直接向 Spring 提交查询、CSV 导出和下载预览。`PackagePlans` 在目录锁下选包，使用 `TaskStorage` 批量入队，定时订阅复用相同的候选包和周期选择规则。Python 扩展的标的正则表达式由本机进程传入，HTTP 请求不能覆盖。常驻工作台仍需要 Python 处理生命周期和部分操作。
 
 ## Java 迁移进度
 

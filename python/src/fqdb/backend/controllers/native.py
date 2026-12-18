@@ -15,6 +15,7 @@ class WorkerPorts:
     def __init__(self, owner, dashboard, container):
         from fqdb.catalog.magnet import default_catalog_source
         from fqdb.catalog.remote import source_root
+        from fqdb.schema.assets import symbol_overrides
 
         self.query_options = {"primary": source_root(default_catalog_source())}
         self.owner = owner
@@ -22,8 +23,8 @@ class WorkerPorts:
         self.container = container
         self.seed_admin = SeedAdmin.configured() if container else None
         self._ports = {
-            "enter": self.enter, "leave": self.leave, "action": self.action,
-            "view": self.view, "plan": dashboard.operations.plan,
+            "symbol_overrides": symbol_overrides, "action": self.action,
+            "view": self.view,
             "status": owner.status,
         }
 
@@ -42,25 +43,6 @@ class WorkerPorts:
         except Exception as exc:
             return 400, {"error": str(exc), "type": type(exc).__name__}
 
-    def enter(self, root, gateway, query=False):
-        owner = self.owner
-        if root:
-            owner.config.check_available()
-        if gateway and not owner.lifetime.has_gateway():
-            raise NativeResponse(403, {"error": "管理界面未开启，请运行 fqdb gateway"})
-        if query:
-            from fqdb.schema.assets import symbol_overrides
-            patterns = symbol_overrides()
-        with owner.lifecycle_lock:
-            if owner.lifecycle_stopping:
-                raise NativeResponse(503, {"error": "worker_stopping", "retryable": True})
-            owner.lifecycle_requests += 1
-        return patterns if query else None
-
-    def leave(self):
-        with self.owner.lifecycle_lock:
-            self.owner.lifecycle_requests -= 1
-
     def view(self, name, params, local=False, seed=False):
         value = self.dashboard.view(name, params)
         if name == "settings":
@@ -78,7 +60,7 @@ class WorkerPorts:
         config.update(self.query_options)
         self.owner.lifetime.bind(listener, config)
 
-    def action(self, name, body, bridge=None):
+    def action(self, name, body, bridge=None, exclusive=False):
         owner = self.owner
         args = body
         if bridge is None:
@@ -113,7 +95,7 @@ class WorkerPorts:
         if bridge == "gateway_background_stop":
             return owner.lifetime.set_background(False)
         if bridge == "background_release":
-            return owner.release_implicit()
+            return owner.release_implicit(exclusive=exclusive)
         if bridge == "gateway_heartbeat":
             return owner.lifetime.heartbeat(args["session_id"], bool(args.get("browser", False)))
         if bridge == "gateway_close":

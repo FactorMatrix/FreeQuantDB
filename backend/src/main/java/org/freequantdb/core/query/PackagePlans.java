@@ -1,0 +1,210 @@
+package org.freequantdb.core.query;
+
+import org.freequantdb.core.catalog.*;
+import org.freequantdb.core.jobs.AsyncOperations;
+import org.freequantdb.core.management.*;
+import org.freequantdb.core.storage.*;
+import org.springframework.stereotype.Service;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Path;
+import java.util.*;
+
+/** One catalog snapshot and selection policy for subscription, HTTP and CLI download plans. */
+@Service
+@SuppressWarnings("unchecked")
+public final class PackagePlans implements ManagementDomain {
+    private final DatasetManagement datasets;
+    private final CatalogEnrollment enrollment;
+    private final DownloadManagement downloads;
+    private final RegistryStorage registry;
+    private final TaskStorage tasks;
+    private final LocalRangePlan ranges;
+    private final CatalogTransactions transactions;
+    private final CatalogInspection inspection;
+    private final LocalCatalogFiles files;
+    private final AsyncOperations jobs;
+
+    public PackagePlans(DatasetManagement datasets, CatalogEnrollment enrollment, DownloadManagement downloads,
+                        RegistryStorage registry, TaskStorage tasks, LocalRangePlan ranges,
+                        CatalogInspection inspection, CatalogTransactions transactions, LocalCatalogFiles files, AsyncOperations jobs) {
+        this.datasets = datasets;
+        this.enrollment = enrollment;
+        this.downloads = downloads;
+        this.registry = registry;
+        this.tasks = tasks;
+        this.ranges = ranges;
+        this.transactions = transactions;
+        this.inspection = inspection;
+        this.files = files;
+        this.jobs = jobs;
+    }
+
+    public Set<String> operations() {
+        return Set.of("catalog.plan","catalog.enqueue","catalog.download_package","workbench.plan");
+    }
+
+    public Object handle(String op, Map<String,Object> args) {
+        return jobs.submit(() -> {
+            try { return Map.of("value",execute(op,args)); }
+            catch (IOException error) { throw new UncheckedIOException(error); }
+        });
+    }
+
+    record Candidates(Map<String,Object> index, List<Map<String,Object>> packages, Map<String,Object> states) {}
+
+    Candidates candidates(String scope, ScopeBounds.Bounds bounds, Map<String,Object> snapshot, boolean availableOnly) {
+        var indexes = (List<Map<String,Object>>)snapshot.getOrDefault("datasets",List.of());
+        var index = indexes.stream().filter(row -> scope.equals(row.get("scope"))).findFirst().orElse(Map.of());
+        var scoped = ((List<Map<String,Object>>)snapshot.get("packages")).stream().filter(row -> scope.equals(row.get("scope"))).toList();
+        var args = new HashMap<String,Object>();
+        args.put("first",bounds.first()); args.put("last",bounds.last());
+        args.put("provided",index.get("provided_range")); args.put("states",index.getOrDefault("period_states",Map.of()));
+        args.put("packages",scoped);
+        var positions = (Map<?,?>)enrollment.handle("catalog.scope_candidates",args);
+        var packages = ((List<Integer>)positions.get("positions")).stream().map(scoped::get)
+                .filter(row -> !availableOnly || "available".equals(row.get("magnet_status"))).toList();
+        return new Candidates(index, packages, (Map<String,Object>)positions.get("states"));
+    }
+
+    Map<String,Object> periods(Map<String,Object> body, ScopeBounds.Bounds bounds, List<?> packages) {
+        var args = new HashMap<>(body);
+        args.put("packages",packages); args.put("start",bounds.first()); args.put("end",bounds.last());
+        return (Map<String,Object>)datasets.handle("dataset.plan",args);
+    }
+
+    private Map<String,Object> execute(String op, Map<String,Object> args) throws IOException {
+        Path root = Path.of((String)args.get("root")).toRealPath();
+        var guard = new WorkerRoot(root);
+        String db = LocalFileEvidence.checked(root,".state/state/index.sqlite3").toString();
+        // Hold the same catalog lock across recovery, selection and SQLite enrollment.
+        // Cache writes during inspection must not masquerade as a concurrent refresh.
+        try (var lock = transactions.lock(root)) {
+            return select(op,args,guard,db);
+        }
+    }
+
+    private Map<String,Object> select(String op, Map<String,Object> args, WorkerRoot guard, String db) throws IOException {
+        Path root = guard.checked();
+        var scan = new HashMap<>(args);
+        scan.put("readonly",true);
+        var body = new HashMap<>((Map<String,Object>)args.get("body"));
+        boolean single = op.equals("catalog.download_package");
+        var result = new LinkedHashMap<String,Object>();
+        List<Map<String,Object>> items;
+        if (single) {
+            if (!(body.get("catalog_path") instanceof String path) || path.isBlank() || body.size()!=1)
+                throw new IllegalArgumentException("Expected one catalog package path");
+            scan.put("path",path);
+            var packages = (List<Map<String,Object>>)inspection.inspect(scan).get("packages");
+            if (packages.size()!=1) throw new IllegalArgumentException("No visible catalog package: " + path);
+            var pack = packages.get(0);
+            if (!"available".equals(pack.get("magnet_status")))
+                throw new IllegalArgumentException("Package has no usable magnet link: " + path);
+            items = List.of(item(root,db,pack));
+            result.put("package",pack);
+        } else {
+            boolean paged = op.equals("workbench.plan");
+            var offset = paged ? body.remove("offset") : null;
+            var limit = paged ? body.remove("limit") : null;
+            var allowed = Set.of("dataset","frequency","start_date","end_date","year","month","granularity","allow_daily_fallback");
+            if (!allowed.containsAll(body.keySet())) throw new IllegalArgumentException("Unexpected plan parameters");
+            if (body.get("dataset") == null || body.get("frequency") == null) {
+                var index = files.queryIndex(root,(String)args.get("primary"),body);
+                body.put("dataset",index.get("dataset"));
+                body.put("frequency",index.get("frequency"));
+            }
+            scan.put("scope",body.get("dataset") + "/" + body.get("frequency"));
+            var plan = preview(root,db,body,inspection.inspect(scan));
+            items = (List<Map<String,Object>>)plan.get("items");
+            if (paged) return page(plan,items,offset,limit);
+            if (op.equals("catalog.plan")) return plan;
+            result.put("plan",plan);
+            var policy = new HashMap<>(plan);
+            policy.put("has_granularities", !((Collection<?>)plan.get("available_granularities")).isEmpty());
+            if (items.isEmpty()) {
+                policy.put("first",plan.get("start_date"));
+                policy.put("last",plan.get("end_date"));
+                policy.put("state_count",((Map<?,?>)plan.get("period_states")).size());
+                policy.put("empty_status",enrollment.handle("catalog.empty_status",policy));
+            }
+            String status = (String)datasets.handle("dataset.enqueue",policy);
+            if (!"enqueue".equals(status)) return Map.of("plan",plan,"status",status,"task_ids",List.of());
+        }
+        guard.checked();
+        var ids = (List<?>)tasks.handle("storage.task_packages",Map.of("root",root.toString(),
+                "path",db,"items",items,"resume",single));
+        result.put("task_ids",ids);
+        result.put("status",ids.isEmpty() ? "complete" : "queued");
+        return result;
+    }
+
+    private Map<String,Object> item(Path root, String db, Map<String,Object> pack) throws IOException {
+        var item = new LinkedHashMap<String,Object>();
+        var action = enrollment.handle("catalog.item",pack);
+        item.put("action",action);
+        item.put("package",pack);
+        item.put("local",pack.get("local_status"));
+        item.put("entry",null);
+        if (!"no_magnet".equals(action)) {
+            var entry = MagnetEntries.fromPackage(pack);
+            LocalFileEvidence.checked(root,(String)entry.get("file"));
+            item.put("entry",tasks.handle("storage.inventory_validate",Map.of("path",db,"entry",entry)));
+        }
+        return item;
+    }
+
+    private Map<String,Object> preview(Path root, String db, Map<String,Object> body, Map<String,Object> snapshot)
+            throws IOException {
+        var bounds = ScopeBounds.resolve(body);
+        String dataset = (String)body.get("dataset"), frequency = (String)body.get("frequency");
+        var candidates = candidates(dataset + "/" + frequency,bounds,snapshot,false);
+        var packages = candidates.packages();
+        var selection = periods(body,bounds,packages);
+        var items = new ArrayList<Map<String,Object>>();
+        var sizes = new ArrayList<Map<String,Object>>();
+        for (int i : (List<Integer>)selection.get("positions")) {
+            var item = item(root,db,packages.get(i));
+            items.add(item);
+            sizes.add(Map.of("action",item.get("action"),"size",item.get("entry") instanceof Map<?,?> e ? e.get("size") : 0));
+        }
+        var index = candidates.index();
+        var schema = (Map<String,Object>)registry.handle("registry.dataset",Map.of("path",db,"id",dataset));
+        var contract = index.isEmpty() ? null : ranges.contract(schema,frequency,index);
+        var facts = new HashMap<String,Object>();
+        facts.put("first",bounds.first());
+        facts.put("last",bounds.last());
+        facts.put("state_count",candidates.states().size());
+        facts.put("calendar",contract!=null && !contract.calendar().isEmpty());
+        facts.put("kinds",packages.stream().map(pkg -> pkg.get("period_kind")).distinct().toList());
+        facts.put("fallback",selection.get("fallback"));
+        facts.put("allow_fallback",body.get("allow_daily_fallback"));
+        facts.put("items",sizes);
+        var plan = new LinkedHashMap<String,Object>();
+        plan.put("dataset",dataset);
+        plan.put("frequency",frequency);
+        plan.put("start_date",bounds.first());
+        plan.put("end_date",bounds.last());
+        plan.put("items",items);
+        plan.put("period_states",candidates.states());
+        plan.put("provided_range",index.get("provided_range"));
+        plan.put("expected_kind",selection.get("expected"));
+        plan.put("stale_packages",List.of());
+        plan.putAll((Map<String,Object>)enrollment.handle("catalog.preview",facts));
+        return plan;
+    }
+
+    private Map<String,Object> page(Map<String,Object> plan, List<Map<String,Object>> items, Object start, Object size) {
+        int offset = start == null ? 0 : Math.max(0,Integer.parseInt(start.toString()));
+        int limit = size == null ? 50 : Math.min(200, Math.max(1,Integer.parseInt(size.toString())));
+        var view = new HashMap<>((Map<String,Object>)downloads.handle("downloads.plan_view",Map.of(
+                "actions",items.stream().map(item -> item.get("action")).toList(),
+                "offset",Math.min(offset,items.size()),"limit",limit)));
+        plan.put("items",items.subList((int)view.remove("from"),(int)view.remove("to")));
+        plan.putAll(view);
+        plan.put("offset",offset);
+        plan.put("limit",limit);
+        return plan;
+    }
+}

@@ -22,6 +22,14 @@ public class MagnetEntries implements ManagementDomain {
         return result;
     }
 
+    public static Map<String,Object> fromPackage(Map<String,Object> pack) {
+        var row = entry((String)pack.get("dataset"), (String)pack.get("frequency"),
+                (String)pack.get("period"), (String)pack.get("magnet"));
+        row.put("size",pack.get("size_bytes"));
+        EntryContract.validateMagnet(row);
+        return row;
+    }
+
     public static Map<String,Object> entry(String dataset, String frequency, String period, String magnet) {
         var range = CatalogManifest.bounds(period);
         String start = range.start().toString();

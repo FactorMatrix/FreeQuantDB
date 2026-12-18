@@ -7,6 +7,7 @@ from fqdb.config import Config
 from fqdb.service.client import Client
 from fqdb.backend.services.core import Owner
 from workbench_http import Workbench
+from magnet_helpers import mirror, paused_mirror
 from test_contracts import setup_store
 from test_gateway_autosync import share_ready
 from test_gateway_lifecycle import shutdown, stopped, wait_for
@@ -16,24 +17,29 @@ def test_implicit_worker_drains_user_job_and_suspends_automated_checks(data_root
     owner = Owner(Config(data_root))
     stopped = Event()
     owner.shutdown = stopped.set
-    commands = ("check", "subscription_check")
-    entered = {kind: Event() for kind in commands}
-    complete = {kind: Event() for kind in commands}
+    entered, complete = Event(), Event()
 
     def execute(kind, args, progress):
-        entered[kind].set()
-        assert complete[kind].wait(5)
+        assert kind == "check"
+        entered.set()
+        assert complete.wait(15)
         return {}
 
     owner.jobs.execute = execute
     app = Workbench(owner, "SYNTHETIC-worker-release")
-    with app.client(headers={"Authorization": "Bearer SYNTHETIC-worker-release"}) as client:
+    publisher = data_root / "SYNTHETIC-sender"
+    setup_store(publisher)
+    with (
+        app.client(headers={"Authorization": "Bearer SYNTHETIC-worker-release"}) as client,
+        paused_mirror(mirror(publisher)) as (source, checking, release),
+    ):
         try:
             owner.activate_background()
-            subscription = owner.subscriptions.subscribe({"source": str(data_root / "SYNTHETIC-catalog")})
-            for kind in commands:
-                owner.jobs.submit(kind, {})
-                assert entered[kind].wait(5)
+            subscription = owner.subscriptions.subscribe({"source": source})
+            owner.jobs.submit("check", {})
+            assert entered.wait(5)
+            owner.subscriptions.schedule()
+            assert checking.wait(10)
 
             response = client.post("/api/action/background_release", json={})
             assert response.status_code == 200
@@ -44,9 +50,9 @@ def test_implicit_worker_drains_user_job_and_suspends_automated_checks(data_root
             entry = owner.store.subscription(subscription["id"])
             assert owner.subscriptions._current(entry["id"], entry["body"]["generation"]) is None
             owner.subscriptions.schedule()
-            assert len(owner.jobs.list()) == len(commands)
+            assert len(owner.jobs.list()) == 2
 
-            complete["check"].set()
+            complete.set()
             wait_for(lambda: not owner.has_work())
             assert owner.seeding.has_work()
             assert owner.jobs.has_work()
@@ -56,8 +62,8 @@ def test_implicit_worker_drains_user_job_and_suspends_automated_checks(data_root
             assert stopped.is_set()
             assert client.post("/api/action/background_activate", json={}).status_code == 503
         finally:
-            for signal in complete.values():
-                signal.set()
+            complete.set()
+            release.set()
             owner.close()
 
 

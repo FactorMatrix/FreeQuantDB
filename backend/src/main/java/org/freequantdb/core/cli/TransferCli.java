@@ -1,0 +1,135 @@
+package org.freequantdb.core.cli;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.annotation.PreDestroy;
+import org.freequantdb.core.jobs.AsyncOperations;
+import org.freequantdb.core.management.ManagementDomain;
+import org.freequantdb.core.runtime.ForegroundTransfer;
+import org.freequantdb.core.runtime.LocalRuntime;
+import org.freequantdb.core.runtime.TransferWait;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.stereotype.Service;
+
+import java.io.IOException;
+import java.io.PrintStream;
+import java.util.*;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ExecutorService;
+
+/** A finite console command takes the root lock or uses the already authenticated owner. */
+@Service
+@SuppressWarnings("unchecked")
+public final class TransferCli implements ManagementDomain {
+    private final ObjectProvider<LocalRuntime> runtime;
+    private final ObjectProvider<ForegroundTransfer> transfers;
+    private final TransferWait waits;
+    private final ObjectMapper mapper;
+    private final AsyncOperations jobs;
+    private final ExecutorService commands = Executors.newFixedThreadPool(2);
+
+    public TransferCli(ObjectProvider<LocalRuntime> runtime, ObjectProvider<ForegroundTransfer> transfers,
+                       TransferWait waits, ObjectMapper mapper, AsyncOperations jobs) {
+        this.runtime = runtime;
+        this.transfers = transfers;
+        this.waits = waits;
+        this.mapper = mapper;
+        this.jobs = jobs;
+    }
+
+    @PreDestroy void close() { commands.shutdownNow(); }
+
+    public Set<String> operations() { return Set.of("cli.transfer"); }
+
+    public Object handle(String operation, Map<String,Object> args) {
+        return jobs.submit(commands, () -> {
+            try {
+                Object result = execute((String)args.get("command"),(String)args.get("root"),
+                        new HashMap<>((Map<String,Object>)args.get("body")));
+                return Map.of("value",result);
+            } catch (IOException e) {
+                throw new IllegalArgumentException(e.getMessage(),e);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalArgumentException("Command interrupted",e);
+            }
+        });
+    }
+
+    public void run(String[] argv, PrintStream output) throws IOException, InterruptedException {
+        var args = new ArrayList<>(Arrays.asList(argv));
+        String directory = null;
+        for (int i=0; i<args.size(); i++) {
+            if (!Set.of("-d","--data-dir").contains(args.get(i))) continue;
+            if (directory!=null || i+1>=args.size()) throw new IllegalArgumentException("Expected one data directory");
+            args.remove(i);
+            directory = args.remove(i--);
+        }
+        if (args.isEmpty() || args.contains("-h") || args.contains("--help")) {
+            output.println("""
+                    fqdb [-d DIRECTORY] plan|download|sync DATASET[/FREQUENCY]
+                         [--start-date DATE] [--end-date DATE] [--year YEAR] [--month MONTH]
+                         [--granularity auto|day|month|year] [--daily-fallback] [--background]
+                    fqdb [-d DIRECTORY] update [--source SOURCE]
+                    fqdb [-d DIRECTORY] subscribe [DATASET[/FREQUENCY]] [--source SOURCE]
+                         [--interval SECONDS] [--at TIME] [--timezone ZONE] [--download]
+                    fqdb service run [-d DIRECTORY]
+                    fqdb provider run [-d DIRECTORY]
+                    fqdb mcp [-d DIRECTORY]""");
+            return;
+        }
+        String command = args.remove(0);
+        var body = new LinkedHashMap<String,Object>();
+        String scope = null;
+        var it = args.iterator();
+        while (it.hasNext()) {
+            String arg = it.next();
+            if (!arg.startsWith("-") && scope==null) { scope = arg; continue; }
+            if (command.equals("subscribe") && arg.equals("--download")) body.put("download",true);
+            else if (command.equals("subscribe") && Set.of("--at","--timezone","--interval").contains(arg) && it.hasNext()) {
+                String value = it.next();
+                body.put(arg.substring(2),arg.equals("--interval") ? Integer.valueOf(value) : value);
+            }
+            else if (arg.equals("--daily-fallback")) body.put("allow_daily_fallback",true);
+            else if (arg.equals("--background")) body.put("background",true);
+            else if (Set.of("--source","--granularity","--start-date","--end-date","--year","--month").contains(arg)
+                    && it.hasNext()) {
+                String value = it.next();
+                body.put(arg.substring(2).replace('-','_'),
+                        arg.equals("--year") || arg.equals("--month") ? Integer.valueOf(value) : value);
+            } else throw new IllegalArgumentException("Invalid command option: " + arg);
+        }
+        if (scope!=null) body.putAll(runtime.getObject().call("manifest.cli_scope",Map.of("scope",scope)));
+        output.println(mapper.writerWithDefaultPrettyPrinter().writeValueAsString(execute(command,directory,body)));
+    }
+
+    private Object execute(String command, String dir, Map<String,Object> body) throws IOException, InterruptedException {
+        var local = runtime.getObject();
+        boolean download = Set.of("download","sync").contains(command);
+        if (command.equals("update")) {
+            if (!Set.of("source").containsAll(body.keySet())) throw new IllegalArgumentException("Expected --source");
+        } else if (command.equals("subscribe")) {
+            if (body.containsKey("background")) throw new IllegalArgumentException("Unexpected subscription option");
+        } else if (!(download || command.equals("plan")) || body.get("dataset")==null || body.containsKey("source")
+                || !download && body.containsKey("background")) {
+            throw new IllegalArgumentException("Expected plan, download or sync with a dataset, or update");
+        }
+        boolean background = Boolean.TRUE.equals(body.remove("background"));
+        var root = local.open(dir,null);
+        var endpoint = root.endpoint();
+        if (endpoint!=null) {
+            String action = download ? "sync" : command;
+            Map<String,Object> value = root.exchange(endpoint,"/api/action/"+action,body);
+            if (download && !background)
+                value.putAll(waits.waitFor(root,(List<?>)value.get("task_ids"),300,System.nanoTime()));
+            return value;
+        }
+        if (background) throw new IllegalArgumentException("Start the local worker before requesting a background download");
+        if (command.equals("subscribe")) return transfers.getObject().subscribe(root,body);
+        if (download) return transfers.getObject().packages(root,body,300);
+        try (var lock = root.lock()) {
+            if (command.equals("update")) return root.refresh(body.get("source"));
+            return local.await("catalog.plan",Map.of("root",root.path(),"primary",root.primary(),
+                    "body",body,"authorized",List.of())).get("value");
+        }
+    }
+}

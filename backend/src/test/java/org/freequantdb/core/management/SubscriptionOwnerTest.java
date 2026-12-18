@@ -34,11 +34,15 @@ class SubscriptionOwnerTest {
         var selection = mock(SubscriptionPackages.class);
         var io = mock(AsyncOperations.class);
         when(io.submit(any())).thenAnswer(call -> ((Supplier<?>)call.getArgument(0)).get());
+        var sources = mock(org.freequantdb.core.catalog.CatalogSources.class);
+        when(sources.refresh(any(),eq("synthetic"),anyString(),eq(false)))
+                .thenReturn(Map.of("source","synthetic","packages",List.of()));
         var service = new SubscriptionOwner(registry, new SubscriptionManagement(), mock(SubscriptionScheduler.class),
-                mock(JobScheduler.class), mock(RootSettings.class), selection, tasks, mock(LocalCatalogFiles.class), io);
-        var body = Map.of("generation", 7, "enabled", true);
+                mock(JobScheduler.class), mock(RootSettings.class), selection, tasks, mock(LocalCatalogFiles.class), io, sources);
+        var body = Map.of("generation", 7, "enabled", true, "download", true, "dataset", "cn/stock/base");
         String id = "cn/stock/base/1d";
         var record = new AtomicReference<Map<String,Object>>(Map.of("id", id, "body", body));
+        when(registry.handle(eq("registry.subscriptions"),anyMap())).thenReturn(List.of(record.get()));
         when(registry.handle(eq("registry.subscription"), anyMap())).thenAnswer(call -> record.get());
         when(registry.handle(eq("registry.subscription_delete"), anyMap())).thenAnswer(call -> record.getAndSet(null));
         when(selection.select(any(), anyMap(), anyMap())).thenAnswer(call -> {
@@ -48,9 +52,8 @@ class SubscriptionOwnerTest {
         });
         var pool = Executors.newSingleThreadExecutor();
         try {
-            var pending = pool.submit(() -> service.handle("subscriptions.owner_enroll", Map.of("scheduler", "owner",
-                    "root", root.toString(), "snapshot", Map.of("source", "synthetic", "packages", List.of()),
-                    "checked", Map.of("count", 1, "downloads", List.of(Map.of("id", id, "body", body, "offset", 0))))));
+            var pending = pool.submit(() -> service.handle("subscriptions.owner_run", Map.of("scheduler", "owner",
+                    "root", root.toString(), "request",Map.of("source","synthetic","checks",Map.of(id,7),"download",true))));
             assertTrue(entered.await(5, TimeUnit.SECONDS));
             service.handle("subscriptions.owner_unsubscribe", Map.of("scheduler", "owner", "root", root.toString(), "id", id));
             release.countDown();

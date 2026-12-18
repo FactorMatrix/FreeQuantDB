@@ -84,7 +84,6 @@ class Owner:
         }
         self.jobs = Jobs(self.store, self.execute_job, data_root=self.config.root)
         self.subscriptions = Subscriptions(self)
-        self.internal_jobs["subscription_check"] = self.subscriptions.check
 
     @property
     def engine(self):
@@ -134,29 +133,28 @@ class Owner:
         self.seeding.start_auto()
         self.subscriptions.activate_background()
 
-    def release_implicit(self):
+    def release_implicit(self, *, exclusive):
         """Retire a default worker when its caller explicitly changes directories."""
-        with self.lifecycle_lock:
-            with self.lock:
-                lifetime = getattr(self, "lifetime", None)
-                facts = {
-                    "explicit": self.background_explicit,
-                    "gateway": self.gateway_enabled or bool(lifetime and lifetime.background),
-                    "background": self.background_active,
-                    "manual_seed": self.seeding.enabled and not self.seeding.automatic,
-                    "requests": self.lifecycle_requests,
-                }
-                decision = manage("worker.release", facts)
-                if decision["status"] == "inspect":
-                    decision = manage("worker.release", facts | {"work": self._active_operations()})
-                if decision["status"] == "kept":
-                    return decision
-                if decision["status"] == "draining":
-                    self.subscriptions.drain()
-                    self.background_draining = True
-                    return decision
-                self.lifecycle_stopping = True
-            self.shutdown()
+        with self.lock:
+            lifetime = getattr(self, "lifetime", None)
+            facts = {
+                "explicit": self.background_explicit,
+                "gateway": self.gateway_enabled or bool(lifetime and lifetime.background),
+                "background": self.background_active,
+                "manual_seed": self.seeding.enabled and not self.seeding.automatic,
+                "exclusive": exclusive,
+            }
+            decision = manage("worker.release", facts)
+            if decision["status"] == "inspect":
+                decision = manage("worker.release", facts | {"work": self._active_operations()})
+            if decision["status"] == "kept":
+                return decision
+            if decision["status"] == "draining":
+                self.subscriptions.drain()
+                self.background_draining = True
+                return decision
+            self.lifecycle_stopping = True
+        self.shutdown()
         return decision
 
     def has_work(self):

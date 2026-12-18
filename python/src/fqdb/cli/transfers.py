@@ -3,6 +3,7 @@
 from functools import partial
 
 from .. import jobs
+from ..backend.spring import wait_native_job
 from fqdb.backend.services.subscriptions import DEFAULT_INTERVAL
 
 
@@ -34,10 +35,13 @@ def _action(client, args, *, action):
     return client.call(action, args)
 
 
-def _download(client, args):
-    background = args.pop("background")
-    result = client.call("sync", args)
-    return result if background else client.wait(result)
+def _transfer(client, args, *, command):
+    client.config.check_available()
+    if args.get("background"):
+        client.ensure()
+    return wait_native_job("cli.transfer", {
+        "root": str(client.config.root), "command": command, "body": args,
+    })["value"]
 
 
 def _repair(client, args):
@@ -57,14 +61,14 @@ def _jobs(_, args):
 
 
 def register(cli):
-    plan = cli.add("plan", "Preview a download without transferring data", partial(_action, action="plan"))
+    plan = cli.add("plan", "Preview a download without transferring data", partial(_transfer, command="plan"))
     _scope_args(plan)
     _package_options(plan)
     for name, description in (
         ("sync", "Download the selected data range"),
         ("download", "Download a day, month, year or custom range"),
     ):
-        download = cli.add(name, description, _download)
+        download = cli.add(name, description, partial(_transfer, command=name))
         _scope_args(download)
         _package_options(download)
         download.add_argument("--background", action="store_true")
@@ -75,7 +79,7 @@ def register(cli):
     _scope_args(repair)
     repair.add_argument("--deep", action="store_true")
     repair.add_argument("--execute", action="store_true")
-    update = cli.add("update", "Refresh the local magnet catalog", partial(_action, action="update"))
+    update = cli.add("update", "Refresh the local magnet catalog", partial(_transfer, command="update"))
     update.add_argument("--source", help="An alternative mirror with the same catalog layout")
     subscribe = cli.add(
         "subscribe",

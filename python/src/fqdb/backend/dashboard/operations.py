@@ -91,14 +91,3 @@ class OperationViews:
             "month": month, "exact_month": exact_month, "status_group": status_group,
             "offset": min(offset, len(rows)), "limit": limit,
         }) | {"offset": offset, "limit": limit}
-
-    def plan(self, **args):
-        offset, limit = args.pop("offset", 0), args.pop("limit", 50)
-        result = self.owner.dispatch("plan", args)
-        items = result.pop("items")
-        offset, limit = max(0, int(offset)), min(200, max(1, int(limit)))
-        view = manage("downloads.plan_view", {
-            "actions": [item["action"] for item in items], "offset": min(offset, len(items)), "limit": limit,
-        })
-        visible = items[view.pop("from"):view.pop("to")]
-        return result | view | {"items": visible, "offset": offset, "limit": limit}
