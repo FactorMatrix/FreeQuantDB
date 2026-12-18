@@ -1,5 +1,6 @@
-package org.freequantdb.core;
+package org.freequantdb;
 
+import org.freequantdb.core.CoreRequest;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -26,7 +27,7 @@ import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 
-@SpringBootApplication
+@SpringBootApplication(scanBasePackages = "org.freequantdb")
 public class CoreApplication {
     @Bean
     ObjectMapper objectMapper() {
