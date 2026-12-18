@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import logging
 import os
-import secrets
 import signal
 import threading
 
@@ -13,7 +12,6 @@ from filelock import FileLock, Timeout
 
 from fqdb.config import Config, DataRootUnavailable
 from fqdb.layout import runtime_path
-from fqdb.util import atomic_json
 from fqdb.backend.controllers.native import WorkerPorts
 from fqdb.backend.dashboard import Dashboard
 from fqdb.backend.spring import core, manage
@@ -28,27 +26,13 @@ def process_alive(pid):
     return manage("worker.alive", {"pid": pid})
 
 
-def _check_bt_port(port):
-    try:
-        manage("worker.bind_bt", {"port": port})
-    except ValueError as exc:
-        raise SystemExit(str(exc)) from None
-
-
 def serve(root=None, port=0, *, container=False):
-    bt_port = None
-    if container:
-        try:
-            ports = manage("worker.container_ports", {"web": os.environ.get("FQDB_WEB_PORT"), "bt": os.environ.get("FQDB_BT_PORT")})
-        except ValueError as exc:
-            raise SystemExit(str(exc)) from None
-        port, bt_port = ports["web"], ports["bt"]
     config = Config(root).ensure()
     with config.pin():
-        _serve(config, port, bt_port=bt_port)
+        _serve(config, port, container=container)
 
 
-def _serve(config, port, *, bt_port=None):
+def _serve(config, port, *, container=False):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 
     def storage_unavailable(error):
@@ -69,23 +53,20 @@ def _serve(config, port, *, bt_port=None):
     owner = callback = overview = None
     stopping = threading.Event()
     signals = {}
-    endpoint_path = runtime_path(config.root, "state") / "service.json"
     try:
-        container = bt_port is not None
-        host = "0.0.0.0" if container else "127.0.0.1"
         if container:
-            settings = config.read()
-            if settings["auto_seed"]:
-                _check_bt_port(bt_port)
-            listen = f"{host}:{bt_port}"
-            if settings["listen"] != listen:
-                config.update(listen=listen)
+            try:
+                ports = manage("worker.container_prepare", {
+                    "root": str(config.root), "web": os.environ.get("FQDB_WEB_PORT"), "bt": os.environ.get("FQDB_BT_PORT"),
+                })
+            except ValueError as exc:
+                raise SystemExit(str(exc)) from None
+            port, bt_port = ports["web"], ports["bt"]
             config.remember()
         owner = Owner(config)
         owner.storage_unavailable = storage_unavailable
         owner.lifetime = Lifetime(owner, resident=container)
         owner.lifecycle_stopping = False
-        token = secrets.token_urlsafe(32)
         dashboard = Dashboard(owner, background_overview=True)
         owner.overview = overview = dashboard.overview
         ports = WorkerPorts(owner, dashboard, container)
@@ -100,12 +81,11 @@ def _serve(config, port, *, bt_port=None):
             for signum in (signal.SIGINT, signal.SIGTERM):
                 signals[signum] = signal.getsignal(signum)
                 signal.signal(signum, lambda sig, frame: stopping.set())
-        port = core.listen(ports, {
-            "port": port, "token": token, "container": container, "assets": str(STATIC_DIR),
+        core.listen(ports, {
+            "port": port, "container": container, "assets": str(STATIC_DIR),
             "dataDir": str(owner.config.root), "patternOverrides": symbol_overrides(),
             "seedPeers": sorted(ports.seed_admin.peers) if ports.seed_admin else [],
         })
-        url = f"http://127.0.0.1:{port}"
         owner.start()
         if container:
             owner.activate_background(explicit=True)
@@ -114,9 +94,6 @@ def _serve(config, port, *, bt_port=None):
                 if not session.is_listening() or session.listen_port() != bt_port:
                     raise SystemExit(f"Could not bind BT listen port {bt_port}")
         config.check_available()
-        atomic_json(endpoint_path, {"url": url, "token": token, "pid": os.getpid()})
-        endpoint_path.chmod(0o600)
-
         def observe(request):
             action = request["action"]
             if action == "observe":
@@ -142,6 +119,7 @@ def _serve(config, port, *, bt_port=None):
         monitor_args = {"callback": callback, "root": str(config.root)}
         channel = core.warm()
         manage("worker.monitor_start", monitor_args)
+        url = manage("http.ready", {"pid": os.getpid()})
         print(f"FreeQuantDB worker: {url} | data: {config.root}", flush=True)
         while not stopping.wait(0.5):
             if channel.closed or channel.process.poll() is not None:
@@ -149,12 +127,11 @@ def _serve(config, port, *, bt_port=None):
                 channel = core.warm()
                 owner.restart_tick()
                 manage("worker.monitor_start", monitor_args)
+                manage("http.ready", {"pid": os.getpid()})
         owner.lifecycle_stopping = True
-        endpoint_path.unlink(missing_ok=True)
     finally:
         if owner is not None:
             owner.lifecycle_stopping = True
-        endpoint_path.unlink(missing_ok=True)
         core.stop_http()
         if callback is not None:
             try:
@@ -177,12 +154,9 @@ def _serve(config, port, *, bt_port=None):
             except DataRootUnavailable as exc:
                 storage_unavailable(exc)
             try:
-                endpoint_path.unlink(missing_ok=True)
+                core.close()
             finally:
-                try:
-                    core.close()
-                finally:
-                    lock.release()
+                lock.release()
 
 
 if __name__ == "__main__":

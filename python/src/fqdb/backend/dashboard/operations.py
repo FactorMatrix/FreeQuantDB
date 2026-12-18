@@ -3,7 +3,6 @@
 from fqdb.catalog.magnet import default_catalog_source
 from fqdb.layout import runtime_path
 from fqdb.backend.spring import manage
-from .rows import task_facts
 
 
 class OperationViews:
@@ -79,15 +78,10 @@ class OperationViews:
         result["ids"] = self.owner.transfers.authorized_downloads(result["ids"])
         return result
 
-    def tasks(
-        self, dataset=None, frequency=None, status=None, month=None, offset=0, limit=50, *,
-        exact_month=None, status_group=None,
-    ):
-        tasks = self.store.tasks(newest_first=True, visible_only=True)
-        rows = [task_facts(task) for task in self.owner.transfers.task_states(tasks)]
-        offset, limit = max(0, int(offset)), min(200, max(1, int(limit)))
-        return manage("workbench.tasks", {
-            "rows": rows, "dataset": dataset, "frequency": frequency, "status": status,
-            "month": month, "exact_month": exact_month, "status_group": status_group,
-            "offset": min(offset, len(rows)), "limit": limit,
-        }) | {"offset": offset, "limit": limit}
+    def transfer_context(self):
+        engine = self.owner._engine
+        return {"session": engine._id if engine is not None else None,
+                "authorized": list(self.owner.transfers._authorized)}
+
+    def tasks(self, **filters):
+        return self.store._storage("workbench.tasks", filters=filters, **self.transfer_context())

@@ -114,7 +114,7 @@ public class JobScheduler implements ManagementDomain {
                 if (running && !inflight.contains(id)) {
                     if (root == null || !"transfer_prepare".equals(kind) || closed) continue;
                     var task = (Map<String, Object>) call("get", Map.of("id", id));
-                    if (dailyPreparation(task) == null) continue;
+                    if (transferEntry(task) == null) continue;
                     recover.add(id);
                 }
                 authorized.add(id);
@@ -125,13 +125,11 @@ public class JobScheduler implements ManagementDomain {
             else recover.forEach(id -> pool.submit(() -> execute(id, true)));
         }
 
-        private Map<String, Object> dailyPreparation(Map<String, Object> job) {
+        private Map<String, Object> transferEntry(Map<String, Object> job) {
             if (root == null || !"transfer_prepare".equals(job.get("kind"))) return null;
             var args = map(job.get("args"));
-            var entry = map(args.get("entry"));
-            // A standalone JVM stages the exact published bytes for every period.
-            // Reconstructing archives locally requires the canonical PyArrow writer.
-            return standalone || "day".equals(entry.getOrDefault("period_kind", "day")) ? entry : null;
+            // Every period is transferred as the exact file associated with the published magnet.
+            return map(args.get("entry"));
         }
 
         private Object call(String op, Map<String, Object> args) {
@@ -173,7 +171,7 @@ public class JobScheduler implements ManagementDomain {
                 if (!recovered && !set(id, Map.of("status", "running"))) return;
                 var row = (Map<String, Object>) call("get", Map.of("id", id));
                 if (!"running".equals(row.get("status"))) return;
-                var entry = dailyPreparation(row);
+                var entry = transferEntry(row);
                 if (entry != null) {
                     var prepared = staging.prepare(root.checked(), entry);
                     finish(Map.of("id", id, "success", true, "result", Map.of("save_path", prepared.get("save_path"))));

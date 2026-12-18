@@ -159,7 +159,7 @@ public class GatewayLeases implements ManagementDomain {
         return state.resident || state.background || !state.sessions.isEmpty();
     }
 
-    private String token(int length) {
+    String token(int length) {
         byte[] bytes = new byte[length];
         random.nextBytes(bytes);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);

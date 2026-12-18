@@ -1,6 +1,5 @@
 """Publication recipes select verified nonoverlapping inputs and require evidence to seal."""
 
-from pathlib import Path
 
 import pytest
 
@@ -11,9 +10,8 @@ from fqdb.config import Config
 from fqdb.demo import market_frame, market_schema
 from fqdb.publish.catalog import export_public_catalog
 from fqdb.publish.publisher import Publisher
-from fqdb.publish.reconstruct import reconstruct_rollup
 from fqdb.backend.repositories.metadata import Store
-from fqdb.util import FQDBError, sha256
+from fqdb.util import FQDBError
 
 
 def package(store, period):
@@ -45,10 +43,7 @@ def test_year_prefers_sealed_month_then_uses_updated_days_after_correction(data_
     first_year = Entry(**pub.aggregate(dataset, "1d", "year", "2010", complete=True)["entries"][0])
     row = package(store, "2010")
     assert [child["period"] for child in row["rollup"]["inputs"]] == ["201001", "20100208"]
-    staging = data_root / "reproduce" / Path(first_year.file).name
-    reconstruct_rollup(store, row, staging)
-    assert sha256(staging) == first_year.sha256
-
+    assert row["sha256"] == first_year.sha256
     corrected = Entry(**pub.publish(dataset, "1d", market_frame(days=dates[:1], correction=1))["entries"][0])
     updated = Entry(**pub.aggregate(dataset, "1d", "year", "2010", complete=True)["entries"][0])
     children = package(store, "2010")["rollup"]["inputs"]

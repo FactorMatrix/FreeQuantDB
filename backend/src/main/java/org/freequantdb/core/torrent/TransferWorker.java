@@ -19,7 +19,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
 
 /** Drives native metadata admission and persists one coherent batch of download progress. */
 @Service
@@ -43,7 +42,7 @@ public class TransferWorker implements ManagementDomain {
 
     @Override public Set<String> operations() {
         return Set.of("downloads.selected_states", "downloads.observe_session", "downloads.task_views", "downloads.start_attempt",
-                "downloads.fail_attempt", "downloads.control_attempt", "downloads.complete_attempt", "downloads.finish_attempt", "downloads.run_queue", "seeding.verify_start", "seeding.verify_wait");
+                "downloads.fail_attempt", "downloads.control_attempt", "downloads.finish_attempt", "downloads.run_queue", "seeding.verify_start", "seeding.verify_wait");
     }
 
     @Override public Object handle(String operation, Map<String, Object> args) {
@@ -81,7 +80,6 @@ public class TransferWorker implements ManagementDomain {
             case "downloads.start_attempt" -> startAttempt(session, args);
             case "downloads.fail_attempt" -> failAttempt(session, args);
             case "downloads.control_attempt" -> controlAttempt(session, args);
-            case "downloads.complete_attempt" -> completeAttempt(args);
             default -> throw new IllegalArgumentException("Unknown transfer worker operation");
         };
     }
@@ -230,9 +228,9 @@ public class TransferWorker implements ManagementDomain {
         String id = (String) task.get("id"), scheduler = (String) args.get("scheduler");
         var body = (Map<String, Object>) task.get("body");
         boolean pending = session.valid(id) && session.pending(id);
-        var preparation = (List<?>) args.get("preparation");
+        var preparation = (String) args.get("preparation");
         var job = !pending && preparation != null ? (Map<?, ?>) jobs.handle("jobs.scheduler_get",
-                Map.of("scheduler", scheduler, "id", preparation.get(0))) : Map.of();
+                Map.of("scheduler", scheduler, "id", preparation)) : Map.of();
         var facts = new HashMap<String, Object>();
         facts.put("metadata_pending", pending);
         facts.put("has_preparation", preparation != null);
@@ -245,14 +243,11 @@ public class TransferWorker implements ManagementDomain {
             throw new IllegalArgumentException(job.get("error") == null ? "Transfer preparation cancelled" : (String) job.get("error"));
         }
         if (decision.equals("submit_preparation")) {
-            var input = new LinkedHashMap<>(body);
-            String token = UUID.randomUUID().toString().replace("-", "");
-            input.put("attempt_token", token);
             var submitted = (Map<?, ?>) jobs.handle("jobs.scheduler_submit", Map.of("scheduler", scheduler,
-                    "kind", "transfer_prepare", "args", input));
+                    "kind", "transfer_prepare", "args", body));
             values.put("status", "preparing");
             update(args, id, values);
-            return Map.of("action", "preparing", "preparation", List.of(submitted.get("job_id"), token));
+            return Map.of("action", "preparing", "preparation", submitted.get("job_id"));
         }
         if (!pending) {
             var entry = (Map<?, ?>) body.get("entry");

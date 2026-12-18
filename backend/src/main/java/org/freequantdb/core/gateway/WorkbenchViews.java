@@ -1,5 +1,8 @@
 package org.freequantdb.core.gateway;
 
+import org.freequantdb.core.catalog.CatalogInspection;
+import org.freequantdb.core.storage.TaskStorage;
+import org.freequantdb.core.torrent.TransferWorker;
 import org.freequantdb.core.management.DownloadManagement;
 import org.freequantdb.core.management.ManagementDomain;
 import org.freequantdb.core.management.TaskView;
@@ -16,7 +19,12 @@ import java.util.Set;
 public final class WorkbenchViews implements ManagementDomain {
     private final DownloadManagement downloads;
 
-    public WorkbenchViews(DownloadManagement downloads) {
+    private final TaskStorage storage;
+    private final TransferWorker transfers;
+
+    public WorkbenchViews(DownloadManagement downloads, TaskStorage storage, TransferWorker transfers) {
+        this.storage = storage;
+        this.transfers = transfers;
         this.downloads = downloads;
     }
 
@@ -26,17 +34,34 @@ public final class WorkbenchViews implements ManagementDomain {
 
     @Override public Object handle(String operation, Map<String, Object> args) {
         return switch (operation) {
-            case "workbench.tasks" -> {
-                var input = new HashMap<>(args);
-                input.put("rows", ((List<?>) args.get("rows")).stream().map(TaskView::project).toList());
-                yield downloads.handle("downloads.list", input);
-            }
+            case "workbench.tasks" -> tasks(args);
             case "workbench.summary" -> summary(args);
             case "workbench.overview_status" -> Map.of("activity", flag(args, "activity"), "summary",
                     args.get("generation") != null && !args.get("generation").equals(args.get("current")));
             case "workbench.activity" -> flag(args, "activity");
             default -> throw new IllegalArgumentException("Unknown workbench view");
         };
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String,Object> tasks(Map<String,Object> args) {
+        var filter = new HashMap<>((Map<String,Object>)args.get("filters"));
+        if (!Set.of("dataset","frequency","status","month","exact_month","status_group","offset","limit")
+                .containsAll(filter.keySet())) throw new IllegalArgumentException("Unexpected task filter");
+        long offset = Math.max(0,Long.parseLong(filter.getOrDefault("offset",0).toString().strip()));
+        int limit = (int)Math.min(200,Math.max(1,Long.parseLong(filter.getOrDefault("limit",50).toString().strip())));
+        var rows = (List<?>) storage.handle("storage.task_list",
+                Map.of("path",args.get("path"),"newest_first",true,"visible_only",true));
+        var state = new HashMap<>(args);
+        state.put("tasks",rows);
+        var views = (List<Map<String,Object>>) transfers.handle("downloads.task_views",state);
+        filter.put("rows",views.stream().map(CatalogInspection::taskFacts).map(TaskView::project).toList());
+        filter.put("offset",Math.min(offset,rows.size()));
+        filter.put("limit",limit);
+        var page = new LinkedHashMap<>((Map<String,Object>)downloads.handle("downloads.list",filter));
+        page.put("offset",offset);
+        page.put("limit",limit);
+        return page;
     }
 
     private static boolean flag(Map<String, Object> args, String key) {

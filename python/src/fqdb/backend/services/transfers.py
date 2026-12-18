@@ -4,17 +4,11 @@ from __future__ import annotations
 
 from functools import lru_cache
 import logging
-from pathlib import Path
-import tempfile
 import time
 import uuid
 
-from fqdb.bt.torrents import torrent_cache_path, check_metadata
 from fqdb.backend.spring import manage, wait_native_job
 from fqdb.backend.transfer_policy import transfer_rules
-from fqdb.catalog.magnet_manifest import package_path
-from fqdb.catalog.models import Entry
-from fqdb.util import FQDBError, atomic_bytes
 
 log = logging.getLogger(__name__)
 
@@ -117,10 +111,6 @@ class Transfers:
         self.started.pop(identity, None)
         self._authorized.discard(identity)
         self.owner.invalidate_overview()
-
-    def _complete(self, identity, **details):
-        self.store._storage("downloads.complete_attempt", id=identity, details=details)
-        self._forget_complete(identity)
 
     def fail(self, identity, reason, retry):
         cfg = self.config.read()
@@ -242,64 +232,3 @@ class Transfers:
             self.owner.peers.apply_upload_limit(self.config.read()["upload_limit"])
         self.preparation_jobs.pop(identity, None)
         return result["task"]
-
-    def prepare(self, args, progress):
-        entry = Entry(**args["entry"])
-        request = {"root": str(self.store.root), "entry": entry.to_dict()}
-        if manage("downloads.rollup_eligible", {"kind": entry.period_kind}):
-            staging = Path(wait_native_job("transfer.stage_directory", {"root": request["root"]})["path"])
-            if self._try_rollup(entry, staging, args["attempt_token"], progress):
-                return {"reconstructed": True}
-        with self.owner.storage_lock:
-            result = wait_native_job("transfer.prepare", request)
-        if result["copied"]:
-            progress(1, 1, "copied existing pieces into isolated staging")
-        return {"save_path": result["save_path"]}
-
-    def _try_rollup(self, entry, staging, token, progress):
-        catalog = self.owner.catalogs.catalog
-        relative = package_path(f"{entry.dataset}/{entry.frequency}", entry.period)
-        try:
-            with self.owner.storage_lock:
-                package = catalog.package_descriptor(relative)
-        except (OSError, FQDBError):
-            return False
-        if not manage("downloads.rollup_eligible", {
-            "kind": entry.period_kind, "expected": entry.info_hash, "hash": package["info_hash"],
-            "recipe": package.get("rollup"),
-        }):
-            return False
-        from fqdb.publish.reconstruct import reconstruct_rollup
-
-        progress(0, 1, "reconstructing from local packages")
-        with tempfile.TemporaryDirectory(dir=staging, prefix="rollup-") as directory:
-            result = Path(directory) / Path(entry.file).name
-            try:
-                payload = reconstruct_rollup(self.store, package, result)
-                size = check_metadata(payload, entry, self.store.root)["size"]
-            except (OSError, ValueError, RuntimeError) as exc:
-                log.info("Local reconstruction of %s unavailable: %s", entry.info_hash, exc)
-                return False
-            # Cancellation, retry or a replacement catalog may win during the merge.
-            # Leave partial native downloads and their resume state untouched.
-            with self.owner.storage_lock, self.lock:
-                current = self.preparation_jobs.get(entry.info_hash)
-                attempt = {"closing": self.owner.closing, "attempt": current[1] if current else None, "expected": token}
-                manage("downloads.rollup_authorize", attempt)
-                manage("downloads.rollup_authorize", attempt | {"job_status": self.owner.jobs.get(current[0])["status"]})
-                visible = catalog.package_descriptor(relative)
-                if not manage("downloads.rollup_matches", {
-                    "hash": visible["info_hash"], "expected": entry.info_hash,
-                    "recipe": package["rollup"], "current_recipe": visible.get("rollup"),
-                    "sha256": package["sha256"], "current_sha256": visible.get("sha256"),
-                }):
-                    return False
-                cached = torrent_cache_path(self.store.root, entry)
-                try:
-                    atomic_bytes(cached, payload, immutable=True)
-                except FileExistsError:
-                    check_metadata(cached, entry, self.store.root)
-                self.store.activate_bt(entry, result, size)
-                self._complete(entry.info_hash, reconstructed=True)
-                self.preparation_jobs.pop(entry.info_hash, None)
-        return True

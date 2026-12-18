@@ -1,8 +1,7 @@
-"""Synthetic consumers reuse child packages or receive the original parent over loopback."""
+"""Synthetic consumers preserve child packages and receive the original parent over loopback."""
 
 import json
 from pathlib import Path
-import threading
 import time
 
 import pytest
@@ -87,8 +86,14 @@ def wait_task(receiver, identity):
     pytest.fail(str(receiver.store.task(identity)))
 
 
+def connect_source(source, receiver):
+    source.start()
+    seed = source.dispatch("provider_start", {})
+    receiver.dispatch("peers_add", {"ip": "127.0.0.1", "port": seed["listen_port"]})
+
+
 @pytest.mark.parametrize("operation", ["package", "sync", "subscribe"])
-def test_rollup_completes_original_parent_without_downloading(rollup_pair, operation):
+def test_rollup_downloads_original_parent_even_with_all_children(rollup_pair, operation):
     source, receiver, children, parent, relative, refreshed = rollup_pair
     install_children(source, receiver, children)
     scope = {"dataset": parent.dataset, "frequency": parent.frequency}
@@ -101,10 +106,10 @@ def test_rollup_completes_original_parent_without_downloading(rollup_pair, opera
         selected, _ = receiver.catalogs.subscription_candidates(options, refreshed)
         result = {"task_ids": receiver.catalogs.enqueue_subscription(selected, f"{parent.dataset}/1d")}
     assert result["task_ids"] == [parent.info_hash]
+    connect_source(source, receiver)
     receiver.start()
     task = wait_task(receiver, parent.info_hash)
-    assert task["attempts"] == 0
-    assert task["metrics"]["reconstructed"] and task["metrics"]["downloaded"] == 0
+    assert task["metrics"]["downloaded"] > 0
     file = immutable_file(receiver.store.root, parent)
     assert sha256(file) == parent.sha256
     metadata = torrent_cache_path(receiver.store.root, parent).read_bytes()
@@ -145,12 +150,13 @@ def test_unusable_inputs_fall_back_to_original_loopback_swarm(rollup_pair, failu
     assert sha256(immutable_file(receiver.store.root, parent)) == parent.sha256
 
 
-def test_reconstructed_parent_can_seed_its_original_swarm(rollup_pair):
+def test_downloaded_parent_can_seed_its_original_swarm(rollup_pair):
     source, receiver, children, parent, relative, refreshed = rollup_pair
     install_children(source, receiver, children)
+    connect_source(source, receiver)
     receiver.catalogs.download_package(relative)
     receiver.start()
-    assert wait_task(receiver, parent.info_hash)["metrics"]["reconstructed"]
+    assert wait_task(receiver, parent.info_hash)["metrics"]["downloaded"] > 0
     seed = receiver.dispatch("provider_start", {})
     following = Owner(loopback_config(receiver.store.root.parent / "SYNTHETIC-following"))
     try:
@@ -164,7 +170,7 @@ def test_reconstructed_parent_can_seed_its_original_swarm(rollup_pair):
         following.close()
 
 
-def test_exported_year_reuses_local_months_with_no_publisher_online(data_root):
+def test_exported_year_preserves_local_months(data_root):
     source = Owner(loopback_config(data_root / "SYNTHETIC-author"))
     receiver = Owner(loopback_config(data_root / "SYNTHETIC-downloader"))
     try:
@@ -186,11 +192,11 @@ def test_exported_year_reuses_local_months_with_no_publisher_online(data_root):
         assert json.loads((mirror / "index.json").read_bytes())["packages"] == [relative]
         refreshed = receiver.catalogs.refresh({"source": str(mirror)})
         assert [p["info_hash"] for p in refreshed["packages"]] == [annual.info_hash]
+        connect_source(source, receiver)
         receiver.catalogs.download_package(relative)
         receiver.start()
         task = wait_task(receiver, annual.info_hash)
-        assert task["attempts"] == task["metrics"]["downloaded"] == 0
-        assert task["metrics"]["reconstructed"] and source._engine is None
+        assert task["metrics"]["downloaded"] > 0
         assert sha256(immutable_file(receiver.store.root, annual)) == annual.sha256
         assert all((receiver.store.root / child.file).is_file() for child in months)
     finally:
@@ -198,31 +204,14 @@ def test_exported_year_reuses_local_months_with_no_publisher_online(data_root):
         source.close()
 
 
-def test_cancel_during_rollup_preserves_partial_and_prevents_activation(rollup_pair, monkeypatch):
-    from fqdb.publish import reconstruct
-
+def test_cancel_archive_preserves_partial_and_prevents_activation(rollup_pair):
     source, receiver, children, parent, relative, _ = rollup_pair
     install_children(source, receiver, children)
-    entered, release = threading.Event(), threading.Event()
-    original = reconstruct.reconstruct_rollup
-
-    def wait_to_commit(*args):
-        metadata = original(*args)
-        entered.set()
-        assert release.wait(10)
-        return metadata
-
-    monkeypatch.setattr(reconstruct, "reconstruct_rollup", wait_to_commit)
     partial = runtime_path(receiver.store.root, "staging") / parent.info_hash / Path(parent.file).name
     partial.parent.mkdir(parents=True)
     partial.write_bytes(b"synthetic partial")
     receiver.catalogs.download_package(relative)
-    receiver.start()
-    try:
-        assert entered.wait(10)
-        receiver.dispatch("task", {"id": parent.info_hash, "operation": "cancel"})
-    finally:
-        release.set()
+    receiver.dispatch("task", {"id": parent.info_hash, "operation": "cancel"})
     receiver.jobs.close()
     assert receiver.store.task(parent.info_hash)["status"] == "cancelled"
     assert receiver.store.active_revision(parent.key) is None

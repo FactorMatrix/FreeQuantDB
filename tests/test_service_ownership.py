@@ -39,3 +39,27 @@ def test_second_service_rejected_and_provider_requires_manual_activation_after_r
     finally:
         if c.endpoint():
             c.call("shutdown")
+
+
+def test_registration_is_private_and_shutdown_preserves_replacement(data_root):
+    import json
+    import os
+    from filelock import FileLock
+    from test_gateway_lifecycle import wait_for
+
+    client = Client(data_root)
+    record = data_root / ".state/state/service.json"
+    endpoint = client.ensure()
+    try:
+        assert json.loads(record.read_bytes()) == endpoint
+        if os.name != "nt":
+            assert record.stat().st_mode & 0o777 == 0o600
+        replacement = b'{"owner":"synthetic-replacement"}'
+        record.write_bytes(replacement)
+        Client._post(endpoint, "shutdown", {}, 10)
+        wait_for(lambda: client.endpoint() is None)
+        with FileLock(record.with_name("service.lock"), timeout=20):
+            assert record.read_bytes() == replacement
+    finally:
+        if client.endpoint():
+            client.call("shutdown")

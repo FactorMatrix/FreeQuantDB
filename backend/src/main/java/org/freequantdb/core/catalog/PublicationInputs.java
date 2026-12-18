@@ -16,7 +16,6 @@ public class PublicationInputs implements ManagementDomain {
                 "publication.schema",
                 "publication.minute_index",
                 "publication.statistics",
-                "publication.reconstruct",
                 "publication.input_days",
                 "publication.destination");
     }
@@ -61,21 +60,6 @@ public class PublicationInputs implements ManagementDomain {
                         a.get("instruments"),
                         "trading_days",
                         days.size());
-            }
-            case "publication.reconstruct" -> {
-                var expected = a.get("expected_version");
-                require(
-                        expected.equals(a.get("pyarrow")) && expected.equals(a.get("cpp")),
-                        "Rollup requires PyArrow and Arrow C++ " + expected);
-                require(
-                        Boolean.TRUE.equals(a.get("name_matches"))
-                                && Boolean.TRUE.equals(a.get("identity_matches")),
-                        "Rollup staging name or target identity differs from the catalog");
-                require(
-                        Boolean.TRUE.equals(a.get("staging")),
-                        "Rebuild into staging to preserve installed packages");
-                require(Boolean.TRUE.equals(a.get("digest")), "Rollup target SHA-256 is required");
-                yield true;
             }
             case "publication.input_days" -> {
                 boolean matched = Boolean.TRUE.equals(a.get("schema_matches"));

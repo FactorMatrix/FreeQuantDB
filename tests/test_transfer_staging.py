@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from fqdb.backend.services.core import Owner
+from fqdb.backend.spring import wait_native_job
 from fqdb.bt.torrents import create_metadata, torrent_cache_path
 from fqdb.catalog.models import Entry
 from fqdb.layout import runtime_path
@@ -26,25 +27,24 @@ def test_transfer_preparation_preserves_detached_and_resumed_bytes(data_root):
         historical.write_bytes(source.read_bytes())
         cached = torrent_cache_path(owner.store.root, entry)
         cached.write_bytes(payload)
-        args = {"entry": entry.to_dict(), "attempt_token": "synthetic"}
-        reported = []
-        result = owner.transfers.prepare(args, lambda *progress: reported.append(progress))
+        args = {"entry": entry.to_dict(), "root": str(owner.store.root)}
+        result = wait_native_job("transfer.prepare", args)
         candidate = Path(result["save_path"]) / historical.name
         assert candidate.read_bytes() == historical.read_bytes()
         assert not os.path.samefile(candidate, historical)
-        assert reported and reported[0][:2] == (1, 1)
+        assert result["copied"]
 
         candidate.write_bytes(b"previously downloaded bytes")
         resume = runtime_path(owner.store.root, "state") / f"{identity}.fastresume"
         resume.write_bytes(b"synthetic resume marker")
-        assert owner.transfers.prepare(args, lambda *progress: pytest.fail("Copied over partial bytes")) == result
+        assert not wait_native_job("transfer.prepare", args)["copied"]
         assert candidate.read_bytes() == b"previously downloaded bytes"
         assert resume.read_bytes() == b"synthetic resume marker"
         assert historical.read_bytes() == source.read_bytes()
 
         cached.write_bytes(b"not torrent metadata")
         with pytest.raises(FQDBError):
-            owner.transfers.prepare(args, lambda *progress: pytest.fail("Used invalid torrent metadata"))
+            wait_native_job("transfer.prepare", args)
         assert candidate.read_bytes() == b"previously downloaded bytes"
         assert resume.read_bytes() == b"synthetic resume marker"
     finally:

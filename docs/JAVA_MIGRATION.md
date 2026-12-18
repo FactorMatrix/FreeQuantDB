@@ -17,10 +17,11 @@ java -jar backend/target/fqdb-core.jar service run -d ~/.fqdb
 
 ## 独立传输命令
 
-设置 `ROOT` 为测试数据根，`MIRROR` 为标准目录的本地路径或索引地址，`SCOPE` 为其中一个含频率的数据集路径。以下示例会执行下载并保存订阅。
+登记外部文件前需先配置数据集索引，`DESCRIPTOR` 为相对 catalog 的描述文件路径，`PARQUET` 为外部文件路径。设置 `ROOT` 为测试数据根，`MIRROR` 为标准目录的本地路径或索引地址，`SCOPE` 为其中一个含频率的数据集路径。以下示例会执行下载并保存订阅。
 
 ```bash
 JAR=backend/target/fqdb-core.jar
+java -jar "$JAR" catalog describe "$DESCRIPTOR" --input-file "$PARQUET" -d "$ROOT"
 java -jar "$JAR" update --source "$MIRROR" -d "$ROOT"
 java -jar "$JAR" plan "$SCOPE" --year 2025 -d "$ROOT"
 java -jar "$JAR" download "$SCOPE" --year 2025 -d "$ROOT"
@@ -48,12 +49,14 @@ docker run --rm -v fqdb-data:/data fqdb-java provider run
 | 目录 | `CatalogSources` 管理来源、刷新状态和配置锁。交互刷新和调度作业复用 `CatalogMirrorSync` 校验、合并和提交。 |
 | 下载 | SDK 和 MCP 共用 `PackagePlans`，通过 `LocalRangePlan` 计算补包范围。需要刷新时先释放目录锁，同步一次后重新持锁选包。批量入库与任务入队共用 SQLite 事务。前台模式调用 `TransferWorker`、`JobScheduler`、`TorrentSessions` 和 `SnapshotFiles`。SDK、CLI 和 MCP 等待常驻任务时使用 `TransferWait`。后台下载直接返回任务编号。读取指定任务时由 `TransferWorker` 保留请求顺序，读取不会恢复已暂停的任务。 |
 | 订阅 | `JobScheduler` 直接调用 `SubscriptionOwner`。在目录同步前检查订阅，选包后再次检查订阅版本，避免停用订阅后仍提交下载。 |
-| 网页 | 请求准入、会话、一次性链接、SSE、健康检查、日志、报告、下载计划、查询和导出在 Java 处理。运行状态、部分视图与操作仍经过原 worker。 |
+| 网页 | 请求准入、会话、服务登记与撤销、一次性链接、SSE、健康检查、日志、报告、下载计划、查询和导出在 Java 处理。任务列表、数据集和标的读取只向常驻适配器获取会话、授权编号和缓存标识，由 Java 读取、筛选并返回结果。运行状态、部分视图与操作仍经过原 worker。 |
 | 待迁移 | 常驻服务、部分 CLI 和定时作业、EasyTier 隔离 worker、发布与校验编排仍有 Python 路径。迁移这些入口后才能移除相应回调和依赖。 |
 
-### 保留 PyArrow 的原因
+### 外部 Parquet 与文件身份
 
-分片和种子身份取决于文件的全部字节。既有归档采用固定的 PyArrow Parquet 编码参数、Arrow IPC 摘要、行组和分钟索引。不同写入器的页编码、统计信息、页脚元数据或压缩结果发生变化都会影响文件身份。当前没有验证通过的纯 Java 等字节写入器，发布和归档重建仍保留原编码路径。`test_spool_codec_identity.py` 对比当前写入路径和原配方。另用测试类 `ParquetIdentityProbe` 直接复制同一组合成文件的压缩行组，用 Java 重写页脚，两个文件的 SHA-256 均改变。日线 4 行在字节偏移 1997 首次出现差异，分钟线 24 行在偏移 8063 首次出现差异。该路径无法用于复刻已发布的种子。
+`catalog describe` 调用 Java 的 `AuthoredPackage` 校验并登记标准化文件。Java 负责读取、查询、摘要、分片校验与原文件分发。日包、月包、年包都由 `JobScheduler` 调用 `TransferStaging`，保留对应磁力的历史副本和部分下载。没有原文件的归档须从原磁力获取，旧目录中的 `rollup` 不再触发本地重写。
+
+Python SDK 的 DataFrame 转换，以及显式调用旧发布和聚合 API 时的输入转换与编码，仍使用 PyArrow。下载端不要求复现这些编码器的输出。
 
 ### 复现
 
@@ -67,12 +70,12 @@ python -m build --wheel
 
 ## 本轮验证记录
 
-基线为 `70057ed`。源码统计包含 SDK 入队迁移。安装包和查询性能取自 `7a72ddc`。计数覆盖整个生产源码树，包含 SDK、CLI、适配器和后台模块。直接依赖按 Python 项目声明与 Maven 非测试依赖计数。
+基线为 `70057ed`。源码统计包含工作台和归档下载改动。安装包和查询性能取自 `7a72ddc`。计数覆盖整个生产源码树，包含 SDK、CLI、适配器和后台模块。直接依赖按 Python 项目声明与 Maven 非测试依赖计数。
 
 | 指标 | 基线 | 本轮 |
 | --- | ---: | ---: |
-| Java 文件 / 有效行 | 179 / 32,026 | 190 / 33,710 |
-| Python 文件 / 有效行 | 117 / 7,529 | 116 / 6,879 |
+| Java 文件 / 有效行 | 179 / 32,026 | 190 / 33,792 |
+| Python 文件 / 有效行 | 117 / 7,529 | 115 / 6,723 |
 | Java / Python 直接依赖 | 23 / 5 | 23 / 5 |
 | 显式 Java 桥接调用点 | 19 | 12 |
 | Linux x86-64 wheel 字节 | 68,144,285 | 68,208,808 |
@@ -89,3 +92,18 @@ Windows 两个包使用同一套交叉构建工具，基线使用旧应用和旧
 1. 将工作台使用的任务授权、限速、做种恢复和状态投影接到同一套 Java 常驻会话，验证进程中断、根目录切换和磁盘失联恢复。
 2. 迁移剩余网页操作、EasyTier 隔离进程和启动管理。保留本机权限检查，验证 Windows 和 Linux 生命周期后切换默认启动入口。
 3. 迁移发布、回追与校验编排。单独隔离旧字节格式需要的编解码和用户扩展。待原生工作台全量通过后再移除旧进程、依赖和失效测试。
+
+## 工作台与外部文件验证
+
+在 Linux x86-64 上对照 `80f95ce` 和本轮工作台。两组都在同一个已有工作台镜像上覆盖对应版本的源码和 JAR，使用独立数据卷，关闭外网，不发布宿主机端口。每组准备两个合成数据集、四个包和 200 条暂停任务。使用自定义 Web 和 BT 端口，启动一次、停止后再启动两次，三次均确认做种已开启且任务仍为 200 条。此测试未验证容器内未完成任务自动续传。
+
+| 项目 | 原版 | 本轮 |
+| --- | ---: | ---: |
+| 容器启动到本地服务登记 | 2785.73 ms | 2807.57 ms |
+| 看板摘要接口 | 4.70 ms | 5.14 ms |
+| 交替读取两种数据集详情 | 3.94 ms | 3.93 ms |
+| 下载任务首页 | 21.83 ms | 7.86 ms |
+
+每次启动后先预热，再对每个接口执行 20 次请求。表内取各次启动的中位数，再取三次中位数的中位数。接口计时包含回环 HTTP 和 JSON 解析，不含浏览器绘制。样本较小，启动和摘要未测出提速。
+
+Linux x86-64、CPython 3.11 的本地 wheel 为 68,208,449 字节。空环境解析出的 14 个 wheel 共 153,617,405 字节，包含 PyArrow 55,016,622、NumPy 16,918,164 和 Pandas 12,364,446 字节。仅统计安装工件，不含索引和传输开销。离线安装后移除 PATH 中的系统 Java 和 Node.js，验证工作台、任务列表和 SDK 读取六行合成数据。此轮未重新测量 Windows 和 ARM64。

@@ -70,6 +70,7 @@ public final class TransferCli implements ManagementDomain {
                          [--start-date DATE] [--end-date DATE] [--year YEAR] [--month MONTH]
                          [--granularity auto|day|month|year] [--daily-fallback] [--background]
                     fqdb [-d DIRECTORY] update [--source SOURCE]
+                    fqdb [-d DIRECTORY] catalog describe DESCRIPTOR --input-file PARQUET
                     fqdb [-d DIRECTORY] status|tasks
                     fqdb [-d DIRECTORY] subscribe [DATASET[/FREQUENCY]] [--source SOURCE]
                          [--interval SECONDS] [--at TIME] [--timezone ZONE] [--download]
@@ -80,6 +81,16 @@ public final class TransferCli implements ManagementDomain {
         }
         String command = args.remove(0);
         var body = new LinkedHashMap<String,Object>();
+        if (command.equals("catalog")) {
+            if (args.size()!=4 || !"describe".equals(args.get(0)) || !"--input-file".equals(args.get(1))
+                    && !"--input-file".equals(args.get(2)))
+                throw new IllegalArgumentException("Expected catalog describe DESCRIPTOR --input-file PARQUET");
+            int option = args.indexOf("--input-file");
+            body.put("catalog_path",args.get(option==1 ? 3 : 1));
+            body.put("input_path",args.get(option+1));
+            output.println(mapper.writerWithDefaultPrettyPrinter().writeValueAsString(execute("catalog_describe",directory,body)));
+            return;
+        }
         String scope = null;
         var it = args.iterator();
         while (it.hasNext()) {
@@ -106,6 +117,21 @@ public final class TransferCli implements ManagementDomain {
     private Object execute(String command, String dir, Map<String,Object> body) throws IOException, InterruptedException {
         var local = runtime.getObject();
         boolean download = Set.of("download","sync").contains(command);
+        if (command.equals("catalog_describe")) {
+            if (!body.keySet().equals(Set.of("catalog_path","input_path"))
+                    || !(body.get("input_path") instanceof String input) || input.isBlank()
+                    || !(body.get("catalog_path") instanceof String descriptor) || descriptor.isBlank())
+                throw new IllegalArgumentException("catalog describe requires a catalog-relative path and --input-file");
+            var source = java.nio.file.Path.of(input).toRealPath();
+            body.put("input_path",source.toString());
+            var root = local.open(dir,null);
+            var endpoint = root.endpoint();
+            if (endpoint != null) return root.exchange(endpoint,"/api/action/catalog_describe",body);
+            try (var lock = root.lock()) {
+                return local.await("publication.describe",Map.of("root",root.path(),"path",descriptor,
+                        "source",source.toString(),"creator","FreeQuantDB")).get("value");
+            }
+        }
         if (Set.of("status","tasks").contains(command)) {
             if (!body.isEmpty()) throw new IllegalArgumentException("This command takes no options");
         } else if (command.equals("update")) {

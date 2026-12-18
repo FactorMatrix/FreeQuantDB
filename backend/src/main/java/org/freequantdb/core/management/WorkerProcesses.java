@@ -29,18 +29,20 @@ import java.util.concurrent.TimeUnit;
 @Service
 final class WorkerProcesses implements ManagementDomain {
     private final ObjectMapper mapper;
+    private final RootSettings settings;
     private final NativeBridge bridge;
     private final AsyncOperations jobs;
     private final ExecutorService startup = Executors.newFixedThreadPool(2);
 
-    WorkerProcesses(ObjectMapper mapper, NativeBridge bridge, AsyncOperations jobs) {
+    WorkerProcesses(RootSettings settings, ObjectMapper mapper, NativeBridge bridge, AsyncOperations jobs) {
         this.mapper = mapper;
+        this.settings = settings;
         this.bridge = bridge;
         this.jobs = jobs;
     }
 
     @Override public Set<String> operations() {
-        return Set.of("worker.logs", "worker.endpoint", "worker.start", "worker.alive", "worker.bind_bt", "worker.container_ports");
+        return Set.of("worker.logs", "worker.endpoint", "worker.start", "worker.alive", "worker.container_prepare");
     }
 
     @Override public Object handle(String operation, Map<String, Object> args) {
@@ -53,11 +55,24 @@ final class WorkerProcesses implements ManagementDomain {
                 yield jobs.submit(startup, () -> ensure(args, port));
             }
             case "worker.alive" -> alive(((Number) args.get("pid")).longValue());
-            case "worker.bind_bt" -> bind((int) args.get("port"));
-            case "worker.container_ports" -> {
+            case "worker.container_prepare" -> {
                 int web = port("FQDB_WEB_PORT", args.get("web"), 8787);
                 int bt = port("FQDB_BT_PORT", args.get("bt"), 46881);
                 if (web == bt) throw new IllegalArgumentException("FQDB_WEB_PORT and FQDB_BT_PORT must be different");
+                var guard = new WorkerRoot(Path.of((String)args.get("root")));
+                try {
+                    var config = LocalFileEvidence.checked(guard.checked(),".state/config.json");
+                    try (var lock = RootFileLock.acquire(config.resolveSibling("config.json.lock"))) {
+                        guard.checked();
+                        var current = settings.readAt(config);
+                        if (Boolean.TRUE.equals(current.get("auto_seed"))) bind(bt);
+                        String listen = "0.0.0.0:" + bt;
+                        if (!listen.equals(current.get("listen"))) {
+                            guard.checked();
+                            settings.writeAt(config,Map.of("listen",listen));
+                        }
+                    }
+                } catch (IOException e) { throw new IllegalArgumentException("Cannot prepare container listener",e); }
                 yield Map.of("web", web, "bt", bt);
             }
             default -> throw new IllegalArgumentException("Unknown worker operation");
@@ -84,7 +99,7 @@ final class WorkerProcesses implements ManagementDomain {
         throw new IllegalArgumentException(name + " must be an integer from 1 to 65535");
     }
 
-    private static boolean bind(int port) {
+    private static void bind(int port) {
         var endpoint = new InetSocketAddress("0.0.0.0", port);
         try (var tcp = ServerSocketChannel.open()) {
             tcp.setOption(java.net.StandardSocketOptions.SO_REUSEADDR, true);
@@ -92,7 +107,6 @@ final class WorkerProcesses implements ManagementDomain {
         } catch (IOException error) { throw new IllegalArgumentException("Could not bind BT SOCK_STREAM port " + port + ": " + error.getMessage()); }
         try (var udp = DatagramChannel.open(java.net.StandardProtocolFamily.INET)) { udp.bind(endpoint); }
         catch (IOException error) { throw new IllegalArgumentException("Could not bind BT SOCK_DGRAM port " + port + ": " + error.getMessage()); }
-        return true;
     }
 
     private static Map<String, String> tail(Map<String, Object> args) {

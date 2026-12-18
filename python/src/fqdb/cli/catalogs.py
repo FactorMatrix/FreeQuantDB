@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from .. import catalog, sources
+from .transfers import _transfer
 
 
 def _catalog(client, args):
@@ -13,9 +14,9 @@ def _catalog(client, args):
     if operation == "refresh":
         return catalog.refresh(args["source"])
     if operation == "describe":
-        if not args["source"] or not args["input_file"]:
-            raise ValueError("catalog describe requires a catalog-relative path and --input-file")
-        return client.call("catalog_describe", {"catalog_path": args["source"], "input_path": args["input_file"]})
+        path = args["input_file"]
+        return _transfer(client, {"catalog_path": args["source"], "input_path": str(Path(path).expanduser()) if path else None},
+                         command="catalog_describe")
     if operation in ("add", "remove"):
         if not args["source"]:
             raise ValueError("catalog add/remove requires a source")

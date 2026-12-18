@@ -79,9 +79,6 @@ class Owner:
             "source_fetch": self.upstream.fetch,
             "scan": lambda args, progress: self.catalogs.scan(**args, progress=progress),
         }
-        self.internal_jobs = {
-            "transfer_prepare": self.transfers.prepare,
-        }
         self.jobs = Jobs(self.store, self.execute_job, data_root=self.config.root)
         self.subscriptions = Subscriptions(self)
 
@@ -303,7 +300,7 @@ class Owner:
 
     def execute_job(self, kind, args, progress):
         self.config.check_available()
-        handler = self.public_jobs.get(kind) or self.internal_jobs.get(kind)
+        handler = self.public_jobs.get(kind)
         if handler is None:
             raise FQDBError("Unsupported job kind")
         result = handler(args, progress)

@@ -196,3 +196,43 @@ def test_java_service_downloads_saved_subscription_without_python_or_http(data_r
         assert not cli("status")["data_root_in_use"]
         assert not (root / store.entries(schema.id, "1d", DAYS[1], DAYS[1])[0].file).exists()
         assert cli("plan", scope, "--start-date", DAYS[0], "--end-date", DAYS[0])["items"][0]["action"] == "ready"
+
+
+def test_java_catalog_describe_preserves_external_file(data_root):
+    from fqdb.catalog.magnet import MagnetCatalog, package_path
+    from test_sharing_standard import SCOPE, event_file, event_index
+
+    root = loopback_config(data_root / "SYNTHETIC-external").root
+    MagnetCatalog(root).write_dataset(SCOPE, event_index())
+    source = data_root / "unaltered input.parquet"
+    event_file(source, "2025-03-03")
+    before = source.read_bytes()
+    relative = package_path(SCOPE, "20250303")
+    result = subprocess.run(
+        [*_command(), "catalog", "describe", relative, "--input-file", str(source), "-d", str(root)],
+        env=java_env(root), check=True, capture_output=True, text=True, timeout=40,
+    )
+    described = json.loads(result.stdout)
+    assert described["package"]["sha256"] == sha256(source)
+    assert described["info_hash"] in described["package"]["magnet"]
+    assert (root / "data" / relative.removesuffix(".json")).read_bytes() == before == source.read_bytes()
+    assert not (root / ".state/state/service.json").exists()
+
+
+def test_catalog_command_uses_existing_gateway_for_external_file(data_root):
+    from fqdb.catalog.magnet import MagnetCatalog, package_path
+    from fqdb.cli.catalogs import _catalog
+    from test_sharing_standard import SCOPE, event_file, event_index
+
+    client = Client(loopback_config(data_root / "SYNTHETIC-active").root)
+    MagnetCatalog(client.config.root).write_dataset(SCOPE, event_index())
+    source = data_root / "external.parquet"
+    event_file(source, "2025-03-03")
+    endpoint, _ = client.open_gateway()
+    try:
+        relative = package_path(SCOPE, "20250303")
+        result = _catalog(client, {"operation": "describe", "source": relative, "input_file": str(source)})
+        assert result["package"]["sha256"] == sha256(source)
+        assert client.endpoint()["pid"] == endpoint["pid"]
+    finally:
+        client.call("shutdown")

@@ -19,6 +19,9 @@ import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.NoSuchFileException;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.HashMap;
@@ -51,6 +54,7 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
     private Path assets;
     private Path dataDir;
     private String token;
+    private byte[] published;
     private boolean container;
     private List<?> seedPeers;
 
@@ -65,9 +69,14 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
         this.calendars = calendars;
     }
 
-    @Override public Set<String> operations() { return Set.of("http.listen", "http.stop"); }
+    @Override public Set<String> operations() { return Set.of("http.listen", "http.ready", "http.stop"); }
 
     @Override public synchronized Object handle(String operation, Map<String, Object> args) {
+        if (operation.equals("http.ready")) {
+            if (server == null || !guard.managed()) throw new IllegalStateException("No managed workbench listener");
+            try { return publish(((Number)args.get("pid")).longValue()); }
+            catch (IOException error) { throw new IllegalArgumentException("Cannot register workbench endpoint",error); }
+        }
         if (operation.equals("http.stop")) {
             stopListener();
             return true;
@@ -79,6 +88,8 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
             guard = org.freequantdb.core.storage.WorkerRoot.forNativeSession(dataDir);
             patternOverrides = args.get("patternOverrides");
             token = (String) args.get("token");
+            if (token == null) token = leases.token(32);
+            if (token.isBlank()) throw new IllegalArgumentException("Empty workbench token");
             primary = (String)args.getOrDefault("primary",CatalogLocation.root(CatalogLocation.defaultSource()));
             leaseOwner = (String)args.getOrDefault("leaseOwner",java.util.UUID.randomUUID().toString());
             container = Boolean.TRUE.equals(args.get("container"));
@@ -101,7 +112,46 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
         admission.open();
         server.start();
         calendars.warm(dataDir);
-        return Map.of("port", server.getAddress().getPort());
+        return Map.of("port", server.getAddress().getPort(), "token",token);
+    }
+
+    // Called on the private management channel only after the worker and BT listener are ready.
+    private String publish(long pid) throws IOException {
+        if (pid < 1) throw new IllegalArgumentException("Invalid worker PID");
+        Path file = LocalFileEvidence.checked(guard.checked(),".state/state/service.json");
+        String url = "http://127.0.0.1:" + server.getAddress().getPort();
+        byte[] record = json.writeValueAsBytes(Map.of("url",url,"pid",pid,"token",token));
+        Path directory = file.getParent();
+        Path temporary = Files.getFileStore(directory).supportsFileAttributeView("posix")
+                ? Files.createTempFile(directory,".service-", ".tmp",
+                        PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
+                : Files.createTempFile(directory,".service-", ".tmp");
+        try {
+            Files.write(temporary,record,java.nio.file.StandardOpenOption.WRITE,java.nio.file.LinkOption.NOFOLLOW_LINKS);
+            guard.checked();
+            Files.move(temporary,file,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+            published = record;
+            return url;
+        } finally {
+            if (guard.available()) Files.deleteIfExists(temporary);
+        }
+    }
+
+    private void withdraw() {
+        if (published == null) return;
+        try {
+            Path file = LocalFileEvidence.checked(guard.checked(),".state/state/service.json");
+            if (Files.size(file) == published.length && MessageDigest.isEqual(published,Files.readAllBytes(file))) {
+                guard.checked();
+                Files.deleteIfExists(file);
+            }
+        } catch (NoSuchFileException absent) {
+            // An administrator may already have removed the registration.
+        } catch (IOException | IllegalArgumentException error) {
+            System.err.println("Cannot withdraw workbench registration: " + error.getMessage());
+        } finally {
+            published = null;
+        }
     }
 
     @Override public void destroy() { stopListener(); }
@@ -109,6 +159,7 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
     private synchronized void stopListener() {
         if (server != null) {
             admission.drain();
+            withdraw();
             server.stop(1);
             leases.release(leaseOwner);
             server = null;
@@ -238,8 +289,15 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
                     respond(x, new NativeBridge.Reply(503, Map.of("error", "目录暂时无法读取，请稍后重试。")));
                 }
             } else if (path.startsWith("/api/console/")) {
-                respond(x, bridge.invoke("view", Map.of("name", path.substring(13), "params", params,
-                        "local", gate.get("local"), "seed", gate.get("seed"))));
+                String name = path.substring(13);
+                boolean nativeView = Set.of("tasks","dataset","instruments").contains(name);
+                var reply = bridge.invoke(nativeView ? "transfer_context" : "view", nativeView ? Map.of() :
+                        Map.of("name",name,"params",params,"local",gate.get("local"),"seed",gate.get("seed")));
+                if (nativeView && reply.status() == 200) {
+                    var context = json.convertValue(reply.value(),OBJECT);
+                    reply = new NativeBridge.Reply(200,transferView(name,params,context));
+                }
+                respond(x,reply);
             } else if (path.startsWith("/api/gateway/")) {
                 events(x, path.substring(13));
             } else {
@@ -335,6 +393,22 @@ public final class GatewayHttp implements ManagementDomain, DisposableBean {
 
     private void respondQuietly(HttpExchange x, NativeBridge.Reply result) {
         try { respond(x, result); } catch (IOException ignored) { }
+    }
+
+    private Object transferView(String name, Map<String,Object> params, Map<String,Object> context) throws IOException {
+        Path root = guard.checked();
+        if (name.equals("tasks")) {
+            context.put("path",LocalFileEvidence.checked(root,".state/state/index.sqlite3").toString());
+            context.put("filters",params);
+            return runtime.getObject().call("workbench.tasks",context);
+        }
+        if (!params.keySet().equals(Set.of("dataset","frequency")))
+            throw new IllegalArgumentException("Expected dataset and frequency");
+        context.put("root",root.toString());
+        context.put("primary",primary);
+        context.put("readonly",true);
+        context.put("scope",params.get("dataset") + "/" + params.get("frequency"));
+        return runtime.getObject().await("workbench." + name,context).get("value");
     }
 
     private static Map<String, Object> parameters(String value) {

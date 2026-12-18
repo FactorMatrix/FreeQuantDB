@@ -24,7 +24,7 @@ class WorkerPorts:
         self.seed_admin = SeedAdmin.configured() if container else None
         self._ports = {
             "symbol_overrides": symbol_overrides, "action": self.action,
-            "view": self.view,
+            "view": self.view, "transfer_context": self.transfer_context,
             "status": owner.status,
         }
 
@@ -42,6 +42,9 @@ class WorkerPorts:
             return 503, {"error": str(exc)}
         except Exception as exc:
             return 400, {"error": str(exc), "type": type(exc).__name__}
+
+    def transfer_context(self):
+        return self.dashboard.operations.transfer_context() | {"workspace": self.dashboard.datasets.workspace}
 
     def view(self, name, params, local=False, seed=False):
         value = self.dashboard.view(name, params)

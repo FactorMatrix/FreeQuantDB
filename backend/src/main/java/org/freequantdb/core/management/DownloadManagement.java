@@ -38,8 +38,7 @@ public class DownloadManagement implements ManagementDomain {
     public Set<String> operations() {
         return Set.of("downloads.list", "downloads.failure", "downloads.control",
                 "downloads.rules", "downloads.resume", "downloads.project", "downloads.plan_view",
-                "downloads.runtime_totals", "downloads.wait", "downloads.begin", "downloads.native_attempt",
-                "downloads.rollup_eligible", "downloads.rollup_authorize", "downloads.rollup_matches");
+                "downloads.runtime_totals", "downloads.wait", "downloads.begin", "downloads.native_attempt");
     }
 
     @Override
@@ -56,21 +55,12 @@ public class DownloadManagement implements ManagementDomain {
             case "downloads.wait" -> waitStatus((List<?>) arguments.get("statuses"));
             case "downloads.begin" -> begin(arguments);
             case "downloads.native_attempt" -> nativeAttempt(arguments);
-            case "downloads.rollup_eligible" -> !"day".equals(arguments.get("kind"))
-                    && (arguments.get("expected") == null || Objects.equals(arguments.get("expected"), arguments.get("hash"))
-                    && present(arguments.get("recipe")));
-            case "downloads.rollup_authorize" -> authorizeRollup(arguments);
-            case "downloads.rollup_matches" -> matchesRollup(arguments);
             default -> throw new IllegalArgumentException("Unknown download operation: " + operation);
         };
     }
 
     private static boolean on(Map<String, Object> args, String name) {
         return Boolean.TRUE.equals(args.get(name));
-    }
-
-    private static boolean present(Object value) {
-        return value instanceof Map<?, ?> map && !map.isEmpty();
     }
 
     private static String waitStatus(List<?> states) {
@@ -92,24 +82,6 @@ public class DownloadManagement implements ManagementDomain {
         if (on(args, "cached")) return "checking";
         if (on(args, "magnet")) return "fetching_metadata";
         throw new IllegalArgumentException("Package has no magnet link");
-    }
-
-    private static boolean authorizeRollup(Map<String, Object> args) {
-        if (on(args, "closing") || !Objects.equals(args.get("attempt"), args.get("expected"))) {
-            throw new IllegalArgumentException("Local reconstruction attempt was superseded");
-        }
-        if (args.containsKey("job_status") && !"running".equals(args.get("job_status"))) {
-            throw new IllegalArgumentException("Local reconstruction job was cancelled");
-        }
-        return true;
-    }
-
-    private static boolean matchesRollup(Map<String, Object> args) {
-        if (!Objects.equals(args.get("hash"), args.get("expected"))) {
-            throw new IllegalArgumentException("Catalog changed during local reconstruction");
-        }
-        return Objects.equals(args.get("recipe"), args.get("current_recipe"))
-                && Objects.equals(args.get("sha256"), args.get("current_sha256"));
     }
 
     @SuppressWarnings("unchecked")

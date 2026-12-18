@@ -112,6 +112,7 @@ class _Channel:
     def start_http(self, config):
         response = self.request({"kind": "management", "operation": "http.listen", "args": config})
         config["port"] = response["port"]
+        config["token"] = response["token"]
 
     def _write(self):
         try:

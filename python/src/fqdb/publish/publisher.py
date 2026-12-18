@@ -10,7 +10,7 @@ from ..backend.spring import wait_native_job
 from ..catalog.models import Entry
 from ..schema.base import Dataset
 from .input import frames_by_day
-from .reconstruct import frames_from_inputs
+from .archive_inputs import frames_from_inputs
 from .spool import ArrowCodec
 
 

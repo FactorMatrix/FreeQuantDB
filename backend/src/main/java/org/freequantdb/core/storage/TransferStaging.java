@@ -33,16 +33,13 @@ public class TransferStaging implements ManagementDomain {
     }
 
     @Override public Set<String> operations() {
-        return Set.of("transfer.stage_directory", "transfer.prepare");
+        return Set.of("transfer.prepare");
     }
 
     @Override public Object handle(String operation, Map<String, Object> args) {
         Path root = Path.of((String) args.get("root")).toAbsolutePath().normalize();
         return jobs.submit(() -> {
             try {
-                var staging = LocalFileEvidence.checked(root, ".state/staging");
-                Files.createDirectories(staging);
-                if (operation.equals("transfer.stage_directory")) return Map.of("path", staging.toString());
                 Map<String, Object> entry = mapper.convertValue(args.get("entry"), new TypeReference<>() {});
                 return prepare(root, entry);
             } catch (IOException error) {
