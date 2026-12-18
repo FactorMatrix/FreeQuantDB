@@ -58,58 +58,19 @@ def update(source=None):
 
 
 def get_price(instruments=None, start_date=None, end_date=None, **options):
-    """Read price data directly from local Parquet files via PyArrow."""
-    import pyarrow.parquet as pq
-    import pyarrow.compute as pc
-    import pandas as pd
-    import pyarrow as pa
+    """Read verified local market data through the SDK query contract."""
+    from .query import load
+    from .schema.assets import DEFAULT_DATASET
 
-    from fqdb.config import Config
-    config = Config().ensure()
-    root = config.root
-
-    # Find relevant Parquet files in cn/stock/base/1d
-    base_path = Path(config.root) / "data" / "cn" / "stock" / "base" / "1d"
-    if not base_path.exists():
-        return pd.DataFrame()
-
-    # Build filter
-    import pyarrow.compute as pc
-    filters = []
-    if start_date is not None:
-        filters.append(("date", ">=", pd.Timestamp(start_date).to_pydatetime()))
-    if end_date is not None:
-        filters.append(("date", "<=", pd.Timestamp(end_date).to_pydatetime()))
-    if instruments:
-        filters.append(("instrument", "in", list(instruments)))
-
-    # Read all Parquet files in the directory
-    files = list(base_path.rglob("*.parquet"))
-    if not files:
-        return pd.DataFrame()
-
-    tables = []
-    for f in files:
-        try:
-            tbl = pq.read_table(f)
-            if instruments:
-                tbl = tbl.filter(pc.field("instrument").isin(instruments))
-            if start_date or end_date:
-                start_ts = pd.Timestamp(start_date) if start_date else None
-                end_ts = pd.Timestamp(end_date) if end_date else None
-                if start_ts:
-                    tbl = tbl.filter(pc.field("date") >= start_ts.to_pydatetime())
-                if end_ts:
-                    tbl = tbl.filter(pc.field("date") <= end_ts.to_pydatetime())
-            tables.append(tbl)
-        except Exception:
-            continue
-
-    if not tables:
-        return pd.DataFrame()
-
-    table = pa.concat_tables(tables)
-    return table.to_pandas()
+    dataset = options.pop("dataset", DEFAULT_DATASET)
+    frequency = options.pop("frequency", "1d")
+    adjust = options.pop("adjust_type", "none")
+    limit, offset = options.pop("limit", None), options.pop("offset", 0)
+    if len(dataset.split("/")) == 3:
+        dataset = f"{dataset}/{frequency}"
+    frame = load(dataset, start_date, end_date, instruments=instruments,
+                 adjust=adjust, auto_download=False, **options)
+    return frame.iloc[offset:None if limit is None else offset + limit].reset_index(drop=True)
 
 
 class Report(dict):
