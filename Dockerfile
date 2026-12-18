@@ -27,6 +27,7 @@ COPY --from=native-windows /native/jlibtorrent-windows-*.jar /
 
 FROM jdk AS compiled-core
 COPY backend/ ./
+COPY frontend/ /frontend/
 COPY skills/fqdb/SKILL.md /skills/fqdb/SKILL.md
 COPY scripts/retry_transient_maven.sh scripts/verify_java.sh scripts/install_jlibtorrent_artifacts.sh /tmp/
 RUN --mount=type=cache,target=/root/.m2/repository \
