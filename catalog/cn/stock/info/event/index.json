@@ -4,12 +4,11 @@
   "kind": "event",
   "fields": [
     "instrument",
-    "announcement_date",
-    "effective_date",
+    "date",
     "events"
   ],
   "instrument_column": "instrument",
-  "time_column": "announcement_date",
+  "time_column": "date",
   "provided_range": {
     "start_date": "2005-01-01",
     "end_date": "2026-12-17"
