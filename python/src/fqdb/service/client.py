@@ -23,8 +23,8 @@ DEFAULT_INTERVAL = 60
 
 # Stub for removed fqdb.backend.services.actions.starts_worker
 def starts_worker(action, args):
-    """Stub for starts_worker - always return False as Java backend handles worker management."""
-    return False
+    """Ask Java whether the action requires a resident worker."""
+    return manage("gateway.worker", {"name": action, "options": args})
 
 # Stub for removed fqdb.backend.services.core.Owner
 class Owner:
@@ -38,13 +38,13 @@ class Owner:
         pass
 
     def status(self):
-        return {"service_running": False}
+        raise FQDBError("Status requires the resident Java HTTP service")
 
     @property
     def store(self):
         class _Store:
             def reports(self):
-                return []
+                raise FQDBError("Reports require the resident Java HTTP service")
         return _Store()
 
     def dispatch(self, action: str, args: dict) -> dict:
@@ -85,7 +85,7 @@ class Dashboard:
         self.owner = owner
 
     def view(self, view, params):
-        return {"status": "Dashboard handled by Java backend"}
+        raise FQDBError(f"Dashboard view {view!r} requires the resident Java HTTP service")
 
 
 class _WorkerStopping(FQDBError):
