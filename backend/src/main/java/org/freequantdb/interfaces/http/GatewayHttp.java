@@ -1,5 +1,7 @@
 package org.freequantdb.core.gateway;
 
+import org.freequantdb.interfaces.http.GatewayContent;
+
 import org.freequantdb.security.GatewayPolicy;
 import org.freequantdb.security.GatewayLeases;
 import org.freequantdb.security.RequestAdmission;

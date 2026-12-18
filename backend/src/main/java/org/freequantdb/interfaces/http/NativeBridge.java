@@ -21,7 +21,7 @@ public final class NativeBridge {
 
     public NativeBridge(ObjectMapper mapper) { this.mapper = mapper; }
 
-    boolean connected() { return pipe != null; }
+    public boolean connected() { return pipe != null; }
 
     public void connect(PrintStream output) { pipe = output; }
 

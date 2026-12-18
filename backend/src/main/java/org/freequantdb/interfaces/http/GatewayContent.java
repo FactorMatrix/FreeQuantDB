@@ -1,4 +1,4 @@
-package org.freequantdb.core.gateway;
+package org.freequantdb.interfaces.http;
 
 import com.sun.net.httpserver.HttpExchange;
 import java.io.ByteArrayOutputStream;
@@ -12,7 +12,7 @@ import java.util.Map;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPOutputStream;
 
-final class GatewayContent {
+public final class GatewayContent {
     private static final Map<String, String> TYPES = Map.of(
             "html", "text/html; charset=utf-8", "css", "text/css; charset=utf-8",
             "js", "text/javascript; charset=utf-8", "svg", "image/svg+xml", "png", "image/png",
@@ -20,7 +20,7 @@ final class GatewayContent {
     private static final Pattern RANGE = Pattern.compile("bytes=(\\d*)-(\\d*)");
     private static final Pattern VERSIONED_ASSET = Pattern.compile("assets/[a-z0-9-]+-[A-Z0-9]{8}\\.(js|css)");
 
-    static void headers(HttpExchange x, String path) {
+    public static void headers(HttpExchange x, String path) {
         var h = x.getResponseHeaders();
         h.set("X-Content-Type-Options", "nosniff");
         h.set("Content-Security-Policy", "default-src 'self'; style-src 'self'; script-src 'self'; frame-ancestors 'none'");
@@ -28,7 +28,7 @@ final class GatewayContent {
         h.set("Cache-Control", "no-store");
     }
 
-    static void file(HttpExchange x, Path root, String name, boolean cached) throws IOException {
+    public static void file(HttpExchange x, Path root, String name, boolean cached) throws IOException {
         Path candidate = root.resolve(name).normalize();
         if (!candidate.startsWith(root) || !Files.isRegularFile(candidate) || !candidate.toRealPath().startsWith(root)) {
             text(x, 404, "application/json", "{\"detail\":\"Not Found\"}");
@@ -74,11 +74,11 @@ final class GatewayContent {
         } else bytes(x, 200, type, data, text);
     }
 
-    static void text(HttpExchange x, int status, String type, String content) throws IOException {
+    public static void text(HttpExchange x, int status, String type, String content) throws IOException {
         bytes(x, status, type, content.getBytes(StandardCharsets.UTF_8), false);
     }
 
-    static void bytes(HttpExchange x, int status, String type, byte[] data, boolean compress) throws IOException {
+    public static void bytes(HttpExchange x, int status, String type, byte[] data, boolean compress) throws IOException {
         var headers = x.getResponseHeaders();
         headers.set("Content-Type", type);
         if (compress && data.length >= 1024) {

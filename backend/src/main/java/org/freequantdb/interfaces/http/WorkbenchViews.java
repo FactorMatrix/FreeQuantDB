@@ -1,4 +1,4 @@
-package org.freequantdb.core.gateway;
+package org.freequantdb.interfaces.http;
 
 import org.freequantdb.core.catalog.CatalogInspection;
 import org.freequantdb.core.storage.TaskStorage;
