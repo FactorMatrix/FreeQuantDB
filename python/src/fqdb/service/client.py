@@ -10,18 +10,7 @@ import threading
 import time
 from urllib.parse import parse_qsl, urlsplit
 
-from contextlib import contextmanager
-import os
-import subprocess
-import sys
-import threading
-import time
-from urllib.parse import parse_qsl, urlsplit
-
-try:
-    import httpx
-except ImportError:
-    httpx = None
+import httpx
 from filelock import FileLock, Timeout
 
 from ..config import Config
@@ -48,7 +37,6 @@ class Owner:
     def close(self):
         pass
 
-    @property
     def status(self):
         return {"service_running": False}
 
@@ -89,13 +77,6 @@ class Owner:
 
     def start(self):
         raise NotImplementedError("Owner.start() is now managed by Java backend")
-
-    def close(self):
-        pass
-
-    def dispatch(self, action: str, args: dict) -> dict:
-        from fqdb.backend.spring import manage
-        return manage(action, args)
 
 class Dashboard:
     """Stub for Dashboard - no longer needed as Java handles the dashboard."""
@@ -172,8 +153,6 @@ class Client:
                 time.sleep(0.1)
         owner = None
         try:
-            pass  # Owner is no longer needed, Java backend handles this
-
             owner = Owner(self.config)
             yield None, owner
         finally:
@@ -185,8 +164,6 @@ class Client:
 
     @staticmethod
     def _post(endpoint, action, args, timeout):
-        if httpx is None:
-            raise FQDBError("httpx is not installed. Cannot make HTTP requests.")
         with httpx.Client(trust_env=False, timeout=timeout) as c:
             response = c.post(
                 endpoint["url"] + "/api/action/" + action,
@@ -216,7 +193,7 @@ class Client:
         if endpoint is not None:
             try:
                 result = self._post(endpoint, "background_release", {}, timeout=30)
-            except (_WorkerStopping,) + ((httpx.ConnectError,) if httpx else ()):
+            except (httpx.ConnectError, _WorkerStopping):
                 pass
             else:
                 if result["status"] in {"kept", "draining"}:
@@ -306,8 +283,6 @@ class Client:
             if route.path == "/api/logs":
                 return manage("worker.logs", {"root": str(self.config.root), "foreground": False})
             if route.path.startswith("/api/console/"):
-                pass  # Dashboard is no longer needed
-
                 view = route.path.removeprefix("/api/console/")
                 params = dict(parse_qsl(route.query))
                 if view == "coverage":
