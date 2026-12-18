@@ -15,6 +15,7 @@
     "cn/stock/finance/balance-sheet/index.json",
     "cn/stock/finance/cash-flow/index.json",
     "cn/stock/finance/income-statement/index.json",
+    "cn/stock/info/event/index.json",
     "cn/stock/info/event/index.json"
   ],
   "packages": [
