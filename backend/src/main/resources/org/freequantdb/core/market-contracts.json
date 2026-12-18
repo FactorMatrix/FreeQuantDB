@@ -109,7 +109,8 @@
           ],
           "amount_units": [],
           "data_types": [
-            "base"
+            "base",
+            "info"
           ],
           "nullable_fields": [
             "limit_up",

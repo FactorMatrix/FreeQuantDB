@@ -18,13 +18,10 @@
   "frequency": {
     "1d": "日线",
     "1m": "分钟线",
-    "st": "ST 状态",
-    "suspension": "停复牌",
     "dividend": "现金分红",
     "split": "拆股合股",
     "balance-sheet": "资产负债表",
     "cash-flow": "现金流量表",
-    "income-statement": "利润表",
-    "listing": "上市与退市"
+    "income-statement": "利润表"
   }
 }
