@@ -140,6 +140,26 @@ public final class ResidentService {
                     String auth = exchange.getRequestHeaders().getFirst("Authorization");
                     boolean authenticated = auth != null && MessageDigest.isEqual(
                             auth.getBytes(StandardCharsets.UTF_8),("Bearer " + token).getBytes(StandardCharsets.UTF_8));
+                    if (exchange.getRequestMethod().equals("GET") && (route.equals("/") || route.startsWith("/static/"))) {
+                        String asset = route.equals("/") ? "index.html" : route.substring(8);
+                        if (!asset.matches("[a-zA-Z0-9_./-]+") || asset.contains("..")) {
+                            exchange.sendResponseHeaders(404,-1); return;
+                        }
+                        try (var input = ResidentService.class.getResourceAsStream("/workbench/" + asset)) {
+                            if (input == null) { exchange.sendResponseHeaders(404,-1); return; }
+                            String type = asset.endsWith(".html") ? "text/html; charset=utf-8" :
+                                    asset.endsWith(".js") ? "text/javascript; charset=utf-8" :
+                                    asset.endsWith(".css") ? "text/css; charset=utf-8" :
+                                    asset.endsWith(".svg") ? "image/svg+xml" :
+                                    asset.endsWith(".png") ? "image/png" : "application/octet-stream";
+                            exchange.getResponseHeaders().set("Content-Type",type);
+                            exchange.getResponseHeaders().set("X-Content-Type-Options","nosniff");
+                            byte[] bytes = input.readAllBytes();
+                            exchange.sendResponseHeaders(200,bytes.length);
+                            exchange.getResponseBody().write(bytes);
+                            return;
+                        }
+                    }
                     Object body;
                     int status = 200;
                     if (route.equals("/healthz") && exchange.getRequestMethod().equals("GET")) {
