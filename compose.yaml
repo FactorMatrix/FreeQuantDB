@@ -1,6 +1,9 @@
 services:
   fqdb:
-    image: ${FQDB_IMAGE:-ghcr.io/factormatrix/freequantdb:0.2.2}
+    image: ${FQDB_IMAGE:-freequantdb:java-dev}
+    build:
+      context: .
+      target: java-runtime
     restart: unless-stopped
     stop_grace_period: 45s
     environment:
@@ -14,15 +17,7 @@ services:
       - "${FQDB_DATA_VOLUME:-data}:/data"
       - config:/home/fqdb/.config/fqdb
     healthcheck:
-      test:
-        - CMD
-        - python
-        - -c
-        - |
-          import http.client, os
-          c = http.client.HTTPConnection("127.0.0.1", int(os.environ["FQDB_WEB_PORT"]), timeout=3)
-          c.request("GET", "/static/icons.svg")
-          raise SystemExit(c.getresponse().status != 200)
+      test: ["CMD-SHELL", "curl -fsS --max-time 3 http://127.0.0.1:${FQDB_WEB_PORT}/healthz >/dev/null"]
       interval: 30s
       start_period: 15s
       timeout: 5s
