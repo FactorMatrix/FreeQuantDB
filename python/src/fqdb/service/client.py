@@ -2,91 +2,20 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
 import os
 import subprocess
-import sys
 import threading
 import time
-from urllib.parse import parse_qsl, urlsplit
 
 import httpx
-from filelock import FileLock, Timeout
+from filelock import FileLock
 
 from ..config import Config
 from ..layout import runtime_path
 from ..util import FQDBError
-from fqdb.backend.spring import core, manage, wait_native_job
+from fqdb.backend.spring import _command, core, manage, wait_native_job
 
-# Stub for removed backend.services.subscriptions
 DEFAULT_INTERVAL = 60
-
-# Stub for removed fqdb.backend.services.actions.starts_worker
-def starts_worker(action, args):
-    """Ask Java whether the action requires a resident worker."""
-    return manage("gateway.worker", {"name": action, "options": args})
-
-# Stub for removed fqdb.backend.services.core.Owner
-class Owner:
-    """Stub for Owner class - functionality moved to Java backend."""
-
-    def __init__(self, config, overlay_ip=None):
-        self.config = config
-        self.overlay_ip = overlay_ip
-
-    def close(self):
-        pass
-
-    def status(self):
-        raise FQDBError("Status requires the resident Java HTTP service")
-
-    @property
-    def store(self):
-        class _Store:
-            def reports(self):
-                raise FQDBError("Reports require the resident Java HTTP service")
-        return _Store()
-
-    def dispatch(self, action: str, args: dict) -> dict:
-        from fqdb.backend.spring import manage
-        return manage(action, args)
-
-    @property
-    def config(self):
-        return self._config
-
-    @config.setter
-    def config(self, value):
-        self._config = value
-
-    @property
-    def running(self):
-        return False
-
-    @property
-    def peers(self):
-        raise NotImplementedError("Owner.peers is now managed by Java backend")
-
-    @property
-    def catalogs(self):
-        raise NotImplementedError("Owner.catalogs is now managed by Java backend")
-
-    @property
-    def seeding(self):
-        raise NotImplementedError("Owner.seeding is now managed by Java backend")
-
-    def start(self):
-        raise NotImplementedError("Owner.start() is now managed by Java backend")
-
-class Dashboard:
-    """Stub for Dashboard - no longer needed as Java handles the dashboard."""
-
-    def __init__(self, owner):
-        self.owner = owner
-
-    def view(self, view, params):
-        raise FQDBError(f"Dashboard view {view!r} requires the resident Java HTTP service")
-
 
 class _WorkerStopping(FQDBError):
     """The server rejected this request before dispatch during idle shutdown."""
@@ -119,8 +48,8 @@ class Client:
                  {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS})
         with (runtime_path(self.config.root, "logs") / "service.log").open("ab") as log:
             process = subprocess.Popen(
-                [sys.executable, "-m", "fqdb.service.daemon", "--data-dir", str(self.config.root), "--port", str(request["port"])],
-                stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=os.environ | {"FQDB_AUTOSTART": "0"}, **flags,
+                _command() + ["service", "run", "--data-dir", str(self.config.root)],
+                stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=os.environ | {"FQDB_WEB_PORT": str(request["port"])}, **flags,
             )
         threading.Thread(target=process.wait, name="fqdb-worker-exit", daemon=True).start()
         return process.pid
@@ -133,34 +62,6 @@ class Client:
             return wait_native_job("worker.start", {"root": str(self.config.root), "port": port, "callback": callback})["endpoint"]
         finally:
             core.unregister_job_callback(callback)
-
-    @contextmanager
-    def _local(self):
-        """Serialize finite operations with the same ownership lock as workers."""
-        lock = FileLock(runtime_path(self.config.root, "state") / "service.lock")
-        deadline = time.monotonic() + 45
-        while True:
-            endpoint = self.endpoint()
-            if endpoint:
-                yield endpoint, None
-                return
-            try:
-                lock.acquire(timeout=0)
-                break
-            except Timeout:
-                if time.monotonic() >= deadline:
-                    raise FQDBError("Existing owner is starting or stopping; retry when it has settled")
-                time.sleep(0.1)
-        owner = None
-        try:
-            owner = Owner(self.config)
-            yield None, owner
-        finally:
-            try:
-                if owner is not None:
-                    owner.close()
-            finally:
-                lock.release()
 
     @staticmethod
     def _post(endpoint, action, args, timeout):
@@ -238,16 +139,9 @@ class Client:
         endpoint = self.endpoint()
         if endpoint:
             return self._post(endpoint, action, args, timeout)
-        if starts_worker(action, args):
-            return self._post(self.ensure(), action, args, timeout)
         if action == "shutdown":
             return {"status": "stopped"}
-        if action.startswith("gateway_"):
-            return {"status": "stopped", "gateway": False}
-        with self._local() as (endpoint, owner):
-            if endpoint:
-                return self._post(endpoint, action, args, timeout)
-            return owner.dispatch(action, args)
+        return self._post(self.ensure(), action, args, timeout)
 
     @staticmethod
     def _get(endpoint, path):
@@ -270,25 +164,7 @@ class Client:
         endpoint = self.endpoint()
         if endpoint:
             return self._get(endpoint, path)
-        with self._local() as (endpoint, owner):
-            if endpoint:
-                return self._get(endpoint, path)
-            route = urlsplit(path)
-            if route.path == "/api/status":
-                return owner.status() | {"service_running": False}
-            if route.path == "/api/health":
-                return {"data_dir": str(self.config.root), "status": "stopped"}
-            if route.path == "/api/reports":
-                return owner.store.reports()
-            if route.path == "/api/logs":
-                return manage("worker.logs", {"root": str(self.config.root), "foreground": False})
-            if route.path.startswith("/api/console/"):
-                view = route.path.removeprefix("/api/console/")
-                params = dict(parse_qsl(route.query))
-                if view == "coverage":
-                    return manage("calendar.read", {"root": str(owner.config.root), "params": params})
-                return Dashboard(owner).view(view, params)
-            raise FQDBError(f"Unknown local read: {route.path}")
+        return self._get(self.ensure(), path)
 
     def wait(self, result, timeout=300):
         self.config.check_available()
