@@ -19,6 +19,7 @@ import pyarrow.parquet as pq
 from fqdb.backend.query_rules import _wire_names
 from fqdb.backend.repositories.metadata import Store
 from fqdb.backend.spring import manage, wait_native_job
+from fqdb.config import Config
 from fqdb.catalog.magnet import package_path
 from fqdb.catalog.remote import source_root
 from fqdb.schema.assets import MARKET_CONTRACTS, symbol_overrides

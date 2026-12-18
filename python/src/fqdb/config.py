@@ -4,7 +4,7 @@ from contextlib import contextmanager
 import os
 from pathlib import Path
 
-from .backend.spring import manage, wait_native_job
+from fqdb.backend.spring import manage, wait_native_job
 from .layout import runtime_path
 from .root_safety import DataRootUnavailable
 from .util import FQDBError
