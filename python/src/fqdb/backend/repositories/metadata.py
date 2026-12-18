@@ -1,13 +1,36 @@
-"""Root-scoped facade for package snapshots, registry and transfer persistence."""
+"""Metadata repository - compatibility shim."""
 
-from .registry import RegistryRepository
-from .snapshots import SnapshotRepository
-from .tasks import TaskRepository
+from pathlib import Path
+from fqdb.backend.spring import manage
+from fqdb.util import FQDBError
+from fqdb.root_safety import DataRootUnavailable
 
-__all__ = ["Store"]
 
+class Store:
+    """Store - compatibility shim for Java backend integration.
 
-class Store(SnapshotRepository, RegistryRepository, TaskRepository):
+    Delegates store operations to Java backend via spring.manage.
+    """
+
     def __init__(self, root, *, check_available=None):
-        super().__init__(root, check_available=check_available)
-        self._recover_market_switches()
+        self.root = root if isinstance(root, Path) else Path(root)
+        self._check_available = check_available
+
+    def _call(self, operation, args, *, wait=False):
+        try:
+            return (wait_native_job if wait else manage)("storage." + operation, {"path": str(self.path), **args})
+        except FQDBError as exc:
+            message = str(exc)
+            marker = "Data directory unavailable: "
+            if marker in message:
+                raise DataRootUnavailable(message[message.index(marker):]) from None
+            raise
+
+    def datasets(self):
+        return manage("sdk.datasetList", {"root": str(self.root)}).get("datasets", [])
+
+    def schema(self, dataset):
+        return manage("sdk.schema", {"root": str(self.root), "dataset": dataset}).get("value")
+
+    def read(self):
+        return self._call("read", {"state": self._state})

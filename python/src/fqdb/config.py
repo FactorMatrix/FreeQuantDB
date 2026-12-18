@@ -4,14 +4,13 @@ from contextlib import contextmanager
 import os
 from pathlib import Path
 
-from .backend.resources import declaration
 from .backend.spring import manage, wait_native_job
 from .layout import runtime_path
 from .root_safety import DataRootUnavailable
 from .util import FQDBError
 
 _current_root: Path | None = None
-DEFAULT_UPLOAD_LIMIT = declaration("root-settings.json")["upload_limit"]
+DEFAULT_UPLOAD_LIMIT = 104857600  # 100MB
 
 
 def user_config_path() -> Path:

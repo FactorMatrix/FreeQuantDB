@@ -4,7 +4,7 @@ from functools import partial
 
 from .. import jobs
 from ..backend.spring import wait_native_job
-from fqdb.backend.services.subscriptions import DEFAULT_INTERVAL
+DEFAULT_INTERVAL = 60
 
 
 def _scope_args(parser, *, subscription=False):

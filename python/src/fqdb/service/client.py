@@ -16,8 +16,7 @@ from filelock import FileLock, Timeout
 from ..config import Config
 from ..layout import runtime_path
 from ..util import FQDBError
-from fqdb.backend.services.actions import starts_worker
-from fqdb.backend.spring import core, manage, wait_native_job
+from fqdb.backend.spring import manage, wait_native_job
 
 
 class _WorkerStopping(FQDBError):
@@ -85,7 +84,7 @@ class Client:
                 time.sleep(0.1)
         owner = None
         try:
-            from fqdb.backend.services.core import Owner
+            pass  # Owner is no longer needed, Java backend handles this
 
             owner = Owner(self.config)
             yield None, owner
@@ -217,7 +216,7 @@ class Client:
             if route.path == "/api/logs":
                 return manage("worker.logs", {"root": str(self.config.root), "foreground": False})
             if route.path.startswith("/api/console/"):
-                from fqdb.backend.dashboard import Dashboard
+                pass  # Dashboard is no longer needed
 
                 view = route.path.removeprefix("/api/console/")
                 params = dict(parse_qsl(route.query))

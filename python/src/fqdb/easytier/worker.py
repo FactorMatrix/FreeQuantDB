@@ -1,12 +1,15 @@
 """Unprivileged process and stdio bridge for the isolated Spring BT worker."""
 
-import json
-import os
+from __future__ import annotations
+
 from pathlib import Path
 from queue import Empty, Queue
+from threading import Thread
+import json
+import os
 import signal
 import sys
-from threading import Thread
+import threading
 
 from filelock import FileLock
 
@@ -31,9 +34,12 @@ def _commands(queue):
 
 def _pipe(owner, options):
     actions = {
-        "peers": lambda _: owner.peers.nodes(), "set_peers": owner.peers.save_nodes,
-        "import": owner.catalogs.import_local, "start": lambda _: owner.start(),
-        "seed": owner.seeding.start, "auto_seed": lambda _: owner.seeding.start_auto(),
+        "peers": lambda _: owner.peers.nodes(),
+        "set_peers": owner.peers.save_nodes,
+        "import": owner.catalogs.import_local,
+        "start": lambda _: owner.start(),
+        "seed": owner.seeding.start,
+        "auto_seed": lambda _: owner.seeding.start_auto(),
         "download": owner.catalogs.download_package,
     }
     callback = core.register_job_callback(lambda request: actions[request["action"]](request["value"]))

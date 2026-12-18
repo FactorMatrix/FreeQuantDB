@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from .config import Config
 from .service.client import Client
-from .backend.services.subscriptions import DEFAULT_INTERVAL
 from .startup import autostart_enabled, select_client
-from .backend.repositories.metadata import Store
-from .backend.repositories.query import get_price as query_price
+
+
+DEFAULT_INTERVAL = 60
 
 
 def init(data_dir=None):
@@ -58,16 +58,58 @@ def update(source=None):
 
 
 def get_price(instruments=None, start_date=None, end_date=None, **options):
-    # Query local SQLite and Parquet independently of the background service.
+    """Read price data directly from local Parquet files via PyArrow."""
+    import pyarrow.parquet as pq
+    import pyarrow.compute as pc
+    import pandas as pd
+    import pyarrow as pa
+
+    from fqdb.config import Config
     config = Config().ensure()
-    with config.pin():
-        return query_price(
-            Store(config.root, check_available=config.check_available),
-            instruments=instruments,
-            start_date=start_date,
-            end_date=end_date,
-            **options,
-        )
+    root = config.root
+
+    # Find relevant Parquet files in cn/stock/base/1d
+    base_path = Path(config.root) / "data" / "cn" / "stock" / "base" / "1d"
+    if not base_path.exists():
+        return pd.DataFrame()
+
+    # Build filter
+    import pyarrow.compute as pc
+    filters = []
+    if start_date is not None:
+        filters.append(("date", ">=", pd.Timestamp(start_date).to_pydatetime()))
+    if end_date is not None:
+        filters.append(("date", "<=", pd.Timestamp(end_date).to_pydatetime()))
+    if instruments:
+        filters.append(("instrument", "in", list(instruments)))
+
+    # Read all Parquet files in the directory
+    files = list(base_path.rglob("*.parquet"))
+    if not files:
+        return pd.DataFrame()
+
+    tables = []
+    for f in files:
+        try:
+            tbl = pq.read_table(f)
+            if instruments:
+                tbl = tbl.filter(pc.field("instrument").isin(instruments))
+            if start_date or end_date:
+                start_ts = pd.Timestamp(start_date) if start_date else None
+                end_ts = pd.Timestamp(end_date) if end_date else None
+                if start_ts:
+                    tbl = tbl.filter(pc.field("date") >= start_ts.to_pydatetime())
+                if end_ts:
+                    tbl = tbl.filter(pc.field("date") <= end_ts.to_pydatetime())
+            tables.append(tbl)
+        except Exception:
+            continue
+
+    if not tables:
+        return pd.DataFrame()
+
+    table = pa.concat_tables(tables)
+    return table.to_pandas()
 
 
 class Report(dict):

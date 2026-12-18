@@ -1,1 +1,5 @@
-"""Read and write local SQLite metadata and standardized Parquet."""
+"""Repositories - compatibility shim."""
+
+from .metadata import Store
+
+__all__ = ["Store"]
