@@ -41,8 +41,8 @@ public class TransferWorker implements ManagementDomain {
     }
 
     @Override public Set<String> operations() {
-        return Set.of("downloads.selected_states", "downloads.observe_session", "downloads.task_views", "downloads.start_attempt",
-                "downloads.fail_attempt", "downloads.control_attempt", "downloads.finish_attempt", "downloads.run_queue", "seeding.verify_start", "seeding.verify_wait");
+        return Set.of("downloads.selected_states", "downloads.advance_session", "downloads.task_views",
+                "downloads.fail_attempt", "downloads.control_attempt", "downloads.run_queue", "seeding.verify_start", "seeding.verify_wait");
     }
 
     @Override public Object handle(String operation, Map<String, Object> args) {
@@ -61,10 +61,16 @@ public class TransferWorker implements ManagementDomain {
             view.put("tasks",ids.stream().map(records::get).toList());
             return id == null ? taskViews(null,view) : sessions.withSession(id, session -> taskViews(session,view));
         }
-        if (operation.equals("downloads.finish_attempt")) {
-            var root = new WorkerRoot(Path.of((String) args.get("root")));
-            root.requireDatabase(Path.of((String) args.get("path")));
-            return io.submit(() -> finishAttempt(id, root, args));
+        if (operation.equals("downloads.advance_session")) {
+            var progress = sessions.withSession(id, session -> observe(session,args));
+            if (((List<?>)progress.get("failures")).isEmpty() && ((List<?>)progress.get("completed")).isEmpty()) {
+                var unchanged = new HashMap<>(progress);
+                unchanged.put("ready",true);
+                return unchanged;
+            }
+            var root = new WorkerRoot(Path.of((String)args.get("root")));
+            root.requireDatabase(Path.of((String)args.get("path")));
+            return io.submit(() -> settle(id,root,args,progress));
         }
         if (operation.equals("seeding.verify_wait")) return io.submit(() -> awaitSeed(id, (String) args.get("id")));
         if (id == null) return dispatch(operation, args, null);
@@ -76,12 +82,47 @@ public class TransferWorker implements ManagementDomain {
             case "downloads.task_views" -> taskViews(session, args);
             case "downloads.run_queue" -> runQueue(session, args);
             case "seeding.verify_start" -> verifySeed(session, args);
-            case "downloads.observe_session" -> observe(session, args);
-            case "downloads.start_attempt" -> startAttempt(session, args);
             case "downloads.fail_attempt" -> failAttempt(session, args);
             case "downloads.control_attempt" -> controlAttempt(session, args);
             default -> throw new IllegalArgumentException("Unknown transfer worker operation");
         };
+    }
+
+    /** Run file acceptance outside the native session lock. Return only changes to adapter handles. */
+    @SuppressWarnings("unchecked")
+    private Map<String,Object> settle(String session, WorkerRoot root, Map<String,Object> args,
+                                      Map<String,Object> progress) {
+        var failed = new ArrayList<Map<String,Object>>();
+        var installed = new ArrayList<Map<String,Object>>();
+        var issues = new ArrayList<>((List<Map<String,Object>>)progress.get("failures"));
+        for (var item : (List<Map<String,Object>>)progress.get("completed")) {
+            root.checked();
+            var attempt = new HashMap<>(args);
+            attempt.put("id",item.get("id"));
+            try {
+                var result = new LinkedHashMap<>(finishAttempt(session,root,attempt));
+                result.put("id",item.get("id"));
+                installed.add(result);
+            } catch (RuntimeException error) {
+                root.checked();
+                issues.add(Map.of("id",item.get("id"),"reason","validation_or_storage_failed: " + error.getMessage(),
+                        "retry",false));
+            }
+        }
+        for (var issue : issues) {
+            root.checked();
+            var failure = new HashMap<>(issue);
+            failure.put("path",args.get("path"));
+            failure.put("timestamp",System.currentTimeMillis()/1000.0);
+            failure.put("max_retries",args.get("max_retries"));
+            failure.put("retry_interval",args.get("retry_interval"));
+            var result = new LinkedHashMap<>(sessions.withSession(session, nativeSession -> failAttempt(nativeSession,failure)));
+            result.put("id",issue.get("id"));
+            result.put("reason",issue.get("reason"));
+            failed.add(result);
+        }
+        return Map.of("accepted",progress.get("accepted"),
+                "completed",installed,"failures",failed);
     }
 
     private record FlushedFile(Path path, long size) {}
@@ -107,6 +148,7 @@ public class TransferWorker implements ManagementDomain {
             boolean share = Boolean.TRUE.equals(args.get("enabled"))
                     && SeedingManagement.selected(installed, (Map<?, ?>) args.get("settings"));
             var result = sessions.withSession(sessionId, session -> {
+                session.clearAttempt(id);
                 if (share) {
                     try {
                         session.promote(id, flushed.path(), SnapshotFiles.immutable(root, installed));
@@ -169,7 +211,6 @@ public class TransferWorker implements ManagementDomain {
         var page = (Map<String, Object>) storage.handle("storage.task_queue", query);
         if (Boolean.TRUE.equals(page.get("need_authorization"))) return page;
         int slots = ((Number) page.get("slots")).intValue();
-        var preparations = (Map<String, Object>) args.get("preparations");
         var outcomes = new ArrayList<Map<String, Object>>();
         var waiting = new ArrayList<String>();
         while (true) {
@@ -182,7 +223,6 @@ public class TransferWorker implements ManagementDomain {
                     attempt.put("path", args.get("path"));
                     attempt.put("scheduler", args.get("scheduler"));
                     attempt.put("task", task);
-                    attempt.put("preparation", preparations.get(id));
                     try {
                         var update = new LinkedHashMap<>(startAttempt(session, attempt));
                         if (!"wait".equals(update.get("action"))) {
@@ -228,7 +268,7 @@ public class TransferWorker implements ManagementDomain {
         String id = (String) task.get("id"), scheduler = (String) args.get("scheduler");
         var body = (Map<String, Object>) task.get("body");
         boolean pending = session.valid(id) && session.pending(id);
-        var preparation = (String) args.get("preparation");
+        String preparation = session.preparation(id);
         var job = !pending && preparation != null ? (Map<?, ?>) jobs.handle("jobs.scheduler_get",
                 Map.of("scheduler", scheduler, "id", preparation)) : Map.of();
         var facts = new HashMap<String, Object>();
@@ -247,7 +287,8 @@ public class TransferWorker implements ManagementDomain {
                     "kind", "transfer_prepare", "args", body));
             values.put("status", "preparing");
             update(args, id, values);
-            return Map.of("action", "preparing", "preparation", submitted.get("job_id"));
+            session.preparing(id,(String)submitted.get("job_id"));
+            return Map.of("action", "preparing");
         }
         if (!pending) {
             var entry = (Map<?, ?>) body.get("entry");
@@ -263,6 +304,7 @@ public class TransferWorker implements ManagementDomain {
         values.put("status", pending ? "fetching_metadata" : "checking");
         values.put("attempts", ((Number) task.get("attempts")).intValue() + 1);
         update(args, id, values);
+        session.advanced(id);
         return Map.of("action", decision.equals("reuse_metadata") ? "reuse" : "start", "metadata", pending);
     }
 
@@ -357,8 +399,7 @@ public class TransferWorker implements ManagementDomain {
         var states = session.downloadStatuses(new HashSet<>((List<?>) args.get("verifying")));
         var ready = metadataReady(session, states, args.get("path"));
         var allowed = new HashSet<>((List<?>) args.get("authorized"));
-        var starts = (Map<?, ?>) args.get("started");
-        double now = ((Number) args.get("clock")).doubleValue();
+        long now = System.nanoTime();
         var rows = new ArrayList<Map<String, Object>>();
         var failures = new ArrayList<Map<String, Object>>();
         var accepted = new HashMap<String, Object>();
@@ -374,7 +415,7 @@ public class TransferWorker implements ManagementDomain {
                     continue;
                 }
             }
-            double elapsed = starts.get(id) instanceof Number start ? now - start.doubleValue() : 0;
+            double elapsed = session.elapsed(id,now);
             Object nativeState = state.get("state");
             rows.add(Map.ofEntries(
                     Map.entry("id", id), Map.entry("metadata", metadata), Map.entry("accepted", accepted.containsKey(id)),
@@ -386,7 +427,6 @@ public class TransferWorker implements ManagementDomain {
                     Map.entry("rate", state.get("download_rate")), Map.entry("payload_rate", state.get("download_payload_rate")),
                     Map.entry("downloaded", state.get("total_payload_download"))));
         }
-        var advance = new ArrayList<String>();
         var receiving = new ArrayList<String>();
         var completed = new ArrayList<Map<String, Object>>();
         if (!rows.isEmpty()) {
@@ -402,12 +442,13 @@ public class TransferWorker implements ManagementDomain {
                     } catch (RuntimeException error) {
                         failures.add(Map.of("id", id, "reason", "validation_or_storage_failed: " + error.getMessage(), "retry", false));
                     }
-                } else if ("accepted".equals(decision.get("stage")) || Boolean.TRUE.equals(decision.get("advance"))) advance.add(id);
+                } else if ("accepted".equals(decision.get("stage")) || Boolean.TRUE.equals(decision.get("advance"))) session.advanced(id);
                 if (Boolean.TRUE.equals(decision.get("receiving"))) receiving.add(id);
             }
         }
-        return Map.of("accepted", accepted, "failures", failures, "completed", completed,
-                "advanced", advance, "receiving", receiving);
+        var settings = (Map<?,?>)args.get("settings");
+        session.receiving(receiving,((Number)settings.get("upload_limit")).intValue());
+        return Map.of("accepted", accepted, "failures", failures, "completed", completed);
     }
 
     private Map<String, TorrentSession.Manifest> metadataReady(TorrentSession session,

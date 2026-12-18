@@ -1,35 +1,22 @@
 """BT endpoint settings and rules for allocating native upload bandwidth."""
 
-from functools import lru_cache
-
 from fqdb.backend.spring import manage
 from fqdb.bt.listen import discovery_settings, native_listen_interfaces, normalize_listen
-
-
-@lru_cache(maxsize=16)
-def _upload_policy(receiving, seed_limit):
-    return manage("peers.upload_limit", {"receiving": receiving, "seed_limit": seed_limit})
 
 
 class PeerSettings:
     def __init__(self, owner):
         self.owner = owner
         self.config = owner.config
-        self._applied_upload_limit = None
 
     def apply_upload_limit(self, seed_limit):
-        """Apply the session-wide upload cap when the transfer mode changes."""
-        effective_limit = _upload_policy(self.owner.transfers.receiving, seed_limit)["effective_upload_limit"]
-        if effective_limit != self._applied_upload_limit:
-            self.owner.engine.session.apply_settings({"upload_rate_limit": effective_limit})
-            self._applied_upload_limit = effective_limit
+        self.owner.engine._call("upload_policy", seed_limit=seed_limit)
 
     def upload_policy_status(self):
-        effective_limit = self._applied_upload_limit
-        if effective_limit is None:
-            effective_limit = self.config.read()["upload_limit"]
-        policy = _upload_policy(self.owner.transfers.receiving, effective_limit)
-        return policy | {"effective_upload_limit": effective_limit}
+        engine = self.owner._engine
+        if engine is not None:
+            return engine._call("upload_policy")
+        return manage("peers.upload_limit", {"receiving": False, "seed_limit": self.config.read()["upload_limit"]})
 
     def priority_status(self):
         if self.owner._engine is not None and self.owner._engine.session is not None:

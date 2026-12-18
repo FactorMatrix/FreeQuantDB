@@ -689,9 +689,57 @@ final class TorrentSession implements AutoCloseable {
         return active != null && active.move != null;
     }
 
+    // Accessed under the same session lock as native handles. A new session starts without
+    // any expired retry windows or staging jobs from the previous JVM.
+    private final Set<String> receiving = new HashSet<>();
+    private int seedLimit;
+    private int appliedLimit = -1;
+
+    void receiving(Collection<String> active, int limit) {
+        receiving.clear();
+        receiving.addAll(active);
+        uploadPolicy(limit);
+    }
+
+    Map<String,Object> uploadPolicy(Integer configured) {
+        if (configured != null) seedLimit = configured;
+        var policy = PeerPolicy.uploadLimit(Map.of("receiving",!receiving.isEmpty(),"seed_limit",seedLimit));
+        int effective = ((Number)policy.get("effective_upload_limit")).intValue();
+        if (configured != null && effective != appliedLimit) apply(Map.of("upload_rate_limit",effective),null);
+        return policy;
+    }
+
+    void initialLimit(int limit) {
+        seedLimit = limit;
+        appliedLimit = limit;
+    }
+
+    private final Map<String,String> preparations = new HashMap<>();
+    private final Map<String,Long> lastProgress = new HashMap<>();
+
+    String preparation(String id) { return preparations.get(id); }
+
+    void preparing(String id, String job) { preparations.put(id,job); }
+
+    void advanced(String id) {
+        preparations.remove(id);
+        lastProgress.put(id,System.nanoTime());
+    }
+
+    double elapsed(String id, long now) {
+        return (now - lastProgress.getOrDefault(id,now)) / 1e9;
+    }
+
+    void clearAttempt(String id) {
+        preparations.remove(id);
+        lastProgress.remove(id);
+        if (receiving.remove(id) && receiving.isEmpty()) uploadPolicy(seedLimit);
+    }
+
     synchronized void remove(String identity) { remove(identity, true); }
 
     synchronized void remove(String identity, boolean preserveResume) {
+        clearAttempt(identity);
         if (!preserveResume) {
             discardedResume.add(identity);
             resumeRequested.remove(identity);
@@ -1464,6 +1512,7 @@ final class TorrentSession implements AutoCloseable {
         try {
             if (values.containsKey("listen_interfaces")) loopbackPort = null;
             nativeSession.apply_settings(settings.swig());
+            if (values.get("upload_rate_limit") instanceof Number cap) appliedLimit = cap.intValue();
             if (values.get("network_profile") instanceof String rawProfile && overlay == null) {
                 var parsed = NetworkProfile.parse(rawProfile);
                 if (parsed != networkProfile) {

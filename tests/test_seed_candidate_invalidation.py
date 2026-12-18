@@ -35,6 +35,8 @@ def test_completion_is_announced_after_staging_cleanup(data_root, monkeypatch, c
             time.sleep(0.02)
         if cleanup_error:
             staging.parent.chmod(0o555)
+        owner.transfers.activate([identity], queued=True)
+        owner.store.set_task(identity, status="downloading")
         events = []
 
         def completed():
@@ -44,7 +46,7 @@ def test_completion_is_announced_after_staging_cleanup(data_root, monkeypatch, c
 
         monkeypatch.setattr(owner, "invalidate_overview", completed)
         try:
-            owner.transfers.finish_file(identity)
+            owner.transfers._update_handles(owner.config.read())
         finally:
             staging.parent.chmod(0o755)
         assert events == ["complete"]
@@ -74,7 +76,7 @@ def test_reconcile_keeps_promoted_download_while_seed_snapshot_is_stale(data_roo
             assert time.monotonic() < deadline, "Local synthetic file did not finish checking"
             time.sleep(0.02)
 
-        # finish_file() invalidates the scan and promotes the live handle. tick()
+        # Download completion invalidates the scan and promotes the live handle. tick()
         # immediately reconciles, before refresh_candidates() can run again.
         owner.seeding.storage_changed(identity)
         engine.promote(identity, staging, final)

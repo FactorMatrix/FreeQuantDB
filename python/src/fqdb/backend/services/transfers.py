@@ -24,16 +24,10 @@ class Transfers:
     def __init__(self, owner):
         self.owner, self.store, self.config, self.lock = owner, owner.store, owner.config, owner.lock
         self._authorized = set()
-        self._receiving = set()
-        self.started = {}
-        self.preparation_jobs = {}
         self.last_peer_connect = 0
         self._queue_plan = None
 
     def restart(self):
-        self.started.clear()
-        self._receiving.clear()
-        self.preparation_jobs.clear()
         self._queue_plan = None
         if self._authorized:
             self.store.resume_tasks(self._authorized, _resume_transition())
@@ -88,65 +82,59 @@ class Transfers:
     def is_active(self, identity):
         return bool(self.active_ids((identity,)))
 
-    @property
-    def receiving(self):
-        return bool(self._receiving)
-
-    def finish_file(self, identity):
+    def _installed(self, identity, result):
         engine = self.owner.engine
-        result = wait_native_job("downloads.finish_attempt", {
-            "session": engine._id, "id": identity, "path": str(self.store.path), "root": str(self.store.root),
-            "enabled": self.owner.seeding.enabled, "settings": self.config.read(),
-        })
         if result["promoted"]:
             engine.promoted(identity)
         else:
             engine._forget(identity)
         if result.get("cleanup_error"):
             log.warning("Could not finish staging cleanup for %s: %s", identity, result["cleanup_error"])
-        self._forget_complete(identity)
-
-    def _forget_complete(self, identity):
         self.owner.seeding.storage_changed(identity)
-        self.started.pop(identity, None)
         self._authorized.discard(identity)
         self.owner.invalidate_overview()
 
     def fail(self, identity, reason, retry):
         cfg = self.config.read()
-        self.preparation_jobs.pop(identity, None)
         engine = self.owner.engine
         result = self.store._storage("downloads.fail_attempt", session=engine._id, id=identity, reason=reason,
                                      retry=retry, max_retries=cfg["max_retries"], retry_interval=cfg["retry_interval"],
                                      timestamp=time.time())
+        self._failed(identity, reason, result)
+
+    def _failed(self, identity, reason, result):
         if result["removed"]:
-            engine._forget(identity)
+            self.owner.engine._forget(identity)
         if result["finished"]:
             self._authorized.discard(identity)
-            self.started.pop(identity, None)
             self.owner.invalidate_overview()
         log.warning("Task %s: %s", identity, reason)
 
     def tick(self, cfg):
         self._start_ready(cfg)
-        self._receiving = self._update_handles(cfg)
-        self.owner.peers.apply_upload_limit(cfg["upload_limit"])
+        self._update_handles(cfg)
         if time.monotonic() - self.last_peer_connect >= 1:
             endpoints = [(node["ip"], node["port"]) for node in cfg["peer_nodes"] if node["enabled"]]
             endpoints.extend(self.owner.public_easytier.endpoints())
             self.owner.engine.connect(endpoints)
             self.last_peer_connect = time.monotonic()
 
+    def release_queue(self):
+        if self._queue_plan is not None:
+            # This only evicts the JVM authorization cache, even if the disk is offline.
+            manage("storage.task_queue_release", {"path": str(self.store.path), "owner": self._queue_plan[0]})
+            self._queue_plan = None
+
     def _start_ready(self, cfg):
         if not self._authorized:
-            self._queue_plan = None
+            self.release_queue()
             return
         engine = self.owner.engine
         owner, previous = self._queue_plan or (str(uuid.uuid4()), None)
         authorized = previous if previous == self._authorized else frozenset(self._authorized)
         args = {
             "owner": owner, "session": engine._id, "timestamp": time.time(), "max_active": cfg["max_active"],
-            "scheduler": self.owner.jobs.scheduler, "preparations": self.preparation_jobs,
+            "scheduler": self.owner.jobs.scheduler,
             "max_retries": cfg["max_retries"], "retry_interval": cfg["retry_interval"],
         }
         if previous is None:
@@ -162,18 +150,11 @@ class Transfers:
         self._queue_plan = owner, authorized
         for change in result["changes"]:
             identity, action = change["id"], change["action"]
-            if action == "preparing":
-                self.preparation_jobs[identity] = change["preparation"]
-            elif action in ("start", "reuse"):
-                if action == "start":
-                    self.preparation_jobs.pop(identity, None)
-                    engine.started(identity, metadata=change["metadata"])
-                self.started[identity] = time.monotonic()
-            else:
+            if action == "start":
+                engine.started(identity, metadata=change["metadata"])
+            elif action in ("failed", "yield"):
                 engine._forget(identity)
                 if action == "failed":
-                    self.preparation_jobs.pop(identity, None)
-                    self.started.pop(identity, None)
                     self._authorized.discard(identity)
                     self.owner.invalidate_overview()
 
@@ -194,25 +175,22 @@ class Transfers:
             if identity not in verifying:
                 self._native_error(engine, identity, engine.errors.pop(identity))
         if len(engine.handles) == len(engine.uploads):
-            return set()
-        result = manage("downloads.observe_session", {
+            self.owner.peers.apply_upload_limit(cfg["upload_limit"])
+            return
+        result = wait_native_job("downloads.advance_session", {
+            "root": str(self.store.root), "enabled": self.owner.seeding.enabled, "settings": cfg,
+            "max_retries": cfg["max_retries"], "retry_interval": cfg["retry_interval"],
             "session": engine._id, "path": str(self.store.path), "authorized": list(self._authorized),
-            "started": self.started, "clock": time.monotonic(), "verifying": list(verifying),
+            "verifying": list(verifying),
             "peer_timeout": cfg["peer_timeout"],
         })
         for identity, audit in result["accepted"].items():
             engine.metadata_pending.discard(identity)
             engine.metadata_audit[identity] = audit
         for failure in result["failures"]:
-            self.fail(failure["id"], failure["reason"], retry=failure["retry"])
+            self._failed(failure["id"], failure["reason"], failure)
         for item in result["completed"]:
-            identity = item["id"]
-            try:
-                self.finish_file(identity)
-            except Exception as exc:
-                self.fail(identity, f"validation_or_storage_failed: {exc}", retry=False)
-        self.started.update(dict.fromkeys(result["advanced"], time.monotonic()))
-        return set(result["receiving"])
+            self._installed(item["id"], item)
 
     def control(self, identity, operation):
         engine = self.owner._engine
@@ -225,10 +203,6 @@ class Transfers:
                 self.owner.invalidate_overview()
         else:
             self._authorized.discard(identity)
-            self.started.pop(identity, None)
-        self._receiving.discard(identity)
         if engine is not None:
             engine._forget(identity)
-            self.owner.peers.apply_upload_limit(self.config.read()["upload_limit"])
-        self.preparation_jobs.pop(identity, None)
         return result["task"]

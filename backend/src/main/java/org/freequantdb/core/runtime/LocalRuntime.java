@@ -148,9 +148,11 @@ public final class LocalRuntime {
             return await("seeding.scan_inventory",options);
         }
 
-        public void finish(String session, String id, Map<String,Object> settings) {
-            await("downloads.finish_attempt", Map.of("session",session,"id",id,"root",path(),
-                    "path",db,"enabled",false,"settings",settings));
+        public void advance(String session, List<String> ids, Map<String,Object> settings) {
+            await("downloads.advance_session", Map.of("session",session,"authorized",ids,"root",path(),
+                    "path",db,"enabled",false,"settings",settings,"verifying",List.of(),
+                    "peer_timeout",settings.get("peer_timeout"),"max_retries",settings.get("max_retries"),
+                    "retry_interval",settings.get("retry_interval")));
         }
 
         public RootFileLock lock() throws IOException {

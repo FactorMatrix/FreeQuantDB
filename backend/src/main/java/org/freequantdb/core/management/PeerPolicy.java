@@ -45,7 +45,7 @@ public class PeerPolicy implements ManagementDomain {
         };
     }
 
-    private static Map<String, Object> uploadLimit(Map<String, Object> args) {
+    public static Map<String, Object> uploadLimit(Map<String, Object> args) {
         boolean receiving = Boolean.TRUE.equals(args.get("receiving"));
         return Map.of("effective_upload_limit", receiving ? 0 : args.get("seed_limit"),
                 "upload_limit_mode", receiving ? "downloading" : "seeding");

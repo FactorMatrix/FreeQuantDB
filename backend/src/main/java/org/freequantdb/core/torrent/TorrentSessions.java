@@ -80,7 +80,7 @@ public class TorrentSessions implements ManagementDomain {
                 "bt.session.save_resume", "bt.session.metadata", "bt.session.status", "bt.session.statuses",
                 "bt.session.transfers", "bt.session.stats", "bt.session.seed_port", "bt.session.listener",
                 "bt.session.await_listener", "bt.session.validate_completed", "bt.session.capabilities",
-                "bt.session.settings", "bt.session.apply", "bt.session.add_dht_node", "bt.session.priority_set",
+                "bt.session.settings", "bt.session.upload_policy", "bt.session.apply", "bt.session.add_dht_node", "bt.session.priority_set",
                 "bt.session.priority_view");
     }
 
@@ -138,6 +138,9 @@ public class TorrentSessions implements ManagementDomain {
                 return runtime.statuses(args.get("identities") instanceof List<?> identities ? identities : null);
             }
             case "bt.session.validate_completed" -> { return runtime.validateCompleted(manifest(args)); }
+            case "bt.session.upload_policy" -> {
+                return runtime.uploadPolicy(args.containsKey("seed_limit") ? number(args,"seed_limit") : null);
+            }
             case "bt.session.settings" -> { return runtime.settings(); }
             case "bt.session.apply" -> runtime.apply(settings(args.get("settings")),
                     args.get("discovery") instanceof Boolean discovery ? discovery : null);
@@ -171,6 +174,7 @@ public class TorrentSessions implements ManagementDomain {
         var runtime = new TorrentSession(policy, path(args, "root"), discovery, overlay, settings, null,
                 hotSetSize, profile, legacyRotation, probeSeconds);
         try {
+            runtime.initialLimit(number(args,"upload_limit"));
             runtime.configurePriority(peerPolicy, args.containsKey("priority_rules") ? priorityRules(args) : List.of());
         } catch (RuntimeException error) {
             runtime.close();

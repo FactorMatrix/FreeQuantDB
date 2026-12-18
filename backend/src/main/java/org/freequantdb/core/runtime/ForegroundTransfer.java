@@ -76,8 +76,6 @@ public final class ForegroundTransfer {
         private final Root root;
         final Map<String,Object> settings;
         final String scheduler = UUID.randomUUID().toString();
-        private final Map<String,Object> preparations = new HashMap<>();
-        private final Map<String,Double> starts = new HashMap<>();
         private final Map<String,Object> queue = new HashMap<>();
         private final List<?> peers;
         private final Set<String> pending = new LinkedHashSet<>();
@@ -92,7 +90,6 @@ public final class ForegroundTransfer {
                     .map(p -> Map.of("host",p.get("ip"),"port",p.get("port"))).toList();
             queue.put("scheduler",scheduler);
             queue.put("owner",scheduler);
-            queue.put("preparations",preparations);
             for (String key : List.of("max_active","max_retries","retry_interval")) queue.put(key,settings.get(key));
             root.storage("jobs.scheduler_open",Map.of("root",root.path(),"callback",scheduler,"standalone",true));
         }
@@ -127,8 +124,6 @@ public final class ForegroundTransfer {
                 if (org.freequantdb.core.management.DownloadManagement.needsAuthorization(task.get("status"))) continue;
                 var id = (String)task.get("id");
                 pending.remove(id);
-                starts.remove(id);
-                preparations.remove(id);
                 changed = true;
             }
             if (changed) queue.put("ids",ids());
@@ -140,7 +135,6 @@ public final class ForegroundTransfer {
             var ids = ids();
             if (session == null && ids.isEmpty()) return Map.of();
             long now = System.nanoTime();
-            double clock = now / 1e9;
             Map<String,Object> state = runtime.call("bt.session.poll",Map.of("session",session(),"include_downloads",false));
             if (ids.isEmpty()) return state;
             queue.put("timestamp",System.currentTimeMillis()/1000.0);
@@ -150,33 +144,9 @@ public final class ForegroundTransfer {
                 return state;
             }
             queue.remove("ids");
-            for (var change : (List<Map<String,Object>>)page.get("changes")) {
-                var id = (String)change.get("id");
-                switch ((String)change.get("action")) {
-                    case "preparing" -> preparations.put(id,change.get("preparation"));
-                    case "start", "reuse" -> {
-                        preparations.remove(id);
-                        starts.put(id,clock);
-                    }
-                    case "failed" -> preparations.remove(id);
-                }
-            }
             for (var error : ((Map<String,String>)state.get("errors")).entrySet())
                 if (pending.contains(error.getKey())) fail(root,queue,error.getKey(),error.getValue(),false);
-            Map<String,Object> progress = root.storage("downloads.observe_session", Map.of(
-                    "session",session,"authorized",ids,"started",starts,"clock",clock,
-                    "verifying",List.of(),"peer_timeout",settings.get("peer_timeout")));
-            for (String id : (List<String>)progress.get("advanced")) starts.put(id,clock);
-            for (var failure : (List<Map<String,Object>>)progress.get("failures"))
-                fail(root,queue,(String)failure.get("id"),(String)failure.get("reason"),Boolean.TRUE.equals(failure.get("retry")));
-            for (var completed : (List<Map<String,Object>>)progress.get("completed")) {
-                String id = (String)completed.get("id");
-                try {
-                    root.finish(session,id,settings);
-                } catch (IllegalArgumentException error) {
-                    fail(root,queue,id,"validation_or_storage_failed: " + error.getMessage(),false);
-                }
-            }
+            root.advance(session,ids,settings);
             if (now >= connect && !peers.isEmpty()) {
                 runtime.call("bt.session.connect",Map.of("session",session,"peers",peers));
                 connect = now + 1_000_000_000L;

@@ -202,7 +202,6 @@ class Owner:
             self.seeding._invalidate()
             self.seeding._restore_pending = self.seeding.enabled
             self.transfers.restart()
-            self.peers._applied_upload_limit = None
             self._start_tick()
 
     def close(self):
@@ -226,6 +225,7 @@ class Owner:
             self.seeding.clear_candidates()
             if self._engine is not None:
                 self._engine.close()
+            self.transfers.release_queue()
 
     def _background_step(self, request):
         try:

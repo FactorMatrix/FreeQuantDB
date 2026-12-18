@@ -239,8 +239,7 @@ def test_late_tracker_reply_survives_metadata_retry(data_root):
             owner.transfers.activate([identity])
             tick_until(owner, announced.is_set)
             # Expire the configured first window while its actual native announce is in flight.
-            owner.transfers.started[identity] -= receiver.read()["peer_timeout"] + 1
-            owner.tick()
+            expire_window(owner, identity)
             assert owner.store.task(identity)["status"] == "retry_wait"
             release.set()
 
@@ -277,8 +276,14 @@ def enqueue_offline(owner, mark):
 
 
 def expire_window(owner, identity):
-    owner.transfers.started[identity] -= owner.config.read()["peer_timeout"] + 1
-    owner.tick()
+    assert identity in owner.engine.metadata_pending
+    timeout = owner.config.read()["peer_timeout"]
+    owner.config.update(peer_timeout=1)
+    try:
+        time.sleep(1.1)
+        owner.tick()
+    finally:
+        owner.config.update(peer_timeout=timeout)
 
 
 def enter_backoff(owner):
