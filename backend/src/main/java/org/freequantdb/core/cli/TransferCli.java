@@ -70,6 +70,7 @@ public final class TransferCli implements ManagementDomain {
                          [--start-date DATE] [--end-date DATE] [--year YEAR] [--month MONTH]
                          [--granularity auto|day|month|year] [--daily-fallback] [--background]
                     fqdb [-d DIRECTORY] update [--source SOURCE]
+                    fqdb [-d DIRECTORY] status|tasks
                     fqdb [-d DIRECTORY] subscribe [DATASET[/FREQUENCY]] [--source SOURCE]
                          [--interval SECONDS] [--at TIME] [--timezone ZONE] [--download]
                     fqdb service run [-d DIRECTORY]
@@ -105,7 +106,9 @@ public final class TransferCli implements ManagementDomain {
     private Object execute(String command, String dir, Map<String,Object> body) throws IOException, InterruptedException {
         var local = runtime.getObject();
         boolean download = Set.of("download","sync").contains(command);
-        if (command.equals("update")) {
+        if (Set.of("status","tasks").contains(command)) {
+            if (!body.isEmpty()) throw new IllegalArgumentException("This command takes no options");
+        } else if (command.equals("update")) {
             if (!Set.of("source").containsAll(body.keySet())) throw new IllegalArgumentException("Expected --source");
         } else if (command.equals("subscribe")) {
             if (body.containsKey("background")) throw new IllegalArgumentException("Unexpected subscription option");
@@ -116,6 +119,21 @@ public final class TransferCli implements ManagementDomain {
         boolean background = Boolean.TRUE.equals(body.remove("background"));
         var root = local.open(dir,null);
         var endpoint = root.endpoint();
+        if (command.equals("tasks")) return Map.of("tasks",root.storage("storage.task_list",Map.of()));
+        if (command.equals("status")) {
+            if (endpoint!=null) return root.exchange(endpoint,"/api/status",null);
+            boolean inUse;
+            try (var lock = root.lock()) { inUse = false; }
+            catch (org.freequantdb.core.storage.RootFileLock.Busy busy) { inUse = true; }
+            var status = new LinkedHashMap<String,Object>();
+            status.put("data_dir",root.path());
+            status.put("service_running",false);
+            status.put("data_root_in_use",inUse);
+            // A lock cannot identify the other process or prove whether it is sharing.
+            status.put("provider",inUse ? null : false);
+            status.put("provider_configured",root.settings().get("provider"));
+            return status;
+        }
         if (endpoint!=null) {
             String action = download ? "sync" : command;
             Map<String,Object> value = root.exchange(endpoint,"/api/action/"+action,body);
