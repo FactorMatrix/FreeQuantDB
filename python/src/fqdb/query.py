@@ -16,21 +16,28 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
-from fqdb.backend.query_rules import _wire_names
-from fqdb.backend.repositories.metadata import Store
 from fqdb.backend.spring import manage, wait_native_job
 from fqdb.config import Config
-from fqdb.catalog.magnet import package_path
-from fqdb.catalog.remote import source_root
-from fqdb.schema.assets import MARKET_CONTRACTS, symbol_overrides
-from fqdb.schema.registry import base_dataset
 from fqdb.service.client import Client
-from fqdb.util import day
 
 
 def _store(data_dir=None):
     config = Config(data_dir).ensure()
-    return Store(config.root, check_available=config.check_available)
+    return _Store(config.root)
+
+
+class _Store:
+    """Lightweight store wrapper that delegates catalog queries to Java backend."""
+
+    def __init__(self, root):
+        self.root = Path(root) if isinstance(root, str) else root
+
+    def datasets(self):
+        return manage("sdk.datasetList", {"root": str(self.root)}).get("datasets", [])
+
+    def schema(self, dataset):
+        identity = manage("sdk.schema_id", {"root": str(self.root), "dataset": dataset})
+        return wait_native_job("sdk.schema", {"root": str(self.root), "dataset": identity})["value"]
 
 
 def register_alias(name, dataset, frequency, *, data_dir=None):
@@ -51,7 +58,6 @@ def dataset_schema(dataset, *, data_dir=None):
 
 
 def _options(dataset, timeout, *, background=False, auto=True, partial=False):
-    # Marshal unsupported Python objects and non-finite numbers as JSON-safe input.
     return manage("sdk.options", {
         "dataset": dataset if isinstance(dataset, str) else None,
         "timeout": None if timeout is None else str(timeout) if type(timeout) in (int, float) else False,
@@ -71,7 +77,6 @@ def _request(store, dataset, start, end):
 
 
 def _arguments(store, request, instruments, *, fields=None, factos=None, adjust="none", start_time=None, end_time=None):
-    # Caller-supplied Python market registries are extensions to the built-in Java contracts.
     overrides = symbol_overrides()
     market, asset, kind = request["dataset"].split("/")
     fallback = None
@@ -147,7 +152,6 @@ def load(
                 if cols:
                     tbl = tbl.select(cols)
                 if instruments:
-                    # Filter instruments server-side
                     tbl = tbl.filter(pc.field("instrument").isin(instruments))
                 frames.append(tbl)
         if frames:

@@ -16,7 +16,7 @@ from filelock import FileLock, Timeout
 from ..config import Config
 from ..layout import runtime_path
 from ..util import FQDBError
-from fqdb.backend.spring import manage, wait_native_job
+from fqdb.backend.spring import core, manage, wait_native_job
 
 
 class _WorkerStopping(FQDBError):
