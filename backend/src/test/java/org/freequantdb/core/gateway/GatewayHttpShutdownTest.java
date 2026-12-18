@@ -1,5 +1,9 @@
 package org.freequantdb.core.gateway;
 
+import org.freequantdb.security.GatewayPolicy;
+import org.freequantdb.security.GatewayLeases;
+import org.freequantdb.security.RequestAdmission;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.freequantdb.core.catalog.CalendarCatalog;
 import org.junit.jupiter.api.Test;

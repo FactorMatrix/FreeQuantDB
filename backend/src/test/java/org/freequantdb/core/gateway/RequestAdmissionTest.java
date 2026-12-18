@@ -1,5 +1,9 @@
 package org.freequantdb.core.gateway;
 
+import org.freequantdb.security.GatewayPolicy;
+import org.freequantdb.security.GatewayLeases;
+import org.freequantdb.security.RequestAdmission;
+
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
