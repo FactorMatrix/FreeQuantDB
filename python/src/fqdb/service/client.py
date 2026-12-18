@@ -10,13 +10,101 @@ import threading
 import time
 from urllib.parse import parse_qsl, urlsplit
 
-import httpx
+from contextlib import contextmanager
+import os
+import subprocess
+import sys
+import threading
+import time
+from urllib.parse import parse_qsl, urlsplit
+
+try:
+    import httpx
+except ImportError:
+    httpx = None
 from filelock import FileLock, Timeout
 
 from ..config import Config
 from ..layout import runtime_path
 from ..util import FQDBError
 from fqdb.backend.spring import core, manage, wait_native_job
+
+# Stub for removed backend.services.subscriptions
+DEFAULT_INTERVAL = 60
+
+# Stub for removed fqdb.backend.services.actions.starts_worker
+def starts_worker(action, args):
+    """Stub for starts_worker - always return False as Java backend handles worker management."""
+    return False
+
+# Stub for removed fqdb.backend.services.core.Owner
+class Owner:
+    """Stub for Owner class - functionality moved to Java backend."""
+
+    def __init__(self, config, overlay_ip=None):
+        self.config = config
+        self.overlay_ip = overlay_ip
+
+    def close(self):
+        pass
+
+    @property
+    def status(self):
+        return {"service_running": False}
+
+    @property
+    def store(self):
+        class _Store:
+            def reports(self):
+                return []
+        return _Store()
+
+    def dispatch(self, action: str, args: dict) -> dict:
+        from fqdb.backend.spring import manage
+        return manage(action, args)
+
+    @property
+    def config(self):
+        return self._config
+
+    @config.setter
+    def config(self, value):
+        self._config = value
+
+    @property
+    def running(self):
+        return False
+
+    @property
+    def peers(self):
+        raise NotImplementedError("Owner.peers is now managed by Java backend")
+
+    @property
+    def catalogs(self):
+        raise NotImplementedError("Owner.catalogs is now managed by Java backend")
+
+    @property
+    def seeding(self):
+        raise NotImplementedError("Owner.seeding is now managed by Java backend")
+
+    def start(self):
+        raise NotImplementedError("Owner.start() is now managed by Java backend")
+
+    def close(self):
+        pass
+
+    def dispatch(self, action: str, args: dict) -> dict:
+        from fqdb.backend.spring import manage
+        return manage(action, args)
+
+class Dashboard:
+    """Stub for Dashboard - no longer needed as Java handles the dashboard."""
+
+    def __init__(self, owner):
+        self.owner = owner
+
+    def view(self, view, params):
+        return {"status": "Dashboard handled by Java backend"}
 
 
 class _WorkerStopping(FQDBError):
@@ -97,6 +185,8 @@ class Client:
 
     @staticmethod
     def _post(endpoint, action, args, timeout):
+        if httpx is None:
+            raise FQDBError("httpx is not installed. Cannot make HTTP requests.")
         with httpx.Client(trust_env=False, timeout=timeout) as c:
             response = c.post(
                 endpoint["url"] + "/api/action/" + action,
@@ -126,7 +216,7 @@ class Client:
         if endpoint is not None:
             try:
                 result = self._post(endpoint, "background_release", {}, timeout=30)
-            except (httpx.ConnectError, _WorkerStopping):
+            except (_WorkerStopping,) + ((httpx.ConnectError,) if httpx else ()):
                 pass
             else:
                 if result["status"] in {"kept", "draining"}:
