@@ -1,36 +1,38 @@
-"""Metadata repository - compatibility shim."""
+"""Thin Python adapter for the Java dataset registry."""
 
 from pathlib import Path
-from fqdb.backend.spring import manage
+
+from fqdb.backend.spring import manage, wait_native_job
+from fqdb.schema.base import Dataset
 from fqdb.util import FQDBError
-from fqdb.root_safety import DataRootUnavailable
 
 
 class Store:
-    """Store - compatibility shim for Java backend integration.
-
-    Delegates store operations to Java backend via spring.manage.
-    """
-
     def __init__(self, root, *, check_available=None):
-        self.root = root if isinstance(root, Path) else Path(root)
+        self.root = Path(root)
         self._check_available = check_available
 
-    def _call(self, operation, args, *, wait=False):
-        try:
-            return (wait_native_job if wait else manage)("storage." + operation, {"path": str(self.path), **args})
-        except FQDBError as exc:
-            message = str(exc)
-            marker = "Data directory unavailable: "
-            if marker in message:
-                raise DataRootUnavailable(message[message.index(marker):]) from None
-            raise
+    def _storage(self, operation, **args):
+        if self._check_available:
+            self._check_available()
+        return manage(operation, {"path": str(self.root / ".state/state/index.sqlite3"), **args})
 
     def datasets(self):
-        return manage("sdk.datasetList", {"root": str(self.root)}).get("datasets", [])
+        return self._storage("registry.datasets")
+
+    def dataset(self, id, required=True):
+        row = self._storage("registry.dataset", id=id)
+        if row:
+            return Dataset(**row)
+        if required:
+            raise FQDBError(f"Unregistered dataset: {id}")
 
     def schema(self, dataset):
-        return manage("sdk.schema", {"root": str(self.root), "dataset": dataset}).get("value")
+        identity = manage("sdk.schema_id", {"root": str(self.root), "dataset": dataset})
+        return wait_native_job("sdk.schema", {"root": str(self.root), "dataset": identity})["value"]
 
-    def read(self):
-        return self._call("read", {"state": self._state})
+    def register(self, dataset):
+        return self._storage("registry.register", id=dataset.id, body=dataset.to_dict())
+
+    def register_default(self, dataset):
+        return self._storage("registry.register_default", id=dataset.id, body=dataset.to_dict())
