@@ -187,6 +187,7 @@
     <build>
         <resources>
             <resource><directory>src/main/resources</directory></resource>
+            <resource><directory>../frontend</directory><targetPath>workbench</targetPath><includes><include>index.html</include><include>assets/**</include><include>*.png</include><include>*.svg</include><include>*.ico</include></includes></resource>
             <resource>
                 <directory>../skills/fqdb</directory>
                 <includes><include>SKILL.md</include></includes>
