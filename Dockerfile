@@ -74,13 +74,14 @@ CMD ["python", "-m", "fqdb"]
 
 # Default runtime: standalone Java resident service.
 FROM debian:trixie-slim AS java-runtime
+RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*
 COPY --from=core-runtime /core/runtime /opt/fqdb/runtime
 COPY --from=selected-core /fqdb-core.jar /opt/fqdb/fqdb-core.jar
 RUN groupadd --gid 10001 fqdb && \
     useradd --uid 10001 --gid fqdb --create-home fqdb && \
     install -d -o fqdb -g fqdb /data /home/fqdb/.config/fqdb && \
     /opt/fqdb/runtime/bin/java -version
-ENV FQDB_DATA_DIR=/data
+ENV FQDB_DATA_DIR=/data FQDB_CONTAINER=1
 USER fqdb:fqdb
 WORKDIR /home/fqdb
 VOLUME ["/data"]
