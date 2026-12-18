@@ -4,6 +4,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
+import com.sun.net.httpserver.HttpServer;
+import java.net.InetSocketAddress;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+import java.nio.charset.StandardCharsets;
 import java.io.PrintStream;
 import java.util.*;
 import java.util.concurrent.CountDownLatch;
@@ -41,7 +48,7 @@ public final class ResidentService {
                 var subscription = Map.<String,Object>of("root",root.path(),"scheduler",engine.scheduler,
                         "default_source",root.defaultSource());
                 if (scheduled) runtime.call("subscriptions.owner_activate",subscription);
-                try {
+                try (var http = scheduled ? new ResidentHttp(root, engine, stop) : null) {
                     runOwner(root,engine,scheduled ? subscription : null,stop,output);
                 } finally {
                     if (scheduled) runtime.call("subscriptions.owner_close",subscription);
@@ -116,4 +123,64 @@ public final class ResidentService {
     private void release(Map<String,Object> inventory) {
         runtime.call("seeding.release_inventory",Map.of("snapshot",inventory.get("snapshot")));
     }
+    /** Standalone authenticated listener; unsupported legacy actions fail explicitly. */
+    private final class ResidentHttp implements AutoCloseable {
+        private final HttpServer server;
+        private final Path registration;
+        private final String token = UUID.randomUUID().toString() + UUID.randomUUID();
+        ResidentHttp(LocalRuntime.Root root, ForegroundTransfer.Engine engine, CountDownLatch stop) throws IOException {
+            int port = Integer.parseInt(System.getenv().getOrDefault("FQDB_WEB_PORT","8787"));
+            boolean container = "1".equals(System.getenv("FQDB_CONTAINER"));
+            server = HttpServer.create(new InetSocketAddress(container ? "0.0.0.0" : "127.0.0.1",port),32);
+            server.createContext("/", exchange -> {
+                try (exchange) {
+                    String route = exchange.getRequestURI().getPath();
+                    String auth = exchange.getRequestHeaders().getFirst("Authorization");
+                    boolean authenticated = auth != null && MessageDigest.isEqual(
+                            auth.getBytes(StandardCharsets.UTF_8),("Bearer " + token).getBytes(StandardCharsets.UTF_8));
+                    Object body;
+                    int status = 200;
+                    if (route.equals("/healthz") && exchange.getRequestMethod().equals("GET")) {
+                        body = Map.of("status","running");
+                    } else if (!authenticated) {
+                        status = 401; body = Map.of("error","Service token required");
+                    } else if (exchange.getRequestMethod().equals("GET")) {
+                        switch (route) {
+                            case "/api/health", "/api/status" -> body = Map.of("data_dir",root.path(),"status","running","service_running",true);
+                            case "/api/reports" -> body = root.storage("storage.reports",Map.of());
+                            case "/api/logs" -> body = runtime.call("worker.logs",Map.of("root",root.path(),"foreground",true));
+                            default -> { status = 501; body = Map.of("error","Route not migrated"); }
+                        }
+                    } else if (exchange.getRequestMethod().equals("POST") && route.equals("/api/action/shutdown")) {
+                        body = Map.of("status","stopping"); stop.countDown();
+                    } else {
+                        status = 501; body = Map.of("error","Action not migrated");
+                    }
+                    byte[] bytes = json.writeValueAsBytes(body);
+                    exchange.getResponseHeaders().set("Content-Type","application/json");
+                    exchange.sendResponseHeaders(status,bytes.length);
+                    exchange.getResponseBody().write(bytes);
+                }
+            });
+            registration = Path.of(root.path(),".state/state/service.json");
+            server.start();
+            try {
+                Path tmp = Files.createTempFile(registration.getParent(),".service-",".tmp");
+                try {
+                    if (Files.getFileStore(tmp).supportsFileAttributeView("posix"))
+                        Files.setPosixFilePermissions(tmp,java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"));
+                    Files.write(tmp,json.writeValueAsBytes(Map.of("url","http://127.0.0.1:"+server.getAddress().getPort(),
+                            "pid",ProcessHandle.current().pid(),"token",token)));
+                    Files.move(tmp,registration,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+                } finally { Files.deleteIfExists(tmp); }
+            } catch (IOException | RuntimeException failure) {
+                server.stop(0); throw failure;
+            }
+        }
+        @Override public void close() throws IOException {
+            server.stop(1);
+            Files.deleteIfExists(registration);
+        }
+    }
+
 }
