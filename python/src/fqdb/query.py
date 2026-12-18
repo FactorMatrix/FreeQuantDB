@@ -1,9 +1,4 @@
-"""Range-based SDK for fetching packages and reading local market data.
-
-Local Parquet files are read directly via PyArrow when they already exist on disk,
-avoiding unnecessary Java backend round-trips for repeated reads of static data.
-Only downloads/install missing packages through Java when local files are absent.
-"""
+"""Range-based SDK for fetching packages and reading local market data."""
 
 from __future__ import annotations
 
@@ -13,14 +8,14 @@ from types import SimpleNamespace
 
 import pandas as pd
 import pyarrow as pa
-import pyarrow.compute as pc
-import pyarrow.parquet as pq
+from fqdb.schema.market import arrow_schema
+from fqdb.util import FQDBError
 
 from fqdb.backend.query_rules import _wire_names
 from fqdb.backend.repositories.metadata import Store
 from fqdb.backend.spring import manage, wait_native_job
 from fqdb.config import Config
-from fqdb.catalog.magnet import package_path
+from fqdb.catalog.magnet import default_catalog_source
 from fqdb.catalog.remote import source_root
 from fqdb.schema.assets import MARKET_CONTRACTS, symbol_overrides
 from fqdb.schema.registry import base_dataset
@@ -122,50 +117,10 @@ def load(
     for all rows, or supply one code or a list. Omit factos for all columns, or
     pass a field name or list to keep those fields after the instrument and time
     columns. fields requests an exact projection. auto_download=False reads offline.
-
-    When local Parquet files already exist for the requested range, they are read
-    directly via PyArrow without going through the Java backend.
     """
     _options(dataset, timeout, auto=auto_download, partial=allow_partial)
     store = _store(data_dir)
     request = _request(store, dataset, start, end)
-
-    # Try local Parquet read first (fast path, no Java round-trip)
-    try:
-        import pyarrow.compute as pc
-        from fqdb.catalog.magnet import package_path
-        schema_res = wait_native_job("sdk.schema", {"root": str(store.root), "dataset": request["dataset"]})
-        schema_info = schema_res.get("value") or {}
-        time_col = schema_info.get("time_column", "date")
-
-        frames = []
-        for package in schema_res.get("packages", []):
-            p = Path(str(store.root)) / package.get("file", "")
-            if p.is_file():
-                tbl = pq.read_table(p)
-                cols = [c for c in tbl.schema.names if c in (fields or tbl.schema.names)]
-                if cols:
-                    tbl = tbl.select(cols)
-                if instruments:
-                    # Filter instruments server-side
-                    tbl = tbl.filter(pc.field("instrument").isin(instruments))
-                frames.append(tbl)
-        if frames:
-            import pyarrow as pa
-            table = pa.concat_tables(frames)
-            df = table.to_pandas()
-            if time_col in df.columns:
-                df[time_col] = pd.to_datetime(df[time_col])
-                if start is not None:
-                    df = df[df[time_col] >= pd.Timestamp(start)]
-                if end is not None:
-                    df = df[df[time_col] <= pd.Timestamp(end)]
-            return df.reset_index(drop=True)
-    except Exception:
-        # Fall through to Java path if local read fails
-        pass
-
-    # Java backend path (fetch missing packages or fallback)
     args = _arguments(store, request, instruments, fields=fields, factos=factos, adjust=adjust,
                       start_time=start_time, end_time=end_time)
     staging_dir = store.root / ".state/tmp"
@@ -179,3 +134,28 @@ def load(
             result = wait_native_job("sdk.load", args)
         schema = SimpleNamespace(fields=result.get("fields", {}), timezone=result.get("timezone"))
         return result_frame(result, output, schema, list(schema.fields))
+
+
+class MissingDataError(FQDBError):
+    pass
+
+
+class MissingPackageError(MissingDataError):
+    """The requested trading dates lack verified local package coverage."""
+
+
+def result_frame(result, output, schema, selected):
+    if "error" in result:
+        error = MissingPackageError if result["type"] == "package" else MissingDataError
+        raise error(result["error"])
+    if result.get("empty"):
+        table = arrow_schema(schema).empty_table().select(selected)
+    else:
+        with pa.OSFile(str(output)) as source, pa.ipc.open_stream(source) as stream:
+            table = stream.read_all()
+        if result["reorder"]:
+            order = pa.py_buffer(output.with_name("order.i64").read_bytes())
+            table = table.take(pa.Array.from_buffers(pa.int64(), table.num_rows, [None, order]))
+    frame = table.to_pandas()
+    frame.attrs.update(result["metadata"])
+    return frame
