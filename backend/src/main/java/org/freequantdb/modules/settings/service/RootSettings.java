@@ -118,7 +118,7 @@ public final class RootSettings {
                 unknown.stream().map(k -> "'" + k + "'").collect(Collectors.joining(", ", "[", "]")));
         for (String key : POSITIVE) checkInteger(updates, key, 1);
         for (String key : NONNEGATIVE) checkInteger(updates, key, 0);
-        for (String key : List.of("auto_seed", "easytier_public_enabled", "legacy_rotation"))
+        for (String key : List.of("discovery", "provider", "auto_seed", "easytier_public_enabled", "legacy_rotation"))
             if (updates.containsKey(key) && !(updates.get(key) instanceof Boolean))
                 throw new IllegalArgumentException(key + " must be boolean");
         if (updates.containsKey("network_profile") && !(updates.get("network_profile") instanceof String profile
@@ -127,6 +127,8 @@ public final class RootSettings {
         if (updates.containsKey("easytier_profile_id") && !(updates.get("easytier_profile_id") instanceof String id
                 && id.matches("public|[0-9a-f]{32}"))) throw new IllegalArgumentException("EasyTier 组网配置编号无效。");
         result.putAll(updates);
+        if (updates.containsKey("listen")) result.put("listen",
+                org.freequantdb.infrastructure.network.ListenAddress.parse(updates.get("listen")).toString());
         if (updates.containsKey("peer_nodes")) result.put("peer_nodes", nodes(updates.get("peer_nodes")));
         return result;
     }

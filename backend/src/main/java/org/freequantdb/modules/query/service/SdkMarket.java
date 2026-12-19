@@ -114,7 +114,13 @@ public final class SdkMarket implements ManagementDomain {
             selection.handle("query.instruments",args);
         }
 
-        var plan = previous == null || recheck ? ranges.plan(args) : (Map<String,Object>)previous.get("plan");
+        Map<String,Object> plan;
+        try {
+            plan = previous == null || recheck ? ranges.plan(args) : (Map<String,Object>)previous.get("plan");
+        } catch (IOException invalidData) {
+            if (!load) throw invalidData;
+            return Map.of("type","data","error",Objects.toString(invalidData.getMessage(),"Cannot read local data"));
+        }
         var policy = ReadPolicy.fromPlan(plan,partial,auto && previous == null);
         if (Boolean.TRUE.equals(policy.get("fetch"))) return Map.of("fetch",true,"complete",load && !partial);
         if (!load) return Map.of("value",Map.of("status",policy.get("status"),"task_ids",List.of(),"plan",plan));
@@ -122,7 +128,11 @@ public final class SdkMarket implements ManagementDomain {
             criteria.put("allowed",List.copyOf(contract.fields().keySet()));
             selected = (Map<String,Object>)selection.handle("query.select",criteria);
         }
-        if (policy.get("error") != null) return Map.of("type","data","error",policy.get("error"));
+        if (policy.get("error") != null) {
+            if (plan.get("unindexed") instanceof List<?> periods && !periods.isEmpty())
+                return Map.of("type","data","error","Missing trading-day row-group index for " + periods);
+            return Map.of("type","data","error",policy.get("error"));
+        }
         return read(root, dataset, frequency, contract, args, selected, plan, policy, records);
     }
 

@@ -1,6 +1,11 @@
 package org.freequantdb.runtime;
 
+import org.freequantdb.modules.seeding.dto.ProviderRequest;
+import org.freequantdb.modules.query.service.MarketAudit;
+import org.freequantdb.modules.query.service.AuditRepair;
+
 import org.freequantdb.modules.download.dto.TaskCommand;
+import org.freequantdb.modules.query.dto.CheckRequest;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -11,12 +16,17 @@ import java.util.concurrent.CountDownLatch;
 /** One workbench per locked root. The owner loop and interactive controls share the same engine. */
 @SuppressWarnings("unchecked")
 public final class ResidentWorkbench {
+    private final MarketAudit audits;
+    private final AuditRepair repairs;
     private final LocalRuntime runtime;
     private final LocalRuntime.Root root;
     private final ForegroundTransfer.Engine engine;
     private final CountDownLatch stop;
 
-    ResidentWorkbench(LocalRuntime runtime, LocalRuntime.Root root, ForegroundTransfer.Engine engine, CountDownLatch stop) {
+    ResidentWorkbench(LocalRuntime runtime, LocalRuntime.Root root, ForegroundTransfer.Engine engine, CountDownLatch stop,
+                      MarketAudit audits, AuditRepair repairs) {
+        this.audits = audits;
+        this.repairs = repairs;
         this.runtime = runtime;
         this.root = root;
         this.engine = engine;
@@ -88,6 +98,11 @@ public final class ResidentWorkbench {
             String session = engine.activeSession();
             List<?> rows = session == null ? List.of() : runtime.call("bt.session.transfers", Map.of("session",session));
             result.put("transfers",rows);
+            if (session != null) {
+                Map<String,Object> listener = runtime.call("bt.session.listener",Map.of("session",session));
+                result.put("listen_port",listener.get("listen_port"));
+                result.put("listening",listener.get("listening"));
+            }
             result.put("provider",engine.seeding);
             result.put("provider_parent_pid",engine.providerParent);
             result.put("provision",engine.provision);
@@ -98,6 +113,23 @@ public final class ResidentWorkbench {
                     : runtime.<Map<String,Object>>call("bt.session.upload_policy",Map.of("session",session)));
         }
         return result;
+    }
+
+    public Map<String,Object> startProvider(ProviderRequest request) {
+        synchronized (engine) { return providerView(engine.startProvider(request)); }
+    }
+
+    public Map<String,Object> stopProvider(Long parentPid) {
+        synchronized (engine) { return providerView(engine.stopProvider(parentPid)); }
+    }
+
+    private Map<String,Object> providerView(ForegroundTransfer.Engine.ProviderResult result) {
+        var view = runtimeView();
+        view.put("provider",result.enabled());
+        view.put("enabled",result.enabled());
+        view.put("provision",result.provision());
+        view.put("service_running",true);
+        return view;
     }
 
     public Object status() {
@@ -189,6 +221,18 @@ public final class ResidentWorkbench {
         };
     }
 
+    public Map<String,Object> check(CheckRequest scope) throws java.io.IOException {
+        return audits.check(Path.of(root.path()),root.primary(),scope);
+    }
+
+    public Map<String,Object> repair(Map<String,Object> report, boolean dryRun) throws java.io.IOException {
+        synchronized (engine) {
+            var result = repairs.repair(Path.of(root.path()),report,dryRun);
+            if (!dryRun) engine.authorize((List<String>)result.get("task_ids"), true);
+            return result;
+        }
+    }
+
     public Object action(String name, Map<String,Object> body) {
         var args = request();
         args.put("body",body);
@@ -216,6 +260,17 @@ public final class ResidentWorkbench {
                     engine.authorize((List<String>)result.get("task_ids"),true);
                     return result;
                 }
+            case "register":
+                runtime.call("schema.parts",body);
+                var schema = new LinkedHashMap<>(body);
+                schema.put("version",body.get("format_version"));
+                runtime.call("schema.version",schema);
+                if (!(body.get("fields") instanceof Map<?,?> fields) || fields.isEmpty()
+                        || !(body.get("primary_key") instanceof List<?> keys) || keys.isEmpty()
+                        || !fields.keySet().containsAll(keys) || !(body.get("timezone") instanceof String zone) || zone.isBlank())
+                    throw new IllegalArgumentException("Invalid dataset descriptor");
+                root.storage("registry.register",Map.of("id",body.get("id"),"body",body));
+                return root.storage("registry.dataset",Map.of("id",body.get("id")));
             case "subscribe": return runtime.<Map<String,Object>>call("subscriptions.owner_subscribe",args).get("result");
             case "unsubscribe":
                 args.put("id",body.get("id"));
@@ -277,7 +332,6 @@ public final class ResidentWorkbench {
             case "peers_list","peers_add","peers_enable","peers_remove","priority_list","priority_set","priority_remove","priority_enable":
                 return engine.peer(name,body);
             case "settings": return engine.configure(body);
-            case "provider_start","provider_stop": return engine.provider(name.equals("provider_start"),body);
             default:
                 if (name.startsWith("easytier_")) {
                     String session;

@@ -1,4 +1,4 @@
-package org.freequantdb.interfaces.http;
+package org.freequantdb.interfaces.sdk;
 
 import java.io.IOException;
 import java.io.PrintStream;
@@ -10,42 +10,40 @@ import java.util.concurrent.atomic.AtomicLong;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Component;
 
-/** Native I/O callbacks share the worker's private pipe. Completion never occupies a management thread. */
+/** Private SDK pipe for the caller-supplied publication codec. Never connected by service run. */
 @Component
-public final class NativeBridge {
+public final class PublicationBridge {
     private final ObjectMapper mapper;
     private final AtomicLong sequence = new AtomicLong();
     private final ConcurrentHashMap<String, CompletableFuture<Reply>> waiting = new ConcurrentHashMap<>();
     private volatile PrintStream pipe;
     public record Reply(int status, Object value) {}
 
-    public NativeBridge(ObjectMapper mapper) { this.mapper = mapper; }
-
-    public boolean connected() { return pipe != null; }
+    public PublicationBridge(ObjectMapper mapper) { this.mapper = mapper; }
 
     public void connect(PrintStream output) { pipe = output; }
 
-    public Reply invoke(String op, Map<String, ?> arguments) throws IOException {
+    public Reply invoke(Map<String, ?> arguments) throws IOException {
         String id = "!" + sequence.incrementAndGet();
         var future = new CompletableFuture<Reply>();
         waiting.put(id, future);
         try {
-            var bytes = mapper.writeValueAsBytes(Map.of("operation", op, "args", arguments));
+            var bytes = mapper.writeValueAsBytes(Map.of("operation", "publication.codec", "args", arguments));
             var output = pipe;
-            if (output == null) throw new IOException("Native worker disconnected");
+            if (output == null) throw new IOException("Publication codec disconnected");
             synchronized (output) {
                 output.print(id + "\t");
                 output.write(bytes);
                 output.write('\n');
                 output.flush();
-                if (output.checkError()) throw new IOException("Native pipe closed");
+                if (output.checkError()) throw new IOException("Publication pipe closed");
             }
             return future.get();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IOException("Request interrupted", e);
         } catch (ExecutionException e) {
-            throw new IOException("Native worker disconnected", e.getCause());
+            throw new IOException("Publication codec disconnected", e.getCause());
         } finally {
             waiting.remove(id);
         }
@@ -59,6 +57,6 @@ public final class NativeBridge {
 
     public void disconnect() {
         pipe = null;
-        waiting.values().forEach(future -> future.completeExceptionally(new IOException("Native worker disconnected")));
+        waiting.values().forEach(future -> future.completeExceptionally(new IOException("Publication codec disconnected")));
     }
 }

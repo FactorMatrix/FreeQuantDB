@@ -1,7 +1,5 @@
 package org.freequantdb.modules.query.service;
 
-import org.freequantdb.common.jobs.AsyncOperations;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
 import org.freequantdb.modules.download.repository.TaskStorage;
 import org.freequantdb.modules.storage.model.LocalFileEvidence;
 import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
@@ -12,82 +10,65 @@ import static org.freequantdb.modules.query.service.AuditCoverage.*;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.*;
 
 @Service
-public class AuditRepair implements ManagementDomain {
+public class AuditRepair {
     private final InspectionPolicy policy;
     private final LocalMaintenance maintenance;
     private final InventoryQueryStorage inventory;
     private final TaskStorage tasks;
-    private final AsyncOperations jobs;
 
     public AuditRepair(
             InspectionPolicy policy,
             LocalMaintenance maintenance,
             InventoryQueryStorage inventory,
-            TaskStorage tasks,
-            AsyncOperations jobs) {
+            TaskStorage tasks) {
         this.policy = policy;
         this.maintenance = maintenance;
         this.inventory = inventory;
         this.tasks = tasks;
-        this.jobs = jobs;
     }
 
-    @Override
-    public Set<String> operations() {
-        return Set.of("quality.repair_report");
-    }
-
-    @Override
-    public Object handle(String op, Map<String, Object> args) {
-        return jobs.submit(
-                () -> {
-                    try {
-                        var report = map(args.get("report"));
-                        Path root = Path.of((String) args.get("root")).toRealPath();
-                        var files = list(report.get("files"));
-                        var coverage = map(report.get("coverage"));
-                        var plan = grade(files, coverage);
-                        var items = selected(files, plan.get("items"), true);
-                        var result = new LinkedHashMap<String, Object>();
-                        result.put("items", items);
-                        result.put("bytes", plan.get("bytes"));
-                        result.put(
-                                "unrepairable_source_content",
-                                selected(files, plan.get("blocked"), false));
-                        result.put(
-                                "source_record_gaps",
-                                selected(
-                                        list(coverage.get("instruments")),
-                                        plan.get("gaps"),
-                                        false));
-                        result.put("stale_packages", selected(files, plan.get("stale"), true));
-                        result.put(
-                                "source_unpublished",
-                                selected(
-                                        list(coverage.get("days")),
-                                        plan.get("unpublished"),
-                                        false));
-                        result.put("pending_metadata", plan.get("pending"));
-                        var ids =
-                                Boolean.TRUE.equals(args.get("dry_run"))
-                                        ? List.of()
-                                        : tasks.enqueueRepair(
-                                                LocalFileEvidence.checked(
-                                                        root, ".state/state/index.sqlite3"),
-                                                items,
-                                                inventory,
-                                                maintenance);
-                        result.put("task_ids", ids);
-                        return Map.of("value", result);
-                    } catch (IOException err) {
-                        throw new UncheckedIOException(err.getMessage(), err);
-                    }
-                });
+    public Map<String,Object> repair(Path root, Map<String,Object> report, boolean dryRun) throws IOException {
+        if (!(report.get("files") instanceof List<?>) || !(report.get("coverage") instanceof Map<?,?>))
+            throw new IllegalArgumentException("Invalid audit report");
+        var files = list(report.get("files"));
+        var coverage = map(report.get("coverage"));
+        var plan = grade(files, coverage);
+        var items = selected(files, plan.get("items"), true);
+        var result = new LinkedHashMap<String, Object>();
+        result.put("items", items);
+        result.put("bytes", plan.get("bytes"));
+        result.put(
+                "unrepairable_source_content",
+                selected(files, plan.get("blocked"), false));
+        result.put(
+                "source_record_gaps",
+                selected(
+                        list(coverage.get("instruments")),
+                        plan.get("gaps"),
+                        false));
+        result.put("stale_packages", selected(files, plan.get("stale"), true));
+        result.put(
+                "source_unpublished",
+                selected(
+                        list(coverage.get("days")),
+                        plan.get("unpublished"),
+                        false));
+        result.put("pending_metadata", plan.get("pending"));
+        var ids =
+                dryRun
+                        ? List.of()
+                        : tasks.enqueueRepair(
+                                LocalFileEvidence.checked(
+                                        root, ".state/state/index.sqlite3"),
+                                items,
+                                inventory,
+                                maintenance);
+        result.put("task_ids", ids);
+        return result;
     }
 
     Map<String, Object> grade(List<?> rows, Map<String, Object> coverage) {

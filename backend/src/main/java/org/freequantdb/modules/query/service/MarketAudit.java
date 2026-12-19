@@ -1,8 +1,6 @@
 package org.freequantdb.modules.query.service;
 
-import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.infrastructure.sqlite.SnapshotFiles;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
 import org.freequantdb.modules.download.repository.TaskStorage;
 import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
 
@@ -13,20 +11,18 @@ import static org.freequantdb.modules.query.service.MaintenancePlan.sparse;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-import jakarta.annotation.PreDestroy;
-
 import org.springframework.stereotype.Service;
+import org.freequantdb.modules.catalog.service.LocalCatalogFiles;
+import org.freequantdb.modules.query.dto.CheckRequest;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 
 @Service
-public class MarketAudit implements ManagementDomain {
+public class MarketAudit {
     private final MaintenancePlan planner;
     private final InspectionPolicy policy;
     private final PackageInspection inspector;
@@ -38,9 +34,7 @@ public class MarketAudit implements ManagementDomain {
     private final TaskStorage tasks;
     private final InventoryQueryStorage inventory;
     private final ObjectMapper mapper;
-    private final AsyncOperations jobs;
-    private static final long ABANDONED_NANOS = java.time.Duration.ofDays(1).toNanos();
-    private final Map<String, Audit> audits = new ConcurrentHashMap<>();
+    private final LocalCatalogFiles catalogs;
 
     public MarketAudit(
             MaintenancePlan planner,
@@ -54,7 +48,7 @@ public class MarketAudit implements ManagementDomain {
             TaskStorage tasks,
             InventoryQueryStorage inventory,
             ObjectMapper mapper,
-            AsyncOperations jobs) {
+            LocalCatalogFiles catalogs) {
         this.planner = planner;
         this.policy = policy;
         this.inspector = inspector;
@@ -66,20 +60,16 @@ public class MarketAudit implements ManagementDomain {
         this.tasks = tasks;
         this.inventory = inventory;
         this.mapper = mapper;
-        this.jobs = jobs;
+        this.catalogs = catalogs;
     }
 
     private static class Audit {
         final MaintenancePlan.Snapshot state;
         final List<Map<String, Object>> entries;
         final List<Map<String, Object>> rows = new ArrayList<>();
-        final List<String> plugins;
-        final Map<String, Object> contract;
         final Map<String, Object> observations = new HashMap<>();
         final boolean deep;
         final long began = System.nanoTime();
-        volatile long parkedAt = System.nanoTime();
-        Map<String, Object> pending;
 
         Audit(
                 MaintenancePlan.Snapshot state,
@@ -88,39 +78,16 @@ public class MarketAudit implements ManagementDomain {
             this.state = state;
             this.entries = entries;
             this.deep = Boolean.TRUE.equals(args.get("deep"));
-            this.plugins = strings(args.get("plugins"));
-            this.contract = map(args.get("contract"));
         }
     }
 
-    @Override
-    public Set<String> operations() {
-        return Set.of("quality.audit_begin", "quality.audit_step", "quality.audit_close");
-    }
-
-    @Override
-    public Object handle(String operation, Map<String, Object> args) {
-        if (operation.equals("quality.audit_close")) {
-            audits.remove((String) args.get("id"));
-            return true;
+    public Map<String,Object> check(Path root, String primary, CheckRequest scope) throws IOException {
+        var args = scope.options();
+        if (args.get("frequency") == null) {
+            var index = catalogs.queryIndex(root,primary,args);
+            args.put("frequency",index.get("frequency"));
         }
-        return jobs.submit(
-                () -> {
-                    try {
-                        return operation.equals("quality.audit_begin") ? begin(args) : step(args);
-                    } catch (IOException e) {
-                        throw new UncheckedIOException(e.getMessage(), e);
-                    }
-                });
-    }
-
-    private Map<String, Object> begin(Map<String, Object> args) throws IOException {
-        long now = System.nanoTime();
-        audits.entrySet()
-                .removeIf(
-                        item ->
-                                item.getValue().parkedAt != 0
-                                        && now - item.getValue().parkedAt > ABANDONED_NANOS);
+        args.put("root",root.toString());
         var state = planner.snapshot(args);
         var published = new HashMap<String, Map<String, Object>>();
         var byHash = new HashMap<String, Map<String, Object>>();
@@ -159,9 +126,12 @@ public class MarketAudit implements ManagementDomain {
                 if (sparse(entry)) selected.putIfAbsent(id(entry), entry);
             }
         }
-        String key = UUID.randomUUID().toString();
-        audits.put(key, new Audit(state, List.copyOf(selected.values()), args));
-        return Map.of("cursor", key, "total", selected.size());
+        var audit = new Audit(state,List.copyOf(selected.values()),args);
+        for (var entry : audit.entries) {
+            audit.state.guard().checked();
+            inspect(audit,entry);
+        }
+        return report(audit);
     }
 
     private static Map<String, Object> facts(
@@ -177,87 +147,37 @@ public class MarketAudit implements ManagementDomain {
                 s.stale().contains(id(entry)));
     }
 
-    private Map<String, Object> step(Map<String, Object> args) throws IOException {
-        String key = (String) args.get("id");
-        Audit audit = audits.get(key);
-        if (audit == null) throw new IllegalArgumentException("Audit cursor is closed");
-        synchronized (audit) {
-            audit.parkedAt = 0;
+    private void inspect(Audit audit, Map<String,Object> entry) throws IOException {
+        var cached = audit.state.active().getOrDefault(entry.get("period"), Map.of());
+        String active = id(map(cached.get("body")));
+        boolean units = Boolean.TRUE.equals(audit.state.schema().get("units_confirmed"));
+        var check =
+                inspector.inspect(
+                        audit.state.root(),
+                        entry,
+                        active,
+                        audit.deep,
+                        id(entry).equals(active) ? cached : Map.of(),
+                        units);
+        var result = map(check.get("result"));
+        if (result.isEmpty()) {
+            var request =
+                    definitions.qualityRequest(
+                            Path.of((String) check.get("path")),
+                            entry,
+                            audit.state.schema(),
+                            List.of(),
+                            Map.of());
+            Map<String, Object> answer;
             try {
-                return advance(audit, args, key);
-            } finally {
-                audit.parkedAt = System.nanoTime();
+                answer = physical.inspectFile(request);
+            } catch (IOException | RuntimeException error) {
+                answer =
+                        Map.of("error", Objects.toString(error.getMessage(), error.toString()));
             }
+            result = inspector.finish(map(check.get("evidence")), answer);
         }
-    }
-
-    private Map<String, Object> advance(Audit audit, Map<String, Object> args, String key)
-            throws IOException {
-        audit.state.guard().checked();
-        if (audit.pending != null) {
-            if (!args.containsKey("answer"))
-                throw new IllegalArgumentException("Audit codec response missing");
-            var entry = audit.entries.get(audit.rows.size());
-            append(
-                    audit,
-                    entry,
-                    inspector.finish(map(audit.pending.get("evidence")), map(args.get("answer"))),
-                    audit.pending);
-            audit.pending = null;
-        }
-        int stop = Math.min(audit.rows.size() + 32, audit.entries.size());
-        while (audit.rows.size() < stop) {
-            var entry = audit.entries.get(audit.rows.size());
-            var cached = audit.state.active().getOrDefault(entry.get("period"), Map.of());
-            String active = id(map(cached.get("body")));
-            boolean units = Boolean.TRUE.equals(audit.state.schema().get("units_confirmed"));
-            var check =
-                    inspector.inspect(
-                            audit.state.root(),
-                            entry,
-                            active,
-                            audit.deep,
-                            id(entry).equals(active) ? cached : Map.of(),
-                            units);
-            var result = map(check.get("result"));
-            if (result.isEmpty()) {
-                var request =
-                        definitions.qualityRequest(
-                                Path.of((String) check.get("path")),
-                                entry,
-                                audit.state.schema(),
-                                audit.plugins,
-                                audit.contract);
-                if (!sparse(entry)
-                        || !Collections.disjoint(
-                                strings(audit.state.schema().get("rules")), audit.plugins)) {
-                    audit.pending = check;
-                    return Map.of(
-                            "done",
-                            audit.rows.size(),
-                            "total",
-                            audit.entries.size(),
-                            "entry",
-                            entry,
-                            "callback",
-                            request);
-                }
-                Map<String, Object> answer;
-                try {
-                    answer = physical.inspectFile(request);
-                } catch (IOException | RuntimeException error) {
-                    answer =
-                            Map.of("error", Objects.toString(error.getMessage(), error.toString()));
-                }
-                result = inspector.finish(map(check.get("evidence")), answer);
-            }
-            append(audit, entry, result, check);
-        }
-        if (audit.rows.size() == audit.entries.size()) {
-            audits.remove(key);
-            return Map.of("report", report(audit));
-        }
-        return Map.of("done", audit.rows.size(), "total", audit.entries.size());
+        append(audit, entry, result, check);
     }
 
     @SuppressWarnings("unchecked")
@@ -342,10 +262,5 @@ public class MarketAudit implements ManagementDomain {
                         "storage.report_create",
                         Map.of("path", state.database().toString(), "body", report)));
         return report;
-    }
-
-    @PreDestroy
-    void close() {
-        audits.clear();
     }
 }

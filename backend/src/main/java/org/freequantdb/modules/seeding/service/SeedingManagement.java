@@ -1,5 +1,6 @@
 package org.freequantdb.modules.seeding.service;
 
+import org.freequantdb.modules.seeding.dto.ProviderRequest;
 import org.freequantdb.interfaces.sdk.ManagementDomain;
 import org.freequantdb.modules.catalog.service.ScopeBounds;
 
@@ -27,7 +28,7 @@ public class SeedingManagement implements ManagementDomain {
     @Override
     public Set<String> operations() {
         return Set.of("seeding.history", "seeding.select", "seeding.classify", "seeding.restore",
-                "seeding.prepared", "seeding.state", "seeding.stop", "seeding.setup", "seeding.auto",
+                "seeding.prepared", "seeding.state", "seeding.stop", "seeding.auto",
                 "seeding.validate_scope", "seeding.native_state", "seeding.offline", "seeding.foreground");
     }
 
@@ -41,7 +42,6 @@ public class SeedingManagement implements ManagementDomain {
             case "seeding.prepared" -> prepared(mapper.convertValue(args, Prepared.class));
             case "seeding.state" -> state(mapper.convertValue(args, State.class));
             case "seeding.stop" -> stop(mapper.convertValue(args, Stop.class));
-            case "seeding.setup" -> setup(args);
             case "seeding.auto" -> auto(args);
             case "seeding.validate_scope" -> validateScope(args);
             case "seeding.native_state" -> nativeState(args);
@@ -90,59 +90,24 @@ public class SeedingManagement implements ManagementDomain {
         return true;
     }
 
-    @SuppressWarnings("unchecked")
-    private static Map<String, Object> setup(Map<String, Object> args) {
-        Map<String, Object> options = (Map<String, Object>) args.get("options");
-        if (Boolean.TRUE.equals(options.get("auto"))) {
-            if (options.size() != 1) {
-                throw new IllegalArgumentException("Automatic seeding uses the saved provider settings");
-            }
-            return Map.of("automatic", true);
+    /** Resolve only explicit changes. Foreground sessions never enable automatic sharing. */
+    public Map<String, Object> settingsFor(ProviderRequest request, Map<String,Object> current) {
+        var settings = new LinkedHashMap<String,Object>();
+        if (request.parentPid() == null) settings.put("auto_seed",true);
+        if (request.auto()) return settings;
+        if (request.datasets() != null) settings.put("provider_scopes",request.datasets());
+        if (request.listen() != null) settings.put("listen",request.listen());
+        if (request.uploadLimit() != null) settings.put("upload_limit",request.uploadLimit());
+        if (request.keepOld() != null) settings.put("seed_old_versions",request.keepOld());
+        if (request.first() != null || request.last() != null) {
+            Map<String,Object> dates = new HashMap<>();
+            dates.put("start_date",request.first() == null ? current.get("provider_start") : request.first());
+            dates.put("end_date",request.last() == null ? current.get("provider_end") : request.last());
+            var range = ScopeBounds.resolve(dates);
+            settings.put("provider_start",range.first());
+            settings.put("provider_end",range.last());
         }
-        Map<String, Object> current = (Map<String, Object>) args.get("current");
-        Object scopes = options.getOrDefault("datasets", current.get("provider_scopes"));
-        if (!(scopes instanceof List<?> names) || names.stream().anyMatch(scope -> !(scope instanceof String))) {
-            throw new IllegalArgumentException("Provider datasets must be a list of market/asset/data_type/frequency names");
-        }
-        Object pid = options.get("parent_pid");
-        if (pid != null && (!integer(pid) || ((Number) pid).doubleValue() <= 0)) {
-            throw new IllegalArgumentException("Provider parent_pid must be a positive process ID");
-        }
-        Object upload = options.getOrDefault("upload_limit", current.get("upload_limit"));
-        if (!integer(upload) || ((Number) upload).doubleValue() < 0) {
-            throw new IllegalArgumentException("upload_limit must be a nonnegative integer");
-        }
-        Object retain = options.getOrDefault("seed_old_versions", current.get("seed_old_versions"));
-        if (!(retain instanceof Boolean)) {
-            throw new IllegalArgumentException("seed_old_versions must be boolean");
-        }
-        Map<String, Object> dates = new HashMap<>();
-        dates.put("start_date", options.getOrDefault("start_date", current.get("provider_start")));
-        dates.put("end_date", options.getOrDefault("end_date", current.get("provider_end")));
-        ScopeBounds.Bounds range;
-        try {
-            range = ScopeBounds.resolve(dates);
-        } catch (IllegalArgumentException error) {
-            if ("start_date must not exceed end_date".equals(error.getMessage())) {
-                throw new IllegalArgumentException("Provider start_date must not exceed end_date");
-            }
-            throw error;
-        }
-        Map<String, Object> settings = new LinkedHashMap<>();
-        settings.put("provider_scopes", scopes);
-        settings.put("provider_start", range.first());
-        settings.put("provider_end", range.last());
-        settings.put("upload_limit", upload);
-        settings.put("seed_old_versions", retain);
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("automatic", false);
-        result.put("settings", settings);
-        result.put("parent_pid", pid);
-        return result;
-    }
-
-    private static boolean integer(Object value) {
-        return value instanceof Integer || value instanceof Long || value instanceof java.math.BigInteger;
+        return settings;
     }
 
     @SuppressWarnings("unchecked")

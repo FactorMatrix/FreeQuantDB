@@ -1,6 +1,6 @@
 package org.freequantdb;
 
-import org.freequantdb.interfaces.http.NativeBridge;
+import org.freequantdb.interfaces.sdk.PublicationBridge;
 import org.freequantdb.interfaces.sdk.CoreRequest;
 import org.freequantdb.interfaces.sdk.ManagementController;
 import org.freequantdb.modules.catalog.controller.CatalogController;
@@ -55,8 +55,8 @@ public class CoreApplication {
                 context.getBean(org.freequantdb.interfaces.mcp.McpServer.class).serve(args, input, responses);
                 return;
             }
-            var nativeBridge = context.getBean(NativeBridge.class);
-            nativeBridge.connect(responses);
+            var publicationBridge = context.getBean(PublicationBridge.class);
+            publicationBridge.connect(responses);
             var catalog = context.getBean(CatalogController.class);
             var management = context.getBean(ManagementController.class);
             // Catalog calculations and native scheduling have independent capacity.
@@ -66,7 +66,7 @@ public class CoreApplication {
                 String line;
                 while ((line = input.readLine()) != null) {
                     if (line.startsWith("!")) {
-                        nativeBridge.complete(line);
+                        publicationBridge.complete(line);
                         continue;
                     }
                     var message = line;
@@ -74,7 +74,7 @@ public class CoreApplication {
                     workers.execute(() -> respond(message, mapper, catalog, management, responses));
                 }
             } finally {
-                nativeBridge.disconnect();
+                publicationBridge.disconnect();
                 reads.shutdown();
                 decisions.shutdown();
                 if (!reads.awaitTermination(15, TimeUnit.SECONDS)) reads.shutdownNow();

@@ -65,8 +65,13 @@ public class MarketReadService implements ManagementDomain {
             if (in.frequency().equals("1d")) return Map.of("groups", file.dailyGroups(in.from(), in.to()));
             String raw = file.minuteDays();
             if (raw == null) return Map.of("unindexed", true);
-            var decoded = minuteIndex.handle("minute_index.decode",
-                    Map.of("raw", raw, "count", file.groups(), "first", in.first(), "last", in.last()));
+            Object decoded;
+            try {
+                decoded = minuteIndex.handle("minute_index.decode",
+                        Map.of("raw", raw, "count", file.groups(), "first", in.first(), "last", in.last()));
+            } catch (IllegalArgumentException malformed) {
+                throw new IOException(malformed.getMessage(), malformed);
+            }
             var selected = new java.util.TreeMap<String, Object>();
             ((Map<?, ?>) decoded).forEach((d, indexes) -> {
                 String day = (String) d;

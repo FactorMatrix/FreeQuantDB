@@ -75,7 +75,7 @@ public class LocalRangePlan implements ManagementDomain {
 
     record Contract(Map<String, String> fields, String timezone, Set<String> calendar) {}
     record Candidate(VerifiedMarketRead.Entry entry, RangeEvidence.Stamp cached) {}
-    record Observed(Map<String, Set<String>> dates, Map<String, String> trusted, Map<String, String> aliases) {}
+    record Observed(Map<String, Set<String>> dates, Map<String, String> trusted, Map<String, String> aliases, List<String> unindexed) {}
 
     @SuppressWarnings("unchecked")
     Map<String, Object> plan(Map<String, Object> args) throws IOException {
@@ -146,6 +146,7 @@ public class LocalRangePlan implements ManagementDomain {
         Set<String> empty = index == null ? Set.of() : ((Map<String,Object>) index.getOrDefault("period_states", Map.of())).keySet();
         var result = RangePlanner.plan(new RangePlanner.Range(bounds.first(), bounds.last(), lower, upper, latest, index != null,
                 source != null, calendar, empty, packs, observed.dates, observed.trusted, observed.aliases, List.copyOf(releases.values())));
+        if (!observed.unindexed.isEmpty()) result.put("unindexed",observed.unindexed);
         var periods = (List<String>) result.remove("periods");
         result.put("missing_packages", periods.stream().map(byPeriod::get).toList());
         result.put("dataset", dataset); result.put("frequency", frequency); result.put("refresh_source", source);
@@ -201,6 +202,7 @@ public class LocalRangePlan implements ManagementDomain {
         var dates = new LinkedHashMap<String,Set<String>>();
         var trusted = new LinkedHashMap<String,String>();
         var aliases = new LinkedHashMap<String,String>();
+        var unindexed = new ArrayList<String>();
         for (String hash : files) {
             var candidate = active.get(hash);
             var e = candidate.entry;
@@ -224,12 +226,16 @@ public class LocalRangePlan implements ManagementDomain {
                     var result = parquet.groups(new MarketReadService.GroupsRequest(path.toString(), contract.fields, contract.timezone, frequency,
                             e.start_date(), e.end_date(), bounds.first() == null ? e.start_date() : bounds.first(),
                             bounds.last() == null ? e.end_date() : bounds.last()));
+                    if (Boolean.TRUE.equals(result.get("unindexed"))) {
+                        unindexed.add(e.period());
+                        continue;
+                    }
                     var observed = (Map<String,?>) result.getOrDefault("groups", Map.of());
                     if (candidate.cached.equals(stamp(path)) && candidate.cached.equals(stamp(visible))) dates.put(hash, observed.keySet());
                 }
             } catch (NoSuchFileException missing) { /* Missing local files are left for the download plan. */ }
         }
-        return new Observed(dates, trusted, aliases);
+        return new Observed(dates, trusted, aliases, List.copyOf(unindexed));
     }
 
     private static RangeEvidence.Stamp stamp(Path path) throws IOException {

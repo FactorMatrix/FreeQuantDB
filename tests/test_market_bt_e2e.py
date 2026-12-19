@@ -12,6 +12,7 @@ from fqdb.bt.torrents import torrent_cache_path
 from fqdb.catalog.models import Entry
 from fqdb.demo import market_frame, market_schema
 from fqdb.query import load
+from fqdb.publish.publisher import Publisher
 from fqdb.schema.market import arrow_schema, market_fields
 from fqdb.service.client import Client
 from fqdb.backend.repositories.metadata import Store
@@ -64,17 +65,11 @@ def test_six_formats_independent_day_month_year_bt_and_offline_queries(data_root
                     path,
                     compression="zstd",
                 )
-                published = source.call(
-                    "publish",
-                    scope | {"input_path": str(path), "trading_dates": synthetic.attrs["trading_dates"]},
-                )
+                publisher = Publisher(Store(source.config.root))
+                published = publisher.publish(**scope, input_path=path, trading_dates=synthetic.attrs["trading_dates"])
                 assert len(published["entries"]) == 2
-                month = source.call("aggregate", scope | {"granularity": "month", "period": "202611"})[
-                    "entries"
-                ][0]
-                year = source.call("aggregate", scope | {"granularity": "year", "period": "2026"})["entries"][
-                    0
-                ]
+                month = publisher.aggregate(**scope, granularity="month", period="202611")["entries"][0]
+                year = publisher.aggregate(**scope, granularity="year", period="2026")["entries"][0]
                 first = published["entries"][0]
                 assert len({first["info_hash"], month["info_hash"], year["info_hash"]}) == 3
                 assert first["file"].endswith("/2026/11/20261113.parquet")

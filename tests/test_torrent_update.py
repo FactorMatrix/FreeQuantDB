@@ -3,8 +3,10 @@ from database_helpers import database_connection
 
 import pytest
 
-from fqdb.catalog.models import Entry
+from fqdb.catalog.models import Entry, period_bounds
 from fqdb.config import Config
+from fqdb.backend.spring import manage
+from fqdb.service.client import Client
 from fqdb.demo import market_frame, market_schema
 from fqdb.publish.publisher import Publisher
 from fqdb.publish.paths import immutable_file, resolve_file
@@ -16,6 +18,15 @@ from fqdb.util import FQDBError
 
 def descriptor(root, entry):
     return root / "catalog" / (entry.file.removeprefix("data/") + ".json")
+
+
+def is_stale(store, archive):
+    bounds = period_bounds(archive.period_kind, archive.period)
+    current = store.entries(archive.dataset, archive.frequency, *bounds)
+    children = [{"kind": entry.period_kind, "day": entry.trading_date, "sparse": entry.sparse,
+                 "digest": entry.daily_sources.get(entry.trading_date)} for entry in current]
+    return manage("inventory.stale", {"kind": archive.period_kind, "sparse": archive.sparse,
+                                      "sources": archive.daily_sources, "children": children})
 
 
 def test_revision_preserves_previous_swarm_and_marks_aggregates_stale(data_root):
@@ -40,9 +51,9 @@ def test_revision_preserves_previous_swarm_and_marks_aggregates_stale(data_root)
     assert torrent_cache_path(data_root, first).read_bytes() == old_torrent
     validate_daily(old_torrent, first, data_root)
     assert verify_pieces(old_torrent, resolve_file(data_root, first))
-    assert store.aggregate_stale(month)
+    assert is_stale(store, month)
     rebuilt = Entry(**Publisher(store).aggregate(schema.id, "1d", "month", "202611")["entries"][0])
-    assert rebuilt.info_hash != month.info_hash and not store.aggregate_stale(rebuilt)
+    assert rebuilt.info_hash != month.info_hash and not is_stale(store, rebuilt)
     current = data_root / second.file
     current.unlink()
     assert resolve_file(data_root, second) == current and not resolve_file(data_root, second).exists()
@@ -80,9 +91,9 @@ def test_later_daily_publication_invalidates_previous_partial_period(data_root):
     store.register(schema)
     Publisher(store).publish(schema.id, "1d", market_frame(days=[days[0]]))
     month = Entry(**Publisher(store).aggregate(schema.id, "1d", "month", "202611")["entries"][0])
-    assert not store.aggregate_stale(month)
+    assert not is_stale(store, month)
     Publisher(store).publish(schema.id, "1d", market_frame(days=[days[1]]))
-    assert store.aggregate_stale(month)
+    assert is_stale(store, month)
 
 
 def test_complete_claim_checks_every_declared_instrument_and_record_count(data_root):
@@ -154,7 +165,13 @@ def test_pending_atomic_switch_recovers_old_bytes_after_interruption(data_root):
         )
     atomic_link(immutable_file(data_root, second), data_root / second.file)
     atomic_json(journal_path(data_root, second), {"old": first.to_dict(), "new": second.to_dict()})
-    recovered = Store(data_root)
+    # Recovery belongs to the Java runtime opening this root, not to a Python registry read.
+    client = Client(data_root)
+    try:
+        client.ensure()
+        recovered = Store(data_root)
+    finally:
+        client.call("shutdown")
     assert (data_root / first.file).read_bytes() == immutable_file(data_root, first).read_bytes()
     assert recovered.active(schema.id, "1d")[0][0].info_hash == first.info_hash
     assert not journal_path(data_root, second).exists()

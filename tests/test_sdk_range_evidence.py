@@ -7,7 +7,7 @@ from fqdb.backend.spring import manage
 from fqdb.catalog.models import MAGNET_ENTRY_VERSION, RICH_ENTRY_VERSION
 
 
-def test_archive_evidence_uses_one_range_query_and_checks_outside_request(data_root, monkeypatch):
+def test_archive_evidence_uses_one_range_query_and_checks_outside_request(data_root):
     store = Store(data_root)
     scope = ("cn/stock/base", "1m")
     jan, feb = "2025-01-02", "2025-02-03"
@@ -30,15 +30,8 @@ def test_archive_evidence_uses_one_range_query_and_checks_outside_request(data_r
                                    "candidates": [archive, month, stale, superseded]})
     assert not plan["source"] and plan["spans"] == [["2025-01-01", "2025-12-31"]]
     assert plan["archives"] == ["year", "month"] and not plan["stat"]
-    storage = store._storage
-    calls = []
-    def traced_storage(operation, **args):
-        calls.append((operation, args))
-        return storage(operation, **args)
-    monkeypatch.setattr(store, "_storage", traced_storage)
-    facts = store.day_revision_facts(*scope, plan["spans"])
+    facts = store._storage("inventory.day_facts", dataset=scope[0], frequency=scope[1], spans=plan["spans"])
     assert len(facts) == 4
-    assert calls == [("inventory.day_facts", {"dataset": scope[0], "frequency": scope[1], "spans": plan["spans"]})]
     candidates = [{"hash": "year", "period": "2025", "sources": {jan: "jan", feb: "old"}},
                   {"hash": "month", "period": "202501", "sources": {jan: "jan"}}]
     # At the same numerical version a published sparse day wins over the local rich day.

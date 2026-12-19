@@ -39,12 +39,14 @@ class Client:
         self.config.check_available()
         return manage("worker.endpoint", {"root": str(self.config.root)})
 
-    def ensure(self, port=0):
+    def ensure(self, port=0, *, listen=None):
         """Ask the JVM to start or reuse the owner of this data root."""
         self.config.check_available()
         options = {key: os.environ[key] for key in (
             "FQDB_USER_CONFIG", "FQDB_DATA_DIR", "FQDB_DEFAULT_CATALOG_SOURCE",
         ) if key in os.environ}
+        if listen is not None:
+            options["listen"] = listen
         return wait_native_job("worker.start", {
             "root": str(self.config.root), "port": port, **options,
         })["endpoint"]
@@ -104,6 +106,8 @@ class Client:
             return self._post(endpoint, action, args, timeout)
         if action == "shutdown":
             return {"status": "stopped"}
+        if action == "provider_start" and "listen" in args:
+            return self._post(self.ensure(listen=args["listen"]), action, args, timeout)
         return self._post(self.ensure(), action, args, timeout)
 
     @staticmethod

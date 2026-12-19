@@ -1,5 +1,5 @@
 """Exercise Java subscription registration against the inventory contract."""
-from database_helpers import database_connection
+from database_helpers import database_connection, register_entry
 
 from dataclasses import replace
 import json
@@ -16,8 +16,9 @@ def entry(identity="a", day="20250102", *, sparse=True):
     return item if sparse else replace(item, schema_version=1, size=100, sha256="b" * 64, rows=5)
 
 
-def register(store, item):
-    return Entry(**store._storage("inventory_write", entry=item.to_dict()))
+def enqueue(store, entries):
+    return store._storage("storage.task_subscribe", entries=[item.to_dict() for item in entries],
+                          subscription_id="synthetic", observed={})
 
 
 def recorded(store, identity):
@@ -30,33 +31,33 @@ def recorded(store, identity):
 def test_subscription_inventory_preserves_identity_and_revision(data_root, old_sparse, new_sparse):
     old, incoming = entry(sparse=old_sparse), entry(sparse=new_sparse)
     migrated = Store(data_root / "java")
-    register(migrated, old)
+    register_entry(migrated, old)
     expected = replace(incoming, version=old.version, published_version=incoming.version, magnet=old.magnet) \
         if old_sparse and not new_sparse else old
     slot = -1 if expected.sparse or expected.published_version is not None else 1
-    assert migrated.enqueue_subscription([incoming], "synthetic") == [incoming.info_hash]
+    assert enqueue(migrated, [incoming]) == [incoming.info_hash]
     assert recorded(migrated, incoming.info_hash) == (slot, json.loads(json.dumps(expected.to_dict())))
-    assert migrated.task(incoming.info_hash)["body"]["entry"] == json.loads(json.dumps(expected.to_dict()))
-    assert migrated.enqueue_subscription([incoming], "synthetic") == []
+    assert migrated._storage("storage.task_get", id=incoming.info_hash)["body"]["entry"] == json.loads(json.dumps(expected.to_dict()))
+    assert enqueue(migrated, [incoming]) == []
 
 
 def test_subscription_version_conflict_rolls_back_entire_batch(data_root):
     store = Store(data_root / "java")
     old = entry(sparse=False)
-    register(store, old)
+    register_entry(store, old)
     earlier = entry("c", "20250101")
     conflict = entry("d", "20250102", sparse=False)
     with pytest.raises(FQDBError, match="immutable catalog version has conflicting hashes"):
-        store.enqueue_subscription([earlier, conflict], "synthetic")
-    assert store.task(earlier.info_hash) is None
+        enqueue(store, [earlier, conflict])
+    assert store._storage("storage.task_get", id=earlier.info_hash) is None
     assert recorded(store, earlier.info_hash) is None
-    assert store.task(conflict.info_hash) is None
+    assert store._storage("storage.task_get", id=conflict.info_hash) is None
 
 
 def test_subscription_rejects_changed_rich_metadata_for_same_identity(data_root):
     store = Store(data_root / "java")
     old = entry(sparse=False)
-    register(store, old)
+    register_entry(store, old)
     with pytest.raises(FQDBError, match="Conflicting metadata"):
-        store.enqueue_subscription([replace(old, rows=6)], "synthetic")
-    assert store.task(old.info_hash) is None
+        enqueue(store, [replace(old, rows=6)])
+    assert store._storage("storage.task_get", id=old.info_hash) is None

@@ -19,7 +19,9 @@ from fqdb.schema.market import arrow_schema
 from fqdb.schema.registry import base_dataset
 from fqdb.schema.trading_days import MINUTE_DAY_INDEX, encode_minute_day_groups, minute_day_groups
 from fqdb.backend.repositories.metadata import Store
-from fqdb.backend.repositories.query import MissingDataError, get_price
+from fqdb.query import MissingDataError
+from fqdb.api import get_price
+from fqdb.backend.spring import wait_native_job
 from fqdb.util import atomic_bytes
 from fqdb.validation.coverage import coverage
 from fqdb.validation.files import inspect_file
@@ -46,9 +48,11 @@ def _receiver(root):
 
 def _activate(store, path):
     identity, payload = create_metadata(path)
-    entry = store.add_magnet(Entry.from_magnet(DATASET, "1m", "202611", "magnet:?xt=urn:btih:" + identity))
+    entry = Entry.from_magnet(DATASET, "1m", "202611", "magnet:?xt=urn:btih:" + identity)
     atomic_bytes(torrent_cache_path(store.root, entry), payload)
-    return store.activate_bt(entry, path, path.stat().st_size)
+    return Entry(**wait_native_job("snapshot.accept_bt", {
+        "root": str(store.root), "source": str(path), "entry": entry.to_dict(), "size": path.stat().st_size,
+    })["entry"])
 
 
 def test_downloaded_minute_package_uses_official_session_dates_from_footer(data_root):
@@ -61,7 +65,7 @@ def test_downloaded_minute_package_uses_official_session_dates_from_footer(data_
         assert "trading_date" not in parquet.schema_arrow.names
     entry = _activate(receiver, path)
     assert entry.info_hash == source.info_hash and entry.sparse and not entry.days
-    first = get_price(receiver, SYMBOL, DAYS[0], DAYS[0], "1m", ["datetime"], dataset=DATASET)
+    first = get_price(SYMBOL, DAYS[0], DAYS[0], frequency="1m", fields=["datetime"], dataset=DATASET, data_dir=receiver.root)
     assert len(first) == 1 and first.datetime.iloc[0].date().isoformat() == "2026-11-12"
     assert first.attrs["selected_sources"] == {DAYS[0]: entry.info_hash}
     all_dates = fqdb.load(f"{DATASET}/1m", fields=["datetime"], data_dir=receiver.root)
@@ -118,7 +122,7 @@ def test_date_grouped_minute_parquet_preserves_source_days_in_description_and_qu
     assert descriptor["daily_rows"] == dict.fromkeys(DAYS, len(symbols))
     entry = store.active()[0][0]
     assert inspect_file(data_root, entry, schema)["quality"] == "verified"
-    frame = get_price(store, symbols, DAYS[0], DAYS[-1], "1m", ["datetime"], dataset=DATASET)
+    frame = get_price(symbols, DAYS[0], DAYS[-1], frequency="1m", fields=["datetime"], dataset=DATASET, data_dir=store.root)
     assert len(frame) == 4
     assert frame.datetime.dt.date.astype(str).tolist() == ["2026-11-12", "2026-11-16"] * 2
 
@@ -139,7 +143,7 @@ def test_minute_data_without_valid_footer_is_never_inferred(data_root, metadata)
             writer.add_key_value_metadata({MINUTE_DAY_INDEX: metadata})
     entry = _activate(receiver, path)
     with pytest.raises(MissingDataError, match="trading-day row-group index|minute Parquet row group"):
-        get_price(receiver, SYMBOL, DAYS[0], DAYS[-1], "1m", dataset=DATASET)
+        get_price(SYMBOL, DAYS[0], DAYS[-1], frequency="1m", dataset=DATASET, data_dir=receiver.root)
     audit = inspect_file(receiver.root, entry, receiver.dataset(DATASET))
     assert "trading_days" not in audit
     assert audit["quality"] == ("invalid" if metadata else "pending")

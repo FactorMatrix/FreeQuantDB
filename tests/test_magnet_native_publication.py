@@ -139,20 +139,38 @@ def test_catalog_transport_accepts_new_market_scope_without_producer_schema(data
     original = Entry(**Publisher(producer).publish(schema.id, "1d", market_frame(days=days))["entries"][0])
     receiver = Store(Config(data_root / "synthetic-generic-transport").ensure().root)
     descriptor = Entry.from_magnet("synthetic-market/fx/quote", "5m", original.period, original.magnet)
-    descriptor = receiver.add_magnet(descriptor)
     assert descriptor.file == "data/synthetic-market/fx/quote/5m/2026/11/20261113.parquet"
     assert descriptor.timezone is None
     custom = Entry.from_magnet("cn/fx/quote", "5m", original.period, original.magnet)
     assert custom.timezone is None
 
-    private = torrent_cache_path(receiver.root, descriptor)
-    private.parent.mkdir(parents=True)
-    private.write_bytes(torrent_cache_path(producer.root, original).read_bytes())
-    source = immutable_file(producer.root, original)
-    activated = receiver.activate_bt(descriptor, source, original.size)
-    assert activated.sha256 is None
-    assert receiver.active()[0][0].info_hash == original.info_hash
-    assert (receiver.root / activated.file).read_bytes() == source.read_bytes()
+    from fqdb.service.client import Client
+    from gateway_helpers import loopback_config
+    from magnet_helpers import mirror
+
+    # Publish the same magnet under a previously unknown dataset. The receiver
+    # has no production schema and must verify the original bytes via BT.
+    catalog = mirror(producer.root)
+    old, new = schema.id + "/1d", "synthetic-market/fx/quote/5m"
+    (catalog / new).parent.mkdir(parents=True)
+    (catalog / old).rename(catalog / new)
+    for path in (catalog / "index.json", catalog / new / "index.json"):
+        path.write_text(path.read_text().replace(old, new))
+    source = Client(loopback_config(producer.root))
+    client = Client(loopback_config(receiver.root))
+    try:
+        port = source.call("provider_start")["listen_port"]
+        client.call("peers_add", {"ip": "127.0.0.1", "port": port})
+        client.call("update", {"source": str(catalog)})
+        job = client.call("download_package", {"catalog_path": package_path(new, descriptor.period)})
+        assert job["task_ids"] == [original.info_hash]
+        assert client.wait(job, timeout=35)["status"] == "complete"
+        activated = receiver.active()[0][0]
+        assert activated.info_hash == original.info_hash and activated.file == descriptor.file
+        assert (receiver.root / activated.file).read_bytes() == immutable_file(producer.root, original).read_bytes()
+    finally:
+        client.call("shutdown")
+        source.call("shutdown")
 
 
 def test_provider_does_not_reuse_download_resume_for_immutable_seed(data_root):

@@ -1,6 +1,8 @@
 package org.freequantdb.runtime;
 
+import org.freequantdb.modules.seeding.dto.ProviderRequest;
 import org.freequantdb.modules.download.dto.TaskCommand;
+import org.freequantdb.modules.seeding.service.SeedingManagement;
 
 import org.freequantdb.runtime.LocalRuntime.Root;
 import org.springframework.stereotype.Service;
@@ -14,7 +16,12 @@ import java.util.*;
 public final class ForegroundTransfer {
     private final LocalRuntime runtime;
 
-    public ForegroundTransfer(LocalRuntime runtime) { this.runtime = runtime; }
+    private final SeedingManagement seedingPolicy;
+
+    public ForegroundTransfer(LocalRuntime runtime, SeedingManagement seedingPolicy) {
+        this.runtime = runtime;
+        this.seedingPolicy = seedingPolicy;
+    }
 
     public Map<String,Object> download(Root root, Map<String,Object> options, boolean strict, Number timeout)
             throws IOException, InterruptedException {
@@ -130,36 +137,47 @@ public final class ForegroundTransfer {
                     "global_upload_limit",settings.get("upload_limit")));
         }
 
-        synchronized Object provider(boolean enable, Map<String,Object> options) {
-            if (!enable) {
-                if (options.get("parent_pid") instanceof Number pid && !Objects.equals(providerParent,pid.longValue()))
-                    throw new IllegalArgumentException("Another foreground process owns this provider");
-                seeding = false;
-                providerParent = null;
-                if (session != null) root.storage("seeding.reconcile_inventory", Map.of(
-                        "root",root.path(),"session",session,"verifying",List.of(),"authorized",ids(),
-                        "blocked",List.of(),"automatic",false));
-                provision = Map.of("status","stopped");
-                return provision;
-            }
-            if (options.containsKey("listen") && !Objects.equals(settings.get("listen"),options.get("listen")))
-                throw new IllegalArgumentException("Change the saved listener before starting the service");
-            Map<String,Object> plan = runtime.call("seeding.setup",Map.of("options",options,"current",settings));
+        record ProviderResult(boolean enabled, Map<String,Object> provision) {}
+
+        synchronized ProviderResult stopProvider(Long parentPid) {
+            if (parentPid != null && !Objects.equals(providerParent,parentPid))
+                throw new IllegalArgumentException("Another foreground process owns this provider");
+            if (parentPid == null) settings.putAll(root.updateSettings(Map.of("auto_seed",false,"provider",false)));
+            seeding = false;
+            providerParent = null;
+            if (session != null) root.storage("seeding.reconcile_inventory", Map.of(
+                    "root",root.path(),"session",session,"verifying",List.of(),"authorized",ids(),
+                    "blocked",List.of(),"automatic",false));
+            provision = Map.of("status","stopped","message","本次做种已结束。");
+            issues = List.of();
+            return new ProviderResult(false,provision);
+        }
+
+        synchronized ProviderResult startProvider(ProviderRequest request) {
+            var changes = seedingPolicy.settingsFor(request,settings);
             var next = new LinkedHashMap<>(settings);
-            if (plan.get("settings") instanceof Map<?,?> overrides) next.putAll((Map<String,Object>)overrides);
+            next.putAll(changes);
             var candidate = root.scanSeeds(next);
             try {
-                if (((Number)candidate.get("eligible")).intValue() == 0)
-                    return Map.of("enabled",false,"eligible",0,"issues",candidate.get("issues"));
+                int eligible = ((Number) candidate.get("eligible")).intValue();
+                var problems = (List<?>)candidate.get("issues");
+                var initial = new LinkedHashMap<String,Object>();
+                initial.put("checked",eligible + problems.size());
+                initial.put("prepared",eligible);
+                Map<String,Object> observed = root.storage("seeding.inventory_state", Map.of(
+                        "root",root.path(),"snapshot",candidate.get("snapshot"),"enabled",true,
+                        "state",initial,"issues",problems));
+                var attempt = (Map<String,Object>)observed.get("provision");
+                if (eligible == 0 && !request.auto()) return new ProviderResult(false,attempt);
+                updateConfiguration(changes);
                 String active = session();
-                if (plan.get("settings") instanceof Map<?,?> updates)
-                    settings.putAll(root.updateSettings((Map<String,Object>)updates));
                 runtime.call("bt.session.upload_policy",Map.of("session",active,"seed_limit",settings.get("upload_limit")));
-                Map<String,Object> listener = runtime.call("bt.session.listener", Map.of("session",active));
-                providerParent = options.get("parent_pid") instanceof Number pid ? pid.longValue() : null;
+                providerParent = request.parentPid();
                 seeding = true;
                 rescan = true;
-                return Map.of("enabled",true,"eligible",candidate.get("eligible"),"listen_port",listener.get("listen_port"));
+                provision = attempt;
+                issues = problems;
+                return new ProviderResult(true,provision);
             } finally {
                 runtime.call("seeding.release_inventory",Map.of("snapshot",candidate.get("snapshot")));
             }
@@ -187,11 +205,28 @@ public final class ForegroundTransfer {
             return tasks.size() == 1 ? tasks.get(0) : Map.of("tasks",tasks,"task_ids",command.ids());
         }
 
+        private void updateConfiguration(Map<String,Object> changes) {
+            boolean rebind = List.of("listen","discovery").stream()
+                    .anyMatch(key -> changes.containsKey(key) && !Objects.equals(changes.get(key),settings.get(key)));
+            if (rebind && (settings.containsKey("overlay") || "1".equals(System.getenv("FQDB_CONTAINER"))))
+                throw new IllegalArgumentException("Listener is managed by the deployment");
+            if (rebind && session != null && (!pending.isEmpty() || providerParent != null ||
+                    seeding && !"no_data".equals(provision.get("status"))))
+                throw new IllegalArgumentException("Stop active BitTorrent work before changing listen or discovery");
+            settings.putAll(root.updateSettings(changes));
+            if (rebind && session != null) {
+                runtime.call("bt.session.close",Map.of("session",session));
+                session = null;
+                queue.remove("session");
+                if (seeding) session();
+            }
+        }
+
         synchronized Object configure(Map<String,Object> changes) {
             if (!Set.of("upload_limit","download_limit","connections_limit","peer_timeout","retry_interval",
-                    "max_active","max_retries","hot_set_size","legacy_rotation","network_profile").containsAll(changes.keySet()))
+                    "max_active","max_retries","hot_set_size","legacy_rotation","network_profile","listen","discovery").containsAll(changes.keySet()))
                 throw new IllegalArgumentException("Unsupported live setting");
-            settings.putAll(root.updateSettings(changes));
+            updateConfiguration(changes);
             for (String key : List.of("max_active","max_retries","retry_interval")) queue.put(key,settings.get(key));
             if (session != null) {
                 runtime.call("bt.session.upload_policy",Map.of("session",session,"seed_limit",settings.get("upload_limit")));

@@ -1,11 +1,14 @@
 package org.freequantdb.interfaces.http;
 
+import org.freequantdb.modules.seeding.dto.ProviderRequest;
 import org.freequantdb.modules.download.dto.TaskCommand;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+import org.freequantdb.modules.query.dto.CheckRequest;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.boot.web.server.WebServer;
 import java.util.Collections;
@@ -231,6 +234,37 @@ public final class GatewayHttp implements DisposableBean {
     void internalError(HttpServletRequest request, HttpServletResponse x, RuntimeException error) throws IOException {
         System.err.println("Workbench request failed: " + error.getClass().getSimpleName());
         respond(request,x,new Reply(500,Map.of("error","Workbench request failed")));
+    }
+
+    @PostMapping("/api/action/provider_start")
+    @ResponseBody
+    public Object startProvider(@Valid @RequestBody ProviderRequest request) {
+        return workbench.startProvider(request);
+    }
+
+    public record StopProviderRequest(
+            @jakarta.validation.constraints.Positive
+            @com.fasterxml.jackson.annotation.JsonProperty("parent_pid") Long parentPid) {}
+
+    @PostMapping("/api/action/provider_stop")
+    @ResponseBody
+    public Object stopProvider(@Valid @RequestBody StopProviderRequest request) {
+        return workbench.stopProvider(request.parentPid());
+    }
+
+    @PostMapping("/api/action/check")
+    @ResponseBody
+    public Object check(@Valid @RequestBody CheckRequest scope) throws IOException {
+        return workbench.check(scope);
+    }
+
+    public record RepairRequest(@NotNull Map<String,Object> report,
+                                @com.fasterxml.jackson.annotation.JsonProperty("dry_run") Boolean dryRun) {}
+
+    @PostMapping("/api/action/repair")
+    @ResponseBody
+    public Object repair(@Valid @RequestBody RepairRequest request) throws IOException {
+        return workbench.repair(request.report(), !Boolean.FALSE.equals(request.dryRun()));
     }
 
     @PostMapping("/api/action/task")

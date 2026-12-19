@@ -171,6 +171,9 @@ final class WorkerProcesses implements ManagementDomain {
             if (!Files.isRegularFile(jar)) throw new IOException("Expected executable FreeQuantDB JAR");
             var log = LocalFileEvidence.checked(root, ".state/logs/service.log");
             var launch = new ProcessBuilder(executable,"-jar",jar.toString(),"service","run","--data-dir",root.toString());
+            if (args.containsKey("listen")) launch.environment().put("FQDB_INITIAL_LISTEN",
+                    org.freequantdb.infrastructure.network.ListenAddress.parse(args.get("listen")).toString());
+            else launch.environment().remove("FQDB_INITIAL_LISTEN");
             launch.environment().put("FQDB_WEB_PORT",Integer.toString(port));
             for (String key : java.util.List.of("FQDB_USER_CONFIG","FQDB_DATA_DIR","FQDB_DEFAULT_CATALOG_SOURCE")) {
                 if (args.get(key) instanceof String value) launch.environment().put(key,value);

@@ -31,6 +31,12 @@
 - 工作台下载和做种共享 ForegroundTransfer.Engine。启动时仅恢复未结束的普通任务，已暂停任务保持暂停，订阅任务由 SubscriptionOwner 根据订阅配置授权。
 - Java 选择数据包版本、检查本地证据、读取 Parquet、投影和过滤字段。Python 接收读取结果并转换数据格式。外部 Parquet 登记和下载不重写文件。
 - EasyTier 主机和客户端由 ResidentNetwork 管理。隔离模式的 Java 子进程使用单独的数据根和虚拟地址监听，在获得父进程授权后才接收节点。关闭控制管道会退出隔离任务。
-- SDK 管道的 NativeBridge 仅用于显式数据生产时调用 Python 编码器。服务启动、下载轮询、做种和工作台请求不经过 Python 回调。
+- SDK 管道的 PublicationBridge 仅用于显式数据生产时调用 Python 编码器。服务启动、下载轮询、做种和工作台请求不经过 Python 回调。
 
-已有部分领域服务仍接收 operation 和 Map。新增的下载控制使用 TaskCommand、枚举和 Jakarta Validation。继续改造时应保持外部协议稳定，将内部规则交给类型明确的服务及仓储。
+## 管理接口
+
+Spring MVC 在请求入口通过 Jakarta Validation 校验任务命令 `TaskCommand`、做种选项 `ProviderRequest` 和校验范围 `CheckRequest`。部分领域服务仍接收 operation 和 Map。
+
+- 工作台的共享开关会保存 `auto_seed`。停止前台做种只结束对应进程的共享，不退出其他客户端使用的工作台。活动传输期间不能切换监听地址或发现设置。
+- `check` 读取本地文件和已登记的包信息。深度检查结合原始种子、哈希和 Parquet 内容进行验证。只有 `repair` 显式设置 `dry_run=false` 才会创建修复任务，提交前在同一根目录的 SQLite 事务中核对整批包身份。
+- 数据生产使用 SDK 的 `publication.codec` 管道。常驻工作台不启动 Python。生产脚本的自定义 Python 校验规则只在调用者一侧执行。

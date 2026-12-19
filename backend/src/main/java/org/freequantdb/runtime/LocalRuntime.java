@@ -139,8 +139,10 @@ public final class LocalRuntime {
         }
 
         Map<String,Object> changePeer(String kind, String action, Map<String,Object> item) {
-            return await("root.peers", Map.of("state",state,"kind",kind,"action",action,"item",item,
-                    "reconnect",Boolean.TRUE.equals(item.get("reconnect"))));
+            var fields = new HashMap<>(item);
+            boolean reconnect = Boolean.TRUE.equals(fields.remove("reconnect"));
+            return await("root.peers", Map.of("state",state,"kind",kind,"action",action,"item",fields,
+                    "reconnect",reconnect));
         }
 
         public String openSession(Map<String,Object> settings) {

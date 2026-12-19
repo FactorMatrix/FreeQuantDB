@@ -90,11 +90,11 @@ class ArrowCodec:
                 raise FQDBError("Unknown publication codec request")
             return {}
 
-        identity = core.register_job_callback(dispatch)
+        identity = core.register_codec_callback(dispatch)
         try:
             return wait_native_job(operation, arguments | {"callback": identity})
         finally:
-            core.unregister_job_callback(identity)
+            core.unregister_codec_callback(identity)
             self.close_writer()
             if hasattr(self.frames, "close"):
                 self.frames.close()

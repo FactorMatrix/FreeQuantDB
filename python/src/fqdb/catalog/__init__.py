@@ -34,12 +34,10 @@ def entries(dataset=None, frequency=None, start_date=None, end_date=None):
 
 
 def export(output_dir, *, dry_run=False, **scope):
-    from ..api import client
+    from ..config import Config
+    from ..publish.catalog import export_public_catalog
 
-    return client().call(
-        "catalog_export",
-        {"output_dir": str(output_dir), "dry_run": dry_run, **scope},
-    )
+    return export_public_catalog(Config().ensure(), output_dir, dry_run=dry_run, **scope)
 
 
 def scan(*, deep=False):

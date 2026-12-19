@@ -1,5 +1,8 @@
 package org.freequantdb.runtime;
 
+import org.freequantdb.modules.query.service.MarketAudit;
+import org.freequantdb.modules.query.service.AuditRepair;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.freequantdb.modules.download.repository.DownloadRecoveryRepository;
 import org.springframework.stereotype.Service;
@@ -18,6 +21,8 @@ import java.util.concurrent.TimeUnit;
 /** Foreground native owner for explicit seeding or saved subscription schedules. */
 @Service
 public final class ResidentService {
+    private final MarketAudit audits;
+    private final AuditRepair repairs;
     private final LocalRuntime runtime;
     private final ObjectMapper json;
     private final ForegroundTransfer transfers;
@@ -26,7 +31,10 @@ public final class ResidentService {
     private final DownloadRecoveryRepository recovery;
 
     public ResidentService(GatewayHttp gateway, LocalRuntime runtime, ObjectMapper json,
-                           ForegroundTransfer transfers, DownloadRecoveryRepository recovery) {
+                           ForegroundTransfer transfers, DownloadRecoveryRepository recovery,
+                           MarketAudit audits, AuditRepair repairs) {
+        this.audits = audits;
+        this.repairs = repairs;
         this.recovery = recovery;
         this.transfers = transfers;
         this.gateway = gateway;
@@ -138,6 +146,9 @@ public final class ResidentService {
             try (var engine = transfers.new Engine(root);
                  var network = scheduled ? new ResidentNetwork(runtime,root,engine.scheduler) : null) {
                 engine.network = network;
+                String initial = System.getenv("FQDB_INITIAL_LISTEN");
+                if (scheduled && !container && initial != null)
+                    engine.configure(Map.of("listen",initial));
                 engine.seeding = !scheduled || Boolean.TRUE.equals(engine.settings.get("auto_seed"));
                 if (engine.seeding) engine.session();
                 if (scheduled) {
@@ -147,7 +158,7 @@ public final class ResidentService {
                 var subscription = Map.<String,Object>of("root",root.path(),"scheduler",engine.scheduler,
                         "default_source",root.defaultSource());
                 if (scheduled) runtime.call("subscriptions.owner_activate",subscription);
-                try (var http = scheduled ? gateway.start(root, new ResidentWorkbench(runtime,root,engine,stop), port, container) : null) {
+                try (var http = scheduled ? gateway.start(root, new ResidentWorkbench(runtime,root,engine,stop,audits,repairs), port, container) : null) {
                     runOwner(root,engine,scheduled ? subscription : null,stop,output);
                 } finally {
                     if (scheduled) runtime.call("subscriptions.owner_close",subscription);
@@ -180,7 +191,7 @@ public final class ResidentService {
                         nextSchedule = now + TimeUnit.SECONDS.toNanos(1);
                     }
                     if (engine.providerParent != null && !WorkerProcesses.alive(engine.providerParent))
-                        engine.provider(false,Map.of());
+                        engine.stopProvider(engine.providerParent);
                     if (engine.rescan) {
                         nextScan = now;
                         engine.rescan = false;
@@ -218,6 +229,9 @@ public final class ResidentService {
                                 reported = true;
                             }
                         }
+                    } else if (inventory != null) {
+                        release(inventory);
+                        inventory = null;
                     } else if (!reported) {
                         output.println(json.writeValueAsString(Map.of("status","running","auto_seed",false)));
                         output.flush();

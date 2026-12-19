@@ -6,8 +6,9 @@ import pytest
 
 from fqdb.bt.torrents import torrent_cache_path
 from fqdb.catalog.magnet import package_path
-from fqdb.config import Config
-from fqdb.backend.services.core import Owner
+from fqdb.backend.repositories.metadata import Store
+from fqdb.service.client import Client
+from gateway_helpers import loopback_config
 from fqdb.util import sha256
 from test_contracts import setup_store
 
@@ -16,16 +17,18 @@ from test_contracts import setup_store
 def publication(data_root):
     store, _, _ = setup_store(data_root)
     entry = store.entries()[0]
-    owner = Owner(Config(data_root))
+    owner = Client(data_root)
+    owner.config.update(auto_seed=False)
+    owner.ensure()
     descriptor = package_path(entry.dataset + "/" + entry.frequency, entry.period)
     try:
         yield owner, entry, descriptor
     finally:
-        owner.close()
+        owner.call("shutdown")
 
 
 def check(owner, descriptor):
-    return owner.dispatch("catalog_verify_hash", {"catalog_path": descriptor})
+    return owner.call("catalog_verify_hash", {"catalog_path": descriptor})
 
 
 def durable_snapshot(root):
@@ -35,15 +38,16 @@ def durable_snapshot(root):
 
 def test_current_manifest_hashes_visible_bytes_without_writing_evidence(publication):
     owner, entry, descriptor = publication
-    path = owner.store.root / entry.file
+    path = owner.config.root / entry.file
 
-    evidence = owner.store.verified_versions()
-    before = durable_snapshot(owner.store.root)
+    store = Store(owner.config.root)
+    evidence = store._storage("inventory.verified")
+    before = durable_snapshot(owner.config.root)
     assert check(owner, descriptor) == {
         "status": "verified", "method": "sha256", "actual": entry.sha256, "expected": entry.sha256,
     }
-    assert owner.store.verified_versions() == evidence
-    assert durable_snapshot(owner.store.root) == before
+    assert store._storage("inventory.verified") == evidence
+    assert durable_snapshot(owner.config.root) == before
     # Replace the visible file without modifying the original immutable snapshot.
     path.unlink()
     path.write_bytes(b"changed visible bytes")
@@ -52,20 +56,22 @@ def test_current_manifest_hashes_visible_bytes_without_writing_evidence(publicat
     }
     path.unlink()
     assert check(owner, descriptor) == {"status": "missing", "method": None}
-    assert owner._engine is None
+    assert "listen_port" not in owner.get("/api/status")
 
 
 def test_missing_manifest_uses_only_the_current_original_metadata(publication):
     producer, entry, descriptor = publication
-    root = producer.store.root
+    root = producer.config.root
     package = root / "catalog" / descriptor
     description = json.loads(package.read_text())
     description.pop("sha256")
     package.write_text(json.dumps(description))
-    receiver = Owner(Config(root / "synthetic-receiver"))
+    receiver = Client(loopback_config(root / "synthetic-receiver"))
+    receiver.config.update(auto_seed=False)
     try:
-        local = receiver.store.root
-        receiver.catalogs.import_local(root / "catalog")
+        local = receiver.config.root
+        receiver.call("catalog_import", {"source": str(root / "catalog")})
+        store = Store(local)
         path = local / entry.file
         path.parent.mkdir(parents=True, exist_ok=True)
         source = (root / entry.file).read_bytes()
@@ -76,17 +82,17 @@ def test_missing_manifest_uses_only_the_current_original_metadata(publication):
         metadata.write_bytes(b"invalid torrent")
         assert check(receiver, descriptor) == {"status": "unavailable", "method": None}
         metadata.write_bytes(torrent_cache_path(root, entry).read_bytes())
-        evidence = receiver.store.verified_versions()
+        evidence = store._storage("inventory.verified")
         before = durable_snapshot(local)
         assert check(receiver, descriptor) == {"status": "verified", "method": "bt_pieces"}
-        assert receiver.store.verified_versions() == evidence
+        assert store._storage("inventory.verified") == evidence
         assert durable_snapshot(local) == before
         path.write_bytes(source[:-1] + bytes([source[-1] ^ 1]))
         assert check(receiver, descriptor) == {"status": "mismatch", "method": "bt_pieces"}
         assert path.read_bytes() == source[:-1] + bytes([source[-1] ^ 1])
-        assert receiver.store.tasks() == [] and receiver.store.active() == [] and receiver._engine is None
+        assert store.tasks() == [] and store.active() == [] and "listen_port" not in receiver.get("/api/status")
     finally:
-        receiver.close()
+        receiver.call("shutdown")
     # A catalog revision cannot inherit the installed version's rich SHA-256.
     data = json.loads(package.read_text())
     data["magnet"] = "magnet:?xt=urn:btih:" + "0" * 39 + "a"

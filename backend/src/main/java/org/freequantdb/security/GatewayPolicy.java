@@ -73,6 +73,11 @@ public class GatewayPolicy implements ManagementDomain {
             };
         }
         String path = (String) args.get("path");
+        // The filter sees the original URI, MVC matches decoded path segments.
+        // Route names are fixed ASCII. Dataset names and file paths travel as parameters.
+        if (path == null || !path.startsWith("/") || path.contains("%") || path.contains(";")
+                || path.contains("//") || path.contains("/../") || path.contains("/./"))
+            return denied(400, "Invalid request path");
         boolean container = Boolean.TRUE.equals(args.get("container"));
         String peer = Boolean.TRUE.equals(args.get("forwarded")) ? null : (String) args.get("peer");
         boolean local = !container && ("127.0.0.1".equals(peer) || "::1".equals(peer));

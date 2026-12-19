@@ -1,6 +1,8 @@
 package org.freequantdb.modules.seeding.service;
 
 import org.freequantdb.infrastructure.network.NetworkManagement;
+import org.freequantdb.infrastructure.network.ListenAddress;
+import org.freequantdb.modules.seeding.dto.ProviderRequest;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -14,6 +16,29 @@ import static org.junit.jupiter.api.Assertions.*;
 class SharingManagementTest {
     private final SeedingManagement seed = new SeedingManagement(new ObjectMapper());
     private final NetworkManagement network = new NetworkManagement(new ObjectMapper());
+
+    @Test
+    void automaticAndForegroundRequestsDoNotOverwriteSavedOptions() {
+        var saved = Map.<String,Object>of("provider_start","2025-05-02", "upload_limit",12345);
+        var automatic = new ProviderRequest(true,null,null,null,null,null,null,null);
+        assertEquals(Map.of("auto_seed",true), seed.settingsFor(automatic,saved));
+        var scoped = new ProviderRequest(false,null,null,"2025-05-03",null,null,42L,null);
+        assertEquals(Map.of("provider_start","2025-05-02","provider_end","2025-05-03"),
+                seed.settingsFor(scoped,saved));
+        var invalid = new ProviderRequest(false,null,null,"2025-05-01",null,null,42L,null);
+        assertThrows(IllegalArgumentException.class, () -> seed.settingsFor(invalid,saved));
+        assertThrows(IllegalArgumentException.class, () ->
+                new ProviderRequest(true,null,null,null,1,null,null,null));
+    }
+
+    @Test
+    void listenerRequiresOneLiteralAddressAndAValidPort() {
+        assertEquals("[::1]:0", ListenAddress.parse("[0:0:0:0:0:0:0:1]:0").toString());
+        assertEquals("127.0.0.1:65535", ListenAddress.parse("127.0.0.1:65535").toString());
+        for (String invalid : List.of("localhost:1","::1:1","[127.0.0.1]:1","127.0.0.1:65536",
+                "127.0.0.1:0,0.0.0.0:0","0.0.0.0:-1","[::1%eth0]:0"))
+            assertThrows(IllegalArgumentException.class, () -> ListenAddress.parse(invalid));
+    }
 
     @Test
     void retainOnlyAnInFlightOldVersionAndRequireWholeScopeCoverage() {

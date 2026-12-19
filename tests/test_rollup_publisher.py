@@ -3,6 +3,9 @@
 
 import pytest
 
+from database_helpers import revisions
+from fqdb.backend.spring import manage
+
 from fqdb.catalog.magnet import MagnetCatalog
 from fqdb.catalog.magnet_manifest import dataset_path, json_object, package_path
 from fqdb.catalog.models import Entry
@@ -33,7 +36,7 @@ def test_year_prefers_sealed_month_then_uses_updated_days_after_correction(data_
     old_month = Entry(**pub.aggregate(dataset, "1d", "month", "201001")["entries"][0])
     again = Entry(**pub.aggregate(dataset, "1d", "month", "201001", complete=True)["entries"][0])
     assert again.info_hash == old_month.info_hash
-    assert len(store.revisions(old_month.key)) == 1
+    assert len(revisions(store, old_month.key)) == 1
     mirror = data_root / "mirror"
     export_public_catalog(store, mirror)
     scope = dataset + "/1d"
@@ -123,7 +126,12 @@ def test_completed_archives_with_a_newly_published_day_revert_to_current_daily_i
     schema.calendars["1d"] = [bounds[0], initial, new, bounds[1]]
     store.register(schema)
     pub.publish(dataset, "1d", market_frame(days=[new]))
-    assert store.aggregate_stale(month) and store.aggregate_stale(annual)
+    children = store._storage("inventory.day_facts", dataset=dataset, frequency="1d", spans=[[initial, new]])
+    assert len(children) == 2
+    for archive in (month, annual):
+        assert manage("inventory.stale", {"kind": archive.period_kind, "sparse": archive.sparse,
+                                          "sources": archive.daily_sources,
+                                          "children": [dict(fact, kind="day") for fact in children]})
     mirror = data_root / "updated-catalog"
     export_public_catalog(store, mirror)
     assert json_object((mirror / "index.json").read_bytes())["packages"] == [

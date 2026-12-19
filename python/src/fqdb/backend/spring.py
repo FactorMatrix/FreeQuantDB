@@ -49,7 +49,10 @@ def _source_jar(path):
             copy = _source_cache / f"core-{len(_source_jars)}.jar"
             shutil.copyfile(path, copy)
             with ZipFile(copy) as archive:
-                archive.getinfo("META-INF/MANIFEST.MF")
+                # Maven first writes a plain JAR, then replaces it with the executable Spring archive.
+                manifest = archive.read("META-INF/MANIFEST.MF")
+                if b"Main-Class: " not in manifest or b"Start-Class: org.freequantdb.CoreApplication" not in manifest:
+                    raise BadZipFile("Executable JAR has not been repackaged yet")
             if path.stat().st_mtime_ns == stat.st_mtime_ns:
                 _source_jars[key] = copy
                 return copy
@@ -190,7 +193,7 @@ class CoreProcess:
         self._lock = Lock()
         self._channel = None
         self._stopping = False
-        self._job_callbacks = {}
+        self._codec_callbacks = {}
         self._management_capacity = BoundedSemaphore(8)
         self._catalog_capacity = BoundedSemaphore(8)
         self._native_wait_capacity = BoundedSemaphore(32)
@@ -239,20 +242,20 @@ class CoreProcess:
                 self._channel = _Channel(self._dispatch)
             return self._channel
 
-    def register_job_callback(self, callback):
+    def register_codec_callback(self, callback):
         identity = uuid4().hex
         with self._lock:
-            self._job_callbacks[identity] = callback
+            self._codec_callbacks[identity] = callback
         return identity
 
-    def unregister_job_callback(self, identity):
+    def unregister_codec_callback(self, identity):
         with self._lock:
-            self._job_callbacks.pop(identity, None)
+            self._codec_callbacks.pop(identity, None)
 
     def _dispatch(self, operation, args):
-        if operation == "job.execute":
+        if operation == "publication.codec":
             with self._lock:
-                callback = self._job_callbacks.get(args.get("callback"))
+                callback = self._codec_callbacks.get(args.get("callback"))
             if callback is None:
                 return 410, {"error": "Job execution bridge is unavailable"}
             return 200, callback(args)

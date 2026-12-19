@@ -3,7 +3,7 @@ package org.freequantdb.modules.publication.service;
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.infrastructure.sqlite.RootFileLock;
 import org.freequantdb.infrastructure.sqlite.WorkerRoot;
-import org.freequantdb.interfaces.http.NativeBridge;
+import org.freequantdb.interfaces.sdk.PublicationBridge;
 import org.freequantdb.interfaces.sdk.ManagementDomain;
 import org.freequantdb.modules.catalog.model.CatalogManifest;
 import org.freequantdb.modules.catalog.service.ScopeBounds;
@@ -33,7 +33,7 @@ import java.util.concurrent.Executors;
  */
 @Service
 public class PublicationWriter implements ManagementDomain {
-    private final NativeBridge bridge;
+    private final PublicationBridge bridge;
     private final PublicationSpool spool;
     private final PublicationRelease release;
     private final PublicationSources sources;
@@ -45,7 +45,7 @@ public class PublicationWriter implements ManagementDomain {
     private final ExecutorService writers = Executors.newFixedThreadPool(2);
 
     public PublicationWriter(
-            NativeBridge bridge,
+            PublicationBridge bridge,
             PublicationSpool spool,
             PublicationRelease release,
             PublicationSources sources,
@@ -107,7 +107,7 @@ public class PublicationWriter implements ManagementDomain {
             var command = new HashMap<>(args);
             command.put("callback", callback);
             command.put("action", action);
-            var reply = bridge.invoke("job.execute", command);
+            var reply = bridge.invoke(command);
             if (reply.status() != 200)
                 throw new IOException(
                         reply.value() instanceof Map<?, ?> err

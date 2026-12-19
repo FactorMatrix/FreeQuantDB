@@ -6,6 +6,8 @@ import signal
 
 import httpx
 
+import fqdb
+
 from fqdb.service.client import Client
 from fqdb.util import sha256
 from gateway_helpers import loopback_config, wait_for
@@ -102,3 +104,32 @@ def test_local_folder_selection_and_profile_secrets(empty_data_root):
     finally:
         client.call("shutdown")
         next_client.call("shutdown")
+
+
+def test_java_local_audit_and_repair_preview(data_root):
+    store, schema, _ = setup_store(data_root)
+    client = Client(data_root)
+    try:
+        fqdb.init(data_root)
+        assert fqdb.register_dataset(schema)["id"] == schema.id
+        output = data_root.parent / "SYNTHETIC-public"
+        fqdb.catalog.export(output, dry_run=True)
+        assert not (output / "index.json").exists()
+        fqdb.catalog.export(output)
+        assert len(json.loads((output / "index.json").read_text())["packages"]) == 2
+        assert len(fqdb.check(schema.id, deep=False)["files"]) == 2
+        scope = {"dataset": schema.id + "/1d", "deep": True}
+        report = fqdb.check(**scope)
+        assert len(report["files"]) == 2
+        assert all(row["file"] == "verified" and row["quality"] == "verified" for row in report["files"]), report
+        assert not client.call("repair", {"report": report})["items"]
+        package = data_root / store.entries()[0].file
+        original = package.read_bytes()
+        package.write_bytes(bytes([original[0] ^ 1]) + original[1:])
+        damaged = client.call("check", scope)
+        assert any(row["sha256"] == "damaged" for row in damaged["files"])
+        preview = fqdb.repair(damaged)
+        assert len(preview["items"]) == 1 and not preview["task_ids"]
+        assert not store.tasks()
+    finally:
+        client.call("shutdown")

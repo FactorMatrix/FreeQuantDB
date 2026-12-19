@@ -66,6 +66,10 @@ def _register_dataset(client, args):
 
 
 def _publish(client, args):
+    from ..backend.repositories.metadata import Store
+    from ..publish.publisher import Publisher
+
+    publisher = Publisher(Store(client.config.root, check_available=client.config.check_available))
     args["granularity"] = args["granularity"] or "day"
     aggregate = args.pop("aggregate")
     dates_file = args.pop("trading_dates_file")
@@ -75,12 +79,12 @@ def _publish(client, args):
             raise ValueError(
                 "--aggregate reads verified daily packages; omit input_path and trading-dates-file"
             )
-        return client.call("aggregate", args)
+        return publisher.aggregate(**args)
     if dates_file:
         args["trading_dates"] = json.loads(Path(dates_file).read_text())
     if not args["input_path"]:
         raise ValueError("publish requires input_path or --aggregate")
-    return client.call("publish", args)
+    return publisher.publish(**args)
 
 
 def _mcp(client, _):

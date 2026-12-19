@@ -210,7 +210,7 @@ def test_provider_run_without_options_preserves_saved_advanced_settings(data_roo
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             assert process.poll() is None, output.read_text()
-            if client.endpoint() is not None and client.get("/api/status")["provider"]:
+            if client.endpoint() is not None and client.get("/api/status")["provider_parent_pid"] == process.pid:
                 break
             time.sleep(0.1)
         else:
@@ -231,11 +231,9 @@ def test_provider_run_without_options_preserves_saved_advanced_settings(data_roo
         finished = json.loads(output.read_text())
         assert finished["provider"] is False and finished["provision"]["status"] == "stopped"
         assert "datasets" not in finished and "settings" not in finished
-        deadline = time.monotonic() + 15
-        endpoint_file = root / ".state/state/service.json"
-        while endpoint_file.exists() and time.monotonic() < deadline:
-            time.sleep(0.1)
-        assert client.endpoint() is None and not endpoint_file.exists()
+        # Ending a scoped provider cannot shut down the shared workbench.
+        after = client.get("/api/status")
+        assert not after["provider"] and after["provider_parent_pid"] is None
         assert {name: Config(root).read()[name] for name in settings} == settings
         assert not Path(environment["FQDB_USER_CONFIG"]).exists()
     finally:

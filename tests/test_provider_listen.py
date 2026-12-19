@@ -1,18 +1,17 @@
 """Native BT provider listener configuration and real dual-stack transfers."""
 
 import json
-import os
-from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import socket
 import subprocess
 import sys
 
 import pytest
 
-from fqdb.bt.listen import discovery_settings, native_listen_interfaces, normalize_listen
-from fqdb.config import Config
+from fqdb.bt.listen import native_listen_interfaces, normalize_listen
 from fqdb.service.client import Client
-from fqdb.backend.services.core import Owner
+from fqdb.backend.spring import _command, manage
 from fqdb.util import FQDBError, sha256
 from gateway_helpers import wait_for
 from magnet_helpers import mirror
@@ -49,47 +48,66 @@ def test_native_listeners_preserve_bind_scope(address, discovery, expected):
     assert native_listen_interfaces(address, discovery) == expected
 
 
-def test_idle_worker_rebinds_wildcard_when_discovery_changes(data_root, monkeypatch):
-    monkeypatch.setattr(
-        "fqdb.backend.services.peers.discovery_settings", lambda _, listen: discovery_settings(False, listen)
-    )
-    config = Config(data_root)
-    config.update(listen="0.0.0.0:0", discovery=False)
-    owner = Owner(config)
+def test_idle_worker_rebinds_when_listener_changes(data_root):
+    client = Client(data_root)
     try:
-        session = owner.engine.session
-        for enabled, expected in ((True, "0.0.0.0:0,[::]:0"), (False, "0.0.0.0:0")):
-            owner.dispatch("settings", {"discovery": enabled})
-            assert session.get_settings()["listen_interfaces"] == expected
+        wait_for(lambda: client.get("/api/status")["provision"]["status"] == "no_data")
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        client.call("settings", {"listen": f"127.0.0.1:{port}"})
+        wait_for(lambda: client.get("/api/status")["listen_port"] == port)
+        with socket.create_connection(("127.0.0.1", port), timeout=2):
+            pass
+        with pytest.raises(FQDBError):
+            client.call("settings", {"listen": "127.0.0.1:0,0.0.0.0:0"})
+        assert client.get("/api/status")["listen_port"] == port
     finally:
-        owner.close()
+        client.call("shutdown")
 
 
-def test_saved_wildcard_seeds_magnet_on_ipv4_and_ipv6(data_root, monkeypatch):
-    from test_gateway_autoseed import download_magnet
-
+@pytest.mark.parametrize("ip", ["127.0.0.1", "::1"])
+def test_saved_listener_seeds_magnet_on_ipv4_and_ipv6(data_root, ip):
+    if ":" in ip:
+        try:
+            with socket.socket(socket.AF_INET6) as candidate:
+                candidate.bind((ip, 0))
+        except OSError as exc:
+            pytest.skip(f"IPv6 loopback unavailable: {exc}")
+    store, _, _ = setup_store(data_root / "provider")
+    catalog = mirror(store.root)
+    descriptor = json.loads((catalog / "index.json").read_text())["packages"][0]
+    provider, consumer = Client(store.root), Client(data_root / "consumer")
+    for client in (provider, consumer):
+        client.config.ensure().update(listen="[::1]:0" if ":" in ip else "127.0.0.1:0", discovery=False)
     try:
-        with socket.socket(socket.AF_INET6) as candidate:
-            candidate.bind(("::1", 0))
-            port = candidate.getsockname()[1]
-    except OSError as exc:
-        pytest.skip(f"IPv6 loopback unavailable: {exc}")
-    store, _, _ = setup_store(data_root)
-    entry = store.entries()[0]
-    config = Config(data_root)
-    config.update(listen=f"0.0.0.0:{port}", discovery=False)
-    owner = Owner(config)
-    try:
-        owner.engine.session.apply_settings({"listen_interfaces": f"0.0.0.0:{port},[::]:{port}"})
-        status = owner.dispatch("provider_start", {})
-        assert status["provider"] and status["listen_port"] == port
-        wait_for(lambda: owner.engine.handles[entry.info_hash].status().is_seeding)
-        expected = (data_root / entry.file).read_bytes()
-        for receiver, ip in (("ipv4", "127.0.0.1"), ("ipv6", "::1")):
-            received = download_magnet(data_root / receiver, entry.magnet, port, Path(entry.file).name, ip)
-            assert received == expected
+        status = provider.call("provider_start")
+        assert status["provider"] and status["listen_port"] > 0
+        consumer.call("update", {"source": str(catalog)})
+        consumer.call("peers_add", {"ip": ip, "port": status["listen_port"]})
+        job = consumer.call("download_package", {"catalog_path": descriptor})
+        task, = consumer.wait(job, timeout=40)["tasks"]
+        assert task["status"] == "complete", task
+        entry = next(e for e in store.entries() if e.info_hash == task["id"])
+        assert sha256(consumer.config.root / entry.file) == sha256(store.root / entry.file)
     finally:
-        owner.close()
+        consumer.call("shutdown")
+        provider.call("shutdown")
+
+
+def test_dashboard_seeding_toggle_survives_owner_restart(data_root):
+    setup_store(data_root)
+    client = Client(data_root)
+    try:
+        for enabled in (False, True):
+            result = client.call("provider_start", {"auto": True}) if enabled else client.call("provider_stop")
+            assert result["provider"] is enabled and result["settings"]["auto_seed"] is enabled
+            client.call("shutdown")
+            wait_for(lambda: client.endpoint() is None)
+            client.ensure()
+            assert client.get("/api/status")["provider"] is enabled
+    finally:
+        client.call("shutdown")
 
 
 def test_explicit_cli_listener_binds_and_cannot_change_during_native_session(data_root):
@@ -128,66 +146,107 @@ def test_explicit_cli_listener_binds_and_cannot_change_during_native_session(dat
             client.call("shutdown")
 
 
-def test_overlay_listener_is_tcp_only_and_assigns_a_fresh_port(data_root):
-    config = Config(data_root)
-    config.update(discovery=True, listen="0.0.0.0:0")
-    first = Owner(config, overlay_ip="127.0.0.1")
-    try:
-        ip, old_port = first.engine.overlay_endpoint
-        assert ip == "127.0.0.1" and old_port > 0
-        settings = first.engine.session.get_settings()
-        assert settings["listen_interfaces"] == ip + ":0" and settings["outgoing_interfaces"] == ip
-        for protocol in ("dht", "lsd", "upnp", "natpmp", "incoming_utp", "outgoing_utp"):
-            assert settings["enable_" + protocol] is False
-        with pytest.raises(FQDBError, match="overlay worker"):
-            first.peers.settings({"discovery": True})
-    finally:
-        first.close()
+@contextmanager
+def overlay(directory, **parameters):
+    options = {"instance_dir": str(directory), "virtual_ip": "127.0.0.1", **parameters}
+    with subprocess.Popen([*_command(), "overlay-worker", json.dumps(options)],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as child:
+        with ThreadPoolExecutor(max_workers=1) as reader:
+            def receive():
+                line = reader.submit(child.stdout.readline).result(timeout=50)
+                assert line, child.stderr.read()
+                return json.loads(line)
 
+            try:
+                ready = receive()
+                assert ready["listener_pid"] == child.pid and ready["ip"] == "127.0.0.1"
+                assert 0 < ready["port"] < 65536
+                yield ready, child.stdin, receive
+                child.stdin.close()
+                assert child.wait(timeout=25) == 0, child.stderr.read()
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.wait()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="The namespace worker requires Linux")
+def test_overlay_listener_is_tcp_only_and_assigns_a_fresh_port(data_root):
+    directory = data_root / "overlay"
+    with overlay(directory) as (ready, _, _):
+        ip, old_port = ready["ip"], ready["port"]
     with socket.socket() as previous:
         previous.bind((ip, old_port))
         previous.listen()
-        replacement = Owner(config, overlay_ip=ip)
-        try:
-            bound, new_port = replacement.engine.overlay_endpoint
-            assert bound == ip and 0 < new_port != old_port
-            with socket.create_connection((bound, new_port), timeout=2):
+        with overlay(directory) as (replacement, _, _):
+            assert replacement["port"] != old_port
+            with socket.create_connection((ip, replacement["port"]), timeout=2):
                 pass
-        finally:
-            replacement.close()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="The namespace worker requires Linux")
+def test_overlay_workers_transfer_through_supervised_processes(data_root, monkeypatch):
+    monkeypatch.setitem(sys.modules, "libtorrent", None)
+    publisher, consumer = data_root / "publisher", data_root / "receiver"
+    manage("easytier.instance_init", {"directory": str(publisher)})
+    store, _, _ = setup_store(publisher / "data-root")
+    catalog = mirror(store.root)
+    descriptor = json.loads((catalog / "index.json").read_text())["packages"][0]
+    with overlay(publisher) as (endpoint, authorize, _):
+        print("{}", file=authorize, flush=True)
+        with overlay(consumer, catalog=str(catalog), package=descriptor) as (_, connect, receive):
+            print(json.dumps({"ip": endpoint["ip"], "port": endpoint["port"]}), file=connect, flush=True)
+            task = receive()
+            assert task["status"] == "complete", task
+            entry = next(e for e in store.entries() if e.info_hash == task["info_hash"])
+            assert task["metrics"]["metadata_validated"] and task["metrics"]["bt_pieces_verified"]
+            assert task["metrics"]["downloaded"] > 0 and task["metrics"]["payload_before_validation"] == 0
+            assert sha256(consumer / "data-root" / entry.file) == sha256(store.root / entry.file)
 
 
 def test_overlay_transfer_preserves_the_magnet_and_piece_checks(data_root, monkeypatch):
-    # This is the installed default path. Make any Python binding import fail.
+    # Wheel gate on every platform, including Windows where the namespace supervisor is unavailable.
     monkeypatch.setitem(sys.modules, "libtorrent", None)
-    store, _, _ = setup_store(data_root / "publisher")
+    from fqdb.bt.java_engine import JavaEngine
+    from fqdb.bt.torrents import torrent_cache_path, verify_pieces
+    from gateway_helpers import loopback_config
+
+    source = loopback_config(data_root / "producer")
+    target = loopback_config(data_root / "receiver")
+    store, _, _ = setup_store(source.root)
     entry = store.entries()[0]
-    source = Owner(Config(store.root), overlay_ip="127.0.0.1")
-    receiver = Owner(Config(data_root / "receiver"), overlay_ip="127.0.0.1")
+    identity = entry.info_hash
+    metadata = torrent_cache_path(source.root, entry)
+    visible = source.root / entry.file
+    dest = target.root / "incoming"
+    sender = JavaEngine(source.root, source.read(), overlay_ip="127.0.0.1")
     try:
-        source.start()
-        source.dispatch("provider_start", {})
-        assert source.engine.listener_pid != os.getpid()
-        assert source.peers.priority_status()["high_upload_priority"] == 8
-        receiver.peers.add(*source.engine.overlay_endpoint)
-        receiver.catalogs.add(str(mirror(store.root)))
-        receiver.start()
-        result = receiver.catalogs.plan(
-            {
-                "dataset": entry.dataset,
-                "frequency": entry.frequency,
-                "start_date": entry.trading_date,
-                "end_date": entry.trading_date,
-            },
-            download=True,
-        )
-        assert result["task_ids"] == [entry.info_hash]
-        wait_for(lambda: receiver.store.task(entry.info_hash)["status"] in ("complete", "failed"))
-        task = receiver.store.task(entry.info_hash)
-        assert task["status"] == "complete", task["reason"]
-        assert task["metrics"]["metadata_validated"] and task["metrics"]["bt_pieces_verified"]
-        assert task["metrics"]["downloaded"] > 0 and task["metrics"]["payload_before_validation"] == 0
-        assert sha256(receiver.config.root / entry.file) == sha256(store.root / entry.file)
+        receiver = JavaEngine(target.root, target.read(), overlay_ip="127.0.0.1")
+        try:
+            for engine in (sender, receiver):
+                settings = engine.session.get_settings()
+                for protocol in ("dht", "lsd", "upnp", "natpmp", "incoming_utp", "outgoing_utp"):
+                    assert settings["enable_" + protocol] is False
+            assert sender.priority.status()["high_upload_priority"] == 8
+            seed = sender.add(identity, metadata, visible.parent, recheck=True, upload_only=True)
+            handle = receiver.add_magnet(identity, entry.magnet, dest)
+
+            def progress():
+                sender.poll()
+                receiver.poll()
+                receiver.connect([sender.overlay_endpoint])
+                return seed.status().is_seeding and handle.status().has_metadata
+
+            wait_for(progress, timeout=40)
+            assert handle.status().total_payload_download == 0
+            assert receiver.accept_metadata(identity, entry)
+            assert receiver.metadata_audit[identity]["payload_before_validation"] == 0
+            wait_for(lambda: progress() and handle.status().is_seeding, timeout=40)
+            assert handle.status().total_payload_download > 0
+            wait_for(lambda: progress() and receiver.flushed_for_read(identity, handle), timeout=20)
+            assert verify_pieces(metadata.read_bytes(), dest / visible.name)
+            assert sha256(dest / visible.name) == sha256(visible)
+        finally:
+            receiver.close()
     finally:
-        receiver.close()
-        source.close()
+        sender.close()
