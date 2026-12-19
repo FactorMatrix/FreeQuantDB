@@ -58,7 +58,7 @@ final class EasyTierHostProfileFiles {
     }
 
     String name(Object value) {
-        return (String) rules.handle("network.display_name", Collections.singletonMap("value", value));
+        return (String) rules.networkDisplayName(Collections.singletonMap("value", value));
     }
 
     @SuppressWarnings("unchecked")
@@ -67,7 +67,7 @@ final class EasyTierHostProfileFiles {
     }
 
     Object summary(Map<String, Object> config) {
-        return rules.handle("network.public_summary", Collections.singletonMap("config", config));
+        return rules.networkPublicSummary(Collections.singletonMap("config", config));
     }
 
     Object request(String action, Map<String, Object> input, String platform) {
@@ -77,7 +77,7 @@ final class EasyTierHostProfileFiles {
         facts.put("platform", platform);
         if (input.containsKey("role")) facts.put("role", input.get("role"));
         facts.put("canGenerate", input.get("profile") instanceof Map<?, ?> p && !p.containsKey("credentials"));
-        return rules.handle("network.profile_request", facts);
+        return rules.networkProfileRequest(facts);
     }
 
     String roleError(Map<String, Object> profile, String role) {
@@ -85,11 +85,11 @@ final class EasyTierHostProfileFiles {
         facts.put("fields", List.copyOf(profile.keySet()));
         facts.put("public", Boolean.TRUE.equals(profile.get("public_network")));
         facts.put("role", role);
-        return (String) rules.handle("network.role_error", facts);
+        return (String) rules.networkRoleError(facts);
     }
 
     String configError(Map<String, Object> p, Map<String, Object> publicInfo) {
-        return (String) rules.handle("network.configuration_error", Map.of(
+        return (String) rules.networkConfigurationError(Map.of(
                 "public", Boolean.TRUE.equals(p.get("public_network")),
                 "subnet", publicInfo != null && publicInfo.containsKey("ipv4_subnet"),
                 "available", publicInfo != null && publicInfo.get("bootstrap") instanceof List<?> list && !list.isEmpty(),
@@ -101,10 +101,10 @@ final class EasyTierHostProfileFiles {
                                  boolean requireBootstrap, boolean named, boolean resolve) throws IOException {
         var p = new LinkedHashMap<>(profile);
         if (named) p.putIfAbsent("instance_dir", directory.getParent().toString());
-        Object mode = rules.handle("network.profile_form", Map.of("profile", p));
+        Object mode = rules.networkProfileForm(Map.of("profile", p));
         if (p.containsKey("package")) {
             try {
-                manifest.handle("manifest.identity", Map.of("path", p.get("package")));
+                manifest.manifestIdentity(Map.of("path", p.get("package")));
             } catch (IllegalArgumentException error) {
                 throw new IllegalArgumentException("下载包需要填写目录中 .parquet.json 描述符的相对路径。");
             }
@@ -123,14 +123,14 @@ final class EasyTierHostProfileFiles {
                 p.put("public_config", publicInfo);
             }
         } else {
-            rules.handle("network.virtual_ip", Map.of("value", p.get("virtual_ip")));
+            rules.virtualIp(Map.of("value", p.get("virtual_ip")));
             boolean usePublic = Boolean.TRUE.equals(p.get("public_bootstrap"));
-            var endpoints = new ArrayList<>((List<?>) rules.handle("network.bootstrap", Map.of(
+            var endpoints = new ArrayList<>((List<?>) rules.networkBootstrap(Map.of(
                     "endpoints", p.getOrDefault("bootstrap", List.of()), "allowEmpty", usePublic)));
             if (usePublic && publicInfo != null && publicInfo.get("bootstrap") instanceof List<?> extras && !extras.isEmpty()) {
                 var combined = new ArrayList<Object>(endpoints);
                 combined.addAll(extras);
-                p.put("bootstrap", rules.handle("network.bootstrap", Map.of("endpoints", combined)));
+                p.put("bootstrap", rules.networkBootstrap(Map.of("endpoints", combined)));
             } else {
                 p.put("bootstrap", endpoints);
             }
@@ -149,7 +149,7 @@ final class EasyTierHostProfileFiles {
     }
 
     byte[] credentials(Map<String, Object> auth) throws IOException {
-        rules.handle("network.host_auth", Map.of("fields", List.copyOf(auth.keySet()),
+        rules.networkHostAuth(Map.of("fields", List.copyOf(auth.keySet()),
                 "text", auth.values().stream().allMatch(NetworkProfiles::text)));
         var document = new StringBuilder();
         append(document, "network_name", auth.get("network_name"));

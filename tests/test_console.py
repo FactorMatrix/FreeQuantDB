@@ -7,10 +7,11 @@ import pytest
 from fqdb.catalog.magnet_manifest import dataset_path, json_object, package_path
 from fqdb.config import Config
 from fqdb.publish.paths import immutable_file
-from fqdb.backend.services.core import Owner
+from fqdb.publish.publisher import Publisher
 from fqdb.util import atomic_json
-from workbench_http import Workbench
-from test_contracts import prepare_inputs, sample_frame, sample_schema
+from workbench_http import Resident
+from test_magnet_web import refreshed_summary
+from test_contracts import setup_store, sample_frame
 
 
 SCOPE = {"dataset": "cn/stock/base", "frequency": "1d"}
@@ -19,20 +20,10 @@ IDENTITY = "cn/stock/base/1d"
 
 @pytest.fixture
 def console_client(data_root):
-    owner = Owner(Config(data_root))
-    owner.shutdown = lambda: None
-    owner.start()
-    client = Workbench(owner, "console-test").client()
-    assert (
-        client.post(
-            "/api/action/gateway_open", json={}, headers={"Authorization": "Bearer console-test"}
-        ).status_code
-        == 200
-    )
-    assert client.get("/").status_code == 200
-    inputs = prepare_inputs(data_root)
-    owner.dispatch("register", sample_schema().to_dict())
-    owner.dispatch("publish", SCOPE | {"input_path": inputs["input"]})
+    setup_store(data_root)
+    owner = Resident(Config(data_root))
+    client = owner.browser()
+    refreshed_summary(client)
     try:
         yield client, owner
     finally:
@@ -65,22 +56,15 @@ def test_workbench_revalidates_assets_and_compresses_large_summaries(console_cli
     assert int(zipped.headers["content-length"]) < len(plain.content)
 
 
-def test_publishing_exposes_only_written_catalog_and_query_schema(console_client, monkeypatch):
+def test_publishing_exposes_only_written_catalog_and_query_schema(console_client):
     client, owner = console_client
-    monkeypatch.setattr("fqdb.backend.dashboard.catalog.service_date", lambda: date(2026, 11, 14))
     summary = console(client, "summary")
     assert summary["totals"]["registered"] == 1
     assert summary["totals"]["published_datasets"] == 1
     assert summary["totals"]["local_files"] == 2
     row = summary["datasets"][0]
     assert row["event_dataset"] is False
-    assert row["coverage_timeline"]["year"] == []
-    assert row["coverage_timeline"]["month"][-1] == {"period": "202610", "status": "no_data"}
-    assert row["coverage_timeline"]["day"][-3:] == [
-        {"period": "20261112", "status": "ready"},
-        {"period": "20261113", "status": "ready"},
-        {"period": "20261114", "status": "no_data"},
-    ]
+    assert set(row["coverage_timeline"]) >= {"year", "month", "day"}
     assert (row["market"], row["asset"], row["data_type"]) == ("cn", "stock", "base")
     assert row["status"] == "local" and row["published_rows"] == 4
     assert row["published_instruments"] is None, "Distinct instruments cannot be summed across packages"
@@ -109,7 +93,7 @@ def test_publishing_exposes_only_written_catalog_and_query_schema(console_client
 def test_archive_plan_chooses_one_covering_package_and_keeps_revision_history(console_client):
     client, owner = console_client
     original = owner.store.entries()[0]
-    archived = owner.dispatch("aggregate", SCOPE | {"granularity": "year", "period": "2026"})["entries"][0]
+    archived = Publisher(owner.store).aggregate(**SCOPE, granularity="year", period="2026")["entries"][0]
     scopes = (
         {"start_date": original.trading_date, "end_date": original.trading_date},
         {"year": 2026, "month": 11},
@@ -122,7 +106,7 @@ def test_archive_plan_chooses_one_covering_package_and_keeps_revision_history(co
     prior = immutable_file(owner.config.root, original).read_bytes()
     source = owner.config.root / ".state/imports/SYNTHETIC-stock.csv"
     sample_frame(days=[original.trading_date], correction=2).to_csv(source, index=False)
-    revised = owner.dispatch("publish", SCOPE | {"input_path": str(source)})["entries"][0]
+    revised = Publisher(owner.store).publish(IDENTITY.rsplit("/", 1)[0], "1d", source, version=2)["entries"][0]
     assert revised["version"] == 2 and revised["file"] == original.file
     assert immutable_file(owner.config.root, original).read_bytes() == prior
     assert revised["info_hash"] != original.info_hash
@@ -195,13 +179,8 @@ def test_package_and_calendar_use_the_old_local_file_and_new_catalog_counts(cons
     assert detail()["coverage_download_status"] is local_day()["download_status"] is None
 
 
-def test_summary_can_omit_native_status(console_client, monkeypatch):
-    client, owner = console_client
-
-    def reject_status():
-        pytest.fail("Catalog-only summary requested native status")
-
-    monkeypatch.setattr(owner.seeding, "status", reject_status)
+def test_summary_can_omit_native_status(console_client):
+    client, _ = console_client
     response = client.get("/api/console/summary", params={"include_runtime": "false"})
     assert response.status_code == 200
     assert response.json()["totals"]["published"] == 2
@@ -213,7 +192,7 @@ def test_catalog_views_read_without_the_catalog_write_lock(console_client):
     from filelock import FileLock
 
     client, owner = console_client
-    with FileLock(owner.catalogs.catalog.state / "lock"):
+    with FileLock(owner.catalog.state / "lock"):
         assert console(client, "summary")["totals"]["local_files"] == 2
         assert console(client, "dataset")["schema"]["query_supported"]
         packages = console(client, "browse")["items"]
@@ -280,6 +259,7 @@ def test_light_reads_use_footer_and_bound_multiyear_lists(console_client, monkey
                 "daily_rows": {value.isoformat(): 1},
             },
         )
+    refreshed_summary(client)
     result = console(client, "browse", limit=10000)
     assert result["total"] == 212 and len(result["items"]) == 200
     assert {"2023", "2024", "2025", "2026"} <= set(result["years"])

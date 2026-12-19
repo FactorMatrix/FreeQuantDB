@@ -1,5 +1,7 @@
 package org.freequantdb.interfaces.sdk;
 
+import org.freequantdb.modules.publication.service.PublicationCodec;
+
 import java.io.IOException;
 import java.io.PrintStream;
 import java.util.Map;
@@ -12,18 +14,17 @@ import org.springframework.stereotype.Component;
 
 /** Private SDK pipe for the caller-supplied publication codec. Never connected by service run. */
 @Component
-public final class PublicationBridge {
+public final class PublicationBridge implements PublicationCodec {
     private final ObjectMapper mapper;
     private final AtomicLong sequence = new AtomicLong();
     private final ConcurrentHashMap<String, CompletableFuture<Reply>> waiting = new ConcurrentHashMap<>();
     private volatile PrintStream pipe;
-    public record Reply(int status, Object value) {}
 
     public PublicationBridge(ObjectMapper mapper) { this.mapper = mapper; }
 
     public void connect(PrintStream output) { pipe = output; }
 
-    public Reply invoke(Map<String, ?> arguments) throws IOException {
+    @Override public Reply invoke(Map<String, ?> arguments) throws IOException {
         String id = "!" + sequence.incrementAndGet();
         var future = new CompletableFuture<Reply>();
         waiting.put(id, future);

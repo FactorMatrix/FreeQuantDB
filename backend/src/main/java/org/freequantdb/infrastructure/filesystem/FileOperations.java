@@ -1,7 +1,9 @@
 package org.freequantdb.infrastructure.filesystem;
 
+import java.util.concurrent.CompletableFuture;
+
 import org.freequantdb.common.jobs.AsyncOperations;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 
 import org.springframework.stereotype.Service;
 
@@ -28,11 +30,25 @@ import java.util.Set;
 
 /** Atomic snapshot installation, including a verified cross-filesystem copy. */
 @Service
-public class FileOperations implements ManagementDomain {
+public class FileOperations {
     private final AsyncOperations jobs;
     public FileOperations(AsyncOperations jobs) { this.jobs = jobs; }
-    @Override public Set<String> operations() { return Set.of("files.install_immutable", "files.atomic_link"); }
-    @Override public Object handle(String operation, Map<String, Object> args) {
+
+    @SdkOperation("files.install_immutable")
+    public CompletableFuture<Map<String,Object>> filesInstallImmutable(Map<String, Object> args) {
+        return fileOperations(Step.INSTALL_IMMUTABLE, args);
+    }
+
+    @SdkOperation("files.atomic_link")
+    public CompletableFuture<Map<String,Object>> filesAtomicLink(Map<String, Object> args) {
+        return fileOperations(Step.ATOMIC_LINK, args);
+    }
+
+    private enum Step {
+        INSTALL_IMMUTABLE, ATOMIC_LINK
+    }
+
+    private CompletableFuture<Map<String,Object>> fileOperations(Step operation, Map<String, Object> args) {
         if (!(args.get("source") instanceof String source) || source.isEmpty()
                 || !(args.get("destination") instanceof String destination) || destination.isEmpty()
                 || !(args.get("verify_copy") instanceof Boolean verify))
@@ -40,7 +56,7 @@ public class FileOperations implements ManagementDomain {
         Path from = Path.of(source).toAbsolutePath(), to = Path.of(destination).toAbsolutePath();
         return jobs.submit(() -> {
             try {
-                if (operation.equals("files.atomic_link")) atomicLink(from, to, verify);
+                if (operation == Step.ATOMIC_LINK) atomicLink(from, to, verify);
                 else installImmutable(from, to, verify);
                 return Map.of("status", "ok");
             } catch (IOException error) {

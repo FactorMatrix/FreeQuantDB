@@ -1,8 +1,10 @@
 package org.freequantdb.modules.easytier.service;
 
+import java.util.concurrent.CompletableFuture;
+
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.infrastructure.network.NetworkProfiles;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 
 import org.springframework.stereotype.Service;
 
@@ -23,7 +25,7 @@ import static org.freequantdb.modules.easytier.service.EasyTierHostProfileFiles.
 
 /** Stores the editable host and isolated CLI profiles. Management reads never open a referenced credential. */
 @Service
-final class EasyTierManagedNetworks implements ManagementDomain {
+public final class EasyTierManagedNetworks {
     private static final String PREFIX = "easytier-network-";
     private static final String UNREADABLE = "当前组网配置无法读取或格式有误，可重新填写并保存。";
     private final EasyTierHostProfileFiles files;
@@ -36,12 +38,47 @@ final class EasyTierManagedNetworks implements ManagementDomain {
         this.jobs = jobs;
     }
 
-    @Override public Set<String> operations() {
-        return Set.of("easytier.isolated_load", "easytier.managed_get", "easytier.managed_save",
-                "easytier.network_list", "easytier.network_get", "easytier.network_save", "easytier.host_load");
+    @SdkOperation("easytier.isolated_load")
+    public CompletableFuture<Map<String,Object>> isolatedLoad(Map<String, Object> args) {
+        return easyTierManagedNetworks(Step.ISOLATED_LOAD, args);
     }
 
-    @Override public Object handle(String operation, Map<String, Object> args) {
+    @SdkOperation("easytier.managed_get")
+    public CompletableFuture<Map<String,Object>> managedGet(Map<String, Object> args) {
+        return easyTierManagedNetworks(Step.MANAGED_GET, args);
+    }
+
+    @SdkOperation("easytier.managed_save")
+    public CompletableFuture<Map<String,Object>> managedSave(Map<String, Object> args) {
+        return easyTierManagedNetworks(Step.MANAGED_SAVE, args);
+    }
+
+    @SdkOperation("easytier.network_list")
+    public CompletableFuture<Map<String,Object>> networkList(Map<String, Object> args) {
+        return easyTierManagedNetworks(Step.NETWORK_LIST, args);
+    }
+
+    @SdkOperation("easytier.network_get")
+    public CompletableFuture<Map<String,Object>> networkGet(Map<String, Object> args) {
+        return easyTierManagedNetworks(Step.NETWORK_GET, args);
+    }
+
+    @SdkOperation("easytier.network_save")
+    public CompletableFuture<Map<String,Object>> networkSave(Map<String, Object> args) {
+        return easyTierManagedNetworks(Step.NETWORK_SAVE, args);
+    }
+
+    @SdkOperation("easytier.host_load")
+    public CompletableFuture<Map<String,Object>> hostLoad(Map<String, Object> args) {
+        return easyTierManagedNetworks(Step.HOST_LOAD, args);
+    }
+
+    enum Step {
+        ISOLATED_LOAD, MANAGED_GET, MANAGED_SAVE, NETWORK_LIST,
+        NETWORK_GET, NETWORK_SAVE, HOST_LOAD
+    }
+
+    private CompletableFuture<Map<String,Object>> easyTierManagedNetworks(Step operation, Map<String, Object> args) {
         return jobs.submit(() -> {
             try {
                 return Map.of("value", execute(operation, args));
@@ -65,8 +102,8 @@ final class EasyTierManagedNetworks implements ManagementDomain {
         boolean windows() { return platform.equals("win32"); }
     }
 
-    Object execute(String operation, Map<String, Object> args) throws IOException, InterruptedException {
-        if (operation.equals("easytier.isolated_load")) {
+    Object execute(Step operation, Map<String, Object> args) throws IOException, InterruptedException {
+        if (operation == Step.ISOLATED_LOAD) {
             Path path = Path.of((String) args.get("path")).toRealPath();
             var profile = files.read(path).profile();
             var publicInfo = Boolean.TRUE.equals(profile.get("public_bootstrap")) || Boolean.TRUE.equals(profile.get("public_network"))
@@ -78,8 +115,8 @@ final class EasyTierManagedNetworks implements ManagementDomain {
         var c = new Context(directory, args.get("hosts") instanceof String path ? Path.of(path) : null,
                 platform, (String) args.get("interpreter"));
         var input = object(args.get("input"));
-        if (operation.equals("easytier.network_list") && !input.isEmpty()) throw new IllegalArgumentException("读取本机组网列表无需提交参数。");
-        if (operation.equals("easytier.network_list") && !c.linux() && !c.windows()) return Map.of("networks", List.of(), "supported", false);
+        if ((operation == Step.NETWORK_LIST) && !input.isEmpty()) throw new IllegalArgumentException("读取本机组网列表无需提交参数。");
+        if ((operation == Step.NETWORK_LIST) && !c.linux() && !c.windows()) return Map.of("networks", List.of(), "supported", false);
         try {
             EasyTierPrivateFiles.directory(directory);
         } catch (IOException error) {
@@ -87,16 +124,16 @@ final class EasyTierManagedNetworks implements ManagementDomain {
         }
         var publicInfo = files.publicAt(directory);
         return switch (operation) {
-            case "easytier.managed_get", "easytier.managed_save" -> managed(operation.endsWith("_save"), c, input, publicInfo);
-            case "easytier.network_list" -> listing(c, publicInfo);
-            case "easytier.network_get", "easytier.host_load" -> {
+            case MANAGED_GET, MANAGED_SAVE -> managed(operation == Step.MANAGED_SAVE, c, input, publicInfo);
+            case NETWORK_LIST -> listing(c, publicInfo);
+            case NETWORK_GET, HOST_LOAD -> {
                 if (!input.keySet().equals(Set.of("id"))) throw new IllegalArgumentException("请选择本机组网。");
                 if (!c.linux() && !c.windows()) throw new IllegalArgumentException("EasyTier 组网管理需要 Linux 或 Windows。");
                 String id = id(input.get("id"));
                 Document doc = network(c, id);
-                yield operation.equals("easytier.network_get") ? view(c, doc, id, publicInfo) : loadHost(c, doc, id, publicInfo);
+                yield (operation == Step.NETWORK_GET) ? view(c, doc, id, publicInfo) : loadHost(c, doc, id, publicInfo);
             }
-            case "easytier.network_save" -> save(c, input, publicInfo);
+            case NETWORK_SAVE -> save(c, input, publicInfo);
             default -> throw new IllegalArgumentException("Unknown EasyTier profile operation");
         };
     }
@@ -251,7 +288,7 @@ final class EasyTierManagedNetworks implements ManagementDomain {
         var p = files.validate(doc.profile(), c.directory(), publicInfo, true, true, !c.windows());
         Path credentials = Path.of((String) p.get("credentials"));
         if (c.windows()) {
-            credentials = Path.of((String) auth.handle("easytier.local_path", Map.of("value", credentials.normalize().toString())));
+            credentials = Path.of((String) auth.easytierLocalPath(Map.of("value", credentials.normalize().toString())));
             if (credentials.getFileName().toString().equals("easytier-auth-" + id + ".toml")) {
                 Path privateDir = c.privateHosts().resolve(id);
                 EasyTierPrivateFiles.secure(privateDir);

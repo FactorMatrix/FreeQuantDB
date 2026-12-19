@@ -8,7 +8,7 @@ class GatewayPolicyTest {
     private final GatewayPolicy policy = new GatewayPolicy();
 
     private int status(String path, boolean authenticated) {
-        var result = (Map<?,?>) policy.handle("gateway.access", Map.of(
+        var result = (Map<?,?>) policy.gatewayAccess(Map.of(
                 "path", path, "host", "127.0.0.1", "peer", "127.0.0.1",
                 "container", true, "authenticated", authenticated));
         return (int) result.get("status");

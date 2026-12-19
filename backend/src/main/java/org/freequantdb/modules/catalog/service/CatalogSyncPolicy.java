@@ -1,6 +1,6 @@
 package org.freequantdb.modules.catalog.service;
 
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.catalog.model.CatalogManifest;
 
 import static org.freequantdb.modules.catalog.model.CatalogManifest.require;
@@ -12,56 +12,60 @@ import java.util.*;
 
 /** Decide which advertised versions an official feed or an independent mirror may change. */
 @Service
-public class CatalogSyncPolicy implements ManagementDomain {
-    public Set<String> operations() {
-        return Set.of(
-                "catalog.merge",
-                "catalog.root_files",
-                "catalog.manual_root",
-                "catalog.retire",
-                "catalog.labels",
-                "catalog.identities",
-                "catalog.resolve",
-                "catalog.range");
+public class CatalogSyncPolicy {
+
+    public Object catalogMerge(Map<String, Object> a) {
+        return merge(a);
     }
 
-    public Object handle(String op, Map<String, Object> a) {
-        return switch (op) {
-            case "catalog.merge" -> merge(a);
-            case "catalog.root_files" -> rootFiles(a);
-            case "catalog.manual_root" -> manualRoot(a);
-            case "catalog.retire" -> retire(a);
-            case "catalog.labels" -> labels(a);
-            case "catalog.identities" -> {
-                var seen = new HashSet<>();
-                for (var p : CatalogPresentation.objects(a, "packages"))
-                    require(
-                            seen.add(p.get("id")),
-                            "Multiple package paths use one magnet identity: " + p.get("path"));
-                yield true;
-            }
-            case "catalog.resolve" -> {
-                var scopes =
-                        CatalogPresentation.objects(a, "indexes").stream()
-                                .filter(
-                                        i ->
-                                                a.get("dataset") == null
-                                                        || a.get("dataset")
-                                                                .equals(i.get("dataset")))
-                                .filter(
-                                        i ->
-                                                a.get("frequency") == null
-                                                        || a.get("frequency")
-                                                                .equals(i.get("frequency")))
-                                .toList();
-                require(!scopes.isEmpty(), "当前目录没有符合条件的数据集，请指定数据集和频率。");
-                require(scopes.size() == 1, "目录有多个匹配的数据集，请选择数据集和频率。");
-                yield scopes.get(0).get("scope");
-            }
-            case "catalog.range" -> range(a);
-            default ->
-                    throw new IllegalArgumentException("Unknown catalog synchronization operation");
-        };
+    public Object catalogRootFiles(Map<String, Object> a) {
+        return rootFiles(a);
+    }
+
+    public Object catalogManualRoot(Map<String, Object> a) {
+        return manualRoot(a);
+    }
+
+    public Object catalogRetire(Map<String, Object> a) {
+        return retire(a);
+    }
+
+    public Object catalogLabels(Map<String, Object> a) {
+        return labels(a);
+    }
+
+    public Object catalogIdentities(Map<String, Object> a) {
+        var seen = new HashSet<>();
+        for (var p : CatalogPresentation.objects(a, "packages"))
+            require(
+                    seen.add(p.get("id")),
+                    "Multiple package paths use one magnet identity: " + p.get("path"));
+        return true;
+    }
+
+    @SdkOperation("catalog.resolve")
+    public Object catalogResolve(Map<String, Object> a) {
+        var scopes =
+                CatalogPresentation.objects(a, "indexes").stream()
+                        .filter(
+                                i ->
+                                        a.get("dataset") == null
+                                                || a.get("dataset")
+                                                        .equals(i.get("dataset")))
+                        .filter(
+                                i ->
+                                        a.get("frequency") == null
+                                                || a.get("frequency")
+                                                        .equals(i.get("frequency")))
+                        .toList();
+        require(!scopes.isEmpty(), "当前目录没有符合条件的数据集，请指定数据集和频率。");
+        require(scopes.size() == 1, "目录有多个匹配的数据集，请选择数据集和频率。");
+        return scopes.get(0).get("scope");
+    }
+
+    @SdkOperation("catalog.range")
+    public Object catalogRange(Map<String, Object> a) {
+        return range(a);
     }
 
     /** Track editable default-source root files without overwriting local edits. */

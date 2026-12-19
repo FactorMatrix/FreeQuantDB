@@ -1,10 +1,12 @@
 package org.freequantdb.modules.query.service;
 
+import org.freequantdb.modules.market.service.MarketDefinitions;
+
 import org.freequantdb.common.jobs.AsyncOperations;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.catalog.service.ScopeBounds;
 
-import static org.freequantdb.modules.query.service.AuditCoverage.*;
+import static org.freequantdb.modules.market.service.AuditCoverage.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -22,7 +24,7 @@ import java.util.*;
 
 /** Normalize primary keys, retain signed source-date evidence and grade native DataFrame input. */
 @Service
-public class FrameQuality implements ManagementDomain {
+public class FrameQuality {
     private final MarketDefinitions definitions;
     private final ObjectMapper mapper;
     private final AsyncOperations jobs;
@@ -33,14 +35,13 @@ public class FrameQuality implements ManagementDomain {
         this.jobs = jobs;
     }
 
-    @Override
-    public Set<String> operations() {
-        return Set.of("frame_quality.shape", "frame_quality.inspect");
+    @SdkOperation("frame_quality.shape")
+    public String frameQualityShape(Map<String, Object> args) {
+        return shape(args);
     }
 
-    @Override
-    public Object handle(String operation, Map<String, Object> args) {
-        if (operation.equals("frame_quality.shape")) return shape(args);
+    @SdkOperation("frame_quality.inspect")
+    public java.util.concurrent.CompletableFuture<Map<String,Object>> frameQualityInspect(Map<String, Object> args) {
         return jobs.submit(
                 () -> {
                     try {

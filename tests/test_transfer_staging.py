@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from fqdb.backend.services.core import Owner
+from workbench_http import Resident
 from fqdb.backend.spring import wait_native_job
 from fqdb.bt.torrents import create_metadata, torrent_cache_path
 from fqdb.catalog.models import Entry
@@ -16,7 +16,7 @@ from gateway_helpers import loopback_config
 
 
 def test_transfer_preparation_preserves_detached_and_resumed_bytes(data_root):
-    owner = Owner(loopback_config(data_root / "SYNTHETIC-staging-root"))
+    owner = Resident(loopback_config(data_root / "SYNTHETIC-staging-root"))
     try:
         source = data_root / "20261118.parquet"
         source.write_bytes(b"synthetic local package" * 1024)

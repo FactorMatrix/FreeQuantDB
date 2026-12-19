@@ -1,7 +1,7 @@
 package org.freequantdb.modules.easytier.service;
 
 import org.freequantdb.common.jobs.AsyncOperations;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
@@ -35,7 +35,7 @@ import static org.freequantdb.modules.easytier.service.LinuxNamespaceCommands.te
 
 /** Own the privileged Linux namespace, its fail-closed NAT, and public swarm refresh. */
 @Service
-public final class EasyTierNamespace implements ManagementDomain {
+public final class EasyTierNamespace {
     private static final String TABLE = "fqdb_easytier";
     static final String TUN = "fqdbtun0";
     static final String REVOKE = "flush set inet " + TABLE + " bt\nflush set inet " + TABLE + " peer\n";
@@ -58,21 +58,73 @@ public final class EasyTierNamespace implements ManagementDomain {
         this.jobs = jobs;
     }
 
-    @Override
-    public Set<String> operations() {
-        return Set.of("easytier.namespace_start", "easytier.namespace_stop", "easytier.namespace_check",
-                "easytier.namespace_wait_core", "easytier.namespace_tun", "easytier.namespace_flush_tun",
-                "easytier.namespace_swarm", "easytier.namespace_worker_start", "easytier.namespace_worker_enable",
-                "easytier.namespace_worker_get", "easytier.namespace_worker_stop");
+    @SdkOperation("easytier.namespace_start")
+    public Object namespaceStart(Map<String, Object> args) {
+        return easyTierNamespace(Step.NAMESPACE_START, args);
     }
 
-    @Override
-    public Object handle(String operation, Map<String, Object> args) {
-        if (operation.equals("easytier.namespace_check")) {
+    @SdkOperation("easytier.namespace_stop")
+    public Object namespaceStop(Map<String, Object> args) {
+        return easyTierNamespace(Step.NAMESPACE_STOP, args);
+    }
+
+    @SdkOperation("easytier.namespace_check")
+    public Object namespaceCheck(Map<String, Object> args) {
+        return easyTierNamespace(Step.NAMESPACE_CHECK, args);
+    }
+
+    @SdkOperation("easytier.namespace_wait_core")
+    public Object namespaceWaitCore(Map<String, Object> args) {
+        return easyTierNamespace(Step.NAMESPACE_WAIT_CORE, args);
+    }
+
+    @SdkOperation("easytier.namespace_tun")
+    public Object namespaceTun(Map<String, Object> args) {
+        return easyTierNamespace(Step.NAMESPACE_TUN, args);
+    }
+
+    @SdkOperation("easytier.namespace_flush_tun")
+    public Object namespaceFlushTun(Map<String, Object> args) {
+        return easyTierNamespace(Step.NAMESPACE_FLUSH_TUN, args);
+    }
+
+    @SdkOperation("easytier.namespace_swarm")
+    public Object namespaceSwarm(Map<String, Object> args) {
+        return easyTierNamespace(Step.NAMESPACE_SWARM, args);
+    }
+
+    @SdkOperation("easytier.namespace_worker_start")
+    public Object namespaceWorkerStart(Map<String, Object> args) {
+        return easyTierNamespace(Step.NAMESPACE_WORKER_START, args);
+    }
+
+    @SdkOperation("easytier.namespace_worker_enable")
+    public Object namespaceWorkerEnable(Map<String, Object> args) {
+        return easyTierNamespace(Step.NAMESPACE_WORKER_ENABLE, args);
+    }
+
+    @SdkOperation("easytier.namespace_worker_get")
+    public Object namespaceWorkerGet(Map<String, Object> args) {
+        return easyTierNamespace(Step.NAMESPACE_WORKER_GET, args);
+    }
+
+    @SdkOperation("easytier.namespace_worker_stop")
+    public Object namespaceWorkerStop(Map<String, Object> args) {
+        return easyTierNamespace(Step.NAMESPACE_WORKER_STOP, args);
+    }
+
+    enum Step {
+        NAMESPACE_START, NAMESPACE_STOP, NAMESPACE_CHECK, NAMESPACE_WAIT_CORE,
+        NAMESPACE_TUN, NAMESPACE_FLUSH_TUN, NAMESPACE_SWARM, NAMESPACE_WORKER_START,
+        NAMESPACE_WORKER_ENABLE, NAMESPACE_WORKER_GET, NAMESPACE_WORKER_STOP
+    }
+
+    private Object easyTierNamespace(Step operation, Map<String, Object> args) {
+        if (operation == Step.NAMESPACE_CHECK) {
             network(args).check();
             return true;
         }
-        if (operation.equals("easytier.namespace_worker_get")) return network(args).workerStatus();
+        if (operation == Step.NAMESPACE_WORKER_GET) return network(args).workerStatus();
         return jobs.submit(operations, () -> {
             try {
                 return execute(operation, args);
@@ -85,26 +137,26 @@ public final class EasyTierNamespace implements ManagementDomain {
         });
     }
 
-    Map<String, Object> execute(String operation, Map<String, Object> args) throws IOException, InterruptedException {
-        if (operation.equals("easytier.namespace_start")) return start(args);
-        if (operation.equals("easytier.namespace_stop")) {
+    Map<String, Object> execute(Step operation, Map<String, Object> args) throws IOException, InterruptedException {
+        if (operation == Step.NAMESPACE_START) return start(args);
+        if (operation == Step.NAMESPACE_STOP) {
             Network old = networks.remove(args.get("id"));
             if (old != null) old.close();
             return Map.of();
         }
         Network network = network(args);
         switch (operation) {
-            case "easytier.namespace_wait_core" -> {
+            case NAMESPACE_WAIT_CORE -> {
                 return Map.of("address", network.waitCore((String) args.get("core"), Math.toIntExact(((Number) args.get("pid")).longValue()),
                         EasyTierProcess.subnet(args.get("subnet")), Boolean.TRUE.equals(args.get("dhcp"))));
             }
-            case "easytier.namespace_tun" -> network.inside(5, "ip", "tuntap", "add", "dev", TUN, "mode", "tun");
-            case "easytier.namespace_flush_tun" -> network.inside(5, "ip", "-4", "address", "flush", "dev", TUN);
-            case "easytier.namespace_swarm" -> network.startSwarm(EasyTierProcess.path(args.get("cli")),
+            case NAMESPACE_TUN -> network.inside(5, "ip", "tuntap", "add", "dev", TUN, "mode", "tun");
+            case NAMESPACE_FLUSH_TUN -> network.inside(5, "ip", "-4", "address", "flush", "dev", TUN);
+            case NAMESPACE_SWARM -> network.startSwarm(EasyTierProcess.path(args.get("cli")),
                     EasyTierProcess.subnet(args.get("subnet")), (String) args.get("hostname"));
-            case "easytier.namespace_worker_start" -> { return network.startWorker(args); }
-            case "easytier.namespace_worker_enable" -> { return network.enableWorker(args); }
-            case "easytier.namespace_worker_stop" -> network.stopWorker();
+            case NAMESPACE_WORKER_START -> { return network.startWorker(args); }
+            case NAMESPACE_WORKER_ENABLE -> { return network.enableWorker(args); }
+            case NAMESPACE_WORKER_STOP -> network.stopWorker();
             default -> throw new IllegalArgumentException("Unknown EasyTier isolated network operation");
         }
         return Map.of();
@@ -123,7 +175,7 @@ public final class EasyTierNamespace implements ManagementDomain {
         if (!"Linux".equals(System.getProperty("os.name")) || EasyTierPrivateFiles.Linux.INSTANCE.geteuid() != 0) {
             throw new IllegalArgumentException("Creating an isolated EasyTier network requires Linux network administrator privileges");
         }
-        String address = (String) policy.handle("easytier.isolation_address", Map.of("address", args.get("address")));
+        String address = (String) policy.isolationAddress(Map.of("address", args.get("address")));
         Path state = EasyTierProcess.path(args.get("state"));
         if (!Path.of("/run").equals(state.getParent()) || !state.getFileName().toString().matches("fqdb-et-[a-zA-Z0-9_-]+")) {
             throw new IllegalArgumentException("Invalid EasyTier runtime directory");
@@ -204,7 +256,7 @@ public final class EasyTierNamespace implements ManagementDomain {
         void start() throws IOException, InterruptedException {
             Object observed = mapper.readValue(commands.run(
                     List.of(tools.get("ip"), "-j", "-4", "route", "show", "scope", "link"), null, 10), Object.class);
-            exclusions = (List<?>) policy.handle("easytier.isolation_exclusions", Map.of("routes", observed));
+            exclusions = (List<?>) policy.isolationExclusions(Map.of("routes", observed));
             commands.run(List.of(tools.get("ip"), "netns", "add", name), null, 10);
             created = true;
             namespace = Path.of("/run/netns", name);
@@ -258,7 +310,7 @@ public final class EasyTierNamespace implements ManagementDomain {
         }
 
         String rules(String ip) {
-            return (String) policy.handle("easytier.isolation_rules", Map.of("address", ip, "excluded", exclusions));
+            return (String) policy.isolationRules(Map.of("address", ip, "excluded", exclusions));
         }
 
         synchronized void revoke() throws IOException, InterruptedException {
@@ -274,7 +326,7 @@ public final class EasyTierNamespace implements ManagementDomain {
         synchronized void allowPeers(Object peers) throws IOException, InterruptedException {
             try {
                 check();
-                nft((String) policy.handle("easytier.isolation_peers", Map.of("peers", peers)));
+                nft((String) policy.isolationPeers(Map.of("peers", peers)));
             } catch (IOException | InterruptedException | RuntimeException failure) {
                 revoke();
                 throw failure;
@@ -291,11 +343,10 @@ public final class EasyTierNamespace implements ManagementDomain {
                 observed.put("address", address);
                 observed.put("port", port);
                 observed.put("owner", owner);
-                policy.handle("easytier.isolation_confirm_listener", observed);
-                nft((String) policy.handle("easytier.isolation_port", Map.of("port", port)));
+                policy.isolationConfirmListener(observed);
+                nft((String) policy.isolationPort(Map.of("port", port)));
                 Object objects = mapper.readTree(inside(10, "nft", "-n", "-j", "list", "table", "inet", TABLE)).get("nftables");
-                policy.handle("easytier.isolation_confirm_policy",
-                        Map.of("objects", mapper.convertValue(objects, List.class), "port", port));
+                policy.isolationConfirmPolicy(Map.of("objects", mapper.convertValue(objects, List.class), "port", port));
             } catch (IOException | InterruptedException | RuntimeException failure) {
                 revoke();
                 throw failure;
@@ -320,7 +371,7 @@ public final class EasyTierNamespace implements ManagementDomain {
                     if (!insideSubnet(leased, subnet)) {
                         throw new IllegalArgumentException("EasyTier obtained an IPv4 address outside the configured public network");
                     }
-                    String checked = (String) policy.handle("easytier.isolation_address", Map.of("address", leased));
+                    String checked = (String) policy.isolationAddress(Map.of("address", leased));
                     nft("delete table inet " + TABLE + "\n" + rules(checked));
                     address = checked;
                 }
@@ -338,8 +389,7 @@ public final class EasyTierNamespace implements ManagementDomain {
             for (;;) {
                 check();
                 String listing = inside(3, "ss", "-Hlnpt", "sport = :15888");
-                if (Boolean.TRUE.equals(policy.handle("easytier.isolation_confirm_rpc",
-                        Map.of("listing", listing, "port", 15888, "owner", pid)))) return;
+                if (Boolean.TRUE.equals(policy.isolationConfirmRpc(Map.of("listing", listing, "port", 15888, "owner", pid)))) return;
                 if (System.nanoTime() >= deadline) throw new IllegalArgumentException("No loopback management listener from the EasyTier core");
                 Thread.sleep(100);
             }
@@ -458,7 +508,7 @@ public final class EasyTierNamespace implements ManagementDomain {
                 facts.put("subnet", subnet);
                 facts.put("local", address);
                 facts.put("hostname", hostname);
-                List<?> peers = (List<?>) routes.handle("overlay.endpoints", facts);
+                List<?> peers = (List<?>) routes.overlayEndpoints(facts);
                 var added = peers.stream().filter(endpoint -> !allowedPeers.contains(endpoint)).toList();
                 var removed = allowedPeers.stream().filter(endpoint -> !peers.contains(endpoint)).toList();
                 if (added.isEmpty() && removed.isEmpty()) return;

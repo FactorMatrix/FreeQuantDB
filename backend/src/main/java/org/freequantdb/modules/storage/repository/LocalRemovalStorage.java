@@ -1,7 +1,7 @@
 package org.freequantdb.modules.storage.repository;
 
 import org.freequantdb.infrastructure.sqlite.SqliteAccess;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -14,20 +14,36 @@ import java.util.Set;
 
 /** Commit and recover a journalled local-file removal in a single database transaction. */
 @Service
-public class LocalRemovalStorage implements ManagementDomain {
+public class LocalRemovalStorage {
     private final ObjectMapper mapper;
     public LocalRemovalStorage(ObjectMapper mapper) { this.mapper = mapper; }
-    @Override public Set<String> operations() {
-        return Set.of("removal.committed", "removal.forget", "removal.commit");
+
+    @SdkOperation("removal.committed")
+    public Object removalCommitted(Map<String, Object> args) {
+        return localRemovalStorage(Step.COMMITTED, args);
     }
-    @Override public Object handle(String operation, Map<String, Object> args) {
-        return SqliteAccess.transaction(args.get("path"), operation.equals("removal.committed"), connection -> {
+
+    public Object removalForget(Map<String, Object> args) {
+        return localRemovalStorage(Step.FORGET, args);
+    }
+
+    @SdkOperation("removal.commit")
+    public Object removalCommit(Map<String, Object> args) {
+        return localRemovalStorage(Step.COMMIT, args);
+    }
+
+    private enum Step {
+        COMMITTED, FORGET, COMMIT
+    }
+
+    private Object localRemovalStorage(Step operation, Map<String, Object> args) {
+        return SqliteAccess.transaction(args.get("path"), (operation == Step.COMMITTED), connection -> {
             if (!(args.get("id") instanceof String id) || !id.matches("[a-f0-9]{32}"))
                 throw new IllegalArgumentException("Invalid removal identity");
             return switch (operation) {
-                case "removal.committed" -> committed(connection, id);
-                case "removal.forget" -> forget(connection, id);
-                case "removal.commit" -> commit(connection, id, args);
+                case COMMITTED -> committed(connection, id);
+                case FORGET -> forget(connection, id);
+                case COMMIT -> commit(connection, id, args);
                 default -> throw new IllegalArgumentException("Unknown removal operation");
             };
         });

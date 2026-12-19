@@ -67,10 +67,9 @@ class EasyTierNamespaceTest {
     @Test void rpcRejectsAnAdditionalNonLoopbackListener() {
         var rules = new EasyTierIsolation();
         String local = "LISTEN 0 5 127.0.0.1%lo:15888 0.0.0.0:* users:((\"easytier-core\",pid=97,fd=4))";
-        assertEquals(true, rules.handle("easytier.isolation_confirm_rpc", Map.of("listing", local, "port", 15888, "owner", 97)));
+        assertEquals(true, rules.isolationConfirmRpc(Map.of("listing", local, "port", 15888, "owner", 97)));
         for (String external : List.of("0.0.0.0:15888", "[::]:15888", "10.70.32.2:15888")) {
-            assertThrows(IllegalArgumentException.class, () -> rules.handle("easytier.isolation_confirm_rpc",
-                    Map.of("listing", local + "\n" + local.replace("127.0.0.1%lo:15888", external),
+            assertThrows(IllegalArgumentException.class, () -> rules.isolationConfirmRpc(Map.of("listing", local + "\n" + local.replace("127.0.0.1%lo:15888", external),
                             "port", 15888, "owner", 97)));
         }
         assertTrue(EasyTierNamespace.insideSubnet("10.70.32.2", "10.70.32.0/24"));

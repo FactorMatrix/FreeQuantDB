@@ -1,11 +1,13 @@
 package org.freequantdb.modules.publication.service;
 
+import org.freequantdb.modules.catalog.service.PublicationPolicy;
+
 import org.freequantdb.infrastructure.filesystem.FileOperations;
-import org.freequantdb.infrastructure.sqlite.SnapshotFiles;
+import org.freequantdb.modules.storage.service.SnapshotFiles;
 import org.freequantdb.modules.catalog.model.CatalogManifest;
 import org.freequantdb.modules.catalog.service.CatalogPresentation;
 import org.freequantdb.modules.catalog.service.LocalCatalogFiles;
-import org.freequantdb.modules.storage.model.LocalFileEvidence;
+import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
 
 import org.springframework.stereotype.Service;
@@ -39,7 +41,7 @@ public class PublicationSources {
         query.put("last", bounds.end().toString());
         query.put("latest", true);
         var entries = new LinkedHashMap<String,Map<String,Object>>();
-        for (Object raw : (List<?>)inventory.handle("inventory.entries", query)) {
+        for (Object raw : (List<?>)inventory.inventoryEntries(query)) {
             var entry = CatalogManifest.map(raw);
             if (PublicationPolicy.list(args,"kinds").contains(entry.get("period_kind")))
                 entries.put((String)entry.get("info_hash"), entry);
@@ -64,7 +66,7 @@ public class PublicationSources {
         context.put("verified", verified);
         context.put("sealed", sealed);
         while (true) {
-            var result = CatalogManifest.map(policy.handle("publication.sources", context));
+            var result = CatalogManifest.map(policy.publicationSources(context));
             var verify = PublicationPolicy.<String>list(result, "verify");
             var receipts = PublicationPolicy.<String>list(result, "receipts");
             if (verify.isEmpty() && receipts.isEmpty()) {

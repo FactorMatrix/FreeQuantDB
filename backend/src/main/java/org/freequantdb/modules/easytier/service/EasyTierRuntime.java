@@ -1,7 +1,9 @@
 package org.freequantdb.modules.easytier.service;
 
+import java.util.concurrent.CompletableFuture;
+
 import org.freequantdb.common.jobs.AsyncOperations;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
@@ -39,7 +41,7 @@ import java.util.zip.ZipFile;
 
 /** Verify and cache the first-use runtime separately from Java and from BT disk operations. */
 @Service
-public class EasyTierRuntime implements ManagementDomain {
+public class EasyTierRuntime {
     static final int MAX_ARCHIVE = 64 * 1024 * 1024;
     record Asset(String directory, String sha256, Map<String, String> files) {}
     record Manifest(String version, Map<String, Asset> assets) {}
@@ -61,13 +63,8 @@ public class EasyTierRuntime implements ManagementDomain {
         }
     }
 
-    @Override
-    public Set<String> operations() {
-        return Set.of("easytier.runtime_install");
-    }
-
-    @Override
-    public Object handle(String operation, Map<String, Object> args) {
+    @SdkOperation("easytier.runtime_install")
+    public CompletableFuture<Map<String,Object>> runtimeInstall(Map<String, Object> args) {
         boolean windows = EasyTierPrivateFiles.WINDOWS;
         if (windows != Boolean.TRUE.equals(args.get("windows"))) throw new IllegalArgumentException("EasyTier runtime requires Linux or Windows");
         Path cache = EasyTierProcess.path(args.get("cache"));

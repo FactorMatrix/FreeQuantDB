@@ -1,8 +1,12 @@
 package org.freequantdb.modules.query.service;
 
+import java.util.concurrent.CompletableFuture;
+
+import org.freequantdb.modules.market.service.MinuteDayIndex;
+
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.infrastructure.parquet.ParquetAccess;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
@@ -29,7 +33,7 @@ import java.util.regex.Pattern;
 
 /** Scan physical market groups once, with at most one decoded trading day sent to a native hash adapter. */
 @Service
-public class MarketFileQualityService implements ManagementDomain {
+public class MarketFileQualityService {
     private final ObjectMapper mapper;
     private final MinuteDayIndex minuteIndex;
     private final AsyncOperations jobs;
@@ -42,17 +46,37 @@ public class MarketFileQualityService implements ManagementDomain {
         this.jobs = jobs;
     }
 
-    @Override public Set<String> operations() {
-        return Set.of("file_quality.inspect", "file_quality.open", "file_quality.next", "file_quality.close");
+    @SdkOperation("file_quality.inspect")
+    public CompletableFuture<Map<String,Object>> fileQualityInspect(Map<String, Object> args) {
+        return marketFileQualityService(Step.INSPECT, args);
     }
 
-    @Override public Object handle(String operation, Map<String, Object> args) {
+    @SdkOperation("file_quality.open")
+    public CompletableFuture<Map<String,Object>> fileQualityOpen(Map<String, Object> args) {
+        return marketFileQualityService(Step.OPEN, args);
+    }
+
+    @SdkOperation("file_quality.next")
+    public CompletableFuture<Map<String,Object>> fileQualityNext(Map<String, Object> args) {
+        return marketFileQualityService(Step.NEXT, args);
+    }
+
+    @SdkOperation("file_quality.close")
+    public CompletableFuture<Map<String,Object>> fileQualityClose(Map<String, Object> args) {
+        return marketFileQualityService(Step.CLOSE, args);
+    }
+
+    private enum Step {
+        INSPECT, OPEN, NEXT, CLOSE
+    }
+
+    private CompletableFuture<Map<String,Object>> marketFileQualityService(Step operation, Map<String, Object> args) {
         return jobs.submit(readers, () -> {
             try {
                 return switch (operation) {
-                    case "file_quality.inspect" -> inspect(mapper.convertValue(args, Request.class));
-                    case "file_quality.open" -> open(mapper.convertValue(args, Request.class));
-                    case "file_quality.next" -> existing(args);
+                    case INSPECT -> inspect(mapper.convertValue(args, Request.class));
+                    case OPEN -> open(mapper.convertValue(args, Request.class));
+                    case NEXT -> existing(args);
                     default -> {
                         try (var inspection = active.remove((String) args.get("id"))) {
                             yield Map.of("closed", true);
@@ -162,8 +186,7 @@ public class MarketFileQualityService implements ManagementDomain {
         private Map<String, List<Integer>> sparseIndex(MinuteDayIndex minuteIndex) throws IOException {
             String raw = file.minuteDays();
             if (raw == null) return null;
-            var result = (Map<String, List<Integer>>) minuteIndex.handle("minute_index.decode",
-                    Map.of("raw", raw, "count", file.groups(), "first", in.first(), "last", in.last()));
+            var result = (Map<String, List<Integer>>) minuteIndex.decode(Map.of("raw", raw, "count", file.groups(), "first", in.first(), "last", in.last()));
             if (result.isEmpty()) throw new IOException("Observed trading dates must fall within the package period");
             return new TreeMap<>(result);
         }

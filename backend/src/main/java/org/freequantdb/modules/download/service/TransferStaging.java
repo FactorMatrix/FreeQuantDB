@@ -1,10 +1,12 @@
 package org.freequantdb.modules.download.service;
 
+import java.util.concurrent.CompletableFuture;
+
 import org.freequantdb.common.jobs.AsyncOperations;
-import org.freequantdb.infrastructure.sqlite.SnapshotFiles;
-import org.freequantdb.infrastructure.torrent.TorrentValidation;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
-import org.freequantdb.modules.storage.model.LocalFileEvidence;
+import org.freequantdb.modules.storage.service.SnapshotFiles;
+import org.freequantdb.infrastructure.metainfo.TorrentValidation;
+import org.freequantdb.common.SdkOperation;
+import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
 import org.freequantdb.modules.storage.repository.InventoryStorage;
 
@@ -26,7 +28,7 @@ import java.util.Set;
 
 /** Prepare private native download storage without rewriting partial or installed data. */
 @Service
-public class TransferStaging implements ManagementDomain {
+public class TransferStaging {
     private final AsyncOperations jobs;
     private final InventoryQueryStorage inventory;
     private final ObjectMapper mapper;
@@ -37,11 +39,8 @@ public class TransferStaging implements ManagementDomain {
         this.mapper = mapper;
     }
 
-    @Override public Set<String> operations() {
-        return Set.of("transfer.prepare");
-    }
-
-    @Override public Object handle(String operation, Map<String, Object> args) {
+    @SdkOperation("transfer.prepare")
+    public CompletableFuture<Map<String,Object>> transferPrepare(Map<String, Object> args) {
         Path root = Path.of((String) args.get("root")).toAbsolutePath().normalize();
         return jobs.submit(() -> {
             try {
@@ -74,7 +73,7 @@ public class TransferStaging implements ManagementDomain {
         }
         Path database = LocalFileEvidence.checked(root, ".state/state/index.sqlite3");
         Object active = Files.isRegularFile(database)
-                ? inventory.handle("inventory.active_hash", Map.of("path", database.toString(), "key", InventoryStorage.key(entry)))
+                ? inventory.inventoryActiveHash(Map.of("path", database.toString(), "key", InventoryStorage.key(entry)))
                 : null;
         Path source = identity.equals(active) ? SnapshotFiles.visible(root, entry) : immutable;
         boolean copied = Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS) && copyDetached(source, candidate);

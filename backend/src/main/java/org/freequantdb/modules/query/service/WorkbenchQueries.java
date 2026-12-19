@@ -138,9 +138,7 @@ public class WorkbenchQueries {
 
     private Map<String, List<?>> active(Path db, Map<String, Object> index) {
         return (Map<String, List<?>>)
-                inventory.handle(
-                        "inventory.active_files",
-                        Map.of(
+                inventory.inventoryActiveFiles(Map.of(
                                 "path",
                                 db.toString(),
                                 "scope",
@@ -255,7 +253,7 @@ public class WorkbenchQueries {
         QuerySelection.checkBounds(first, last);
         String start = (String) args.get("start_time"), end = (String) args.get("end_time");
         boolean all = args.get("instruments") == null || List.of().equals(args.get("instruments"));
-        var page = (Map<String, BigInteger>) selection.handle("query.page", args);
+        var page = (Map<String, BigInteger>) selection.queryPage(args);
         var select = new LinkedHashMap<String, Object>();
         select.put("allowed", declared.fields());
         select.put("keys", List.of(declared.instrument(), declared.time()));
@@ -270,7 +268,7 @@ public class WorkbenchQueries {
             select.put("patterns", contract.patterns());
             select.put("asset", index.get("asset"));
         }
-        var plan = (Map<String, List<String>>) selection.handle("query.select", select);
+        var plan = (Map<String, List<String>>) selection.querySelect(select);
         return new Criteria(
                 first,
                 last,

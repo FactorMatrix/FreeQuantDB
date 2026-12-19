@@ -1,11 +1,11 @@
 package org.freequantdb.modules.query.service;
 
 import org.freequantdb.modules.download.repository.TaskStorage;
-import org.freequantdb.modules.storage.model.LocalFileEvidence;
+import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
-import org.freequantdb.modules.storage.service.LocalMaintenance;
+import org.freequantdb.modules.download.service.LocalMaintenance;
 
-import static org.freequantdb.modules.query.service.AuditCoverage.*;
+import static org.freequantdb.modules.market.service.AuditCoverage.*;
 
 import org.springframework.stereotype.Service;
 
@@ -91,7 +91,7 @@ public class AuditRepair {
                 "dates",
                 list(coverage.get("days")).stream().map(r -> map(r).get("status")).toList());
         args.put("coverage", coverage.get("status"));
-        return map(policy.handle("quality.report", args));
+        return map(policy.qualityReport(args));
     }
 
     private static List<Map<String, Object>> selected(

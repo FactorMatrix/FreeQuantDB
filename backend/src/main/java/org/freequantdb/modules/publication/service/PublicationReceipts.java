@@ -1,13 +1,17 @@
 package org.freequantdb.modules.publication.service;
 
+import java.util.concurrent.CompletableFuture;
+
+import org.freequantdb.modules.catalog.service.PublicationPolicy;
+
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.infrastructure.filesystem.FileOperations;
-import org.freequantdb.infrastructure.sqlite.SnapshotFiles;
-import org.freequantdb.infrastructure.torrent.TorrentJobs;
-import org.freequantdb.infrastructure.torrent.TorrentValidation;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.storage.service.SnapshotFiles;
+import org.freequantdb.infrastructure.metainfo.TorrentJobs;
+import org.freequantdb.infrastructure.metainfo.TorrentValidation;
+import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.catalog.model.CatalogManifest;
-import org.freequantdb.modules.catalog.service.CatalogEdits;
+import org.freequantdb.modules.workbench.service.CatalogEdits;
 import org.freequantdb.modules.catalog.service.CatalogTransactions;
 import org.freequantdb.modules.catalog.service.LocalCatalogFiles;
 import org.freequantdb.modules.query.service.ParquetEvidenceService;
@@ -24,7 +28,7 @@ import static org.freequantdb.modules.catalog.service.CatalogPresentation.object
 
 /** Compute receipts and publish a verified immutable package while the caller holds the catalog lock. */
 @Service
-public class PublicationReceipts implements ManagementDomain {
+public class PublicationReceipts {
     private final ObjectMapper json;
     private final LocalCatalogFiles files;
     private final PublicationMirror mirror;
@@ -44,9 +48,8 @@ public class PublicationReceipts implements ManagementDomain {
         this.jobs = jobs;
     }
 
-    @Override public Set<String> operations() { return Set.of("publication.write_receipts"); }
-
-    @Override public Object handle(String op, Map<String,Object> args) {
+    @SdkOperation("publication.write_receipts")
+    public CompletableFuture<Map<String,Object>> writeReceipts(Map<String,Object> args) {
         return jobs.submit(() -> {
             try {
                 Path root = Path.of((String) args.get("root")).toRealPath();
@@ -90,7 +93,7 @@ public class PublicationReceipts implements ManagementDomain {
         try { index = files.rawIndex(root, LocalCatalogFiles.indexPath(scope)); }
         catch (NoSuchFileException missing) { index = Map.of(); }
         var days = PublicationPolicy.<String>list(e, "trading_days");
-        policy.handle("publication.check", Map.of("days", days, "index", index));
+        policy.publicationCheck(Map.of("days", days, "index", index));
         Object counts;
         if ("day".equals(e.get("period_kind"))) counts = Map.of(e.get("start_date"), e.get("rows"));
         else {
@@ -113,7 +116,7 @@ public class PublicationReceipts implements ManagementDomain {
             facts.put("last", span.end().toString());
             facts.put("end", e.get("end_date"));
             facts.put("approved_empty", zeros);
-            var result = CatalogManifest.map(policy.handle("publication.receipt", facts));
+            var result = CatalogManifest.map(policy.publicationReceipt(facts));
             if (!prior.equals(result))
                 FileOperations.writeAtomic(content.resolveSibling("daily_rows.json"), json.writeValueAsBytes(result), false);
             counts = result.get("daily_rows");
@@ -124,6 +127,6 @@ public class PublicationReceipts implements ManagementDomain {
         var keys = (List<?>)args.get("keys");
         var dataset = Map.of("schema_version", 5, "fields", args.get("fields"), "instrument_column", keys.get(0),
                 "time_column", keys.get(1));
-        edits.write("catalog.write_publication", root, Map.of("scope", scope, "period", period, "index", dataset, "package", document));
+        edits.write(CatalogEdits.Step.WRITE_PUBLICATION, root, Map.of("scope", scope, "period", period, "index", dataset, "package", document));
     }
 }

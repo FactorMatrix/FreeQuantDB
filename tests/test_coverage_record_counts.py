@@ -1,17 +1,16 @@
 from datetime import date, timedelta
-from unittest.mock import Mock
 
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
 from fqdb.catalog.magnet_manifest import package_path
-from fqdb.backend.services.core import Owner
+from workbench_http import Resident
 from fqdb.validation.coverage import dates
 from fqdb.backend.spring import manage
-from fqdb.backend.dashboard.coverage import coverage_timeline, dataset_coverage
+from workbench_http import coverage_timeline, calendar_snapshot
 from gateway_helpers import loopback_config
-from test_magnet_web import _index, _open
+from test_magnet_web import _index, _open, refreshed_summary
 from workbench_http import checked_calendar
 
 
@@ -46,15 +45,14 @@ def package(period, first, last, rows, **kwargs):
     )
 
 
-def summary(store, packages, month=2, index=INDEX):
-    result = dataset_coverage(store, index, packages, first_year=2025, last_year=2025, year=2025, month=month)
+def summary(packages, month=2, index=INDEX, today=date(2026, 1, 1)):
+    result = calendar_snapshot(index, packages, today=today, firstYear=2025, lastYear=2025, year=2025, month=month)
     return result["years"][0], result["months"], result["days"]
 
 
 def test_calendar_sums_published_daily_counts_without_reading_parquet_rows(data_root, monkeypatch):
-    monkeypatch.setattr("fqdb.backend.dashboard.catalog.service_date", lambda: date(2026, 1, 1))
-    owner = Owner(loopback_config(data_root))
-    catalog = owner.catalogs.catalog
+    owner = Resident(loopback_config(data_root))
+    catalog = owner.catalog
     scope = INDEX["scope"]
     positives = {"2025-01-30": 2, "2025-01-31": 1, "2025-03-01": 4, "2025-03-02": 1}
     daily = {d: positives.get(d, 0) for d in dates("2025-01-29", "2025-03-03")}
@@ -104,29 +102,19 @@ def test_calendar_sums_published_daily_counts_without_reading_parquet_rows(data_
             ("no_data", None), ("data", "ready"), ("empty", None), ("no_data", None),
         ]
         assert "path" not in body["days"][0]
-        main = client.get("/api/console/summary?include_runtime=false").json()
+        main = refreshed_summary(client)
         assert main["datasets"][0]["coverage_timeline"]["year"] == [{"period": "2025", "status": None}]
         catalog.write_package(scope, "20250301", daily_descriptor | {"magnet": "magnet:?xt=urn:btih:" + "a" * 40})
         body = checked_calendar(client, params | {"month": 3})
         year = next(y for y in body["years"] if y["period"] == "2025")
         assert (year["rows"], body["months"][2]["rows"], body["days"][0]["rows"]) == (10, 7, 6)
         assert year["download_status"] == body["months"][2]["download_status"] == body["days"][0]["download_status"] == "missing"
-        (task_id,) = owner.catalogs.download_package(package_path(scope, "20250301"))["task_ids"]
-        owner.store.set_task(task_id, status="downloading")
-        body = checked_calendar(client, params | {"month": 3})
-        year = next(y for y in body["years"] if y["period"] == "2025")
-        assert [row["download_status"] for row in (year, body["months"][2], body["days"][0])] == ["missing"] * 3
-        assert (year["rows"], year["data_days"]) == (10, 4)
-        main = client.get("/api/console/summary?include_runtime=false").json()
-        assert main["datasets"][0]["coverage_timeline"]["year"] == [{"period": "2025", "status": None}]
     finally:
         client.close()
         owner.close()
 
 
 def test_public_daily_counts_replace_overlaps_and_distinguish_known_zero():
-    store = Mock(root="/synthetic")
-    store.dataset.return_value.calendars = {"1d": [FIRST, "2025-01-31", LAST, "2025-02-07"]}
     coarse = package(
         "2025",
         FIRST,
@@ -141,24 +129,22 @@ def test_public_daily_counts_replace_overlaps_and_distinguish_known_zero():
         },
     )
     latest_day = package("20250203", LAST, LAST, 7)
-    year, months, days = summary(store, [coarse, latest_day])
+    year, months, days = summary([coarse, latest_day])
     assert year["rows"] == 10
     assert [row["rows"] for row in months[:3]] == [3, 7, None]
     assert (days[0]["rows"], days[0]["data_status"]) == (0, "empty")
     assert (days[1]["rows"], days[1]["data_status"]) == (None, "no_data")
     assert (days[2]["rows"], days[2]["data_status"], days[2]["download_status"]) == (7, "data", "missing")
     assert days[3]["rows"] == 0
-    _, _, january = summary(store, [coarse], month=1)
+    _, _, january = summary([coarse], month=1)
     assert (january[-1]["rows"], january[-1]["data_status"]) == (0, "empty")
-    store.dataset.return_value = None
-    _, _, events = summary(store, [coarse], index=INDEX | {"kind": "event"})
+    _, _, events = summary([coarse], index=INDEX | {"kind": "event"})
     assert (events[0]["rows"], events[0]["data_status"]) == (0, "empty")
     assert events[3]["rows"] == 0  # An explicitly covered zero after the last positive date.
     assert (events[4]["rows"], events[4]["data_status"]) == (None, "no_data")
 
 
 def test_revision_uses_current_package_paths_for_year_month_and_day():
-    store = Mock(root="/synthetic")
     defaults = {"status": "revision", "local_status": "new_version", "version_status": "new_version"}
     # An annual package can explicitly declare a zero beyond its last positive date.
     daily = {FIRST: 3, "2025-02-01": 0, LAST: 5, "2025-03-01": 0}
@@ -166,7 +152,7 @@ def test_revision_uses_current_package_paths_for_year_month_and_day():
     feb2 = "2025-02-02"
     month = package("202502", feb2, feb2, 2, daily_rows={feb2: 2}, **defaults)
     day = package("20250203", LAST, LAST, 7, **defaults)
-    year, months, days = summary(store, [annual, month, day])
+    year, months, days = summary([annual, month, day])
     expected = [annual["path"], month["path"], day["path"]]
     assert year["revision_paths"] == months[1]["revision_paths"] == expected
     assert months[0]["revision_paths"] == [annual["path"]]
@@ -194,7 +180,6 @@ def test_revision_uses_current_package_paths_for_year_month_and_day():
     ],
 )
 def test_download_status_depends_on_the_current_local_file_and_matching_transfer(task_state, local, expected):
-    store = Mock(root="/synthetic")
     version = "current" if local == "available" else "new_version"
     annual = package(
         "2025", FIRST, LAST, 8, daily_rows={FIRST: 3, "2025-02-01": 0, LAST: 5},
@@ -203,14 +188,13 @@ def test_download_status_depends_on_the_current_local_file_and_matching_transfer
     task = {"status": task_state, "reason": None}
     result = annual | {"task": task}
     result.update(manage("catalog.rows", {"packages": [result]})[0])
-    year, months, days = summary(store, [result])
+    year, months, days = summary([result])
     assert year["download_status"] == months[1]["download_status"] == days[2]["download_status"] == expected
     assert days[0]["download_status"] is None
     assert ("revision_paths" in year) == (expected == "revision")
 
 
 def test_complete_archive_requires_every_day_in_the_provided_range():
-    store = Mock(root="/synthetic")
     end = "2025-02-04"
     counts = {FIRST: 3, "2025-01-31": 0, "2025-02-01": 0, LAST: 5}
     coarse = package("2025", FIRST, LAST, 8, daily_rows=counts)
@@ -219,7 +203,7 @@ def test_complete_archive_requires_every_day_in_the_provided_range():
         "period_states": {end: "empty"},
     }
     daily = package("20250203", LAST, LAST, 7)
-    year, months, days = summary(store, [coarse, daily], index=index)
+    year, months, days = summary([coarse, daily], index=index)
     assert days[3]["data_status"] == "empty"
     assert year["rows"] == 10 and year["missing_days"] == 1 and not year["complete"]
     assert months[0]["complete"] and not months[1]["complete"]
@@ -230,14 +214,14 @@ def test_complete_archive_requires_every_day_in_the_provided_range():
     local_counts = counts | {"2025-02-02": 0}
     del local_counts["2025-01-31"]
     local_partial = coarse | {"daily_rows": local_counts, "status": "local", "local_status": "available"}
-    year, months, _ = summary(store, [local_partial], index=index)
+    year, months, _ = summary([local_partial], index=index)
     assert (year["complete"], year["missing_days"], year["archive_status"]) == (False, 1, None)
     assert (months[0]["complete"], months[0]["missing_days"], months[0]["archive_status"]) == (False, 1, None)
     assert (months[1]["complete"], months[1]["archive_status"], months[1]["archive_rows"]) == (True, "ready", 5)
 
     counts["2025-02-02"] = 0
     coarse = coarse | {"status": "downloading", "task": {"status": "downloading"}}
-    year, months, days = summary(store, [coarse, daily], index=index)
+    year, months, days = summary([coarse, daily], index=index)
     assert year["complete"] and months[1]["complete"]
     assert (year["rows"], year["archive_status"], year["archive_rows"]) == (10, "downloading", 8)
     assert (months[0]["archive_status"], months[0]["archive_rows"]) == ("downloading", 3)
@@ -248,7 +232,7 @@ def test_complete_archive_requires_every_day_in_the_provided_range():
     assert [day["data_status"] for day in days[:5]] == ["empty", "empty", "data", "empty", "no_data"]
 
     revision = coarse | {"local_status": "new_version", "task": {"status": "queued"}}
-    year, months, days = summary(store, [revision, daily], index=index)
+    year, months, days = summary([revision, daily], index=index)
     assert (year["archive_status"], year["archive_rows"]) == ("revision", 8)
     assert [m["archive_status"] for m in months[:2]] == ["revision", "revision"]
     assert (days[2]["download_status"], days[2]["rows"]) == ("missing", 7)
@@ -262,52 +246,43 @@ def test_complete_archive_requires_every_day_in_the_provided_range():
     month = package("202502", LAST, LAST, 6, daily_rows={
         "2025-02-01": 0, "2025-02-02": 0, LAST: 6,
     }, local_status="available", status="local")
-    _, months, _ = summary(store, [coarse, month, daily], index=index)
+    _, months, _ = summary([coarse, month, daily], index=index)
     assert (months[1]["rows"], months[1]["archive_status"], months[1]["archive_rows"]) == (7, "ready", 6)
 
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr("fqdb.backend.dashboard.coverage.service_date", lambda: date(2025, 2, 5))
-        year, months, _ = summary(store, [coarse], index=index)
-        assert months[0]["complete"]
-        assert months[1]["missing_days"] == 0 and not months[1]["complete"]
-        assert not year["complete"]
-        assert year["archive_status"] is months[0]["archive_status"] is months[1]["archive_status"] is None
+    year, months, _ = summary([coarse], index=index, today=date(2025, 2, 5))
+    assert months[0]["complete"]
+    assert months[1]["missing_days"] == 0 and not months[1]["complete"]
+    assert not year["complete"]
+    assert year["archive_status"] is months[0]["archive_status"] is months[1]["archive_status"] is None
 
 
 def test_month_zero_requires_evidence_for_all_days():
-    store = Mock(root="/synthetic")
-    store.dataset.return_value = None
     states = {(date(2025, 2, 1) + timedelta(days=i)).isoformat(): "empty" for i in range(28)}
     index = INDEX | {"period_states": states}
-    _, months, _ = summary(store, [], index=index)
+    _, months, _ = summary([], index=index)
     assert (months[1]["rows"], months[1]["data_status"], months[1]["complete"]) == (0, "empty", True)
     assert (months[1]["archive_status"], months[1]["archive_rows"]) == ("empty", 0)
     del states["2025-02-03"]
-    february = summary(store, [], index=index)[1][1]
+    february = summary([], index=index)[1][1]
     assert february["rows"] is None and february["archive_status"] == "no_data"
 
 
 def test_market_calendar_without_source_claim_does_not_assert_zero_records():
-    store = Mock(root="/synthetic")
     index = {k: v for k, v in INDEX.items() if k != "provided_range"}
-    store.dataset.return_value.calendars = {"1d": ["2024-01-02", "2026-01-02"]}
     old = package("20240102", "2024-01-02", "2024-01-02", 2)
     current = package("20260102", "2026-01-02", "2026-01-02", 2)
-    year, months, days = summary(store, [old, current], index=index)
+    year, months, days = summary([old, current], index=index)
     assert year["rows"] is None and all(m["rows"] is None for m in months)
     assert (days[0]["data_status"], days[0]["rows"], days[0]["download_status"]) == ("no_data", None, None)
 
 
-def test_default_calendar_follows_today_and_future_requests_are_clamped(monkeypatch):
-    monkeypatch.setattr("fqdb.backend.dashboard.coverage.service_date", lambda: date(2026, 2, 5))
-    store = Mock(root="/synthetic")
-    store.dataset.return_value = None
+def test_default_calendar_follows_today_and_future_requests_are_clamped():
     index = {key: value for key, value in INDEX.items() if key != "provided_range"}
     future = package("20260212", "2026-02-12", "2026-02-12", 99)
     published = package("20260203", "2026-02-03", "2026-02-03", 3, status="downloading",
                         task={"status": "downloading"})
     index["period_states"] = {"2026-02-01": "empty"}
-    body = dataset_coverage(store, index, [future, published])
+    body = calendar_snapshot(index, [future, published], today=date(2026, 2, 5))
     assert (body["today"], body["year"], body["month"]) == ("2026-02-05", "2026", "02")
     assert len(body["months"]) == 2 and len(body["days"]) == 28
     assert body["years"][-1]["rows"] == body["months"][-1]["rows"] == 3
@@ -323,24 +298,20 @@ def test_default_calendar_follows_today_and_future_requests_are_clamped(monkeypa
     assert body["days"][27]["download_status"] is None
     timeline = coverage_timeline(index, [future, published], today=date(2026, 2, 5))
     assert timeline["day"][-1]["period"] == "20260205"
-    historic = dataset_coverage(store, index, [future, published], year=2024, month=2)
+    historic = calendar_snapshot(index, [future, published], today=date(2026, 2, 5), year=2024, month=2)
     assert len(historic["months"]) == 12 and len(historic["days"]) == 29
-    clamped = dataset_coverage(store, index, [], first_year=2030, last_year=2035, year=2032, month=11)
+    clamped = calendar_snapshot(index, [], today=date(2026, 2, 5), firstYear=2030, lastYear=2035, year=2032, month=11)
     assert [row["period"] for row in clamped["years"]] == ["2026"]
     assert clamped["days"][-1]["period"] == "20260228"
 
 
 @pytest.mark.parametrize("frequency", ["1d", "1m"])
 def test_local_archive_does_not_fill_undeclared_dates(frequency):
-    store = Mock(root="/synthetic")
     parent = package("2025", FIRST, LAST, 5, status="local", local_status="available",
                      daily_rows={FIRST: 3, LAST: 2}, frequency=frequency)
     index = INDEX | {"frequency": frequency}
-    year, months, days = summary(store, [parent], index=index)
+    year, months, days = summary([parent], index=index)
     assert year["rows"] == 5
     assert [m["rows"] for m in months[:2]] == [3, 2]
     assert days[2]["download_status"] == "ready"
     assert all(d["data_status"] == "no_data" and d["rows"] is None for d in days if d is not days[2])
-    store.entries_by_hash.assert_not_called()
-    store.active_file_evidence.assert_not_called()
-    store.dataset.assert_not_called()

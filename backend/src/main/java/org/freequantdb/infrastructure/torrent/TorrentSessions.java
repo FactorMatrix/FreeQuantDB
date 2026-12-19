@@ -1,7 +1,7 @@
 package org.freequantdb.infrastructure.torrent;
 
 import org.freequantdb.infrastructure.network.PeerPolicy;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.download.service.TorrentPolicy;
 
 import jakarta.annotation.PreDestroy;
@@ -19,7 +19,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 
 @Service
-public class TorrentSessions implements ManagementDomain {
+public class TorrentSessions {
     private final TorrentPolicy policy;
     private final PeerPolicy peerPolicy;
     private final Map<String, TorrentSession> sessions = new ConcurrentHashMap<>();
@@ -74,85 +74,260 @@ public class TorrentSessions implements ManagementDomain {
         return result;
     }
 
-    @Override public Set<String> operations() {
-        return Set.of("bt.session.open", "bt.session.close", "bt.session.add", "bt.session.add_magnet",
-                "bt.session.accept_metadata", "bt.session.poll", "bt.session.snapshot", "bt.session.remove",
-                "bt.session.flush", "bt.session.promote", "bt.session.connect", "bt.session.connect_peer",
-                "bt.session.save_resume", "bt.session.metadata", "bt.session.status", "bt.session.statuses",
-                "bt.session.transfers", "bt.session.stats", "bt.session.seed_port", "bt.session.listener",
-                "bt.session.await_listener", "bt.session.validate_completed", "bt.session.capabilities",
-                "bt.session.settings", "bt.session.upload_policy", "bt.session.apply", "bt.session.add_dht_node", "bt.session.priority_set",
-                "bt.session.priority_view");
-    }
-
-    @Override public Object handle(String operation, Map<String, Object> args) {
+    @SdkOperation("bt.session.open")
+    public Object btSessionOpen(Map<String, Object> args) {
         try {
-            if (operation.equals("bt.session.open")) return open(args);
-            if (operation.equals("bt.session.capabilities"))
-                return Map.of("peer_classes", TorrentPeerClasses.available());
-            String key = string(args, "session");
-            var runtime = sessions.get(key);
-            if (runtime == null) throw new IllegalArgumentException("Unknown BitTorrent session");
-            synchronized (runtime) {
-                if (sessions.get(key) != runtime) throw new IllegalArgumentException("BitTorrent session is closed");
-                return invoke(operation, args, key, runtime);
-            }
+            return open(args);
         } catch (IOException error) {
-            throw new IllegalArgumentException("BitTorrent storage operation failed: " + error.getMessage(), error);
+            throw storageFailure(error);
         }
     }
 
-    private Object invoke(String operation, Map<String, Object> args, String key, TorrentSession runtime) throws IOException {
-        switch (operation) {
-            case "bt.session.close" -> {
-                if (sessions.remove(key, runtime)) runtime.close();
-            }
-            case "bt.session.add" -> runtime.add(string(args, "identity"), path(args, "torrent"), path(args, "save"),
-                    enabled(args, "recheck"), enabled(args, "upload"), optionalString(args, "magnet"),
-                    optionalString(args, "scope"));
-            case "bt.session.add_magnet" -> runtime.addMagnet(string(args, "identity"), string(args, "magnet"),
-                    path(args, "save"), optionalString(args, "scope"));
-            case "bt.session.accept_metadata" -> {
-                var item = manifest(args);
-                boolean ready = runtime.acceptMetadata(item);
-                return Map.of("accepted", ready, "audit", runtime.metadataAudit(item.identity()));
-            }
-            case "bt.session.poll" -> {
-                boolean downloads = !Boolean.FALSE.equals(args.get("include_downloads"));
-                return enabled(args, "collected") ? runtime.collectChanges(downloads) : runtime.pollSnapshot(downloads);
-            }
-            case "bt.session.snapshot" -> { return runtime.snapshot(enabled(args, "status")); }
-            case "bt.session.listener" -> { return runtime.listener(); }
-            case "bt.session.await_listener" -> { return runtime.awaitListener(number(args,"port")); }
-            case "bt.session.seed_port" -> { return runtime.seedingPort(); }
-            case "bt.session.transfers" -> { return runtime.transferStatus(); }
-            case "bt.session.stats" -> { return runtime.stats(); }
-            case "bt.session.remove" -> runtime.remove(string(args, "identity"), !enabled(args, "forget_resume"));
-            case "bt.session.flush" -> { return runtime.flushed(string(args, "identity")); }
-            case "bt.session.promote" -> runtime.promote(string(args, "identity"), path(args, "source"), path(args, "destination"));
-            case "bt.session.connect" -> runtime.connect(peers(args.get("peers")));
-            case "bt.session.connect_peer" -> runtime.connectPeer(string(args, "identity"), endpoint(args.get("peer")));
-            case "bt.session.save_resume" -> runtime.saveResume(enabled(args, "modified"));
-            case "bt.session.metadata" -> { return Base64.getEncoder().encodeToString(runtime.metadata(string(args, "identity"))); }
-            case "bt.session.status" -> { return runtime.status(string(args, "identity")); }
-            case "bt.session.statuses" -> {
-                return runtime.statuses(args.get("identities") instanceof List<?> identities ? identities : null);
-            }
-            case "bt.session.validate_completed" -> { return runtime.validateCompleted(manifest(args)); }
-            case "bt.session.upload_policy" -> {
-                return runtime.uploadPolicy(args.containsKey("seed_limit") ? number(args,"seed_limit") : null);
-            }
-            case "bt.session.settings" -> { return runtime.settings(); }
-            case "bt.session.apply" -> runtime.apply(settings(args.get("settings")),
-                    args.get("discovery") instanceof Boolean discovery ? discovery : null);
-            case "bt.session.add_dht_node" -> runtime.addDhtNode(endpoint(args.get("peer")));
-            case "bt.session.priority_set" -> {
-                return runtime.configurePriority(peerPolicy, priorityRules(args));
-            }
-            case "bt.session.priority_view" -> { return runtime.priorityStatus(); }
-            default -> throw new IllegalArgumentException("Unknown BitTorrent session operation");
-        }
+    @SdkOperation("bt.session.close")
+    public Object btSessionClose(Map<String, Object> args) {
+        close(string(args, "session"));
         return null;
+    }
+
+    @SdkOperation("bt.session.add")
+    public Object btSessionAdd(Map<String, Object> args) {
+        return use(args, runtime -> {
+            runtime.add(string(args, "identity"), path(args, "torrent"), path(args, "save"),
+                                enabled(args, "recheck"), enabled(args, "upload"), optionalString(args, "magnet"),
+                                optionalString(args, "scope"));
+            return null;
+        });
+    }
+
+    @SdkOperation("bt.session.add_magnet")
+    public Object sessionAddMagnet(Map<String, Object> args) {
+        return use(args, runtime -> {
+            runtime.addMagnet(string(args, "identity"), string(args, "magnet"),
+                                path(args, "save"), optionalString(args, "scope"));
+            return null;
+        });
+    }
+
+    @SdkOperation("bt.session.accept_metadata")
+    public Object sessionAcceptMetadata(Map<String, Object> args) {
+        return use(args, runtime -> {
+            var item = manifest(args);
+            boolean ready = runtime.acceptMetadata(item);
+            return Map.of("accepted", ready, "audit", runtime.metadataAudit(item.identity()));
+        });
+    }
+
+    @SdkOperation("bt.session.poll")
+    public Object btSessionPoll(Map<String, Object> args) {
+        return use(args, runtime -> {
+            boolean downloads = !Boolean.FALSE.equals(args.get("include_downloads"));
+            return enabled(args, "collected") ? runtime.collectChanges(downloads) : runtime.pollSnapshot(downloads);
+        });
+    }
+
+    @SdkOperation("bt.session.snapshot")
+    public Object btSessionSnapshot(Map<String, Object> args) {
+        return use(args, runtime -> {
+            return runtime.snapshot(enabled(args, "status"));
+        });
+    }
+
+    @SdkOperation("bt.session.remove")
+    public Object btSessionRemove(Map<String, Object> args) {
+        return use(args, runtime -> {
+            runtime.remove(string(args, "identity"), !enabled(args, "forget_resume"));
+            return null;
+        });
+    }
+
+    @SdkOperation("bt.session.flush")
+    public Object btSessionFlush(Map<String, Object> args) {
+        return use(args, runtime -> {
+            return runtime.flushed(string(args, "identity"));
+        });
+    }
+
+    @SdkOperation("bt.session.promote")
+    public Object btSessionPromote(Map<String, Object> args) {
+        return use(args, runtime -> {
+            runtime.promote(string(args, "identity"), path(args, "source"), path(args, "destination"));
+            return null;
+        });
+    }
+
+    @SdkOperation("bt.session.connect")
+    public Object btSessionConnect(Map<String, Object> args) {
+        return use(args, runtime -> {
+            runtime.connect(peers(args.get("peers")));
+            return null;
+        });
+    }
+
+    @SdkOperation("bt.session.connect_peer")
+    public Object sessionConnectPeer(Map<String, Object> args) {
+        return use(args, runtime -> {
+            runtime.connectPeer(string(args, "identity"), endpoint(args.get("peer")));
+            return null;
+        });
+    }
+
+    @SdkOperation("bt.session.save_resume")
+    public Object sessionSaveResume(Map<String, Object> args) {
+        return use(args, runtime -> {
+            runtime.saveResume(enabled(args, "modified"));
+            return null;
+        });
+    }
+
+    @SdkOperation("bt.session.metadata")
+    public Object btSessionMetadata(Map<String, Object> args) {
+        return use(args, runtime -> {
+            return Base64.getEncoder().encodeToString(runtime.metadata(string(args, "identity")));
+        });
+    }
+
+    @SdkOperation("bt.session.status")
+    public Object btSessionStatus(Map<String, Object> args) {
+        return use(args, runtime -> {
+            return runtime.status(string(args, "identity"));
+        });
+    }
+
+    @SdkOperation("bt.session.statuses")
+    public Object btSessionStatuses(Map<String, Object> args) {
+        return use(args, runtime -> {
+            return runtime.statuses(args.get("identities") instanceof List<?> identities ? identities : null);
+        });
+    }
+
+    @SdkOperation("bt.session.transfers")
+    public Object btSessionTransfers(Map<String, Object> args) {
+        return transfers(string(args, "session"));
+    }
+
+    @SdkOperation("bt.session.stats")
+    public Object btSessionStats(Map<String, Object> args) {
+        return use(args, runtime -> {
+            return runtime.stats();
+        });
+    }
+
+    @SdkOperation("bt.session.seed_port")
+    public Object sessionSeedPort(Map<String, Object> args) {
+        return use(args, runtime -> {
+            return runtime.seedingPort();
+        });
+    }
+
+    @SdkOperation("bt.session.listener")
+    public Object btSessionListener(Map<String, Object> args) {
+        return listener(string(args, "session"));
+    }
+
+    @SdkOperation("bt.session.await_listener")
+    public Object sessionAwaitListener(Map<String, Object> args) {
+        return use(args, runtime -> {
+            return runtime.awaitListener(number(args,"port"));
+        });
+    }
+
+    @SdkOperation("bt.session.validate_completed")
+    public Object sessionValidateCompleted(Map<String, Object> args) {
+        return use(args, runtime -> {
+            return runtime.validateCompleted(manifest(args));
+        });
+    }
+
+    @SdkOperation("bt.session.capabilities")
+    public Object btSessionCapabilities(Map<String, Object> args) {
+        return Map.of("peer_classes", TorrentPeerClasses.available());
+    }
+
+    @SdkOperation("bt.session.settings")
+    public Object btSessionSettings(Map<String, Object> args) {
+        return use(args, runtime -> {
+            return runtime.settings();
+        });
+    }
+
+    @SdkOperation("bt.session.upload_policy")
+    public Object sessionUploadPolicy(Map<String, Object> args) {
+        return use(args, runtime -> {
+            return runtime.uploadPolicy(args.containsKey("seed_limit") ? number(args,"seed_limit") : null);
+        });
+    }
+
+    @SdkOperation("bt.session.apply")
+    public Object btSessionApply(Map<String, Object> args) {
+        return use(args, runtime -> {
+            runtime.apply(settings(args.get("settings")),
+                                args.get("discovery") instanceof Boolean discovery ? discovery : null);
+            return null;
+        });
+    }
+
+    @SdkOperation("bt.session.add_dht_node")
+    public Object sessionAddDhtNode(Map<String, Object> args) {
+        return use(args, runtime -> {
+            runtime.addDhtNode(endpoint(args.get("peer")));
+            return null;
+        });
+    }
+
+    @SdkOperation("bt.session.priority_set")
+    public Object sessionPrioritySet(Map<String, Object> args) {
+        return use(args, runtime -> {
+            return runtime.configurePriority(peerPolicy, priorityRules(args));
+        });
+    }
+
+    @SdkOperation("bt.session.priority_view")
+    public Object sessionPriorityView(Map<String, Object> args) {
+        return use(args, runtime -> {
+            return runtime.priorityStatus();
+        });
+    }
+
+    public void close(String id) {
+        withSession(id, session -> {
+            if (sessions.remove(id, session)) session.close();
+            return null;
+        });
+    }
+
+    public Map<String,Object> listener(String id) {
+        return withSession(id, TorrentSession::listener);
+    }
+
+    public List<Map<String,Object>> transfers(String id) {
+        return withSession(id, TorrentSession::transferStatus);
+    }
+
+    public Map<String,Object> uploadPolicy(String id, int seedLimit) {
+        return withSession(id, session -> session.uploadPolicy(seedLimit));
+    }
+
+    public Map<String,Object> poll(String id, boolean downloads) {
+        return withSession(id, session -> session.pollSnapshot(downloads));
+    }
+
+    @FunctionalInterface
+    private interface StorageOperation {
+        Object run(TorrentSession session) throws IOException;
+    }
+
+    private static IllegalArgumentException storageFailure(IOException error) {
+        return new IllegalArgumentException("BitTorrent storage operation failed: " + error.getMessage(), error);
+    }
+
+    private Object use(Map<String,Object> args, StorageOperation operation) {
+        return withSession(string(args, "session"), session -> {
+            try {
+                return operation.run(session);
+            } catch (IOException error) {
+                throw storageFailure(error);
+            }
+        });
     }
 
     private String open(Map<String, Object> args) throws IOException {

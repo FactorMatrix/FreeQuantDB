@@ -1,6 +1,8 @@
 package org.freequantdb.modules.download.service;
 
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
+import org.freequantdb.modules.download.dto.TaskCommand;
+import org.freequantdb.modules.download.model.ResumeTransition;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -14,7 +16,7 @@ import java.util.stream.Stream;
 import org.springframework.stereotype.Service;
 
 @Service
-public class DownloadManagement implements ManagementDomain {
+public class DownloadManagement {
     private static final Set<String> ACTIVE = Set.of(
             "downloading", "checking", "waiting_peers", "fetching_metadata",
             "waiting_metadata_peers", "preparing");
@@ -36,29 +38,43 @@ public class DownloadManagement implements ManagementDomain {
         return WORK.contains(status) || "validating".equals(status) || "moving".equals(status);
     }
 
-    @Override
-    public Set<String> operations() {
-        return Set.of("downloads.list", "downloads.failure", "downloads.control",
-                "downloads.rules", "downloads.resume", "downloads.project", "downloads.plan_view",
-                "downloads.runtime_totals", "downloads.wait", "downloads.begin", "downloads.native_attempt");
+    public Object downloadsList(Map<String, Object> arguments) {
+        return list(arguments);
     }
 
-    @Override
-    public Object handle(String operation, Map<String, Object> arguments) {
+    public Object downloadsFailure(Map<String, Object> arguments) {
+        return failure(arguments);
+    }
+
+    public record Transition(boolean authorize, String status) {}
+
+    public Transition control(TaskCommand.Operation operation) {
         return switch (operation) {
-            case "downloads.list" -> list(arguments);
-            case "downloads.failure" -> failure(arguments);
-            case "downloads.control" -> control((String) arguments.get("operation"));
-            case "downloads.rules" -> Map.of("active", ACTIVE, "work", WORK, "finished", FINISHED);
-            case "downloads.resume" -> Map.of("from", ACTIVE, "status", "queued", "reason", "explicit_restart_resume");
-            case "downloads.project" -> project(arguments);
-            case "downloads.plan_view" -> planView(arguments);
-            case "downloads.runtime_totals" -> runtimeTotals(arguments);
-            case "downloads.wait" -> waitStatus((List<?>) arguments.get("statuses"));
-            case "downloads.begin" -> begin(arguments);
-            case "downloads.native_attempt" -> nativeAttempt(arguments);
-            default -> throw new IllegalArgumentException("Unknown download operation: " + operation);
+            case pause -> new Transition(false, "paused");
+            case cancel -> new Transition(false, "cancelled");
+            case resume, retry -> new Transition(true, "queued");
         };
+    }
+
+    public ResumeTransition resumeTransition() {
+        return new ResumeTransition(ACTIVE, "queued", "explicit_restart_resume");
+    }
+
+    public Object downloadsPlanView(Map<String, Object> arguments) {
+        return planView(arguments);
+    }
+
+    public Object downloadsRuntimeTotals(Map<String, Object> arguments) {
+        return runtimeTotals(arguments);
+    }
+
+    @SdkOperation("downloads.wait")
+    public Object downloadsWait(Map<String, Object> arguments) {
+        return waitStatus((List<?>) arguments.get("statuses"));
+    }
+
+    public Object downloadsBegin(Map<String, Object> arguments) {
+        return begin(arguments);
     }
 
     private static boolean on(Map<String, Object> args, String name) {
@@ -263,14 +279,5 @@ public class DownloadManagement implements ManagementDomain {
         double nextRetry = ((Number) args.get("timestamp")).doubleValue()
                 + ((Number) args.get("retry_interval")).doubleValue();
         return Map.of("retry", retry, "status", retry ? "retry_wait" : "failed", "next_retry", nextRetry);
-    }
-
-    private static Map<String, Object> control(String operation) {
-        return switch (operation) {
-            case "pause" -> Map.of("authorize", false, "status", "paused");
-            case "cancel" -> Map.of("authorize", false, "status", "cancelled");
-            case "resume", "retry" -> Map.of("authorize", true, "status", "queued");
-            default -> throw new IllegalArgumentException("Unknown task operation");
-        };
     }
 }

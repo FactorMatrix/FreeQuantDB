@@ -70,7 +70,7 @@ final class EasyTierLocalCore {
             fields.put("proxy", client ? proxy : null);
             fields.put("seedPort", seedPort);
             fields.put("credentialFile", credentials == null ? null : credentials.toString());
-            String text = (String) config.handle("easytier.config_no_tun", fields);
+            String text = (String) config.configNoTun(fields);
             directory = Files.createTempDirectory(parent, "core-");
             file = directory.resolve("core.toml");
             try {

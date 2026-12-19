@@ -1,5 +1,6 @@
 package org.freequantdb.modules.query.service;
 
+import org.freequantdb.modules.market.service.MarketCoverage;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -84,10 +85,10 @@ class QueryContractTest {
                         List.of("instrument", "datetime", "volume", "close"),
                         "instruments",
                         List.of("000001.SZ")),
-                service.handle("query.select", args));
+                service.querySelect(args));
         args.put("startTime", "2025-01-01T12:00:00+08:00");
         args.put("endTime", "2025-01-01T03:00:00Z");
-        assertThrows(IllegalArgumentException.class, () -> service.handle("query.select", args));
+        assertThrows(IllegalArgumentException.class, () -> service.querySelect(args));
     }
 
     @Test
@@ -139,9 +140,7 @@ class QueryContractTest {
         var policy = new InspectionPolicy(new ObjectMapper());
         var answer =
                 (Map<?, ?>)
-                        policy.handle(
-                                "quality.report",
-                                Map.of(
+                        policy.qualityReport(Map.of(
                                         "files",
                                         List.of(
                                                 Map.of(

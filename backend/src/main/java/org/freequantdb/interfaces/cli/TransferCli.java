@@ -1,7 +1,14 @@
 package org.freequantdb.interfaces.cli;
 
+import java.util.concurrent.CompletableFuture;
+
+import org.freequantdb.modules.publication.model.AuthoredPackage;
+import org.freequantdb.modules.catalog.model.CatalogManifest;
+import org.freequantdb.modules.planning.service.PackagePlans;
+import org.freequantdb.modules.download.repository.TaskStorage;
+
 import org.freequantdb.common.jobs.AsyncOperations;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 import org.freequantdb.runtime.ForegroundTransfer;
 import org.freequantdb.runtime.LocalRuntime;
 import org.freequantdb.runtime.TransferWait;
@@ -20,7 +27,13 @@ import java.util.concurrent.ExecutorService;
 /** A finite console command takes the root lock or uses the already authenticated owner. */
 @Service
 @SuppressWarnings("unchecked")
-public final class TransferCli implements ManagementDomain {
+public final class TransferCli {
+    private final AsyncOperations asyncOperations;
+    private final AuthoredPackage authoredPackage;
+    private final CatalogManifest catalogManifest;
+    private final PackagePlans packagePlans;
+    private final TaskStorage taskStorage;
+
     private final ObjectProvider<LocalRuntime> runtime;
     private final ObjectProvider<ForegroundTransfer> transfers;
     private final TransferWait waits;
@@ -29,7 +42,17 @@ public final class TransferCli implements ManagementDomain {
     private final ExecutorService commands = Executors.newFixedThreadPool(2);
 
     public TransferCli(ObjectProvider<LocalRuntime> runtime, ObjectProvider<ForegroundTransfer> transfers,
-                       TransferWait waits, ObjectMapper mapper, AsyncOperations jobs) {
+                       TransferWait waits, ObjectMapper mapper, AsyncOperations jobs,
+            AsyncOperations asyncOperations,
+            AuthoredPackage authoredPackage,
+            CatalogManifest catalogManifest,
+            PackagePlans packagePlans,
+            TaskStorage taskStorage) {
+        this.asyncOperations = asyncOperations;
+        this.authoredPackage = authoredPackage;
+        this.catalogManifest = catalogManifest;
+        this.packagePlans = packagePlans;
+        this.taskStorage = taskStorage;
         this.runtime = runtime;
         this.transfers = transfers;
         this.waits = waits;
@@ -39,9 +62,8 @@ public final class TransferCli implements ManagementDomain {
 
     @PreDestroy void close() { commands.shutdownNow(); }
 
-    public Set<String> operations() { return Set.of("cli.transfer"); }
-
-    public Object handle(String operation, Map<String,Object> args) {
+    @SdkOperation("cli.transfer")
+    public CompletableFuture<Map<String,Object>> cliTransfer(Map<String,Object> args) {
         return jobs.submit(commands, () -> {
             try {
                 Object result = execute((String)args.get("command"),(String)args.get("root"),
@@ -118,7 +140,7 @@ public final class TransferCli implements ManagementDomain {
                         arg.equals("--year") || arg.equals("--month") ? Integer.valueOf(value) : value);
             } else throw new IllegalArgumentException("Invalid command option: " + arg);
         }
-        if (scope!=null) body.putAll(runtime.getObject().call("manifest.cli_scope",Map.of("scope",scope)));
+        if (scope!=null) body.putAll(((Map<String,Object>) catalogManifest.manifestCliScope(Map.of("scope",scope))));
         output.println(mapper.writerWithDefaultPrettyPrinter().writeValueAsString(execute(command,directory,body)));
     }
 
@@ -136,8 +158,8 @@ public final class TransferCli implements ManagementDomain {
             var endpoint = root.endpoint();
             if (endpoint != null) return root.exchange(endpoint,"/api/action/catalog_describe",body);
             try (var lock = root.lock()) {
-                return local.await("publication.describe",Map.of("root",root.path(),"path",descriptor,
-                        "source",source.toString(),"creator","FreeQuantDB")).get("value");
+                return asyncOperations.await(authoredPackage.publicationDescribe(Map.of("root",root.path(),"path",descriptor,
+                        "source",source.toString(),"creator","FreeQuantDB"))).get("value");
             }
         }
         if (Set.of("status","tasks").contains(command)) {
@@ -153,7 +175,7 @@ public final class TransferCli implements ManagementDomain {
         boolean background = Boolean.TRUE.equals(body.remove("background"));
         var root = local.open(dir,null);
         var endpoint = root.endpoint();
-        if (command.equals("tasks")) return Map.of("tasks",root.storage("storage.task_list",Map.of()));
+        if (command.equals("tasks")) return Map.of("tasks",taskStorage.taskList(root.databaseArgs(Map.of())));
         if (command.equals("status")) {
             if (endpoint!=null) return root.exchange(endpoint,"/api/status",null);
             boolean inUse;
@@ -180,8 +202,8 @@ public final class TransferCli implements ManagementDomain {
         if (download) return transfers.getObject().packages(root,body,300);
         try (var lock = root.lock()) {
             if (command.equals("update")) return root.refresh(body.get("source"));
-            return local.await("catalog.plan",Map.of("root",root.path(),"primary",root.primary(),
-                    "body",body,"authorized",List.of())).get("value");
+            return asyncOperations.await(packagePlans.catalogPlan(Map.of("root",root.path(),"primary",root.primary(),
+                    "body",body,"authorized",List.of()))).get("value");
         }
     }
 }

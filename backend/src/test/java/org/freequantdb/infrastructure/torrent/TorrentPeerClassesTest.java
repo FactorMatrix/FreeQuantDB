@@ -27,9 +27,9 @@ class TorrentPeerClassesTest {
     void upstreamJniCannotStartAnOptedInCandidateSession() {
         assumeFalse(TorrentPeerClasses.available(), "Requires the stock jlibtorrent binding");
         var runtimes = new TorrentSessions(new TorrentPolicy(), new PeerPolicy());
-        assertEquals(Map.of("peer_classes", false), runtimes.handle("bt.session.capabilities", Map.of()));
+        assertEquals(Map.of("peer_classes", false), runtimes.btSessionCapabilities(Map.of()));
         var result = assertThrows(IllegalArgumentException.class, () ->
-                runtimes.handle("bt.session.open", Map.of("priority_rules", List.of())));
+                runtimes.btSessionOpen(Map.of("priority_rules", List.of())));
         assertTrue(result.getMessage().contains("native peer-class scheduling"));
     }
 

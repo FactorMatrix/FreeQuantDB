@@ -1,7 +1,7 @@
 package org.freequantdb.interfaces.mcp;
 
 import org.freequantdb.common.jobs.AsyncOperations;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.*;
@@ -15,7 +15,7 @@ import java.util.*;
 import java.util.concurrent.*;
 
 @Service
-public final class McpServer implements ManagementDomain {
+public final class McpServer {
     private final ObjectMapper json;
     private final ObjectProvider<McpTools> tools;
     private final AsyncOperations jobs;
@@ -38,10 +38,10 @@ public final class McpServer implements ManagementDomain {
     }
 
     @PreDestroy void close() { requests.shutdownNow(); }
-    public Set<String> operations() { return Set.of("mcp.request"); }
 
+    @SdkOperation("mcp.request")
     @SuppressWarnings("unchecked")
-    public Object handle(String operation, Map<String,Object> args) {
+    public CompletableFuture<Map<String,Object>> mcpRequest(Map<String,Object> args) {
         return jobs.submit(requests, () -> {
             try {
                 return Collections.singletonMap("response", process((String)args.get("line"), (String)args.get("root"), (Map<String,Object>)args.get("selection")));

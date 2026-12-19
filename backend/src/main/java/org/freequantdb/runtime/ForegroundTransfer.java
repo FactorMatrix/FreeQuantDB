@@ -1,8 +1,21 @@
 package org.freequantdb.runtime;
 
-import org.freequantdb.modules.seeding.dto.ProviderRequest;
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.modules.workbench.service.CalendarCatalog;
+import org.freequantdb.modules.workbench.service.CatalogSources;
+import org.freequantdb.modules.download.service.DownloadManagement;
+import org.freequantdb.modules.jobs.JobScheduler;
+import org.freequantdb.modules.planning.service.PackagePlans;
+import org.freequantdb.infrastructure.network.PeerPolicy;
+import org.freequantdb.modules.seeding.service.SeedInventory;
+import org.freequantdb.modules.subscription.service.SubscriptionOwner;
+import org.freequantdb.modules.download.repository.TaskStorage;
+import org.freequantdb.infrastructure.torrent.TorrentSessions;
+import org.freequantdb.infrastructure.torrent.TransferWorker;
+
+import org.freequantdb.modules.transfer.dto.ProviderRequest;
 import org.freequantdb.modules.download.dto.TaskCommand;
-import org.freequantdb.modules.seeding.service.SeedingManagement;
+import org.freequantdb.modules.transfer.service.SeedingManagement;
 
 import org.freequantdb.runtime.LocalRuntime.Root;
 import org.springframework.stereotype.Service;
@@ -14,12 +27,47 @@ import java.util.*;
 @Service
 @SuppressWarnings("unchecked")
 public final class ForegroundTransfer {
-    private final LocalRuntime runtime;
+    private final AsyncOperations asyncOperations;
+    private final DownloadManagement downloadManagement;
+    private final JobScheduler jobScheduler;
+    private final CatalogSources sources;
+    private final CalendarCatalog calendars;
+    private final PackagePlans packagePlans;
+    private final PeerPolicy peerPolicy;
+    private final SeedInventory seedInventory;
+    private final org.freequantdb.modules.seeding.service.ExistingSeeds existingSeeds;
+    private final SubscriptionOwner subscriptionOwner;
+    private final TaskStorage taskStorage;
+    private final TorrentSessions torrentSessions;
+    private final TransferWorker transferWorker;
 
     private final SeedingManagement seedingPolicy;
 
-    public ForegroundTransfer(LocalRuntime runtime, SeedingManagement seedingPolicy) {
-        this.runtime = runtime;
+    public ForegroundTransfer(SeedingManagement seedingPolicy,
+            AsyncOperations asyncOperations,
+            DownloadManagement downloadManagement,
+            JobScheduler jobScheduler, CatalogSources sources, CalendarCatalog calendars,
+            PackagePlans packagePlans,
+            PeerPolicy peerPolicy,
+            SeedInventory seedInventory,
+            org.freequantdb.modules.seeding.service.ExistingSeeds existingSeeds,
+            SubscriptionOwner subscriptionOwner,
+            TaskStorage taskStorage,
+            TorrentSessions torrentSessions,
+            TransferWorker transferWorker) {
+        this.asyncOperations = asyncOperations;
+        this.downloadManagement = downloadManagement;
+        this.jobScheduler = jobScheduler;
+        this.sources = sources;
+        this.calendars = calendars;
+        this.packagePlans = packagePlans;
+        this.peerPolicy = peerPolicy;
+        this.seedInventory = seedInventory;
+        this.existingSeeds = existingSeeds;
+        this.subscriptionOwner = subscriptionOwner;
+        this.taskStorage = taskStorage;
+        this.torrentSessions = torrentSessions;
+        this.transferWorker = transferWorker;
         this.seedingPolicy = seedingPolicy;
     }
 
@@ -32,8 +80,8 @@ public final class ForegroundTransfer {
             body.put("start",options.get("start_date"));
             body.put("end",options.get("end_date"));
             body.put("require_complete",strict);
-            var result = new LinkedHashMap<>((Map<String,Object>)runtime.await("sdk.enqueue",Map.of(
-                    "root",root.path(),"default_source",root.defaultSource(),"body",body)).get("value"));
+            var result = new LinkedHashMap<>((Map<String,Object>)asyncOperations.await(packagePlans.sdkEnqueue(Map.of(
+                    "root",root.path(),"default_source",root.defaultSource(),"body",body))).get("value"));
             var ids = (List<String>)result.get("task_ids");
             return execute(root,result,ids,timeout);
         }
@@ -41,18 +89,15 @@ public final class ForegroundTransfer {
 
     public Object subscribe(Root root, Map<String,Object> body) throws IOException, InterruptedException {
         try (var lock = root.lock(); var engine = new Engine(root)) {
-            var request = Map.<String,Object>of("root",root.path(),"scheduler",engine.scheduler,
-                    "primary",root.primary(),"body",body);
-            try { return runtime.<Map<String,Object>>call("subscriptions.owner_subscribe",request).get("result"); }
-            finally { runtime.call("subscriptions.owner_close",request); }
+            return engine.subscriptions.subscribe(body, root.primary());
         }
     }
 
     public Map<String,Object> packages(Root root, Map<String,Object> body, Number timeout)
             throws IOException, InterruptedException {
         try (var lock = root.lock()) {
-            var result = new LinkedHashMap<>((Map<String,Object>)runtime.await("catalog.enqueue",Map.of(
-                    "root",root.path(),"primary",root.primary(),"body",body,"authorized",List.of())).get("value"));
+            var result = new LinkedHashMap<>((Map<String,Object>)asyncOperations.await(packagePlans.catalogEnqueue(Map.of(
+                    "root",root.path(),"primary",root.primary(),"body",body,"authorized",List.of()))).get("value"));
             return execute(root,result,(List<String>)result.get("task_ids"),timeout);
         }
     }
@@ -66,8 +111,8 @@ public final class ForegroundTransfer {
             while (timeout == null || System.nanoTime() - start < timeout.doubleValue() * 1e9) {
                 engine.tick();
                 var tasks = engine.states();
-                String status = runtime.call("downloads.wait", Map.of("statuses",
-                        tasks.stream().map(row -> row.get("status")).distinct().toList()));
+                String status = ((String) downloadManagement.downloadsWait(Map.of("statuses",
+                        tasks.stream().map(row -> row.get("status")).distinct().toList())));
                 if (!status.equals("waiting")) {
                     result.put("status",status);
                     result.put("tasks",tasks);
@@ -84,6 +129,7 @@ public final class ForegroundTransfer {
     final class Engine implements AutoCloseable {
         private final Root root;
         final Map<String,Object> settings;
+        final SubscriptionOwner.Session subscriptions;
         final String scheduler = UUID.randomUUID().toString();
         private final Map<String,Object> queue = new HashMap<>();
         private List<?> peers;
@@ -104,7 +150,9 @@ public final class ForegroundTransfer {
             queue.put("scheduler",scheduler);
             queue.put("owner",scheduler);
             for (String key : List.of("max_active","max_retries","retry_interval")) queue.put(key,settings.get(key));
-            root.storage("jobs.scheduler_open",Map.of("root",root.path(),"callback",scheduler));
+            subscriptions = subscriptionOwner.open(root.workerRoot(), scheduler);
+            jobScheduler.open(scheduler, root.database(), root.workerRoot(), subscriptions::runScheduled,
+                    sources::refresh, calendars::invalidate);
         }
 
         void overlayPeers(List<Map<String,Object>> peers) {
@@ -118,10 +166,9 @@ public final class ForegroundTransfer {
                     .map(p -> Map.of("host",p.get("ip"),"port",p.get("port"))).toList();
         }
 
-        synchronized Object peer(String op, Map<String,Object> body) {
-            boolean node = op.startsWith("peers_");
-            if (!op.endsWith("_list")) {
-                String action = op.endsWith("_remove") ? "remove" : op.endsWith("_enable") ? "enable" : "set";
+        synchronized Object peer(boolean node, ResidentWorkbench.PeerChange change, Map<String,Object> body) {
+            if (change != ResidentWorkbench.PeerChange.LIST) {
+                String action = change.name().toLowerCase(java.util.Locale.ROOT);
                 var item = new HashMap<>(body);
                 if (action.equals("set")) {
                     item.putIfAbsent("enabled",true);
@@ -131,9 +178,8 @@ public final class ForegroundTransfer {
                 refreshNodes();
             }
             if (node) return Map.of("nodes",settings.get("peer_nodes"));
-            if (session != null) return runtime.call(op.endsWith("_list") ? "bt.session.priority_view" : "bt.session.priority_set",
-                    Map.of("session",session,"priority_rules",settings.get("priority_rules")));
-            return runtime.call("peers.priority_view",Map.of("active",false,"rules",settings.get("priority_rules"),
+            if (session != null) return (change == ResidentWorkbench.PeerChange.LIST ? torrentSessions.sessionPriorityView(Map.of("session",session,"priority_rules",settings.get("priority_rules"))) : torrentSessions.sessionPrioritySet(Map.of("session",session,"priority_rules",settings.get("priority_rules"))));
+            return peerPolicy.priorityView(Map.of("active",false,"rules",settings.get("priority_rules"),
                     "global_upload_limit",settings.get("upload_limit")));
         }
 
@@ -145,11 +191,15 @@ public final class ForegroundTransfer {
             if (parentPid == null) settings.putAll(root.updateSettings(Map.of("auto_seed",false,"provider",false)));
             seeding = false;
             providerParent = null;
-            if (session != null) root.storage("seeding.reconcile_inventory", Map.of(
+            if (session != null) seedInventory.reconcileInventory(root.databaseArgs(Map.of(
                     "root",root.path(),"session",session,"verifying",List.of(),"authorized",ids(),
-                    "blocked",List.of(),"automatic",false));
-            provision = Map.of("status","stopped","message","本次做种已结束。");
-            issues = List.of();
+                    "blocked",List.of(),"automatic",false)));
+            // Pausing drops live transfers, but does not invalidate the last verified inventory.
+            var stopped = new LinkedHashMap<String,Object>();
+            stopped.put("status", "stopped");
+            stopped.put("message", "本次做种已结束。");
+            if (provision.get("eligible") instanceof Number count) stopped.put("eligible", count);
+            provision = Map.copyOf(stopped);
             return new ProviderResult(false,provision);
         }
 
@@ -157,21 +207,24 @@ public final class ForegroundTransfer {
             var changes = seedingPolicy.settingsFor(request,settings);
             var next = new LinkedHashMap<>(settings);
             next.putAll(changes);
+            var rejected = request.auto() ? List.<Map<String,Object>>of()
+                    : existingSeeds.inspect(root.workerRoot().checked(), root.database(), next);
             var candidate = root.scanSeeds(next);
             try {
                 int eligible = ((Number) candidate.get("eligible")).intValue();
-                var problems = (List<?>)candidate.get("issues");
+                var problems = new ArrayList<Object>((List<?>)candidate.get("issues"));
+                problems.addAll(rejected);
                 var initial = new LinkedHashMap<String,Object>();
                 initial.put("checked",eligible + problems.size());
                 initial.put("prepared",eligible);
-                Map<String,Object> observed = root.storage("seeding.inventory_state", Map.of(
+                Map<String,Object> observed = ((Map<String,Object>) seedInventory.inventoryState(root.databaseArgs(Map.of(
                         "root",root.path(),"snapshot",candidate.get("snapshot"),"enabled",true,
-                        "state",initial,"issues",problems));
+                        "state",initial,"issues",problems))));
                 var attempt = (Map<String,Object>)observed.get("provision");
                 if (eligible == 0 && !request.auto()) return new ProviderResult(false,attempt);
                 updateConfiguration(changes);
                 String active = session();
-                runtime.call("bt.session.upload_policy",Map.of("session",active,"seed_limit",settings.get("upload_limit")));
+                torrentSessions.uploadPolicy(active, ((Number) settings.get("upload_limit")).intValue());
                 providerParent = request.parentPid();
                 seeding = true;
                 rescan = true;
@@ -179,7 +232,7 @@ public final class ForegroundTransfer {
                 issues = problems;
                 return new ProviderResult(true,provision);
             } finally {
-                runtime.call("seeding.release_inventory",Map.of("snapshot",candidate.get("snapshot")));
+                seedInventory.releaseInventory(Map.of("snapshot",candidate.get("snapshot")));
             }
         }
 
@@ -187,19 +240,14 @@ public final class ForegroundTransfer {
 
         synchronized Object control(TaskCommand command) {
             for (String id : command.ids())
-                if (root.storage("storage.task_get", Map.of("id",id)) == null)
+                if (taskStorage.taskGet(root.databaseArgs(Map.of("id",id))) == null)
                     throw new IllegalArgumentException("Unknown task");
             var tasks = new ArrayList<Object>();
             for (String id : command.ids()) {
-                var request = new HashMap<String,Object>();
-                request.put("id",id);
-                request.put("session",session);
-                request.put("authorized",pending.contains(id));
-                request.put("operation",command.operation().name());
-                Map<String,Object> result = root.storage("downloads.control_attempt",request);
-                if (Boolean.TRUE.equals(result.get("authorize"))) pending.add(id);
+                var result = transferWorker.control(root.database(), session, id, command.operation(), pending.contains(id));
+                if (result.authorize()) pending.add(id);
                 else pending.remove(id);
-                tasks.add(result.get("task"));
+                tasks.add(result.task());
             }
             queue.put("ids",ids());
             return tasks.size() == 1 ? tasks.get(0) : Map.of("tasks",tasks,"task_ids",command.ids());
@@ -215,7 +263,7 @@ public final class ForegroundTransfer {
                 throw new IllegalArgumentException("Stop active BitTorrent work before changing listen or discovery");
             settings.putAll(root.updateSettings(changes));
             if (rebind && session != null) {
-                runtime.call("bt.session.close",Map.of("session",session));
+                torrentSessions.close(session);
                 session = null;
                 queue.remove("session");
                 if (seeding) session();
@@ -229,12 +277,14 @@ public final class ForegroundTransfer {
             updateConfiguration(changes);
             for (String key : List.of("max_active","max_retries","retry_interval")) queue.put(key,settings.get(key));
             if (session != null) {
-                runtime.call("bt.session.upload_policy",Map.of("session",session,"seed_limit",settings.get("upload_limit")));
-                runtime.call("bt.session.apply",Map.of("session",session,"settings",Map.of(
+                torrentSessions.uploadPolicy(session, ((Number) settings.get("upload_limit")).intValue());
+                torrentSessions.btSessionApply(Map.of("session",session,"settings",Map.of(
                         "download_rate_limit",settings.get("download_limit"),"connections_limit",settings.get("connections_limit"),
                         "network_profile",settings.get("network_profile"))));
             }
-            return new LinkedHashMap<>(settings);
+            var visible = new LinkedHashMap<>(settings);
+            visible.remove("source_adapters");
+            return visible;
         }
 
         String session() {
@@ -250,14 +300,13 @@ public final class ForegroundTransfer {
         void authorize(List<String> selected, boolean resume) {
             var fresh = selected.stream().filter(id -> !pending.contains(id)).distinct().toList();
             if (fresh.isEmpty()) return;
-            if (resume) root.storage("storage.task_resume",Map.of("ids",fresh,
-                    "transition",runtime.<Object>call("downloads.resume",Map.of())));
+            if (resume) taskStorage.resume(root.database(), fresh, downloadManagement.resumeTransition());
             pending.addAll(fresh);
             queue.put("ids",ids());
         }
 
         List<Map<String,Object>> states() {
-            return root.storage("storage.task_by_ids",Map.of("ids",ids()));
+            return ((List<Map<String,Object>>) taskStorage.taskByIds(root.databaseArgs(Map.of("ids",ids()))));
         }
 
         boolean retireCompleted() {
@@ -278,10 +327,10 @@ public final class ForegroundTransfer {
             var ids = ids();
             if (session == null && ids.isEmpty()) return Map.of();
             long now = System.nanoTime();
-            Map<String,Object> state = runtime.call("bt.session.poll",Map.of("session",session(),"include_downloads",false));
+            Map<String,Object> state = torrentSessions.poll(session(), false);
             if (ids.isEmpty()) return state;
             queue.put("timestamp",System.currentTimeMillis()/1000.0);
-            Map<String,Object> page = root.storage("downloads.run_queue",queue);
+            Map<String,Object> page = ((Map<String,Object>) transferWorker.downloadsRunQueue(root.databaseArgs(queue)));
             if (Boolean.TRUE.equals(page.get("need_authorization"))) {
                 queue.put("ids",ids);
                 return state;
@@ -295,7 +344,7 @@ public final class ForegroundTransfer {
                 if (network != null) for (var peer : network.endpoints())
                     targets.add(Map.of("host",peer.get(0),"port",peer.get(1)));
                 if (!targets.isEmpty())
-                    runtime.call("bt.session.connect",Map.of("session",session,"peers",targets));
+                    torrentSessions.btSessionConnect(Map.of("session",session,"peers",targets));
                 connect = now + 1_000_000_000L;
             }
             return state;
@@ -303,23 +352,22 @@ public final class ForegroundTransfer {
 
         @Override public void close() throws InterruptedException {
             try {
-                root.storage("storage.task_queue_release",Map.of("owner",scheduler));
-                while (true) {
-                    Map<String,Object> state = root.storage("jobs.scheduler_close",Map.of("scheduler",scheduler));
-                    if (Boolean.TRUE.equals(state.get("closed"))) break;
+                subscriptions.close();
+                taskStorage.taskQueueRelease(root.databaseArgs(Map.of("owner",scheduler)));
+                while (!jobScheduler.close(scheduler)) {
                     Thread.sleep(50);
                 }
             } finally {
-                if (session != null) runtime.call("bt.session.close",Map.of("session",session));
+                if (session != null) torrentSessions.close(session);
             }
         }
     }
 
-    private static void fail(Root root, Map<String,Object> queue, String id, String reason, boolean retry) {
+    private void fail(Root root, Map<String,Object> queue, String id, String reason, boolean retry) {
         var args = new HashMap<>(queue);
         args.put("id",id);
         args.put("reason",reason);
         args.put("retry",retry);
-        root.storage("downloads.fail_attempt",args);
+        transferWorker.downloadsFailAttempt(root.databaseArgs(args));
     }
 }

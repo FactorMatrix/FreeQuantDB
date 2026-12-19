@@ -1,10 +1,10 @@
 """Download scope, validation and task commands."""
 
+from argparse import SUPPRESS
 from functools import partial
 
 from .. import jobs
 from ..backend.spring import wait_native_job
-DEFAULT_INTERVAL = 60
 
 
 def _scope_args(parser, *, subscription=False):
@@ -89,7 +89,7 @@ def register(cli):
     _scope_args(subscribe, subscription=True)
     _package_options(subscribe)
     subscribe.add_argument(
-        "--interval", type=int, default=DEFAULT_INTERVAL, help="Seconds between checks (default: %(default)s)"
+        "--interval", type=int, default=SUPPRESS, help="Seconds between checks (defaults to the service interval)"
     )
     subscribe.add_argument("--at")
     subscribe.add_argument("--timezone", default="UTC")

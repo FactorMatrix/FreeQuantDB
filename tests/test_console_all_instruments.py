@@ -17,7 +17,7 @@ from fqdb.demo import market_frame, market_schema
 from fqdb.publish.publisher import Publisher
 from fqdb.schema.market import arrow_schema, market_fields
 from fqdb.backend.repositories.metadata import Store
-from fqdb.backend.services.core import Owner
+from workbench_http import Resident, accept_fixture
 from fqdb.util import atomic_bytes
 from gateway_helpers import loopback_config
 from fqdb.catalog import magnet
@@ -30,7 +30,7 @@ DATASET = "cn/stock/base"
 
 @pytest.fixture
 def query_client(data_root):
-    owner = Owner(loopback_config(data_root / "SYNTHETIC-query"))
+    owner = Resident(loopback_config(data_root / "SYNTHETIC-query"))
     client = _open(owner)
     try:
         yield client, owner
@@ -133,9 +133,9 @@ def _prepare_legacy_stock_reader(data_root):
         shutil.copyfile(producer.root / source.file, incoming)
         identity, metadata = create_metadata(incoming)
         assert identity == source.info_hash
-        entry = receiver.add_magnet(Entry.from_magnet(DATASET, frequency, "202611", "magnet:?xt=urn:btih:" + identity))
+        entry = Entry.from_magnet(DATASET, frequency, "202611", "magnet:?xt=urn:btih:" + identity)
         atomic_bytes(torrent_cache_path(receiver.root, entry), metadata)
-        assert receiver.activate_bt(entry, incoming, incoming.stat().st_size).sparse
+        assert accept_fixture(receiver, entry, incoming).sparse
     MagnetCatalog(receiver.root).import_local(producer.root / "catalog")
 
     # The receiver already has current packages and a customized legacy registry before startup.
@@ -150,7 +150,7 @@ def _prepare_legacy_stock_reader(data_root):
 
 def test_workbench_reads_current_minute_packages_with_a_customized_legacy_registry(data_root):
     config, schema, day = _prepare_legacy_stock_reader(data_root)
-    owner = Owner(config)
+    owner = Resident(config)
     client = _open(owner)
     try:
         scope = {"dataset": DATASET, "frequency": "1m"}
@@ -212,10 +212,10 @@ def test_blank_sparse_daily_request_filters_mixed_groups_before_applying_offset(
     pq.write_table(table, source, row_group_size=3)
     identity, native = create_metadata(source)
     magnet = "magnet:?xt=urn:btih:" + identity
-    entry = owner.store.add_magnet(Entry.from_magnet(DATASET, "1d", period, magnet))
+    entry = Entry.from_magnet(DATASET, "1d", period, magnet)
     atomic_bytes(torrent_cache_path(owner.store.root, entry), native)
-    owner.store.activate_bt(entry, source, source.stat().st_size)
-    catalog = owner.catalogs.catalog
+    accept_fixture(owner.store, entry, source)
+    catalog = owner.catalog
     catalog.write_dataset(scope, _index(scope, list(schema.fields), "instrument", "trading_date"))
     catalog.write_package(scope, period, {
         "start_date": days[0], "end_date": days[-1], "rows": len(market), "instruments": len(SYMBOLS),

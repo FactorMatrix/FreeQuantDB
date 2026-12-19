@@ -1,10 +1,11 @@
 package org.freequantdb.modules.easytier.service;
 
+import java.util.concurrent.CompletableFuture;
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.infrastructure.network.NetworkManagement;
 import org.freequantdb.infrastructure.sqlite.WorkerRoot;
 import org.freequantdb.infrastructure.torrent.TorrentSessions;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 
 import jakarta.annotation.PreDestroy;
 import org.springframework.stereotype.Service;
@@ -26,7 +27,7 @@ import java.util.concurrent.TimeUnit;
 
 /** Serve named no-TUN networks with a live libtorrent listener, private credential RPC and bounded localhost ingress. */
 @Service
-final class EasyTierHostSessions implements ManagementDomain {
+public final class EasyTierHostSessions {
     private final NetworkManagement rules;
     private final EasyTierRoutes routes;
     private final EasyTierProcess processes;
@@ -52,31 +53,58 @@ final class EasyTierHostSessions implements ManagementDomain {
         this.profiles = profiles;
     }
 
-    @Override public Set<String> operations() {
-        return Set.of("easytier.host_status", "easytier.host_start", "easytier.host_stop", "easytier.host_active",
-                "easytier.host_authorize", "easytier.host_close", "easytier.host_credentials");
+    @SdkOperation("easytier.host_status")
+    public Object hostStatus(Map<String, Object> args) {
+        return easyTierHostSessions(Step.HOST_STATUS, args);
     }
 
-    @Override public Object handle(String operation, Map<String, Object> args) {
+    @SdkOperation("easytier.host_start")
+    public Object hostStart(Map<String, Object> args) {
+        return easyTierHostSessions(Step.HOST_START, args);
+    }
+
+    @SdkOperation("easytier.host_stop")
+    public Object hostStop(Map<String, Object> args) {
+        return easyTierHostSessions(Step.HOST_STOP, args);
+    }
+
+    @SdkOperation("easytier.host_active")
+    public Object hostActive(Map<String, Object> args) {
+        return easyTierHostSessions(Step.HOST_ACTIVE, args);
+    }
+
+    @SdkOperation("easytier.host_authorize")
+    public Object hostAuthorize(Map<String, Object> args) {
+        return easyTierHostSessions(Step.HOST_AUTHORIZE, args);
+    }
+
+    @SdkOperation("easytier.host_close")
+    public CompletableFuture<Map<String,Object>> hostClose(Map<String,Object> args) {
+        var owner = owners.remove((String) args.get("owner"));
+        return jobs.submit(() -> {
+            if (owner != null) owner.close();
+            return Map.of();
+        });
+    }
+
+    @SdkOperation("easytier.host_credentials")
+    public CompletableFuture<Map<String,Object>> hostCredentials(Map<String,Object> args) {
+        var owner = owners.computeIfAbsent((String) args.get("owner"), ignored -> new Owner());
+        return jobs.submit(() -> Map.of("value", owner.credentials((String)args.get("id"), args)));
+    }
+
+    private enum Step { HOST_STATUS, HOST_START, HOST_STOP, HOST_ACTIVE, HOST_AUTHORIZE }
+
+    private Object easyTierHostSessions(Step operation, Map<String, Object> args) {
         String key = (String) args.get("owner");
-        if (operation.equals("easytier.host_close")) {
-            var owner = owners.remove(key);
-            return jobs.submit(() -> {
-                if (owner != null) owner.close();
-                return Map.of();
-            });
-        }
-        if (operation.equals("easytier.host_active") && !owners.containsKey(key)) return false;
-        if (operation.equals("easytier.host_status") && !owners.containsKey(key) && args.get("id") == null) return List.of();
+        if ((operation == Step.HOST_ACTIVE) && !owners.containsKey(key)) return false;
+        if ((operation == Step.HOST_STATUS) && !owners.containsKey(key) && args.get("id") == null) return List.of();
         var owner = owners.computeIfAbsent(key, ignored -> new Owner());
         String id = (String) args.get("id");
-        if (operation.equals("easytier.host_credentials")) {
-            return jobs.submit(() -> Map.of("value", owner.credentials(id, args)));
-        }
         synchronized (owner) {
             var host = owner.hosts.get(id);
             return switch (operation) {
-                case "easytier.host_authorize" -> {
+                case HOST_AUTHORIZE -> {
                     String session = (String) args.get("session");
                     if (!Objects.equals(session, owner.session)) {
                         owner.session = session;
@@ -84,22 +112,21 @@ final class EasyTierHostSessions implements ManagementDomain {
                     }
                     yield true;
                 }
-                case "easytier.host_active" -> owner.hosts.values().stream().anyMatch(Host::alive);
-                case "easytier.host_status" -> id == null ? owner.hosts.values().stream().map(Host::status).toList()
+                case HOST_ACTIVE -> owner.hosts.values().stream().anyMatch(Host::alive);
+                case HOST_STATUS -> id == null ? owner.hosts.values().stream().map(Host::status).toList()
                         : (host == null ? new Host(id, owner) : host).status();
-                case "easytier.host_start" -> {
+                case HOST_START -> {
                     if (owner.transition("start", host, args).equals("none")) yield host.status();
                     var next = new Host(id, owner);
                     next.start(args);
                     owner.hosts.put(id, next);
                     yield next.status();
                 }
-                case "easytier.host_stop" -> {
+                case HOST_STOP -> {
                     String decision = owner.transition("stop", host, args);
                     if (host != null) host.stop(decision);
                     yield (host == null ? new Host(id, owner) : host).status();
                 }
-                default -> throw new IllegalArgumentException("Unknown EasyTier host operation");
             };
         }
     }
@@ -116,7 +143,7 @@ final class EasyTierHostSessions implements ManagementDomain {
         boolean closing;
 
         String transition(String action, Host host, Map<String, Object> args) {
-            return (String) rules.handle("network.host", Map.of("action", action, "known", host != null,
+            return (String) rules.networkHost(Map.of("action", action, "known", host != null,
                     "supported", Boolean.TRUE.equals(args.get("supported")), "closing", closing, "alive", host != null && host.alive()));
         }
 
@@ -185,7 +212,7 @@ final class EasyTierHostSessions implements ManagementDomain {
             Path directory;
             try {
                 Path base = EasyTierProcess.path(args.get("hosts"));
-                profile = (Map<String, Object>) profiles.execute("easytier.host_load", args);
+                profile = (Map<String, Object>) profiles.execute(EasyTierManagedNetworks.Step.HOST_LOAD, args);
                 directory = base.resolve(id);
                 EasyTierPrivateFiles.secure(directory);
             } catch (IOException error) {
@@ -286,7 +313,7 @@ final class EasyTierHostSessions implements ManagementDomain {
                 args.put("subnet", profile.get("ipv4_subnet"));
                 args.put("expected", address);
                 args.put("expired", System.nanoTime() >= deadline);
-                var view = (Map<?, ?>) routes.handle("overlay.host_state", args);
+                var view = (Map<?, ?>) routes.overlayHostState(args);
                 synchronized (this) {
                     if (stopped) return;
                     if ("online".equals(view.get("state"))) {

@@ -1,6 +1,6 @@
 package org.freequantdb.modules.catalog.model;
 
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 
 import org.springframework.stereotype.Service;
 
@@ -12,13 +12,12 @@ import java.util.regex.Pattern;
 
 /** Canonical source identity for mirror transactions and lookups. */
 @Service
-public final class CatalogLocation implements ManagementDomain {
+public final class CatalogLocation {
     public static final String OFFICIAL = "https://raw.githubusercontent.com/FactorMatrix/FreeQuantDB/main/catalog/index.json";
     private static final Pattern SCHEME = Pattern.compile("^([a-zA-Z][a-zA-Z0-9+.-]*):");
 
-    public Set<String> operations() { return Set.of("catalog.location"); }
-
-    public Object handle(String op, Map<String,Object> args) {
+    @SdkOperation("catalog.location")
+    public Object catalogLocation(Map<String,Object> args) {
         return root((String) args.get("source"));
     }
 

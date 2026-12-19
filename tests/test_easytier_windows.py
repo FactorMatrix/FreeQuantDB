@@ -12,7 +12,7 @@ import pytest
 from fqdb.easytier import windows
 import easytier_probes
 from fqdb.config import Config
-from fqdb.backend.services.core import Owner
+from workbench_http import Resident
 from fqdb.util import FQDBError
 
 
@@ -242,10 +242,10 @@ def test_java_process_routes_and_drain_on_peer_loss(tmp_path):
 
 
 def test_generic_settings_cannot_persist_a_public_easytier_opt_in(data_root):
-    owner = Owner(Config(data_root))
+    owner = Resident(Config(data_root))
     try:
-        with pytest.raises(FQDBError, match="local gateway EasyTier"):
-            owner.dispatch("settings", {"easytier_public_enabled": True})
+        with pytest.raises(FQDBError, match="Unsupported live setting"):
+            owner.client.call("settings", {"easytier_public_enabled": True})
         assert owner.config.read()["easytier_public_enabled"] is False
     finally:
         owner.close()

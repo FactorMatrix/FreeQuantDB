@@ -1,6 +1,6 @@
 package org.freequantdb.modules.easytier.service;
 
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 
 import java.math.BigInteger;
 import java.util.ArrayList;
@@ -17,31 +17,38 @@ import org.springframework.stereotype.Service;
 
 /** Interpret the observed overlay routes without owning a socket or reading credentials. */
 @Service
-public class EasyTierRoutes implements ManagementDomain {
+public class EasyTierRoutes {
     private static final int MAX_PEERS = 32;
     private static final Pattern ANNOUNCEMENT = Pattern.compile("fqdb-bt-v1-([1-9][0-9]{0,4})");
     private static final long IPV4 = 0xFFFFFFFFL;
     private static final Comparator<Peer> PREFERENCE = Comparator.comparingLong(Peer::hops)
             .thenComparing(Peer::ip).thenComparingInt(Peer::port);
 
-    @Override
-    public Set<String> operations() {
-        return Set.of("overlay.identity", "overlay.endpoints", "overlay.seeds", "overlay.state",
-                "overlay.host_state", "overlay.loopback_target", "overlay.peer_file");
+    @SdkOperation("overlay.identity")
+    public Object overlayIdentity(Map<String, Object> args) {
+        return identity(args);
     }
 
-    @Override
-    public Object handle(String operation, Map<String, Object> args) {
-        return switch (operation) {
-            case "overlay.identity" -> identity(args);
-            case "overlay.endpoints" -> endpoints(args).stream().map(p -> List.of(p.ip(), p.port())).toList();
-            case "overlay.seeds" -> seeds(args);
-            case "overlay.state" -> state(args);
-            case "overlay.host_state" -> hostState(args);
-            case "overlay.loopback_target" -> loopbackTarget(args);
-            case "overlay.peer_file" -> peerFile(args);
-            default -> throw new IllegalArgumentException("Unknown EasyTier routing operation");
-        };
+    @SdkOperation("overlay.endpoints")
+    public Object overlayEndpoints(Map<String, Object> args) {
+        return endpoints(args).stream().map(p -> List.of(p.ip(), p.port())).toList();
+    }
+
+    @SdkOperation("overlay.seeds")
+    public Object overlaySeeds(Map<String, Object> args) {
+        return seeds(args);
+    }
+
+    public Object overlayState(Map<String, Object> args) {
+        return state(args);
+    }
+
+    public Object overlayHostState(Map<String, Object> args) {
+        return hostState(args);
+    }
+
+    public Object overlayPeerFile(Map<String, Object> args) {
+        return peerFile(args);
     }
 
     private record Address(long ip, int prefix) {

@@ -1,7 +1,5 @@
 package org.freequantdb.modules.catalog.service;
 
-import org.freequantdb.interfaces.sdk.ManagementDomain;
-
 import static org.freequantdb.modules.catalog.service.CatalogPresentation.object;
 import static org.freequantdb.modules.catalog.service.CatalogPresentation.objects;
 
@@ -13,33 +11,38 @@ import java.util.*;
 
 /** Combine published calendars with subscription history and locally verified evidence. */
 @Service
-public final class CatalogEnrollment implements ManagementDomain {
-    @Override
-    public Set<String> operations() {
-        return Set.of(
-                "catalog.scope_candidates",
-                "catalog.empty_status",
-                "catalog.item",
-                "catalog.preview",
-                "catalog.enroll_changes",
-                "catalog.enroll_proof",
-                "catalog.uncovered",
-                "catalog.resume");
+public final class CatalogEnrollment {
+
+    public Object scopeCandidates(Map<String, Object> a) {
+        return scoped(a);
     }
 
-    @Override
-    public Object handle(String op, Map<String, Object> a) {
-        return switch (op) {
-            case "catalog.scope_candidates" -> scoped(a);
-            case "catalog.empty_status" -> empty(a);
-            case "catalog.item" -> item(a);
-            case "catalog.preview" -> preview(a);
-            case "catalog.enroll_changes" -> changes(a);
-            case "catalog.enroll_proof" -> proof(a);
-            case "catalog.uncovered" -> uncovered(a);
-            case "catalog.resume" -> resume(a);
-            default -> throw new IllegalArgumentException("Unknown catalog enrollment operation");
-        };
+    public Object emptyStatus(Map<String, Object> a) {
+        return empty(a);
+    }
+
+    public Object catalogItem(Map<String, Object> a) {
+        return item(a);
+    }
+
+    public Object catalogPreview(Map<String, Object> a) {
+        return preview(a);
+    }
+
+    public Object enrollChanges(Map<String, Object> a) {
+        return changes(a);
+    }
+
+    public Object enrollProof(Map<String, Object> a) {
+        return proof(a);
+    }
+
+    public Object catalogUncovered(Map<String, Object> a) {
+        return uncovered(a);
+    }
+
+    public Object catalogResume(Map<String, Object> a) {
+        return resume(a);
     }
 
     private static String bound(Map<String, Object> a, String key, String fallback) {

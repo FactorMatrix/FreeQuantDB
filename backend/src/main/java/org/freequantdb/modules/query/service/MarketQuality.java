@@ -1,19 +1,13 @@
 package org.freequantdb.modules.query.service;
 
-import org.freequantdb.interfaces.sdk.ManagementDomain;
-
-import com.fasterxml.jackson.databind.ObjectMapper;
-
-import org.springframework.stereotype.Service;
-
 import java.util.*;
 
 /**
  * Publication quality rules consume scalar/vector reductions. Market rows never cross the process
  * boundary.
  */
-@Service
-public class MarketQuality implements ManagementDomain {
+public final class MarketQuality {
+    private MarketQuality() {}
     record Window(String day, int naive, boolean outside) {}
 
     record Evidence(
@@ -42,20 +36,6 @@ public class MarketQuality implements ManagementDomain {
             List<Window> windows,
             List<String> rules,
             Set<String> plugins) {}
-
-    private final ObjectMapper mapper;
-
-    public MarketQuality(ObjectMapper mapper) {
-        this.mapper = mapper;
-    }
-
-    public Set<String> operations() {
-        return Set.of("quality.market");
-    }
-
-    public Object handle(String operation, Map<String, Object> args) {
-        return evaluate(mapper.convertValue(args, Evidence.class));
-    }
 
     static Map<String, Object> evaluate(Evidence f) {
         var failures = new ArrayList<String>();

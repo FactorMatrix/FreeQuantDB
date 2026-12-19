@@ -1,7 +1,7 @@
 package org.freequantdb.modules.storage.repository;
 
 import org.freequantdb.infrastructure.sqlite.SqliteAccess;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.catalog.model.InventoryRevisions;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -19,7 +19,7 @@ import java.util.Set;
 
 /** Read and select package identities within one consistent SQLite snapshot. */
 @Service
-public class InventoryQueryStorage implements ManagementDomain {
+public class InventoryQueryStorage {
     private final ObjectMapper mapper;
     private final InventoryRevisions revisions;
 
@@ -158,22 +158,45 @@ public class InventoryQueryStorage implements ManagementDomain {
         });
     }
 
-    @Override public Set<String> operations() {
-        return Set.of("inventory.entries", "inventory.by_hash", "inventory.day_facts", "inventory.verified",
-                "inventory.active", "inventory.active_files", "inventory.active_hash");
+    @SdkOperation("inventory.entries")
+    public Object inventoryEntries(Map<String, Object> args) {
+        return SqliteAccess.transaction(args.get("path"), true,
+                connection -> entries(connection, args));
     }
 
-    @Override public Object handle(String operation, Map<String, Object> args) {
-        return SqliteAccess.transaction(args.get("path"), true, connection -> switch (operation) {
-            case "inventory.entries" -> entries(connection, args);
-            case "inventory.by_hash" -> byHash(connection, args.get("ids"));
-            case "inventory.day_facts" -> dayFacts(connection, args);
-            case "inventory.verified" -> verified(connection, args.get("id"));
-            case "inventory.active" -> active(connection, args);
-            case "inventory.active_files" -> activeFiles(connection, args);
-            case "inventory.active_hash" -> activeHash(connection, args);
-            default -> throw new IllegalArgumentException("Unknown inventory query");
-        });
+    @SdkOperation("inventory.by_hash")
+    public Object inventoryByHash(Map<String, Object> args) {
+        return SqliteAccess.transaction(args.get("path"), true,
+                connection -> byHash(connection, args.get("ids")));
+    }
+
+    @SdkOperation("inventory.day_facts")
+    public Object inventoryDayFacts(Map<String, Object> args) {
+        return SqliteAccess.transaction(args.get("path"), true,
+                connection -> dayFacts(connection, args));
+    }
+
+    @SdkOperation("inventory.verified")
+    public Object inventoryVerified(Map<String, Object> args) {
+        return SqliteAccess.transaction(args.get("path"), true,
+                connection -> verified(connection, args.get("id")));
+    }
+
+    @SdkOperation("inventory.active")
+    public Object inventoryActive(Map<String, Object> args) {
+        return SqliteAccess.transaction(args.get("path"), true,
+                connection -> active(connection, args));
+    }
+
+    public Object inventoryActiveFiles(Map<String, Object> args) {
+        return SqliteAccess.transaction(args.get("path"), true,
+                connection -> activeFiles(connection, args));
+    }
+
+    @SdkOperation("inventory.active_hash")
+    public Object inventoryActiveHash(Map<String, Object> args) {
+        return SqliteAccess.transaction(args.get("path"), true,
+                connection -> activeHash(connection, args));
     }
 
     @SuppressWarnings("unchecked")
@@ -204,7 +227,7 @@ public class InventoryQueryStorage implements ManagementDomain {
         var params = new LinkedHashMap<String, Object>();
         params.put("entries", rows); params.put("first", args.get("first"));
         params.put("last", args.get("last")); params.put("latest", args.get("latest"));
-        var positions = (List<Integer>) revisions.handle("inventory.select", params);
+        var positions = (List<Integer>) revisions.inventorySelect(params);
         var ids = positions.stream().map(position -> rows.get(position).get("hash")).toList();
         var bodies = (Map<String, Object>) byHash(connection, ids);
         return ids.stream().map(bodies::get).toList();

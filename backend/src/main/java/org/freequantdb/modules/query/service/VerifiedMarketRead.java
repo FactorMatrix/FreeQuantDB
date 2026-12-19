@@ -1,10 +1,8 @@
 package org.freequantdb.modules.query.service;
 
-import org.freequantdb.common.jobs.AsyncOperations;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
 import org.freequantdb.modules.catalog.model.CatalogManifest;
 import org.freequantdb.modules.catalog.model.InventoryRevisions;
-import org.freequantdb.modules.storage.model.LocalFileEvidence;
+import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
@@ -12,7 +10,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
@@ -23,28 +20,15 @@ import java.util.concurrent.TimeUnit;
 
 /** Read from one inventory snapshot and verify selected immutable files through completion. */
 @Service
-public class VerifiedMarketRead implements ManagementDomain {
+public class VerifiedMarketRead {
     private final InventoryQueryStorage inventory;
     private final MarketReadService parquet;
-    private final AsyncOperations jobs;
     private final ObjectMapper mapper;
 
-    public VerifiedMarketRead(InventoryQueryStorage inventory, MarketReadService parquet, AsyncOperations jobs,
-                              ObjectMapper mapper) {
+    public VerifiedMarketRead(InventoryQueryStorage inventory, MarketReadService parquet, ObjectMapper mapper) {
         this.inventory = inventory;
         this.parquet = parquet;
-        this.jobs = jobs;
         this.mapper = mapper;
-    }
-
-    public Set<String> operations() { return Set.of("market.read_verified"); }
-
-    public Object handle(String op, Map<String, Object> args) {
-        var request = mapper.convertValue(args, Request.class);
-        return jobs.submit(() -> {
-            try { return read(request, null); }
-            catch (IOException e) { throw new UncheckedIOException(e.getMessage(), e); }
-        });
     }
 
     record Request(String root, String dataset, String frequency, String first, String last,

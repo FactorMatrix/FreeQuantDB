@@ -2,7 +2,7 @@ package org.freequantdb.modules.download.repository;
 
 import org.freequantdb.infrastructure.sqlite.SqliteAccess;
 import org.freequantdb.modules.download.service.DownloadManagement;
-import org.freequantdb.modules.storage.model.LocalFileEvidence;
+import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import org.springframework.stereotype.Repository;

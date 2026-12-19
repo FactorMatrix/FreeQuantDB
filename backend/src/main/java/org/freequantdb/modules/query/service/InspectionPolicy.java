@@ -1,6 +1,6 @@
 package org.freequantdb.modules.query.service;
 
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -13,20 +13,11 @@ import java.util.*;
  * data root.
  */
 @Service
-public class InspectionPolicy implements ManagementDomain {
+public class InspectionPolicy {
     private final ObjectMapper mapper;
 
     public InspectionPolicy(ObjectMapper mapper) {
         this.mapper = mapper;
-    }
-
-    public Set<String> operations() {
-        return Set.of(
-                "quality.targets",
-                "quality.report",
-                "quality.stat",
-                "quality.deep",
-                "quality.passed");
     }
 
     record Candidate(String hash, String period, List<String> days, boolean stale) {}
@@ -58,17 +49,27 @@ public class InspectionPolicy implements ManagementDomain {
             Long rows,
             String contentError) {}
 
-    public Object handle(String operation, Map<String, Object> args) {
-        return switch (operation) {
-            case "quality.targets" -> targets(mapper.convertValue(args, Targets.class));
-            case "quality.report" -> report(mapper.convertValue(args, Report.class));
-            case "quality.stat" -> stat(args);
-            case "quality.deep" -> deep(mapper.convertValue(args, Deep.class));
-            case "quality.passed" ->
-                    List.of("file", "format", "quality", "bt_pieces").stream()
-                            .allMatch(key -> "verified".equals(args.get(key)));
-            default -> throw new IllegalArgumentException("Unknown inspection operation");
-        };
+    public Object qualityTargets(Map<String, Object> args) {
+        return targets(mapper.convertValue(args, Targets.class));
+    }
+
+    public Object qualityReport(Map<String, Object> args) {
+        return report(mapper.convertValue(args, Report.class));
+    }
+
+    @SdkOperation("quality.stat")
+    public Object qualityStat(Map<String, Object> args) {
+        return stat(args);
+    }
+
+    public Object qualityDeep(Map<String, Object> args) {
+        return deep(mapper.convertValue(args, Deep.class));
+    }
+
+    @SdkOperation("quality.passed")
+    public Object qualityPassed(Map<String, Object> args) {
+        return List.of("file", "format", "quality", "bt_pieces").stream()
+                                    .allMatch(key -> "verified".equals(args.get(key)));
     }
 
     private static Object stat(Map<String, Object> args) {

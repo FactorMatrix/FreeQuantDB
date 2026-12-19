@@ -1,6 +1,14 @@
 package org.freequantdb.interfaces.http;
 
-import org.freequantdb.modules.seeding.dto.ProviderRequest;
+import org.freequantdb.runtime.WorkbenchViews;
+
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.modules.planning.service.CatalogInspection;
+import org.freequantdb.modules.planning.service.PackagePlans;
+import org.freequantdb.modules.download.repository.TaskStorage;
+import org.freequantdb.runtime.WorkerProcesses;
+
+import org.freequantdb.modules.transfer.dto.ProviderRequest;
 import org.freequantdb.modules.download.dto.TaskCommand;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -12,10 +20,11 @@ import org.freequantdb.modules.query.dto.CheckRequest;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.boot.web.server.WebServer;
 import java.util.Collections;
-import org.freequantdb.modules.catalog.service.CalendarCatalog;
-import org.freequantdb.modules.storage.model.LocalFileEvidence;
+import org.freequantdb.modules.workbench.service.CalendarCatalog;
+import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 import org.freequantdb.runtime.LocalRuntime;
 import org.freequantdb.runtime.ResidentWorkbench;
+import org.freequantdb.runtime.ResidentNetwork;
 import org.freequantdb.security.GatewayLeases;
 import org.freequantdb.security.GatewayPolicy;
 import org.freequantdb.security.RequestAdmission;
@@ -44,7 +53,14 @@ import java.util.Set;
 
 /** Authenticated workbench controller for one locked data root. */
 @Controller
-public final class GatewayHttp implements DisposableBean {
+public final class GatewayHttp implements DisposableBean, org.freequantdb.runtime.WorkbenchListener {
+    private final AsyncOperations asyncOperations;
+    private final CatalogInspection catalogInspection;
+    private final PackagePlans packagePlans;
+    private final TaskStorage taskStorage;
+    private final WorkbenchViews workbenchViews;
+    private final WorkerProcesses workerProcesses;
+
     static final TypeReference<Map<String, Object>> OBJECT = new TypeReference<>() {};
     private final ObjectMapper json;
     private volatile ResidentWorkbench workbench;
@@ -68,7 +84,6 @@ public final class GatewayHttp implements DisposableBean {
     private final CalendarCatalog calendars;
     private final GatewayLeases leases;
     private String leaseOwner;
-    private final ObjectProvider<LocalRuntime> runtime;
     private String primary;
     private WebServer server;
     private Path dataDir;
@@ -77,9 +92,20 @@ public final class GatewayHttp implements DisposableBean {
     private boolean container;
 
     public GatewayHttp(ObjectMapper json, GatewayPolicy access, CalendarCatalog calendars,
-                       GatewayLeases leases, RequestAdmission admission, ObjectProvider<LocalRuntime> runtime) {
+                       GatewayLeases leases, RequestAdmission admission,
+            AsyncOperations asyncOperations,
+            CatalogInspection catalogInspection,
+            PackagePlans packagePlans,
+            TaskStorage taskStorage,
+            WorkbenchViews workbenchViews,
+            WorkerProcesses workerProcesses) {
+        this.asyncOperations = asyncOperations;
+        this.catalogInspection = catalogInspection;
+        this.packagePlans = packagePlans;
+        this.taskStorage = taskStorage;
+        this.workbenchViews = workbenchViews;
+        this.workerProcesses = workerProcesses;
         this.admission = admission;
-        this.runtime = runtime;
         this.leases = leases;
         this.json = json;
 
@@ -177,7 +203,7 @@ public final class GatewayHttp implements DisposableBean {
             facts.put("container", container);
             facts.put("authenticated", authenticated);
             facts.put("seedPeers", List.of());
-            var gate = (Map<?, ?>) access.handle("gateway.access", facts);
+            var gate = (Map<?, ?>) access.gatewayAccess(facts);
             int status = (int) gate.get("status");
             if (status != 200) {
                 respond(request,x, new Reply(status, gate.get("body")));
@@ -327,10 +353,10 @@ public final class GatewayHttp implements DisposableBean {
                 respond(request,x,new Reply(200,Map.of("data_dir",dataDir.toString(),"status","running","pid",ProcessHandle.current().pid(),"container",container)));
             } else if (path.equals("/api/reports")) {
                 var db = LocalFileEvidence.checked(dataDir,".state/state/index.sqlite3");
-                var reports = runtime.getObject().call("storage.reports",Map.of("path",db.toString()));
+                var reports = taskStorage.storageReports(Map.of("path",db.toString()));
                 respond(request,x,new Reply(200,reports));
             } else if (path.equals("/api/logs")) {
-                var logs = runtime.getObject().call("worker.logs",Map.of("root",dataDir.toString(),"foreground",true));
+                var logs = workerProcesses.workerLogs(Map.of("root",dataDir.toString(),"foreground",true));
                 respond(request,x,new Reply(200,logs));
             } else if (path.equals("/api/status")) {
                 respond(request,x,new Reply(200,workbench.status()));
@@ -345,23 +371,20 @@ public final class GatewayHttp implements DisposableBean {
             } else if (path.startsWith("/api/console/")) {
                 String name = path.substring(13);
                 if (name.equals("layout")) {
-                    var layout = new LinkedHashMap<>(json.convertValue(workbench.view(name,params),OBJECT));
+                    var layout = new LinkedHashMap<>(json.convertValue(workbench.layout(),OBJECT));
                     layout.put("storage_can_switch", Boolean.TRUE.equals(gate.get("local")));
                     respond(request,x,new Reply(200,layout));
                     return;
                 }
                 if (name.equals("features") || name.equals("settings")) {
-                    var capabilities = access.handle("gateway.capabilities",Map.of("local",gate.get("local"),"seed",gate.get("seed"),
+                    var capabilities = access.gatewayCapabilities(Map.of("local",gate.get("local"),"seed",gate.get("seed"),
                             "container",container,"public",true,"hosts",true,"platform",System.getProperty("os.name").toLowerCase()));
                     var result = new LinkedHashMap<>(json.convertValue(capabilities,OBJECT));
-                    if (name.equals("settings")) result.putAll(json.convertValue(workbench.view(name,params),OBJECT));
+                    if (name.equals("settings")) result.putAll(json.convertValue(workbench.settings(),OBJECT));
                     respond(request,x,new Reply(200,result));
                     return;
                 }
-                boolean nativeView = Set.of("tasks","dataset","instruments").contains(name);
-                Object result = nativeView ? transferView(name,params,workbench.context())
-                        : workbench.view(name,params);
-                respond(request,x,new Reply(200,result));
+                respond(request, x, console(name, params));
             } else if (path.startsWith("/api/gateway/")) {
                 events(request,x, path.substring(13));
             } else {
@@ -380,16 +403,16 @@ public final class GatewayHttp implements DisposableBean {
             }
             if (path.startsWith("/api/action/")) {
                 String name = path.substring(12);
-                Object target = access.handle("gateway.action", Map.of("name", name, "body", body,
+                Object target = access.gatewayAction(Map.of("name", name, "body", body,
                         "overview", true, "container", container));
                 if ("storage".equals(target)) {
                     if (!Boolean.TRUE.equals(gate.get("local"))) {
                         respond(request,x,new Reply(404,Map.of("detail","Not Found")));
                         return;
                     }
-                    String op = (String) access.handle("gateway.storage", Map.of("operation",name.substring(8),
+                    String op = (String) access.gatewayStorage(Map.of("operation",name.substring(8),
                             "fields",List.copyOf(body.keySet()),"container",container,"gateway",true));
-                    var change = workbench.storage(op,body.get("path"));
+                    var change = workbench.storage("list".equals(op),body.get("path"));
                     respond(request,x,new Reply(200,change));
                     if (change.containsKey("url")) { x.flushBuffer(); workbench.shutdown(); }
                     return;
@@ -407,7 +430,7 @@ public final class GatewayHttp implements DisposableBean {
                             options.remove("now");
                             yield leases.browser(leaseOwner,name.substring(8),options);
                         }
-                        default -> workbench.action(name,body);
+                        default -> action(name, body);
                     };
                     result = new Reply(200,value);
                     stopping = result.status()==200 && ("shutdown".equals(target) ||
@@ -421,8 +444,8 @@ public final class GatewayHttp implements DisposableBean {
                 return;
             }
             if (path.equals("/api/console/plan")) {
-                var result = runtime.getObject().await("workbench.plan",Map.of("root",dataDir.toString(),
-                        "primary",primary,"readonly",true,"authorized",List.of(),"body",body));
+                var result = asyncOperations.await(packagePlans.workbenchPlan(Map.of("root",dataDir.toString(),
+                        "primary",primary,"readonly",true,"authorized",List.of(),"body",body)));
                 respond(request,x,new Reply(200,result.get("value")));
                 return;
             }
@@ -431,8 +454,8 @@ public final class GatewayHttp implements DisposableBean {
                 if (!body.containsKey("limit")) body.put("limit",100);
                 if (!body.containsKey("offset")) body.put("offset",0);
                 if (!body.containsKey("export")) body.put("export",false);
-                var result = runtime.getObject().await("workbench.query",Map.of("root",dataDir.toString(),
-                        "primary",primary,"readonly",true,"authorized",List.of(),"query",body));
+                var result = asyncOperations.await(catalogInspection.workbenchQuery(Map.of("root",dataDir.toString(),
+                        "primary",primary,"readonly",true,"authorized",List.of(),"query",body)));
                 if (Boolean.TRUE.equals(body.get("export"))) {
                     x.setHeader("Content-Disposition", "attachment; filename=\"data.csv\"");
                     GatewayContent.text(request,x,200,"text/csv; charset=utf-8",(String)result.get("value"));
@@ -475,7 +498,7 @@ public final class GatewayHttp implements DisposableBean {
         if (name.equals("tasks")) {
             context.put("path",LocalFileEvidence.checked(root,".state/state/index.sqlite3").toString());
             context.put("filters",params);
-            return runtime.getObject().call("workbench.tasks",context);
+            return workbenchViews.tasks(context);
         }
         if (!params.keySet().equals(Set.of("dataset","frequency")))
             throw new IllegalArgumentException("Expected dataset and frequency");
@@ -483,7 +506,7 @@ public final class GatewayHttp implements DisposableBean {
         context.put("primary",primary);
         context.put("readonly",true);
         context.put("scope",params.get("dataset") + "/" + params.get("frequency"));
-        return runtime.getObject().await("workbench." + name,context).get("value");
+        return (name.equals("dataset") ? asyncOperations.await(catalogInspection.workbenchDataset(context)) : asyncOperations.await(catalogInspection.workbenchInstruments(context))).get("value");
     }
 
     private static Map<String, Object> parameters(String value) {
@@ -494,5 +517,91 @@ public final class GatewayHttp implements DisposableBean {
                     parts.length == 2 ? URLDecoder.decode(parts[1], StandardCharsets.UTF_8) : "");
         }
         return out;
+    }
+
+    private static boolean flag(Map<String,Object> params, String key, boolean fallback) {
+        if (!params.containsKey(key)) return fallback;
+        return switch (String.valueOf(params.get(key))) {
+            case "true" -> true;
+            case "false" -> false;
+            default -> throw new IllegalArgumentException("Invalid boolean: " + key);
+        };
+    }
+
+    private Reply console(String name, Map<String,Object> params) throws IOException {
+        return switch (name) {
+            case "runtime" -> new Reply(200, workbench.runtimeView());
+            case "tasks", "dataset", "instruments" -> new Reply(200, transferView(name, params, workbench.context()));
+            case "summary", "overview_status" -> new Reply(200, workbench.overview("summary".equals(name),
+                    flag(params, "activity", false), flag(params, "include_runtime", true),
+                    (String) params.get("generation")));
+            case "coverage_downloads" -> new Reply(200, workbench.activity(flag(params, "activity", false)));
+            case "browse", "audit" -> new Reply(200, workbench.browse(params));
+            case "package" -> new Reply(200, workbench.packageDetails((String) params.get("catalog_path")));
+            default -> new Reply(404, Map.of("detail", "Not Found"));
+        };
+    }
+
+    private Object action(String name, Map<String,Object> body) {
+        return switch (name) {
+            case "shutdown" -> Map.of("status", "stopping");
+            case "overview_refresh" -> workbench.overviewRefresh(body);
+            case "transfer_states" -> workbench.transferStates(body);
+            case "task_history_remove" -> workbench.historyRemove(ResidentWorkbench.taskIds(body).get(0));
+            case "task_history_clear" -> workbench.historyClear();
+            case "sync" -> workbench.enqueue(ResidentWorkbench.Download.RANGE, body);
+            case "download_package" -> workbench.enqueue(ResidentWorkbench.Download.PACKAGE, body);
+            case "sdk_download" -> workbench.enqueue(ResidentWorkbench.Download.SDK, body);
+            case "register" -> workbench.register(body);
+            case "subscribe" -> workbench.subscribe(body);
+            case "unsubscribe" -> workbench.unsubscribe(body);
+            case "plan" -> workbench.plan(body);
+            case "catalog_refresh", "update" -> workbench.catalogRefresh(body);
+            case "catalog_import" -> workbench.catalogImport(body);
+            case "catalog_verify_hash" -> workbench.verifyHash((String) body.get("catalog_path"));
+            case "catalog_check" -> workbench.inspect(body, true);
+            case "catalog_scan" -> workbench.inspect(body, false);
+            case "local_delete_preview" -> workbench.removeLocal(body, true);
+            case "local_delete" -> workbench.removeLocal(body, false);
+            case "source" -> workbench.source(body);
+            case "catalog_source_save" -> workbench.editSource(body, false);
+            case "source_remove" -> workbench.editSource(body, true);
+            case "jobs" -> workbench.jobs(body);
+            case "job_cancel" -> workbench.jobCancel(body);
+            case "job_status" -> workbench.jobStatus(body);
+            case "job_submit" -> workbench.jobSubmit(body);
+            case "catalog_source_test" -> workbench.catalogSourceTest(body);
+            case "catalog_describe" -> workbench.catalogDescribe(body);
+            case "peers_list" -> workbench.peer(true, ResidentWorkbench.PeerChange.LIST, body);
+            case "peers_add" -> workbench.peer(true, ResidentWorkbench.PeerChange.SET, body);
+            case "peers_enable" -> workbench.peer(true, ResidentWorkbench.PeerChange.ENABLE, body);
+            case "peers_remove" -> workbench.peer(true, ResidentWorkbench.PeerChange.REMOVE, body);
+            case "priority_list" -> workbench.peer(false, ResidentWorkbench.PeerChange.LIST, body);
+            case "priority_set" -> workbench.peer(false, ResidentWorkbench.PeerChange.SET, body);
+            case "priority_remove" -> workbench.peer(false, ResidentWorkbench.PeerChange.REMOVE, body);
+            case "priority_enable" -> workbench.peer(false, ResidentWorkbench.PeerChange.ENABLE, body);
+            case "settings" -> workbench.configure(body);
+            case "easytier_network_list" -> workbench.network().networkList(body);
+            case "easytier_network_get" -> workbench.network().networkGet(body);
+            case "easytier_network_save" -> workbench.network().networkSave(body);
+            case "easytier_profile_get" -> workbench.network().profile(body, false);
+            case "easytier_profile_save" -> workbench.network().profile(body, true);
+            case "easytier_client_profile_get" -> workbench.network().clientProfileGet(body);
+            case "easytier_client_profile_save" -> workbench.network().clientProfileSave(body);
+            case "easytier_client_profile_remove" -> workbench.network().clientProfileRemove(body);
+            case "easytier_client_profiles" -> workbench.network().clientProfiles(body);
+            case "easytier_public_status" -> workbench.network().publicStatus(body);
+            case "easytier_public_set" -> workbench.network().publicSet(body);
+            case "easytier_public_refresh" -> workbench.network().publicRefresh(body);
+            case "easytier_host_shared_auth" -> workbench.network().invitation(body, true);
+            case "easytier_host_invite" -> workbench.network().invitation(body, false);
+            case "easytier_host_status" -> workbench.network().hostStatus(body);
+            case "easytier_host_start" -> workbench.network().host(body, true, workbench.networkSession(true));
+            case "easytier_host_stop" -> workbench.network().host(body, false, workbench.networkSession(false));
+            case "easytier_host_credential_issue" -> workbench.network().credential(body, ResidentNetwork.Credential.ISSUE);
+            case "easytier_host_credential_list" -> workbench.network().credential(body, ResidentNetwork.Credential.LIST);
+            case "easytier_host_credential_revoke" -> workbench.network().credential(body, ResidentNetwork.Credential.REVOKE);
+            default -> throw new IllegalArgumentException("Unknown action: " + name);
+        };
     }
 }

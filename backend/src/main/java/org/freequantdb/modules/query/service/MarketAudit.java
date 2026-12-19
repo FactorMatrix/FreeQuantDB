@@ -1,10 +1,13 @@
 package org.freequantdb.modules.query.service;
 
-import org.freequantdb.infrastructure.sqlite.SnapshotFiles;
+import org.freequantdb.modules.market.service.AuditCoverage;
+import org.freequantdb.modules.market.service.MarketDefinitions;
+
+import org.freequantdb.modules.storage.service.SnapshotFiles;
 import org.freequantdb.modules.download.repository.TaskStorage;
 import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
 
-import static org.freequantdb.modules.query.service.AuditCoverage.*;
+import static org.freequantdb.modules.market.service.AuditCoverage.*;
 import static org.freequantdb.modules.query.service.MaintenancePlan.id;
 import static org.freequantdb.modules.query.service.MaintenancePlan.sparse;
 
@@ -118,7 +121,7 @@ public class MarketAudit {
                                 ? "month"
                                 : args.get("year") != null ? "year" : "day");
         var selected = new LinkedHashMap<String, Map<String, Object>>();
-        for (String hash : strings(policy.handle("quality.targets", request)))
+        for (String hash : strings(policy.qualityTargets(request)))
             selected.put(hash, byHash.get(hash));
         if (state.published().stream().anyMatch(MaintenancePlan::sparse)) {
             for (Object raw : list(planner.plan(state, args).get("items"))) {
@@ -195,7 +198,7 @@ public class MarketAudit {
         }
         if (audit.deep
                 && !sparse(entry)
-                && Boolean.TRUE.equals(policy.handle("quality.passed", row))) {
+                && Boolean.TRUE.equals(policy.qualityPassed(row))) {
             boolean recorded;
             try {
                 recorded =
@@ -231,7 +234,7 @@ public class MarketAudit {
         filters.put("first", state.bounds().first());
         filters.put("last", state.bounds().last());
         var local = new ArrayList<Map<String, Object>>();
-        for (Object raw : list(inventory.handle("inventory.active", filters)))
+        for (Object raw : list(inventory.inventoryActive(filters)))
             local.add(mapper.readValue((String) map(raw).get("body"), new TypeReference<>() {}));
         var request = new HashMap<String, Object>();
         request.put("root", state.root().toString());
@@ -258,9 +261,7 @@ public class MarketAudit {
         state.guard().checked();
         report.put(
                 "id",
-                tasks.handle(
-                        "storage.report_create",
-                        Map.of("path", state.database().toString(), "body", report)));
+                tasks.reportCreate(Map.of("path", state.database().toString(), "body", report)));
         return report;
     }
 }

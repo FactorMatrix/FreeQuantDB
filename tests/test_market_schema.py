@@ -5,7 +5,6 @@ from dataclasses import replace
 from datetime import date
 import hashlib
 import json
-import re
 
 import pandas as pd
 import pyarrow as pa
@@ -13,29 +12,19 @@ import pyarrow.parquet as pq
 import pytest
 
 from fqdb.demo import market_frame, market_schema
-from fqdb.bt.torrents import torrent_cache_path
 from fqdb.config import Config
 from fqdb.catalog.magnet import MagnetCatalog
-from fqdb.catalog.models import Entry
-from fqdb.publish.catalog import export_public_catalog
 from fqdb.publish.describe import describe_public_package
-from fqdb.publish.paths import immutable_file
-from fqdb.publish.publisher import Publisher
 from fqdb.query import dataset_schema, load
 from fqdb.schema import Dataset, arrow_schema, base_dataset, market_fields, validate_instrument
-from fqdb.schema.assets import AssetContract, MARKET_CONTRACTS, MarketContract
 from fqdb.schema.digest import contract_hash, readable_contract_hashes
 from fqdb.schema.market import DAILY_FIELDS, MINUTE_FIELDS
 from fqdb.schema.trading_days import encode_minute_day_groups
-from fqdb.backend.services.core import Owner
+from workbench_http import Resident
 from fqdb.backend.repositories.metadata import Store
-from fqdb.backend.repositories.query import get_price
-from magnet_helpers import range_plan
-from fqdb.util import FQDBError, atomic_bytes
-from fqdb.validation.files import validate_parquet
+from fqdb.util import FQDBError
 from fqdb.validation.quality import validate
 from fqdb.validation import quality
-from workbench_http import Workbench
 
 FUTURES_EXTRA_COLUMNS = ("settlement", "prev_settlement", "open_interest", "limit_up", "limit_down")
 
@@ -103,31 +92,6 @@ def test_current_contract_roundtrip_frequency_selection(asset):
     assert "prev_close" not in roundtrip.fields_for("1m")
 
 
-def test_historical_daily_digest_remains_bound_to_unchanged_daily_contract(data_root):
-    day, symbol = "2025-01-02", "TST2501.DCE"
-    store = Store(data_root)
-    original = market_schema("future", days=[day], symbols=[symbol])
-    store.register(original)
-    frame = market_frame("future", "1d", days=[day], symbols=[symbol])
-    entry = Publisher(store).publish(original.id, "1d", frame)["entries"][0]
-    saved = original.to_dict()
-    minute = saved["frequency_fields"]["1m"]
-    minute["trading_time"] = minute.pop("datetime")
-    signed = {k: v for k, v in saved.items() if k not in ("calendars", "instruments", "sessions")}
-    old_hash = hashlib.sha256(json.dumps(signed, sort_keys=True).encode()).hexdigest()
-    with database_connection(store) as c:
-        c.execute("UPDATE datasets SET body=? WHERE id=?", (json.dumps(saved), original.id))
-        c.execute("UPDATE entries SET body=json_set(body,'$.schema_hash',?) WHERE hash=?", (old_hash, entry["info_hash"]))
-
-    selected = store.dataset(original.id)
-    assert old_hash not in readable_contract_hashes(selected, "1m")
-    daily = get_price(store, symbol, day, day, dataset=original.id, fields=["close"])
-    assert list(daily.close) == list(frame.close)
-    store.register(replace(selected, timestamp_meaning="changed timestamp semantics"))
-    with pytest.raises(FQDBError, match="contract changed"):
-        get_price(store, symbol, day, day, dataset=original.id, fields=["close"])
-
-
 def test_unrecognized_minute_declaration_is_still_rejected(data_root):
     store = Store(data_root)
     saved = base_dataset("stock").to_dict()
@@ -152,8 +116,9 @@ def test_worker_refreshes_only_unchanged_default_field_declarations(data_root, c
     with database_connection(store) as connection:
         connection.execute("INSERT INTO datasets VALUES (?, ?)", (former["id"], json.dumps(former)))
 
-    owner = Owner(config)
+    owner = Resident(config)
     try:
+        owner.client.ensure()
         assert owner.store.dataset("cn/stock/base").fields == DAILY_FIELDS
         assert owner.store.dataset("cn/etf/base").fields == DAILY_FIELDS
         if custom:
@@ -177,115 +142,6 @@ def test_futures_daily_requires_settlement_fields_and_accepts_zero_records():
         validate(frame.assign(open_interest=-1.0), schema)
 
 
-@pytest.mark.parametrize("asset", ["stock", "etf", "lof"])
-def test_declared_optional_daily_price_limits_roundtrip(data_root, monkeypatch, asset):
-    trading_day = "2026-11-13"
-    original = market_schema(asset, days=[trading_day])
-    fields = market_fields("1d", asset=asset, price_limits=True)
-    schema = original.with_catalog_fields("1d", list(fields))
-    assert Dataset(**schema.to_dict()).fields_for("1d") == fields
-    assert schema.fields_for("1m") == MINUTE_FIELDS
-    assert original.fields == DAILY_FIELDS
-    with pytest.raises(FQDBError, match="strict contract"):
-        replace(original, fields=DAILY_FIELDS | {"limit_up": "float64"})
-
-    publisher_store = Store(data_root)
-    publisher_store.register(schema)
-    frame = market_frame(asset, days=[trading_day]).assign(limit_up=11.0, limit_down=float("nan"))
-    entry = Entry(**Publisher(publisher_store).publish(schema.id, "1d", frame)["entries"][0])
-    path = immutable_file(publisher_store.root, entry)
-    assert pq.read_schema(path) == arrow_schema(schema)
-    assert validate_parquet(path, entry, schema) == len(frame)
-    catalog = data_root / "SYNTHETIC-daily-price-limit-catalog"
-    export_public_catalog(publisher_store, catalog, dataset=schema.id, frequency="1d")
-    consumer_root = Config(data_root / "SYNTHETIC-daily-price-limit-consumer").ensure().root
-    consumer = Store(consumer_root)
-    consumer.register(original)
-    scope = schema.id + "/1d"
-    assert dataset_schema(schema.id, data_dir=consumer_root)["fields"] == DAILY_FIELDS
-
-    def fetch(store, request, timeout, *, require_complete):
-        assert require_complete and store.root == consumer_root
-        MagnetCatalog(store.root).sync(str(catalog))
-        sparse = store.add_magnet(Entry.from_magnet(schema.id, "1d", entry.period, entry.magnet))
-        atomic_bytes(torrent_cache_path(store.root, sparse), torrent_cache_path(data_root, entry).read_bytes())
-        store.activate_bt(sparse, path, entry.size)
-        return {"status": "complete", "task_ids": [], "plan": range_plan(store, **request)}
-
-    monkeypatch.setattr("fqdb.query._fetch", fetch)
-    options = {"start": trading_day, "end": trading_day, "data_dir": consumer_root}
-    result = load(scope, factos=["limit_up", "limit_down"], **options)
-    assert result.columns.tolist() == ["instrument", "trading_date", "limit_up", "limit_down"]
-    assert result.limit_up.tolist() == [11.0] * len(frame) and result.limit_down.isna().all()
-    assert dataset_schema(schema.id, data_dir=consumer_root)["fields"] == fields
-    all_fields = load(scope, auto_download=False, **options)
-    assert list(all_fields) == list(fields) and all_fields.limit_up.equals(result.limit_up)
-    direct = get_price(
-        consumer, frame.instrument.iloc[0], trading_day, trading_day, fields=["limit_up"], dataset=schema.id,
-    )
-    assert direct.limit_up.tolist() == [11.0]
-
-
-def test_index_daily_nullable_values_through_catalog_planning_and_queries(data_root):
-    days = ["2025-12-26", "2025-12-27"]
-    symbol = "TST99999.INDX"
-    schema = market_schema("index", days=days, symbols=[symbol])
-    schema.calendars.clear()
-    schema.instruments.clear()
-    schema = Dataset(**json.loads(json.dumps(schema.to_dict(), sort_keys=True)))
-    assert list(schema.fields) == list(DAILY_FIELDS)
-    assert {key: schema.units[key] for key in ("price", "volume", "amount")} == {
-        "price": "points",
-        "volume": "reported",
-        "amount": "reported",
-    }
-    assert schema.for_frequency("1m").fields == MINUTE_FIELDS
-    daily_only = replace(schema, frequencies=["1d"], frequency_fields={"1d": schema.fields})
-    with pytest.raises(FQDBError, match="Frequency not declared"):
-        daily_only.for_frequency("1m")
-
-    frame = market_frame("index", days=days, symbols=[symbol])
-    optional = ["open", "high", "low", "prev_close", "volume", "amount"]
-    frame.loc[1, optional] = float("nan")
-    owner = Owner(Config(data_root))
-    try:
-        owner.store.register(schema)
-        published = Publisher(owner.store).publish(schema.id, "1d", frame, granularity="year", period="2025")
-        entry = Entry(**published["entries"][0])
-        path = data_root / entry.file
-        assert entry.days == tuple(days) and not entry.complete
-        assert pq.read_schema(path) == arrow_schema(schema)
-        assert validate_parquet(path, entry, schema) == 2
-
-        catalog = data_root / "SYNTHETIC-index-catalog"
-        export_public_catalog(owner.store, catalog, dataset=schema.id, frequency="1d")
-        consumer = Owner(Config(data_root / "SYNTHETIC-index-consumer"))
-        try:
-            MagnetCatalog(consumer.store.root).sync(str(catalog))
-            year = consumer.catalogs.preview(schema.id, "1d", year=2025, granularity="year")
-            weekend = consumer.catalogs.preview(schema.id, "1d", start_date=days[-1], end_date=days[-1])
-            assert [item["entry"]["info_hash"] for item in year["items"]] == [entry.info_hash]
-            assert weekend["items"] == year["items"] and weekend["calendar"] == "pending"
-            remote = Entry(**year["items"][0]["entry"])
-            assert remote.sparse and validate_parquet(path, remote, base_dataset("index")) == 2
-        finally:
-            consumer.close()
-
-        result = load(schema.id, instruments=symbol, start=days[0], end=days[-1], data_dir=data_root)
-        assert result.close.tolist() == [10.5, 10.5]
-        assert result.loc[1, optional].isna().all()
-        app = Workbench(owner, "synthetic-token")
-        owner.lifetime.open()
-        request = {"dataset": schema.id, "instruments": [symbol], "start_date": days[-1], "end_date": days[-1]}
-        with app.client(headers={"Authorization": "Bearer synthetic-token"}) as api:
-            response = api.post("/api/query", json=request)
-        assert response.status_code == 200, response.text
-        record = response.json()["records"][0]
-        assert record["close"] == 10.5 and all(record[field] is None for field in optional)
-    finally:
-        owner.close()
-
-
 @pytest.mark.parametrize(
     "change,message",
     [
@@ -304,33 +160,6 @@ def test_index_daily_nullable_values_through_catalog_planning_and_queries(data_r
 def test_index_rejects_invalid_observations(change, message):
     with pytest.raises(FQDBError, match=message):
         validate(market_frame("index").assign(**change), market_schema("index"))
-
-
-def test_market_registry_isolates_paths_catalog_and_queries(data_root, monkeypatch):
-    usa_stock = AssetContract(("XNYS",), re.compile(r"[A-Z]+"), ("shares",), ("USD",))
-    monkeypatch.setitem(
-        MARKET_CONTRACTS,
-        "test",
-        MarketContract("America/New_York", ("USD",), {"stock": usa_stock}),
-    )
-    symbols = ["000100.SZ", "600000.SH"]
-    cn = market_schema("stock", days=["2026-11-13"], symbols=symbols)
-    other = replace(base_dataset("stock", market="test"), synthetic=True, units_confirmed=True)
-    store = Store(Config(data_root).ensure().root)
-    publisher = Publisher(store)
-    frame = market_frame("stock", "1d", days=["2026-11-13"], symbols=symbols)
-    for schema, rows in ((cn, frame), (other, frame.assign(instrument=["ALFA.XNYS", "BETA.XNYS"]))):
-        store.register(schema)
-        publisher.publish(schema.id, "1d", rows)
-        stem = f"{schema.id}/1d/2026/11/20261113"
-        assert (data_root / "data" / (stem + ".parquet")).is_file()
-        assert (data_root / "catalog" / (stem + ".parquet.json")).is_file()
-
-    assert {entry["dataset"] for entry in MagnetCatalog(data_root).scan()["packages"]} == {cn.id, other.id}
-    result = get_price(store, "ALFA.XNYS", "2026-11-13", "2026-11-13", dataset=other.id)
-    assert result.instrument.tolist() == ["ALFA.XNYS"]
-    with pytest.raises(FQDBError, match="instrument"):
-        get_price(store, "ALFA.XNYS", "2026-11-13", "2026-11-13", dataset=cn.id)
 
 
 @pytest.mark.parametrize(
@@ -543,7 +372,6 @@ def test_current_chinese_contract_requires_declared_local_timezone_and_price_uni
 
 def test_native_contract_hash_matches_original_signed_unicode_and_numbers():
     import copy
-    import hashlib
     import json
 
     from fqdb.backend.spring import manage

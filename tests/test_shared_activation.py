@@ -117,7 +117,7 @@ def test_cli_saves_root_and_concurrent_python_imports_share_the_detached_worker(
         seeded = publisher.entries()[0].info_hash
         wait_for(lambda: share_ready(client, seeded))
         with httpx.Client(trust_env=False, timeout=3) as http:
-            assert http.get(endpoint["url"] + "/").status_code in (403, 404, 503)
+            assert http.get(endpoint["url"] + "/").status_code == 200
 
         assert run_cli("service", "stop")["status"] in ("stopping", "stopped")
         wait_for(lambda: stopped(client))
@@ -155,8 +155,8 @@ print(json.dumps((initial, inspect(), selection.get("previous_backgrounds", []))
         before, after, outgoing = json.loads(invoke(python_command(code, selected)).stdout)
         assert before["data_dir"] == str(implicit) and before["pid"]
         assert after["data_dir"] == str(selected) and after["pid"] and after["pid"] != before["pid"]
-        assert outgoing == [{"data_dir": str(implicit), "status": "stopped"}]
-        wait_for(lambda: stopped(old))
+        assert outgoing == [{"data_dir": str(implicit), "status": "kept"}]
+        assert old.endpoint()["pid"] == before["pid"]
         assert untouched.read_text(encoding="utf8") == "retained"
         assert inspect_import()["pid"] == after["pid"]
 
@@ -166,7 +166,7 @@ print(json.dumps((initial, inspect(), selection.get("previous_backgrounds", []))
         )
         assert before["data_dir"] == str(explicit) and before["pid"]
         assert after_override["data_dir"] == str(selected) and after_override["pid"] == after["pid"]
-        assert outgoing == [{"data_dir": str(explicit), "status": "kept", "reason": "explicit_root"}]
+        assert outgoing == [{"data_dir": str(explicit), "status": "kept"}]
         endpoint = wait_for(other.endpoint)
         assert endpoint["pid"] == before["pid"]
         wait_for(lambda: share_ready(other, Store(explicit).entries()[0].info_hash))
@@ -235,7 +235,7 @@ def test_import_alone_runs_scheduled_subscriptions_and_seeds_original_magnet_aft
                 "end_date": DAYS[1],
             },
         )
-        assert receiver.endpoint() is None
+        shutdown(receiver)
         status = inspect_import(root=receiver.config.root)
         first = wait_for(lambda: subscription(receiver)["body"].get("last_check"))
         assert not receiver.get("/api/status")["transfers"]

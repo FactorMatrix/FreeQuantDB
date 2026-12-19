@@ -1,7 +1,5 @@
 package org.freequantdb.security;
 
-import org.freequantdb.interfaces.sdk.ManagementDomain;
-
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -10,7 +8,7 @@ import org.springframework.stereotype.Service;
 
 /** Shared by local API clients and the workbench. Transports supply socket facts, never authorization decisions. */
 @Service
-public class GatewayPolicy implements ManagementDomain {
+public class GatewayPolicy {
     private static final Set<String> LOCAL_FILES = Set.of("local_delete", "local_delete_preview", "catalog_describe", "catalog_import");
     private static final Set<String> EASYTIER_HOST = Set.of(
             "easytier_profile_get", "easytier_profile_save",
@@ -23,10 +21,29 @@ public class GatewayPolicy implements ManagementDomain {
     private static final Set<String> RESIDENT_COMMANDS = Set.of("gateway_open", "background_activate", "sync",
             "sdk_download", "download_package", "provider_start", "job_submit");
 
-    @Override public Set<String> operations() { return Set.of("gateway.access", "gateway.worker", "gateway.storage", "gateway.capabilities", "gateway.action", "gateway.switch_root"); }
+    public Object gatewayAccess(Map<String, Object> args) {
+        return gatewayPolicy(Step.ACCESS, args);
+    }
 
-    @Override public Object handle(String operation, Map<String, Object> args) {
-        if (operation.equals("gateway.action")) {
+    public Object gatewayStorage(Map<String, Object> args) {
+        return gatewayPolicy(Step.STORAGE, args);
+    }
+
+    public Object gatewayCapabilities(Map<String, Object> args) {
+        return gatewayPolicy(Step.CAPABILITIES, args);
+    }
+
+    public Object gatewayAction(Map<String, Object> args) {
+        return gatewayPolicy(Step.ACTION, args);
+    }
+
+    private enum Step {
+        ACCESS, WORKER, STORAGE, CAPABILITIES,
+        ACTION, SWITCH_ROOT
+    }
+
+    private Object gatewayPolicy(Step operation, Map<String, Object> args) {
+        if (operation == Step.ACTION) {
             String action = (String) args.get("name");
             if (action.equals("gateway_background_start") && Boolean.TRUE.equals(args.get("container")))
                 throw new IllegalArgumentException("A container gateway uses its own startup and access settings");
@@ -41,12 +58,12 @@ public class GatewayPolicy implements ManagementDomain {
                 default -> "dispatch";
             };
         }
-        if (operation.equals("gateway.switch_root")) {
+        if (operation == Step.SWITCH_ROOT) {
             if (Boolean.TRUE.equals(args.get("same"))) return "current";
             if (Boolean.TRUE.equals(args.get("nested"))) throw new IllegalArgumentException("请选择与当前数据根目录独立的文件夹。");
             return "switch";
         }
-        if (operation.equals("gateway.capabilities")) {
+        if (operation == Step.CAPABILITIES) {
             boolean host = Boolean.FALSE.equals(args.get("container"));
             return Map.of("easytier_can_manage", host, "local_data_can_delete", Boolean.TRUE.equals(args.get("local")),
                     "easytier_can_manage_seed", Boolean.TRUE.equals(args.get("seed")),
@@ -54,7 +71,7 @@ public class GatewayPolicy implements ManagementDomain {
                     "easytier_can_host", host && Boolean.TRUE.equals(args.get("hosts")),
                     "easytier_can_isolate", host && "linux".equals(args.get("platform")));
         }
-        if (operation.equals("gateway.storage")) {
+        if (operation == Step.STORAGE) {
             if (Boolean.TRUE.equals(args.get("container")) || !Boolean.TRUE.equals(args.get("gateway"))) return "forbidden";
             String name = (String) args.get("operation");
             var fields = (List<?>) args.get("fields");
@@ -62,7 +79,7 @@ public class GatewayPolicy implements ManagementDomain {
                     (Set.of("list", "switch").contains(name) && fields.equals(List.of("path")))) return name;
             throw new IllegalArgumentException("文件夹操作或参数无效。");
         }
-        if (operation.equals("gateway.worker")) {
+        if (operation == Step.WORKER) {
             String name = (String) args.get("name");
             var options = (Map<?, ?>) args.get("options");
             return switch (name) {

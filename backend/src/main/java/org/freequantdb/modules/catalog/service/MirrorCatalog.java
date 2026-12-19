@@ -1,8 +1,10 @@
 package org.freequantdb.modules.catalog.service;
 
+import java.util.concurrent.CompletableFuture;
+
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.infrastructure.filesystem.FileOperations;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.StreamReadConstraints;
@@ -35,8 +37,8 @@ import java.util.concurrent.Executors;
 
 /** File and HTTP transport for catalog mirrors, separate from catalog validation and commits. */
 @Service
-public class MirrorCatalog implements ManagementDomain {
-    static final int MAX_CATALOG = 32 * 1024 * 1024;
+public class MirrorCatalog {
+    public static final int MAX_CATALOG = 32 * 1024 * 1024;
     private final ObjectMapper cacheMapper;
     private final AsyncOperations jobs;
     private final ExecutorService reads = Executors.newFixedThreadPool(4);
@@ -50,20 +52,50 @@ public class MirrorCatalog implements ManagementDomain {
                 StreamReadConstraints.builder().maxStringLength(MAX_CATALOG * 2).build());
     }
 
-    @Override public Set<String> operations() {
-        return Set.of("mirror.read", "mirror.read_many", "mirror.archive_open", "mirror.archive_read",
-                "mirror.archive_read_many", "mirror.archive_close");
+    @SdkOperation("mirror.read")
+    public CompletableFuture<Map<String,Object>> mirrorRead(Map<String, Object> args) {
+        return mirrorCatalog(Step.READ, args);
     }
 
-    @Override public Object handle(String operation, Map<String, Object> args) {
+    @SdkOperation("mirror.read_many")
+    public CompletableFuture<Map<String,Object>> readMany(Map<String, Object> args) {
+        return mirrorCatalog(Step.READ_MANY, args);
+    }
+
+    @SdkOperation("mirror.archive_open")
+    public CompletableFuture<Map<String,Object>> archiveOpen(Map<String, Object> args) {
+        return mirrorCatalog(Step.ARCHIVE_OPEN, args);
+    }
+
+    @SdkOperation("mirror.archive_read")
+    public CompletableFuture<Map<String,Object>> archiveRead(Map<String, Object> args) {
+        return mirrorCatalog(Step.ARCHIVE_READ, args);
+    }
+
+    @SdkOperation("mirror.archive_read_many")
+    public CompletableFuture<Map<String,Object>> archiveReadMany(Map<String, Object> args) {
+        return mirrorCatalog(Step.ARCHIVE_READ_MANY, args);
+    }
+
+    @SdkOperation("mirror.archive_close")
+    public CompletableFuture<Map<String,Object>> archiveClose(Map<String, Object> args) {
+        return mirrorCatalog(Step.ARCHIVE_CLOSE, args);
+    }
+
+    private enum Step {
+        READ, READ_MANY, ARCHIVE_OPEN, ARCHIVE_READ,
+        ARCHIVE_READ_MANY, ARCHIVE_CLOSE
+    }
+
+    private CompletableFuture<Map<String,Object>> mirrorCatalog(Step operation, Map<String, Object> args) {
         return jobs.submit(reads, () -> {
             try {
                 return switch (operation) {
-                    case "mirror.read" -> read(args);
-                    case "mirror.read_many" -> batch(args, null);
-                    case "mirror.archive_open" -> openArchive(args);
-                    case "mirror.archive_read" -> payload(archive(args).read(relative(args, true), optional(args)));
-                    case "mirror.archive_read_many" -> batch(args, archive(args));
+                    case READ -> read(args);
+                    case READ_MANY -> batch(args, null);
+                    case ARCHIVE_OPEN -> openArchive(args);
+                    case ARCHIVE_READ -> payload(archive(args).read(relative(args, true), optional(args)));
+                    case ARCHIVE_READ_MANY -> batch(args, archive(args));
                     default -> {
                         try (var archive = archives.remove((String) args.get("id"))) {
                             yield Map.of("closed", true);
@@ -84,7 +116,7 @@ public class MirrorCatalog implements ManagementDomain {
         }
     }
 
-    Map<String, Object> read(Map<String, Object> args) throws IOException {
+    public Map<String, Object> read(Map<String, Object> args) throws IOException {
         String root = (String) args.get("root");
         boolean remote = Boolean.TRUE.equals(args.get("remote"));
         String relative = relative(args, remote);

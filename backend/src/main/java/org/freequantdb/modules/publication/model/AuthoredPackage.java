@@ -1,22 +1,24 @@
 package org.freequantdb.modules.publication.model;
 
+import java.util.concurrent.CompletableFuture;
+
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.infrastructure.filesystem.FileOperations;
-import org.freequantdb.infrastructure.sqlite.SnapshotFiles;
-import org.freequantdb.infrastructure.torrent.TorrentJobs;
-import org.freequantdb.infrastructure.torrent.TorrentValidation;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.storage.service.SnapshotFiles;
+import org.freequantdb.infrastructure.metainfo.TorrentJobs;
+import org.freequantdb.infrastructure.metainfo.TorrentValidation;
+import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.catalog.model.CatalogManifest;
-import org.freequantdb.modules.catalog.service.CatalogEdits;
+import org.freequantdb.modules.workbench.service.CatalogEdits;
 import org.freequantdb.modules.catalog.service.CatalogPresentation;
 import org.freequantdb.modules.catalog.service.CatalogTransactions;
 import org.freequantdb.modules.catalog.service.LocalCatalogFiles;
-import org.freequantdb.modules.catalog.service.MagnetEntries;
+import org.freequantdb.modules.download.model.MagnetEntries;
 import org.freequantdb.modules.publication.service.PublicationMirror;
-import org.freequantdb.modules.publication.service.PublicationPolicy;
-import org.freequantdb.modules.query.service.MarketDefinitions;
+import org.freequantdb.modules.catalog.service.PublicationPolicy;
+import org.freequantdb.modules.market.service.MarketDefinitions;
 import org.freequantdb.modules.query.service.ParquetEvidenceService;
-import org.freequantdb.modules.storage.model.LocalFileEvidence;
+import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -29,7 +31,7 @@ import java.util.*;
 
 /** Prepare a standardized Parquet outside the catalog lock and commit the same verified identity under it. */
 @Service
-public class AuthoredPackage implements ManagementDomain {
+public class AuthoredPackage {
     private final LocalCatalogFiles catalog;
     private final CatalogTransactions transactions;
     private final CatalogEdits edits;
@@ -60,9 +62,8 @@ public class AuthoredPackage implements ManagementDomain {
         this.jobs = jobs;
     }
 
-    @Override public Set<String> operations() { return Set.of("publication.describe"); }
-
-    @Override public Object handle(String op, Map<String,Object> args) {
+    @SdkOperation("publication.describe")
+    public CompletableFuture<Map<String,Object>> publicationDescribe(Map<String,Object> args) {
         return jobs.submit(() -> {
             try {
                 Path root = Path.of((String)args.get("root")).toRealPath();
@@ -104,7 +105,7 @@ public class AuthoredPackage implements ManagementDomain {
         var stats = parquet.statistics(content, PublicationPolicy.list(index,"fields"), (String)index.get("instrument_column"),
                 (String)index.get("time_column"), market.usesMinuteIndex(index));
         var torrent = TorrentJobs.create(content, 256 * 1024, (String)args.get("creator"));
-        String magnet = (String)torrents.handle("torrent.make_magnet", Map.of("identity", torrent.identity(),
+        String magnet = (String)torrents.torrentMakeMagnet(Map.of("identity", torrent.identity(),
                 "name", content.getFileName().toString(), "trackers", List.of()));
         var entry = MagnetEntries.entry((String)index.get("dataset"), (String)index.get("frequency"), period, magnet);
         long size = Files.size(content);
@@ -114,7 +115,7 @@ public class AuthoredPackage implements ManagementDomain {
         var empty = previous.entrySet().stream().filter(e -> e.getValue() instanceof Number n && n.longValue() == 0)
                 .map(Map.Entry::getKey).toList();
         var published = new LinkedHashMap<>(CatalogPresentation.object(stats,"statistics"));
-        published.put("daily_rows", policy.handle("publication.counts", Map.of("counts", stats.get("counts"), "index", index,
+        published.put("daily_rows", policy.publicationCounts(Map.of("counts", stats.get("counts"), "index", index,
                 "first", entry.get("start_date"), "last", entry.get("end_date"), "approved_empty", empty)));
         published.put("size_bytes", size);
         published.put("sha256", HexFormat.of().formatHex(FileOperations.digest(content)));
@@ -137,7 +138,7 @@ public class AuthoredPackage implements ManagementDomain {
         var key = List.of(entry.get("dataset"), entry.get("frequency"),
                 "day".equals(entry.get("period_kind")) ? entry.get("trading_date") : entry.get("period_kind") + ":" + period);
         var selection = Map.<String,Object>of("path", LocalFileEvidence.checked(root,".state/state/index.sqlite3").toString(), "key", key);
-        if (Files.exists(LocalFileEvidence.checked(root,(String)entry.get("file"))) && inventory.handle("inventory.active_hash", selection) == null)
+        if (Files.exists(LocalFileEvidence.checked(root,(String)entry.get("file"))) && inventory.inventoryActiveHash(selection) == null)
             throw new IllegalArgumentException("The canonical destination already contains an unregistered file");
         Path metadata = SnapshotFiles.metadata(root,entry);
         try {
@@ -145,9 +146,9 @@ public class AuthoredPackage implements ManagementDomain {
         } catch (FileAlreadyExistsException concurrent) { /* Validate the concurrently installed metadata below. */ }
         TorrentValidation.checkCached(metadata, id, content.getFileName().toString(), size);
         snapshots.acceptDownload(root, entry, content, size);
-        if (!id.equals(inventory.handle("inventory.active_hash", selection)))
+        if (!id.equals(inventory.inventoryActiveHash(selection)))
             throw new IllegalArgumentException("A newer local package revision is already active");
-        edits.write("catalog.write_package", root, Map.of("scope", scope, "period", period, "package", published));
+        edits.write(CatalogEdits.Step.WRITE_PACKAGE, root, Map.of("scope", scope, "period", period, "package", published));
         FileOperations.writeAtomic(metadata.resolveSibling("authored.json"), json.writeValueAsBytes(Map.of("package",published)), false);
         return Map.of("path",descriptor,"info_hash",id,"package",published,"external_publication",false);
     }

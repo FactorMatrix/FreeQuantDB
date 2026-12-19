@@ -1,6 +1,6 @@
 package org.freequantdb.infrastructure.network;
 
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -13,39 +13,65 @@ import java.util.regex.Pattern;
 import org.springframework.stereotype.Service;
 
 @Service
-public class NetworkProfiles implements ManagementDomain {
+public class NetworkProfiles {
     private static final Pattern ENDPOINT = Pattern.compile("(tcp|udp|wss)://([A-Za-z0-9.-]+)(?::([0-9]{1,5}))?");
     private static final String ENDPOINT_ERROR = "组网入口支持 TCP、UDP 和 WSS。端口范围为 1–65535，WSS 可省略端口。";
     private static final Set<String> NETWORK_FIELDS = Set.of("network_name", "network_secret", "ipv4_subnet");
     private static final Set<String> FIELDS = Set.of("virtual_ip", "bootstrap", "public_bootstrap", "auth_mode",
             "credentials", "instance_dir", "peer_file", "catalog", "package", "public_network");
 
-    public Set<String> operations() { return Set.of("network.bootstrap", "network.public_config", "network.profile_form",
-            "network.display_name", "network.role_error", "network.configuration_error", "network.subnet",
-            "network.virtual_ip", "network.profile_change", "network.credential_request", "network.client_form",
-            "network.public_summary", "network.auth_fields", "network.credentials", "network.seed_status", "network.profile_request", "network.host_auth"); }
+    public Object networkBootstrap(Map<String, Object> a) {
+        return endpoints(a.get("endpoints"), Boolean.TRUE.equals(a.get("allowEmpty")));
+    }
 
-    public Object handle(String op, Map<String, Object> a) {
-        return switch (op) {
-            case "network.bootstrap" -> endpoints(a.get("endpoints"), Boolean.TRUE.equals(a.get("allowEmpty")));
-            case "network.public_config" -> publicConfig(map(a.get("config")));
-            case "network.profile_form" -> profileForm(map(a.get("profile")));
-            case "network.display_name" -> displayName(a.get("value"));
-            case "network.role_error" -> roleError(a);
-            case "network.configuration_error" -> configurationError(a);
-            case "network.subnet" -> subnet(a.get("value"), Boolean.TRUE.equals(a.get("shared")));
-            case "network.virtual_ip" -> interfaceAddress(a.get("value"));
-            case "network.client_form" -> clientForm(a.get("profile"));
-            case "network.profile_request" -> profileRequest(a);
-            case "network.host_auth" -> hostAuth(a);
-            case "network.credentials" -> credentials(a);
-            case "network.seed_status" -> seedStatus(a);
-            case "network.auth_fields" -> authFields(a);
-            case "network.public_summary" -> publicSummary(a.get("config"));
-            case "network.profile_change" -> change(a);
-            case "network.credential_request" -> credential(a);
-            default -> throw new IllegalArgumentException("Unknown network profile operation");
-        };
+    @SdkOperation("network.public_config")
+    public Object networkPublicConfig(Map<String, Object> a) {
+        return publicConfig(map(a.get("config")));
+    }
+
+    public Object networkProfileForm(Map<String, Object> a) {
+        return profileForm(map(a.get("profile")));
+    }
+
+    public Object networkDisplayName(Map<String, Object> a) {
+        return displayName(a.get("value"));
+    }
+
+    public Object networkRoleError(Map<String, Object> a) {
+        return roleError(a);
+    }
+
+    public Object networkConfigurationError(Map<String, Object> a) {
+        return configurationError(a);
+    }
+
+    public Object virtualIp(Map<String, Object> a) {
+        return interfaceAddress(a.get("value"));
+    }
+
+    public Object networkClientForm(Map<String, Object> a) {
+        return clientForm(a.get("profile"));
+    }
+
+    @SdkOperation("network.public_summary")
+    public Object networkPublicSummary(Map<String, Object> a) {
+        return publicSummary(a.get("config"));
+    }
+
+    public Object networkCredentials(Map<String, Object> a) {
+        return credentials(a);
+    }
+
+    public Object networkSeedStatus(Map<String, Object> a) {
+        return seedStatus(a);
+    }
+
+    public Object networkProfileRequest(Map<String, Object> a) {
+        return profileRequest(a);
+    }
+
+    public Object networkHostAuth(Map<String, Object> a) {
+        return hostAuth(a);
     }
 
     public static boolean text(Object v) {

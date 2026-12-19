@@ -1,6 +1,6 @@
 package org.freequantdb.modules.catalog.service;
 
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 
 import static org.freequantdb.modules.catalog.model.CatalogManifest.require;
 
@@ -10,64 +10,61 @@ import java.util.*;
 
 /** Shared scope and per-day selection for Python readers, subscriptions and catalog views. */
 @Service
-public class CatalogSelection implements ManagementDomain {
-    public Set<String> operations() {
-        return Set.of(
-                "catalog.days",
-                "catalog.entries",
-                "catalog.index_bounds",
-                "catalog.manual",
-                "catalog.publication_index");
+public class CatalogSelection {
+
+    @SdkOperation("catalog.days")
+    public Object catalogDays(Map<String, Object> a) {
+        return days(a);
     }
 
-    public Object handle(String op, Map<String, Object> a) {
-        return switch (op) {
-            case "catalog.days" -> days(a);
-            case "catalog.entries" -> entries(a);
-            case "catalog.index_bounds" -> {
-                require(
-                        ((List<?>) a.get("frequencies")).contains(a.get("frequency")),
-                        "Unsupported frequency: " + a.get("frequency"));
-                var dates = new HashMap<>(a);
-                if (a.get("year") != null) {
-                    dates.remove("start_date");
-                    dates.remove("end_date");
-                } else dates.remove("month");
-                yield ScopeBounds.resolve(dates);
+    @SdkOperation("catalog.entries")
+    public Object catalogEntries(Map<String, Object> a) {
+        return entries(a);
+    }
+
+    public Object indexBounds(Map<String, Object> a) {
+        require(
+                ((List<?>) a.get("frequencies")).contains(a.get("frequency")),
+                "Unsupported frequency: " + a.get("frequency"));
+        var dates = new HashMap<>(a);
+        if (a.get("year") != null) {
+            dates.remove("start_date");
+            dates.remove("end_date");
+        } else dates.remove("month");
+        return ScopeBounds.resolve(dates);
+    }
+
+    public Object catalogManual(Map<String, Object> a) {
+        var records = new LinkedHashMap<>(CatalogPresentation.object(a, "records"));
+        for (var d : CatalogPresentation.objects(a, "descriptors")) {
+            var path = (String) d.get("path");
+            require(
+                    !Boolean.FALSE.equals(d.get("parent_visible")),
+                    "Import dataset index "
+                            + d.get("parent")
+                            + " before its package "
+                            + path);
+            var old = CatalogPresentation.object(records, path);
+            if (old.isEmpty() || Boolean.TRUE.equals(old.get("hidden")) || d.containsKey("catalog_labels")) {
+                var visible = new HashMap<String, Object>(old);
+                if (!visible.containsKey("digest")) visible.put("digest", null);
+                visible.put("hidden", false);
+                if (d.containsKey("catalog_labels")) visible.put("catalog_labels", d.get("catalog_labels"));
+                records.put(path, visible);
             }
-            case "catalog.publication_index" -> {
-                var original = CatalogPresentation.object(a, "previous");
-                var current = new LinkedHashMap<String, Object>();
-                current.put("name", a.get("dataset"));
-                for (String k :
-                        List.of("name", "kind", "period_states", "provided_range"))
-                    if (original.containsKey(k)) current.put(k, original.get(k));
-                current.putAll(CatalogPresentation.object(a, "proposal"));
-                yield current;
-            }
-            case "catalog.manual" -> {
-                var records = new LinkedHashMap<>(CatalogPresentation.object(a, "records"));
-                for (var d : CatalogPresentation.objects(a, "descriptors")) {
-                    var path = (String) d.get("path");
-                    require(
-                            !Boolean.FALSE.equals(d.get("parent_visible")),
-                            "Import dataset index "
-                                    + d.get("parent")
-                                    + " before its package "
-                                    + path);
-                    var old = CatalogPresentation.object(records, path);
-                    if (old.isEmpty() || Boolean.TRUE.equals(old.get("hidden")) || d.containsKey("catalog_labels")) {
-                        var visible = new HashMap<String, Object>(old);
-                        if (!visible.containsKey("digest")) visible.put("digest", null);
-                        visible.put("hidden", false);
-                        if (d.containsKey("catalog_labels")) visible.put("catalog_labels", d.get("catalog_labels"));
-                        records.put(path, visible);
-                    }
-                }
-                yield records;
-            }
-            default -> throw new IllegalArgumentException("Unknown catalog selection operation");
-        };
+        }
+        return records;
+    }
+
+    public Object publicationIndex(Map<String, Object> a) {
+        var original = CatalogPresentation.object(a, "previous");
+        var current = new LinkedHashMap<String, Object>();
+        current.put("name", a.get("dataset"));
+        for (String k :
+                List.of("name", "kind", "period_states", "provided_range"))
+            if (original.containsKey(k)) current.put(k, original.get(k));
+        current.putAll(CatalogPresentation.object(a, "proposal"));
+        return current;
     }
 
     static Object days(Map<String, Object> a) {

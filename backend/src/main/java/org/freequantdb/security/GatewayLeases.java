@@ -1,7 +1,5 @@
 package org.freequantdb.security;
 
-import org.freequantdb.interfaces.sdk.ManagementDomain;
-
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.HashMap;
@@ -14,7 +12,7 @@ import org.springframework.stereotype.Service;
 
 /** Serialized lease changes for HTTP, terminal and resident gateways. Tokens stay in the JVM. */
 @Service
-public class GatewayLeases implements ManagementDomain {
+public class GatewayLeases {
     public static class Lease {
         public double deadline;
         public boolean browser;
@@ -34,8 +32,6 @@ public class GatewayLeases implements ManagementDomain {
 
     public GatewayLeases(ObjectMapper mapper) { this.mapper = mapper; }
 
-    @Override public Set<String> operations() { return Set.of("gateway.lease"); }
-
     public synchronized void bind(String owner, boolean resident, boolean background) {
         var state = new State();
         state.resident = resident;
@@ -49,10 +45,10 @@ public class GatewayLeases implements ManagementDomain {
         var args = new HashMap<>(values);
         args.put("owner",owner);
         args.put("action",action);
-        return handle("gateway.lease",args).get("result");
+        return gatewayLease(args).get("result");
     }
 
-    @Override public synchronized Map<String,Object> handle(String operation, Map<String, Object> args) {
+    public synchronized Map<String,Object> gatewayLease(Map<String, Object> args) {
         String owner = (String)args.get("owner");
         if (owner == null || owner.isEmpty()) throw new IllegalArgumentException("Missing lease owner");
         State previous = owners.get(owner);

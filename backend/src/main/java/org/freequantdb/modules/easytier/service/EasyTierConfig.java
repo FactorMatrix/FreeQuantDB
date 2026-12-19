@@ -1,6 +1,6 @@
 package org.freequantdb.modules.easytier.service;
 
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -13,24 +13,32 @@ import java.util.Set;
 
 /** Build private EasyTier configuration without exposing credentials in process arguments. */
 @Service
-public class EasyTierConfig implements ManagementDomain {
+public class EasyTierConfig {
     private final ObjectMapper mapper;
 
     public EasyTierConfig(ObjectMapper mapper) {
         this.mapper = mapper;
     }
 
-    @Override
-    public Set<String> operations() {
-        return Set.of("easytier.config_no_tun", "easytier.config_isolated");
+    @SdkOperation("easytier.config_no_tun")
+    public Object configNoTun(Map<String, Object> args) {
+        return easyTierConfig(Step.CONFIG_NO_TUN, args);
     }
 
-    @Override
-    public Object handle(String operation, Map<String, Object> args) {
+    @SdkOperation("easytier.config_isolated")
+    public Object configIsolated(Map<String, Object> args) {
+        return easyTierConfig(Step.CONFIG_ISOLATED, args);
+    }
+
+    private enum Step {
+        CONFIG_NO_TUN, CONFIG_ISOLATED
+    }
+
+    private Object easyTierConfig(Step operation, Map<String, Object> args) {
         try {
             return switch (operation) {
-                case "easytier.config_no_tun" -> noTun(map(args.get("profile")), args);
-                case "easytier.config_isolated" -> isolated(map(args.get("profile")), map(args.get("auth")), args);
+                case CONFIG_NO_TUN -> noTun(map(args.get("profile")), args);
+                case CONFIG_ISOLATED -> isolated(map(args.get("profile")), map(args.get("auth")), args);
                 default -> throw new IllegalArgumentException("Unknown EasyTier configuration operation");
             };
         } catch (JsonProcessingException error) {

@@ -1,31 +1,16 @@
 package org.freequantdb.modules.catalog.service;
 
-import org.freequantdb.interfaces.sdk.ManagementDomain;
-
 import java.math.BigInteger;
 import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.util.Map;
-import java.util.Set;
-
-import org.springframework.stereotype.Service;
 
 /** Intersect explicit day limits with an optional calendar year or month. */
-@Service
-public class ScopeBounds implements ManagementDomain {
+public final class ScopeBounds {
+    private ScopeBounds() {}
     public record Bounds(String first, String last) {}
-
-    @Override
-    public Set<String> operations() {
-        return Set.of("dataset.bounds");
-    }
-
-    @Override
-    public Object handle(String operation, Map<String, Object> args) {
-        return resolve(args);
-    }
 
     public static Bounds resolve(Map<String, Object> args) {
         Object year = args.get("year");

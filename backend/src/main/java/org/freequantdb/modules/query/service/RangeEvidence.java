@@ -1,6 +1,6 @@
 package org.freequantdb.modules.query.service;
 
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.catalog.model.CatalogManifest;
 import org.freequantdb.modules.catalog.model.InventoryRevisions;
 
@@ -12,15 +12,11 @@ import java.util.*;
 
 /** Batch the I/O required to establish which local bytes can supply each published day. */
 @Service
-public class RangeEvidence implements ManagementDomain {
+public class RangeEvidence {
     private final ObjectMapper mapper;
 
     public RangeEvidence(ObjectMapper mapper) {
         this.mapper = mapper;
-    }
-
-    public Set<String> operations() {
-        return Set.of("query.probes", "query.currentArchives", "query.probeDates");
     }
 
     record Candidate(
@@ -63,13 +59,14 @@ public class RangeEvidence implements ManagementDomain {
 
     record Dates(boolean schema, List<File> files) {}
 
-    public Object handle(String operation, Map<String, Object> args) {
-        return switch (operation) {
-            case "query.probes" -> probes(mapper.convertValue(args, Inputs.class));
-            case "query.currentArchives" -> current(mapper.convertValue(args, History.class));
-            case "query.probeDates" -> dates(mapper.convertValue(args, Dates.class));
-            default -> throw new IllegalArgumentException("Unknown range evidence request");
-        };
+    @SdkOperation("query.probes")
+    public Object queryProbes(Map<String, Object> args) {
+        return probes(mapper.convertValue(args, Inputs.class));
+    }
+
+    @SdkOperation("query.currentArchives")
+    public Object queryCurrentarchives(Map<String, Object> args) {
+        return current(mapper.convertValue(args, History.class));
     }
 
     static Map<String, Object> probes(Inputs input) {

@@ -1,6 +1,7 @@
 package org.freequantdb.modules.catalog.service;
 
 import org.freequantdb.modules.catalog.controller.CatalogController;
+import org.freequantdb.modules.catalog.model.CatalogRequest;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -18,7 +19,7 @@ class CatalogProtocolTest {
     @Autowired private CatalogController controller;
 
     private Object query(String json) throws Exception {
-        return controller.handle(mapper.readValue(json, CatalogController.Request.class));
+        return controller.handle(mapper.readValue(json, CatalogRequest.class));
     }
 
     @Test

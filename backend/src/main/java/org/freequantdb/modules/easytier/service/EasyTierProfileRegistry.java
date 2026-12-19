@@ -1,8 +1,9 @@
 package org.freequantdb.modules.easytier.service;
 
+import java.util.concurrent.CompletableFuture;
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.infrastructure.network.NetworkProfiles;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -36,7 +37,7 @@ import java.util.concurrent.Executors;
 
 /** Transactional metadata and separately stored private EasyTier connection credentials. */
 @Service
-public class EasyTierProfileRegistry implements ManagementDomain {
+public class EasyTierProfileRegistry {
     private static final Map<String, Object> PUBLIC = Map.of("id", "public", "name", "FreeQuantDB 公开组网");
     private static final int MAX_REGISTRY = 32 * 1024 * 1024;
     private static final int MAX_AUTH = 65536;
@@ -55,16 +56,57 @@ public class EasyTierProfileRegistry implements ManagementDomain {
         this.jobs = jobs;
     }
 
-    @Override
-    public Set<String> operations() {
-        return Set.of("easytier.profile_list", "easytier.profile_get", "easytier.profile_save", "easytier.profile_remove",
-                "easytier.profile_load", "easytier.profile_read_auth", "easytier.private_directory", "easytier.private_path", "easytier.local_path");
+    @SdkOperation("easytier.profile_list")
+    public CompletableFuture<Map<String, Object>> profileList(Map<String, Object> args) {
+        return easyTierProfileRegistry(Step.PROFILE_LIST, args);
     }
 
-    @Override
-    public Object handle(String operation, Map<String, Object> args) {
-        if (operation.equals("easytier.local_path")) return localPath(args.get("value")).toString();
-        if (operation.equals("easytier.private_path")) return privatePath(args).toString();
+    @SdkOperation("easytier.profile_get")
+    public CompletableFuture<Map<String, Object>> profileGet(Map<String, Object> args) {
+        return easyTierProfileRegistry(Step.PROFILE_GET, args);
+    }
+
+    @SdkOperation("easytier.profile_save")
+    public CompletableFuture<Map<String, Object>> profileSave(Map<String, Object> args) {
+        return easyTierProfileRegistry(Step.PROFILE_SAVE, args);
+    }
+
+    @SdkOperation("easytier.profile_remove")
+    public CompletableFuture<Map<String, Object>> profileRemove(Map<String, Object> args) {
+        return easyTierProfileRegistry(Step.PROFILE_REMOVE, args);
+    }
+
+    @SdkOperation("easytier.profile_load")
+    public CompletableFuture<Map<String, Object>> profileLoad(Map<String, Object> args) {
+        return easyTierProfileRegistry(Step.PROFILE_LOAD, args);
+    }
+
+    @SdkOperation("easytier.profile_read_auth")
+    public CompletableFuture<Map<String, Object>> profileReadAuth(Map<String, Object> args) {
+        return easyTierProfileRegistry(Step.PROFILE_READ_AUTH, args);
+    }
+
+    @SdkOperation("easytier.private_directory")
+    public CompletableFuture<Map<String, Object>> privateDirectory(Map<String, Object> args) {
+        return easyTierProfileRegistry(Step.PRIVATE_DIRECTORY, args);
+    }
+
+    @SdkOperation("easytier.private_path")
+    public Object easytierPrivatePath(Map<String, Object> args) {
+        return privatePath(args).toString();
+    }
+
+    @SdkOperation("easytier.local_path")
+    public Object easytierLocalPath(Map<String, Object> args) {
+        return localPath(args.get("value")).toString();
+    }
+
+    enum Step {
+        PROFILE_LIST, PROFILE_GET, PROFILE_SAVE, PROFILE_REMOVE,
+        PROFILE_LOAD, PROFILE_READ_AUTH, PRIVATE_DIRECTORY
+    }
+
+    private CompletableFuture<Map<String, Object>> easyTierProfileRegistry(Step operation, Map<String, Object> args) {
         return jobs.submit(files, () -> Map.of("value", execute(operation, args)));
     }
 
@@ -90,11 +132,11 @@ public class EasyTierProfileRegistry implements ManagementDomain {
         files.shutdownNow();
     }
 
-    Object execute(String operation, Map<String, Object> args) {
-        if (operation.equals("easytier.profile_read_auth")) {
+    Object execute(Step operation, Map<String, Object> args) {
+        if (operation == Step.PROFILE_READ_AUTH) {
             return readAuth(EasyTierProcess.path(args.get("path")), args.get("mode"));
         }
-        if (operation.equals("easytier.private_directory")) {
+        if (operation == Step.PRIVATE_DIRECTORY) {
             try {
                 EasyTierPrivateFiles.secure(EasyTierProcess.path(args.get("path")));
                 return true;
@@ -103,7 +145,7 @@ public class EasyTierProfileRegistry implements ManagementDomain {
                 throw new IllegalArgumentException("无法创建或验证本机组网凭据目录的访问权限。");
             }
         }
-        if (operation.equals("easytier.profile_get") && "public".equals(args.get("id"))) return PUBLIC;
+        if ((operation == Step.PROFILE_GET) && "public".equals(args.get("id"))) return PUBLIC;
         Path directory = EasyTierProcess.path(args.get("directory"));
         Path connections = EasyTierProcess.path(args.get("connections"));
         Path path = directory.resolve(REGISTRY + ".json");
@@ -123,11 +165,11 @@ public class EasyTierProfileRegistry implements ManagementDomain {
              var ignored = lock(channel)) {
             Map<String, Map<String, Object>> saved = read(path, connections);
             return switch (operation) {
-                case "easytier.profile_list" -> summaries(saved);
-                case "easytier.profile_get" -> selected(saved, id(args.get("id")));
-                case "easytier.profile_load" -> load(connections, selected(saved, id(args.get("id"))));
-                case "easytier.profile_remove" -> change(path, connections, saved, id(args.get("id")), null);
-                case "easytier.profile_save" -> change(path, connections, saved,
+                case PROFILE_LIST -> summaries(saved);
+                case PROFILE_GET -> selected(saved, id(args.get("id")));
+                case PROFILE_LOAD -> load(connections, selected(saved, id(args.get("id"))));
+                case PROFILE_REMOVE -> change(path, connections, saved, id(args.get("id")), null);
+                case PROFILE_SAVE -> change(path, connections, saved,
                         args.containsKey("id") ? id(args.get("id")) : null, argsMap(args.get("profile")));
                 default -> throw new IllegalArgumentException("Unknown EasyTier connection profile operation");
             };
@@ -196,7 +238,7 @@ public class EasyTierProfileRegistry implements ManagementDomain {
     }
 
     private Map<String, Object> normalize(Map<String, Object> shape) {
-        var normalized = argsMap(profiles.handle("network.client_form", Map.of("profile", shape)));
+        var normalized = argsMap(profiles.networkClientForm(Map.of("profile", shape)));
         Path credentials = localPath(normalized.get("credentials"));
         normalized.put("credentials", credentials.toString());
         if (normalized.containsKey("peer_file")) {
@@ -378,7 +420,7 @@ public class EasyTierProfileRegistry implements ManagementDomain {
                 args.put("subnet", profile.get("ipv4_subnet"));
                 String local = (String) profile.get("virtual_ip");
                 args.put("local", local == null ? null : local.split("/", 2)[0]);
-                var peer = argsMap(routes.handle("overlay.peer_file", args));
+                var peer = argsMap(routes.overlayPeerFile(args));
                 runtime.put("peer_endpoint", List.of(peer.get("ip"), peer.get("port")));
             } catch (IOException | IllegalArgumentException error) {
                 throw new IllegalArgumentException("无法读取组网节点文件。请检查文件路径、虚拟 IPv4 地址和 TCP 端口。");
@@ -404,7 +446,7 @@ public class EasyTierProfileRegistry implements ManagementDomain {
         if (parsed.hasErrors()) throw authError();
         var document = new LinkedHashMap<String, Object>();
         for (String key : parsed.keySet()) document.put(key, parsed.get(List.of(key)));
-        profiles.handle("network.credentials", Map.of("mode", mode, "fields", List.copyOf(document.keySet()),
+        profiles.networkCredentials(Map.of("mode", mode, "fields", List.copyOf(document.keySet()),
                 "validText", document.values().stream().allMatch(EasyTierProfileRegistry::printable)));
         return document;
     }

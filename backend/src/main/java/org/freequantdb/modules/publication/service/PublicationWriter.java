@@ -1,15 +1,18 @@
 package org.freequantdb.modules.publication.service;
 
+import java.util.concurrent.CompletableFuture;
+
+import org.freequantdb.modules.catalog.service.PublicationPolicy;
+
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.infrastructure.sqlite.RootFileLock;
 import org.freequantdb.infrastructure.sqlite.WorkerRoot;
-import org.freequantdb.interfaces.sdk.PublicationBridge;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.catalog.model.CatalogManifest;
 import org.freequantdb.modules.catalog.service.ScopeBounds;
-import org.freequantdb.modules.query.service.MarketDefinitions;
+import org.freequantdb.modules.market.service.MarketDefinitions;
 import org.freequantdb.modules.query.vo.MarketRegistryView;
-import org.freequantdb.modules.storage.model.LocalFileEvidence;
+import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 import org.freequantdb.modules.storage.repository.RegistryStorage;
 
 import static org.freequantdb.modules.catalog.model.CatalogManifest.require;
@@ -32,8 +35,8 @@ import java.util.concurrent.Executors;
  * Arrow/Parquet bytes.
  */
 @Service
-public class PublicationWriter implements ManagementDomain {
-    private final PublicationBridge bridge;
+public class PublicationWriter {
+    private final PublicationCodec bridge;
     private final PublicationSpool spool;
     private final PublicationRelease release;
     private final PublicationSources sources;
@@ -45,7 +48,7 @@ public class PublicationWriter implements ManagementDomain {
     private final ExecutorService writers = Executors.newFixedThreadPool(2);
 
     public PublicationWriter(
-            PublicationBridge bridge,
+            PublicationCodec bridge,
             PublicationSpool spool,
             PublicationRelease release,
             PublicationSources sources,
@@ -65,18 +68,26 @@ public class PublicationWriter implements ManagementDomain {
         this.jobs = jobs;
     }
 
-    @Override
-    public Set<String> operations() {
-        return Set.of("publication.run", "publication.encode");
+    @SdkOperation("publication.run")
+    public CompletableFuture<Map<String,Object>> publicationRun(Map<String, Object> args) {
+        return publicationWriter(Step.RUN, args);
     }
 
-    @Override
-    public Object handle(String operation, Map<String, Object> args) {
+    @SdkOperation("publication.encode")
+    public CompletableFuture<Map<String,Object>> publicationEncode(Map<String, Object> args) {
+        return publicationWriter(Step.ENCODE, args);
+    }
+
+    private enum Step {
+        RUN, ENCODE
+    }
+
+    private CompletableFuture<Map<String,Object>> publicationWriter(Step operation, Map<String, Object> args) {
         return jobs.submit(
                 writers,
                 () -> {
                     try {
-                        if (operation.equals("publication.encode")) {
+                        if (operation == Step.ENCODE) {
                             Path path = Path.of((String) args.get("path")).toAbsolutePath();
                             var codec = new Codec((String) args.get("callback"));
                             List<String> days = feed(path.getParent(), codec, false);
@@ -194,9 +205,7 @@ public class PublicationWriter implements ManagementDomain {
         String requestedPeriod = (String) args.get("period");
         var options =
                 CatalogManifest.map(
-                        policy.handle(
-                                "publication.begin",
-                                Map.of(
+                        policy.publicationBegin(Map.of(
                                         "kind",
                                         kind,
                                         "complete",
@@ -207,9 +216,7 @@ public class PublicationWriter implements ManagementDomain {
                                         requestedPeriod != null && !requestedPeriod.isEmpty())));
         var schema =
                 CatalogManifest.map(
-                        registry.handle(
-                                "registry.dataset",
-                                Map.of("path", database.toString(), "id", dataset)));
+                        registry.registryDataset(Map.of("path", database.toString(), "id", dataset)));
         if (schema == null) throw new IllegalArgumentException("Unregistered dataset: " + dataset);
         var base = new LinkedHashMap<>(args);
         if (args.get("as_of") != null) base.put("as_of",ScopeBounds.resolve(Map.of("start_date",args.get("as_of"))).first());

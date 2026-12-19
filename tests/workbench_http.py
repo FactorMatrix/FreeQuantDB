@@ -1,57 +1,33 @@
-"""Exercise the Spring HTTP listener against each test's own native worker ports."""
+"""Test resources for the real, authenticated Java workbench on loopback."""
 
-from contextlib import ExitStack
-from contextvars import ContextVar
 import time
 
 import httpx
-import pytest
 
-from fqdb.backend.controllers.native import WorkerPorts
-from fqdb.backend.dashboard import Dashboard
-from fqdb.backend.services.lifetime import Lifetime
-from fqdb.backend.spring import CoreProcess
-from fqdb.frontend import STATIC_DIR
+from fqdb.backend.repositories.metadata import Store
+from fqdb.catalog.magnet import MagnetCatalog
+from fqdb.service.client import Client
 
 
-_resources = ContextVar("workbench_http_resources")
+class Resident:
+    def __init__(self, config):
+        self.config = config
+        self.store = Store(config.root)
+        self.catalog = MagnetCatalog(config.root)
+        self.client = Client(config)
+        self._browsers = []
 
+    def browser(self):
+        url = self.client.ensure()["url"]
+        http = httpx.Client(base_url=url, trust_env=False, timeout=20, follow_redirects=True)
+        self._browsers.append(http)
+        http.get("/").raise_for_status()
+        return http
 
-@pytest.fixture(autouse=True)
-def _close_workbench_listeners():
-    with ExitStack() as stack:
-        token = _resources.set(stack)
-        try:
-            yield
-        finally:
-            _resources.reset(token)
-
-
-class Workbench:
-    def __init__(self, owner, token, *, container=False, background_overview=False):
-        if not hasattr(owner, "lifetime"):
-            owner.lifetime = Lifetime(owner)
-        dashboard = Dashboard(owner, background_overview=background_overview)
-        if dashboard.overview is not None:
-            owner.overview = dashboard.overview
-            _resources.get().callback(dashboard.overview.close)
-        ports = WorkerPorts(owner, dashboard, container)
-        listener = CoreProcess()
-        _resources.get().callback(listener.close)
-        self.port = listener.listen(ports, {
-            "port": 0, "container": container, "token": token, "assets": str(STATIC_DIR),
-            "dataDir": str(owner.config.root),
-            "seedPeers": sorted(ports.seed_admin.peers) if ports.seed_admin else [],
-        })
-
-    def client(self, *, source="127.0.0.1", headers=None, host="127.0.0.1"):
-        client = httpx.Client(
-            base_url=f"http://{host}:{self.port}", headers=headers, trust_env=False,
-            transport=httpx.HTTPTransport(local_address=source, trust_env=False),
-            follow_redirects=True, timeout=20,
-        )
-        _resources.get().callback(client.close)
-        return client
+    def close(self):
+        for browser in self._browsers:
+            browser.close()
+        self.client.call("shutdown")
 
 
 def checked_calendar(client, params):
@@ -64,3 +40,30 @@ def checked_calendar(client, params):
             return body
         assert time.monotonic() < deadline, body
         time.sleep(0.05)
+
+
+def accept_fixture(store, entry, source):
+    """Install test bytes through the same checked Java snapshot transaction."""
+    from fqdb.backend.spring import wait_native_job
+    from fqdb.catalog.models import Entry
+
+    result = wait_native_job("snapshot.accept_bt", {
+        "root": str(store.root), "source": str(source), "size": source.stat().st_size,
+        "entry": entry.to_dict(),
+    })
+    return Entry(**result["entry"])
+
+
+def calendar_snapshot(index, packages, *, today, **window):
+    """Send a distinct, immutable snapshot to the same Java calendar used by the workbench."""
+    from uuid import uuid4
+    from fqdb.backend.spring import core
+
+    return core.call({
+        "generation": uuid4().hex, "dataDir": "/synthetic", "today": today.isoformat(),
+        "index": index, "packages": packages, **window,
+    })
+
+
+def coverage_timeline(index, packages, *, today):
+    return calendar_snapshot(index, packages, today=today, operation="timeline")

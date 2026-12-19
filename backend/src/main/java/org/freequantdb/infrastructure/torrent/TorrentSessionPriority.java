@@ -52,9 +52,9 @@ final class TorrentSessionPriority implements AutoCloseable {
 
     @SuppressWarnings("unchecked")
     Map<String, Object> apply(List<?> requested) {
-        var rules = (List<Map<String, Object>>) policy.handle("peers.priority_rules", Map.of("rules", requested));
+        var rules = (List<Map<String, Object>>) policy.peersPriorityRules(Map.of("rules", requested));
         var previous = levels;
-        var updated = (Map<String, String>) policy.handle("peers.priority_levels", Map.of("rules", rules));
+        var updated = (Map<String, String>) policy.priorityLevels(Map.of("rules", rules));
         for (var peer : connections()) assignments.putIfAbsent(peer.key(), previous.getOrDefault(peer.key().ip(), NORMAL));
 
         var mapping = new ip_filter();
@@ -117,7 +117,7 @@ final class TorrentSessionPriority implements AutoCloseable {
             row.put("native_upload_priority", high ? highPriority : normalPriority);
             displayedRules.add(row);
         }
-        var result = new LinkedHashMap<>((Map<String, Object>) policy.handle("peers.priority_view", Map.of(
+        var result = new LinkedHashMap<>((Map<String, Object>) policy.priorityView(Map.of(
                 "active", true, "rules", displayedRules, "connections", observed, "global_upload_limit", uploadLimit)));
         result.put("high_class_id", highClass);
         result.put("high_upload_priority", highPriority);

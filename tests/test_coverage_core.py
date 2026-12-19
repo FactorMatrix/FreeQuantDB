@@ -3,60 +3,6 @@ from datetime import date, timedelta
 
 import pytest
 
-from fqdb.backend.dashboard.coverage_index import CoverageSnapshot
-from fqdb.backend.spring import CoreProcess
-
-
-def test_spring_reuses_snapshot_updates_activity_and_recovers_exited_child(tmp_path):
-    identity = "a" * 40
-    row = {
-        "path": "20250101.parquet.json", "period": "20250101", "period_kind": "day",
-        "start_date": "2025-01-01", "end_date": "2025-01-01", "daily_rows": {"2025-01-01": 8},
-        "local_status": "missing", "magnet_status": "available", "status": "missing", "info_hash": identity,
-    }
-    snapshot = CoverageSnapshot.build(tmp_path, {"scope": "xx/stock/base/1d"}, [row])
-    core = CoreProcess()
-    today = date(2025, 1, 2)
-    try:
-        missing = core.coverage(snapshot, today, {})
-        assert missing["days"][0]["download_status"] == "missing"
-        worker = core._channel.process
-        receiving = snapshot.activity(["other", identity])
-        assert core.coverage(snapshot, today, {}, receiving)["days"][0]["download_status"] == "downloading"
-        assert core.coverage(snapshot, today, {}, frozenset()) == missing
-        assert core._channel.process is worker
-        worker.kill()
-        worker.wait(timeout=10)
-        assert core.coverage(snapshot, today, {}) == missing
-    finally:
-        core.close()
-
-
-def test_overview_and_package_browsing_share_one_catalog_scan(data_root, monkeypatch):
-    from fqdb.backend.dashboard.catalog import CatalogViews
-    from fqdb.backend.services.core import Owner
-    from gateway_helpers import loopback_config
-    from test_magnet_web import _index
-
-    owner = Owner(loopback_config(data_root))
-    scope = "xx/stock/base/1d"
-    owner.catalogs.catalog.write_dataset(scope, _index(scope, ["symbol", "date"], "symbol", "date"))
-    owner.catalogs.catalog.write_package(scope, "20250101", {
-        "start_date": "2025-01-01", "end_date": "2025-01-01", "size_bytes": 123,
-        "rows": 8, "instruments": 1, "trading_days": 1, "daily_rows": {"2025-01-01": 8},
-        "magnet": "magnet:?xt=urn:btih:" + "a" * 40,
-    })
-    views = CatalogViews(owner, cache_coverage=True)
-    try:
-        views.summary(lambda: {}, "false")
-        (owner.config.root / "catalog" / scope / "2025/01/20250101.parquet.json").unlink()
-        assert views.browse("xx/stock/base", "1d", year="2025", month="01")["items"][0]["rows"] == 8
-        assert views.browse("xx/stock/base", "1d", year="2025", month="02")["items"] == []
-        assert views.browse("xx/stock/base", "1d", year="2025")["items"][0]["period"] == "20250101"
-        views.invalidate()
-        assert views.browse("xx/stock/base", "1d", year="2025", month="01")["items"] == []
-    finally:
-        owner.close()
 
 
 def test_concurrent_full_and_scoped_scans_match_fresh_results(data_root):
@@ -76,76 +22,17 @@ def test_concurrent_full_and_scoped_scans_match_fresh_results(data_root):
     assert scoped == catalog.scan(scope=scopes[1], readonly=True)
 
 
-def test_activity_overlay_matches_a_fresh_snapshot_for_overlapping_archives(tmp_path, monkeypatch):
-    def package(kind, period, first, last, identity, local, receiving):
-        dates = {(first + timedelta(days=i)).isoformat(): i % 4 for i in range((last - first).days + 1) }
-        return {
-            "path": f"SYNTHETIC/{period}.parquet.json", "period": period, "period_kind": kind,
-            "start_date": first.isoformat(), "end_date": last.isoformat(), "daily_rows": dates,
-            "rows": sum(dates.values()), "instruments": 1, "info_hash": identity * 40,
-            "local_status": local, "magnet_status": "available",
-            "status": "downloading" if receiving else "revision" if local == "new_version" else "missing",
-            "task": {"status": "downloading"} if receiving else None,
-        }
-
-    year = package("year", "2024", date(2024, 1, 1), date(2024, 12, 31), "a", "new_version", False)
-    february = package("month", "202402", date(2024, 2, 1), date(2024, 2, 29), "b", "new_version", True)
-    day = package("day", "20240203", date(2024, 2, 3), date(2024, 2, 3), "c", "missing", False)
-    day["daily_rows"]["2024-02-03"] = day["rows"] = 105
-    index = {"scope": "xx/synthetic/base/1d", "provided_range": {
-        "start_date": "2024-01-01", "end_date": "2024-12-31",
-    }}
-    before = CoverageSnapshot.build(tmp_path, index, [year, february, day])
-    active = frozenset((year["info_hash"], day["info_hash"]))
-    after = CoverageSnapshot.build(tmp_path, index, [
-        year | {"status": "downloading", "task": {"status": "downloading"}},
-        february | {"status": "revision", "task": None},
-        day | {"status": "downloading", "task": {"status": "downloading"}},
-    ])
-    query = {"firstYear": 2023, "lastYear": 2025, "year": 2024, "month": 2}
-    today = date(2025, 4, 7)
-    process = CoreProcess()
-    large_packets = []
-    try:
-        connection = process.warm()
-        send = connection.request
-
-        def observe(payload):
-            if "packages" in payload:
-                large_packets.append(payload["generation"])
-            return send(payload)
-
-        monkeypatch.setattr(connection, "request", observe)
-        original = process.coverage(before, today, query)
-        revised = process.coverage(before, today, query, active)
-        assert process.coverage(before, today, query) == original
-        assert large_packets == [before.generation]
-        assert revised == process.coverage(after, today, query)
-        assert revised["years"][1]["archive_status"] == "downloading"
-        assert revised["months"][1]["archive_status"] == "revision"
-        assert revised["days"][2]["download_status"] == "downloading"
-        assert revised["years"][1]["revision_paths"] == [february["path"]]
-
-        for operation in ("timeline", "scope", "stats", "browse"):
-            options = {"operation": operation}
-            if operation == "browse":
-                options["filters"] = {"status": "downloading", "offset": 0, "limit": 2}
-            assert process.coverage(before, today, options, active) == process.coverage(after, today, options)
-    finally:
-        process.close()
-
-
 def test_large_missing_scope_rejects_escaping_links(data_root):
     import json
 
-    from fqdb.backend.services.core import Owner
+    from workbench_http import Resident
     from gateway_helpers import loopback_config
     from test_magnet_web import _description, _index
 
-    owner = Owner(loopback_config(data_root / "SYNTHETIC-client"))
+    owner = Resident(loopback_config(data_root / "SYNTHETIC-client"))
     root = owner.store.root
     scope = "xx/synthetic/base/1d"
-    catalog = owner.catalogs.catalog
+    catalog = owner.catalog
     catalog.write_dataset(scope, _index(scope, ["symbol", "date"], "symbol", "date"))
     export = root / "catalog" / scope / "2024"
     for offset in range(128):

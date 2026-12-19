@@ -11,7 +11,7 @@ from test_contracts import sample_schema
 from fqdb.catalog.magnet import MagnetCatalog
 from fqdb.publish.publisher import Publisher
 from fqdb.backend.repositories.metadata import Store
-from fqdb.backend.repositories.query import get_price
+from fqdb.query import load
 from fqdb.util import FQDBError, install_immutable
 
 
@@ -28,7 +28,7 @@ def test_synthetic_and_local_upstream_publish_query_scan(data_root):
     imported = adapter("local", {"path": str(source)}).fetch(request, schema)
     assert len(imported) == 2
     Publisher(store).publish(schema.id, "1d", source)
-    assert len(get_price(store, "000100.SZ", "2024-01-02", "2024-01-03")) == 2
+    assert len(load(schema.id + "/1d", "2024-01-02", "2024-01-03", instruments="000100.SZ", data_dir=data_root, auto_download=False)) == 2
     first = store.entries()[0]
     original = (data_root / first.file).read_bytes()
     with database_connection(store) as c:
@@ -101,5 +101,5 @@ def test_publish_cancellation_preserves_completed_daily_catalog(data_root):
     descriptor = package_path(f"{schema.id}/1d", entries[0].period)
     catalog = json.loads((data_root / "catalog" / descriptor).read_text())
     assert magnet_hash(catalog["magnet"]) == entries[0].info_hash
-    assert len(get_price(store, "000100.SZ", "2024-01-02", "2024-01-02")) == 1
+    assert len(load(schema.id + "/1d", "2024-01-02", "2024-01-02", instruments="000100.SZ", data_dir=data_root, auto_download=False)) == 1
     assert not (data_root / "data/cn/stock/base/1d/2024/01/20240103.parquet").exists()

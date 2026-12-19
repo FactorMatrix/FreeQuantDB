@@ -1,6 +1,6 @@
 package org.freequantdb.modules.catalog.service;
 
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -14,28 +14,47 @@ import org.springframework.stereotype.Service;
 
 /** Decide which configured source operations can be performed by the native adapter. */
 @Service
-public class SourceManagement implements ManagementDomain {
+public class SourceManagement {
     private static final List<String> CREDENTIAL_FIELDS = List.of("password", "secret", "token", "credential", "username");
 
-    @Override
-    public Set<String> operations() {
-        return Set.of("source.lookup", "source.configure_fields", "source.configure", "source.action",
-                "source.request", "source.rows", "source.verify", "source.synthetic");
+    @SdkOperation("source.lookup")
+    public Object sourceLookup(Map<String, Object> args) {
+        return lookup(args);
     }
 
-    @Override
-    public Object handle(String operation, Map<String, Object> args) {
-        return switch (operation) {
-            case "source.lookup" -> lookup(args);
-            case "source.configure_fields" -> configureFields(args);
-            case "source.configure" -> configure(args);
-            case "source.action" -> enabled(args, "background") && !enabled(args, "dry_run");
-            case "source.request" -> request(args);
-            case "source.rows" -> rowsSource(args);
-            case "source.verify" -> verify(args);
-            case "source.synthetic" -> synthetic(args);
-            default -> throw new IllegalArgumentException("Unknown source operation");
-        };
+    @SdkOperation("source.configure_fields")
+    public Object sourceConfigureFields(Map<String, Object> args) {
+        return configureFields(args);
+    }
+
+    @SdkOperation("source.configure")
+    public Object sourceConfigure(Map<String, Object> args) {
+        return configure(args);
+    }
+
+    @SdkOperation("source.action")
+    public Object sourceAction(Map<String, Object> args) {
+        return enabled(args, "background") && !enabled(args, "dry_run");
+    }
+
+    @SdkOperation("source.request")
+    public Object sourceRequest(Map<String, Object> args) {
+        return request(args);
+    }
+
+    @SdkOperation("source.rows")
+    public Object sourceRows(Map<String, Object> args) {
+        return rowsSource(args);
+    }
+
+    @SdkOperation("source.verify")
+    public Object sourceVerify(Map<String, Object> args) {
+        return verify(args);
+    }
+
+    @SdkOperation("source.synthetic")
+    public Object sourceSynthetic(Map<String, Object> args) {
+        return synthetic(args);
     }
 
     private static boolean enabled(Map<String, Object> args, String key) {

@@ -1,7 +1,7 @@
 package org.freequantdb.modules.easytier.service;
 
 import org.freequantdb.infrastructure.network.NetworkManagement;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 
 import jakarta.annotation.PreDestroy;
 import org.springframework.stereotype.Service;
@@ -18,7 +18,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /** One opt-in connection per worker. Switching hides old routes immediately and drains its core before reconnecting. */
 @Service
-final class EasyTierConnections implements ManagementDomain {
+public final class EasyTierConnections {
     private final NetworkManagement rules;
     private final EasyTierLocalCore core;
     private final EasyTierClientRoutes routes;
@@ -35,15 +35,45 @@ final class EasyTierConnections implements ManagementDomain {
         this.registry = registry;
     }
 
-    @Override public Set<String> operations() {
-        return Set.of("easytier.connection_prepare", "easytier.connection_apply", "easytier.connection_restore",
-                "easytier.connection_status", "easytier.connection_endpoints", "easytier.connection_close");
+    @SdkOperation("easytier.connection_prepare")
+    public Object connectionPrepare(Map<String, Object> args) {
+        return easyTierConnections(Step.CONNECTION_PREPARE, args);
     }
 
-    @Override public Object handle(String operation, Map<String, Object> args) {
+    @SdkOperation("easytier.connection_apply")
+    public Object connectionApply(Map<String, Object> args) {
+        return easyTierConnections(Step.CONNECTION_APPLY, args);
+    }
+
+    @SdkOperation("easytier.connection_restore")
+    public Object connectionRestore(Map<String, Object> args) {
+        return easyTierConnections(Step.CONNECTION_RESTORE, args);
+    }
+
+    @SdkOperation("easytier.connection_status")
+    public Object connectionStatus(Map<String, Object> args) {
+        return easyTierConnections(Step.CONNECTION_STATUS, args);
+    }
+
+    @SdkOperation("easytier.connection_endpoints")
+    public Object connectionEndpoints(Map<String, Object> args) {
+        return easyTierConnections(Step.CONNECTION_ENDPOINTS, args);
+    }
+
+    @SdkOperation("easytier.connection_close")
+    public Object connectionClose(Map<String, Object> args) {
+        return easyTierConnections(Step.CONNECTION_CLOSE, args);
+    }
+
+    private enum Step {
+        CONNECTION_PREPARE, CONNECTION_APPLY, CONNECTION_RESTORE, CONNECTION_STATUS,
+        CONNECTION_ENDPOINTS, CONNECTION_CLOSE
+    }
+
+    private Object easyTierConnections(Step operation, Map<String, Object> args) {
         String owner = (String) args.get("owner");
         boolean supported = Boolean.TRUE.equals(args.get("supported"));
-        if (operation.equals("easytier.connection_close")) {
+        if (operation == Step.CONNECTION_CLOSE) {
             Client old = clients.remove(owner);
             if (old != null) old.close();
             return true;
@@ -51,11 +81,11 @@ final class EasyTierConnections implements ManagementDomain {
         Client client = clients.computeIfAbsent(owner, ignored -> new Client(supported));
         synchronized (client) {
             return switch (operation) {
-                case "easytier.connection_prepare" -> client.prepare(args);
-                case "easytier.connection_apply" -> client.apply((String) args.get("ticket"));
-                case "easytier.connection_restore" -> client.restore(args);
-                case "easytier.connection_status" -> client.status();
-                case "easytier.connection_endpoints" -> client.observation.getOrDefault("forwards", List.of());
+                case CONNECTION_PREPARE -> client.prepare(args);
+                case CONNECTION_APPLY -> client.apply((String) args.get("ticket"));
+                case CONNECTION_RESTORE -> client.restore(args);
+                case CONNECTION_STATUS -> client.status();
+                case CONNECTION_ENDPOINTS -> client.observation.getOrDefault("forwards", List.of());
                 default -> throw new IllegalArgumentException("Unknown EasyTier connection operation");
             };
         }
@@ -98,7 +128,7 @@ final class EasyTierConnections implements ManagementDomain {
             request.put("currentProfile", selected);
             request.put("enabled", enabled);
             request.put("active", active != null && !observation.containsKey("error"));
-            var plan = map(rules.handle("network.client", request));
+            var plan = map(rules.networkClient(request));
             if (plan.get("action").equals("none")) return Map.of("unchanged", true);
             String profile = (String) plan.get("profile");
             var settings = Settings.read(args);
@@ -106,8 +136,8 @@ final class EasyTierConnections implements ManagementDomain {
             if (!plan.get("profileRead").equals("none")) {
                 var input = Map.<String, Object>of("id", profile, "directory", settings.directory().toString(),
                         "connections", settings.connections().toString());
-                if (plan.get("profileRead").equals("load")) custom = map(registry.execute("easytier.profile_load", input));
-                else registry.execute("easytier.profile_get", input);
+                if (plan.get("profileRead").equals("load")) custom = map(registry.execute(EasyTierProfileRegistry.Step.PROFILE_LOAD, input));
+                else registry.execute(EasyTierProfileRegistry.Step.PROFILE_GET, input);
             }
             String ticket = UUID.randomUUID().toString();
             prepared = new Change(ticket, profile, Boolean.TRUE.equals(args.get("enable")), settings, custom);
@@ -194,7 +224,7 @@ final class EasyTierConnections implements ManagementDomain {
                 profile = map(publicConfig.read(settings.directory()));
                 if (profile == null) throw new IllegalArgumentException("当前数据目录没有可用的公开组网配置，请先刷新公共节点或导入 easytier.json。");
             } else if (profile == null) {
-                profile = map(registry.execute("easytier.profile_load", Map.of("id", change.profile(),
+                profile = map(registry.execute(EasyTierProfileRegistry.Step.PROFILE_LOAD, Map.of("id", change.profile(),
                         "directory", settings.directory().toString(), "connections", settings.connections().toString())));
             }
             if (profile.get("ipv4_subnet") == null || !(profile.get("bootstrap") instanceof List<?> endpoints) || endpoints.isEmpty())
@@ -219,7 +249,7 @@ final class EasyTierConnections implements ManagementDomain {
                 args.put("hostname", hostname);
                 args.put("subnet", profile.get("ipv4_subnet"));
                 args.put("peer_endpoint", profile.get("peer_endpoint"));
-                Object id = routes.handle("easytier.client_routes_start", args);
+                Object id = routes.clientRoutesStart(args);
                 try {
                     synchronized (this) {
                         long lastChecked = System.nanoTime();
@@ -228,13 +258,13 @@ final class EasyTierConnections implements ManagementDomain {
                                 root.checked();
                                 lastChecked = System.nanoTime();
                             }
-                            observation = map(routes.handle("easytier.client_routes_get", Map.of("id", id)));
+                            observation = map(routes.clientRoutesGet(Map.of("id", id)));
                             if (observation.containsKey("error")) return;
                             wait(500);
                         }
                     }
                 } finally {
-                    routes.handle("easytier.client_routes_stop", Map.of("id", id));
+                    routes.clientRoutesStop(Map.of("id", id));
                 }
             }
         }

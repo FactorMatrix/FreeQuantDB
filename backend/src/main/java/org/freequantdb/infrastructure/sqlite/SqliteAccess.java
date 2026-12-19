@@ -44,6 +44,7 @@ public final class SqliteAccess {
                 var statement = connection.createStatement()) {
             for (String sql : List.of(
                     "PRAGMA journal_mode=WAL",
+                    "CREATE TABLE IF NOT EXISTS dataset_patterns(id TEXT PRIMARY KEY, rules TEXT NOT NULL)",
                     "CREATE TABLE IF NOT EXISTS datasets(id TEXT PRIMARY KEY, body TEXT NOT NULL)",
                     "CREATE TABLE IF NOT EXISTS entries(hash TEXT PRIMARY KEY, dataset TEXT, frequency TEXT, "
                             + "day TEXT, version INTEGER, body TEXT NOT NULL, UNIQUE(dataset,frequency,day,version))",

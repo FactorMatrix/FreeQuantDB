@@ -1,6 +1,6 @@
 package org.freequantdb.modules.query.dto;
 
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.catalog.model.CatalogManifest;
 import org.freequantdb.modules.query.service.QuerySelection;
 
@@ -10,25 +10,21 @@ import java.util.*;
 
 /** Public SDK request normalization, schema fallback and transfer outcomes. */
 @Service
-public class SdkRequests implements ManagementDomain {
-    public Set<String> operations() {
-        return Set.of(
-                "sdk.options",
-                "sdk.aliasName",
-                "sdk.alias",
-                "sdk.request",
-                "sdk.descriptor");
+public class SdkRequests {
+
+    @SdkOperation("sdk.options")
+    public Object sdkOptions(Map<String, Object> a) {
+        return options(a);
     }
 
-    public Object handle(String operation, Map<String, Object> a) {
-        return switch (operation) {
-            case "sdk.options" -> options(a);
-            case "sdk.aliasName" -> aliasName(a.get("name"));
-            case "sdk.alias" -> alias(a);
-            case "sdk.request" -> request(a);
-            case "sdk.descriptor" -> descriptor(a);
-            default -> throw new IllegalArgumentException("Unknown SDK operation");
-        };
+    @SdkOperation("sdk.aliasName")
+    public Object sdkAliasname(Map<String, Object> a) {
+        return aliasName(a.get("name"));
+    }
+
+    @SdkOperation("sdk.alias")
+    public Object sdkAlias(Map<String, Object> a) {
+        return alias(a);
     }
 
     private static Object options(Map<String, Object> a) {

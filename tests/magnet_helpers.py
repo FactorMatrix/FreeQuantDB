@@ -53,7 +53,6 @@ def range_plan(store, dataset, frequency, start=None, end=None):
         "root": str(store.root), "dataset": dataset, "frequency": frequency,
         "start_date": start, "end_date": end, "primary": source_root(default_catalog_source()),
     })
-    plan.pop("ready")
     return plan
 
 

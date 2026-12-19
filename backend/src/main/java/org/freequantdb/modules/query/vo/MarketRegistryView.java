@@ -1,8 +1,8 @@
 package org.freequantdb.modules.query.vo;
 
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.query.model.MarketContract;
-import org.freequantdb.modules.query.service.MarketDefinitions;
+import org.freequantdb.modules.market.service.MarketDefinitions;
 import org.freequantdb.modules.storage.repository.RegistryStorage;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -18,7 +18,7 @@ import java.util.*;
 /** Canonical registry view for the selected frequency and hashes carried by immutable market packages. */
 @Service
 @SuppressWarnings("unchecked")
-public class MarketRegistryView implements ManagementDomain {
+public class MarketRegistryView {
     private final RegistryStorage registry;
     private final MarketDefinitions definitions;
     private final ObjectMapper json;
@@ -29,11 +29,23 @@ public class MarketRegistryView implements ManagementDomain {
         this.json = json;
     }
 
-    public Set<String> operations() { return Set.of("schema.contract_hash", "schema.readable_hashes"); }
+    @SdkOperation("schema.contract_hash")
+    public Object contractHash(Map<String,Object> args) {
+        return marketRegistryView(Step.CONTRACT_HASH, args);
+    }
 
-    public Object handle(String operation, Map<String,Object> args) {
+    @SdkOperation("schema.readable_hashes")
+    public Object schemaReadableHashes(Map<String,Object> args) {
+        return marketRegistryView(Step.READABLE_HASHES, args);
+    }
+
+    private enum Step {
+        CONTRACT_HASH, READABLE_HASHES
+    }
+
+    private Object marketRegistryView(Step operation, Map<String,Object> args) {
         var body = (Map<String,Object>) args.get("body");
-        return operation.equals("schema.contract_hash") ? hash(body) : readableHashes(body, (String)args.get("frequency"));
+        return (operation == Step.CONTRACT_HASH) ? hash(body) : readableHashes(body, (String)args.get("frequency"));
     }
 
     public record Contract(Map<String,Object> body, Map<String,String> fields, Map<String,String> patterns) {
@@ -47,8 +59,13 @@ public class MarketRegistryView implements ManagementDomain {
     public Contract resolve(Path database, Map<String,Object> index, Map<String,Map<String,String>> patternOverrides) {
         String dataset = (String)index.get("dataset"), frequency = (String)index.get("frequency");
         if ("event".equals(index.get("kind"))) return null;
-        var body = (Map<String,Object>)registry.handle("registry.dataset", Map.of("path", database.toString(), "id", dataset));
+        var body = registry.dataset(database.toString(), dataset);
         if (body == null || !((List<?>)body.get("frequencies")).contains(frequency)) return null;
+        String market = dataset.substring(0, dataset.lastIndexOf('/'));
+        if (!patternOverrides.containsKey(market)) {
+            var local = registry.patterns(database.toString(), dataset);
+            if (local != null) patternOverrides = Map.of(market, local);
+        }
         return contract(body, frequency, index, patternOverrides, false);
     }
 
@@ -96,7 +113,7 @@ public class MarketRegistryView implements ManagementDomain {
         var args = new HashMap<String,Object>();
         args.put("frequency",frequency); args.put("action","hash"); args.put("hasMinute",true);
         args.put("perMinute",per.get("1m")); args.put("fields",body.get("fields")); args.put("keys",body.get("primary_key"));
-        var changes = (Map<String,Object>)definitions.handle("schema.minute_view",args);
+        var changes = (Map<String,Object>)definitions.schemaMinuteView(args);
         if (!changes.isEmpty()) {
             var historical = new LinkedHashMap<>(body);
             if (changes.containsKey("perMinute")) {

@@ -1,17 +1,19 @@
 package org.freequantdb.modules.query.service;
 
+import java.util.concurrent.CompletableFuture;
+
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.infrastructure.sqlite.WorkerRoot;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.catalog.model.InventoryRevisions;
 import org.freequantdb.modules.catalog.service.CatalogSelection;
 import org.freequantdb.modules.catalog.service.ScopeBounds;
 import org.freequantdb.modules.query.model.PackagePlan;
-import org.freequantdb.modules.storage.model.LocalFileEvidence;
+import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
 import org.freequantdb.modules.storage.repository.RegistryStorage;
 
-import static org.freequantdb.modules.query.service.AuditCoverage.*;
+import static org.freequantdb.modules.market.service.AuditCoverage.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -24,7 +26,7 @@ import java.util.*;
 
 /** A single inventory snapshot serves both the package planner and the local audit. */
 @Service
-public class MaintenancePlan implements ManagementDomain {
+public class MaintenancePlan {
     private final InventoryQueryStorage inventory;
     private final RegistryStorage registry;
     private final CatalogSelection selection;
@@ -50,13 +52,8 @@ public class MaintenancePlan implements ManagementDomain {
         this.jobs = jobs;
     }
 
-    @Override
-    public Set<String> operations() {
-        return Set.of("quality.package_plan");
-    }
-
-    @Override
-    public Object handle(String operation, Map<String, Object> args) {
+    @SdkOperation("quality.package_plan")
+    public CompletableFuture<Map<String,Object>> packagePlan(Map<String, Object> args) {
         return jobs.submit(
                 () -> {
                     try {
@@ -86,14 +83,12 @@ public class MaintenancePlan implements ManagementDomain {
         String dataset = (String) args.get("dataset"), frequency = (String) args.get("frequency");
         var schema =
                 map(
-                        registry.handle(
-                                "registry.dataset",
-                                Map.of("id", dataset, "path", database.toString())));
+                        registry.registryDataset(Map.of("id", dataset, "path", database.toString())));
         if (schema.isEmpty())
             throw new IllegalArgumentException("Unregistered dataset: " + dataset);
         var range = new LinkedHashMap<>(args);
         range.put("frequencies", schema.get("frequencies"));
-        var bounds = (ScopeBounds.Bounds) selection.handle("catalog.index_bounds", range);
+        var bounds = (ScopeBounds.Bounds) selection.indexBounds(range);
         var snapshot =
                 inventory.marketInventory(
                         database, dataset, frequency, bounds.first(), bounds.last(), true);
@@ -183,14 +178,12 @@ public class MaintenancePlan implements ManagementDomain {
         range.put("calendar", map(s.schema.get("calendars")).getOrDefault(s.frequency, List.of()));
         range.put("granularity", args.get("granularity"));
         range.put("fallback", args.getOrDefault("allow_daily_fallback", false));
-        var scoped = new LinkedHashMap<>(map(planner.handle("query.packageRange", range)));
+        var scoped = new LinkedHashMap<>(map(planner.queryPackagerange(range)));
         var candidates = list(scoped.remove("candidates"));
         var eligible =
                 new LinkedHashMap<>(
                         map(
-                                planner.handle(
-                                        "query.packageEligible",
-                                        Map.of(
+                                planner.queryPackageeligible(Map.of(
                                                 "candidates",
                                                 candidates,
                                                 "daily",
@@ -226,7 +219,7 @@ public class MaintenancePlan implements ManagementDomain {
         request.put("end", s.bounds.last());
         request.put("expected", scoped.get("expected_kind"));
         request.put("preferred", scoped.remove("preferred"));
-        var planned = new LinkedHashMap<>(map(planner.handle("query.packagePlan", request)));
+        var planned = new LinkedHashMap<>(map(planner.queryPackageplan(request)));
         var items = new ArrayList<Map<String, Object>>();
         for (Object raw : list(planned.get("items"))) {
             var item = new LinkedHashMap<>(map(raw));

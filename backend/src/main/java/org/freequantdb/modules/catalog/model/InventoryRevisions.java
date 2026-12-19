@@ -1,6 +1,6 @@
 package org.freequantdb.modules.catalog.model;
 
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 
 import static org.freequantdb.modules.catalog.model.CatalogManifest.require;
 import static org.freequantdb.modules.catalog.service.CatalogPresentation.object;
@@ -12,39 +12,34 @@ import java.util.*;
 
 /** Allocate immutable torrent identities and decide which edition may be active for a partition. */
 @Service
-public final class InventoryRevisions implements ManagementDomain {
+public final class InventoryRevisions {
     private static final Set<String> LOCAL_ATTRIBUTES =
             Set.of("magnet", "torrent", "version", "published_version");
     private static final String CONFLICT = "Conflicting metadata for immutable torrent";
 
-    @Override
-    public Set<String> operations() {
-        return Set.of(
-                "inventory.resolve",
-                "inventory.rank",
-                "inventory.compare",
-                "inventory.select",
-                "inventory.stale",
-                "inventory.magnet");
+    public Object inventoryResolve(Map<String, Object> a) {
+        return resolve(a);
     }
 
-    @Override
-    public Object handle(String op, Map<String, Object> a) {
-        return switch (op) {
-            case "inventory.resolve" -> resolve(a);
-            case "inventory.rank" -> rank(a);
-            case "inventory.compare" ->
-                    compare(
-                            ((Number) a.get("left")).longValue(),
-                            ((Number) a.get("right")).longValue());
-            case "inventory.select" -> selection(a);
-            case "inventory.stale" -> stale(a);
-            case "inventory.magnet" -> {
-                require(Boolean.TRUE.equals(a.get("sparse")), "Expected a magnet-only package");
-                yield true;
-            }
-            default -> throw new IllegalArgumentException("Unknown inventory revision operation");
-        };
+    @SdkOperation("inventory.rank")
+    public Object inventoryRank(Map<String, Object> a) {
+        return rank(a);
+    }
+
+    @SdkOperation("inventory.compare")
+    public Object inventoryCompare(Map<String, Object> a) {
+        return compare(
+                                    ((Number) a.get("left")).longValue(),
+                                    ((Number) a.get("right")).longValue());
+    }
+
+    public Object inventorySelect(Map<String, Object> a) {
+        return selection(a);
+    }
+
+    @SdkOperation("inventory.stale")
+    public Object inventoryStale(Map<String, Object> a) {
+        return stale(a);
     }
 
     public static int compare(long a, long b) {

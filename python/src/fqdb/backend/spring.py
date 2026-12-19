@@ -153,7 +153,7 @@ class _Channel:
             reply = json.dumps({"status": 400, "value": {"error": str(error), "type": type(error).__name__}}).encode()
         self.outgoing.put(number + b"\t" + reply + b"\n")
 
-    def request(self, payload):
+    def request(self, payload, *, native=False):
         wire = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
         with self.lock:
             if self.closed:
@@ -164,7 +164,7 @@ class _Channel:
             self.pending[number] = reply = Future()
             self.outgoing.put(str(number).encode() + b"\t" + wire + b"\n")
         try:
-            response = reply.result(timeout=_RESPONSE_TIMEOUT)
+            response = reply.result(timeout=None if native else _RESPONSE_TIMEOUT)
         except TimeoutError as error:
             # Dispatch already occurred. A late response belongs only to this request,
             # while the same JVM still owns other requests and the live torrent session.
@@ -278,7 +278,7 @@ class CoreProcess:
             for attempt in range(2):
                 channel = self.warm()
                 try:
-                    result = channel.request(params)
+                    result = channel.request(params, native=True) if wait_for_native else channel.request(params)
                     if snapshot is not None and result.get("needs_snapshot"):
                         result = channel.request(params | snapshot.payload)
                     return result
@@ -304,11 +304,4 @@ def manage(operation, arguments):
 
 def wait_native_job(operation, arguments):
     """Wait for the Java reply while regular management requests keep running."""
-    job = manage(operation, arguments)
-    if job.get("ready"):
-        return job
-    result_request = {"kind": "management", "operation": "async.result", "args": {"id": job["id"]}}
-    while True:
-        result = core.call(result_request, wait_for_native=True)
-        if result["ready"]:
-            return result
+    return core.call({"kind": "management", "operation": operation, "args": arguments}, wait_for_native=True)

@@ -34,7 +34,10 @@ class Store:
         return wait_native_job("sdk.schema", {"root": str(self.root), "dataset": identity})["value"]
 
     def register(self, dataset):
-        return self._storage("registry.register", id=dataset.id, body=dataset.to_dict())
+        from fqdb.schema.assets import symbol_overrides
+
+        rules = symbol_overrides().get(dataset.id.rsplit("/", 1)[0])
+        return self._storage("registry.register", id=dataset.id, body=dataset.to_dict(), patterns=rules)
 
     def register_default(self, dataset):
         return self._storage("registry.register_default", id=dataset.id, body=dataset.to_dict())

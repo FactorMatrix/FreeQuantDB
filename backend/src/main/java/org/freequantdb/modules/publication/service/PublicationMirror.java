@@ -1,15 +1,19 @@
 package org.freequantdb.modules.publication.service;
 
+import java.util.concurrent.CompletableFuture;
+
+import org.freequantdb.modules.catalog.service.PublicationPolicy;
+
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.infrastructure.filesystem.FileOperations;
-import org.freequantdb.infrastructure.sqlite.SnapshotFiles;
-import org.freequantdb.infrastructure.torrent.TorrentValidation;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.storage.service.SnapshotFiles;
+import org.freequantdb.infrastructure.metainfo.TorrentValidation;
+import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.catalog.model.CatalogManifest;
 import org.freequantdb.modules.catalog.model.InventoryRevisions;
 import org.freequantdb.modules.catalog.service.LocalCatalogFiles;
 import org.freequantdb.modules.catalog.service.ScopeBounds;
-import org.freequantdb.modules.storage.model.LocalFileEvidence;
+import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
 import org.freequantdb.modules.storage.repository.RegistryStorage;
 
@@ -26,7 +30,7 @@ import static org.freequantdb.modules.catalog.service.CatalogPresentation.object
 import static org.freequantdb.modules.catalog.service.CatalogPresentation.objects;
 
 @Service
-public class PublicationMirror implements ManagementDomain {
+public class PublicationMirror {
     private final ObjectMapper json;
     private final LocalCatalogFiles files;
     private final InventoryQueryStorage inventory;
@@ -49,9 +53,8 @@ public class PublicationMirror implements ManagementDomain {
         this.jobs = jobs;
     }
 
-    @Override public Set<String> operations() { return Set.of("publication.export_mirror"); }
-
-    @Override public Object handle(String operation, Map<String,Object> args) {
+    @SdkOperation("publication.export_mirror")
+    public CompletableFuture<Map<String,Object>> exportMirror(Map<String,Object> args) {
         return jobs.submit(() -> {
             try { return Map.of("value", write(args)); }
             catch (IOException e) { throw new UncheckedIOException(e.getMessage(), e); }
@@ -67,7 +70,7 @@ public class PublicationMirror implements ManagementDomain {
         Path root = Path.of((String) args.get("root")).toRealPath();
         Path output = Path.of((String) args.get("output")).toAbsolutePath().normalize();
         if (output.equals(root.resolve("catalog"))) throw new IllegalArgumentException("Export to a separate directory");
-        var bounds = (ScopeBounds.Bounds) policy.handle("publication.bounds", args);
+        var bounds = (ScopeBounds.Bounds) policy.publicationBounds(args);
         var filters = new HashMap<>(args);
         filters.put("first", bounds.first());
         filters.put("last", bounds.last());
@@ -84,7 +87,7 @@ public class PublicationMirror implements ManagementDomain {
 
         Map<List<String>,String> heads = new HashMap<>();
         var candidates = new ArrayList<Candidate>();
-        for (var raw : rows(inventory.handle("inventory.active", filters))) {
+        for (var raw : rows(inventory.inventoryActive(filters))) {
             Map<String,Object> e = json.readValue((String) raw.get("body"), new TypeReference<>() {});
             String scope = e.get("dataset") + "/" + e.get("frequency");
             String period = (String) e.get("period"), id = (String) e.get("info_hash");
@@ -142,7 +145,7 @@ public class PublicationMirror implements ManagementDomain {
                 var recipe = receipt(root, content, "rollup");
                 if (!recipe.isEmpty()) CatalogManifest.rollup(c.period(), recipe.get("rollup"));
                 var schema = schemas.computeIfAbsent((String) e.get("dataset"), id -> CatalogManifest.map(
-                        registry.handle("registry.dataset", Map.of("path", filters.get("path"), "id", id))));
+                        registry.registryDataset(Map.of("path", filters.get("path"), "id", id))));
                 if (schema == null) throw new IllegalArgumentException("Unregistered dataset: " + e.get("dataset"));
                 fact.put("expected", expected);
                 fact.put("recipe", recipe);
@@ -156,7 +159,7 @@ public class PublicationMirror implements ManagementDomain {
                 }
                 fact.put("heads", parents);
             }
-            var proof = rows(export.handle("publication.export_proof", Map.of("entries", List.of(fact)))).get(0);
+            var proof = rows(export.exportProof(Map.of("entries", List.of(fact)))).get(0);
             if (proof.get("recipe") != null) recipes.put(c.id(), proof.get("recipe"));
             if (!proof.containsKey("package")) continue;
             var expected = object(proof, "package");
@@ -173,13 +176,13 @@ public class PublicationMirror implements ManagementDomain {
         }
         var references = new TreeSet<String>();
         var publish = new TreeMap<String,Object>();
-        for (Object id : (List<?>) policy.handle("publication.visible", Map.of("entries", verified, "recipes", recipes))) {
+        for (Object id : (List<?>) policy.publicationVisible(Map.of("entries", verified, "recipes", recipes))) {
             var doc = packages.get(id);
             references.add(doc.indexPath());
             publish.put(doc.packagePath(), doc.payload());
         }
         var packageNames = List.copyOf(publish.keySet());
-        var scopes = (Collection<?>) policy.handle("publication.documents", Map.of("indexes", rawIndexes, "referenced", List.copyOf(references)));
+        var scopes = (Collection<?>) policy.publicationDocuments(Map.of("indexes", rawIndexes, "referenced", List.copyOf(references)));
         var indexes = scopes.stream().map(String.class::cast).sorted().toList();
         indexes.forEach(index -> publish.put(index, rawIndexes.get(index)));
         var ordered = new LinkedHashMap<>(publish);
@@ -202,7 +205,7 @@ public class PublicationMirror implements ManagementDomain {
         query.put("frequency", entry.get("frequency"));
         query.put("latest", true);
         var days = new TreeMap<String,Object>();
-        for (var child : rows(inventory.handle("inventory.entries", query))) {
+        for (var child : rows(inventory.inventoryEntries(query))) {
             if (!"day".equals(child.get("period_kind")) || Integer.valueOf(2).equals(child.get("schema_version"))) continue;
             String day = (String) child.get("trading_date");
             days.put(day, object(child, "daily_sources").get(day));
@@ -210,7 +213,7 @@ public class PublicationMirror implements ManagementDomain {
         return days;
     }
 
-    private List<?> selected(Map<String,Object> filters) { return (List<?>) export.handle("publication.export_candidates", filters); }
+    private List<?> selected(Map<String,Object> filters) { return (List<?>) export.exportCandidates(filters); }
 
     public Map<String,Object> receipt(Path root, Path file, String name) throws IOException {
         try {
@@ -229,8 +232,7 @@ public class PublicationMirror implements ManagementDomain {
         doc.put("size_bytes", e.get("size"));
         String name = Path.of((String)e.get("file")).getFileName().toString();
         Object magnet = e.get("magnet");
-        doc.put("magnet", magnet == null || magnet.equals("") ? torrents.handle("torrent.make_magnet",
-                Map.of("identity", e.get("info_hash"), "name", name, "trackers", List.of())) : magnet);
+        doc.put("magnet", magnet == null || magnet.equals("") ? torrents.torrentMakeMagnet(Map.of("identity", e.get("info_hash"), "name", name, "trackers", List.of())) : magnet);
         doc.put("sha256", e.get("sha256"));
         return doc;
     }

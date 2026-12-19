@@ -11,7 +11,6 @@ from ..config import Config
 from ..util import FQDBError
 from fqdb.backend.spring import manage, wait_native_job
 
-DEFAULT_INTERVAL = 60
 
 class _WorkerStopping(FQDBError):
     """The server rejected this request before dispatch during idle shutdown."""
@@ -138,5 +137,4 @@ class Client:
         outcome = wait_native_job("downloads.wait_tasks", {
             "root": str(self.config.root), "ids": list(result.get("task_ids", ())), "timeout": timeout,
         })
-        outcome.pop("ready")
         return result | outcome

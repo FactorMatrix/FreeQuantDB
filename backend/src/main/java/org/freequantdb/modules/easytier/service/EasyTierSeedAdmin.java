@@ -2,7 +2,7 @@ package org.freequantdb.modules.easytier.service;
 
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.infrastructure.network.NetworkProfiles;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -28,7 +28,7 @@ import java.util.concurrent.TimeUnit;
 
 /** Operate the private host seed control socket directly from Spring. */
 @Service
-public class EasyTierSeedAdmin implements ManagementDomain {
+public class EasyTierSeedAdmin {
     private static final int LIMIT = 4096;
     private final ObjectMapper mapper;
     private final NetworkProfiles profiles;
@@ -41,11 +41,22 @@ public class EasyTierSeedAdmin implements ManagementDomain {
         this.jobs = jobs;
     }
 
-    @Override public Set<String> operations() { return Set.of("easytier.seed_request", "easytier.seed_config"); }
+    @SdkOperation("easytier.seed_request")
+    public Object seedRequest(Map<String, Object> args) {
+        return easyTierSeedAdmin(Step.SEED_REQUEST, args);
+    }
 
-    @Override
-    public Object handle(String operation, Map<String, Object> args) {
-        if (operation.equals("easytier.seed_config")) {
+    @SdkOperation("easytier.seed_config")
+    public Object seedConfig(Map<String, Object> args) {
+        return easyTierSeedAdmin(Step.SEED_CONFIG, args);
+    }
+
+    private enum Step {
+        SEED_REQUEST, SEED_CONFIG
+    }
+
+    private Object easyTierSeedAdmin(Step operation, Map<String, Object> args) {
+        if (operation == Step.SEED_CONFIG) {
             if (!Boolean.TRUE.equals(args.get("unix")) || !(args.get("socket") instanceof String path)
                     || path.isEmpty() || path.indexOf(0) >= 0 || path.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 107) return null;
             try {
@@ -75,7 +86,7 @@ public class EasyTierSeedAdmin implements ManagementDomain {
         return jobs.submit(controller, () -> {
             try {
                 Object response = control(socket, request);
-                return Map.of("status", profiles.handle("network.seed_status", Map.of(
+                return Map.of("status", profiles.networkSeedStatus(Map.of(
                         "response", response, "privateEndpoint", privateEndpoint(response))));
             } catch (IOException | RuntimeException unavailable) {
                 // The controller's paths, peer configuration and diagnostics stay private.

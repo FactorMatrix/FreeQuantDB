@@ -1,8 +1,11 @@
 package org.freequantdb.infrastructure.torrent;
 
+import org.freequantdb.infrastructure.metainfo.MagnetParser;
+import org.freequantdb.infrastructure.metainfo.TorrentValidation;
+
 import org.freequantdb.infrastructure.network.PeerPolicy;
 import org.freequantdb.modules.download.service.TorrentPolicy;
-import org.freequantdb.modules.seeding.service.SeedingManagement;
+import org.freequantdb.modules.transfer.service.SeedingManagement;
 
 import com.frostwire.jlibtorrent.AddTorrentParams;
 import com.frostwire.jlibtorrent.Address;
@@ -299,7 +302,7 @@ final class TorrentSession implements AutoCloseable {
             if (!info.infoHashes().hasV1() || info.infoHashes().hasV2() || info.files().numFiles() != 1
                     || info.files().fileFlags(0).and_(com.frostwire.jlibtorrent.FileStorage.FLAG_SYMLINK).nonZero())
                 throw new IllegalArgumentException("Daily torrent must contain exactly one v1 file");
-            String filename = TorrentSessionFiles.basename(info.files().filePath(0));
+            String filename = TorrentValidation.basename(info.files().filePath(0));
             var save = inside(savePath);
             inside(save.resolve(filename));
             boolean hotSeed = upload && discovery && !info.isPrivate() && hotSetSize > 0;
@@ -359,7 +362,7 @@ final class TorrentSession implements AutoCloseable {
     }
 
     synchronized void verifySeed(Manifest entry) throws IOException {
-        String id = entry.identity(), name = TorrentSessionFiles.basename(entry.name());
+        String id = entry.identity(), name = TorrentValidation.basename(entry.name());
         if (!id.matches("[0-9a-f]{40}")) throw new IllegalArgumentException("Invalid immutable snapshot identity");
         remove(id);
         Path directory = inside(root.resolve(".state/history").resolve(id));
@@ -385,7 +388,7 @@ final class TorrentSession implements AutoCloseable {
     }
 
     synchronized void startDownload(Manifest entry) throws IOException {
-        String id = entry.identity(), name = TorrentSessionFiles.basename(entry.name());
+        String id = entry.identity(), name = TorrentValidation.basename(entry.name());
         if (!id.matches("[0-9a-f]{40}")) throw new IllegalArgumentException("Invalid immutable snapshot identity");
         remove(id);
         Path save = inside(root.resolve(".state/staging").resolve(id));
@@ -600,7 +603,7 @@ final class TorrentSession implements AutoCloseable {
         try (var info = active.handle.torrentFile()) {
             long downloaded = Math.max(status.totalPayloadDownload(), status.allTimeDownload());
             active.audit.put("payload_before_validation", downloaded);
-            var decision = (Map<?, ?>) policy.handle("bt.metadata_guard", Map.of(
+            var decision = (Map<?, ?>) policy.btMetadataGuard(Map.of(
                     "downloaded", downloaded, "private", info.isPrivate(), "guarded", active.guarded));
             var bytes = info.bencode();
             int metadataBytes = TorrentSessionFiles.validate(info, bytes, manifest.identity(), manifest.name(), manifest.size());
@@ -608,7 +611,7 @@ final class TorrentSession implements AutoCloseable {
             Path save = inside(Path.of(status.swig().getSave_path()));
             inside(save.resolve(manifest.name()));
             var target = inside(root.resolve(".state/history").resolve(manifest.identity())
-                    .resolve(TorrentSessionFiles.basename(manifest.name()) + ".btmeta"));
+                    .resolve(TorrentValidation.basename(manifest.name()) + ".btmeta"));
 
             List<AnnounceEntry> trackers = active.handle.trackers();
             if (Boolean.TRUE.equals(decision.get("restrict_trackers"))) {
@@ -783,7 +786,7 @@ final class TorrentSession implements AutoCloseable {
         Path finalPath = inside(to);
         boolean publicSwarm;
         try (var info = active.handle.torrentFile()) {
-            String filename = TorrentSessionFiles.basename(info.files().filePath(0));
+            String filename = TorrentValidation.basename(info.files().filePath(0));
             Path current = Path.of(active.handle.savePath()).resolve(filename).normalize();
             Path history = root.resolve(".state/history").resolve(identity).resolve(filename);
             if (!source.equals(current) || !finalPath.equals(history))
@@ -854,7 +857,7 @@ final class TorrentSession implements AutoCloseable {
             }
             return;
         }
-        var decision = (Map<?, ?>) policy.handle("bt.download_lookup", Map.of(
+        var decision = (Map<?, ?>) policy.btDownloadLookup(Map.of(
                 "now", now, "retry", LOOKUP_RETRY, "next", nextDownloadLookup, "discovery", discovery, "rows", observations));
         ((Map<?, ?>) decision.get("retries")).forEach((identity, stamp) ->
                 torrent((String) identity).downloadLookupAt = ((Number) stamp).doubleValue());
@@ -899,7 +902,7 @@ final class TorrentSession implements AutoCloseable {
             }
         }
         if (observations.isEmpty()) return;
-        var decision = (Map<?, ?>) policy.handle("bt.seed_lookup", Map.of(
+        var decision = (Map<?, ?>) policy.btSeedLookup(Map.of(
                 "rows", observations, "now", now, "idle", SEED_LOOKUP_INTERVAL, "retry", LOOKUP_RETRY));
         if (!(decision.get("selected") instanceof String identity)) {
             checkSeedAt = decision.get("check_at") instanceof Number stamp ? stamp.doubleValue() : 0;
@@ -1208,7 +1211,7 @@ final class TorrentSession implements AutoCloseable {
             nextSeed++;
             var seed = wanted.get(id);
             try {
-                String name = TorrentSessionFiles.basename(seed.name());
+                String name = TorrentValidation.basename(seed.name());
                 Path directory = inside(root.resolve(".state/history").resolve(id));
                 add(id, directory.resolve(name + ".btmeta"), directory, false, true, seed.magnet(), name, seed.size(), seed.scope());
                 added.add(id);

@@ -1,10 +1,12 @@
 package org.freequantdb.modules.storage.service;
 
+import java.util.concurrent.CompletableFuture;
+
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.infrastructure.filesystem.FileOperations;
 import org.freequantdb.infrastructure.sqlite.WorkerRoot;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
-import org.freequantdb.modules.storage.model.LocalFileEvidence;
+import org.freequantdb.common.SdkOperation;
+import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 import org.freequantdb.modules.storage.repository.LocalRemovalStorage;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -27,7 +29,7 @@ import java.util.regex.Pattern;
 
 /** Stage exact package names, commit inventory visibility, then unlink recoverably. */
 @Service
-public class LocalRemovalFiles implements ManagementDomain {
+public class LocalRemovalFiles {
     private static final Pattern JOURNAL = Pattern.compile("local-delete-([a-f0-9]{32})\\.json");
     private final LocalRemovalStorage storage;
     private final AsyncOperations jobs;
@@ -39,17 +41,27 @@ public class LocalRemovalFiles implements ManagementDomain {
         this.mapper = mapper;
     }
 
-    @Override public Set<String> operations() {
-        return Set.of("removal.observe", "removal.execute");
+    @SdkOperation("removal.observe")
+    public CompletableFuture<Map<String,Object>> removalObserve(Map<String, Object> args) {
+        return localRemovalFiles(Step.OBSERVE, args);
     }
 
-    @Override public Object handle(String operation, Map<String, Object> args) {
+    @SdkOperation("removal.execute")
+    public CompletableFuture<Map<String,Object>> removalExecute(Map<String, Object> args) {
+        return localRemovalFiles(Step.EXECUTE, args);
+    }
+
+    private enum Step {
+        OBSERVE, EXECUTE
+    }
+
+    private CompletableFuture<Map<String,Object>> localRemovalFiles(Step operation, Map<String, Object> args) {
         Path root = Path.of((String) args.get("root")).toAbsolutePath().normalize();
         return jobs.submit(() -> {
             try {
                 return switch (operation) {
-                    case "removal.observe" -> Map.of("groups", observe(root, (List<?>) args.get("groups")));
-                    case "removal.execute" -> Map.of("cleaned", remove(root, null, args));
+                    case OBSERVE -> Map.of("groups", observe(root, (List<?>) args.get("groups")));
+                    case EXECUTE -> Map.of("cleaned", remove(root, null, args));
                     default -> throw new IllegalArgumentException("Unknown local removal operation");
                 };
             } catch (AccessDeniedException error) {
@@ -68,7 +80,7 @@ public class LocalRemovalFiles implements ManagementDomain {
         return groups;
     }
 
-    static Map<String, List<Number>> observeGroup(Path root, List<?> names) throws IOException {
+    public static Map<String, List<Number>> observeGroup(Path root, List<?> names) throws IOException {
         Map<String, List<Number>> files = new LinkedHashMap<>();
         try {
             for (Object name : names) {
@@ -80,7 +92,7 @@ public class LocalRemovalFiles implements ManagementDomain {
         } catch (IllegalArgumentException unsafe) { return Map.of(); }
     }
 
-    boolean remove(Path root, WorkerRoot guard, Map<String, Object> args) throws IOException {
+    public boolean remove(Path root, WorkerRoot guard, Map<String, Object> args) throws IOException {
         List<?> files = (List<?>) args.get("files");
         for (Object item : files) {
             List<?> entry = (List<?>) item;
@@ -101,7 +113,7 @@ public class LocalRemovalFiles implements ManagementDomain {
                 Files.move(source, destination(source, id, number), StandardCopyOption.ATOMIC_MOVE);
             }
             if (guard != null) guard.checked();
-            storage.handle("removal.commit", Map.of("path", database(root), "id", id,
+            storage.removalCommit(Map.of("path", database(root), "id", id,
                     "keys", args.get("keys"), "identities", args.get("identities")));
         } catch (IOException | RuntimeException error) {
             try {
@@ -129,7 +141,7 @@ public class LocalRemovalFiles implements ManagementDomain {
 
     private boolean finish(Path root, Path journal, String id, List<?> files) throws IOException {
         Map<String, Object> commit = Map.of("path", database(root), "id", id);
-        boolean committed = Boolean.TRUE.equals(storage.handle("removal.committed", commit));
+        boolean committed = Boolean.TRUE.equals(storage.removalCommitted(commit));
         boolean pending = false;
         for (int number = 0; number < files.size(); number++) {
             List<?> entry = (List<?>) files.get(number);
@@ -153,7 +165,7 @@ public class LocalRemovalFiles implements ManagementDomain {
         }
         if (pending) return false;
         Files.delete(journal);
-        if (committed) storage.handle("removal.forget", commit);
+        if (committed) storage.removalForget(commit);
         return true;
     }
 

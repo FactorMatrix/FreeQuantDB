@@ -1,6 +1,6 @@
 package org.freequantdb.modules.query.service;
 
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -10,15 +10,11 @@ import java.util.*;
 
 /** Shared decisions for offline, partial and automatic download requests. */
 @Service
-public class ReadPolicy implements ManagementDomain {
+public class ReadPolicy {
     private final ObjectMapper mapper;
 
     public ReadPolicy(ObjectMapper mapper) {
         this.mapper = mapper;
-    }
-
-    public Set<String> operations() {
-        return Set.of("query.policy", "query.readiness", "query.external", "query.candidate", "sdk.plan_policy");
     }
 
     record Plan(
@@ -45,17 +41,10 @@ public class ReadPolicy implements ManagementDomain {
 
     record External(String start, String end, List<Package> packages) {}
 
-    public Object handle(String operation, Map<String, Object> args) {
-        return switch (operation) {
-            case "sdk.plan_policy" -> fromPlan(mapper.convertValue(args.get("plan"), new com.fasterxml.jackson.core.type.TypeReference<>() {}),
-                    Boolean.TRUE.equals(args.get("partial")), Boolean.TRUE.equals(args.get("auto")));
-            case "query.policy" -> policy(mapper.convertValue(args, Plan.class));
-            case "query.readiness" -> readiness(mapper.convertValue(args, Files.class));
-            case "query.external" -> external(mapper.convertValue(args, External.class));
-            case "query.candidate" ->
-                    candidate(args.get("local"), args.get("version"), Boolean.TRUE.equals(args.get("localHash")), Boolean.TRUE.equals(args.get("sha")));
-            default -> throw new IllegalArgumentException("Unknown read policy");
-        };
+    @SdkOperation("sdk.plan_policy")
+    public Object planPolicy(Map<String, Object> args) {
+        return fromPlan(mapper.convertValue(args.get("plan"), new com.fasterxml.jackson.core.type.TypeReference<>() {}),
+                            Boolean.TRUE.equals(args.get("partial")), Boolean.TRUE.equals(args.get("auto")));
     }
 
     static boolean candidate(Object local, Object version, boolean localHash, boolean sha) {

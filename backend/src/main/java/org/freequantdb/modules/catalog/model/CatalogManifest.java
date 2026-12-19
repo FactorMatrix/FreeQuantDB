@@ -1,7 +1,7 @@
 package org.freequantdb.modules.catalog.model;
 
-import org.freequantdb.infrastructure.torrent.MagnetParser;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.infrastructure.metainfo.MagnetParser;
+import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.catalog.service.CatalogPresentation;
 
 import org.springframework.stereotype.Service;
@@ -16,7 +16,7 @@ import java.util.regex.Pattern;
 
 /** Validation of public v5 manifests. Native libtorrent supplies the decoded v1 identity. */
 @Service
-public class CatalogManifest implements ManagementDomain {
+public class CatalogManifest {
     private static final Pattern SEGMENT = Pattern.compile("[a-z0-9][a-z0-9_-]{0,63}");
     private static final Pattern PERIOD = Pattern.compile("(?:[0-9]{4}|[0-9]{6}|[0-9]{8})");
     private static final Pattern DATE = Pattern.compile("[0-9]{4}-[0-9]{2}-[0-9]{2}");
@@ -36,64 +36,73 @@ public class CatalogManifest implements ManagementDomain {
                     "size_bytes",
                     "daily_rows");
 
-    public Set<String> operations() {
-        return Set.of(
-                "manifest.scope",
-                "manifest.cli_scope",
-                "manifest.path",
-                "manifest.bounds",
-                "manifest.identity",
-                "manifest.labels",
-                "manifest.dataset",
-                "manifest.packages",
-                "manifest.root",
-                "manifest.rollup");
+    @SdkOperation("manifest.scope")
+    public Object manifestScope(Map<String, Object> a) {
+        return identity(a.get("scope"));
     }
 
-    public Object handle(String operation, Map<String, Object> a) {
-        return switch (operation) {
-            case "manifest.scope" -> identity(a.get("scope"));
-            case "manifest.cli_scope" -> cliScope(a.get("scope"), Boolean.TRUE.equals(a.get("dailyDefault")));
-            case "manifest.path" -> location(a.get("scope"), a.get("period")).path;
-            case "manifest.bounds" -> {
-                var range = bounds(a.get("period"));
-                require(range.kind.equals(a.get("kind")), "Invalid market package period");
-                yield List.of(range.start.toString(), range.end.toString());
-            }
-            case "manifest.identity" -> {
-                var location = fromPath(a.get("path"));
-                var id = new LinkedHashMap<>(location.identity);
-                id.put("period", location.period);
-                id.put("period_kind", location.range.kind);
-                id.put("path", location.path);
-                yield List.of(id, location.range.start.toString(), location.range.end.toString());
-            }
-            case "manifest.labels" -> {
-                labels(a.get("payload"));
-                yield true;
-            }
-            case "manifest.dataset" -> dataset(a.get("path"), a.get("payload"));
-            case "manifest.packages" ->
-                    CatalogPresentation.objects(a, "items").stream()
-                            .map(
-                                    item -> {
-                                        try {
-                                            return Map.of("result", parsePackage(item));
-                                        } catch (IllegalArgumentException e) {
-                                            return Map.of("error", e.getMessage());
-                                        }
-                                    })
-                            .toList();
-            case "manifest.root" -> {
-                root(a.get("payload"));
-                yield true;
-            }
-            case "manifest.rollup" -> {
-                rollup(a.get("period"), a.get("recipe"));
-                yield true;
-            }
-            default -> throw new IllegalArgumentException("Unknown catalog manifest operation");
-        };
+    @SdkOperation("manifest.cli_scope")
+    public Object manifestCliScope(Map<String, Object> a) {
+        return cliScope(a.get("scope"), Boolean.TRUE.equals(a.get("dailyDefault")));
+    }
+
+    @SdkOperation("manifest.path")
+    public Object manifestPath(Map<String, Object> a) {
+        return location(a.get("scope"), a.get("period")).path;
+    }
+
+    @SdkOperation("manifest.bounds")
+    public Object manifestBounds(Map<String, Object> a) {
+        var range = bounds(a.get("period"));
+        require(range.kind.equals(a.get("kind")), "Invalid market package period");
+        return List.of(range.start.toString(), range.end.toString());
+    }
+
+    @SdkOperation("manifest.identity")
+    public Object manifestIdentity(Map<String, Object> a) {
+        var location = fromPath(a.get("path"));
+        var id = new LinkedHashMap<>(location.identity);
+        id.put("period", location.period);
+        id.put("period_kind", location.range.kind);
+        id.put("path", location.path);
+        return List.of(id, location.range.start.toString(), location.range.end.toString());
+    }
+
+    @SdkOperation("manifest.labels")
+    public Object manifestLabels(Map<String, Object> a) {
+        labels(a.get("payload"));
+        return true;
+    }
+
+    @SdkOperation("manifest.dataset")
+    public Object manifestDataset(Map<String, Object> a) {
+        return dataset(a.get("path"), a.get("payload"));
+    }
+
+    @SdkOperation("manifest.packages")
+    public Object manifestPackages(Map<String, Object> a) {
+        return CatalogPresentation.objects(a, "items").stream()
+                                    .map(
+                                            item -> {
+                                                try {
+                                                    return Map.of("result", parsePackage(item));
+                                                } catch (IllegalArgumentException e) {
+                                                    return Map.of("error", e.getMessage());
+                                                }
+                                            })
+                                    .toList();
+    }
+
+    @SdkOperation("manifest.root")
+    public Object manifestRoot(Map<String, Object> a) {
+        root(a.get("payload"));
+        return true;
+    }
+
+    @SdkOperation("manifest.rollup")
+    public Object manifestRollup(Map<String, Object> a) {
+        rollup(a.get("period"), a.get("recipe"));
+        return true;
     }
 
     public static void require(boolean yes, String error) {

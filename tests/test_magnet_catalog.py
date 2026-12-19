@@ -17,7 +17,7 @@ import pytest
 
 from fqdb.catalog.magnet import OFFICIAL_SOURCE, MagnetCatalog, dataset_path, package_path
 from fqdb.config import Config
-from fqdb.backend.services.core import Owner
+from workbench_http import Resident
 from fqdb.util import FQDBError
 
 SCOPE = "cn/stock/base/1d"
@@ -365,31 +365,31 @@ def test_catalog_labels_http_failure_preserves_previous_snapshot(data_root):
 def test_source_settings_and_testing_do_not_sync_catalog(data_root):
     first = install_mirror(data_root / "first", {ANNUAL: description(DAY, "a")})
     missing = str(data_root / "not-created")
-    owner = Owner(Config(data_root / "reader"))
+    owner = Resident(Config(data_root / "reader"))
     try:
         with http_mirror(first) as (address, requests):
-            assert owner.dispatch("catalog_source_save", {"source": address})["sources"] == [
+            assert owner.client.call("catalog_source_save", {"source": address})["sources"] == [
                 OFFICIAL_SOURCE, address,
             ]
-            assert owner.dispatch("catalog_source_save", {"source": missing})["sources"] == [
+            assert owner.client.call("catalog_source_save", {"source": missing})["sources"] == [
                 OFFICIAL_SOURCE, address, missing,
             ]
             assert requests == []
-            assert owner.dispatch("catalog_source_test", {"source": address}) == {"datasets": 1, "packages": 1}
+            assert owner.client.call("catalog_source_test", {"source": address}) == {"datasets": 1, "packages": 1}
             assert requests == [("/index.json", None)]
-            assert not owner.catalogs.catalog.state.exists()
+            assert not owner.catalog.state.exists()
             with pytest.raises(FQDBError, match="Cannot read catalog object index.json"):
-                owner.dispatch("catalog_source_test", {"source": missing})
+                owner.client.call("catalog_source_test", {"source": missing})
 
-            result = owner.dispatch("catalog_refresh", {"source": address})
+            result = owner.client.call("catalog_refresh", {"source": address})
             assert set(result["added"]) == {DATASET, ANNUAL}
             assert owner.config.read()["sources"] == [OFFICIAL_SOURCE, address, missing]
             assert owner.store.tasks() == []
             edited = str(data_root / "edited")
-            assert owner.dispatch("catalog_source_save", {"source": edited, "previous": missing})["sources"] == [
+            assert owner.client.call("catalog_source_save", {"source": edited, "previous": missing})["sources"] == [
                 OFFICIAL_SOURCE, address, edited,
             ]
-            assert owner.dispatch("catalog_source_save", {"source": address, "make_default": True})["sources"] == [
+            assert owner.client.call("catalog_source_save", {"source": address, "make_default": True})["sources"] == [
                 address, OFFICIAL_SOURCE, edited,
             ]
     finally:

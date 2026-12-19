@@ -1,18 +1,38 @@
 package org.freequantdb.runtime;
 
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.modules.easytier.service.EasyTierConnections;
+import org.freequantdb.modules.easytier.service.EasyTierHostSessions;
+import org.freequantdb.modules.easytier.service.EasyTierManagedNetworks;
+import org.freequantdb.modules.easytier.service.EasyTierProfileRegistry;
+import org.freequantdb.modules.easytier.service.EasyTierPublicConfig;
+import org.freequantdb.infrastructure.network.NetworkProfiles;
+
 import java.nio.file.Path;
 import java.util.*;
 import org.freequantdb.modules.catalog.model.CatalogLocation;
 
 /** Private EasyTier resources belong to the same root and owner as the torrent session. */
-final class ResidentNetwork implements AutoCloseable {
-    private final LocalRuntime runtime;
+public final class ResidentNetwork implements AutoCloseable {
+    @org.springframework.stereotype.Component
+    public record Services(
+            AsyncOperations asyncOperations,
+            EasyTierConnections easyTierConnections,
+            EasyTierHostSessions easyTierHostSessions,
+            EasyTierManagedNetworks easyTierManagedNetworks,
+            EasyTierProfileRegistry easyTierProfileRegistry,
+            EasyTierPublicConfig easyTierPublicConfig,
+            NetworkProfiles networkProfiles) {}
+
+    private final Services services;
+
     private final LocalRuntime.Root root;
     private final Map<String,Object> options;
     private final boolean supported;
 
-    ResidentNetwork(LocalRuntime runtime, LocalRuntime.Root root, String owner) {
-        this.runtime = runtime;
+    ResidentNetwork(LocalRuntime.Root root, String owner,
+            Services services) {
+        this.services = services;
         this.root = root;
         String os = System.getProperty("os.name");
         String platform = os.startsWith("Windows") ? "win32" : os.equals("Linux") ? "linux" : "unknown";
@@ -26,8 +46,8 @@ final class ResidentNetwork implements AutoCloseable {
         args.put("cache",Path.of(root.path(),".state/cache").toString());
         if (supported) {
             for (String kind : List.of("hosts","connections")) {
-                String path = runtime.call("easytier.private_path", Map.of("root",root.path(),"id","legacy","kind",kind,
-                        "appdata",System.getenv().getOrDefault("LOCALAPPDATA",System.getProperty("user.home"))));
+                String path = ((String) services.easyTierProfileRegistry().easytierPrivatePath(Map.of("root",root.path(),"id","legacy","kind",kind,
+                        "appdata",System.getenv().getOrDefault("LOCALAPPDATA",System.getProperty("user.home")))));
                 args.put(kind,Path.of(path).getParent().toString());
             }
         }
@@ -39,103 +59,165 @@ final class ResidentNetwork implements AutoCloseable {
         var args = new HashMap<>(options);
         args.put("enabled",true);
         args.put("profile",settings.getOrDefault("easytier_profile_id","public"));
-        runtime.call("easytier.connection_restore",args);
+        services.easyTierConnections().connectionRestore(args);
     }
 
     List<List<?>> endpoints() {
-        return supported ? runtime.call("easytier.connection_endpoints",options) : List.of();
+        return supported ? ((List<List<?>>) services.easyTierConnections().connectionEndpoints(options)) : List.of();
     }
 
-    private Object read(String op, Map<String,Object> args) {
-        return runtime.await("easytier."+op,args).get("value");
-    }
-
-    @SuppressWarnings("unchecked")
-    synchronized Object action(String name, Map<String,Object> body, String session) {
+    private Map<String,Object> request(Map<String,Object> body) {
         if (!supported) throw new IllegalArgumentException("EasyTier requires the local host");
         root.path();
         var args = new HashMap<>(options);
-        args.put("input",body);
-        if (body.containsKey("id")) args.put("id",body.get("id"));
-        switch (name) {
-            case "easytier_network_list","easytier_network_get","easytier_network_save":
-                return read(name.substring(9),args);
-            case "easytier_profile_get","easytier_profile_save":
-                return read(name.endsWith("save") ? "managed_save" : "managed_get",args);
-            case "easytier_client_profile_get": return Map.of("profile",read("profile_get",args));
-            case "easytier_client_profile_save":
-                var profile = new HashMap<>(body);
-                profile.remove("id");
-                args.put("profile",profile);
-                return Map.of("profile",read("profile_save",args));
-            case "easytier_client_profile_remove":
-                read("profile_remove",args);
-                return Map.of("profiles",read("profile_list",options));
-            case "easytier_client_profiles": return Map.of("profiles",read("profile_list",options));
-            case "easytier_public_status": return runtime.call("easytier.connection_status",options);
-            case "easytier_public_set":
-                args.put("enable",body.get("enabled"));
-                args.put("requestedProfile",body.get("profile_id"));
-                Map<String,Object> plan = runtime.call("easytier.connection_prepare",args);
-                if (Boolean.TRUE.equals(plan.get("unchanged"))) return runtime.call("easytier.connection_status",options);
-                root.updateSettings(Map.of("easytier_public_enabled",plan.get("enabled"),"easytier_profile_id",plan.get("profile")));
-                args.put("ticket",plan.get("ticket"));
-                return runtime.call("easytier.connection_apply",args);
-            case "easytier_public_refresh":
-                args.put("options",body);
-                args.put("default_source",root.defaultSource());
-                String selected = runtime.call("network.public_refresh_source",args);
-                if (selected == null) {
-                    Object config = runtime.call("network.read_public_config",args);
-                    return Map.of("public_config",runtime.<Object>call("network.public_summary",Map.of("config",config)));
-                }
-                String base = CatalogLocation.root(selected);
-                Object config = runtime.await("network.fetch_public_config",Map.of("base",base)).get("value");
-                return runtime.await("network.store_public_config",Map.of("root",root.path(),"source",base,"config",config));
-            case "easytier_host_shared_auth","easytier_host_invite":
-                Map<String,Object> host = (Map<String,Object>)read("host_load",args);
-                if (name.endsWith("shared_auth")) {
-                    if (!"shared_password".equals(host.get("auth_mode")))
-                        throw new IllegalArgumentException("独立凭据网络不允许导出共享密码。");
-                    return Map.of("auth",Map.of("network_name",host.get("network_name"),
-                            "network_secret",host.get("network_secret")));
-                }
-                Map<String,Object> running = runtime.call("easytier.host_status",args);
-                if (!"online".equals(running.get("state")) || !(running.get("port") instanceof Number port)
-                        || port.intValue() < 1 || !(running.get("virtual_ip") instanceof String ip)
-                        || !Objects.equals(host.get("network_name"),running.get("network_name")))
-                    throw new IllegalArgumentException("请先启动该网络并等待节点上线。");
-                var profileView = (Map<?,?>)read("network_get",args);
-                return Map.of("name",profileView.get("name"),"network_name",host.get("network_name"),
-                        "bootstrap",host.get("bootstrap"),"ipv4_subnet",host.get("ipv4_subnet"),
-                        "auth_mode",host.get("auth_mode"),"node",Map.of("ip",ip,"port",port));
-            case "easytier_host_status":
-                Object status = runtime.call("easytier.host_status",args);
-                return body.containsKey("id") ? status : Map.of("hosts",status);
-            case "easytier_host_start","easytier_host_stop":
-                args.put("session",session);
-                runtime.call("easytier.host_authorize",args);
-                return runtime.call(name.endsWith("start") ? "easytier.host_start" : "easytier.host_stop",args);
-            case "easytier_host_credential_issue","easytier_host_credential_list","easytier_host_credential_revoke":
-                var action = name.substring(name.lastIndexOf('_')+1);
-                args.put("action",action);
-                args.put("ttl",body.get("ttl"));
-                args.put("reusable",body.get("reusable"));
-                args.put("credential",body.get("credential_id"));
-                Object reply = read("host_credentials",args);
-                if ("issue".equals(action)) {
-                    Map<String,Object> info = runtime.call("easytier.host_status",args);
-                    var auth = new LinkedHashMap<>((Map<String,Object>)reply);
-                    auth.put("network_name",info.get("network_name"));
-                    return Map.of("auth",auth);
-                }
-                return Map.of("list".equals(action) ? "credentials" : "revoked",reply);
-            default: throw new IllegalArgumentException("Unsupported EasyTier operation");
+        args.put("input", body);
+        if (body.containsKey("id")) args.put("id", body.get("id"));
+        return args;
+    }
+
+    public enum Credential { ISSUE, LIST, REVOKE }
+
+    @SuppressWarnings("unchecked")
+    public synchronized Object networkList(Map<String,Object> body) {
+        var args = request(body);
+        return services.asyncOperations().await(services.easyTierManagedNetworks().networkList(args)).get("value");
+    }
+
+    @SuppressWarnings("unchecked")
+    public synchronized Object networkGet(Map<String,Object> body) {
+        var args = request(body);
+        return services.asyncOperations().await(services.easyTierManagedNetworks().networkGet(args)).get("value");
+    }
+
+    @SuppressWarnings("unchecked")
+    public synchronized Object networkSave(Map<String,Object> body) {
+        var args = request(body);
+        return services.asyncOperations().await(services.easyTierManagedNetworks().networkSave(args)).get("value");
+    }
+
+    @SuppressWarnings("unchecked")
+    public synchronized Object profile(Map<String,Object> body, boolean save) {
+        var args = request(body);
+        return (save ? services.asyncOperations().await(services.easyTierManagedNetworks().managedSave(args)).get("value") : services.asyncOperations().await(services.easyTierManagedNetworks().managedGet(args)).get("value"));
+    }
+
+    @SuppressWarnings("unchecked")
+    public synchronized Object clientProfileGet(Map<String,Object> body) {
+        var args = request(body);
+        return Map.of("profile",services.asyncOperations().await(services.easyTierProfileRegistry().profileGet(args)).get("value"));
+    }
+
+    @SuppressWarnings("unchecked")
+    public synchronized Object clientProfileSave(Map<String,Object> body) {
+        var args = request(body);
+        var profile = new HashMap<>(body);
+        profile.remove("id");
+        args.put("profile",profile);
+        return Map.of("profile",services.asyncOperations().await(services.easyTierProfileRegistry().profileSave(args)).get("value"));
+    }
+
+    @SuppressWarnings("unchecked")
+    public synchronized Object clientProfileRemove(Map<String,Object> body) {
+        var args = request(body);
+        services.asyncOperations().await(services.easyTierProfileRegistry().profileRemove(args)).get("value");
+        return Map.of("profiles",services.asyncOperations().await(services.easyTierProfileRegistry().profileList(options)).get("value"));
+    }
+
+    @SuppressWarnings("unchecked")
+    public synchronized Object clientProfiles(Map<String,Object> body) {
+        var args = request(body);
+        return Map.of("profiles",services.asyncOperations().await(services.easyTierProfileRegistry().profileList(options)).get("value"));
+    }
+
+    @SuppressWarnings("unchecked")
+    public synchronized Object publicStatus(Map<String,Object> body) {
+        var args = request(body);
+        return services.easyTierConnections().connectionStatus(options);
+    }
+
+    @SuppressWarnings("unchecked")
+    public synchronized Object publicSet(Map<String,Object> body) {
+        var args = request(body);
+        args.put("enable",body.get("enabled"));
+        args.put("requestedProfile",body.get("profile_id"));
+        Map<String,Object> plan = ((Map<String,Object>) services.easyTierConnections().connectionPrepare(args));
+        if (Boolean.TRUE.equals(plan.get("unchanged"))) return services.easyTierConnections().connectionStatus(options);
+        root.updateSettings(Map.of("easytier_public_enabled",plan.get("enabled"),"easytier_profile_id",plan.get("profile")));
+        args.put("ticket",plan.get("ticket"));
+        return services.easyTierConnections().connectionApply(args);
+    }
+
+    @SuppressWarnings("unchecked")
+    public synchronized Object publicRefresh(Map<String,Object> body) {
+        var args = request(body);
+        args.put("options",body);
+        args.put("default_source",root.defaultSource());
+        String selected = ((String) services.easyTierPublicConfig().publicRefreshSource(args));
+        if (selected == null) {
+            Object config = services.easyTierPublicConfig().readPublicConfig(args);
+            return Map.of("public_config",services.networkProfiles().networkPublicSummary(Map.of("config",config)));
         }
+        String base = CatalogLocation.root(selected);
+        Object config = services.asyncOperations().await(services.easyTierPublicConfig().fetchPublicConfig(Map.of("base",base))).get("value");
+        return services.asyncOperations().await(services.easyTierPublicConfig().storePublicConfig(Map.of("root",root.path(),"source",base,"config",config)));
+    }
+
+    @SuppressWarnings("unchecked")
+    public synchronized Object invitation(Map<String,Object> body, boolean sharedAuth) {
+        var args = request(body);
+        Map<String,Object> host = (Map<String,Object>)services.asyncOperations().await(services.easyTierManagedNetworks().hostLoad(args)).get("value");
+        if (sharedAuth) {
+            if (!"shared_password".equals(host.get("auth_mode")))
+                throw new IllegalArgumentException("独立凭据网络不允许导出共享密码。");
+            return Map.of("auth",Map.of("network_name",host.get("network_name"),
+                    "network_secret",host.get("network_secret")));
+        }
+        Map<String,Object> running = ((Map<String,Object>) services.easyTierHostSessions().hostStatus(args));
+        if (!"online".equals(running.get("state")) || !(running.get("port") instanceof Number port)
+                || port.intValue() < 1 || !(running.get("virtual_ip") instanceof String ip)
+                || !Objects.equals(host.get("network_name"),running.get("network_name")))
+            throw new IllegalArgumentException("请先启动该网络并等待节点上线。");
+        var profileView = (Map<?,?>)services.asyncOperations().await(services.easyTierManagedNetworks().networkGet(args)).get("value");
+        return Map.of("name",profileView.get("name"),"network_name",host.get("network_name"),
+                "bootstrap",host.get("bootstrap"),"ipv4_subnet",host.get("ipv4_subnet"),
+                "auth_mode",host.get("auth_mode"),"node",Map.of("ip",ip,"port",port));
+    }
+
+    @SuppressWarnings("unchecked")
+    public synchronized Object hostStatus(Map<String,Object> body) {
+        var args = request(body);
+        Object status = services.easyTierHostSessions().hostStatus(args);
+        return body.containsKey("id") ? status : Map.of("hosts",status);
+    }
+
+    @SuppressWarnings("unchecked")
+    public synchronized Object host(Map<String,Object> body, boolean start, String session) {
+        var args = request(body);
+        args.put("session",session);
+        services.easyTierHostSessions().hostAuthorize(args);
+        return (start ? services.easyTierHostSessions().hostStart(args) : services.easyTierHostSessions().hostStop(args));
+    }
+
+    @SuppressWarnings("unchecked")
+    public synchronized Object credential(Map<String,Object> body, Credential operation) {
+        var args = request(body);
+        var action = operation.name().toLowerCase(java.util.Locale.ROOT);
+        args.put("action",action);
+        args.put("ttl",body.get("ttl"));
+        args.put("reusable",body.get("reusable"));
+        args.put("credential",body.get("credential_id"));
+        Object reply = services.asyncOperations().await(services.easyTierHostSessions().hostCredentials(args)).get("value");
+        if ("issue".equals(action)) {
+            Map<String,Object> info = ((Map<String,Object>) services.easyTierHostSessions().hostStatus(args));
+            var auth = new LinkedHashMap<>((Map<String,Object>)reply);
+            auth.put("network_name",info.get("network_name"));
+            return Map.of("auth",auth);
+        }
+        return Map.of("list".equals(action) ? "credentials" : "revoked",reply);
     }
 
     @Override public void close() {
-        try { runtime.call("easytier.connection_close",options); }
-        finally { runtime.await("easytier.host_close",options); }
+        try { services.easyTierConnections().connectionClose(options); }
+        finally { services.asyncOperations().await(services.easyTierHostSessions().hostClose(options)); }
     }
 }

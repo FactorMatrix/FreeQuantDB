@@ -16,7 +16,7 @@ class LocalRangePlanTest {
     @Test void probeOnlyUntrustedMatchedFilesAndKeepTheEstablishedContentIdentity() throws Exception {
         var footers = new ArrayList<String>();
         var parquet = new MarketReadService(null,null,null) {
-            @Override Map<String,Object> groups(GroupsRequest req) {
+            @Override public Map<String,Object> groups(GroupsRequest req) {
                 footers.add(Path.of(req.path()).getParent().getFileName().toString());
                 return Map.of("groups", Map.of("2025-01-03",List.of(0)));
             }

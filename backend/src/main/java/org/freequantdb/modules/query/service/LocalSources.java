@@ -1,7 +1,5 @@
 package org.freequantdb.modules.query.service;
 
-import org.freequantdb.interfaces.sdk.ManagementDomain;
-
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.springframework.stereotype.Service;
@@ -10,7 +8,7 @@ import java.util.*;
 
 /** Resolve exact local revisions using only inspected package metadata and per-day digests. */
 @Service
-public class LocalSources implements ManagementDomain {
+public class LocalSources {
     record Source(
             String hash,
             String period,
@@ -33,14 +31,6 @@ public class LocalSources implements ManagementDomain {
 
     public LocalSources(ObjectMapper mapper) {
         this.mapper = mapper;
-    }
-
-    public Set<String> operations() {
-        return Set.of("query.sources");
-    }
-
-    public Object handle(String operation, Map<String, Object> args) {
-        return choose(mapper.convertValue(args, Query.class));
     }
 
     static Object choose(Query query) {

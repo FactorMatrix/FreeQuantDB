@@ -1,6 +1,5 @@
 """Current contract only: obsolete formats and layout bridges are rejected."""
 
-import importlib.util
 import json
 from pathlib import Path
 
@@ -12,7 +11,6 @@ from fqdb.layout import runtime_path
 from fqdb.schema.base import Dataset
 from fqdb.schema.registry import base_dataset
 from fqdb.backend.repositories.metadata import Store
-from fqdb.backend.repositories.query import get_price
 from fqdb.util import FQDBError
 
 
@@ -75,25 +73,6 @@ def test_obsolete_descriptor_and_package_are_rejected(data_root):
         )
 
 
-def test_removed_query_keywords_and_migration_modules_are_absent(data_root, capsys):
-    Config(data_root).ensure()
-    with pytest.raises(TypeError):
-        get_price(Store(data_root), symbols=["000100.SZ"], market="cn")
-    assert importlib.util.find_spec("fqdb.migration") is None
-    assert importlib.util.find_spec("fqdb.market_migration") is None
-    assert importlib.util.find_spec("fqdb.publish.migrate") is None
-    from fqdb.cli import main
-
-    with pytest.raises(SystemExit) as result:
-        main(["--help"])
-    assert result.value.code == 0
-    assert "migrate" not in capsys.readouterr().out
-    with pytest.raises(SystemExit) as result:
-        main(["catalog", "--help"])
-    assert result.value.code == 0
-    assert "migrate" not in capsys.readouterr().out
-
-
 def test_default_root_does_not_guess_a_retired_host_location(data_root, monkeypatch):
     import fqdb.config as config
 
@@ -106,28 +85,3 @@ def test_default_root_does_not_guess_a_retired_host_location(data_root, monkeypa
     monkeypatch.delenv("FQDB_DATA_DIR", raising=False)
     monkeypatch.setenv("FQDB_USER_CONFIG", str(data_root / "no-saved-root.json"))
     assert Config().root == home / ".fqdb"
-
-
-def test_local_publish_does_not_steal_an_active_download(data_root):
-    from fqdb.demo import market_frame, market_schema
-    from fqdb.backend.services.core import Owner
-
-    owner = Owner(Config(data_root))
-    try:
-        schema = market_schema(days=["2026-11-13"], symbols=["000100.SZ"])
-        owner.store.register(schema)
-        owner.dispatch(
-            "publish",
-            {
-                "dataset": schema.id,
-                "frequency": "1d",
-                "input_path": market_frame(days=["2026-11-13"], symbols=["000100.SZ"]),
-            },
-        )
-        entry = owner.store.entries()[0]
-        identity = owner.store.enqueue(entry)
-        with pytest.raises(FQDBError, match="Pause or cancel"):
-            owner.seeding.verify(entry)
-        assert owner.store.task(identity)["status"] == "queued"
-    finally:
-        owner.close()

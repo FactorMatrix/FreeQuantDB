@@ -1,13 +1,16 @@
 package org.freequantdb.modules.seeding.service;
 
+import org.freequantdb.common.SdkOperation;
+import java.util.concurrent.CompletableFuture;
+import org.freequantdb.modules.transfer.service.SeedingManagement;
+
 import org.freequantdb.common.jobs.AsyncOperations;
-import org.freequantdb.infrastructure.sqlite.SnapshotFiles;
+import org.freequantdb.modules.storage.service.SnapshotFiles;
 import org.freequantdb.infrastructure.sqlite.SqliteAccess;
 import org.freequantdb.infrastructure.torrent.TorrentSessions;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
 import org.freequantdb.modules.download.repository.TaskStorage;
 import org.freequantdb.modules.download.service.DownloadManagement;
-import org.freequantdb.modules.storage.model.LocalFileEvidence;
+import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
 
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -34,7 +37,7 @@ import java.util.concurrent.Executors;
 
 /** Scan a coherent inventory snapshot once to restore the data root's allowed seeds. */
 @Service
-public class SeedInventory implements ManagementDomain {
+public class SeedInventory {
     private final InventoryQueryStorage inventory;
     private final SeedingManagement policy;
     private final ObjectMapper mapper;
@@ -58,11 +61,29 @@ public class SeedInventory implements ManagementDomain {
 
     @PreDestroy void close() { scans.shutdownNow(); }
 
-    @Override public Set<String> operations() { return Set.of("seeding.scan_inventory", "seeding.release_inventory", "seeding.reconcile_inventory", "seeding.inventory_state"); }
+    public CompletableFuture<Map<String, Object>> scanInventory(Map<String, Object> args) {
+        return jobs.submit(scans, () -> scan(args));
+    }
 
-    @Override public Object handle(String operation, Map<String, Object> args) {
-        if (operation.equals("seeding.scan_inventory")) return jobs.submit(scans, () -> scan(args));
-        if (operation.equals("seeding.release_inventory")) {
+    public Object releaseInventory(Map<String, Object> args) {
+        return seedInventory(Step.RELEASE_INVENTORY, args);
+    }
+
+    @SdkOperation("seeding.reconcile_inventory")
+    public Object reconcileInventory(Map<String, Object> args) {
+        return seedInventory(Step.RECONCILE_INVENTORY, args);
+    }
+
+    public Object inventoryState(Map<String, Object> args) {
+        return seedInventory(Step.INVENTORY_STATE, args);
+    }
+
+    private enum Step {
+        RELEASE_INVENTORY, RECONCILE_INVENTORY, INVENTORY_STATE
+    }
+
+    private Object seedInventory(Step operation, Map<String, Object> args) {
+        if (operation == Step.RELEASE_INVENTORY) {
             snapshots.remove((String) args.get("snapshot"));
             return true;
         }
@@ -77,20 +98,20 @@ public class SeedInventory implements ManagementDomain {
             order = snapshot.order();
         }
         var sessionId = (String) args.get("session");
-        if (operation.equals("seeding.inventory_state")) {
+        if (operation == Step.INVENTORY_STATE) {
             var facts = new HashMap<>(args);
             facts.put("eligible", args.get("snapshot") != null ? wanted.size() : null);
             Map<String, Object> observation = sessionId != null
                     ? sessions.seedStatus(sessionId, root, wanted.keySet(), Boolean.TRUE.equals(args.get("include_transfers")))
                     : Map.of("observed", Map.of(), "transfers", List.of());
             facts.put("observed", observation.get("observed"));
-            return Map.of("provision", policy.handle("seeding.native_state", facts), "transfers", observation.get("transfers"));
+            return Map.of("provision", policy.seedingNativeState(facts), "transfers", observation.get("transfers"));
         }
         var blocked = strings(args, "blocked");
         var authorized = strings(args, "authorized");
         authorized.retainAll(wanted.keySet());
         if (!authorized.isEmpty()) {
-            var rows = (List<?>) tasks.handle("storage.task_scheduled", Map.of("path", args.get("path"),
+            var rows = (List<?>) tasks.taskScheduled(Map.of("path", args.get("path"),
                     "ids", authorized, "states", DownloadManagement.workStates(), "first_only", false));
             for (Object item : rows) blocked.add((String) ((Map<?, ?>) item).get("id"));
         }
@@ -117,7 +138,7 @@ public class SeedInventory implements ManagementDomain {
             var active = Set.copyOf(entries.keySet());
             var verified = (Map<String, Object>) inventory.verified(connection, null);
             if (!verified.isEmpty()) {
-                var history = (Set<?>) policy.handle("seeding.history", Map.of("active", active, "verified", verified.keySet(),
+                var history = (Set<?>) policy.seedingHistory(Map.of("active", active, "verified", verified.keySet(),
                         "uploading", args.get("uploading"), "keepOld", args.get("keep_old")));
                 entries.putAll((Map<String, Map<String, Object>>) inventory.byHash(connection, List.copyOf(history)));
             }
@@ -128,7 +149,7 @@ public class SeedInventory implements ManagementDomain {
         select.put("start", args.get("start"));
         select.put("end", args.get("end"));
         select.put("entries", files.entries().entrySet().stream().map(row -> selection(row.getKey(), row.getValue())).toList());
-        var included = (List<String>) policy.handle("seeding.select", select);
+        var included = (List<String>) policy.seedingSelect(select);
         Path root = Path.of((String) args.get("root")).toAbsolutePath().normalize();
         Map<?, ?> nativeIssues = (Map<?, ?>) args.get("native_issues");
         var observations = new ArrayList<Map<String, Object>>(included.size());
@@ -154,7 +175,7 @@ public class SeedInventory implements ManagementDomain {
             }
             observations.add(observation);
         }
-        var rejected = (Map<?, ?>) policy.handle("seeding.classify", Map.of("entries", observations));
+        var rejected = (Map<?, ?>) policy.seedingClassify(Map.of("entries", observations));
         var ready = new LinkedHashMap<String, TorrentSessions.SeedFile>();
         var issues = new ArrayList<Map<String, Object>>();
         for (String id : included) {

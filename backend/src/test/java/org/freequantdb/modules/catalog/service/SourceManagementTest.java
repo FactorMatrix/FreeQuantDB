@@ -19,23 +19,21 @@ class SourceManagementTest {
                 "start_date", "2026-01-01", "end_date", "2026-01-02",
                 "symbols", List.of("SYNTHETIC"), "calendar", List.of("2026-01-02"),
                 "version", 1, "real", true, "dry_run", true));
-        assertEquals(true, ((Map<?, ?>) management.handle("source.request", request)).get("dry_run"));
+        assertEquals(true, ((Map<?, ?>) management.sourceRequest(request)).get("dry_run"));
         request.put("dry_run", false);
         request.put("authorized", "true");
-        assertThrows(IllegalArgumentException.class, () -> management.handle("source.request", request));
+        assertThrows(IllegalArgumentException.class, () -> management.sourceRequest(request));
         request.put("authorized", true);
-        assertEquals(List.of("2026-01-02"), ((Map<?, ?>) management.handle("source.request", request)).get("expected"));
+        assertEquals(List.of("2026-01-02"), ((Map<?, ?>) management.sourceRequest(request)).get("expected"));
     }
 
     @Test
     void credentialValuesAndOutsideSymbolsRemainRejected() {
-        assertThrows(IllegalArgumentException.class, () -> management.handle("source.configure_fields",
-                Map.of("id", "example", "settings_keys", List.of("provider_token"))));
-        assertEquals("example", management.handle("source.configure_fields",
-                Map.of("id", "example", "settings_keys", List.of("provider_token_env"))));
+        assertThrows(IllegalArgumentException.class, () -> management.sourceConfigureFields(Map.of("id", "example", "settings_keys", List.of("provider_token"))));
+        assertEquals("example", management.sourceConfigureFields(Map.of("id", "example", "settings_keys", List.of("provider_token_env"))));
         Map<String, Object> observation = Map.of("expected", List.of("2026-01-02"), "start_date", "2026-01-01",
                 "end_date", "2026-01-02", "actual_dates", List.of("2026-01-02"),
                 "symbols", List.of("ALLOWED"), "actual_symbols", List.of("OUTSIDE"));
-        assertThrows(IllegalArgumentException.class, () -> management.handle("source.verify", observation));
+        assertThrows(IllegalArgumentException.class, () -> management.sourceVerify(observation));
     }
 }

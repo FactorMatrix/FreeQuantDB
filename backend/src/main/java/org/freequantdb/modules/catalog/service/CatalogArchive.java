@@ -16,7 +16,7 @@ import java.util.Map;
 import java.util.zip.CRC32;
 
 /** One temporary GitHub ZIP and an exact-name index of catalog members. Never extracts archive paths. */
-final class CatalogArchive implements AutoCloseable {
+public final class CatalogArchive implements AutoCloseable {
     private static final long MAX_ARCHIVE_BYTES = 64L * 1024 * 1024;
     private static final long MAX_CATALOG_BYTES = 128L * 1024 * 1024;
     private final Path file;
@@ -38,7 +38,7 @@ final class CatalogArchive implements AutoCloseable {
         }
     }
 
-    static CatalogArchive open(URI uri, String prefix) throws IOException {
+    public static CatalogArchive open(URI uri, String prefix) throws IOException {
         if (prefix.isEmpty() || prefix.startsWith("/") || !prefix.endsWith("/"))
             throw new IllegalArgumentException("Invalid GitHub archive prefix");
         Path file = Files.createTempFile("fqdb-catalog-", ".zip");
@@ -72,7 +72,7 @@ final class CatalogArchive implements AutoCloseable {
         }
     }
 
-    static final class NetworkFailure extends IOException {
+    public static final class NetworkFailure extends IOException {
         NetworkFailure(IOException cause) { super(cause.getMessage(), cause); }
     }
 
@@ -91,7 +91,7 @@ final class CatalogArchive implements AutoCloseable {
         catch (IOException error) { throw new NetworkFailure(error); }
     }
 
-    synchronized byte[] read(String relative, boolean optional) throws IOException {
+    public synchronized byte[] read(String relative, boolean optional) throws IOException {
         String name = prefix + relative;
         if (optional && !members.containsKey(name)) return null;
         var member = members.get(name);

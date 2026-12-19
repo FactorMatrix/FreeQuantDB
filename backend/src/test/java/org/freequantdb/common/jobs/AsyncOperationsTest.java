@@ -2,20 +2,18 @@ package org.freequantdb.common.jobs;
 
 import java.time.Duration;
 import java.util.Map;
-import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 class AsyncOperationsTest {
     @Test
-    void waitingForNativeIoReturnsADeferredReplyAndConsumesTheResult() throws Exception {
+    void nativeIoCompletesWithOriginalResultOrCause() throws Exception {
         var operations = new AsyncOperations();
         var release = new CountDownLatch(1);
         try {
@@ -28,13 +26,13 @@ class AsyncOperationsTest {
                     throw new IllegalStateException(error);
                 }
             });
-            var request = Map.of("id", job.get("id"));
-            var response = assertTimeoutPreemptively(Duration.ofSeconds(2), () ->
-                    assertInstanceOf(CompletionStage.class, operations.handle("async.result", request)));
-            assertFalse(response.toCompletableFuture().isDone());
+            assertFalse(job.isDone());
             release.countDown();
-            assertEquals(Map.of("value", 42, "ready", true), response.toCompletableFuture().get(2, TimeUnit.SECONDS));
-            assertThrows(IllegalArgumentException.class, () -> operations.handle("async.result", request));
+            assertTimeoutPreemptively(Duration.ofSeconds(2), () ->
+                    assertEquals(Map.of("value", 42), operations.await(job)));
+            var error = operations.submit(() -> { throw new IllegalStateException("lost disk"); });
+            var failure = assertThrows(IllegalArgumentException.class, () -> operations.await(error));
+            assertEquals("lost disk", failure.getCause().getMessage());
         } finally {
             release.countDown();
             operations.close();

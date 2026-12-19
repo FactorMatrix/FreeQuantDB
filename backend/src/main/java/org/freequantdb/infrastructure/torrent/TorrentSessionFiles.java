@@ -1,5 +1,7 @@
 package org.freequantdb.infrastructure.torrent;
 
+import org.freequantdb.infrastructure.metainfo.TorrentValidation;
+
 import com.frostwire.jlibtorrent.Entry;
 import com.frostwire.jlibtorrent.TorrentInfo;
 import com.frostwire.jlibtorrent.swig.bdecode_node;
@@ -15,13 +17,6 @@ import java.nio.file.StandardOpenOption;
 
 final class TorrentSessionFiles {
     private TorrentSessionFiles() {}
-
-    static String basename(String name) {
-        if (name.isBlank() || name.equals(".") || name.equals("..") || name.indexOf('/') >= 0
-                || name.indexOf('\\') >= 0 || name.indexOf(':') >= 0 || name.indexOf(0) >= 0)
-            throw new IllegalArgumentException("Unsafe torrent filename: " + name);
-        return name;
-    }
 
     static Path inside(Path root, Path configuredRoot, Path child) throws IOException {
         Path expected = child.toAbsolutePath().normalize();
@@ -51,7 +46,7 @@ final class TorrentSessionFiles {
                 if (name != null) {
                     var metadata = Entry.bdecode(bytes);
                     TorrentValidation.validate(info, metadata == null ? null : TorrentValidation.get(metadata, "info"),
-                            identity, basename(name), size);
+                            identity, TorrentValidation.basename(name), size);
                 }
                 return info;
             } catch (RuntimeException error) {
@@ -65,7 +60,7 @@ final class TorrentSessionFiles {
         Entry top = Entry.bdecode(serialized);
         if (top == null) throw new IllegalArgumentException("Missing torrent metadata");
         Entry body = TorrentValidation.get(top, "info");
-        TorrentValidation.validate(info, body, identity, basename(name), size);
+        TorrentValidation.validate(info, body, identity, TorrentValidation.basename(name), size);
         // Count the original bencoded info bytes without re-encoding their dictionary.
         var bytes = new byte_vector(serialized);
         var root = new bdecode_node();

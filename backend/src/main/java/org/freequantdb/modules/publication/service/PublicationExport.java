@@ -1,6 +1,7 @@
 package org.freequantdb.modules.publication.service;
 
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.catalog.service.PublicationPolicy;
+
 import org.freequantdb.modules.catalog.model.CatalogManifest;
 
 import static org.freequantdb.modules.catalog.service.CatalogPresentation.*;
@@ -11,31 +12,14 @@ import java.util.*;
 
 /** Admission of verified receipts into a public, magnet-only catalog. */
 @Service
-public class PublicationExport implements ManagementDomain {
-    public Set<String> operations() {
-        return Set.of(
-                "publication.export_candidates",
-                "publication.export_scope",
-                "publication.export_proof");
+public class PublicationExport {
+
+    public Object exportCandidates(Map<String, Object> a) {
+        return candidates(a);
     }
 
-    public Object handle(String op, Map<String, Object> a) {
-        return switch (op) {
-            case "publication.export_scope" -> {
-                var selected = new ArrayList<String>();
-                for (var s : objects(a, "indexes"))
-                    if ((a.get("dataset") == null
-                                    || Objects.equals(a.get("dataset"), s.get("dataset")))
-                            && (a.get("frequency") == null
-                                    || Objects.equals(a.get("frequency"), s.get("frequency"))))
-                        selected.add((String) s.get("path"));
-                yield selected;
-            }
-            case "publication.export_candidates" -> candidates(a);
-            case "publication.export_proof" ->
-                    objects(a, "entries").stream().map(PublicationExport::proof).toList();
-            default -> throw new IllegalArgumentException("Unknown publication export decision");
-        };
+    public Object exportProof(Map<String, Object> a) {
+        return objects(a, "entries").stream().map(PublicationExport::proof).toList();
     }
 
     private static Object candidates(Map<String, Object> a) {

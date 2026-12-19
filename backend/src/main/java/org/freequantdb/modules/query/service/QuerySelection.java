@@ -1,6 +1,6 @@
 package org.freequantdb.modules.query.service;
 
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 
 import org.springframework.stereotype.Service;
 
@@ -15,15 +15,7 @@ import java.util.regex.Pattern;
  * literals.
  */
 @Service
-public class QuerySelection implements ManagementDomain {
-    public Set<String> operations() {
-        return Set.of(
-                "query.select",
-                "query.instruments",
-                "query.page",
-                "query.bounds",
-                "query.invalidSymbols");
-    }
+public class QuerySelection {
 
     public static void checkBounds(String start, String end) {
         if (start != null && end != null && start.compareTo(end) > 0)
@@ -31,28 +23,31 @@ public class QuerySelection implements ManagementDomain {
     }
 
     @SuppressWarnings("unchecked")
-    public Object handle(String operation, Map<String, Object> args) {
-        return switch (operation) {
-            case "query.page" ->
-                    Map.of(
-                            "limit",
-                                    new BigInteger(args.get("limit").toString())
-                                            .max(BigInteger.ONE)
-                                            .min(BigInteger.valueOf(1000)),
-                            "offset",
-                                    new BigInteger(args.get("offset").toString())
-                                            .max(BigInteger.ZERO));
-            case "query.bounds" -> {
-                String start = (String) args.get("start"), end = (String) args.get("end");
-                checkBounds(start, end);
-                yield true;
-            }
-            case "query.instruments" -> instruments(args.get("instruments"), false);
-            case "query.invalidSymbols" ->
-                    invalidSymbols((List<String>) args.get("symbols"), patterns(args));
-            case "query.select" -> selection(args);
-            default -> throw new IllegalArgumentException("Unknown query operation");
-        };
+    public Object querySelect(Map<String, Object> args) {
+        return selection(args);
+    }
+
+    @SuppressWarnings("unchecked")
+    public Object queryInstruments(Map<String, Object> args) {
+        return instruments(args.get("instruments"), false);
+    }
+
+    @SuppressWarnings("unchecked")
+    public Object queryPage(Map<String, Object> args) {
+        return Map.of(
+                                    "limit",
+                                            new BigInteger(args.get("limit").toString())
+                                                    .max(BigInteger.ONE)
+                                                    .min(BigInteger.valueOf(1000)),
+                                    "offset",
+                                            new BigInteger(args.get("offset").toString())
+                                                    .max(BigInteger.ZERO));
+    }
+
+    @SdkOperation("query.invalidSymbols")
+    @SuppressWarnings("unchecked")
+    public Object queryInvalidsymbols(Map<String, Object> args) {
+        return invalidSymbols((List<String>) args.get("symbols"), patterns(args));
     }
 
     private static List<String> strings(Object value, boolean scalar, String error) {

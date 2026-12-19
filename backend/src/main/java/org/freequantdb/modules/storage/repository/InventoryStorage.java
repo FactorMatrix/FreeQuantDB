@@ -83,7 +83,7 @@ public class InventoryStorage {
             facts.put("old_rich", prior);
             facts.put("new_rich", incoming);
         }
-        var plan = (Map<String, Object>) revisions.handle("inventory.resolve", facts);
+        var plan = (Map<String, Object>) revisions.inventoryResolve(facts);
         var resolved = new LinkedHashMap<>("prior".equals(plan.get("base")) ? prior : incoming);
         resolved.putAll((Map<String, Object>) plan.get("changes"));
         if (resolved.get("magnet") == null || "".equals(resolved.get("magnet"))) resolved.remove("magnet");

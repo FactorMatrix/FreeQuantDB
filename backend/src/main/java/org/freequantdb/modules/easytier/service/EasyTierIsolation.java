@@ -1,6 +1,6 @@
 package org.freequantdb.modules.easytier.service;
 
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 
 import org.springframework.stereotype.Service;
 
@@ -14,7 +14,7 @@ import java.util.regex.Pattern;
 
 /** Decide which sockets and destinations may cross the isolated Linux overlay. */
 @Service
-public class EasyTierIsolation implements ManagementDomain {
+public class EasyTierIsolation {
     private static final long IPV4_LIMIT = 1L << 32;
     private static final String TABLE = "fqdb_easytier";
     private static final String TUN = "fqdbtun0";
@@ -48,26 +48,44 @@ public class EasyTierIsolation implements ManagementDomain {
             }
             """;
 
-    @Override
-    public Set<String> operations() {
-        return Set.of("easytier.isolation_address", "easytier.isolation_exclusions", "easytier.isolation_rules",
-                "easytier.isolation_peers", "easytier.isolation_port", "easytier.isolation_confirm_rpc",
-                "easytier.isolation_confirm_listener", "easytier.isolation_confirm_policy");
+    @SdkOperation("easytier.isolation_address")
+    public Object isolationAddress(Map<String, Object> args) {
+        return address(args.get("address"));
     }
 
-    @Override
-    public Object handle(String operation, Map<String, Object> args) {
-        return switch (operation) {
-            case "easytier.isolation_address" -> address(args.get("address"));
-            case "easytier.isolation_exclusions" -> exclusions(args.get("routes"));
-            case "easytier.isolation_rules" -> policy(args);
-            case "easytier.isolation_peers" -> peers(args.get("peers"));
-            case "easytier.isolation_port" -> replace("bt", Integer.toString(EasyTierProcess.port(args.get("port"))));
-            case "easytier.isolation_confirm_rpc" -> rpc(args);
-            case "easytier.isolation_confirm_listener" -> listener(args);
-            case "easytier.isolation_confirm_policy" -> confirmPolicy(args);
-            default -> throw new IllegalArgumentException("Unknown EasyTier isolation operation");
-        };
+    @SdkOperation("easytier.isolation_exclusions")
+    public Object isolationExclusions(Map<String, Object> args) {
+        return exclusions(args.get("routes"));
+    }
+
+    @SdkOperation("easytier.isolation_rules")
+    public Object isolationRules(Map<String, Object> args) {
+        return policy(args);
+    }
+
+    @SdkOperation("easytier.isolation_peers")
+    public Object isolationPeers(Map<String, Object> args) {
+        return peers(args.get("peers"));
+    }
+
+    @SdkOperation("easytier.isolation_port")
+    public Object isolationPort(Map<String, Object> args) {
+        return replace("bt", Integer.toString(EasyTierProcess.port(args.get("port"))));
+    }
+
+    @SdkOperation("easytier.isolation_confirm_rpc")
+    public Object isolationConfirmRpc(Map<String, Object> args) {
+        return rpc(args);
+    }
+
+    @SdkOperation("easytier.isolation_confirm_listener")
+    public Object isolationConfirmListener(Map<String, Object> args) {
+        return listener(args);
+    }
+
+    @SdkOperation("easytier.isolation_confirm_policy")
+    public Object isolationConfirmPolicy(Map<String, Object> args) {
+        return confirmPolicy(args);
     }
 
     private record Range(long start, long end) {}

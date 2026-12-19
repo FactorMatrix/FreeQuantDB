@@ -8,7 +8,7 @@ from gateway_helpers import wait_for
 from test_contracts import setup_store
 
 
-def test_second_service_rejected_and_provider_requires_manual_activation_after_restart(data_root):
+def test_second_service_rejected_and_provider_restores_explicit_upload_preference(data_root):
     setup_store(data_root)
     c = Client(data_root)
     c.config.update(auto_seed=False)
@@ -32,8 +32,8 @@ def test_second_service_rejected_and_provider_requires_manual_activation_after_r
             time.sleep(0.2)
         new = c.ensure()
         assert new["pid"] != ep["pid"]
-        assert c.get("/api/status")["provider"] is False
-        c.call("provider_start")
+        assert c.config.read()["auto_seed"] is True
+        wait_for(lambda: c.get("/api/status")["provider"])
         assert c.get("/api/status")["provider"] is True
         c.call("provider_stop")
         assert c.get("/api/status")["provider"] is False

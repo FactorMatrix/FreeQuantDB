@@ -17,6 +17,8 @@ from fqdb.catalog.magnet_manifest import SCHEMA_VERSION, dataset_path
 from fqdb.catalog.models import Entry
 from fqdb.demo import market_frame, market_schema
 from fqdb.publish.paths import immutable_file
+from fqdb.publish.publisher import Publisher
+from fqdb.backend.repositories.metadata import Store
 from fqdb.service.client import Client
 from fqdb.util import atomic_json, safe_path
 from gateway_helpers import loopback_config
@@ -45,10 +47,11 @@ def stopped(client):
 def build(client, *, missing_file=False):
     days, symbols = ["2026-11-13"], ["000100.SZ"]
     schema = market_schema(days=days, symbols=symbols, frequency="1d")
-    client.call("register", schema.to_dict())
+    store = Store(client.config.root)
+    store.register(schema)
     source = client.config.root / ".state/imports/SYNTHETIC-seeding.csv"
     market_frame(days=days, symbols=symbols).to_csv(source, index=False)
-    result = client.call("publish", {"dataset": schema.id, "frequency": "1d", "input_path": str(source)})
+    result = Publisher(store).publish(schema.id, "1d", source)
     entry = Entry(**result["entries"][0])
     if missing_file:
         safe_path(client.config.root, entry.file).unlink()
@@ -246,7 +249,7 @@ def main():
     checks, errors, failed_api = [], [], []
     try:
         with sync_playwright() as playwright:
-            browser = playwright.chromium.launch()
+            browser = playwright.chromium.launch(executable_path=os.getenv("FQDB_BROWSER_EXE"))
             for name, client in clients.items():
                 page = browser.new_page(viewport={"width": 1440, "height": 1000})
                 runtime_reads = []

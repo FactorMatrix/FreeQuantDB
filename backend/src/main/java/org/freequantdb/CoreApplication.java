@@ -1,7 +1,7 @@
 package org.freequantdb;
 
 import org.freequantdb.interfaces.sdk.PublicationBridge;
-import org.freequantdb.interfaces.sdk.CoreRequest;
+import org.freequantdb.modules.catalog.model.CatalogRequest;
 import org.freequantdb.interfaces.sdk.ManagementController;
 import org.freequantdb.modules.catalog.controller.CatalogController;
 import org.freequantdb.modules.easytier.service.EasyTierCrashReaper;
@@ -89,9 +89,13 @@ public class CoreApplication {
         String id = separator < 0 ? "" : message.substring(0, separator + 1);
         Object result;
         try {
-            CoreRequest request = mapper.readValue(message.substring(separator + 1), CoreRequest.class);
-            result = request instanceof ManagementController.Request command
-                    ? management.handle(command) : catalog.handle((CatalogController.Request) request);
+            var request = mapper.readTree(message.substring(separator + 1));
+            if ("management".equals(request.path("kind").asText())) {
+                ((com.fasterxml.jackson.databind.node.ObjectNode) request).remove("kind");
+                result = management.handle(mapper.treeToValue(request, ManagementController.Request.class));
+            } else {
+                result = catalog.handle(mapper.treeToValue(request, CatalogRequest.class));
+            }
         } catch (Exception e) {
             writeResponse(id, response(null, e), mapper, responses);
             return;

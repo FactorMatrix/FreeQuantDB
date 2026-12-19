@@ -1,6 +1,6 @@
 package org.freequantdb.interfaces.http;
 
-import org.freequantdb.modules.catalog.service.CalendarCatalog;
+import org.freequantdb.modules.workbench.service.CalendarCatalog;
 import org.freequantdb.security.GatewayLeases;
 import org.freequantdb.security.GatewayPolicy;
 import org.freequantdb.security.RequestAdmission;
@@ -28,8 +28,13 @@ class GatewayHttpShutdownTest {
     void disconnectedEnterReturnsRetryable503AndStopClosesListener() throws Exception {
         var json = new ObjectMapper();
         var gateway = new GatewayHttp(json, new GatewayPolicy(), mock(CalendarCatalog.class),
-                new GatewayLeases(json), new RequestAdmission(), new org.springframework.beans.factory.support.StaticListableBeanFactory()
-                .getBeanProvider(org.freequantdb.runtime.LocalRuntime.class));
+                new GatewayLeases(json), new RequestAdmission(),
+                mock(org.freequantdb.common.jobs.AsyncOperations.class),
+                mock(org.freequantdb.modules.planning.service.CatalogInspection.class),
+                mock(org.freequantdb.modules.planning.service.PackagePlans.class),
+                mock(org.freequantdb.modules.download.repository.TaskStorage.class),
+                mock(org.freequantdb.runtime.WorkbenchViews.class),
+                mock(org.freequantdb.runtime.WorkerProcesses.class));
         int port = gateway.listen(root, "synthetic", 0, false, "SYNTHETIC-shutdown-test");
         var client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/action/plan"))

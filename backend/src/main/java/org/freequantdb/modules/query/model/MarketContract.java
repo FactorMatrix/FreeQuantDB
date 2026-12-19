@@ -1,7 +1,6 @@
 package org.freequantdb.modules.query.model;
 
-import org.freequantdb.interfaces.sdk.ManagementDomain;
-import org.freequantdb.modules.query.service.MarketDefinitions;
+import org.freequantdb.common.SdkOperation;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -14,7 +13,7 @@ import java.util.*;
  * ordering.
  */
 @Service
-public class MarketContract implements ManagementDomain {
+public class MarketContract {
     record Shape(
             String id,
             String timezone,
@@ -32,50 +31,22 @@ public class MarketContract implements ManagementDomain {
 
     private final ObjectMapper mapper;
 
-    private final MarketDefinitions definitions;
-
-    public MarketContract(ObjectMapper mapper, MarketDefinitions definitions) {
-        this.definitions = definitions;
+    public MarketContract(ObjectMapper mapper) {
         this.mapper = mapper;
     }
 
-    public Set<String> operations() {
-        return Set.of(
-                "quality.schema",
-                "query.catalogShape",
-                "query.priceFields",
-                "query.marketKeys",
-                "query.probeMarketIndex",
-                "query.marketKind");
+    @SdkOperation("query.catalogShape")
+    public String catalogShape(Map<String, Object> args) {
+        return catalogShape(mapper.convertValue(args, Catalog.class));
     }
 
-    public Object handle(String operation, Map<String, Object> args) {
-        switch (operation) {
-            case "query.marketKind":
-                return marketKind((String) args.get("kind"));
-            case "query.marketKeys":
-                return List.of(
-                        "instrument",
-                        "1d".equals(args.get("frequency")) ? "trading_date" : "datetime");
-            case "query.probeMarketIndex":
-                return Boolean.TRUE.equals(args.get("declared"))
-                        && (("1m".equals(args.get("frequency"))
-                                        && definitions.hasMinuteExtensions((String) args.get("asset")))
-                                || ("1d".equals(args.get("frequency"))
-                                        && definitions.supportsLimits((String) args.get("asset"))));
-            case "query.priceFields":
-                {
-                    Object names = args.get("names");
-                    return Boolean.TRUE.equals(args.get("auto"))
-                            && names instanceof List<?> list
-                            && list.stream()
-                                    .anyMatch(n -> "limit_up".equals(n) || "limit_down".equals(n));
-                }
-            case "query.catalogShape":
-                return catalogShape(mapper.convertValue(args, Catalog.class));
-            default:
-                break;
-        }
+    @SdkOperation("query.marketKeys")
+    public List<String> marketKeys(Map<String, Object> args) {
+        return List.of("instrument", "1d".equals(args.get("frequency")) ? "trading_date" : "datetime");
+    }
+
+    @SdkOperation("quality.schema")
+    public Object qualitySchema(Map<String, Object> args) {
         var s = mapper.convertValue(args, Shape.class);
         if (!s.marketTimezone().equals(s.timezone()))
             throw new IllegalArgumentException(
@@ -133,7 +104,6 @@ public class MarketContract implements ManagementDomain {
             List<String> published,
             List<String> current,
             List<List<String>> alternatives) {}
-
 
     private static boolean marketKind(String kind) {
         return !"event".equals(kind);

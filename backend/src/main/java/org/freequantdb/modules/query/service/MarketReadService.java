@@ -1,7 +1,12 @@
 package org.freequantdb.modules.query.service;
 
+import java.util.concurrent.CompletableFuture;
+
+import org.freequantdb.modules.market.service.MarketCoverage;
+import org.freequantdb.modules.market.service.MinuteDayIndex;
+
 import org.freequantdb.common.jobs.AsyncOperations;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
@@ -27,7 +32,7 @@ import java.util.concurrent.Executors;
 
 /** Project and filter verified native market packages, independently of the BT workers. */
 @Service
-public class MarketReadService implements ManagementDomain {
+public class MarketReadService {
     private final ObjectMapper mapper;
     private final MinuteDayIndex minuteIndex;
     private final AsyncOperations jobs;
@@ -39,14 +44,24 @@ public class MarketReadService implements ManagementDomain {
         this.jobs = jobs;
     }
 
-    @Override
-    public Set<String> operations() { return Set.of("market.parquet_groups", "market.parquet_read"); }
+    @SdkOperation("market.parquet_groups")
+    public CompletableFuture<Map<String,Object>> parquetGroups(Map<String, Object> args) {
+        return marketReadService(Step.PARQUET_GROUPS, args);
+    }
 
-    @Override
-    public Object handle(String operation, Map<String, Object> args) {
+    @SdkOperation("market.parquet_read")
+    public CompletableFuture<Map<String,Object>> parquetRead(Map<String, Object> args) {
+        return marketReadService(Step.PARQUET_READ, args);
+    }
+
+    private enum Step {
+        PARQUET_GROUPS, PARQUET_READ
+    }
+
+    private CompletableFuture<Map<String,Object>> marketReadService(Step operation, Map<String, Object> args) {
         return jobs.submit(readers, () -> {
             try {
-                return operation.equals("market.parquet_groups")
+                return (operation == Step.PARQUET_GROUPS)
                         ? groups(mapper.convertValue(args, GroupsRequest.class))
                         : read(mapper.convertValue(args, ReadRequest.class));
             } catch (IOException error) {
@@ -57,18 +72,17 @@ public class MarketReadService implements ManagementDomain {
 
     @PreDestroy void close() { readers.shutdownNow(); }
 
-    record GroupsRequest(String path, Map<String, String> fields, String timezone, String frequency,
+    public record GroupsRequest(String path, Map<String, String> fields, String timezone, String frequency,
                          String first, String last, String from, String to) {}
 
-    Map<String, Object> groups(GroupsRequest in) throws IOException {
+    public Map<String, Object> groups(GroupsRequest in) throws IOException {
         try (var file = MarketParquet.open(Path.of(in.path()), in.fields(), in.timezone())) {
             if (in.frequency().equals("1d")) return Map.of("groups", file.dailyGroups(in.from(), in.to()));
             String raw = file.minuteDays();
             if (raw == null) return Map.of("unindexed", true);
             Object decoded;
             try {
-                decoded = minuteIndex.handle("minute_index.decode",
-                        Map.of("raw", raw, "count", file.groups(), "first", in.first(), "last", in.last()));
+                decoded = minuteIndex.decode(Map.of("raw", raw, "count", file.groups(), "first", in.first(), "last", in.last()));
             } catch (IllegalArgumentException malformed) {
                 throw new IOException(malformed.getMessage(), malformed);
             }

@@ -1,8 +1,7 @@
 package org.freequantdb.modules.catalog.service;
 
-import org.freequantdb.interfaces.sdk.ManagementDomain;
-import org.freequantdb.modules.download.vo.TaskView;
-import org.freequantdb.modules.query.service.CoverageService;
+import org.freequantdb.common.SdkOperation;
+import org.freequantdb.modules.catalog.model.TaskView;
 
 import org.springframework.stereotype.Service;
 
@@ -11,7 +10,7 @@ import java.util.*;
 
 /** Project package evidence, then summarize a catalog without touching its files. */
 @Service
-public class CatalogPresentation implements ManagementDomain {
+public class CatalogPresentation {
     private static final Set<String> RUNNING =
             Set.of(
                     "queued",
@@ -24,19 +23,13 @@ public class CatalogPresentation implements ManagementDomain {
     private static final List<String> PRIORITY =
             List.of("anomaly", "revision", "no_peers", "downloading", "missing", "local");
 
-    @Override
-    public Set<String> operations() {
-        return Set.of("catalog.rows", "catalog.overview");
+    @SdkOperation("catalog.rows")
+    public Object catalogRows(Map<String, Object> args) {
+        return objects(args, "packages").stream().map(CatalogPresentation::project).toList();
     }
 
-    @Override
-    public Object handle(String operation, Map<String, Object> args) {
-        return switch (operation) {
-            case "catalog.rows" ->
-                    objects(args, "packages").stream().map(CatalogPresentation::project).toList();
-            case "catalog.overview" -> overview(args);
-            default -> throw new IllegalArgumentException("Unknown catalog presentation operation");
-        };
+    public Object catalogOverview(Map<String, Object> args) {
+        return overview(args);
     }
 
     @SuppressWarnings("unchecked")

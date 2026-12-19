@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from fqdb.backend.services.core import Owner
+from workbench_http import Resident
 from fqdb.catalog.magnet_manifest import package_path
 from fqdb.util import sha256
 from gateway_helpers import loopback_config
@@ -17,7 +17,7 @@ from test_magnet_web import _description, _index, _open
 
 
 def test_descriptor_java_page_uses_local_time_and_preserves_projected_value_types(data_root):
-    owner = Owner(loopback_config(data_root / "SYNTHETIC-descriptor-java"))
+    owner = Resident(loopback_config(data_root / "SYNTHETIC-descriptor-java"))
     client = _open(owner)
     try:
         dataset, frequency = "xx/research/events", "by-event"
@@ -38,7 +38,7 @@ def test_descriptor_java_page_uses_local_time_and_preserves_projected_value_type
                                  type=pa.struct([("reviewed", pa.bool_())])),
         }
         pq.write_table(pa.table(fields), package, row_group_size=2)
-        catalog = owner.catalogs.catalog
+        catalog = owner.catalog
         catalog.write_dataset(scope, _index(scope, list(fields), "code", "reported") | {"kind": "event"})
         catalog.write_package(scope, period, _description(size=package.stat().st_size, rows=3) |
                               {"sha256": sha256(package), "instruments": 2})
@@ -75,7 +75,7 @@ def test_descriptor_java_page_uses_local_time_and_preserves_projected_value_type
 
 
 def test_descriptor_schema_reads_plain_parquet_without_arrow_metadata(data_root):
-    owner = Owner(loopback_config(data_root / "SYNTHETIC-plain-parquet"))
+    owner = Resident(loopback_config(data_root / "SYNTHETIC-plain-parquet"))
     client = _open(owner)
     try:
         dataset, frequency = "xx/research/events", "by-event"
@@ -90,7 +90,7 @@ def test_descriptor_schema_reads_plain_parquet_without_arrow_metadata(data_root)
         })
         pq.write_table(table, package, store_schema=False)
         assert b"ARROW:schema" not in (pq.read_metadata(package).metadata or {})
-        catalog = owner.catalogs.catalog
+        catalog = owner.catalog
         catalog.write_dataset(scope, _index(scope, table.column_names, "code", "reported") | {"kind": "event"})
         catalog.write_package(scope, period, _description(size=package.stat().st_size) | {"sha256": sha256(package)})
         result = client.get("/api/console/dataset", params={"dataset": dataset, "frequency": frequency})

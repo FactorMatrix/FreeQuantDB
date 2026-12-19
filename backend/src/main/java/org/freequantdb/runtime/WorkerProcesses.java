@@ -1,11 +1,13 @@
 package org.freequantdb.runtime;
 
+import java.util.concurrent.CompletableFuture;
+
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.infrastructure.sqlite.RootFileLock;
 import org.freequantdb.infrastructure.sqlite.WorkerRoot;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.settings.service.RootSettings;
-import org.freequantdb.modules.storage.model.LocalFileEvidence;
+import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -29,7 +31,7 @@ import java.util.concurrent.TimeUnit;
 
 /** Discovers the exact local data-root owner and serializes detached platform launches. */
 @Service
-final class WorkerProcesses implements ManagementDomain {
+public final class WorkerProcesses {
     private final ObjectMapper mapper;
     private final RootSettings settings;
     private final AsyncOperations jobs;
@@ -41,42 +43,46 @@ final class WorkerProcesses implements ManagementDomain {
         this.jobs = jobs;
     }
 
-    @Override public Set<String> operations() {
-        return Set.of("worker.logs", "worker.endpoint", "worker.start", "worker.alive", "worker.container_prepare");
+    public Object workerLogs(Map<String, Object> args) {
+        return tail(args);
     }
 
-    @Override public Object handle(String operation, Map<String, Object> args) {
-        return switch (operation) {
-            case "worker.logs" -> tail(args);
-            case "worker.endpoint" -> endpoint(Path.of((String) args.get("root")));
-            case "worker.start" -> {
-                if (!(args.get("port") instanceof Integer port) || port < 0 || port > 65535)
-                    throw new IllegalArgumentException("Service port must be an integer between 0 and 65535");
-                yield jobs.submit(startup, () -> ensure(args, port));
+    @SdkOperation("worker.endpoint")
+    public Object workerEndpoint(Map<String, Object> args) {
+        return endpoint(Path.of((String) args.get("root")));
+    }
+
+    @SdkOperation("worker.start")
+    public CompletableFuture<Map<String,Object>> workerStart(Map<String, Object> args) {
+        if (!(args.get("port") instanceof Integer port) || port < 0 || port > 65535)
+            throw new IllegalArgumentException("Service port must be an integer between 0 and 65535");
+        return jobs.submit(startup, () -> ensure(args, port));
+    }
+
+    @SdkOperation("worker.alive")
+    public Object workerAlive(Map<String, Object> args) {
+        return alive(((Number) args.get("pid")).longValue());
+    }
+
+    public Object containerPrepare(Map<String, Object> args) {
+        int web = port("FQDB_WEB_PORT", args.get("web"), 8787);
+        int bt = port("FQDB_BT_PORT", args.get("bt"), 46881);
+        if (web == bt) throw new IllegalArgumentException("FQDB_WEB_PORT and FQDB_BT_PORT must be different");
+        var guard = new WorkerRoot(Path.of((String)args.get("root")));
+        try {
+            var config = LocalFileEvidence.checked(guard.checked(),".state/config.json");
+            try (var lock = RootFileLock.acquire(config.resolveSibling("config.json.lock"))) {
+                guard.checked();
+                var current = settings.readAt(config);
+                if (Boolean.TRUE.equals(current.get("auto_seed"))) bind(bt);
+                String listen = "0.0.0.0:" + bt;
+                if (!listen.equals(current.get("listen"))) {
+                    guard.checked();
+                    settings.writeAt(config,Map.of("listen",listen));
+                }
             }
-            case "worker.alive" -> alive(((Number) args.get("pid")).longValue());
-            case "worker.container_prepare" -> {
-                int web = port("FQDB_WEB_PORT", args.get("web"), 8787);
-                int bt = port("FQDB_BT_PORT", args.get("bt"), 46881);
-                if (web == bt) throw new IllegalArgumentException("FQDB_WEB_PORT and FQDB_BT_PORT must be different");
-                var guard = new WorkerRoot(Path.of((String)args.get("root")));
-                try {
-                    var config = LocalFileEvidence.checked(guard.checked(),".state/config.json");
-                    try (var lock = RootFileLock.acquire(config.resolveSibling("config.json.lock"))) {
-                        guard.checked();
-                        var current = settings.readAt(config);
-                        if (Boolean.TRUE.equals(current.get("auto_seed"))) bind(bt);
-                        String listen = "0.0.0.0:" + bt;
-                        if (!listen.equals(current.get("listen"))) {
-                            guard.checked();
-                            settings.writeAt(config,Map.of("listen",listen));
-                        }
-                    }
-                } catch (IOException e) { throw new IllegalArgumentException("Cannot prepare container listener",e); }
-                yield Map.of("web", web, "bt", bt);
-            }
-            default -> throw new IllegalArgumentException("Unknown worker operation");
-        };
+        } catch (IOException e) { throw new IllegalArgumentException("Cannot prepare container listener",e); }
+        return Map.of("web", web, "bt", bt);
     }
 
     static boolean alive(long pid) {

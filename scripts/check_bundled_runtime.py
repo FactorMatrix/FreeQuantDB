@@ -10,6 +10,7 @@ import re
 import sqlite3
 import subprocess
 import tempfile
+import time
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
@@ -125,6 +126,8 @@ def main():
                 INSERT INTO tasks(id, status) VALUES ('active', 'downloading'), ('visible', 'failed'), ('hidden', 'failed');
                 INSERT INTO hidden_task_history VALUES ('hidden');
             """)
+        # Open an existing database through the same additive migration used by the SDK.
+        assert manage("registry.initialize", {"path": str(database)})
         assert manage("storage.task_activity", {"path": str(database), "include_failed": True}) == {
             "ids": ["active"], "failed": 1,
         }
@@ -162,10 +165,31 @@ def main():
         initialized = Path(directory) / "新目录" / "state.sqlite3"
         assert manage("registry.initialize", {"path": str(initialized)}) is True
         assert manage("registry.datasets", {"path": str(initialized)}) == []
-        manage("job.initialize", {"path": str(initialized)})
-        manage("job.create", {"path": str(initialized), "id": "job", "kind": "check", "args": {}})
-        assert manage("job.update", {"path": str(initialized), "id": "job", "values": {"status": "running"}})
-        assert manage("job.get", {"path": str(initialized), "id": "job"})["status"] == "running"
+        # Use the resident job API. A synthetic, absent identity must fail verification.
+        from fqdb.config import Config
+        from fqdb.service.client import Client
+
+        config = Config(root).ensure()
+        config.update(listen="127.0.0.1:0", discovery=False, auto_seed=False)
+        client = Client(config)
+        try:
+            job = client.call("job_submit", {
+                "kind": "verify_publication", "args": {"identities": ["a" * 40]},
+            })
+            deadline = time.monotonic() + 15
+            while True:
+                row = client.call("job_status", {"id": job["job_id"]})
+                if row["status"] not in ("queued", "running"):
+                    break
+                assert time.monotonic() < deadline, row
+                time.sleep(0.1)
+            assert row["status"] == "failed" and "Unknown publication identity" in row["error"], row
+        finally:
+            client.call("shutdown")
+            deadline = time.monotonic() + 15
+            while client.endpoint() is not None:
+                assert time.monotonic() < deadline, "Resident service did not stop"
+                time.sleep(0.1)
 
         # Exercise the installed native file layer without joining a network.
         state = Path(directory) / ".state"

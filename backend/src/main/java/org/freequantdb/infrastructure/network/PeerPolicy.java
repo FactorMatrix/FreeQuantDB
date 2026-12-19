@@ -1,6 +1,6 @@
 package org.freequantdb.infrastructure.network;
 
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 
 import java.math.BigInteger;
 import java.net.InetAddress;
@@ -19,31 +19,41 @@ import org.springframework.stereotype.Service;
 
 /** Convert native observations to sharing policy and workbench status. */
 @Service
-public class PeerPolicy implements ManagementDomain {
+public class PeerPolicy {
     private static final int RULE_LIMIT = 256;
     private static final String LIVE = "current_live_connections";
     private static final String INACTIVE = "native_session_not_running";
     private static final Set<String> PRIORITY_FIELDS = Set.of("ip", "level", "enabled", "note");
 
-    @Override
-    public Set<String> operations() {
-        return Set.of("peers.ip", "peers.upload_limit", "peers.settings", "peers.endpoint", "peers.priority_view",
-                "peers.priority_levels", "peers.priority_rule", "peers.priority_rules");
+    @SdkOperation("peers.ip")
+    public Object peersIp(Map<String, Object> args) {
+        return IpAddress.canonical(args.get("ip"));
     }
 
-    @Override
-    public Object handle(String operation, Map<String, Object> args) {
-        return switch (operation) {
-            case "peers.ip" -> IpAddress.canonical(args.get("ip"));
-            case "peers.upload_limit" -> uploadLimit(args);
-            case "peers.settings" -> settings(args);
-            case "peers.endpoint" -> endpoint(args);
-            case "peers.priority_view" -> view(args);
-            case "peers.priority_levels" -> levels(rows(args.get("rules")));
-            case "peers.priority_rule" -> priorityRule(args);
-            case "peers.priority_rules" -> priorityRules(args);
-            default -> throw new IllegalArgumentException("Unknown peer operation: " + operation);
-        };
+    public Object peersUploadLimit(Map<String, Object> args) {
+        return uploadLimit(args);
+    }
+
+    public Object peersEndpoint(Map<String, Object> args) {
+        return endpoint(args);
+    }
+
+    public Object priorityView(Map<String, Object> args) {
+        return view(args);
+    }
+
+    public Object priorityLevels(Map<String, Object> args) {
+        return levels(rows(args.get("rules")));
+    }
+
+    @SdkOperation("peers.priority_rule")
+    public Object peersPriorityRule(Map<String, Object> args) {
+        return priorityRule(args);
+    }
+
+    @SdkOperation("peers.priority_rules")
+    public Object peersPriorityRules(Map<String, Object> args) {
+        return priorityRules(args);
     }
 
     public static Map<String, Object> uploadLimit(Map<String, Object> args) {

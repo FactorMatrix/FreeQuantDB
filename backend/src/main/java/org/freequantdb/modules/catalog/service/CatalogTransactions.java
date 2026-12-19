@@ -1,10 +1,8 @@
 package org.freequantdb.modules.catalog.service;
 
-import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.infrastructure.filesystem.FileOperations;
 import org.freequantdb.infrastructure.sqlite.RootFileLock;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
-import org.freequantdb.modules.storage.model.LocalFileEvidence;
+import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.JsonParser;
@@ -24,35 +22,14 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 /** Publish one validated catalog change set under the caller's data-root catalog lock. */
 @Service
-public class CatalogTransactions implements ManagementDomain {
+public class CatalogTransactions {
     private static final int MAX_OBJECT = 32 * 1024 * 1024;
     private final ObjectMapper mapper;
-    private final AsyncOperations jobs;
-
-    public CatalogTransactions(ObjectMapper mapper, AsyncOperations jobs) {
+    public CatalogTransactions(ObjectMapper mapper) {
         this.mapper = mapper;
-        this.jobs = jobs;
-    }
-
-    @Override public Set<String> operations() { return Set.of("catalog.commit_files", "catalog.recover_files"); }
-
-    @Override public Object handle(String operation, Map<String, Object> args) {
-        Path root = Path.of((String) args.get("root")).toAbsolutePath().normalize();
-        return jobs.submit(() -> {
-            try {
-                Path journal = LocalFileEvidence.checked(root, ".state/catalog/transaction.json");
-                Path sync = LocalFileEvidence.checked(root, ".state/catalog/sync.json");
-                if (operation.equals("catalog.recover_files")) recover(root, journal, sync);
-                else commit(root, journal, sync, args);
-                return Map.of("done", true);
-            } catch (IOException error) {
-                throw new IllegalArgumentException("Catalog file transaction failed: " + error.getMessage(), error);
-            }
-        });
     }
 
     public RootFileLock lock(Path root) throws IOException {
@@ -70,7 +47,7 @@ public class CatalogTransactions implements ManagementDomain {
     }
 
     /** All bytes are validated by the caller before starting the recoverable catalog transaction. */
-    void apply(Path root, Map<String, ?> contents, Map<String, Object> records) throws IOException {
+    public void apply(Path root, Map<String, ?> contents, Map<String, Object> records) throws IOException {
         if (contents.isEmpty() && records == null) return;
         Path state = LocalFileEvidence.checked(root, ".state/catalog");
         Files.createDirectories(state);

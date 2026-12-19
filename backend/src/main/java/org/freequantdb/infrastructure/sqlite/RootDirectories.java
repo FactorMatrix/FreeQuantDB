@@ -1,12 +1,13 @@
 package org.freequantdb.infrastructure.sqlite;
 
+import java.util.concurrent.CompletableFuture;
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.infrastructure.filesystem.FileOperations;
 import org.freequantdb.infrastructure.network.NetworkManagement;
 import org.freequantdb.infrastructure.network.PeerPolicy;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.settings.service.RootSettings;
-import org.freequantdb.modules.storage.model.LocalFileEvidence;
+import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -29,7 +30,7 @@ import java.util.UUID;
 
 /** Choose a data root, verify its mount and initialize or change its canonical files. */
 @Service
-final class RootDirectories implements ManagementDomain {
+public final class RootDirectories {
     private static final Map<String, Object> LAYOUT = Map.of("schema_version", 3, "mode", "canonical");
     private static final List<String> INTERNAL = List.of("state", "staging", "imports", "logs");
     private static final LinkOption NO_FOLLOW = LinkOption.NOFOLLOW_LINKS;
@@ -48,40 +49,81 @@ final class RootDirectories implements ManagementDomain {
         this.networks = networks;
     }
 
-    @Override public Set<String> operations() {
-        return Set.of("root.resolve", "root.saved", "root.open", "root.check", "root.ensure", "root.remember", "root.read", "root.write", "root.peers");
+    @SdkOperation("root.resolve")
+    public Map<String, Object> rootResolve(Map<String, Object> args) {
+        return execute(Step.RESOLVE, args);
     }
 
-    @Override public Object handle(String operation, Map<String, Object> args) {
-        if (Set.of("root.ensure", "root.write", "root.remember", "root.peers").contains(operation))
-            return jobs.submit(() -> execute(operation, args));
-        return execute(operation, args);
+    @SdkOperation("root.saved")
+    public Map<String, Object> rootSaved(Map<String, Object> args) {
+        return execute(Step.SAVED, args);
+    }
+
+    @SdkOperation("root.open")
+    public Map<String, Object> rootOpen(Map<String, Object> args) {
+        return execute(Step.OPEN, args);
+    }
+
+    @SdkOperation("root.check")
+    public Map<String, Object> rootCheck(Map<String, Object> args) {
+        return execute(Step.CHECK, args);
+    }
+
+    @SdkOperation("root.ensure")
+    public CompletableFuture<Map<String, Object>> rootEnsure(Map<String, Object> args) {
+        return jobs.submit(() -> execute(Step.ENSURE, args));
+    }
+
+    @SdkOperation("root.remember")
+    public CompletableFuture<Map<String, Object>> rootRemember(Map<String, Object> args) {
+        return jobs.submit(() -> execute(Step.REMEMBER, args));
+    }
+
+    @SdkOperation("root.read")
+    public Map<String, Object> rootRead(Map<String, Object> args) {
+        return execute(Step.READ, args);
+    }
+
+    @SdkOperation("root.write")
+    public CompletableFuture<Map<String, Object>> rootWrite(Map<String, Object> args) {
+        return jobs.submit(() -> execute(Step.WRITE, args));
+    }
+
+    @SdkOperation("root.peers")
+    public CompletableFuture<Map<String, Object>> rootPeers(Map<String, Object> args) {
+        return jobs.submit(() -> execute(Step.PEERS, args));
+    }
+
+    private enum Step {
+        RESOLVE, SAVED, OPEN, CHECK,
+        ENSURE, REMEMBER, READ, WRITE,
+        PEERS
     }
 
     @SuppressWarnings("unchecked")
-    private Map<String, Object> execute(String operation, Map<String, Object> args) {
-        if (Set.of("root.saved", "root.open", "root.resolve").contains(operation)) return open(operation, args);
+    private Map<String, Object> execute(Step operation, Map<String, Object> args) {
+        if (Set.of(Step.SAVED, Step.OPEN, Step.RESOLVE).contains(operation)) return open(operation, args);
         var state = new LinkedHashMap<>((Map<String, Object>) args.get("state"));
         Path root = Path.of((String) state.get("root"));
         try {
-            if (operation.equals("root.ensure")) return ensure(root, state);
-            if (!operation.equals("root.read") || Boolean.TRUE.equals(state.get("known")) || state.get("snapshot") != null)
+            if (operation == Step.ENSURE) return ensure(root, state);
+            if (!(operation == Step.READ) || Boolean.TRUE.equals(state.get("known")) || state.get("snapshot") != null)
                 check(root, state);
             return switch (operation) {
-                case "root.check" -> state;
-                case "root.read" -> read(root);
-                case "root.remember" -> remember(root, state, args);
-                case "root.write", "root.peers" -> write(operation, root, state, args);
+                case CHECK -> state;
+                case READ -> read(root);
+                case REMEMBER -> remember(root, state, args);
+                case WRITE, PEERS -> write(operation, root, state, args);
                 default -> throw new IllegalArgumentException("Unknown data root operation");
             };
         } catch (IOException failure) { throw new Unavailable(root, failure.getMessage()); }
     }
 
     @SuppressWarnings("unchecked")
-    private Map<String, Object> open(String operation, Map<String, Object> args) {
+    private Map<String, Object> open(Step operation, Map<String, Object> args) {
         var user = registry((String) args.get("registry"));
         var saved = (String) user.get("data_dir");
-        if (operation.equals("root.saved")) return saved == null ? Map.of() : Map.of("root", saved);
+        if (operation == Step.SAVED) return saved == null ? Map.of() : Map.of("root", saved);
         String environment = (String) args.get("environment");
         String process = (String) args.get("process");
         String explicit = (String) args.get("explicit");
@@ -93,7 +135,7 @@ final class RootDirectories implements ManagementDomain {
         Path cwd = Path.of((String) args.get("cwd"));
         Path requested = requested(cwd, explicit == null ? old : explicit);
         Path root = resolved(requested, saved, roots, aliases);
-        if (operation.equals("root.resolve")) return Map.of("root", root.toString());
+        if (operation == Step.RESOLVE) return Map.of("root", root.toString());
         var state = new LinkedHashMap<String, Object>();
         state.put("root", root.toString()); state.put("requested", requested.toString());
         state.put("known", roots.containsKey(root.toString()) || root.toString().equals(saved));
@@ -116,7 +158,7 @@ final class RootDirectories implements ManagementDomain {
             var options = new LinkedHashMap<>((Map<String, Object>) flags);
             options.put("root", explicit != null); options.put("saved", saved != null);
             options.put("envRoot", environment != null && !environment.isEmpty());
-            state.put("selection", org.freequantdb.runtime.WorkerManagement.selectionSteps(options, List.copyOf(previous)));
+            state.put("selection", org.freequantdb.infrastructure.sqlite.WorkerManagement.selectionSteps(options, List.copyOf(previous)));
         }
         state.put("layout", layout(root));
         return state;
@@ -173,11 +215,11 @@ final class RootDirectories implements ManagementDomain {
     }
 
     @SuppressWarnings("unchecked")
-    private Map<String, Object> write(String operation, Path root, Map<String, Object> state, Map<String, Object> args) throws IOException {
+    private Map<String, Object> write(Step operation, Path root, Map<String, Object> state, Map<String, Object> args) throws IOException {
         Path config = LocalFileEvidence.checked(root, ".state/config.json");
         try (var ignored = RootFileLock.acquire(config.resolveSibling("config.json.lock"))) {
             check(root, state);
-            if (operation.equals("root.peers")) return changePeers(config, args);
+            if (operation == Step.PEERS) return changePeers(config, args);
             return Map.of("settings", settings.writeAt(config, (Map<String, Object>) args.get("updates")));
         }
     }
@@ -190,11 +232,10 @@ final class RootDirectories implements ManagementDomain {
         var item = (Map<String, Object>) args.get("item");
         if (Boolean.TRUE.equals(args.get("reconnect")))
             throw new IllegalArgumentException("Automatic reconnect is not performed; rules apply to new connections, reconnect explicitly");
-        Object endpoint = peers.handle(nodes || !action.equals("set") ? "peers.endpoint" : "peers.priority_rule", item);
+        Object endpoint = (nodes || !action.equals("set") ? peers.peersEndpoint(item) : peers.peersPriorityRule(item));
         var saved = settings.readAt(config);
-        Object changed = networks.handle(nodes ? "network.nodes" : "network.priority",
-                Map.of("current", saved.get(key), "action", action, "item", endpoint));
-        if (!nodes) changed = peers.handle("peers.priority_rules", Map.of("rules", changed));
+        Object changed = (nodes ? networks.networkNodes(Map.of("current", saved.get(key), "action", action, "item", endpoint)) : networks.networkPriority(Map.of("current", saved.get(key), "action", action, "item", endpoint)));
+        if (!nodes) changed = peers.peersPriorityRules(Map.of("rules", changed));
         var written = settings.writeAt(config, saved, Map.of(key, changed));
         return Map.of(key, written.get(key), "upload_limit", written.get("upload_limit"));
     }

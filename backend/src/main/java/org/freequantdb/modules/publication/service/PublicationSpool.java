@@ -1,6 +1,6 @@
 package org.freequantdb.modules.publication.service;
 
-import org.freequantdb.modules.query.service.MinuteDayIndex;
+import org.freequantdb.modules.market.service.MinuteDayIndex;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.arrow.memory.RootAllocator;
@@ -301,7 +301,7 @@ public class PublicationSpool {
         if (!overlaps.isEmpty()) rejectOverlaps(db, directory, overlaps, ZoneId.of((String) args.get("timezone")));
         return Map.of("digests", digests, "rows", total, "groups", groups,
                 "counts", counts, "symbols", List.copyOf(symbols),
-                "minute_index", minuteIndex.handle("minute_index.encode", Map.of("groups", groups)));
+                "minute_index", minuteIndex.encode(Map.of("groups", groups)));
     }
 
     private void writeManifest(Path directory, Map<String, Object> result) throws IOException {

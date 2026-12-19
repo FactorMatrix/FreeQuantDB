@@ -98,7 +98,7 @@ final class EasyTierIsolatedFiles {
         args.put("data", peer);
         args.put("subnet", subnet);
         args.put("local", local);
-        return routes.handle("overlay.peer_file", args);
+        return routes.overlayPeerFile(args);
     }
 
     String config(Map<String, Object> profile, String iface, String hostname, Object db, Object dhcp) throws IOException {
@@ -112,7 +112,7 @@ final class EasyTierIsolatedFiles {
         args.put("credentialFile", db);
         args.put("dhcp", dhcp);
         args.put("hostname", hostname);
-        return (String) config.handle("easytier.config_isolated", args);
+        return (String) config.configIsolated(args);
     }
 
     private Map<String, Object> auth(Path path, String field) {

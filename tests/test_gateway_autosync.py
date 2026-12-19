@@ -1,16 +1,11 @@
 """Exercise scheduled catalog updates with real detached workers and loopback BT peers."""
 
-from contextlib import contextmanager
 from pathlib import Path
 import json
-import os
-import signal
 import subprocess
 import sys
 import time
 
-import httpx
-import pytest
 
 from fqdb.bt.torrents import torrent_cache_path
 from fqdb.publish.catalog import export_public_catalog
@@ -31,24 +26,6 @@ def cli(client, *args):
     return json.loads(result.stdout)
 
 
-@contextmanager
-def gateway_terminal(client, root):
-    log = root / "SYNTHETIC-gateway-console.log"
-    with log.open("w") as console:
-        process = subprocess.Popen(
-            [sys.executable, "-m", "fqdb", "gateway", "--no-browser", "-d", str(client.config.root)],
-            stdout=console,
-            stderr=subprocess.STDOUT,
-        )
-    try:
-        wait_for(lambda: log.read_text().startswith("FQDB gateway: "))
-        yield process, wait_for(client.endpoint)
-    finally:
-        if process.poll() is None:
-            process.send_signal(signal.SIGINT)
-            process.wait(timeout=15)
-
-
 def subscription(client):
     return client.get("/api/status")["subscriptions"][0]
 
@@ -60,11 +37,11 @@ def share_ready(client, *identities):
     return set(identities) <= seeding - unfinished
 
 
-@pytest.mark.skipif(os.name == "nt", reason="Closing the CLI terminal uses POSIX SIGINT")
-def test_autosync_waits_without_gateway_and_seeds_original_and_revised_packages(data_root):
+def test_resident_autosync_updates_without_browser_and_seeds_original_and_revised_packages(data_root):
     publisher, schema, source = setup_store(data_root / "SYNTHETIC-publisher")
     origin = Client(publisher.root)
     receiver = Client(loopback_config(data_root / "SYNTHETIC-receiver").root)
+    receiver.config.update(seed_old_versions=True)
     requested = publisher.entries(schema.id, "1d", DAYS[1], DAYS[1])[0]
     unrelated = publisher.entries(schema.id, "1d", DAYS[0], DAYS[0])[0]
     catalog = data_root / "SYNTHETIC-mirror"
@@ -86,17 +63,10 @@ def test_autosync_waits_without_gateway_and_seeds_original_and_revised_packages(
             DAYS[1],
         )
         assert setting["download"] is True
-        assert receiver.endpoint() is None
-
-        with gateway_terminal(receiver, data_root) as (terminal, endpoint):
-            first = wait_for(lambda: subscription(receiver)["body"].get("last_check"))
-            assert subscription(receiver)["body"]["last_result"]["task_ids"] == []
-            assert receiver.get("/api/status")["transfers"] == []
-            with httpx.Client(trust_env=False, timeout=3) as http:
-                assert http.get(endpoint["url"] + "/").status_code == 200
-                terminal.send_signal(signal.SIGINT)
-                assert terminal.wait(timeout=15) == 0
-                assert http.get(endpoint["url"] + "/").status_code == 403
+        endpoint = receiver.ensure()
+        first = wait_for(lambda: subscription(receiver)["body"].get("last_check"))
+        assert subscription(receiver)["body"]["last_result"]["task_ids"] == []
+        assert not receiver.get("/api/status")["transfers"]
 
         export_public_catalog(publisher, catalog)
         wait_for(lambda: share_ready(receiver, requested.info_hash), timeout=28)
@@ -104,14 +74,16 @@ def test_autosync_waits_without_gateway_and_seeds_original_and_revised_packages(
         wait_for(lambda: subscription(receiver)["body"]["last_check"] > first)
         installed = Store(receiver.config.root)
         assert [task["id"] for task in installed.tasks()] == [requested.info_hash]
-        assert installed.task(requested.info_hash)["body"]["entry"]["magnet"] == requested.magnet
-        assert installed.task(requested.info_hash)["body"]["origin"] == "subscription"
+        assert installed._storage("storage.task_get", id=requested.info_hash)["body"]["entry"]["magnet"] == requested.magnet
+        assert installed._storage("storage.task_get", id=requested.info_hash)["body"]["origin"] == "subscription"
         old_file = immutable_file(receiver.config.root, requested)
         old_meta = torrent_cache_path(receiver.config.root, requested)
         old_content, old_metadata = old_file.read_bytes(), old_meta.read_bytes()
 
         sample_frame(days=[DAYS[1]], correction=2).to_csv(source, index=False)
-        revised = origin.call("publish", {"dataset": schema.id, "frequency": "1d", "input_path": str(source)})
+        from fqdb.publish.publisher import Publisher
+        revised = Publisher(publisher).publish(schema.id, "1d", source, version=2)
+        origin.call("provider_start")
         revised_hash = revised["entries"][0]["info_hash"]
         assert revised_hash != requested.info_hash
         export_public_catalog(publisher, catalog)
@@ -143,11 +115,11 @@ def test_autosync_waits_without_gateway_and_seeds_original_and_revised_packages(
 
         cli(receiver, "service", "stop")
         wait_for(lambda: stopped(receiver))
-        assert subscription(receiver)["body"]["last_check"] == saved["body"]["last_check"]
+        assert installed._storage("registry.subscription", id=saved["id"])["body"]["last_check"] == saved["body"]["last_check"]
         assert receiver.endpoint() is None
         with gateway_session(receiver):
             wait_for(
-                lambda: subscription(receiver)["body"]["last_check"] > saved["body"]["last_check"], timeout=8
+                lambda: subscription(receiver)["body"]["last_check"] > saved["body"]["last_check"], timeout=22
             )
             wait_for(lambda: share_ready(receiver, revised_hash))
             assert receiver.endpoint()["pid"] != endpoint["pid"]
@@ -165,7 +137,7 @@ def test_catalog_only_subscription_uses_default_interval_and_never_downloads_wit
     receiver.call("source", {"source": str(mirror(publisher.root))})
     try:
         assert cli(receiver, "subscribe", "--download")["download"] is False
-        assert receiver.endpoint() is None
+        assert receiver.endpoint() is not None
         with gateway_session(receiver):
             wait_for(lambda: subscription(receiver)["body"].get("last_check"))
         saved = subscription(receiver)

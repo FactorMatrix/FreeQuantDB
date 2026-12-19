@@ -1,6 +1,6 @@
 package org.freequantdb.modules.download.service;
 
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -11,21 +11,25 @@ import java.util.Set;
 import org.springframework.stereotype.Service;
 
 @Service
-public class TorrentPolicy implements ManagementDomain {
-    @Override
-    public Set<String> operations() {
-        return Set.of("bt.discovery", "bt.seed_lookup", "bt.download_lookup", "bt.metadata_guard");
+public class TorrentPolicy {
+
+    @SdkOperation("bt.discovery")
+    public Object btDiscovery(Map<String, Object> args) {
+        return discovery(args);
     }
 
-    @Override
-    public Object handle(String operation, Map<String, Object> args) {
-        return switch (operation) {
-            case "bt.discovery" -> discovery(args);
-            case "bt.seed_lookup" -> seedLookup(args);
-            case "bt.download_lookup" -> downloadLookup(args);
-            case "bt.metadata_guard" -> metadataGuard(args);
-            default -> throw new IllegalArgumentException("Unknown BitTorrent policy operation");
-        };
+    @SdkOperation("bt.seed_lookup")
+    public Object btSeedLookup(Map<String, Object> args) {
+        return seedLookup(args);
+    }
+
+    @SdkOperation("bt.download_lookup")
+    public Object btDownloadLookup(Map<String, Object> args) {
+        return downloadLookup(args);
+    }
+
+    public Object btMetadataGuard(Map<String, Object> args) {
+        return metadataGuard(args);
     }
 
     private static boolean enabled(Map<String, Object> row, String key) {

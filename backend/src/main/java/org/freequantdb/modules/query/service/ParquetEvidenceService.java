@@ -1,13 +1,11 @@
 package org.freequantdb.modules.query.service;
 
-import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.modules.market.service.MinuteDayIndex;
+
 import org.freequantdb.infrastructure.parquet.ParquetAccess;
 import org.freequantdb.infrastructure.parquet.ParquetJson;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
-import org.freequantdb.modules.publication.service.PublicationInputs;
+import org.freequantdb.modules.catalog.service.PublicationInputs;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import jakarta.annotation.PreDestroy;
 import org.apache.arrow.vector.types.pojo.Field;
 import org.apache.parquet.example.data.simple.convert.GroupRecordConverter;
 import org.apache.parquet.hadoop.ParquetFileReader;
@@ -18,7 +16,6 @@ import org.apache.parquet.schema.Type;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -26,44 +23,18 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.TreeMap;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 /** Read local package evidence once, projecting only the two keys for a deep inspection. */
 @Service
-public class ParquetEvidenceService implements ManagementDomain {
-    private final ObjectMapper mapper;
-    private final AsyncOperations jobs;
+public class ParquetEvidenceService {
     private final MinuteDayIndex minuteIndex;
     private final PublicationInputs publication;
-    private final ExecutorService readers = Executors.newFixedThreadPool(2);
 
-    public ParquetEvidenceService(ObjectMapper mapper, AsyncOperations jobs, MinuteDayIndex minuteIndex,
-                                  PublicationInputs publication) {
-        this.mapper = mapper;
-        this.jobs = jobs;
+    public ParquetEvidenceService(MinuteDayIndex minuteIndex, PublicationInputs publication) {
         this.minuteIndex = minuteIndex;
         this.publication = publication;
     }
-
-    @Override
-    public Set<String> operations() { return Set.of("parquet.evidence", "parquet.statistics"); }
-
-    @Override
-    public Object handle(String operation, Map<String, Object> args) {
-        return jobs.submit(readers, () -> {
-            try {
-                var request = mapper.convertValue(args, Request.class);
-                return operation.equals("parquet.evidence") ? inspect(request) : statistics(request);
-            } catch (IOException error) {
-                throw new UncheckedIOException(error.getMessage(), error);
-            }
-        });
-    }
-
-    @PreDestroy void close() { readers.shutdownNow(); }
 
     record Request(String path, List<String> fields, String instrument, String time, boolean deep, boolean minute,
                    String first, String last) {}
@@ -120,7 +91,7 @@ public class ParquetEvidenceService implements ManagementDomain {
     }
 
     private void validate(Request in, MessageType physical, List<String> names, Map<String, Field> arrow) {
-        publication.handle("publication.schema", Map.of("expected", in.fields(), "actual", names,
+        publication.publicationSchema(Map.of("expected", in.fields(), "actual", names,
                 "strings", physical.containsField(in.instrument())
                         && ParquetAccess.stringKey(physical.getType(in.instrument()), arrow.get(in.instrument())),
                 "dates", physical.containsField(in.time()) && ParquetAccess.timeKey(physical.getType(in.time()), arrow.get(in.time()))));
@@ -138,7 +109,7 @@ public class ParquetEvidenceService implements ManagementDomain {
             var arrow = ParquetAccess.arrowFields(reader.getFileMetaData());
             validate(in, physical, names, arrow);
             var scan = coverage(reader, physical, arrow, in, true);
-            var stats = publication.handle("publication.statistics", Map.of(
+            var stats = publication.publicationStatistics(Map.of(
                     "counts", scan.counts(), "empty_instrument", scan.emptyKey(), "instruments", scan.instruments(),
                     "rows", reader.getRecordCount()));
             return Map.of("statistics", stats, "counts", scan.counts());
@@ -161,7 +132,7 @@ public class ParquetEvidenceService implements ManagementDomain {
             String raw = reader.getFileMetaData().getKeyValueMetaData().get("fqdb.trading_day_row_groups.v1");
             if (raw == null && publishing) throw new IOException("Minute Parquet requires a trading-day row-group index");
             if (raw != null) {
-                var decoded = (Map<?, ?>) minuteIndex.handle("minute_index.decode", Map.of(
+                var decoded = (Map<?, ?>) minuteIndex.decode(Map.of(
                         "raw", raw, "count", reader.getRowGroups().size(), "first", in.first(), "last", in.last()));
                 decoded.forEach((day, indexes) -> {
                     long rows = ((List<?>) indexes).stream()

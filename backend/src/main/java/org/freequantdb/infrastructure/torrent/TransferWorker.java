@@ -1,13 +1,16 @@
 package org.freequantdb.infrastructure.torrent;
 
+import java.util.concurrent.CompletableFuture;
+
 import org.freequantdb.common.jobs.AsyncOperations;
-import org.freequantdb.infrastructure.sqlite.SnapshotFiles;
+import org.freequantdb.modules.storage.service.SnapshotFiles;
 import org.freequantdb.infrastructure.sqlite.WorkerRoot;
-import org.freequantdb.interfaces.sdk.JobScheduler;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.modules.jobs.JobScheduler;
+import org.freequantdb.common.SdkOperation;
+import org.freequantdb.modules.download.dto.TaskCommand;
 import org.freequantdb.modules.download.repository.TaskStorage;
 import org.freequantdb.modules.download.service.DownloadManagement;
-import org.freequantdb.modules.seeding.service.SeedingManagement;
+import org.freequantdb.modules.transfer.service.SeedingManagement;
 
 import org.springframework.stereotype.Service;
 
@@ -19,11 +22,10 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 /** Drives native metadata admission and persists one coherent batch of download progress. */
 @Service
-public class TransferWorker implements ManagementDomain {
+public class TransferWorker {
     private final TorrentSessions sessions;
     private final TaskStorage storage;
 
@@ -41,52 +43,57 @@ public class TransferWorker implements ManagementDomain {
         this.snapshots = snapshots;
     }
 
-    @Override public Set<String> operations() {
-        return Set.of("downloads.selected_states", "downloads.advance_session", "downloads.task_views",
-                "downloads.fail_attempt", "downloads.control_attempt", "downloads.run_queue", "seeding.verify_start", "seeding.verify_wait");
-    }
-
-    @Override public Object handle(String operation, Map<String, Object> args) {
+    @SdkOperation("downloads.selected_states")
+    public Object selectedStates(Map<String, Object> args) {
         String id = (String) args.get("session");
-        if (operation.equals("downloads.selected_states")) {
-            if (!(args.get("ids") instanceof List<?> ids) || !ids.stream().allMatch(String.class::isInstance))
-                throw new IllegalArgumentException("Expected a list of transfer task IDs");
-            if (ids.isEmpty()) return List.of();
-            // Finish SQLite I/O before taking the session lock. Preserve caller order and duplicates.
-            var rows = (List<?>)storage.handle("storage.task_by_ids", Map.of("path",args.get("path"),"ids",ids));
-            var records = new HashMap<Object,Object>();
-            for (Object row : rows) records.put(((Map<?,?>)row).get("id"),row);
-            if (!records.keySet().containsAll(ids))
-                throw new IllegalArgumentException("Selected transfer task no longer exists");
-            var view = new HashMap<>(args);
-            view.put("tasks",ids.stream().map(records::get).toList());
-            return id == null ? taskViews(null,view) : sessions.withSession(id, session -> taskViews(session,view));
-        }
-        if (operation.equals("downloads.advance_session")) {
-            var progress = sessions.withSession(id, session -> observe(session,args));
-            if (((List<?>)progress.get("failures")).isEmpty() && ((List<?>)progress.get("completed")).isEmpty()) {
-                var unchanged = new HashMap<>(progress);
-                unchanged.put("ready",true);
-                return unchanged;
-            }
-            var root = new WorkerRoot(Path.of((String)args.get("root")));
-            root.requireDatabase(Path.of((String)args.get("path")));
-            return io.submit(() -> settle(id,root,args,progress));
-        }
-        if (operation.equals("seeding.verify_wait")) return io.submit(() -> awaitSeed(id, (String) args.get("id")));
-        if (id == null) return dispatch(operation, args, null);
-        return sessions.withSession(id, session -> dispatch(operation, args, session));
+        if (!(args.get("ids") instanceof List<?> ids) || !ids.stream().allMatch(String.class::isInstance))
+            throw new IllegalArgumentException("Expected a list of transfer task IDs");
+        if (ids.isEmpty()) return List.of();
+        // Finish SQLite I/O before taking the session lock. Preserve caller order and duplicates.
+        var rows = (List<?>)storage.taskByIds(Map.of("path",args.get("path"),"ids",ids));
+        var records = new HashMap<Object,Object>();
+        for (Object row : rows) records.put(((Map<?,?>)row).get("id"),row);
+        if (!records.keySet().containsAll(ids))
+            throw new IllegalArgumentException("Selected transfer task no longer exists");
+        var view = new HashMap<>(args);
+        view.put("tasks",ids.stream().map(records::get).toList());
+        return id == null ? taskViews(null,view) : sessions.withSession(id, session -> taskViews(session,view));
     }
 
-    private Object dispatch(String operation, Map<String, Object> args, TorrentSession session) {
-        return switch (operation) {
-            case "downloads.task_views" -> taskViews(session, args);
-            case "downloads.run_queue" -> runQueue(session, args);
-            case "seeding.verify_start" -> verifySeed(session, args);
-            case "downloads.fail_attempt" -> failAttempt(session, args);
-            case "downloads.control_attempt" -> controlAttempt(session, args);
-            default -> throw new IllegalArgumentException("Unknown transfer worker operation");
-        };
+    public CompletableFuture<Map<String, Object>> advanceSession(Map<String, Object> args) {
+        String id = (String) args.get("session");
+        var progress = sessions.withSession(id, session -> observe(session,args));
+        if (((List<?>)progress.get("failures")).isEmpty() && ((List<?>)progress.get("completed")).isEmpty()) {
+            return CompletableFuture.completedFuture(progress);
+        }
+        var root = new WorkerRoot(Path.of((String)args.get("root")));
+        root.requireDatabase(Path.of((String)args.get("path")));
+        return io.submit(() -> settle(id,root,args,progress));
+    }
+
+    public Object downloadsTaskViews(Map<String, Object> args) {
+        String id = (String) args.get("session");
+        return id == null ? taskViews(null, args) : sessions.withSession(id, session -> taskViews(session, args));
+    }
+
+    public Object downloadsFailAttempt(Map<String, Object> args) {
+        String id = (String) args.get("session");
+        return id == null ? failAttempt(null, args) : sessions.withSession(id, session -> failAttempt(session, args));
+    }
+
+    public record ControlResult(boolean authorize, Map<String, Object> task) {}
+
+    public ControlResult control(String database, String sessionId, String taskId,
+                                 TaskCommand.Operation operation, boolean authorized) {
+        var change = downloads.control(operation);
+        return sessionId == null ? controlAttempt(null, database, taskId, change, authorized)
+                : sessions.withSession(sessionId, session -> controlAttempt(session, database, taskId, change, authorized));
+    }
+
+    @SdkOperation("downloads.run_queue")
+    public Object downloadsRunQueue(Map<String, Object> args) {
+        String id = (String) args.get("session");
+        return id == null ? runQueue(null, args) : sessions.withSession(id, session -> runQueue(session, args));
     }
 
     /** Run file acceptance outside the native session lock. Return only changes to adapter handles. */
@@ -209,7 +216,7 @@ public class TransferWorker implements ManagementDomain {
     private Map<String, Object> runQueue(TorrentSession session, Map<String, Object> args) {
         var query = new HashMap<String, Object>(args);
         query.put("pending", List.copyOf(session.metadataLookups()));
-        var page = (Map<String, Object>) storage.handle("storage.task_queue", query);
+        var page = (Map<String, Object>) storage.taskQueue(query);
         if (Boolean.TRUE.equals(page.get("need_authorization"))) return page;
         int slots = ((Number) page.get("slots")).intValue();
         var outcomes = new ArrayList<Map<String, Object>>();
@@ -242,7 +249,7 @@ public class TransferWorker implements ManagementDomain {
                 } else if (Boolean.TRUE.equals(action.get("pending"))) waiting.add(id);
             }
             if (!page.containsKey("cursor") || slots == 0 && !Boolean.TRUE.equals(page.get("tail_required"))) break;
-            page = (Map<String, Object>) storage.handle("storage.task_queue_page", Map.of("path", args.get("path"),
+            page = (Map<String, Object>) storage.taskQueuePage(Map.of("path", args.get("path"),
                     "owner", args.get("owner"), "generation", page.get("generation"), "cursor", page.get("cursor"),
                     "slots", slots));
         }
@@ -256,11 +263,11 @@ public class TransferWorker implements ManagementDomain {
 
     @SuppressWarnings("unchecked")
     private Map<String, Object> stored(Map<String, Object> args, String id) {
-        return (Map<String, Object>) storage.handle("storage.task_get", Map.of("path", args.get("path"), "id", id));
+        return (Map<String, Object>) storage.taskGet(Map.of("path", args.get("path"), "id", id));
     }
 
     private void update(Map<String, Object> args, String id, Map<String, Object> values) {
-        storage.handle("storage.task_set", Map.of("path", args.get("path"), "id", id, "values", values));
+        storage.taskSet(Map.of("path", args.get("path"), "id", id, "values", values));
     }
 
     @SuppressWarnings("unchecked")
@@ -270,13 +277,12 @@ public class TransferWorker implements ManagementDomain {
         var body = (Map<String, Object>) task.get("body");
         boolean pending = session.valid(id) && session.pending(id);
         String preparation = session.preparation(id);
-        var job = !pending && preparation != null ? (Map<?, ?>) jobs.handle("jobs.scheduler_get",
-                Map.of("scheduler", scheduler, "id", preparation)) : Map.of();
+        var job = !pending && preparation != null ? jobs.get(scheduler, preparation) : Map.of();
         var facts = new HashMap<String, Object>();
         facts.put("metadata_pending", pending);
         facts.put("has_preparation", preparation != null);
         facts.put("job_status", job.get("status"));
-        var decision = (String) downloads.handle("downloads.begin", facts);
+        var decision = (String) downloads.downloadsBegin(facts);
         var values = new LinkedHashMap<String, Object>();
         values.put("reason", null);
         if (decision.equals("wait")) return Map.of("action", "wait");
@@ -284,8 +290,7 @@ public class TransferWorker implements ManagementDomain {
             throw new IllegalArgumentException(job.get("error") == null ? "Transfer preparation cancelled" : (String) job.get("error"));
         }
         if (decision.equals("submit_preparation")) {
-            var submitted = (Map<?, ?>) jobs.handle("jobs.scheduler_submit", Map.of("scheduler", scheduler,
-                    "kind", "transfer_prepare", "args", body));
+            var submitted = jobs.submit(scheduler, JobScheduler.Kind.transfer_prepare, body);
             values.put("status", "preparing");
             update(args, id, values);
             session.preparing(id,(String)submitted.get("job_id"));
@@ -323,7 +328,7 @@ public class TransferWorker implements ManagementDomain {
             session.remove(id);
             return Map.of("removed", true, "finished", false);
         }
-        var decision = (Map<?, ?>) downloads.handle("downloads.failure", Map.of("retry", args.get("retry"),
+        var decision = (Map<?, ?>) downloads.downloadsFailure(Map.of("retry", args.get("retry"),
                 "attempts", task.get("attempts"), "max_retries", args.get("max_retries"), "timestamp", args.get("timestamp"),
                 "retry_interval", args.get("retry_interval")));
         boolean finished = !Boolean.TRUE.equals(decision.get("retry"));
@@ -333,22 +338,20 @@ public class TransferWorker implements ManagementDomain {
         return Map.of("removed", remove, "finished", finished);
     }
 
-    private Map<String, Object> controlAttempt(TorrentSession session, Map<String, Object> args) {
-        String id = (String) args.get("id");
+    private ControlResult controlAttempt(TorrentSession session, String database, String id,
+                                         DownloadManagement.Transition decision, boolean authorized) {
+        Map<String, Object> args = Map.of("path", database);
         if (stored(args, id) == null) throw new IllegalArgumentException("Unknown task");
-        var decision = (Map<?, ?>) downloads.handle("downloads.control", args);
-        boolean authorize = Boolean.TRUE.equals(decision.get("authorize"));
         var values = new LinkedHashMap<String, Object>();
-        values.put("status", decision.get("status"));
-        if (authorize) {
-            if (!Boolean.TRUE.equals(args.get("authorized"))) storage.handle("storage.task_resume", Map.of(
-                    "path", args.get("path"), "ids", List.of(id), "transition", downloads.handle("downloads.resume", Map.of())));
+        values.put("status", decision.status());
+        if (decision.authorize()) {
+            if (!authorized) storage.resume(database, List.of(id), downloads.resumeTransition());
             values.put("reason", null);
             values.put("attempts", 0);
         }
         if (session != null) session.remove(id);
         update(args, id, values);
-        return Map.of("authorize", authorize, "task", stored(args, id));
+        return new ControlResult(decision.authorize(), stored(args, id));
     }
 
     @SuppressWarnings("unchecked")
@@ -432,7 +435,7 @@ public class TransferWorker implements ManagementDomain {
         var completed = new ArrayList<Map<String, Object>>();
         if (!rows.isEmpty()) {
             var argsForStorage = Map.of("path", args.get("path"), "peer_timeout", args.get("peer_timeout"), "rows", (Object) rows);
-            var decisions = (List<?>) storage.handle("storage.task_observe", argsForStorage);
+            var decisions = (List<?>) storage.taskObserve(argsForStorage);
             for (Object value : decisions) {
                 var decision = (Map<?, ?>) value;
                 String id = (String) decision.get("id");
@@ -457,7 +460,7 @@ public class TransferWorker implements ManagementDomain {
         var ids = states.entrySet().stream().filter(row -> session.pending(row.getKey()) && Boolean.TRUE.equals(row.getValue().get("has_metadata")))
                 .map(Map.Entry::getKey).toList();
         if (ids.isEmpty()) return Map.of();
-        var tasks = (List<?>) storage.handle("storage.task_by_ids", Map.of("path", database, "ids", ids));
+        var tasks = (List<?>) storage.taskByIds(Map.of("path", database, "ids", ids));
         var manifests = new HashMap<String, TorrentSession.Manifest>();
         for (Object item : tasks) {
             var task = (Map<?, ?>) item;

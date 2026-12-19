@@ -1,11 +1,15 @@
 package org.freequantdb.modules.query.service;
 
+import java.util.concurrent.CompletableFuture;
+
+import org.freequantdb.modules.market.service.MarketDefinitions;
+
 import org.freequantdb.common.jobs.AsyncOperations;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.catalog.service.LocalCatalogFiles;
 import org.freequantdb.modules.query.dto.SdkRequests;
 import org.freequantdb.modules.query.vo.MarketRegistryView;
-import org.freequantdb.modules.storage.model.LocalFileEvidence;
+import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 import org.freequantdb.modules.storage.repository.RegistryStorage;
 
 import org.springframework.stereotype.Service;
@@ -18,7 +22,7 @@ import java.util.*;
 /** Validate, plan and read an SDK request; cross the worker boundary only when a transfer is necessary. */
 @Service
 @SuppressWarnings("unchecked")
-public final class SdkMarket implements ManagementDomain {
+public final class SdkMarket {
     private final RegistryStorage registry;
     private final MarketRegistryView contracts;
     private final MarketDefinitions definitions;
@@ -41,14 +45,35 @@ public final class SdkMarket implements ManagementDomain {
         this.jobs = jobs;
     }
 
-    public Set<String> operations() { return Set.of("sdk.load", "sdk.download", "sdk.schema", "sdk.records"); }
+    @SdkOperation("sdk.load")
+    public CompletableFuture<Map<String,Object>> sdkLoad(Map<String,Object> args) {
+        return submit(() -> run(args, Output.ARROW));
+    }
 
-    public Object handle(String operation, Map<String,Object> args) {
+    @SdkOperation("sdk.download")
+    public CompletableFuture<Map<String,Object>> sdkDownload(Map<String,Object> args) {
+        return submit(() -> run(args, Output.PLAN));
+    }
+
+    @SdkOperation("sdk.schema")
+    public CompletableFuture<Map<String,Object>> sdkSchema(Map<String,Object> args) {
+        return submit(() -> Map.of("value", schema(args)));
+    }
+
+    public CompletableFuture<Map<String,Object>> sdkRecords(Map<String,Object> args) {
+        return submit(() -> run(args, Output.RECORDS));
+    }
+
+    private enum Output { PLAN, ARROW, RECORDS }
+
+    @FunctionalInterface
+    private interface Request {
+        Map<String,Object> execute() throws IOException;
+    }
+
+    private CompletableFuture<Map<String,Object>> submit(Request request) {
         return jobs.submit(() -> {
-            try {
-                if (operation.equals("sdk.schema")) return Map.of("value", schema(args));
-                return run(args, !operation.equals("sdk.download"), operation.equals("sdk.records"));
-            }
+            try { return request.execute(); }
             catch (IOException e) { throw new UncheckedIOException(e.getMessage(), e); }
         });
     }
@@ -57,7 +82,7 @@ public final class SdkMarket implements ManagementDomain {
         Path root = Path.of((String) args.get("root")).toRealPath();
         String id = (String) args.get("dataset");
         var db = LocalFileEvidence.checked(root, ".state/state/index.sqlite3");
-        var body = (Map<String,Object>) registry.handle("registry.dataset", Map.of("path", db.toString(), "id", id));
+        var body = (Map<String,Object>) registry.registryDataset(Map.of("path", db.toString(), "id", id));
         if (body == null) throw new IllegalArgumentException("Unregistered dataset: " + id);
         for (String frequency : (List<String>) body.get("frequencies")) {
             var declaration = catalog.declaration(root, id + "/" + frequency);
@@ -67,7 +92,8 @@ public final class SdkMarket implements ManagementDomain {
         return body;
     }
 
-    private Map<String,Object> run(Map<String,Object> args, boolean load, boolean records) throws IOException {
+    private Map<String,Object> run(Map<String,Object> args, Output output) throws IOException {
+        boolean load = output != Output.PLAN;
         Path root = Path.of((String)args.get("root")).toRealPath();
         String dataset = (String)args.get("dataset"), frequency = (String)args.get("frequency");
         var db = LocalFileEvidence.checked(root, ".state/state/index.sqlite3");
@@ -80,7 +106,7 @@ public final class SdkMarket implements ManagementDomain {
             recheck = !((List<?>)previous.get("task_ids")).isEmpty();
         }
 
-        var schema = (Map<String,Object>)registry.handle("registry.dataset", Map.of("path",db.toString(),"id",dataset));
+        var schema = (Map<String,Object>)registry.registryDataset(Map.of("path",db.toString(),"id",dataset));
         if (schema == null) schema = (Map<String,Object>)args.get("fallback");
         if (schema == null) schema = definitions.defaultBody(dataset);
         var overrides = (Map<String,Map<String,String>>)args.getOrDefault("patterns", Map.of());
@@ -109,9 +135,9 @@ public final class SdkMarket implements ManagementDomain {
             optional = load && auto && previous == null && frequency.equals("1d") && definitions.supportsLimits((String)criteria.get("asset"))
                     && (fields.contains("limit_up") || fields.contains("limit_down"));
             if (optional) criteria.put("allowed",List.copyOf(definitions.columns("1d",(String)criteria.get("asset"),true).keySet()));
-            selected = (Map<String,Object>)selection.handle("query.select",criteria);
+            selected = (Map<String,Object>)selection.querySelect(criteria);
         } else {
-            selection.handle("query.instruments",args);
+            selection.queryInstruments(args);
         }
 
         Map<String,Object> plan;
@@ -126,14 +152,14 @@ public final class SdkMarket implements ManagementDomain {
         if (!load) return Map.of("value",Map.of("status",policy.get("status"),"task_ids",List.of(),"plan",plan));
         if (optional) {
             criteria.put("allowed",List.copyOf(contract.fields().keySet()));
-            selected = (Map<String,Object>)selection.handle("query.select",criteria);
+            selected = (Map<String,Object>)selection.querySelect(criteria);
         }
         if (policy.get("error") != null) {
             if (plan.get("unindexed") instanceof List<?> periods && !periods.isEmpty())
                 return Map.of("type","data","error","Missing trading-day row-group index for " + periods);
             return Map.of("type","data","error",policy.get("error"));
         }
-        return read(root, dataset, frequency, contract, args, selected, plan, policy, records);
+        return read(root, dataset, frequency, contract, args, selected, plan, policy, output == Output.RECORDS);
     }
 
     private Map<String,Object> read(Path root, String dataset, String frequency, MarketRegistryView.Contract contract,

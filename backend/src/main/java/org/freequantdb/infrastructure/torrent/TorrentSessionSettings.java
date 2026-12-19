@@ -1,5 +1,7 @@
 package org.freequantdb.infrastructure.torrent;
 
+import org.freequantdb.infrastructure.metainfo.TorrentValidation;
+
 import com.frostwire.jlibtorrent.Address;
 import com.frostwire.jlibtorrent.SettingsPack;
 import com.frostwire.jlibtorrent.alerts.Alert;

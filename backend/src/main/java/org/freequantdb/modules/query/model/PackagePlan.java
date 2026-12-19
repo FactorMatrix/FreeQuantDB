@@ -1,7 +1,5 @@
 package org.freequantdb.modules.query.model;
 
-import org.freequantdb.interfaces.sdk.ManagementDomain;
-
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.springframework.stereotype.Service;
@@ -13,15 +11,11 @@ import java.util.*;
  * Plan native catalog inspection first, then select ready and remote packages from its file facts.
  */
 @Service
-public class PackagePlan implements ManagementDomain {
+public class PackagePlan {
     private final ObjectMapper mapper;
 
     public PackagePlan(ObjectMapper mapper) {
         this.mapper = mapper;
-    }
-
-    public Set<String> operations() {
-        return Set.of("query.packageRange", "query.packageEligible", "query.packagePlan");
     }
 
     record Candidate(
@@ -57,13 +51,16 @@ public class PackagePlan implements ManagementDomain {
     record Final(
             List<Candidate> entries, String start, String end, String expected, String preferred) {}
 
-    public Object handle(String operation, Map<String, Object> args) {
-        return switch (operation) {
-            case "query.packageRange" -> scope(mapper.convertValue(args, Range.class));
-            case "query.packageEligible" -> eligible(mapper.convertValue(args, Eligible.class));
-            case "query.packagePlan" -> select(mapper.convertValue(args, Final.class));
-            default -> throw new IllegalArgumentException("Unknown package planning operation");
-        };
+    public Object queryPackagerange(Map<String, Object> args) {
+        return scope(mapper.convertValue(args, Range.class));
+    }
+
+    public Object queryPackageeligible(Map<String, Object> args) {
+        return eligible(mapper.convertValue(args, Eligible.class));
+    }
+
+    public Object queryPackageplan(Map<String, Object> args) {
+        return select(mapper.convertValue(args, Final.class));
     }
 
     private static Set<String> dates(Candidate c, String start, String end) {

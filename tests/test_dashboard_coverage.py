@@ -1,15 +1,14 @@
 from calendar import monthrange
 from datetime import date, timedelta
-from unittest.mock import Mock
 
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
 from fqdb.catalog.magnet_manifest import dataset_path, package_path
-from fqdb.backend.services.core import Owner
+from workbench_http import Resident
 from fqdb.util import atomic_json
-from fqdb.backend.dashboard.coverage import coverage_timeline, dataset_coverage
+from workbench_http import coverage_timeline, calendar_snapshot
 from gateway_helpers import loopback_config
 from test_magnet_web import _description, _index, _open
 
@@ -138,10 +137,10 @@ def test_timeline_promotes_closed_periods_only_with_a_complete_archive():
     ]
 
 
-def test_coverage_api_reads_only_selected_scope_and_never_verifies_payload(data_root, monkeypatch):
+def test_coverage_api_reads_only_selected_scope_and_never_verifies_payload(data_root):
     from workbench_http import checked_calendar
 
-    owner = Owner(loopback_config(data_root / "client"))
+    owner = Resident(loopback_config(data_root / "client"))
     root = owner.store.root
     scope = "xx/stock/financial/events"
     index = root / "catalog" / dataset_path(scope)
@@ -165,7 +164,6 @@ def test_coverage_api_reads_only_selected_scope_and_never_verifies_payload(data_
         atomic_json(root / "catalog" / relative, _description(size=file.stat().st_size))
         atomic_json(root / "catalog" / package_path(scope, "2026"), _description(first="2026-02-01"))
         atomic_json(root / "catalog" / package_path(scope, "202611"), _description(first="2026-11-01"))
-        monkeypatch.setattr(owner.catalogs, "inspect", lambda **kwargs: pytest.fail("calendar must use Java"))
         body = checked_calendar(client, params)
         assert (body["data_dir"], body["window_start"], body["window_end"], body["scope"]) == (
             str(root),
@@ -193,7 +191,7 @@ def test_coverage_api_reads_only_selected_scope_and_never_verifies_payload(data_
         )
         assert client.get(endpoint, params=params | {"month": "0"}).status_code == 400
         assert client.get(endpoint, params=params | {"dataset": "../other"}).status_code == 400
-        journal = owner.catalogs.catalog.journal
+        journal = owner.catalog.journal
         atomic_json(journal, {"display-read-must-leave-transaction-alone": True})
         try:
             assert client.get(endpoint, params=params).status_code == 400
@@ -246,12 +244,7 @@ def test_sparse_local_archive_does_not_mask_missing_day_package():
         "end_date": "2024-04-25",
         "daily_rows": {"2024-04-25": 4},
     }
-    store = Mock(root="/synthetic")
-    store.dataset.return_value.calendars = {
-        "1d": ["2024-02-01", "2024-02-05", "2024-04-19", "2024-04-25", "2024-04-30"]
-    }
-    result = dataset_coverage(store, index, [coarse, day, later], year=2024, month=2)
-    store.entries_by_hash.assert_not_called()
+    result = calendar_snapshot(index, [coarse, day, later], today=date(2026, 1, 1), year=2024, month=2)
     assert len(result["days"]) == 29
     assert result["days"][4] == {
         "period": "20240205",
@@ -262,9 +255,9 @@ def test_sparse_local_archive_does_not_mask_missing_day_package():
     }
     assert result["days"][3]["data_status"] == "no_data"
     assert result["latest_local"] == "2024-04-15" and result["latest_published"] == "2024-04-25"
-    other = dataset_coverage(store, index, [coarse | {"local_hash": "obsolete"}, day, later], year=2024, month=2)
+    other = calendar_snapshot(index, [coarse | {"local_hash": "obsolete"}, day, later], today=date(2026, 1, 1), year=2024, month=2)
     assert other["days"][4]["data_status"] == "data"
-    april = dataset_coverage(store, index, [coarse, day, later], year=2024, month=4)
+    april = calendar_snapshot(index, [coarse, day, later], today=date(2026, 1, 1), year=2024, month=4)
     assert april["days"][18]["data_status"] == april["days"][29]["data_status"] == "no_data"
 
 
@@ -296,9 +289,7 @@ def test_sparse_events_use_calendar_buckets_without_inventing_missing_days():
                 "status": "missing",
             }
         )
-    store = Mock(root="/synthetic")
-    store.dataset.return_value = None
-    result = dataset_coverage(store, index, packages, last_year=2024)
+    result = calendar_snapshot(index, packages, today=date(2026, 1, 1), lastYear=2024)
     assert result["event_dataset"] and result["years"][-1]["counts"] == {"missing": 205}
     assert result["latest_local"] is None and result["latest_published"] == packages[-1]["end_date"]
     assert len(result["months"]) == 12 and len(result["days"]) == 31
@@ -316,9 +307,7 @@ def test_declared_scope_distinguishes_empty_from_missing(kind):
     }
     if kind is not None:
         index["kind"] = kind
-    store = Mock(root="/synthetic")
-    store.dataset.return_value = None
-    body = dataset_coverage(store, index, [], year=2024)
+    body = calendar_snapshot(index, [], today=date(2026, 1, 1), year=2024)
     assert body["event_dataset"] == (kind == "event")
     assert body["year"] == "2024" and body["month"] == "02" and body["latest_published"] is None
     assert [day["data_status"] for day in body["days"][2:7]] == [

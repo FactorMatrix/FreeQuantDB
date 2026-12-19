@@ -1,31 +1,26 @@
 package org.freequantdb.modules.catalog.service;
 
-import org.freequantdb.interfaces.sdk.ManagementDomain;
-
 import java.util.*;
 import org.springframework.stereotype.Service;
 
 /** Plan archive selection from published dates. Only the native owner can enqueue or install files. */
 @Service
-public final class DatasetManagement implements ManagementDomain {
+public final class DatasetManagement {
     private static final List<String> KINDS = List.of("year", "month", "day");
-
-    @Override
-    public Set<String> operations() {
-        return Set.of("dataset.plan", "dataset.source", "dataset.enqueue");
-    }
 
     private record Package(int position, String kind, String path, String start, String end,
                            boolean available, Map<String, Number> daily) {}
 
-    @Override
-    public Object handle(String operation, Map<String, Object> args) {
-        return switch (operation) {
-            case "dataset.plan" -> select(args);
-            case "dataset.source" -> sources(args);
-            case "dataset.enqueue" -> enqueue(args);
-            default -> throw new IllegalArgumentException("Unknown dataset operation");
-        };
+    public Object datasetPlan(Map<String, Object> args) {
+        return select(args);
+    }
+
+    public Object datasetSource(Map<String, Object> args) {
+        return sources(args);
+    }
+
+    public Object datasetEnqueue(Map<String, Object> args) {
+        return enqueue(args);
     }
 
     @SuppressWarnings("unchecked")

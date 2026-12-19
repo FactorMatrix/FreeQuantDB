@@ -1,7 +1,5 @@
 package org.freequantdb.infrastructure.network;
 
-import org.freequantdb.interfaces.sdk.ManagementDomain;
-
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
 
@@ -14,28 +12,31 @@ import java.util.Set;
 
 /** Plan peer configuration changes and EasyTier host/client transitions without touching native processes or credentials. */
 @Service
-public class NetworkManagement implements ManagementDomain {
+public class NetworkManagement {
     private final ObjectMapper mapper;
 
     public NetworkManagement(ObjectMapper mapper) {
         this.mapper = mapper;
     }
 
-    @Override
-    public Set<String> operations() {
-        return Set.of("network.nodes", "network.priority", "network.client", "network.host", "network.client_request");
+    public Object networkNodes(Map<String, Object> args) {
+        return change(mapper.convertValue(args, Change.class), true);
     }
 
-    @Override
-    public Object handle(String operation, Map<String, Object> args) {
-        return switch (operation) {
-            case "network.nodes", "network.priority" ->
-                    change(mapper.convertValue(args, Change.class), operation.equals("network.nodes"));
-            case "network.client" -> client(mapper.convertValue(args, Client.class));
-            case "network.client_request" -> clientRequest(args);
-            case "network.host" -> host(mapper.convertValue(args, Host.class));
-            default -> throw new IllegalArgumentException("Unknown network operation");
-        };
+    public Object networkPriority(Map<String, Object> args) {
+        return change(mapper.convertValue(args, Change.class), false);
+    }
+
+    public Object networkClient(Map<String, Object> args) {
+        return client(mapper.convertValue(args, Client.class));
+    }
+
+    public Object networkHost(Map<String, Object> args) {
+        return host(mapper.convertValue(args, Host.class));
+    }
+
+    public Object networkClientRequest(Map<String, Object> args) {
+        return clientRequest(args);
     }
 
     private record Change(String action, List<Map<String, Object>> current, Map<String, Object> item) {}

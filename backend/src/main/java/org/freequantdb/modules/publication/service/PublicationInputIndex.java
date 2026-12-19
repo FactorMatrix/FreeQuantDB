@@ -1,11 +1,16 @@
 package org.freequantdb.modules.publication.service;
 
+import java.util.concurrent.CompletableFuture;
+
+import org.freequantdb.modules.catalog.service.PublicationInputs;
+import org.freequantdb.modules.catalog.service.PublicationPolicy;
+
 import org.freequantdb.common.jobs.AsyncOperations;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.catalog.model.CatalogManifest;
 import org.freequantdb.modules.catalog.service.CatalogPresentation;
 import org.freequantdb.modules.catalog.service.ScopeBounds;
-import org.freequantdb.modules.query.service.MinuteDayIndex;
+import org.freequantdb.modules.market.service.MinuteDayIndex;
 
 import static org.freequantdb.modules.catalog.model.CatalogManifest.require;
 
@@ -24,7 +29,7 @@ import java.util.*;
  * codec.
  */
 @Service
-public class PublicationInputIndex implements ManagementDomain {
+public class PublicationInputIndex {
     private static final int DAY_BUFFER = 32768, TOTAL_BUFFER = 8 * 1024 * 1024;
     private final PublicationInputs inputs;
     private final MinuteDayIndex minutes;
@@ -37,13 +42,8 @@ public class PublicationInputIndex implements ManagementDomain {
         this.jobs = jobs;
     }
 
-    @Override
-    public Set<String> operations() {
-        return Set.of("publication.input_index");
-    }
-
-    @Override
-    public Object handle(String op, Map<String, Object> args) {
+    @SdkOperation("publication.input_index")
+    public CompletableFuture<Map<String,Object>> inputIndex(Map<String, Object> args) {
         return jobs.submit(
                 () -> {
                     try {
@@ -56,7 +56,7 @@ public class PublicationInputIndex implements ManagementDomain {
 
     private List<String> index(Map<String, Object> args) throws IOException {
         String format = (String) args.get("format");
-        String mode = (String) inputs.handle("publication.index_source", args);
+        String mode = (String) inputs.publicationIndexSource(args);
         Path directory = Path.of((String) args.get("directory")).toRealPath();
         var sizes =
                 PublicationPolicy.<Number>list(args, "sizes").stream()
@@ -83,9 +83,7 @@ public class PublicationInputIndex implements ManagementDomain {
                         mode.equals("groups")
                                 ? CatalogPresentation.object(args, "group_proof")
                                 : CatalogManifest.map(
-                                        minutes.handle(
-                                                "minute_index.decode",
-                                                Map.of(
+                                        minutes.decode(Map.of(
                                                         "raw",
                                                         args.get("embedded_index"),
                                                         "count",

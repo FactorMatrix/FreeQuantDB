@@ -1,10 +1,12 @@
 package org.freequantdb.modules.catalog.service;
 
+import java.util.concurrent.CompletableFuture;
+
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.infrastructure.filesystem.FileOperations;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.catalog.model.CatalogManifest;
-import org.freequantdb.modules.storage.model.LocalFileEvidence;
+import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -26,7 +28,7 @@ import static org.freequantdb.modules.catalog.service.CatalogPresentation.object
 
 /** Read currently visible descriptor files; an interrupted catalog transaction never produces a mixed reply. */
 @Service
-public class LocalCatalogFiles implements ManagementDomain {
+public class LocalCatalogFiles {
     private static final String CHANGING = "磁力目录正在更新，请稍后刷新。";
     private final ObjectReader reader;
     private final CatalogSyncPolicy policy;
@@ -39,25 +41,60 @@ public class LocalCatalogFiles implements ManagementDomain {
         this.jobs = jobs;
     }
 
-    @Override public Set<String> operations() {
-        return Set.of("catalog.read_index", "catalog.read_indexes", "catalog.read_range",
-                "catalog.read_package", "catalog.read_source", "catalog.read_scope", "catalog.component_record");
+    @SdkOperation("catalog.read_index")
+    public CompletableFuture<Map<String,Object>> readIndex(Map<String, Object> args) {
+        return localCatalogFiles(Step.READ_INDEX, args);
     }
 
-    @Override public Object handle(String operation, Map<String, Object> args) {
+    @SdkOperation("catalog.read_indexes")
+    public CompletableFuture<Map<String,Object>> readIndexes(Map<String, Object> args) {
+        return localCatalogFiles(Step.READ_INDEXES, args);
+    }
+
+    @SdkOperation("catalog.read_range")
+    public CompletableFuture<Map<String,Object>> readRange(Map<String, Object> args) {
+        return localCatalogFiles(Step.READ_RANGE, args);
+    }
+
+    @SdkOperation("catalog.read_package")
+    public CompletableFuture<Map<String,Object>> readPackage(Map<String, Object> args) {
+        return localCatalogFiles(Step.READ_PACKAGE, args);
+    }
+
+    @SdkOperation("catalog.read_source")
+    public CompletableFuture<Map<String,Object>> readSource(Map<String, Object> args) {
+        return localCatalogFiles(Step.READ_SOURCE, args);
+    }
+
+    @SdkOperation("catalog.read_scope")
+    public CompletableFuture<Map<String,Object>> readScope(Map<String, Object> args) {
+        return localCatalogFiles(Step.READ_SCOPE, args);
+    }
+
+    @SdkOperation("catalog.component_record")
+    public CompletableFuture<Map<String,Object>> componentRecord(Map<String, Object> args) {
+        return localCatalogFiles(Step.COMPONENT_RECORD, args);
+    }
+
+    private enum Step {
+        READ_INDEX, READ_INDEXES, READ_RANGE, READ_PACKAGE,
+        READ_SOURCE, READ_SCOPE, COMPONENT_RECORD
+    }
+
+    private CompletableFuture<Map<String,Object>> localCatalogFiles(Step operation, Map<String, Object> args) {
         return jobs.submit(() -> {
             try {
                 Path root = Path.of((String) args.get("root")).toAbsolutePath().normalize();
                 var before = stamp(root);
                 String scope = (String) args.get("scope"), primary = (String) args.get("primary");
                 Object answer = switch (operation) {
-                    case "catalog.read_index" -> index(root, indexPath(scope), primary);
-                    case "catalog.component_record" -> records(root).get((String) args.get("path"));
-                    case "catalog.read_source" -> source(root, indexPath(scope));
-                    case "catalog.read_package" -> visiblePackage(root, (String) args.get("path"));
-                    case "catalog.read_range" -> range(root, scope, primary, args);
-                    case "catalog.read_indexes" -> indexes(root, primary, new ArrayList<>());
-                    case "catalog.read_scope" -> queryIndex(root, primary, args);
+                    case READ_INDEX -> index(root, indexPath(scope), primary);
+                    case COMPONENT_RECORD -> records(root).get((String) args.get("path"));
+                    case READ_SOURCE -> source(root, indexPath(scope));
+                    case READ_PACKAGE -> visiblePackage(root, (String) args.get("path"));
+                    case READ_RANGE -> range(root, scope, primary, args);
+                    case READ_INDEXES -> indexes(root, primary, new ArrayList<>());
+                    case READ_SCOPE -> queryIndex(root, primary, args);
                     default -> throw new IllegalArgumentException("Unknown local catalog read");
                 };
                 if (!Objects.equals(before, stamp(root))) throw new IllegalArgumentException(CHANGING);
@@ -82,7 +119,7 @@ public class LocalCatalogFiles implements ManagementDomain {
         var all = indexes(root,primary,new ArrayList<>());
         var options = new HashMap<>(args);
         options.put("indexes",all);
-        var selected = policy.handle("catalog.resolve",options);
+        var selected = policy.catalogResolve(options);
         return all.stream().filter(row -> selected.equals(row.get("scope"))).findFirst().orElseThrow();
     }
 
@@ -123,7 +160,7 @@ public class LocalCatalogFiles implements ManagementDomain {
         }
     }
 
-    Map<String,Object> decode(byte[] bytes) throws IOException {
+    public Map<String,Object> decode(byte[] bytes) throws IOException {
         if (bytes == null || bytes.length > MirrorCatalog.MAX_CATALOG)
             throw new IllegalArgumentException("Missing or oversized catalog descriptor");
         Map<String,Object> value;
@@ -155,7 +192,7 @@ public class LocalCatalogFiles implements ManagementDomain {
         return result;
     }
 
-    List<Map<String, Object>> label(Path root, List<Map<String, Object>> rows, String primary) throws IOException {
+    public List<Map<String, Object>> label(Path root, List<Map<String, Object>> rows, String primary) throws IOException {
         if (rows.isEmpty()) return rows;
         var synced = records(root);
         var locals = new ArrayList<Map<String, Object>>();
@@ -171,7 +208,7 @@ public class LocalCatalogFiles implements ManagementDomain {
             var defaults = optional(root, "catalog/labels.json");
             if (defaults != null) {
                 CatalogManifest.labels(defaults);
-                labels.putAll(CatalogManifest.map(policy.handle("catalog.labels", Map.of("indexes", locals, "defaults", defaults))));
+                labels.putAll(CatalogManifest.map(policy.catalogLabels(Map.of("indexes", locals, "defaults", defaults))));
             }
         }
         return rows.stream().map(row -> {
@@ -183,7 +220,7 @@ public class LocalCatalogFiles implements ManagementDomain {
         }).toList();
     }
 
-    Map<String, Object> records(Path root) throws IOException {
+    public Map<String, Object> records(Path root) throws IOException {
         var records = optional(root, ".state/catalog/sync.json");
         return records == null ? Map.of() : object(records, "files");
     }
@@ -219,7 +256,7 @@ public class LocalCatalogFiles implements ManagementDomain {
         return label(root, all, primary);
     }
 
-    static Map<String, Object> issue(String path, String code, Exception e) {
+    public static Map<String, Object> issue(String path, String code, Exception e) {
         var issue = new LinkedHashMap<String, Object>();
         issue.put("path", path);
         issue.put("code", code);
@@ -240,7 +277,7 @@ public class LocalCatalogFiles implements ManagementDomain {
         }
     }
 
-    Map<String, Object> packageFile(Path root, String path) throws IOException {
+    public Map<String, Object> packageFile(Path root, String path) throws IOException {
         var raw = read(root, "catalog/" + path);
         var result = new LinkedHashMap<String, Object>();
         result.put("magnet", null);
@@ -249,7 +286,7 @@ public class LocalCatalogFiles implements ManagementDomain {
         return result;
     }
 
-    Map<String, Object> visiblePackage(Path root, String path) throws IOException {
+    public Map<String, Object> visiblePackage(Path root, String path) throws IOException {
         try {
             rawIndex(root, indexPath(scopeOf(path)));
             return packageFile(root, path);
@@ -266,7 +303,7 @@ public class LocalCatalogFiles implements ManagementDomain {
             var options = new HashMap<>(args);
             options.put("index", index);
             options.put("paths", paths(root, scope, ".parquet.json"));
-            var plan = CatalogManifest.map(policy.handle("catalog.range", options));
+            var plan = CatalogManifest.map(policy.catalogRange(options));
             latest = (String) plan.get("latest");
             for (Object path : (List<?>) plan.get("paths")) {
                 try {

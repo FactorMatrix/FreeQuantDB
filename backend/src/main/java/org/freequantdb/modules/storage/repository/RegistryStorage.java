@@ -1,8 +1,8 @@
 package org.freequantdb.modules.storage.repository;
 
 import org.freequantdb.infrastructure.sqlite.SqliteAccess;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
-import org.freequantdb.modules.query.service.MarketDefinitions;
+import org.freequantdb.common.SdkOperation;
+import org.freequantdb.modules.market.service.MarketDefinitions;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -19,9 +20,7 @@ import java.util.TreeSet;
 
 /** Data-root dataset and subscription persistence. */
 @Service
-public class RegistryStorage implements ManagementDomain {
-    private static final Set<String> READS = Set.of("registry.dataset", "registry.datasets", "registry.subscription",
-            "registry.subscriptions", "registry.subscription_packages");
+public class RegistryStorage {
     private final ObjectMapper mapper;
     private final MarketDefinitions definitions;
 
@@ -42,31 +41,104 @@ public class RegistryStorage implements ManagementDomain {
         }));
     }
 
-    @Override
-    public Set<String> operations() {
-        return Set.of("registry.initialize", "registry.dataset", "registry.datasets", "registry.register", "registry.register_default",
-                "registry.subscription", "registry.subscriptions", "registry.subscription_put", "registry.subscription_update",
-                "registry.subscription_delete", "registry.subscription_packages", "registry.subscription_packages_put",
-                "registry.subscription_schedule");
+    public void installDefaults(String path) {
+        SqliteAccess.transaction(path, false, connection -> {
+            for (var schema : definitions.defaults()) {
+                register(connection, schema.get("id"), schema, true);
+            }
+            return null;
+        });
     }
 
-    @Override
-    public Object handle(String operation, Map<String, Object> args) {
-        if (operation.equals("registry.initialize")) return SqliteAccess.initialize(args.get("path"));
-        return SqliteAccess.transaction(args.get("path"), READS.contains(operation), connection -> switch (operation) {
-            case "registry.dataset" -> dataset(connection, args.get("id"));
-            case "registry.datasets" -> datasets(connection);
-            case "registry.register", "registry.register_default" -> register(connection, args, operation.endsWith("default"));
-            case "registry.subscription" -> subscription(connection, args.get("id"));
-            case "registry.subscriptions" -> subscriptions(connection);
-            case "registry.subscription_put" -> subscriptionPut(connection, args);
-            case "registry.subscription_update" -> subscriptionUpdate(connection, args);
-            case "registry.subscription_schedule" -> subscriptionSchedule(connection, (java.util.List<?>) args.get("rows"));
-            case "registry.subscription_delete" -> subscriptionDelete(connection, args);
-            case "registry.subscription_packages" -> packageSelection(connection, args.get("id"));
-            case "registry.subscription_packages_put" -> packageSelectionPut(connection,args.get("id"),args.get("packages"),mapper);
-            default -> throw new IllegalArgumentException("Unknown registry operation");
+    public Map<String,String> patterns(String database, String id) {
+        return SqliteAccess.transaction(database, true, connection -> {
+            try (var query = connection.prepareStatement("SELECT rules FROM dataset_patterns WHERE id=?")) {
+                query.setString(1, id);
+                try (var rows = query.executeQuery()) {
+                    return rows.next() ? mapper.readValue(rows.getString(1), new TypeReference<Map<String,String>>() {}) : null;
+                }
+            }
         });
+    }
+
+    public Map<String,Object> dataset(String database, String id) {
+        return SqliteAccess.transaction(database, true, connection -> dataset(connection, id));
+    }
+
+    @SdkOperation("registry.initialize")
+    public Object registryInitialize(Map<String, Object> args) {
+        return SqliteAccess.initialize(args.get("path"));
+    }
+
+    @SdkOperation("registry.dataset")
+    public Object registryDataset(Map<String, Object> args) {
+        return SqliteAccess.transaction(args.get("path"), true,
+                connection -> dataset(connection, args.get("id")));
+    }
+
+    @SdkOperation("registry.datasets")
+    public Object registryDatasets(Map<String, Object> args) {
+        return SqliteAccess.transaction(args.get("path"), true,
+                connection -> datasets(connection));
+    }
+
+    @SdkOperation("registry.register")
+    public Object registryRegister(Map<String, Object> args) {
+        return SqliteAccess.transaction(args.get("path"), false,
+                connection -> register(connection, args, false));
+    }
+
+    @SdkOperation("registry.register_default")
+    public Object registerDefault(Map<String, Object> args) {
+        return SqliteAccess.transaction(args.get("path"), false,
+                connection -> register(connection, args, true));
+    }
+
+    @SdkOperation("registry.subscription")
+    public Object registrySubscription(Map<String, Object> args) {
+        return SqliteAccess.transaction(args.get("path"), true,
+                connection -> subscription(connection, args.get("id")));
+    }
+
+    @SdkOperation("registry.subscriptions")
+    public List<Map<String,Object>> registrySubscriptions(Map<String, Object> args) {
+        return SqliteAccess.transaction(args.get("path"), true,
+                connection -> subscriptions(connection));
+    }
+
+    @SdkOperation("registry.subscription_put")
+    public Object registrySubscriptionPut(Map<String, Object> args) {
+        return SqliteAccess.transaction(args.get("path"), false,
+                connection -> subscriptionPut(connection, args));
+    }
+
+    @SdkOperation("registry.subscription_update")
+    public Object registrySubscriptionUpdate(Map<String, Object> args) {
+        return SqliteAccess.transaction(args.get("path"), false,
+                connection -> subscriptionUpdate(connection, args));
+    }
+
+    @SdkOperation("registry.subscription_delete")
+    public Object registrySubscriptionDelete(Map<String, Object> args) {
+        return SqliteAccess.transaction(args.get("path"), false,
+                connection -> subscriptionDelete(connection, args));
+    }
+
+    @SdkOperation("registry.subscription_packages")
+    public Object subscriptionPackages(Map<String, Object> args) {
+        return SqliteAccess.transaction(args.get("path"), true,
+                connection -> packageSelection(connection, args.get("id")));
+    }
+
+    @SdkOperation("registry.subscription_packages_put")
+    public Object subscriptionPackagesPut(Map<String, Object> args) {
+        return SqliteAccess.transaction(args.get("path"), false,
+                connection -> packageSelectionPut(connection,args.get("id"),args.get("packages"),mapper));
+    }
+
+    public Object registrySubscriptionSchedule(Map<String, Object> args) {
+        return SqliteAccess.transaction(args.get("path"), false,
+                connection -> subscriptionSchedule(connection, (java.util.List<?>) args.get("rows")));
     }
 
     @SuppressWarnings("unchecked")
@@ -79,7 +151,7 @@ public class RegistryStorage implements ManagementDomain {
         request.put("fields", body.get("fields"));
         request.put("keys", body.get("primary_key"));
         request.put("perMinute", fields.get("1m"));
-        var update = (Map<String, Object>) definitions.handle("schema.minute_view", request);
+        var update = (Map<String, Object>) definitions.schemaMinuteView(request);
         if (update.isEmpty()) return body;
         var result = new LinkedHashMap<>(body);
         if (update.containsKey("perMinute")) {
@@ -98,7 +170,7 @@ public class RegistryStorage implements ManagementDomain {
         return mapper.readValue(json, new TypeReference<>() {});
     }
 
-    private Object dataset(Connection connection, Object id) throws SQLException, JsonProcessingException {
+    private Map<String,Object> dataset(Connection connection, Object id) throws SQLException, JsonProcessingException {
         try (var statement = connection.prepareStatement("SELECT body FROM datasets WHERE id=?")) {
             statement.setObject(1, id);
             try (var rows = statement.executeQuery()) { return rows.next() ? schemaView(parse(rows.getString(1))) : null; }
@@ -119,8 +191,28 @@ public class RegistryStorage implements ManagementDomain {
             throws SQLException, JsonProcessingException {
         if (!(args.get("body") instanceof Map<?, ?> raw)) throw new IllegalArgumentException("Invalid dataset schema");
         var body = (Map<String, Object>) raw;
-        String encoded = mapper.writeValueAsString(body);
         Object id = args.get("id");
+        if (!defaults) {
+            try (var delete = connection.prepareStatement("DELETE FROM dataset_patterns WHERE id=?")) {
+                delete.setObject(1, id);
+                delete.executeUpdate();
+            }
+            // Local SDK extensions are separate from the schema used for historical package hashes.
+            if (args.get("patterns") instanceof Map<?,?> patterns && !patterns.isEmpty()) {
+                for (var rule : patterns.values()) java.util.regex.Pattern.compile((String) rule);
+                try (var insert = connection.prepareStatement("INSERT INTO dataset_patterns VALUES(?,?)")) {
+                    insert.setObject(1, id);
+                    insert.setString(2, mapper.writeValueAsString(patterns));
+                    insert.executeUpdate();
+                }
+            }
+        }
+        return register(connection, id, body, defaults);
+    }
+
+    private Object register(Connection connection, Object id, Map<String,Object> body, boolean defaults)
+            throws SQLException, JsonProcessingException {
+        String encoded = mapper.writeValueAsString(body);
         if (!defaults) {
             try (var statement = connection.prepareStatement(
                     "INSERT INTO datasets VALUES(?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body")) {
@@ -142,7 +234,7 @@ public class RegistryStorage implements ManagementDomain {
             var changes = new TreeSet<String>(saved.keySet());
             changes.addAll(body.keySet());
             changes.removeIf(key -> java.util.Objects.equals(saved.get(key), body.get(key)));
-            if (!changes.isEmpty() && Boolean.TRUE.equals(definitions.handle("schema.refresh", Map.of(
+            if (!changes.isEmpty() && Boolean.TRUE.equals(definitions.schemaRefresh(Map.of(
                     "changes", new ArrayList<>(changes), "id", id,
                     "previousFrequencies", saved.getOrDefault("frequencies", java.util.List.of()),
                     "frequencies", body.getOrDefault("frequencies", java.util.List.of()))))) {
@@ -170,7 +262,7 @@ public class RegistryStorage implements ManagementDomain {
         }
     }
 
-    private Object subscriptions(Connection connection) throws SQLException, JsonProcessingException {
+    private List<Map<String,Object>> subscriptions(Connection connection) throws SQLException, JsonProcessingException {
         var result = new ArrayList<Map<String, Object>>();
         try (var statement = connection.prepareStatement("SELECT * FROM subscriptions"); var rows = statement.executeQuery()) {
             while (rows.next()) result.add(row(rows));

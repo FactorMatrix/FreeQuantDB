@@ -1,7 +1,6 @@
 package org.freequantdb.modules.catalog.service;
 
 import org.freequantdb.modules.publication.service.PublicationExport;
-import org.freequantdb.modules.publication.service.PublicationPolicy;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -43,19 +42,19 @@ class CatalogPolicyTest {
         var policy = new PublicationPolicy();
         assertEquals(
                 Map.of("verify", List.of("month"), "receipts", List.of(), "sources", List.of()),
-                policy.handle("publication.sources", args));
+                policy.publicationSources(args));
         args.put("verified", Map.of("month", true));
         assertEquals(
                 Map.of("verify", List.of(), "receipts", List.of("month"), "sources", List.of()),
-                policy.handle("publication.sources", args));
+                policy.publicationSources(args));
         args.put("sealed", Map.of("month", true));
         assertEquals(
                 Map.of("verify", List.of(), "receipts", List.of(), "sources", List.of("month")),
-                policy.handle("publication.sources", args));
+                policy.publicationSources(args));
         args.put("sealed", Map.of("month", false));
         assertEquals(
                 Map.of("verify", List.of("day"), "receipts", List.of(), "sources", List.of()),
-                policy.handle("publication.sources", args));
+                policy.publicationSources(args));
     }
 
     @Test
@@ -69,7 +68,7 @@ class CatalogPolicyTest {
                                 "available",
                                 "task",
                                 Map.of("status", "waiting_peers")));
-        var raw = new CatalogPresentation().handle("catalog.rows", Map.of("packages", packages));
+        var raw = new CatalogPresentation().catalogRows(Map.of("packages", packages));
         var decision = (Map<?, ?>) ((List<?>) raw).get(0);
         assertEquals("no_peers", decision.get("status"));
         assertEquals("revision", decision.get("coverage_download_status"));
@@ -85,14 +84,14 @@ class CatalogPolicyTest {
         var error =
                 assertThrows(
                         IllegalArgumentException.class,
-                        () -> policy.handle("catalog.identities", Map.of("packages", evidence)));
+                        () -> policy.catalogIdentities(Map.of("packages", evidence)));
         assertTrue(error.getMessage().contains("b.json"));
     }
 
     @Test
     void standaloneMonthFilterAppliesAcrossYearsOnlyDuringExport() {
         var policy = new PublicationPolicy();
-        assertDoesNotThrow(() -> policy.handle("publication.bounds", Map.of("month", 3)));
+        assertDoesNotThrow(() -> policy.publicationBounds(Map.of("month", 3)));
         var select = new PublicationExport();
         var rows =
                 List.of(
@@ -100,8 +99,7 @@ class CatalogPolicyTest {
                         Map.of("period", "2006", "months", List.of(2), "sparse", false));
         assertEquals(
                 List.of(0),
-                select.handle(
-                        "publication.export_candidates", Map.of("month", "3", "entries", rows)));
+                select.exportCandidates(Map.of("month", "3", "entries", rows)));
     }
 
     @Test
@@ -113,9 +111,7 @@ class CatalogPolicyTest {
                         Map.of("period", "20050105", "daily_rows", Map.of(second, 0)));
         var choice =
                 new CatalogEnrollment()
-                        .handle(
-                                "catalog.scope_candidates",
-                                Map.of(
+                        .scopeCandidates(Map.of(
                                         "first",
                                         first,
                                         "last",
@@ -135,9 +131,9 @@ class CatalogPolicyTest {
         var options =
                 new HashMap<String, Object>(
                         Map.of("first", "2025-01-01", "last", "2025-01-03", "state_count", 2));
-        assertEquals("no_data", policy.handle("catalog.empty_status", options));
+        assertEquals("no_data", policy.emptyStatus(options));
         options.put("state_count", 3);
-        assertEquals("empty", policy.handle("catalog.empty_status", options));
+        assertEquals("empty", policy.emptyStatus(options));
     }
 
     @Test
@@ -155,9 +151,7 @@ class CatalogPolicyTest {
         var policy = new CatalogEnrollment();
         var proof =
                 (Map<?, ?>)
-                        policy.handle(
-                                "catalog.enroll_proof",
-                                Map.of(
+                        policy.enrollProof(Map.of(
                                         "ready",
                                         List.of(),
                                         "packages",
@@ -175,17 +169,13 @@ class CatalogPolicyTest {
         var policy = new PublicationPolicy();
         assertEquals(
                 "register",
-                policy.handle("publication.activate", Map.of("known", true, "sparse", true)));
+                policy.publicationActivate(Map.of("known", true, "sparse", true)));
         assertThrows(
                 IllegalArgumentException.class,
                 () ->
-                        policy.handle(
-                                "publication.activate",
-                                Map.of("known", true, "days_match", false)));
+                        policy.publicationActivate(Map.of("known", true, "days_match", false)));
         assertEquals(
                 "retain",
-                policy.handle(
-                        "publication.activate",
-                        Map.of("known", true, "days_match", true, "active", false)));
+                policy.publicationActivate(Map.of("known", true, "days_match", true, "active", false)));
     }
 }

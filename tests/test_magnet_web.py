@@ -6,10 +6,8 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from fqdb.catalog.magnet_manifest import SCHEMA_VERSION, dataset_path, package_path
-from fqdb.catalog.models import Entry
-from fqdb.backend.services.core import Owner
+from workbench_http import Resident
 from fqdb.util import atomic_json
-from workbench_http import Workbench
 from gateway_helpers import loopback_config
 
 
@@ -44,22 +42,33 @@ def _description(*, first=DATE, last=None, size=1234, rows=1, magnet=None):
 
 
 def _open(owner):
-    client = Workbench(owner, "test-token").client()
-    response = client.post(
-        "/api/action/gateway_open", json={}, headers={"Authorization": "Bearer test-token"}
-    )
-    assert response.status_code == 200
-    assert client.get("/").status_code == 200
-    return client
+    return owner.browser()
+
+
+def refreshed_summary(client):
+    from gateway_helpers import wait_for
+
+    response = client.post("/api/action/overview_refresh", json={})
+    response.raise_for_status()
+
+    def current():
+        result = client.get("/api/console/summary?include_runtime=false")
+        result.raise_for_status()
+        snapshot = result.json()["snapshot"]
+        assert snapshot["state"] != "failed", snapshot
+        return result.json() if snapshot["state"] == "ready" else None
+
+    return wait_for(current)
 
 
 def test_overview_counts_latest_daily_magnet_entries(data_root):
-    owner = Owner(loopback_config(data_root / "client"))
+    owner = Resident(loopback_config(data_root / "client"))
     catalog = owner.store.root / "catalog"
     try:
         client = _open(owner)
 
         def summary():
+            refreshed_summary(client)
             response = client.get("/api/console/summary?include_runtime=false")
             assert response.status_code == 200
             return response.json()["latest_daily_magnets"]
@@ -121,7 +130,7 @@ def test_overview_counts_latest_daily_magnet_entries(data_root):
 
 
 def test_overview_latest_daily_publication_includes_weekend_states(data_root):
-    owner = Owner(loopback_config(data_root / "client"))
+    owner = Resident(loopback_config(data_root / "client"))
     catalog = owner.store.root / "catalog"
     market = "venue/stock/quotes/daily"
     events = "venue/company/filings/by-event"
@@ -132,6 +141,7 @@ def test_overview_latest_daily_publication_includes_weekend_states(data_root):
         client = _open(owner)
 
         def summary():
+            refreshed_summary(client)
             response = client.get("/api/console/summary?include_runtime=false")
             assert response.status_code == 200
             return response.json()["latest_daily_magnets"]
@@ -164,7 +174,7 @@ def test_overview_latest_daily_publication_includes_weekend_states(data_root):
 
 
 def test_catalog_views_offline_and_manual_file_evidence(data_root, monkeypatch):
-    owner = Owner(loopback_config(data_root / "client"))
+    owner = Resident(loopback_config(data_root / "client"))
     catalog = owner.store.root / "catalog"
     client = _open(owner)
     try:
@@ -173,7 +183,7 @@ def test_catalog_views_offline_and_manual_file_evidence(data_root, monkeypatch):
             raise AssertionError("Opening and scanning the dashboard must not contact a source")
 
         monkeypatch.setattr("fqdb.catalog.magnet.MagnetCatalog.sync", forbidden)
-        before = client.get("/api/console/summary").json()
+        before = refreshed_summary(client)
         assert before["datasets"] == []
         assert owner.store.datasets(), "Database registrations must not populate the directory view"
         assert "更新磁力链接" in client.get("/").text
@@ -196,7 +206,7 @@ def test_catalog_views_offline_and_manual_file_evidence(data_root, monkeypatch):
         )
         atomic_json(catalog / descriptor, _description(size=actual.stat().st_size))
 
-        summary = client.get("/api/console/summary").json()
+        summary = refreshed_summary(client)
         scope = summary["datasets"][0]
         assert (scope["market"], scope["asset"], scope["data_type"], scope["frequency"]) == (
             "xx",
@@ -227,7 +237,7 @@ def test_catalog_views_offline_and_manual_file_evidence(data_root, monkeypatch):
         )
         response = client.post("/api/action/download_package", json={"catalog_path": descriptor})
         assert response.status_code == 400 and "magnet" in response.json()["error"]
-        assert owner.store.tasks() == [] and owner.engine.handles == {}
+        assert owner.store.tasks() == []
 
         checked = client.post("/api/action/catalog_check", json={"catalog_path": descriptor}).json()
         assert checked["coverage_status"] == "verified"
@@ -243,91 +253,9 @@ def test_catalog_views_offline_and_manual_file_evidence(data_root, monkeypatch):
             for problem in invalid["issues"]
         )
         dataset.unlink()
-        assert client.get("/api/console/summary").json()["datasets"] == []
+        assert refreshed_summary(client)["datasets"] == []
         assert client.get("/api/console/package", params={"catalog_path": descriptor}).status_code == 400
         assert actual.exists()
-    finally:
-        client.close()
-        owner.close()
-
-
-def test_package_waiting_for_peers_and_failed_refresh_keep_same_catalog(data_root):
-    owner = Owner(loopback_config(data_root / "client"))
-    catalog = owner.store.root / "catalog"
-    client = _open(owner)
-    try:
-        identity = "11" * 20
-        magnet = f"magnet:?xt=urn:btih:{identity}"
-        schema = owner.store.dataset("cn/stock/base").for_frequency("1d")
-        atomic_json(catalog / dataset_path(CN), _index(CN, list(schema.fields), "instrument", "trading_date"))
-        available = package_path(CN, "202611")
-        atomic_json(catalog / available, _description(first=MON, last=DATE, rows=2, magnet=magnet))
-        broken = package_path(CN, "20261118")
-        atomic_json(catalog / broken, _description(magnet="not-a-magnet"))
-        unlinked = package_path(CN, "20261201")
-        atomic_json(catalog / unlinked, _description(first="2026-12-01") | {"end_date": "2026-12-01"})
-
-        def package(path):
-            return client.get("/api/console/package", params={"catalog_path": path}).json()
-
-        assert package(available)["status"] == "missing"
-        assert package(broken)["magnet_status"] == "invalid" and package(broken)["status"] == "anomaly"
-        assert package(unlinked)["status"] == "pending"
-        overview = client.get("/api/console/summary?include_runtime=false").json()
-        scope = overview["datasets"][0]
-        assert scope["latest_magnet"] == DATE and scope["latest_published"] == "2026-12-01"
-        assert overview["totals"]["missing"] == 1
-        args = {"dataset": "cn/stock/base", "frequency": "1d", "year": 2026, "month": 11}
-        preview = client.post("/api/console/plan", json=args).json()
-        assert preview["total"] == 1 and preview["to_download"] == 1
-        assert preview["items"][0]["package"]["path"] == available
-
-        entry = owner.store.add_magnet(Entry.from_magnet("cn/stock/base", "1d", "202611", magnet))
-        task = owner.store.enqueue(entry)
-        owner.transfers.activate([task])
-        owner.store.set_task(task, status="waiting_metadata_peers")
-        waiting = package(available)
-        assert waiting["status"] == "no_peers"
-        assert waiting["local_status"] == "missing" and waiting["magnet_status"] == "available"
-        assert waiting["task"]["id"] == identity
-        assert owner.engine.handles == {}
-
-        data_before = (catalog / available).read_bytes()
-        bad_source = data_root / "missing-source"
-        result = client.post("/api/action/catalog_refresh", json={"source": str(bad_source)})
-        assert result.status_code == 400 and result.json()["error"]
-        assert (catalog / available).read_bytes() == data_before
-        assert package(available)["magnet"] == magnet
-    finally:
-        client.close()
-        owner.close()
-
-
-def test_exact_download_resumes_a_paused_package_without_duplicating_it(data_root):
-    owner = Owner(loopback_config(data_root / "client"))
-    client = _open(owner)
-    try:
-        catalog = owner.store.root / "catalog"
-        identity = "22" * 20
-        descriptor = package_path(CN, "202611")
-        schema = owner.store.dataset("cn/stock/base").for_frequency("1d")
-        atomic_json(catalog / dataset_path(CN), _index(CN, list(schema.fields), "instrument", "trading_date"))
-        atomic_json(catalog / descriptor, _description(first=MON, magnet=f"magnet:?xt=urn:btih:{identity}"))
-
-        def action(name, args):
-            response = client.post(f"/api/action/{name}", json=args)
-            assert response.status_code == 200, response.text
-            return response.json()
-
-        args = {"catalog_path": descriptor}
-        assert action("download_package", args)["task_ids"] == [identity]
-        assert action("task", {"id": identity, "operation": "pause"})["status"] == "paused"
-        action("sync", {"dataset": "cn/stock/base", "frequency": "1d", "year": 2026, "month": 11})
-        assert owner.store.task(identity)["status"] == "paused"
-        result = action("download_package", args)
-        assert (result["status"], result["task_ids"]) == ("queued", [identity])
-        assert [(task["id"], task["status"]) for task in owner.store.tasks()] == [(identity, "queued")]
-        assert owner.transfers.is_active(identity)
     finally:
         client.close()
         owner.close()

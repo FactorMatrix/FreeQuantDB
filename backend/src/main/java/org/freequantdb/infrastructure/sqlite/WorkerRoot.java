@@ -1,6 +1,6 @@
 package org.freequantdb.infrastructure.sqlite;
 
-import org.freequantdb.modules.storage.model.LocalFileEvidence;
+import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 
 import java.io.IOException;
 import java.nio.file.Path;

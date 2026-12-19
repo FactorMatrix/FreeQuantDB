@@ -41,13 +41,12 @@ class InventoryRevisionsTest {
                         "original");
         var result =
                 (Map<?, ?>)
-                        revisions.handle(
-                                "inventory.resolve", Map.of("incoming", incoming, "prior", prior));
+                        revisions.inventoryResolve(Map.of("incoming", incoming, "prior", prior));
         assertEquals(-7L, result.get("slot"));
         assertEquals(
                 Map.of("magnet", "original", "version", 7, "published_version", 3L),
                 result.get("changes"));
-        assertEquals(1, revisions.handle("inventory.compare", Map.of("left", -7, "right", 7)));
+        assertEquals(1, revisions.inventoryCompare(Map.of("left", -7, "right", 7)));
     }
 
     @Test
@@ -68,9 +67,7 @@ class InventoryRevisionsTest {
         assertThrows(
                 IllegalArgumentException.class,
                 () ->
-                        revisions.handle(
-                                "inventory.resolve",
-                                Map.of("incoming", incoming, "partition", List.of(existing))));
+                        revisions.inventoryResolve(Map.of("incoming", incoming, "partition", List.of(existing))));
     }
 
     @Test
@@ -97,11 +94,9 @@ class InventoryRevisionsTest {
         var all = List.of(olderEdition, newerEdition, otherScope);
         assertEquals(
                 List.of(2, 1),
-                revisions.handle("inventory.select", Map.of("entries", all, "latest", true)));
+                revisions.inventorySelect(Map.of("entries", all, "latest", true)));
         assertEquals(
                 List.of(2, 0),
-                revisions.handle(
-                        "inventory.select",
-                        Map.of("entries", all, "latest", true, "last", "2005-01-01")));
+                revisions.inventorySelect(Map.of("entries", all, "latest", true, "last", "2005-01-01")));
     }
 }

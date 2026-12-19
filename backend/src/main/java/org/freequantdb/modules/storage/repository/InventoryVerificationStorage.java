@@ -1,7 +1,7 @@
 package org.freequantdb.modules.storage.repository;
 
 import org.freequantdb.infrastructure.sqlite.SqliteAccess;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.catalog.model.InventoryRevisions;
 
 import org.springframework.stereotype.Service;
@@ -16,16 +16,27 @@ import java.util.Set;
 
 /** Atomically record verified bytes and activate only the current package revision. */
 @Service
-public class InventoryVerificationStorage implements ManagementDomain {
+public class InventoryVerificationStorage {
     private final InventoryRevisions revisions;
 
     public InventoryVerificationStorage(InventoryRevisions revisions) { this.revisions = revisions; }
 
-    @Override public Set<String> operations() { return Set.of("inventory.record_verification", "inventory.rollback"); }
+    @SdkOperation("inventory.record_verification")
+    public Object recordVerification(Map<String, Object> args) {
+        return inventoryVerificationStorage(Step.RECORD_VERIFICATION, args);
+    }
 
-    @Override public Object handle(String operation, Map<String, Object> args) {
+    public Object inventoryRollback(Map<String, Object> args) {
+        return inventoryVerificationStorage(Step.ROLLBACK, args);
+    }
+
+    private enum Step {
+        RECORD_VERIFICATION, ROLLBACK
+    }
+
+    private Object inventoryVerificationStorage(Step operation, Map<String, Object> args) {
         return SqliteAccess.transaction(args.get("path"), false, connection ->
-                operation.equals("inventory.rollback") ? rollback(connection, args) : record(connection, args));
+                (operation == Step.ROLLBACK) ? rollback(connection, args) : record(connection, args));
     }
 
     private Object record(Connection connection, Map<String, Object> args) throws SQLException {
@@ -50,7 +61,7 @@ public class InventoryVerificationStorage implements ManagementDomain {
         var rank = new LinkedHashMap<String, Object>();
         rank.put("version", args.get("version")); rank.put("sparse", args.get("sparse"));
         rank.put("published_version", args.get("published_version"));
-        long incoming = ((Number) revisions.handle("inventory.rank", rank)).longValue();
+        long incoming = ((Number) revisions.inventoryRank(rank)).longValue();
         try (var statement = connection.prepareStatement("SELECT e.version FROM active a "
                 + "JOIN entries e ON e.hash=a.hash WHERE a.dataset=? AND a.frequency=? AND a.day=?")) {
             for (int i = 0; i < key.size(); i++) statement.setObject(i + 1, key.get(i));

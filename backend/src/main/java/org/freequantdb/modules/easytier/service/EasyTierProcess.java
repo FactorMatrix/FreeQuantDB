@@ -1,7 +1,7 @@
 package org.freequantdb.modules.easytier.service;
 
 import org.freequantdb.common.jobs.AsyncOperations;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.jna.Library;
@@ -34,7 +34,7 @@ import java.util.regex.Pattern;
 
 /** Own only the private no-TUN runtime. The privileged Linux namespace has its own supervisor. */
 @Service
-public class EasyTierProcess implements ManagementDomain {
+public class EasyTierProcess {
     static final String BUILD = "2.7.1-0d9c52b1-20261115";
     private static final int MAX_RPC_BYTES = 16 * 1024 * 1024;
     private static final boolean WINDOWS = System.getProperty("os.name").toLowerCase(Locale.ROOT).startsWith("windows");
@@ -50,22 +50,50 @@ public class EasyTierProcess implements ManagementDomain {
         this.jobs = jobs;
     }
 
-    @Override
-    public Set<String> operations() {
-        return Set.of("easytier.core_start", "easytier.core_status", "easytier.core_stop", "easytier.cli_json",
-                "easytier.find_linux_runtime", "easytier.isolated_core_start");
+    @SdkOperation("easytier.core_start")
+    public Object coreStart(Map<String, Object> args) {
+        return easyTierProcess(Step.CORE_START, args);
     }
 
-    @Override
-    public Object handle(String operation, Map<String, Object> args) {
+    @SdkOperation("easytier.core_status")
+    public Object coreStatus(Map<String, Object> args) {
+        return easyTierProcess(Step.CORE_STATUS, args);
+    }
+
+    @SdkOperation("easytier.core_stop")
+    public Object coreStop(Map<String, Object> args) {
+        return easyTierProcess(Step.CORE_STOP, args);
+    }
+
+    @SdkOperation("easytier.cli_json")
+    public Object cliJson(Map<String, Object> args) {
+        return easyTierProcess(Step.CLI_JSON, args);
+    }
+
+    @SdkOperation("easytier.find_linux_runtime")
+    public Object findLinuxRuntime(Map<String, Object> args) {
+        return easyTierProcess(Step.FIND_LINUX_RUNTIME, args);
+    }
+
+    @SdkOperation("easytier.isolated_core_start")
+    public Object isolatedCoreStart(Map<String, Object> args) {
+        return easyTierProcess(Step.ISOLATED_CORE_START, args);
+    }
+
+    private enum Step {
+        CORE_START, CORE_STATUS, CORE_STOP, CLI_JSON,
+        FIND_LINUX_RUNTIME, ISOLATED_CORE_START
+    }
+
+    private Object easyTierProcess(Step operation, Map<String, Object> args) {
         try {
             return switch (operation) {
-                case "easytier.core_start" -> start(args);
-                case "easytier.isolated_core_start" -> startIsolated(args);
-                case "easytier.core_status" -> status(args);
-                case "easytier.core_stop" -> nativeWork(() -> stop(args));
-                case "easytier.cli_json" -> nativeWork(() -> rpc(args));
-                case "easytier.find_linux_runtime" -> nativeWork(EasyTierProcess::findRuntime);
+                case CORE_START -> start(args);
+                case ISOLATED_CORE_START -> startIsolated(args);
+                case CORE_STATUS -> status(args);
+                case CORE_STOP -> nativeWork(() -> stop(args));
+                case CLI_JSON -> nativeWork(() -> rpc(args));
+                case FIND_LINUX_RUNTIME -> nativeWork(EasyTierProcess::findRuntime);
                 default -> throw new IllegalArgumentException("Unknown EasyTier process operation");
             };
         } catch (IOException error) {
@@ -78,7 +106,7 @@ public class EasyTierProcess implements ManagementDomain {
         Object run() throws IOException, InterruptedException, ExecutionException;
     }
 
-    private Map<String, Object> nativeWork(Command command) {
+    private java.util.concurrent.CompletableFuture<Map<String, Object>> nativeWork(Command command) {
         return jobs.submit(commands, () -> {
             try {
                 var result = new LinkedHashMap<String, Object>();

@@ -12,10 +12,10 @@ class GatewayLeasesTest {
 
     @Test void activationIsRequiredAndOnlyTheOwningListenerCanClaimTheTokenOnce() {
         leases.bind("one",false,false);
-        var pending = leases.handle("gateway.lease",Map.of("action","open","owner","one","persistent",false));
+        var pending = leases.gatewayLease(Map.of("action","open","owner","one","persistent",false));
         assertEquals(Map.of("activate",true),pending);
         assertEquals(false,leases.browser("one","available",Map.of()));
-        var active = leases.handle("gateway.lease",Map.of("action","open","owner","one",
+        var active = leases.gatewayLease(Map.of("action","open","owner","one",
                 "persistent",false,"activated",true));
         var id = ((Map<?,?>)active.get("result")).get("session_id");
         assertNotNull(id);
@@ -31,7 +31,7 @@ class GatewayLeasesTest {
     }
 
     @Test void oneTabClosingKeepsOtherTabsAliveAndTheLastCloseExpiresAfterGrace() {
-        var lease = leases.handle("gateway.lease",Map.of("action","open","owner","tabs",
+        var lease = leases.gatewayLease(Map.of("action","open","owner","tabs",
                 "now",10,"persistent",false,"activated",true));
         var id = ((Map<?,?>)lease.get("result")).get("session_id");
         var first = leases.browser("tabs","attach",Map.of("id",id,"now",11));

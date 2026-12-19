@@ -1,6 +1,6 @@
 package org.freequantdb.modules.query.service;
 
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -11,7 +11,7 @@ import java.util.*;
 
 /** Plans coverage and BT identities from catalog declarations and verified native file evidence. */
 @Service
-public class RangePlanner implements ManagementDomain {
+public class RangePlanner {
     record Package(
             String period,
             String hash,
@@ -45,11 +45,8 @@ public class RangePlanner implements ManagementDomain {
         this.mapper = mapper;
     }
 
-    public Set<String> operations() {
-        return Set.of("query.range");
-    }
-
-    public Object handle(String operation, Map<String, Object> args) {
+    @SdkOperation("query.range")
+    public Object queryRange(Map<String, Object> args) {
         return plan(mapper.convertValue(args, Range.class));
     }
 

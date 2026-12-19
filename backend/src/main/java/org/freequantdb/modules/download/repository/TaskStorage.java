@@ -1,11 +1,13 @@
 package org.freequantdb.modules.download.repository;
 
+import org.freequantdb.modules.download.model.ResumeTransition;
+
 import org.freequantdb.infrastructure.sqlite.SqliteAccess;
 import org.freequantdb.infrastructure.sqlite.WorkerRoot;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
-import org.freequantdb.modules.catalog.service.MagnetEntries;
+import org.freequantdb.common.SdkOperation;
+import org.freequantdb.modules.download.model.MagnetEntries;
 import org.freequantdb.modules.download.service.DownloadManagement;
-import org.freequantdb.modules.storage.model.LocalFileEvidence;
+import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
 import org.freequantdb.modules.storage.repository.InventoryStorage;
 import org.freequantdb.modules.storage.repository.RegistryStorage;
@@ -24,7 +26,7 @@ import java.util.Map;
 import java.util.Set;
 /** Read task activity and manage finished history in the existing data-root database. */
 @Service
-public class TaskStorage implements ManagementDomain {
+public class TaskStorage {
     private final ObjectMapper mapper;
     private final InventoryStorage inventory;
     private final DownloadQueueStorage queue;
@@ -38,12 +40,12 @@ public class TaskStorage implements ManagementDomain {
     /** Validate the complete report and enqueue every authorized repair in a single SQLite transaction. */
     @SuppressWarnings("unchecked")
     public List<String> enqueueRepair(Path db, List<Map<String,Object>> entries, InventoryQueryStorage queries,
-                                      org.freequantdb.modules.storage.service.LocalMaintenance maintenance) {
+                                      org.freequantdb.modules.download.service.LocalMaintenance maintenance) {
         if (entries.isEmpty()) return List.of();
         return (List<String>)SqliteAccess.transaction(db.toString(),false,connection -> {
             var ids = entries.stream().map(e -> e.get("info_hash")).toList();
             var trusted = (Map<String,Object>)queries.byHash(connection,ids);
-            var approved = (List<String>)maintenance.handle("repair.authorize",Map.of("rows",entries,"trusted",trusted));
+            var approved = (List<String>)maintenance.repairAuthorize(Map.of("rows",entries,"trusted",trusted));
             for (String id : approved) enqueue(connection,Map.of("id",id,"entry",trusted.get(id),"force",true,"kind","day"));
             return approved;
         });
@@ -53,48 +55,11 @@ public class TaskStorage implements ManagementDomain {
         return queue.authorized(database);
     }
 
-    @Override
-    public Set<String> operations() {
-        return Set.of("storage.task_activity", "storage.remove_task_history", "storage.clear_task_history",
-                "storage.task_get", "storage.task_set", "storage.task_observe", "storage.task_enqueue", "storage.task_packages", "storage.task_resume", "storage.task_subscribe",
-                "storage.task_list", "storage.task_by_ids", "storage.task_overview", "storage.task_scheduled",
-                "storage.task_subscription", "storage.task_queue", "storage.task_queue_page", "storage.task_queue_release", "storage.report_create", "storage.reports",
-                "storage.inventory_validate", "storage.inventory_write");
-    }
-
-    @Override
-    public Object handle(String operation, Map<String, Object> args) {
-        if (operation.equals("storage.task_packages")) return packages(args);
-        if (operation.equals("storage.task_queue_release")) {
-            queue.release(args);
-            return true;
-        }
-        if (operation.equals("storage.task_queue")) return queue.start(args);
-        if (operation.equals("storage.task_queue_page")) return queue.page(args);
-        boolean read = Set.of("storage.task_activity", "storage.task_get", "storage.task_list", "storage.task_by_ids",
-                "storage.task_overview", "storage.task_scheduled", "storage.task_subscription", "storage.reports",
-                "storage.inventory_validate")
-                .contains(operation);
-        if (operation.equals("storage.task_activity") && !(args.get("include_failed") instanceof Boolean))
+    @SdkOperation("storage.task_activity")
+    public Object taskActivity(Map<String, Object> args) {
+        if (!(args.get("include_failed") instanceof Boolean))
             throw new IllegalArgumentException("Invalid task activity request");
-        return SqliteAccess.transaction(args.get("path"), read, connection -> {
-            if (!operation.equals("storage.task_activity")) {
-                return switch (operation) {
-                    case "storage.task_get" -> get(connection, args.get("id"));
-                    case "storage.task_set" -> set(connection, args);
-                    case "storage.task_observe" -> observe(connection, args);
-                    case "storage.task_enqueue" -> enqueue(connection, args);
-                    case "storage.task_resume" -> resume(connection, args);
-                    case "storage.task_subscribe" -> subscribe(connection, args);
-                    case "storage.inventory_validate" -> inventory.resolve(connection, entry(args)).entry();
-                    case "storage.inventory_write" -> inventory.write(connection, entry(args));
-                    case "storage.task_list", "storage.task_by_ids", "storage.task_overview",
-                            "storage.task_scheduled", "storage.task_subscription", "storage.reports" ->
-                            query(connection, operation, args);
-                    case "storage.report_create" -> report(connection, args);
-                    default -> changeHistory(connection, operation, args);
-                };
-            }
+        return SqliteAccess.transaction(args.get("path"), true, connection -> {
             var ids = new ArrayList<String>();
             try (var statement = connection.prepareStatement("SELECT id FROM tasks WHERE status='downloading'");
                     var rows = statement.executeQuery()) {
@@ -114,6 +79,124 @@ public class TaskStorage implements ManagementDomain {
             return result;
         });
     }
+
+    @SdkOperation("storage.remove_task_history")
+    public Object removeTaskHistory(Map<String, Object> args) {
+        return SqliteAccess.transaction(args.get("path"), false,
+                connection -> changeHistory(connection, true, args));
+    }
+
+    @SdkOperation("storage.clear_task_history")
+    public Object clearTaskHistory(Map<String, Object> args) {
+        return SqliteAccess.transaction(args.get("path"), false,
+                connection -> changeHistory(connection, false, args));
+    }
+
+    @SdkOperation("storage.task_get")
+    public Object taskGet(Map<String, Object> args) {
+        return SqliteAccess.transaction(args.get("path"), true,
+                connection -> get(connection, args.get("id")));
+    }
+
+    @SdkOperation("storage.task_set")
+    public Object taskSet(Map<String, Object> args) {
+        return SqliteAccess.transaction(args.get("path"), false,
+                connection -> set(connection, args));
+    }
+
+    @SdkOperation("storage.task_observe")
+    public Object taskObserve(Map<String, Object> args) {
+        return SqliteAccess.transaction(args.get("path"), false,
+                connection -> observe(connection, args));
+    }
+
+    @SdkOperation("storage.task_enqueue")
+    public Object taskEnqueue(Map<String, Object> args) {
+        return SqliteAccess.transaction(args.get("path"), false,
+                connection -> enqueue(connection, args));
+    }
+
+    @SdkOperation("storage.task_packages")
+    public Object taskPackages(Map<String, Object> args) {
+        return packages(args);
+    }
+
+    public void resume(String database, List<String> ids, ResumeTransition transition) {
+        SqliteAccess.transaction(database, false, connection -> resume(connection, ids, transition));
+    }
+
+    @SdkOperation("storage.task_subscribe")
+    public Object taskSubscribe(Map<String, Object> args) {
+        return SqliteAccess.transaction(args.get("path"), false,
+                connection -> subscribe(connection, args));
+    }
+
+    @SdkOperation("storage.task_list")
+    public Object taskList(Map<String, Object> args) {
+        return SqliteAccess.transaction(args.get("path"), true,
+                connection -> query(connection, Query.TASK_LIST, args));
+    }
+
+    @SdkOperation("storage.task_by_ids")
+    public Object taskByIds(Map<String, Object> args) {
+        return SqliteAccess.transaction(args.get("path"), true,
+                connection -> query(connection, Query.TASK_BY_IDS, args));
+    }
+
+    @SdkOperation("storage.task_overview")
+    public Object taskOverview(Map<String, Object> args) {
+        return SqliteAccess.transaction(args.get("path"), true,
+                connection -> query(connection, Query.TASK_OVERVIEW, args));
+    }
+
+    @SdkOperation("storage.task_scheduled")
+    public Object taskScheduled(Map<String, Object> args) {
+        return SqliteAccess.transaction(args.get("path"), true,
+                connection -> query(connection, Query.TASK_SCHEDULED, args));
+    }
+
+    public Object taskSubscription(Map<String, Object> args) {
+        return SqliteAccess.transaction(args.get("path"), true,
+                connection -> query(connection, Query.TASK_SUBSCRIPTION, args));
+    }
+
+    public Object taskQueue(Map<String, Object> args) {
+        return queue.start(args);
+    }
+
+    public Object taskQueuePage(Map<String, Object> args) {
+        return queue.page(args);
+    }
+
+    public Object taskQueueRelease(Map<String, Object> args) {
+        queue.release(args);
+        return true;
+    }
+
+    @SdkOperation("storage.report_create")
+    public Object reportCreate(Map<String, Object> args) {
+        return SqliteAccess.transaction(args.get("path"), false,
+                connection -> report(connection, args));
+    }
+
+    @SdkOperation("storage.reports")
+    public Object storageReports(Map<String, Object> args) {
+        return SqliteAccess.transaction(args.get("path"), true,
+                connection -> query(connection, Query.REPORTS, args));
+    }
+
+    public Object inventoryValidate(Map<String, Object> args) {
+        return SqliteAccess.transaction(args.get("path"), true,
+                connection -> inventory.resolve(connection, entry(args)).entry());
+    }
+
+    @SdkOperation("storage.inventory_write")
+    public Object inventoryWrite(Map<String, Object> args) {
+        return SqliteAccess.transaction(args.get("path"), false,
+                connection -> inventory.write(connection, entry(args)));
+    }
+
+    private enum Query { TASK_LIST, TASK_BY_IDS, TASK_OVERVIEW, TASK_SCHEDULED, TASK_SUBSCRIPTION, REPORTS }
 
     @SuppressWarnings("unchecked")
     private static Map<String, Object> entry(Map<String, Object> args) {
@@ -197,12 +280,12 @@ public class TaskStorage implements ManagementDomain {
         return decisions;
     }
 
-    private Object query(Connection connection, String operation, Map<String, Object> args)
+    private Object query(Connection connection, Query operation, Map<String, Object> args)
             throws SQLException, com.fasterxml.jackson.core.JsonProcessingException {
         String sql;
         var parameters = new ArrayList<Object>();
         switch (operation) {
-            case "storage.task_list" -> {
+            case TASK_LIST -> {
                 var predicates = new ArrayList<String>();
                 if (args.get("status") != null) {
                     predicates.add("status=?");
@@ -213,18 +296,18 @@ public class TaskStorage implements ManagementDomain {
                 sql = "SELECT * FROM tasks" + (predicates.isEmpty() ? "" : " WHERE " + String.join(" AND ", predicates))
                         + " ORDER BY updated_at " + (Boolean.TRUE.equals(args.get("newest_first")) ? "DESC" : "ASC") + ",id";
             }
-            case "storage.task_by_ids" -> {
+            case TASK_BY_IDS -> {
                 sql = "SELECT * FROM tasks WHERE id IN (SELECT value FROM json_each(?))";
                 parameters.add(mapper.writeValueAsString(args.get("ids")));
             }
-            case "storage.task_overview" -> {
+            case TASK_OVERVIEW -> {
                 sql = "SELECT t.*, h.id IS NULL AS history_visible FROM tasks t "
                         + "LEFT JOIN hidden_task_history h ON h.id=t.id "
                         + "WHERE h.id IS NULL OR t.id IN (SELECT value FROM json_each(?)) "
                         + "ORDER BY t.updated_at DESC,t.id";
                 parameters.add(mapper.writeValueAsString(args.get("ids")));
             }
-            case "storage.task_scheduled" -> {
+            case TASK_SCHEDULED -> {
                 sql = "SELECT t.id,t.status,t.next_retry FROM json_each(?) AS a "
                         + "CROSS JOIN tasks AS t ON t.id=a.value "
                         + "WHERE t.status IN (SELECT value FROM json_each(?)) "
@@ -232,13 +315,13 @@ public class TaskStorage implements ManagementDomain {
                 parameters.add(mapper.writeValueAsString(args.get("ids")));
                 parameters.add(mapper.writeValueAsString(args.get("states")));
             }
-            case "storage.task_subscription" -> {
+            case TASK_SUBSCRIPTION -> {
                 sql = "SELECT * FROM tasks WHERE status IN (SELECT value FROM json_each(?)) "
                         + "AND json_extract(body,'$.subscription_id')=?";
                 parameters.add(mapper.writeValueAsString(args.get("states")));
                 parameters.add(args.get("id"));
             }
-            case "storage.reports" -> sql = "SELECT * FROM reports ORDER BY id DESC LIMIT 50";
+            case REPORTS -> sql = "SELECT * FROM reports ORDER BY id DESC LIMIT 50";
             default -> throw new IllegalArgumentException("Invalid task query");
         }
         var result = new ArrayList<Map<String, Object>>();
@@ -386,14 +469,11 @@ public class TaskStorage implements ManagementDomain {
         return true;
     }
 
-    @SuppressWarnings("unchecked")
-    private Object resume(Connection connection, Map<String, Object> args)
+    private int resume(Connection connection, List<String> taskIds, ResumeTransition transition)
             throws SQLException, com.fasterxml.jackson.core.JsonProcessingException {
-        if (!(args.get("transition") instanceof Map<?, ?> raw)) throw new IllegalArgumentException("Invalid transition");
-        var transition = (Map<String, Object>) raw;
         String selected = "SELECT t.id FROM json_each(?) AS a CROSS JOIN tasks AS t ON t.id=a.value "
                 + "WHERE t.status IN (SELECT value FROM json_each(?))";
-        String ids = mapper.writeValueAsString(args.get("ids")), states = mapper.writeValueAsString(transition.get("from"));
+        String ids = mapper.writeValueAsString(taskIds), states = mapper.writeValueAsString(transition.from());
         try (var statement = connection.prepareStatement("DELETE FROM hidden_task_history WHERE id IN (" + selected + ")")) {
             statement.setString(1, ids);
             statement.setString(2, states);
@@ -401,19 +481,18 @@ public class TaskStorage implements ManagementDomain {
         }
         try (var statement = connection.prepareStatement(
                 "UPDATE tasks SET status=?,reason=?,updated_at=? WHERE id IN (" + selected + ")")) {
-            statement.setObject(1, transition.get("status"));
-            statement.setObject(2, transition.get("reason"));
+            statement.setObject(1, transition.status());
+            statement.setObject(2, transition.reason());
             statement.setString(3, SqliteAccess.now());
             statement.setString(4, ids);
             statement.setString(5, states);
-            statement.executeUpdate();
+            return statement.executeUpdate();
         }
-        return true;
     }
 
-    private static Object changeHistory(java.sql.Connection connection, String operation, Map<String, Object> args)
+    private static Object changeHistory(java.sql.Connection connection, boolean single, Map<String, Object> args)
             throws SQLException {
-        if (operation.equals("storage.remove_task_history")) {
+        if (single) {
             if (!(args.get("id") instanceof String id) || id.isEmpty())
                 throw new IllegalArgumentException("缺少下载任务编号。");
             String status;

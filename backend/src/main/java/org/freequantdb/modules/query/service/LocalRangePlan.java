@@ -1,12 +1,16 @@
 package org.freequantdb.modules.query.service;
 
+import java.util.concurrent.CompletableFuture;
+
+import org.freequantdb.modules.market.service.MarketDefinitions;
+
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.infrastructure.filesystem.FileOperations;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.catalog.service.LocalCatalogFiles;
 import org.freequantdb.modules.catalog.service.ScopeBounds;
 import org.freequantdb.modules.query.model.MarketContract;
-import org.freequantdb.modules.storage.model.LocalFileEvidence;
+import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
 import org.freequantdb.modules.storage.repository.RegistryStorage;
 
@@ -24,7 +28,7 @@ import java.util.concurrent.TimeUnit;
 
 /** Resolve the SDK's download and read window locally, from catalog declarations and verified package identities. */
 @Service
-public class LocalRangePlan implements ManagementDomain {
+public class LocalRangePlan {
     private final LocalCatalogFiles catalog;
     private final InventoryQueryStorage inventory;
     private final RegistryStorage registry;
@@ -44,9 +48,8 @@ public class LocalRangePlan implements ManagementDomain {
         this.mapper = mapper;
     }
 
-    public Set<String> operations() { return Set.of("query.range_local"); }
-
-    public Object handle(String op, Map<String, Object> args) {
+    @SdkOperation("query.range_local")
+    public CompletableFuture<Map<String,Object>> rangeLocal(Map<String, Object> args) {
         return jobs.submit(() -> {
             try {
                 return plan(args);
@@ -55,7 +58,7 @@ public class LocalRangePlan implements ManagementDomain {
         });
     }
 
-    @SuppressWarnings("unchecked")
+    public @SuppressWarnings("unchecked")
     Map<String,Object> transferPlan(Map<String,Object> args) throws IOException {
         if (!(args.getOrDefault("require_complete", false) instanceof Boolean strict))
             throw new IllegalArgumentException("require_complete must be boolean");
@@ -73,7 +76,7 @@ public class LocalRangePlan implements ManagementDomain {
         return Map.of("plan", plan, "items", items, "status",items.isEmpty() ? policy.get("status") : "queued");
     }
 
-    record Contract(Map<String, String> fields, String timezone, Set<String> calendar) {}
+    public record Contract(Map<String, String> fields, String timezone, Set<String> calendar) {}
     record Candidate(VerifiedMarketRead.Entry entry, RangeEvidence.Stamp cached) {}
     record Observed(Map<String, Set<String>> dates, Map<String, String> trusted, Map<String, String> aliases, List<String> unindexed) {}
 
@@ -106,7 +109,7 @@ public class LocalRangePlan implements ManagementDomain {
             packs.add(new RangePlanner.Package(period, text(p.get("info_hash")), ((Number) p.get("size_bytes")).longValue(), counts, sources));
         }
         var database = LocalFileEvidence.checked(root, ".state/state/index.sqlite3");
-        var schema = (Map<String, Object>) registry.handle("registry.dataset", Map.of("path", database.toString(), "id", dataset));
+        var schema = (Map<String, Object>) registry.registryDataset(Map.of("path", database.toString(), "id", dataset));
         var contract = contract(schema, frequency, index);
         Set<String> calendar = contract == null ? Set.of() : contract.calendar;
         var provided = index == null ? Map.<String,Object>of() : (Map<String,Object>) index.getOrDefault("provided_range", Map.of());
@@ -169,7 +172,7 @@ public class LocalRangePlan implements ManagementDomain {
         return (limits.first() == null || day.compareTo(limits.first()) >= 0) && (limits.last() == null || day.compareTo(limits.last()) <= 0);
     }
 
-    @SuppressWarnings("unchecked")
+    public @SuppressWarnings("unchecked")
     Contract contract(Map<String,Object> schema, String frequency, Map<String,Object> index) {
         if (schema == null || !(schema.get("frequencies") instanceof List<?> freqs) || !freqs.contains(frequency)) return null;
         var declared = (Map<String,String>) schema.get("fields");

@@ -1,5 +1,14 @@
 package org.freequantdb.interfaces.mcp;
 
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.modules.catalog.service.CatalogSelection;
+import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
+import org.freequantdb.modules.workbench.service.LocalCatalogScan;
+import org.freequantdb.modules.storage.repository.RegistryStorage;
+import org.freequantdb.modules.query.service.SdkAliases;
+import org.freequantdb.modules.query.service.SdkMarket;
+import org.freequantdb.modules.query.dto.SdkRequests;
+
 import org.freequantdb.runtime.LocalRuntime.Root;
 import org.freequantdb.runtime.ForegroundTransfer;
 import org.freequantdb.runtime.LocalRuntime;
@@ -14,13 +23,38 @@ import java.util.*;
 @Service
 @SuppressWarnings("unchecked")
 final class McpTools {
+    private final AsyncOperations asyncOperations;
+    private final CatalogSelection catalogSelection;
+    private final InventoryQueryStorage inventoryQueryStorage;
+    private final LocalCatalogScan localCatalogScan;
+    private final RegistryStorage registryStorage;
+    private final SdkAliases sdkAliases;
+    private final SdkMarket sdkMarket;
+    private final SdkRequests sdkRequests;
+
     private final LocalRuntime runtime;
 
     private final TransferWait waits;
 
     private final ForegroundTransfer foreground;
 
-    McpTools(LocalRuntime runtime, TransferWait waits, ForegroundTransfer foreground) {
+    McpTools(LocalRuntime runtime, TransferWait waits, ForegroundTransfer foreground,
+            AsyncOperations asyncOperations,
+            CatalogSelection catalogSelection,
+            InventoryQueryStorage inventoryQueryStorage,
+            LocalCatalogScan localCatalogScan,
+            RegistryStorage registryStorage,
+            SdkAliases sdkAliases,
+            SdkMarket sdkMarket,
+            SdkRequests sdkRequests) {
+        this.asyncOperations = asyncOperations;
+        this.catalogSelection = catalogSelection;
+        this.inventoryQueryStorage = inventoryQueryStorage;
+        this.localCatalogScan = localCatalogScan;
+        this.registryStorage = registryStorage;
+        this.sdkAliases = sdkAliases;
+        this.sdkMarket = sdkMarket;
+        this.sdkRequests = sdkRequests;
         this.foreground = foreground;
         this.runtime = runtime;
         this.waits = waits;
@@ -39,8 +73,8 @@ final class McpTools {
             case "status" -> status(root);
             case "list_datasets" -> datasets(root);
             case "dataset_schema" -> {
-                String id = runtime.call("sdk.schema_id", Map.of("root",root.path(), "dataset",args.get("dataset")));
-                yield runtime.await("sdk.schema", Map.of("root",root.path(),"dataset",id)).get("value");
+                String id = ((String) sdkAliases.schemaId(Map.of("root",root.path(), "dataset",args.get("dataset"))));
+                yield asyncOperations.await(sdkMarket.sdkSchema(Map.of("root",root.path(),"dataset",id))).get("value");
             }
             case "catalog_entries" -> entries(root, args);
             case "refresh_catalog" -> refresh(root, args);
@@ -62,16 +96,16 @@ final class McpTools {
         } else {
             value.put("provider",false);
             value.put("provider_configured",root.settings().get("provider"));
-            List<Map<String,Object>> datasets = root.storage("registry.datasets",Map.of());
+            List<Map<String,Object>> datasets = ((List<Map<String,Object>>) registryStorage.registryDatasets(root.databaseArgs(Map.of())));
             value.put("datasets", datasets.stream().map(d -> d.get("id")).toList());
-            List<?> entries = root.storage("inventory.entries",Map.of("latest",true));
+            List<?> entries = ((List<?>) inventoryQueryStorage.inventoryEntries(root.databaseArgs(Map.of("latest",true))));
             value.put("active_entries_count",entries.size());
         }
         return value;
     }
 
     private Object datasets(Root root) {
-        List<Map<String,Object>> datasets = root.storage("registry.datasets",Map.of());
+        List<Map<String,Object>> datasets = ((List<Map<String,Object>>) registryStorage.registryDatasets(root.databaseArgs(Map.of())));
         return Map.of("data_dir",root.path(),"datasets",datasets.stream().map(row -> {
             var descriptor = new LinkedHashMap<String,Object>();
             for (String key : List.of("id","frequencies","time_column","description"))
@@ -92,8 +126,8 @@ final class McpTools {
 
     private Object entries(Root root, Map<String,Object> args) {
         int limit = limit(args);
-        var scan = (Map<String,Object>) runtime.await("catalog.scan_files",Map.of(
-                "root",root.path(),"readonly",true,"primary",root.primary())).get("value");
+        var scan = (Map<String,Object>) asyncOperations.await(localCatalogScan.scanFiles(Map.of(
+                "root",root.path(),"readonly",true,"primary",root.primary()))).get("value");
         var packages = (List<?>) scan.get("packages");
         var criteria = new HashMap<String,Object>();
         criteria.put("packages",packages);
@@ -101,7 +135,7 @@ final class McpTools {
         criteria.put("frequency",args.get("frequency"));
         criteria.put("first",day(args.get("start_date")));
         criteria.put("last",day(args.get("end_date")));
-        List<Integer> selected = runtime.call("catalog.entries",criteria);
+        List<Integer> selected = ((List<Integer>) catalogSelection.catalogEntries(criteria));
         return Map.of("data_dir",root.path(), "total_entries",selected.size(), "truncated",selected.size() > limit,
                 "entries",selected.stream().limit(limit).map(packages::get).toList());
     }
@@ -125,11 +159,11 @@ final class McpTools {
             if (!(args.get("timeout") instanceof Number)) throw new IllegalArgumentException("Invalid timeout");
             options.put("timeout",args.get("timeout").toString());
         }
-        runtime.call("sdk.options",options);
+        sdkRequests.sdkOptions(options);
         options.put("root",root.path());
         options.put("start",day(args.get("start")));
         options.put("end",day(args.get("end")));
-        Map<String,Object> request = runtime.call("sdk.resolve_request",options);
+        Map<String,Object> request = ((Map<String,Object>) sdkAliases.resolveRequest(options));
         options.putAll(request);
         options.put("start_date", request.get("start"));
         options.put("end_date", request.get("end"));
@@ -143,7 +177,7 @@ final class McpTools {
             options.put("endTime",args.get("end_time"));
             options.put("limit",limit(args));
         }
-        var result = runtime.await(load ? "sdk.records" : "sdk.download", options);
+        var result = (load ? asyncOperations.await(sdkMarket.sdkRecords(options)) : asyncOperations.await(sdkMarket.sdkDownload(options)));
         if (Boolean.TRUE.equals(result.get("fetch"))) {
             var endpoint = root.endpoint();
             boolean background = !load && Boolean.TRUE.equals(options.get("background"));
@@ -161,7 +195,7 @@ final class McpTools {
             transfer = waits.finish(root,transfer,timeout,background,System.nanoTime());
             if (!load) return transfer;
             options.put("transfer",transfer);
-            result = runtime.await("sdk.records",options);
+            result = asyncOperations.await(sdkMarket.sdkRecords(options));
         }
         if (result.containsKey("error")) throw new IllegalArgumentException((String) result.get("error"));
         if (!load) return result.get("value");

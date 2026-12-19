@@ -1,9 +1,18 @@
 package org.freequantdb.runtime;
 
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.modules.workbench.service.CatalogSources;
+import org.freequantdb.modules.storage.repository.RegistryStorage;
+import org.freequantdb.infrastructure.sqlite.RootDirectories;
+import org.freequantdb.modules.seeding.service.SeedInventory;
+import org.freequantdb.modules.storage.service.SnapshotFiles;
+import org.freequantdb.infrastructure.torrent.TorrentSessions;
+import org.freequantdb.infrastructure.torrent.TransferWorker;
+
 import org.freequantdb.infrastructure.sqlite.RootFileLock;
 import org.freequantdb.infrastructure.sqlite.WorkerRoot;
-import org.freequantdb.interfaces.sdk.ManagementController;
-import org.freequantdb.modules.storage.model.LocalFileEvidence;
+
+import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
@@ -15,42 +24,43 @@ import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
-import java.util.concurrent.CompletionStage;
 
 /** Open the same pinned root and invoke the same Spring domains as a desktop client. */
 @Service
 @SuppressWarnings("unchecked")
 public final class LocalRuntime {
-    private final ManagementController controller;
+    private final AsyncOperations asyncOperations;
+    private final CatalogSources catalogSources;
+    private final RegistryStorage registryStorage;
+    private final RootDirectories rootDirectories;
+    private final SeedInventory seedInventory;
+    private final SnapshotFiles snapshotFiles;
+    private final TorrentSessions torrentSessions;
+    private final TransferWorker transferWorker;
+    private final WorkerProcesses workerProcesses;
+
     private final ObjectMapper json;
 
-    public LocalRuntime(ManagementController controller, ObjectMapper json) {
-        this.controller = controller;
+    public LocalRuntime(ObjectMapper json,
+            AsyncOperations asyncOperations,
+            CatalogSources catalogSources,
+            RegistryStorage registryStorage,
+            RootDirectories rootDirectories,
+            SeedInventory seedInventory,
+            SnapshotFiles snapshotFiles,
+            TorrentSessions torrentSessions,
+            TransferWorker transferWorker,
+            WorkerProcesses workerProcesses) {
+        this.asyncOperations = asyncOperations;
+        this.catalogSources = catalogSources;
+        this.registryStorage = registryStorage;
+        this.rootDirectories = rootDirectories;
+        this.seedInventory = seedInventory;
+        this.snapshotFiles = snapshotFiles;
+        this.torrentSessions = torrentSessions;
+        this.transferWorker = transferWorker;
+        this.workerProcesses = workerProcesses;
         this.json = json;
-    }
-
-    public <T> T call(String name, Map<String,Object> args) {
-        Object result = controller.handle(new ManagementController.Request(name, args));
-        if (result instanceof CompletionStage<?> pending) {
-            try { result = pending.toCompletableFuture().join(); }
-            catch (java.util.concurrent.CompletionException failure) {
-                if (failure.getCause() instanceof IllegalArgumentException invalid) throw invalid;
-                throw new IllegalArgumentException("Local operation failed",failure.getCause());
-            }
-        }
-        return (T) result;
-    }
-
-    public Map<String,Object> await(String name, Map<String,Object> args) {
-        Map<String,Object> job = call(name, args);
-        if (!Boolean.TRUE.equals(job.get("ready"))) {
-            var id = job.get("id");
-            do { job = call("async.result", Map.of("id", id)); }
-            while (!Boolean.TRUE.equals(job.get("ready")));
-        }
-        var value = new LinkedHashMap<>(job);
-        value.remove("ready");
-        return value;
     }
 
     private static String expand(String value, String home) {
@@ -74,13 +84,14 @@ public final class LocalRuntime {
         options.put("environment", expand(env.get("FQDB_DATA_DIR"), home));
         if (selection != null) options.putAll(selection);
         options.put("explicit", expand(explicit, home));
-        Map<String,Object> opened = call("root.open", options);
-        var state = await("root.ensure", Map.of("state", opened));
+        Map<String,Object> opened = ((Map<String,Object>) rootDirectories.rootOpen(options));
+        var state = asyncOperations.await(rootDirectories.rootEnsure(Map.of("state", opened)));
         var guard = new WorkerRoot(Path.of((String) state.get("root")));
         var db = LocalFileEvidence.checked(guard.checked(), ".state/state/index.sqlite3");
-        call("registry.initialize", Map.of("path", db.toString()));
+        org.freequantdb.infrastructure.sqlite.SqliteAccess.initialize(db.toString());
+        registryStorage.installDefaults(db.toString());
         if (Files.exists(LocalFileEvidence.checked(guard.checked(), ".state/commits")))
-            await("snapshot.recover", Map.of("root", guard.checked().toString()));
+            asyncOperations.await(snapshotFiles.snapshotRecover(Map.of("root", guard.checked().toString())));
         return new Root(guard, db.toString(), state, (String)options.get("registry"), (String)options.getOrDefault("default_source",
                 org.freequantdb.modules.catalog.model.CatalogLocation.defaultSource()));
     }
@@ -102,8 +113,11 @@ public final class LocalRuntime {
         }
 
         void select() {
-            await("root.remember",Map.of("state",state,"registry",registry,"select",true));
+            asyncOperations.await(rootDirectories.rootRemember(Map.of("state",state,"registry",registry,"select",true)));
         }
+
+        String database() { guard.checked(); return db; }
+        WorkerRoot workerRoot() { return guard; }
 
         public String path() { return guard.checked().toString(); }
 
@@ -118,31 +132,31 @@ public final class LocalRuntime {
             args.put("root",path());
             args.put("default_source",defaultSource);
             args.put("source",source);
-            return await("catalog.refresh",args).get("value");
+            return asyncOperations.await(catalogSources.catalogRefresh(args)).get("value");
         }
 
         public Map<String,Object> settings() {
-            Map<String,Object> data = call("root.read", Map.of("state", state));
+            Map<String,Object> data = ((Map<String,Object>) rootDirectories.rootRead(Map.of("state", state)));
             return (Map<String,Object>) data.get("settings");
         }
 
-        public <T> T storage(String operation, Map<String,Object> fields) {
+        public Map<String,Object> databaseArgs(Map<String,Object> fields) {
             guard.checked();
             var args = new HashMap<>(fields);
             args.put("path", db);
-            return call(operation, args);
+            return args;
         }
 
         Map<String,Object> updateSettings(Map<String,Object> updates) {
-            var result = await("root.write", Map.of("state",state,"updates",updates));
+            var result = asyncOperations.await(rootDirectories.rootWrite(Map.of("state",state,"updates",updates)));
             return (Map<String,Object>) result.get("settings");
         }
 
         Map<String,Object> changePeer(String kind, String action, Map<String,Object> item) {
             var fields = new HashMap<>(item);
             boolean reconnect = Boolean.TRUE.equals(fields.remove("reconnect"));
-            return await("root.peers", Map.of("state",state,"kind",kind,"action",action,"item",fields,
-                    "reconnect",reconnect));
+            return asyncOperations.await(rootDirectories.rootPeers(Map.of("state",state,"kind",kind,"action",action,"item",fields,
+                    "reconnect",reconnect)));
         }
 
         public String openSession(Map<String,Object> settings) {
@@ -151,7 +165,7 @@ public final class LocalRuntime {
             for (String key : List.of("overlay","listen","discovery","upload_limit","download_limit","connections_limit",
                     "priority_rules","network_profile","hot_set_size","legacy_rotation"))
                 if (settings.containsKey(key)) input.put(key,settings.get(key));
-            return call("bt.session.open", input);
+            return ((String) torrentSessions.btSessionOpen(input));
         }
 
         public Map<String,Object> scanSeeds(Map<String,Object> settings) {
@@ -164,14 +178,14 @@ public final class LocalRuntime {
             options.put("scopes",settings.get("provider_scopes"));
             options.put("start",settings.get("provider_start"));
             options.put("end",settings.get("provider_end"));
-            return await("seeding.scan_inventory",options);
+            return asyncOperations.await(seedInventory.scanInventory(options));
         }
 
         public void advance(String session, List<String> ids, Map<String,Object> settings, boolean seed) {
-            await("downloads.advance_session", Map.of("session",session,"authorized",ids,"root",path(),
+            asyncOperations.await(transferWorker.advanceSession(Map.of("session",session,"authorized",ids,"root",path(),
                     "path",db,"enabled",seed,"settings",settings,"verifying",List.of(),
                     "peer_timeout",settings.get("peer_timeout"),"max_retries",settings.get("max_retries"),
-                    "retry_interval",settings.get("retry_interval")));
+                    "retry_interval",settings.get("retry_interval"))));
         }
 
         public RootFileLock lock() throws IOException {
@@ -179,7 +193,7 @@ public final class LocalRuntime {
         }
 
         public Map<String,Object> endpoint() {
-            return call("worker.endpoint", Map.of("root", path()));
+            return ((Map<String,Object>) workerProcesses.workerEndpoint(Map.of("root", path())));
         }
 
         /** Only trusted fixed routes may use a health-checked, same-root loopback endpoint. */

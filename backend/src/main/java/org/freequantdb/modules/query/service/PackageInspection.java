@@ -2,11 +2,11 @@ package org.freequantdb.modules.query.service;
 
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.infrastructure.filesystem.FileOperations;
-import org.freequantdb.infrastructure.sqlite.SnapshotFiles;
-import org.freequantdb.infrastructure.torrent.TorrentJobs;
-import org.freequantdb.infrastructure.torrent.TorrentValidation;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
-import org.freequantdb.modules.storage.model.LocalFileEvidence;
+import org.freequantdb.modules.storage.service.SnapshotFiles;
+import org.freequantdb.infrastructure.metainfo.TorrentJobs;
+import org.freequantdb.infrastructure.metainfo.TorrentValidation;
+import org.freequantdb.common.SdkOperation;
+import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
 
 import org.springframework.stereotype.Service;
@@ -18,7 +18,7 @@ import java.util.*;
 
 /** Verify the active or immutable file before a codec or a user-defined quality callback sees it. */
 @Service
-public class PackageInspection implements ManagementDomain {
+public class PackageInspection {
     private final InventoryQueryStorage inventory;
     private final InspectionPolicy policy;
     private final AsyncOperations jobs;
@@ -29,14 +29,22 @@ public class PackageInspection implements ManagementDomain {
         this.jobs = jobs;
     }
 
-    @Override public Set<String> operations() {return Set.of("quality.inspect_local","quality.stat_evidence","quality.inspect_result");}
-    @Override public Object handle(String op, Map<String,Object> args) {
-        if (op.equals("quality.inspect_result")) return finish(map(args.get("evidence")),map(args.get("answer")));
-        if (op.equals("quality.stat_evidence")) return stat(args.get("size"),args.get("mtime"),args.get("expected"),map(args.get("cached")));
+    @SdkOperation("quality.inspect_local")
+    public java.util.concurrent.CompletableFuture<Map<String,Object>> inspectLocal(Map<String,Object> args) {
         return jobs.submit(() -> {
             try { return inspect(args); }
             catch (IOException error) { throw new UncheckedIOException(error.getMessage(),error); }
         });
+    }
+
+    @SdkOperation("quality.stat_evidence")
+    public Map<String,Object> statEvidence(Map<String,Object> args) {
+        return stat(args.get("size"), args.get("mtime"), args.get("expected"), map(args.get("cached")));
+    }
+
+    @SdkOperation("quality.inspect_result")
+    public Map<String,Object> inspectResult(Map<String,Object> args) {
+        return finish(map(args.get("evidence")), map(args.get("answer")));
     }
 
     private Map<String,Object> inspect(Map<String,Object> args) throws IOException {
@@ -44,7 +52,7 @@ public class PackageInspection implements ManagementDomain {
         var entry = map(args.get("entry"));
         String id = (String)entry.get("info_hash");
         Path db = LocalFileEvidence.checked(root,".state/state/index.sqlite3");
-        Object active = Files.isRegularFile(db) ? inventory.handle("inventory.active_hash",Map.of("path",db.toString(),"key",args.get("key"))) : null;
+        Object active = Files.isRegularFile(db) ? inventory.inventoryActiveHash(Map.of("path",db.toString(),"key",args.get("key"))) : null;
         return inspect(root,entry,active,Boolean.TRUE.equals(args.get("deep")),map(args.get("cached")),Boolean.TRUE.equals(args.get("units")));
     }
 
@@ -81,7 +89,7 @@ public class PackageInspection implements ManagementDomain {
         evidence.put("sparse",sparse);
         evidence.put("units",units);
         evidence.put("attempted",false);
-        var decision = map(policy.handle("quality.deep",evidence));
+        var decision = map(policy.qualityDeep(evidence));
         if (!Boolean.TRUE.equals(decision.get("inspect"))) return Map.of("result",decision.get("result"));
         return Map.of("evidence",evidence,"path",path.toString(),"stamp",stamp);
     }
@@ -91,7 +99,7 @@ public class PackageInspection implements ManagementDomain {
         evidence.put("attempted",true);
         evidence.put("contentError",answer.get("error"));
         evidence.put("rows",answer.get("rows"));
-        var result = new LinkedHashMap<>(map(map(policy.handle("quality.deep",evidence)).get("result")));
+        var result = new LinkedHashMap<>(map(map(policy.qualityDeep(evidence)).get("result")));
         if (Boolean.TRUE.equals(initial.get("sparse")) && result.containsKey("rows"))
             result.put("trading_days",answer.getOrDefault("days",List.of()));
         return result;
@@ -100,7 +108,7 @@ public class PackageInspection implements ManagementDomain {
     private Map<String,Object> stat(Object size, Object modified, Object expected, Map<String,Object> cache) {
         if (expected == null) expected = cache.get("size");
         boolean fresh = size != null && equal(size,cache.get("size")) && equal(modified,cache.get("mtime_ns"));
-        return new LinkedHashMap<>(map(policy.handle("quality.stat",Map.of("present",size != null,
+        return new LinkedHashMap<>(map(policy.qualityStat(Map.of("present",size != null,
                 "sizeMatches",size != null && (expected == null || equal(size,expected)),
                 "fresh",fresh,"full",fresh && "full".equals(cache.getOrDefault("verification","full"))))));
     }

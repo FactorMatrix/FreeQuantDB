@@ -1,19 +1,23 @@
 package org.freequantdb.modules.publication.service;
 
+import java.util.concurrent.CompletableFuture;
+
+import org.freequantdb.modules.catalog.service.PublicationPolicy;
+
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.infrastructure.filesystem.FileOperations;
 import org.freequantdb.infrastructure.sqlite.RootFileLock;
-import org.freequantdb.infrastructure.sqlite.SnapshotFiles;
+import org.freequantdb.modules.storage.service.SnapshotFiles;
 import org.freequantdb.infrastructure.sqlite.WorkerRoot;
-import org.freequantdb.infrastructure.torrent.TorrentJobs;
-import org.freequantdb.infrastructure.torrent.TorrentValidation;
-import org.freequantdb.interfaces.sdk.ManagementDomain;
+import org.freequantdb.infrastructure.metainfo.TorrentJobs;
+import org.freequantdb.infrastructure.metainfo.TorrentValidation;
+import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.catalog.model.CatalogManifest;
-import org.freequantdb.modules.catalog.model.EntryContract;
+import org.freequantdb.modules.storage.model.EntryContract;
 import org.freequantdb.modules.catalog.service.CatalogTransactions;
 import org.freequantdb.modules.catalog.service.LocalCatalogFiles;
-import org.freequantdb.modules.query.service.MarketDefinitions;
-import org.freequantdb.modules.storage.model.LocalFileEvidence;
+import org.freequantdb.modules.market.service.MarketDefinitions;
+import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
 import org.freequantdb.modules.storage.repository.RegistryStorage;
 
@@ -28,7 +32,7 @@ import static org.freequantdb.modules.catalog.service.CatalogPresentation.object
 
 /** Resolve immutable revisions, validate coverage, stage original bytes, and atomically activate a release. */
 @Service
-public class PublicationRelease implements ManagementDomain {
+public class PublicationRelease {
     private final LocalCatalogFiles files;
     private final CatalogTransactions catalog;
     private final PublicationReceipts receipts;
@@ -57,9 +61,8 @@ public class PublicationRelease implements ManagementDomain {
         this.jobs = jobs;
     }
 
-    @Override public Set<String> operations() { return Set.of("publication.import_native"); }
-
-    @Override public Object handle(String op, Map<String,Object> args) {
+    @SdkOperation("publication.import_native")
+    public CompletableFuture<Map<String,Object>> publicationImportNative(Map<String,Object> args) {
         return jobs.submit(() -> {
             try {
                 Path root = Path.of((String)args.get("root")).toRealPath();
@@ -100,9 +103,9 @@ public class PublicationRelease implements ManagementDomain {
             throw new IllegalArgumentException("Migration needs a rich publication and its original single Parquet file");
         byte[] metadata = TorrentValidation.decodeMetadata((String)args.get("metadata"));
         var info = TorrentValidation.checkedMetadata(metadata,(String)entry.get("info_hash"),name,entry.get("size"),true);
-        entry.put("magnet",torrents.handle("torrent.make_magnet",Map.of("identity",entry.get("info_hash"),"name",name,"trackers",info.get("trackers"))));
+        entry.put("magnet",torrents.torrentMakeMagnet(Map.of("identity",entry.get("info_hash"),"name",name,"trackers",info.get("trackers"))));
         entry.put("torrent","");
-        var schema = CatalogManifest.map(registry.handle("registry.dataset",Map.of("path",database,"id",dataset)));
+        var schema = CatalogManifest.map(registry.registryDataset(Map.of("path",database,"id",dataset)));
         if (schema == null || schema.isEmpty()) throw new IllegalArgumentException("Unregistered dataset: " + dataset);
         var request = new LinkedHashMap<String,Object>();
         request.put("action","register"); request.put("entry",entry);
@@ -147,30 +150,30 @@ public class PublicationRelease implements ManagementDomain {
         try { facts.put("index",files.rawIndex(root,LocalCatalogFiles.indexPath(scope))); }
         catch (NoSuchFileException absent) { facts.put("index",Map.of()); }
         facts.put("days",days);
-        Object asOf = policy.handle("publication.confirm",facts);
+        Object asOf = policy.publicationConfirm(facts);
         String day = "day".equals(kind) ? days.get(0) : kind + ":" + period;
         var query = Map.<String,Object>of("path",db.toString(),"dataset",dataset,"frequency",frequency,"day",day,"latest",false);
-        var previous = (List<?>)inventory.handle("inventory.entries",query);
+        var previous = (List<?>)inventory.inventoryEntries(query);
         var current = previous.isEmpty() ? Map.<String,Object>of() : CatalogManifest.map(previous.get(previous.size()-1));
         String digest = hash(source);
         var selection = object(args,"selection");
         boolean matching = selection.isEmpty() || sources.entries(db, selection).keySet().equals(new HashSet<>(PublicationPolicy.list(args,"heads")));
-        var revision = CatalogManifest.map(policy.handle("publication.revision",Map.of("matching_sources",matching,
+        var revision = CatalogManifest.map(policy.publicationRevision(Map.of("matching_sources",matching,
                 "matching_digests", args.get("expected") == null || Objects.equals(args.get("expected"),args.get("digests")),
                 "same_bytes", digest.equals(current.get("sha256")), "same_day_index",Objects.equals(current.get("daily_sources"),args.get("digests")),
                 "requested",args.get("requested"),"current",current.getOrDefault("version",0))));
         var counts = new TreeMap<String,Long>();
         object(args,"counts").forEach((date,raw) -> counts.put(date,CatalogManifest.map(raw).values().stream().mapToLong(n -> ((Number)n).longValue()).sum()));
         var key = List.of(dataset, frequency, day);
-        var active = (String)inventory.handle("inventory.active_hash",Map.of("path",db.toString(),"key",key));
+        var active = (String)inventory.inventoryActiveHash(Map.of("path",db.toString(),"key",key));
         boolean reuse = Boolean.TRUE.equals(revision.get("reuse"));
         var content = reuse && args.get("rollup") == null ? null : TorrentJobs.create(source,262144,(String)args.get("creator"));
         if (reuse) {
-            if (content != null) policy.handle("publication.adopt", Map.of("rollup_identity", content.identity().equals(current.get("info_hash"))));
+            if (content != null) policy.publicationAdopt(Map.of("rollup_identity", content.identity().equals(current.get("info_hash"))));
             if (Objects.equals(current.get("info_hash"),active) && proven(root,db,current))
                 return result(current,"publish",false,counts);
             if (content == null) content = TorrentJobs.create(source,262144,(String)args.get("creator"));
-            policy.handle("publication.adopt", Map.of("metadata_identity",content.identity().equals(current.get("info_hash"))));
+            policy.publicationAdopt(Map.of("metadata_identity",content.identity().equals(current.get("info_hash"))));
             PublicationReceipts.install(root,current,source,content.bytes());
             return result(current,"activate",true,counts);
         }
@@ -184,7 +187,7 @@ public class PublicationRelease implements ManagementDomain {
         e.put("sha256",digest);
         e.put("size",Files.size(source));
         e.put("info_hash",id);
-        e.put("magnet",torrents.handle("torrent.make_magnet",Map.of("identity",id,"name",source.getFileName().toString(),"trackers",List.of())));
+        e.put("magnet",torrents.torrentMakeMagnet(Map.of("identity",id,"name",source.getFileName().toString(),"trackers",List.of())));
         e.put("schema_version",1);
         e.put("format_version",2);
         e.put("torrent_format","v1");
@@ -200,7 +203,7 @@ public class PublicationRelease implements ManagementDomain {
         PublicationReceipts.install(root,e,source,content.bytes());
         var known = previous.stream().map(CatalogManifest::map).filter(v -> id.equals(v.get("info_hash"))).findFirst();
         var same = known.orElse(Map.of());
-        String action = (String)policy.handle("publication.activate",Map.of("known",known.isPresent(),"sparse",Integer.valueOf(2).equals(same.get("schema_version")),
+        String action = (String)policy.publicationActivate(Map.of("known",known.isPresent(),"sparse",Integer.valueOf(2).equals(same.get("schema_version")),
                 "days_match",Objects.equals(same.get("daily_sources"),e.get("daily_sources")),"active",id.equals(active)));
         return result(action.equals("register") ? e : same,action,true,counts);
     }

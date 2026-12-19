@@ -4,9 +4,6 @@ from .service.client import Client
 from .startup import autostart_enabled, select_client
 
 
-DEFAULT_INTERVAL = 60
-
-
 def init(data_dir=None):
     connection, outgoing = select_client(data_dir, persist=True, activate=autostart_enabled())
     config = connection.config
@@ -96,14 +93,14 @@ def add_source(source):
     return client().call("source", {"source": str(source)})
 
 
-def subscribe(dataset=None, frequency=None, *, interval=DEFAULT_INTERVAL, download=False, **options):
+def subscribe(dataset=None, frequency=None, *, interval=None, download=False, **options):
     """Save a catalog check or opt into downloads in the shared background."""
     return client().call(
         "subscribe",
         {
             "dataset": dataset,
             "frequency": frequency,
-            "interval": interval,
+            **({"interval": interval} if interval is not None else {}),
             "download": download,
             **options,
         },

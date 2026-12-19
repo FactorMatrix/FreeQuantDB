@@ -11,14 +11,14 @@ from fqdb.config import Config
 from fqdb.demo import market_frame, market_schema
 from fqdb.layout import runtime_path
 from fqdb.schema.market import arrow_schema
-from fqdb.backend.services.core import Owner
+from workbench_http import Resident
 
 
 DAY = "2026-11-17"
 
 
 def local_daily_without_registration(root):
-    owner = Owner(Config(root))
+    owner = Resident(Config(root))
     schema = market_schema(days=[DAY], symbols=["000100.SZ"])
     owner.store.register(schema)
     relative = "cn/stock/base/1d/2026/11/20261117"
@@ -65,7 +65,7 @@ def test_provider_adopts_described_local_file_without_changing_its_swarm(data_ro
     owner, _, data, torrent, identity = local_daily_without_registration(data_root)
     original_torrent, original_data = torrent.read_bytes(), data.read_bytes()
     try:
-        result = owner.dispatch("provider_start", {})
+        result = owner.client.call("provider_start", {})
         assert result["provider"] is True
         assert result["provision"]["eligible"] == 1
         entry = owner.store.active()[0][0]
@@ -93,7 +93,7 @@ def test_provider_does_not_replace_invalid_or_conflicting_existing_seed(data_roo
         torrent.write_bytes(create_metadata(alternate, piece_size=16 * 1024)[1])
     original_torrent, original_data = torrent.read_bytes(), data.read_bytes()
     try:
-        result = owner.dispatch("provider_start", {})
+        result = owner.client.call("provider_start", {})
         assert result["provider"] is False
         assert result["provision"]["eligible"] == 0
         assert result["provision"]["status"] == "invalid_data"

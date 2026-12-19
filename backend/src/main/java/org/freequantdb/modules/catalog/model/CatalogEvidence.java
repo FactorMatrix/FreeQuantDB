@@ -1,27 +1,12 @@
 package org.freequantdb.modules.catalog.model;
 
-import org.freequantdb.interfaces.sdk.ManagementDomain;
 import org.freequantdb.modules.catalog.service.CatalogPresentation;
-
-import org.springframework.stereotype.Service;
 
 import java.util.*;
 
 /** Compare native Parquet and registered file evidence with the advertised contract. */
-@Service
-public class CatalogEvidence implements ManagementDomain {
-    public Set<String> operations() {
-        return Set.of("catalog.verify", "catalog.versions");
-    }
-
-    public Object handle(String operation, Map<String, Object> a) {
-        var rows = CatalogPresentation.objects(a, "packages");
-        return switch (operation) {
-            case "catalog.verify" -> rows.stream().map(CatalogEvidence::verify).toList();
-            case "catalog.versions" -> rows.stream().map(CatalogEvidence::version).toList();
-            default -> throw new IllegalArgumentException("Unknown catalog evidence operation");
-        };
-    }
+public final class CatalogEvidence {
+    private CatalogEvidence() {}
 
     private static Map<String, Object> issue(
             Object path, String code, String message, Object expected, Object observed) {
@@ -34,7 +19,7 @@ public class CatalogEvidence implements ManagementDomain {
         return m;
     }
 
-    static Map<String, Object> verify(Map<String, Object> p) {
+    public static Map<String, Object> verify(Map<String, Object> p) {
         var path = p.get("path");
         var expected = CatalogPresentation.object(p, "expected");
         var observed = CatalogPresentation.object(p, "observed");

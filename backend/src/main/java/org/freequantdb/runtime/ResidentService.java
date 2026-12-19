@@ -1,5 +1,13 @@
 package org.freequantdb.runtime;
 
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.modules.workbench.service.CatalogEdits;
+import org.freequantdb.modules.easytier.service.EasyTierIsolatedInstances;
+import org.freequantdb.modules.planning.service.PackagePlans;
+import org.freequantdb.modules.seeding.service.SeedInventory;
+import org.freequantdb.modules.download.repository.TaskStorage;
+import org.freequantdb.infrastructure.torrent.TorrentSessions;
+
 import org.freequantdb.modules.query.service.MarketAudit;
 import org.freequantdb.modules.query.service.AuditRepair;
 
@@ -8,7 +16,6 @@ import org.freequantdb.modules.download.repository.DownloadRecoveryRepository;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
-import org.freequantdb.interfaces.http.GatewayHttp;
 import java.io.PrintStream;
 import java.io.BufferedReader;
 import java.nio.file.Path;
@@ -21,18 +28,49 @@ import java.util.concurrent.TimeUnit;
 /** Foreground native owner for explicit seeding or saved subscription schedules. */
 @Service
 public final class ResidentService {
+    private final AsyncOperations asyncOperations;
+    private final CatalogEdits catalogEdits;
+    private final EasyTierIsolatedInstances easyTierIsolatedInstances;
+    private final PackagePlans packagePlans;
+    private final SeedInventory seedInventory;
+    private final TaskStorage taskStorage;
+    private final TorrentSessions torrentSessions;
+    private final WorkerProcesses workerProcesses;
+    private final ResidentNetwork.Services networkServices;
+    private final ResidentWorkbench.Services workbenchServices;
+
     private final MarketAudit audits;
     private final AuditRepair repairs;
     private final LocalRuntime runtime;
     private final ObjectMapper json;
     private final ForegroundTransfer transfers;
 
-    private final GatewayHttp gateway;
+    private final WorkbenchListener gateway;
     private final DownloadRecoveryRepository recovery;
 
-    public ResidentService(GatewayHttp gateway, LocalRuntime runtime, ObjectMapper json,
+    public ResidentService(WorkbenchListener gateway, LocalRuntime runtime, ObjectMapper json,
                            ForegroundTransfer transfers, DownloadRecoveryRepository recovery,
-                           MarketAudit audits, AuditRepair repairs) {
+                           MarketAudit audits, AuditRepair repairs,
+            AsyncOperations asyncOperations,
+            CatalogEdits catalogEdits,
+            EasyTierIsolatedInstances easyTierIsolatedInstances,
+            PackagePlans packagePlans,
+            SeedInventory seedInventory,
+            TaskStorage taskStorage,
+            TorrentSessions torrentSessions,
+            WorkerProcesses workerProcesses,
+            ResidentNetwork.Services networkServices,
+            ResidentWorkbench.Services workbenchServices) {
+        this.asyncOperations = asyncOperations;
+        this.catalogEdits = catalogEdits;
+        this.easyTierIsolatedInstances = easyTierIsolatedInstances;
+        this.packagePlans = packagePlans;
+        this.seedInventory = seedInventory;
+        this.taskStorage = taskStorage;
+        this.torrentSessions = torrentSessions;
+        this.workerProcesses = workerProcesses;
+        this.networkServices = networkServices;
+        this.workbenchServices = workbenchServices;
         this.audits = audits;
         this.repairs = repairs;
         this.recovery = recovery;
@@ -45,19 +83,19 @@ public final class ResidentService {
     @SuppressWarnings("unchecked")
     public void overlay(String raw, BufferedReader input, PrintStream output) throws IOException, InterruptedException {
         var options = json.readValue(raw,Map.class);
-        String instance = runtime.call("easytier.instance_init",Map.of("directory",options.get("instance_dir")));
+        String instance = ((String) easyTierIsolatedInstances.instanceInit(Map.of("directory",options.get("instance_dir"))));
         var root = runtime.open(Path.of(instance,"data-root").toString(),
                 Map.of("registry",Path.of(instance,"selection.json").toString()));
         try (var lock = root.lock(); var engine = transfers.new Engine(root)) {
             engine.settings.put("overlay",options.get("virtual_ip"));
             engine.settings.put("discovery",false);
             var session = Map.<String,Object>of("session",engine.session());
-            Map<String,Object> listener = runtime.call("bt.session.listener",session);
+            Map<String,Object> listener = torrentSessions.listener((String) session.get("session"));
             if (!(listener.get("overlay_endpoint") instanceof List<?> endpoint)
                     || !endpoint.get(0).equals(options.get("virtual_ip")))
                 throw new IOException("Unexpected EasyTier listener");
             if (Boolean.TRUE.equals(options.get("public")))
-                runtime.call("bt.session.apply",Map.of("session",engine.session(),"settings",Map.of("enable_ip_notifier",false)));
+                torrentSessions.btSessionApply(Map.of("session",engine.session(),"settings",Map.of("enable_ip_notifier",false)));
             output.println(json.writeValueAsString(Map.of("ip",endpoint.get(0),"port",endpoint.get(1),
                     "listener_pid",listener.get("pid"))));
             output.flush();
@@ -66,11 +104,11 @@ public final class ResidentService {
             Map<?,?> first = json.readValue(authorization,Map.class);
             engine.overlayPeers(EasyTierIsolatedWorker.peers(List.of(), first == null ? Map.of() : first));
             if (options.get("catalog") instanceof String source)
-                runtime.await("catalog.import_files",Map.of("root",root.path(),"primary",root.primary(),"source",source));
+                asyncOperations.await(catalogEdits.catalogImportFiles(Map.of("root",root.path(),"primary",root.primary(),"source",source)));
             var pending = new LinkedHashSet<Object>();
             if (options.get("package") instanceof String descriptor) {
-                var enrolled = (Map<?,?>)runtime.await("catalog.download_package", Map.of("root",root.path(),
-                        "primary",root.primary(),"authorized",List.of(),"body",Map.of("catalog_path",descriptor))).get("value");
+                var enrolled = (Map<?,?>)asyncOperations.await(packagePlans.downloadPackage(Map.of("root",root.path(),
+                        "primary",root.primary(),"authorized",List.of(),"body",Map.of("catalog_path",descriptor)))).get("value");
                 var ids = (List<String>)enrolled.get("task_ids");
                 pending.addAll(ids);
                 engine.authorize(ids,true);
@@ -97,19 +135,19 @@ public final class ResidentService {
                     if (command != null && command.isEmpty()) break;
                     if (command != null) engine.overlayPeers(EasyTierIsolatedWorker.peers(
                             (List<Map<String,Object>>)engine.settings.get("peer_nodes"), json.readValue(command.get(),Map.class)));
-                    if (!endpoint.equals(runtime.<Map<String,Object>>call("bt.session.listener",session).get("overlay_endpoint")))
+                    if (!endpoint.equals(torrentSessions.listener((String) session.get("session")).get("overlay_endpoint")))
                         throw new IOException("EasyTier listener changed");
                     engine.tick();
                     if (engine.retireCompleted()) {
                         release(inventory);
                         inventory = root.scanSeeds(engine.settings);
                     }
-                    Map<String,Object> state = root.storage("seeding.reconcile_inventory",Map.of("root",root.path(),
+                    Map<String,Object> state = ((Map<String,Object>) seedInventory.reconcileInventory(root.databaseArgs(Map.of("root",root.path(),
                             "session",engine.session(),"snapshot",inventory.get("snapshot"),"verifying",List.of(),
-                            "authorized",engine.ids(),"blocked",List.of(),"automatic",true));
+                            "authorized",engine.ids(),"blocked",List.of(),"automatic",true))));
                     if (!((Map<?,?>)state.get("issues")).isEmpty()) throw new IOException("Overlay seed reconciliation failed");
                     if (pending.isEmpty()) continue;
-                    List<?> rows = root.storage("storage.task_by_ids",Map.of("ids",List.copyOf(pending)));
+                    List<?> rows = ((List<?>) taskStorage.taskByIds(root.databaseArgs(Map.of("ids",List.copyOf(pending)))));
                     if (rows.size() != pending.size()) throw new IOException("Unknown overlay task");
                     var result = EasyTierIsolatedWorker.events(rows,pending);
                     for (Object event : (List<?>)result.get("events")) output.println(json.writeValueAsString(event));
@@ -139,12 +177,12 @@ public final class ResidentService {
             int port = 0;
             if (scheduled) {
                 if (container) {
-                    Map<String,Object> ports = runtime.call("worker.container_prepare", Map.of("root",root.path()));
+                    Map<String,Object> ports = ((Map<String,Object>) workerProcesses.containerPrepare(Map.of("root",root.path())));
                     port = ((Number)ports.get("web")).intValue();
                 } else port = Integer.parseInt(System.getenv().getOrDefault("FQDB_WEB_PORT","0"));
             }
             try (var engine = transfers.new Engine(root);
-                 var network = scheduled ? new ResidentNetwork(runtime,root,engine.scheduler) : null) {
+                 var network = scheduled ? new ResidentNetwork(root,engine.scheduler,networkServices) : null) {
                 engine.network = network;
                 String initial = System.getenv("FQDB_INITIAL_LISTEN");
                 if (scheduled && !container && initial != null)
@@ -155,13 +193,9 @@ public final class ResidentService {
                     network.restore(engine.settings);
                     engine.authorize(recovery.unfinished(Path.of(root.path())),true);
                 }
-                var subscription = Map.<String,Object>of("root",root.path(),"scheduler",engine.scheduler,
-                        "default_source",root.defaultSource());
-                if (scheduled) runtime.call("subscriptions.owner_activate",subscription);
-                try (var http = scheduled ? gateway.start(root, new ResidentWorkbench(runtime,root,engine,stop,audits,repairs), port, container) : null) {
-                    runOwner(root,engine,scheduled ? subscription : null,stop,output);
-                } finally {
-                    if (scheduled) runtime.call("subscriptions.owner_close",subscription);
+                if (scheduled) engine.subscriptions.activate();
+                try (var http = scheduled ? gateway.start(root, new ResidentWorkbench(runtime,root,engine,stop,audits,repairs,workbenchServices), port, container) : null) {
+                    runOwner(root,engine,!scheduled,stop,output);
                 }
             }
         } finally {
@@ -173,9 +207,8 @@ public final class ResidentService {
 
     @SuppressWarnings("unchecked")
     private void runOwner(LocalRuntime.Root root, ForegroundTransfer.Engine engine,
-                          Map<String,Object> subscription, CountDownLatch stop, PrintStream output)
+                          boolean manual, CountDownLatch stop, PrintStream output)
             throws IOException, InterruptedException {
-        boolean manual = subscription == null;
         long started = System.nanoTime(), nextScan = started, nextSchedule = started;
         Map<String,Object> inventory = null;
         boolean reported = false;
@@ -185,9 +218,9 @@ public final class ResidentService {
                 long now = System.nanoTime();
                 synchronized (engine) {
                     if (!manual && now >= nextSchedule) {
-                        var scheduled = runtime.<Map<String,Object>>call("subscriptions.owner_tick",subscription);
-                        engine.authorize((List<String>)scheduled.get("queued"),false);
-                        engine.authorize((List<String>)scheduled.get("resume"),true);
+                        var scheduled = engine.subscriptions.tick(root.defaultSource());
+                        engine.authorize(scheduled.queued(),false);
+                        engine.authorize(scheduled.resume(),true);
                         nextSchedule = now + TimeUnit.SECONDS.toNanos(1);
                     }
                     if (engine.providerParent != null && !WorkerProcesses.alive(engine.providerParent))
@@ -209,12 +242,12 @@ public final class ResidentService {
                         }
                         if (manual && !((Map<?,?>)state.get("errors")).isEmpty())
                             throw new IOException("Native provider reported a storage or transfer failure");
-                        Map<String,Object> reconciliation = root.storage("seeding.reconcile_inventory", Map.of(
+                        Map<String,Object> reconciliation = ((Map<String,Object>) seedInventory.reconcileInventory(root.databaseArgs(Map.of(
                                 "root",root.path(),"session",engine.session(),"snapshot",inventory.get("snapshot"),
-                                "verifying",List.of(),"authorized",engine.ids(),"blocked",List.of(),"automatic",!manual));
-                        Map<String,Object> observed = root.storage("seeding.inventory_state", Map.of(
+                                "verifying",List.of(),"authorized",engine.ids(),"blocked",List.of(),"automatic",!manual))));
+                        Map<String,Object> observed = ((Map<String,Object>) seedInventory.inventoryState(root.databaseArgs(Map.of(
                                 "root",root.path(),"session",engine.session(),"snapshot",inventory.get("snapshot"),
-                                "enabled",true,"state",Map.of(),"issues",engine.issues));
+                                "enabled",true,"state",Map.of(),"issues",engine.issues))));
                         engine.provision = (Map<String,Object>)observed.get("provision");
                         if (!((Map<?,?>)reconciliation.get("issues")).isEmpty())
                             throw new IOException("Could not load verified seed inventory");
@@ -246,6 +279,6 @@ public final class ResidentService {
     }
 
     private void release(Map<String,Object> inventory) {
-        runtime.call("seeding.release_inventory",Map.of("snapshot",inventory.get("snapshot")));
+        seedInventory.releaseInventory(Map.of("snapshot",inventory.get("snapshot")));
     }
 }
