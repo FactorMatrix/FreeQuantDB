@@ -80,9 +80,12 @@ function gatewayEnded(shutdownState) {
   }
 }
 
+let serviceVersion = null;
+
 function updateGateway(session) {
   if (gatewayClosed || sendingShutdown) return;
-  if (session.active) setConnection(session.version ? `v${session.version} · 本地服务在线` : "本地服务在线", true);
+  if (session.version) serviceVersion = session.version;
+  if (session.active) setConnection(serviceVersion ? `v${serviceVersion} · 本地服务在线` : "本地服务在线", true);
   else gatewayEnded();
 }
 

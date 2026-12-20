@@ -400,7 +400,13 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
                 if ("overview_refresh".equals(name) && !body.isEmpty())
                     throw new IllegalArgumentException("校验本地数据无需额外参数。");
                 Object value = switch (name) {
-                    case "gateway_open" -> leases.open(leaseOwner);
+                    case "gateway_open" -> {
+                        var opened = leases.open(leaseOwner);
+                        var map = json.convertValue(opened, OBJECT);
+                        String version = GatewayHttp.class.getPackage().getImplementationVersion();
+                        if (version != null && !version.isBlank()) map.put("version", version);
+                        yield map;
+                    }
                     case "gateway_heartbeat" -> {
                         var hb = leases.heartbeat(leaseOwner, sessionId(body), Boolean.TRUE.equals(body.get("browser")));
                         var map = new LinkedHashMap<String, Object>();
