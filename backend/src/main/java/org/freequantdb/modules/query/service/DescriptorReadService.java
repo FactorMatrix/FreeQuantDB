@@ -17,6 +17,8 @@ import org.apache.parquet.schema.Type;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -310,9 +312,8 @@ public class DescriptorReadService {
                     if (!verified(before, evidence) || !verified(ParquetAccess.Stamp.read(visible), evidence))
                         throw new IOException("Verified package bytes changed: " + evidence.file());
                 } else {
-                    if (!digest(stream).equals(evidence.sha256()))
+                    if (!digest(path).equals(evidence.sha256()))
                         throw new IOException("Local package SHA-256 differs from its descriptor: " + evidence.file());
-                    stream.seek(0);
                 }
                 reader = ParquetAccess.open(input, before, stream);
                 return new Snapshot(reader, descriptor, path, before, evidence.file());
@@ -325,12 +326,14 @@ public class DescriptorReadService {
             }
         }
 
-        private static String digest(SeekableInputStream stream) throws IOException {
+        private static String digest(Path path) throws IOException {
             MessageDigest digest;
             try { digest = MessageDigest.getInstance("SHA-256"); }
             catch (NoSuchAlgorithmException error) { throw new IllegalStateException(error); }
             byte[] data = new byte[1024 * 1024];
-            for (int n; (n = stream.read(data)) != -1;) digest.update(data, 0, n);
+            try (InputStream stream = Files.newInputStream(path)) {
+                for (int n; (n = stream.read(data)) != -1;) digest.update(data, 0, n);
+            }
             return HexFormat.of().formatHex(digest.digest());
         }
 
