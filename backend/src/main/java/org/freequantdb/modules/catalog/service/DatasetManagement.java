@@ -11,69 +11,24 @@ public final class DatasetManagement {
     private record Package(int position, String kind, String path, String start, String end,
                            boolean available, Map<String, Number> daily) {}
 
-    public Object datasetPlan(Map<String, Object> args) {
-        return select(args);
-    }
+    public record Periods(List<Integer> positions, String expected, boolean fallback) {}
 
-    public Object datasetSource(Map<String, Object> args) {
-        return sources(args);
-    }
-
-    public Object datasetEnqueue(Map<String, Object> args) {
-        return enqueue(args);
-    }
-
-    @SuppressWarnings("unchecked")
-    private static List<String> sources(Map<String, Object> args) {
-        var sources = new ArrayList<>((List<String>) args.get("sources"));
-        var source = (String) args.get("source");
-        if ("remove".equals(args.get("action"))) {
-            sources.removeIf(source::equals);
-            return sources;
-        }
-        if ("activate".equals(args.get("action"))) {
-            sources.removeIf(source::equals);
-            sources.add(0, source);
-            return sources;
-        }
-        var previous = (String) args.get("previous");
-        var roots = (List<String>) args.get("roots");
-        int duplicate = roots.indexOf(args.get("root"));
-        int position;
-        if (previous != null) {
-            position = sources.indexOf(previous);
-            if (position < 0) throw new IllegalArgumentException("The catalog source no longer exists");
-            if (duplicate >= 0 && duplicate != position) throw new IllegalArgumentException("The catalog source already exists");
-            sources.set(position, source);
-        } else if (duplicate >= 0) {
-            position = duplicate;
-        } else {
-            position = sources.size();
-            sources.add(source);
-        }
-        if (Boolean.TRUE.equals(args.get("make_default"))) sources.add(0, sources.remove(position));
-        return sources;
-    }
-
-    @SuppressWarnings("unchecked")
-    private static Object enqueue(Map<String, Object> args) {
-        var declared = args.get("publication_status");
-        if (declared != null) return declared;
-        if (Boolean.TRUE.equals(args.get("fallback_required")) && !Boolean.TRUE.equals(args.get("daily_fallback_selected"))
-                && Boolean.TRUE.equals(args.get("has_granularities"))) return "fallback_required";
-        var items = (List<Map<String, String>>) args.get("items");
+    public String enqueue(String publication, boolean fallbackRequired, List<Map<String,Object>> items,
+                          String emptyStatus) {
+        if (publication != null) return publication;
+        if (fallbackRequired) return "fallback_required";
         boolean unavailable = false;
         for (var item : items) {
-            String action = item.get("action");
+            var action = item.get("action");
             if (!"ready".equals(action) && !"no_magnet".equals(action)) return "enqueue";
             if ("no_magnet".equals(action) && !"available".equals(item.get("local"))) unavailable = true;
         }
-        if (items.isEmpty()) return args.get("empty_status");
+        if (items.isEmpty()) return emptyStatus;
         return unavailable ? "no_magnet" : "complete";
     }
 
     @SuppressWarnings("unchecked")
-    private static Object select(Map<String, Object> args) {
+    public Periods select(Map<String,Object> args, ScopeBounds.Bounds bounds, List<Map<String,Object>> rows) {
         String granularity = (String) args.get("granularity");
         Object fallbackValue = args.getOrDefault("allow_daily_fallback", false);
         if (!(fallbackValue instanceof Boolean allowFallback)) throw invalidOptions();
@@ -83,7 +38,6 @@ public final class DatasetManagement {
         }
         if (!expected.equals("auto") && !KINDS.contains(expected)) throw invalidOptions();
         List<Package> candidates = new ArrayList<>();
-        var rows = (List<Map<String, Object>>) args.get("packages");
         for (var row : rows) {
             candidates.add(new Package(candidates.size(), (String) row.get("period_kind"), (String) row.get("path"),
                     (String) row.get("start_date"), (String) row.get("end_date"),
@@ -96,8 +50,8 @@ public final class DatasetManagement {
         candidates.removeIf(p -> !selectedKind.equals("auto") && !selectedKind.equals(p.kind()));
         candidates.sort(Comparator.comparing((Package p) -> !p.available())
                 .thenComparingInt(p -> KINDS.indexOf(p.kind())).thenComparing(Package::path));
-        String first = (String) args.get("start");
-        String last = (String) args.get("end");
+        String first = bounds.first();
+        String last = bounds.last();
         Set<String> covered = new HashSet<>();
         List<Package> selected = new ArrayList<>();
         for (var candidate : candidates) {
@@ -112,8 +66,7 @@ public final class DatasetManagement {
             if (needed) selected.add(candidate);
         }
         selected.sort(Comparator.comparing(Package::start).thenComparing(Package::end));
-        return Map.of("positions", selected.stream().map(Package::position).toList(),
-                      "expected", expected, "fallback", fallback);
+        return new Periods(selected.stream().map(Package::position).toList(),expected,fallback);
     }
 
     private static IllegalArgumentException invalidOptions() {

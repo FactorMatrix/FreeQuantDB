@@ -6,6 +6,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
+import os
+
 import pandas as pd
 import pyarrow as pa
 from fqdb.schema.market import arrow_schema
@@ -36,7 +38,7 @@ def register_alias(name, dataset, frequency, *, data_dir=None):
 
 
 def list_datasets(*, data_dir=None):
-    return [d["id"] for d in _store(data_dir).datasets()]
+    return wait_native_job("sdk.datasets", {"root": str(_store(data_dir).root)})["value"]
 
 
 def dataset_schema(dataset, *, data_dir=None):
@@ -111,7 +113,7 @@ def load(
     dataset, start=None, end=None, *, instruments=None, factos=None, fields=None, data_dir=None,
     adjust="none", allow_partial=False, start_time=None, end_time=None, auto_download=True, timeout=None,
 ):
-    """Read market data for an inclusive date range, fetching missing packages as needed.
+    """Read catalog or registered market data, fetching missing packages as needed.
 
     The path can include its frequency (e.g. cn/stock/base/1m). Omit instruments
     for all rows, or supply one code or a list. Omit factos for all columns, or
@@ -148,6 +150,10 @@ def result_frame(result, output, schema, selected):
     if "error" in result:
         error = MissingPackageError if result["type"] == "package" else MissingDataError
         raise error(result["error"])
+    if "catalog_read" in result:
+        frame = _catalog_frame(result["catalog_read"])
+        frame.attrs.update(result["metadata"])
+        return frame
     if result.get("empty"):
         table = arrow_schema(schema).empty_table().select(selected)
     else:
@@ -159,3 +165,38 @@ def result_frame(result, output, schema, selected):
     frame = table.to_pandas()
     frame.attrs.update(result["metadata"])
     return frame
+
+
+def _catalog_frame(plan):
+    """Apply the JVM's verified file and date selection without converting arbitrary values to JSON."""
+    import pyarrow.compute as pc
+    import pyarrow.parquet as pq
+
+    descriptor = plan["descriptor"]
+    key, time = descriptor["instrument"], descriptor["time"]
+    columns = list(dict.fromkeys([key, time, *plan["fields"]]))
+    tables = []
+    for item in plan["files"]:
+        with open(item["path"], "rb") as stream:
+            def check_stamp():
+                stat = os.fstat(stream.fileno())
+                if stat.st_size != item["size"] or stat.st_mtime_ns != item["modified"]:
+                    raise MissingDataError("Catalog package changed during read")
+
+            check_stamp()
+            table = pq.ParquetFile(stream).read(columns=columns)
+            check_stamp()
+        times = table[time]
+        local = pc.local_timestamp(times) if pa.types.is_timestamp(times.type) else times
+        dates = pc.cast(local, pa.date32())
+        mask = pc.is_in(dates, value_set=pc.cast(pa.array(item["days"]), pa.date32()))
+        if plan["instruments"]:
+            mask = pc.and_(mask, pc.is_in(table[key], value_set=pa.array(plan["instruments"], type=table[key].type)))
+        for bound, compare in ((plan.get("start"), pc.greater_equal), (plan.get("end"), pc.less_equal)):
+            if bound:
+                mask = pc.and_(mask, compare(times, pa.scalar(pd.Timestamp(bound), type=times.type)))
+        tables.append(table.filter(mask))
+    if not tables:
+        return pd.DataFrame(columns=plan["fields"])
+    frame = pa.concat_tables(tables).to_pandas()
+    return frame.sort_values([key, time], kind="stable", ignore_index=True)[plan["fields"]]

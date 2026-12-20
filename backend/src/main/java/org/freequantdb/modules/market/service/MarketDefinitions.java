@@ -181,12 +181,12 @@ public final class MarketDefinitions {
         return minuteView(args);
     }
 
-    public Object schemaRefresh(Map<String, Object> args) {
-        var changes = (List<?>) args.get("changes");
-        if (Set.of("fields", "frequency_fields").containsAll(changes)) return true;
-        return "cn/index/base".equals(args.get("id"))
-                && List.of("1d").equals(args.get("previousFrequencies"))
-                && List.of("1d", "1m").equals(args.get("frequencies"))
+    /** Default schemas may add frequencies without changing the existing default or order. */
+    public boolean schemaRefresh(Set<String> changes, List<?> previous, List<?> proposed) {
+        if (!changes.contains("frequencies"))
+            return Set.of("fields", "frequency_fields").containsAll(changes);
+        return !previous.isEmpty() && proposed.size() > previous.size()
+                && proposed.subList(0, previous.size()).equals(previous)
                 && Set.of("fields", "frequency_fields", "frequencies").containsAll(changes);
     }
 

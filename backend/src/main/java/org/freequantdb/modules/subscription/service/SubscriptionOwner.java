@@ -127,6 +127,10 @@ public final class SubscriptionOwner {
                 if (choice.id() == null) throw new IllegalArgumentException("Missing subscription frequency");
             }
             String id = choice.id();
+            if (choice.body().get("source") == null && choice.body().get("dataset") != null) {
+                String owner = catalog.source(guard.checked(), LocalCatalogFiles.indexPath(id));
+                if (owner != null) choice.body().put("source", owner);
+            }
             var old = row(id);
             var previous = old == null ? Map.of() : (Map<?,?>)old.get("body");
             var decision = policy.configure(choice, previous, background, System.currentTimeMillis()/1000.0);
@@ -216,9 +220,7 @@ public final class SubscriptionOwner {
                         if (!jobs.progress(scheduler, job, (double)selection.offset()
                                         / checked.count(), "queueing subscribed packages"))
                             throw new IllegalArgumentException("Job cancelled; completed immutable files remain");
-                        var submit = new HashMap<String,Object>();
-                        submit.put("path",db); submit.put("subscription_id",id); submit.putAll(chosen);
-                        var ids = (List<String>)tasks.taskSubscribe(submit);
+                        var ids = tasks.subscribe(db,id,chosen.entries(),chosen.observed());
                         outcomes.put(id,Map.of("task_ids",ids));
                         queued.addAll(ids);
                     }

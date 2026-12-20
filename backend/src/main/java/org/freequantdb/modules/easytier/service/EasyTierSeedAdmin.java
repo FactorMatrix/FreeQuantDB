@@ -43,31 +43,6 @@ public class EasyTierSeedAdmin {
 
     @SdkOperation("easytier.seed_request")
     public Object seedRequest(Map<String, Object> args) {
-        return easyTierSeedAdmin(Step.SEED_REQUEST, args);
-    }
-
-    @SdkOperation("easytier.seed_config")
-    public Object seedConfig(Map<String, Object> args) {
-        return easyTierSeedAdmin(Step.SEED_CONFIG, args);
-    }
-
-    private enum Step {
-        SEED_REQUEST, SEED_CONFIG
-    }
-
-    private Object easyTierSeedAdmin(Step operation, Map<String, Object> args) {
-        if (operation == Step.SEED_CONFIG) {
-            if (!Boolean.TRUE.equals(args.get("unix")) || !(args.get("socket") instanceof String path)
-                    || path.isEmpty() || path.indexOf(0) >= 0 || path.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 107) return null;
-            try {
-                if (!Path.of(path).isAbsolute()) return null;
-                var peers = new java.util.LinkedHashSet<>(Set.of("127.0.0.1", "::1"));
-                if (args.get("peer") instanceof String peer && !peer.isEmpty()) {
-                    peers.add(org.freequantdb.infrastructure.network.IpAddress.controlPeer(peer));
-                }
-                return Map.of("path", path, "peers", peers);
-            } catch (IllegalArgumentException invalid) { return null; }
-        }
         Path socket = EasyTierProcess.path(args.get("socket"));
         Object verb = args.get("action");
         if (!(args.get("options") instanceof Map<?, ?> options)) throw new IllegalArgumentException("无效的做种控制请求。");
@@ -93,6 +68,20 @@ public class EasyTierSeedAdmin {
                 return Map.of("unavailable", true);
             }
         });
+    }
+
+    @SdkOperation("easytier.seed_config")
+    public Object seedConfig(Map<String, Object> args) {
+        if (!Boolean.TRUE.equals(args.get("unix")) || !(args.get("socket") instanceof String path)
+                || path.isEmpty() || path.indexOf(0) >= 0 || path.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 107) return null;
+        try {
+            if (!Path.of(path).isAbsolute()) return null;
+            var peers = new java.util.LinkedHashSet<>(Set.of("127.0.0.1", "::1"));
+            if (args.get("peer") instanceof String peer && !peer.isEmpty()) {
+                peers.add(org.freequantdb.infrastructure.network.IpAddress.controlPeer(peer));
+            }
+            return Map.of("path", path, "peers", peers);
+        } catch (IllegalArgumentException invalid) { return null; }
     }
 
     private Object control(Path socket, Map<String, Object> request) throws IOException {

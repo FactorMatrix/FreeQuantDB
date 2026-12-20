@@ -46,7 +46,7 @@ public class TaskStorage {
             var ids = entries.stream().map(e -> e.get("info_hash")).toList();
             var trusted = (Map<String,Object>)queries.byHash(connection,ids);
             var approved = (List<String>)maintenance.repairAuthorize(Map.of("rows",entries,"trusted",trusted));
-            for (String id : approved) enqueue(connection,Map.of("id",id,"entry",trusted.get(id),"force",true,"kind","day"));
+            for (String id : approved) enqueue(connection,id,trusted.get(id),true,"day");
             return approved;
         });
     }
@@ -113,12 +113,15 @@ public class TaskStorage {
     @SdkOperation("storage.task_enqueue")
     public Object taskEnqueue(Map<String, Object> args) {
         return SqliteAccess.transaction(args.get("path"), false,
-                connection -> enqueue(connection, args));
+                connection -> enqueue(connection,(String)args.get("id"),args.get("entry"),
+                        Boolean.TRUE.equals(args.get("force")), (String)args.get("kind")));
     }
 
+    @SuppressWarnings("unchecked")
     @SdkOperation("storage.task_packages")
     public Object taskPackages(Map<String, Object> args) {
-        return packages(args);
+        return enqueueItems(new WorkerRoot(Path.of((String)args.get("root"))), (String)args.get("path"),
+                (List<Map<String,Object>>)args.get("items"), Boolean.TRUE.equals(args.get("resume")));
     }
 
     public void resume(String database, List<String> ids, ResumeTransition transition) {
@@ -127,8 +130,9 @@ public class TaskStorage {
 
     @SdkOperation("storage.task_subscribe")
     public Object taskSubscribe(Map<String, Object> args) {
-        return SqliteAccess.transaction(args.get("path"), false,
-                connection -> subscribe(connection, args));
+        if (!(args.get("entries") instanceof List<?> entries))
+            throw new IllegalArgumentException("Invalid subscription packages");
+        return subscribe((String)args.get("path"),(String)args.get("subscription_id"),entries,args.get("observed"));
     }
 
     @SdkOperation("storage.task_list")
@@ -346,16 +350,18 @@ public class TaskStorage {
         }
     }
 
-    /** Keep inventory revisions and the entire user selection in a single transaction. */
     @SuppressWarnings("unchecked")
-    private Object packages(Map<String,Object> args) {
-        var root = new WorkerRoot(Path.of((String)args.get("root")));
-        String database = (String)args.get("path");
+    public List<String> enqueueItems(WorkerRoot root, String database, List<Map<String,Object>> items, boolean resume) {
+        var packages = items.stream().filter(item -> !Set.of("ready","no_magnet").contains(item.get("action")))
+                .map(item -> (Map<String,Object>)item.get("package")).toList();
+        return enqueuePackages(root,database,packages,resume);
+    }
+
+    /** Keep inventory revisions and the entire user selection in a single transaction. */
+    public List<String> enqueuePackages(WorkerRoot root, String database, List<Map<String,Object>> packages, boolean resume) {
         root.requireDatabase(Path.of(database));
         var entries = new ArrayList<Map<String,Object>>();
-        for (var item : (List<Map<String,Object>>)args.get("items")) {
-            if (Set.of("ready", "no_magnet").contains(item.get("action"))) continue;
-            var pkg = (Map<String,Object>)item.get("package");
+        for (var pkg : packages) {
             var entry = MagnetEntries.fromPackage(pkg);
             try {
                 LocalFileEvidence.checked(root.checked(), (String)entry.get("file"));
@@ -373,8 +379,8 @@ public class TaskStorage {
                 String id = (String)resolved.get("info_hash");
                 var old = (Map<?,?>)get(connection,id);
                 boolean force = old != null && (Set.of("complete","failed","cancelled").contains(old.get("status"))
-                        || "paused".equals(old.get("status")) && Boolean.TRUE.equals(args.get("resume")));
-                enqueue(connection,Map.of("id",id,"entry",resolved,"force",force,"kind","day"));
+                        || "paused".equals(old.get("status")) && resume);
+                enqueue(connection,id,resolved,force,"day");
                 ids.add(id);
             }
             root.checked();
@@ -382,12 +388,11 @@ public class TaskStorage {
         });
     }
 
-    private Object enqueue(Connection connection, Map<String, Object> args)
+    private String enqueue(Connection connection, String id, Object entry, boolean force, String kind)
             throws SQLException, com.fasterxml.jackson.core.JsonProcessingException {
-        String id = (String) args.get("id");
-        var body = new LinkedHashMap<String, Object>();
-        body.put("kind", args.get("kind"));
-        body.put("entry", args.get("entry"));
+        var body = new LinkedHashMap<String,Object>();
+        body.put("kind",kind);
+        body.put("entry",entry);
         try (var statement = connection.prepareStatement(
                 "INSERT OR IGNORE INTO tasks(id,body,status,updated_at) VALUES(?,?,'queued',?)")) {
             statement.setString(1, id);
@@ -395,7 +400,7 @@ public class TaskStorage {
             statement.setString(3, SqliteAccess.now());
             statement.executeUpdate();
         }
-        if (Boolean.TRUE.equals(args.get("force"))) {
+        if (force) {
             try (var statement = connection.prepareStatement("UPDATE tasks SET status='queued',reason=NULL,progress=0,"
                     + "attempts=0,next_retry=0,updated_at=? WHERE id=?")) {
                 statement.setString(1, SqliteAccess.now());
@@ -410,11 +415,13 @@ public class TaskStorage {
         return id;
     }
 
+    public List<String> subscribe(String database, String subscription, List<?> entries, Object observed) {
+        return SqliteAccess.transaction(database, false, connection -> subscribe(connection,subscription,entries,observed));
+    }
+
     @SuppressWarnings("unchecked")
-    private Object subscribe(Connection connection, Map<String, Object> args)
+    private List<String> subscribe(Connection connection, String subscription, List<?> entries, Object observed)
             throws SQLException, com.fasterxml.jackson.core.JsonProcessingException {
-        if (!(args.get("entries") instanceof java.util.List<?> entries))
-            throw new IllegalArgumentException("Invalid subscription packages");
         var inserted = new ArrayList<String>();
         try (var exists = connection.prepareStatement("SELECT 1 FROM tasks WHERE id=?");
                 var insert = connection.prepareStatement("INSERT INTO tasks(id,body,status,updated_at) VALUES(?,?,'queued',?)")) {
@@ -431,7 +438,7 @@ public class TaskStorage {
                 body.put("kind", "day");
                 body.put("entry", resolved);
                 body.put("origin", "subscription");
-                body.put("subscription_id", args.get("subscription_id"));
+                body.put("subscription_id", subscription);
                 insert.setString(1, identity);
                 insert.setString(2, mapper.writeValueAsString(body));
                 insert.setString(3, SqliteAccess.now());
@@ -439,7 +446,7 @@ public class TaskStorage {
                 inserted.add(identity);
             }
         }
-        RegistryStorage.packageSelectionPut(connection,args.get("subscription_id"),args.get("observed"),mapper);
+        RegistryStorage.packageSelectionPut(connection,subscription,observed,mapper);
         return inserted;
     }
 

@@ -37,58 +37,40 @@ public final class EasyTierConnections {
 
     @SdkOperation("easytier.connection_prepare")
     public Object connectionPrepare(Map<String, Object> args) {
-        return easyTierConnections(Step.CONNECTION_PREPARE, args);
+        return withClient(args, client -> client.prepare(args));
     }
 
     @SdkOperation("easytier.connection_apply")
     public Object connectionApply(Map<String, Object> args) {
-        return easyTierConnections(Step.CONNECTION_APPLY, args);
+        return withClient(args, client -> client.apply((String)args.get("ticket")));
     }
 
     @SdkOperation("easytier.connection_restore")
     public Object connectionRestore(Map<String, Object> args) {
-        return easyTierConnections(Step.CONNECTION_RESTORE, args);
+        return withClient(args, client -> client.restore(args));
     }
 
     @SdkOperation("easytier.connection_status")
     public Object connectionStatus(Map<String, Object> args) {
-        return easyTierConnections(Step.CONNECTION_STATUS, args);
+        return withClient(args, Client::status);
     }
 
     @SdkOperation("easytier.connection_endpoints")
     public Object connectionEndpoints(Map<String, Object> args) {
-        return easyTierConnections(Step.CONNECTION_ENDPOINTS, args);
+        return withClient(args, client -> client.observation.getOrDefault("forwards", List.of()));
     }
 
     @SdkOperation("easytier.connection_close")
     public Object connectionClose(Map<String, Object> args) {
-        return easyTierConnections(Step.CONNECTION_CLOSE, args);
+        Client old = clients.remove((String)args.get("owner"));
+        if (old != null) old.close();
+        return true;
     }
 
-    private enum Step {
-        CONNECTION_PREPARE, CONNECTION_APPLY, CONNECTION_RESTORE, CONNECTION_STATUS,
-        CONNECTION_ENDPOINTS, CONNECTION_CLOSE
-    }
-
-    private Object easyTierConnections(Step operation, Map<String, Object> args) {
-        String owner = (String) args.get("owner");
-        boolean supported = Boolean.TRUE.equals(args.get("supported"));
-        if (operation == Step.CONNECTION_CLOSE) {
-            Client old = clients.remove(owner);
-            if (old != null) old.close();
-            return true;
-        }
-        Client client = clients.computeIfAbsent(owner, ignored -> new Client(supported));
-        synchronized (client) {
-            return switch (operation) {
-                case CONNECTION_PREPARE -> client.prepare(args);
-                case CONNECTION_APPLY -> client.apply((String) args.get("ticket"));
-                case CONNECTION_RESTORE -> client.restore(args);
-                case CONNECTION_STATUS -> client.status();
-                case CONNECTION_ENDPOINTS -> client.observation.getOrDefault("forwards", List.of());
-                default -> throw new IllegalArgumentException("Unknown EasyTier connection operation");
-            };
-        }
+    private <T> T withClient(Map<String,Object> args, java.util.function.Function<Client,T> action) {
+        String owner = (String)args.get("owner");
+        Client client = clients.computeIfAbsent(owner, ignored -> new Client(Boolean.TRUE.equals(args.get("supported"))));
+        synchronized (client) { return action.apply(client); }
     }
 
     @PreDestroy void stop() {
@@ -136,8 +118,8 @@ public final class EasyTierConnections {
             if (!plan.get("profileRead").equals("none")) {
                 var input = Map.<String, Object>of("id", profile, "directory", settings.directory().toString(),
                         "connections", settings.connections().toString());
-                if (plan.get("profileRead").equals("load")) custom = map(registry.execute(EasyTierProfileRegistry.Step.PROFILE_LOAD, input));
-                else registry.execute(EasyTierProfileRegistry.Step.PROFILE_GET, input);
+                if (plan.get("profileRead").equals("load")) custom = map(registry.loadProfile(input));
+                else registry.getProfile(input);
             }
             String ticket = UUID.randomUUID().toString();
             prepared = new Change(ticket, profile, Boolean.TRUE.equals(args.get("enable")), settings, custom);
@@ -224,7 +206,7 @@ public final class EasyTierConnections {
                 profile = map(publicConfig.read(settings.directory()));
                 if (profile == null) throw new IllegalArgumentException("当前数据目录没有可用的公开组网配置，请先刷新公共节点或导入 easytier.json。");
             } else if (profile == null) {
-                profile = map(registry.execute(EasyTierProfileRegistry.Step.PROFILE_LOAD, Map.of("id", change.profile(),
+                profile = map(registry.loadProfile(Map.of("id", change.profile(),
                         "directory", settings.directory().toString(), "connections", settings.connections().toString())));
             }
             if (profile.get("ipv4_subnet") == null || !(profile.get("bootstrap") instanceof List<?> endpoints) || endpoints.isEmpty())

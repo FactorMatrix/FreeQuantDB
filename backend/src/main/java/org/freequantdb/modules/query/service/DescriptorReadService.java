@@ -1,5 +1,6 @@
 package org.freequantdb.modules.query.service;
 
+import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
 import org.freequantdb.infrastructure.parquet.ArrowFieldLabels;
 import org.freequantdb.infrastructure.parquet.ParquetAccess;
 import org.freequantdb.infrastructure.parquet.ParquetJson;
@@ -36,6 +37,12 @@ import java.util.concurrent.TimeUnit;
 /** Read independently defined public schemas without relying on a built-in market contract. */
 @Service
 public class DescriptorReadService {
+    private final InventoryQueryStorage inventory;
+
+    public DescriptorReadService(InventoryQueryStorage inventory) {
+        this.inventory = inventory;
+    }
+
     record Descriptor(List<String> fields, String instrument, String time) {}
     record Evidence(String root, String file, String identity, Long size, Long modified, String sha256, boolean changed) {}
     record Package(Evidence evidence, Set<LocalDate> days) {}
@@ -43,6 +50,70 @@ public class DescriptorReadService {
                  String start, String end, int limit, long offset) {}
     record Instruments(Descriptor descriptor, Evidence evidence, List<String> known) {}
     record Schemas(Descriptor descriptor, String root, List<String> files) {}
+
+    record VerifiedFile(String path, long size, long modified, Set<String> days) {}
+    record ArrowPlan(Descriptor descriptor, List<VerifiedFile> files, List<String> fields,
+                     Set<String> instruments, String start, String end) {}
+
+    /** Consume the range planner's exact day-to-hash choices. Never glob the visible data directory. */
+    @SuppressWarnings("unchecked")
+    Map<String,Object> sdk(Path root, Path database, Map<String,Object> index, Map<String,Object> selected,
+                           Map<String,Object> plan, Map<String,Object> args, boolean records) throws IOException {
+        var descriptor = WorkbenchQueries.descriptor(index);
+        var days = new LinkedHashMap<String,Set<String>>();
+        var owners = (Map<String,String>)plan.get("source_hashes");
+        var gaps = new TreeSet<>((java.util.Collection<String>)plan.get("unavailable_days"));
+        for (String day : (java.util.Collection<String>)plan.get("data_days")) {
+            String hash = owners.get(day);
+            if (hash == null) {
+                if (!Boolean.TRUE.equals(args.get("partial"))) throw new IOException("No verified package for " + day);
+                gaps.add(day);
+            } else days.computeIfAbsent(hash, key -> new TreeSet<>()).add(day);
+        }
+        var active = inventory.activeEvidence(database, (String)index.get("dataset"), (String)index.get("frequency"));
+        var fields = (List<String>)selected.get("fields");
+        var symbols = Set.copyOf((List<String>)selected.get("instruments"));
+        String start = (String)args.get("startTime"), end = (String)args.get("endTime");
+        var files = new ArrayList<VerifiedFile>();
+        var packages = new ArrayList<Package>();
+        var types = new LinkedHashMap<String,String>();
+        for (var entry : days.entrySet()) {
+            var file = active.get(entry.getKey());
+            if (file == null) throw new IOException("Package changed during query planning");
+            var evidence = new Evidence(root.toString(),file.path(),entry.getKey(),file.size(),file.modified(),null,false);
+            // Removing a staging hard link changes ctime. Repeat verification once on
+            // that transition, without relaxing the snapshot checks or selecting a new hash.
+            Path immutable;
+            for (int attempt = 0; ; attempt++) {
+                try (var snapshot = Snapshot.open(descriptor,evidence)) {
+                    immutable = snapshot.path;
+                    if ((start != null || end != null) && !ParquetJson.timestamp(snapshot.schema.getType(descriptor.time())))
+                        throw new IllegalArgumentException("Time filters require a timestamp column");
+                    if (records) {
+                        for (String name : fields) types.put(name, snapshot.schema.getType(name).toString());
+                    }
+                } catch (ChangedSnapshot changed) {
+                    if (attempt == 0) continue;
+                    throw changed;
+                }
+                break;
+            }
+            if (records) {
+                packages.add(new Package(evidence,entry.getValue().stream().map(LocalDate::parse)
+                        .collect(java.util.stream.Collectors.toSet())));
+            } else {
+                files.add(new VerifiedFile(immutable.toString(),file.size(),file.modified(),entry.getValue()));
+            }
+        }
+        if (records) {
+            var query = new Query(descriptor,packages,symbols,fields,start,end,((Number)args.get("limit")).intValue(),0);
+            var result = read(query,true);
+            return Map.of("projection", fields, "dtypes", types, "total_rows",result.get("total_rows"),
+                    "records",result.get("records"));
+        }
+        return Map.of("catalog_read",new ArrowPlan(descriptor,files,fields,symbols,start,end),
+                "metadata", Map.of("unavailable_days", gaps));
+    }
 
     Map<String, Object> schema(Schemas request) throws IOException {
         var root = Path.of(request.root()).toRealPath();
@@ -103,7 +174,12 @@ public class DescriptorReadService {
     }
 
     Map<String, Object> page(Query in) throws IOException {
+        return read(in, false);
+    }
+
+    private Map<String,Object> read(Query in, boolean countAll) throws IOException {
         var rows = new ArrayList<Map<String, Object>>();
+        long total = 0;
         long skips = in.offset();
         String instrumentName = in.descriptor().instrument(), timeName = in.descriptor().time();
         var wanted = new LinkedHashSet<>(List.of(instrumentName, timeName));
@@ -150,7 +226,11 @@ public class DescriptorReadService {
                                 skips--;
                                 continue;
                             }
-                            if (rows.size() == in.limit()) return Map.of("records", rows, "hasMore", true);
+                            total++;
+                            if (rows.size() == in.limit()) {
+                                if (countAll) continue;
+                                return Map.of("records", rows, "hasMore", true);
+                            }
                             var content = new LinkedHashMap<String, Object>();
                             for (int j = 0; j < fields.length; j++) {
                                 String name = in.selected().get(j);
@@ -162,6 +242,7 @@ public class DescriptorReadService {
                 }
             }
         }
+        if (countAll) return Map.of("records", rows, "total_rows",total);
         return Map.of("records", rows, "hasMore", false);
     }
 
@@ -177,6 +258,10 @@ public class DescriptorReadService {
 
     private static boolean verified(ParquetAccess.Stamp stamp, Evidence evidence) {
         return stamp.size() == evidence.size() && stamp.modified().to(TimeUnit.NANOSECONDS) == evidence.modified();
+    }
+
+    private static final class ChangedSnapshot extends IOException {
+        ChangedSnapshot(String name) { super("Local package changed while reading: " + name); }
     }
 
     private static final class Snapshot implements AutoCloseable {
@@ -252,7 +337,7 @@ public class DescriptorReadService {
         @Override public void close() throws IOException {
             try (reader) {
                 if (!before.equals(ParquetAccess.Stamp.read(path)))
-                    throw new IOException("Local package changed while reading: " + name);
+                    throw new ChangedSnapshot(name);
             }
         }
     }

@@ -40,48 +40,65 @@ public final class EasyTierManagedNetworks {
 
     @SdkOperation("easytier.isolated_load")
     public CompletableFuture<Map<String,Object>> isolatedLoad(Map<String, Object> args) {
-        return easyTierManagedNetworks(Step.ISOLATED_LOAD, args);
+        return submit(() -> isolated(args));
     }
 
     @SdkOperation("easytier.managed_get")
     public CompletableFuture<Map<String,Object>> managedGet(Map<String, Object> args) {
-        return easyTierManagedNetworks(Step.MANAGED_GET, args);
+        return submit(() -> {
+            var c = context(args);
+            return managed(false, c, object(args.get("input")), publicInfo(c));
+        });
     }
 
     @SdkOperation("easytier.managed_save")
     public CompletableFuture<Map<String,Object>> managedSave(Map<String, Object> args) {
-        return easyTierManagedNetworks(Step.MANAGED_SAVE, args);
+        return submit(() -> {
+            var c = context(args);
+            return managed(true, c, object(args.get("input")), publicInfo(c));
+        });
     }
 
     @SdkOperation("easytier.network_list")
     public CompletableFuture<Map<String,Object>> networkList(Map<String, Object> args) {
-        return easyTierManagedNetworks(Step.NETWORK_LIST, args);
+        return submit(() -> {
+            var c = context(args);
+            if (!object(args.get("input")).isEmpty()) throw new IllegalArgumentException("读取本机组网列表无需提交参数。");
+            if (!c.linux() && !c.windows()) return Map.of("networks",List.of(),"supported",false);
+            return listing(c,publicInfo(c));
+        });
     }
 
     @SdkOperation("easytier.network_get")
     public CompletableFuture<Map<String,Object>> networkGet(Map<String, Object> args) {
-        return easyTierManagedNetworks(Step.NETWORK_GET, args);
+        return submit(() -> {
+            var c = context(args);
+            String name = networkId(c,args);
+            var info = publicInfo(c);
+            return view(c,network(c,name),name,info);
+        });
     }
 
     @SdkOperation("easytier.network_save")
     public CompletableFuture<Map<String,Object>> networkSave(Map<String, Object> args) {
-        return easyTierManagedNetworks(Step.NETWORK_SAVE, args);
+        return submit(() -> {
+            var c = context(args);
+            return save(c, object(args.get("input")), publicInfo(c));
+        });
     }
 
     @SdkOperation("easytier.host_load")
     public CompletableFuture<Map<String,Object>> hostLoad(Map<String, Object> args) {
-        return easyTierManagedNetworks(Step.HOST_LOAD, args);
+        return submit(() -> host(args));
     }
 
-    enum Step {
-        ISOLATED_LOAD, MANAGED_GET, MANAGED_SAVE, NETWORK_LIST,
-        NETWORK_GET, NETWORK_SAVE, HOST_LOAD
-    }
+    @FunctionalInterface
+    private interface Task { Object run() throws IOException, InterruptedException; }
 
-    private CompletableFuture<Map<String,Object>> easyTierManagedNetworks(Step operation, Map<String, Object> args) {
+    private CompletableFuture<Map<String,Object>> submit(Task task) {
         return jobs.submit(() -> {
             try {
-                return Map.of("value", execute(operation, args));
+                return Map.of("value", task.run());
             } catch (IOException error) {
                 throw new IllegalArgumentException("无法访问组网配置文件，请检查目录和文件权限。", error);
             } catch (InterruptedException error) {
@@ -102,40 +119,38 @@ public final class EasyTierManagedNetworks {
         boolean windows() { return platform.equals("win32"); }
     }
 
-    Object execute(Step operation, Map<String, Object> args) throws IOException, InterruptedException {
-        if (operation == Step.ISOLATED_LOAD) {
-            Path path = Path.of((String) args.get("path")).toRealPath();
-            var profile = files.read(path).profile();
-            var publicInfo = Boolean.TRUE.equals(profile.get("public_bootstrap")) || Boolean.TRUE.equals(profile.get("public_network"))
-                    ? files.publicAt(path.getParent()) : null;
-            return files.validate(profile, path.getParent(), publicInfo, true, false, true);
-        }
-        Path directory = Path.of((String) args.get("directory"));
-        String platform = (String) args.get("platform");
-        var c = new Context(directory, args.get("hosts") instanceof String path ? Path.of(path) : null,
-                platform, (String) args.get("interpreter"));
+    Object isolated(Map<String,Object> args) throws IOException {
+        Path path = Path.of((String)args.get("path")).toRealPath();
+        var profile = files.read(path).profile();
+        var publicInfo = Boolean.TRUE.equals(profile.get("public_bootstrap")) || Boolean.TRUE.equals(profile.get("public_network"))
+                ? files.publicAt(path.getParent()) : null;
+        return files.validate(profile, path.getParent(), publicInfo, true, false, true);
+    }
+
+    private Context context(Map<String,Object> args) {
+        Path directory = Path.of((String)args.get("directory"));
+        return new Context(directory, args.get("hosts") instanceof String path ? Path.of(path) : null,
+                (String)args.get("platform"), (String)args.get("interpreter"));
+    }
+
+    private Map<String,Object> publicInfo(Context context) throws IOException {
+        try { EasyTierPrivateFiles.directory(context.directory()); }
+        catch (IOException error) { throw new IllegalArgumentException("组网配置目录必须位于当前数据根目录。"); }
+        return files.publicAt(context.directory());
+    }
+
+    private String networkId(Context context, Map<String,Object> args) {
         var input = object(args.get("input"));
-        if ((operation == Step.NETWORK_LIST) && !input.isEmpty()) throw new IllegalArgumentException("读取本机组网列表无需提交参数。");
-        if ((operation == Step.NETWORK_LIST) && !c.linux() && !c.windows()) return Map.of("networks", List.of(), "supported", false);
-        try {
-            EasyTierPrivateFiles.directory(directory);
-        } catch (IOException error) {
-            throw new IllegalArgumentException("组网配置目录必须位于当前数据根目录。");
-        }
-        var publicInfo = files.publicAt(directory);
-        return switch (operation) {
-            case MANAGED_GET, MANAGED_SAVE -> managed(operation == Step.MANAGED_SAVE, c, input, publicInfo);
-            case NETWORK_LIST -> listing(c, publicInfo);
-            case NETWORK_GET, HOST_LOAD -> {
-                if (!input.keySet().equals(Set.of("id"))) throw new IllegalArgumentException("请选择本机组网。");
-                if (!c.linux() && !c.windows()) throw new IllegalArgumentException("EasyTier 组网管理需要 Linux 或 Windows。");
-                String id = id(input.get("id"));
-                Document doc = network(c, id);
-                yield (operation == Step.NETWORK_GET) ? view(c, doc, id, publicInfo) : loadHost(c, doc, id, publicInfo);
-            }
-            case NETWORK_SAVE -> save(c, input, publicInfo);
-            default -> throw new IllegalArgumentException("Unknown EasyTier profile operation");
-        };
+        if (!input.keySet().equals(Set.of("id"))) throw new IllegalArgumentException("请选择本机组网。");
+        if (!context.linux() && !context.windows()) throw new IllegalArgumentException("EasyTier 组网管理需要 Linux 或 Windows。");
+        return id(input.get("id"));
+    }
+
+    Object host(Map<String,Object> args) throws IOException, InterruptedException {
+        var c = context(args);
+        String name = networkId(c,args);
+        var info = publicInfo(c);
+        return loadHost(c,network(c,name),name,info);
     }
 
     private Map<String, Object> response(Context c, Path path, Map<String, Object> profile, Map<String, Object> publicInfo, String error) {

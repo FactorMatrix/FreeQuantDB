@@ -23,20 +23,11 @@ public class InventoryVerificationStorage {
 
     @SdkOperation("inventory.record_verification")
     public Object recordVerification(Map<String, Object> args) {
-        return inventoryVerificationStorage(Step.RECORD_VERIFICATION, args);
+        return SqliteAccess.transaction(args.get("path"), false, connection -> record(connection, args));
     }
 
     public Object inventoryRollback(Map<String, Object> args) {
-        return inventoryVerificationStorage(Step.ROLLBACK, args);
-    }
-
-    private enum Step {
-        RECORD_VERIFICATION, ROLLBACK
-    }
-
-    private Object inventoryVerificationStorage(Step operation, Map<String, Object> args) {
-        return SqliteAccess.transaction(args.get("path"), false, connection ->
-                (operation == Step.ROLLBACK) ? rollback(connection, args) : record(connection, args));
+        return SqliteAccess.transaction(args.get("path"), false, connection -> rollback(connection, args));
     }
 
     private Object record(Connection connection, Map<String, Object> args) throws SQLException {

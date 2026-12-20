@@ -15,7 +15,6 @@ import org.freequantdb.modules.storage.repository.RegistryStorage;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.*;
 
@@ -29,12 +28,14 @@ public final class SdkMarket {
     private final LocalCatalogFiles catalog;
     private final LocalRangePlan ranges;
     private final VerifiedMarketRead reader;
+    private final DescriptorReadService descriptors;
     private final QuerySelection selection;
     private final AsyncOperations jobs;
 
     public SdkMarket(RegistryStorage registry, MarketRegistryView contracts, MarketDefinitions definitions,
                      LocalCatalogFiles catalog, LocalRangePlan ranges, VerifiedMarketRead reader,
-                     QuerySelection selection, AsyncOperations jobs) {
+                     QuerySelection selection, AsyncOperations jobs, DescriptorReadService descriptors) {
+        this.descriptors = descriptors;
         this.registry = registry;
         this.contracts = contracts;
         this.definitions = definitions;
@@ -45,45 +46,73 @@ public final class SdkMarket {
         this.jobs = jobs;
     }
 
+    public record DatasetSummary(String id, List<String> frequencies, String time_column, String description) {}
+
+    @SdkOperation("sdk.datasets")
+    public CompletableFuture<Map<String,Object>> sdkDatasets(Map<String,Object> args) {
+        return jobs.io(() -> Map.of("value", available((String)args.get("root")).stream().map(DatasetSummary::id).toList()));
+    }
+
+    /** List published scopes alongside registered market schemas without registering external data as markets. */
+    public List<DatasetSummary> available(String directory) throws IOException {
+        Path root = Path.of(directory).toRealPath();
+        var database = LocalFileEvidence.checked(root, ".state/state/index.sqlite3");
+        var rows = new TreeMap<String,DatasetSummary>();
+        for (var row : registry.datasets(database.toString())) {
+            String id = (String)row.get("id");
+            rows.put(id, new DatasetSummary(id, List.copyOf((List<String>)row.get("frequencies")),
+                    (String)row.get("time_column"), (String)row.get("description")));
+        }
+        for (var index : catalog.indexes(root, null, new ArrayList<>())) {
+            String id = (String)index.get("dataset");
+            var previous = rows.get(id);
+            var frequencies = new LinkedHashSet<String>();
+            if (previous != null) frequencies.addAll(previous.frequencies());
+            if (frequencies.add((String)index.get("frequency")))
+                rows.put(id, new DatasetSummary(id,List.copyOf(frequencies),
+                        previous == null ? (String)index.get("time_column") : previous.time_column(),
+                        previous == null ? (String)index.get("name") : previous.description()));
+        }
+        return List.copyOf(rows.values());
+    }
+
     @SdkOperation("sdk.load")
     public CompletableFuture<Map<String,Object>> sdkLoad(Map<String,Object> args) {
-        return submit(() -> run(args, Output.ARROW));
+        return jobs.io(() -> run(args, Output.ARROW));
     }
 
     @SdkOperation("sdk.download")
     public CompletableFuture<Map<String,Object>> sdkDownload(Map<String,Object> args) {
-        return submit(() -> run(args, Output.PLAN));
+        return jobs.io(() -> run(args, Output.PLAN));
     }
 
     @SdkOperation("sdk.schema")
     public CompletableFuture<Map<String,Object>> sdkSchema(Map<String,Object> args) {
-        return submit(() -> Map.of("value", schema(args)));
+        return jobs.io(() -> Map.of("value", schema(args)));
     }
 
     public CompletableFuture<Map<String,Object>> sdkRecords(Map<String,Object> args) {
-        return submit(() -> run(args, Output.RECORDS));
+        return jobs.io(() -> run(args, Output.RECORDS));
     }
 
     private enum Output { PLAN, ARROW, RECORDS }
-
-    @FunctionalInterface
-    private interface Request {
-        Map<String,Object> execute() throws IOException;
-    }
-
-    private CompletableFuture<Map<String,Object>> submit(Request request) {
-        return jobs.submit(() -> {
-            try { return request.execute(); }
-            catch (IOException e) { throw new UncheckedIOException(e.getMessage(), e); }
-        });
-    }
 
     private Map<String,Object> schema(Map<String,Object> args) throws IOException {
         Path root = Path.of((String) args.get("root")).toRealPath();
         String id = (String) args.get("dataset");
         var db = LocalFileEvidence.checked(root, ".state/state/index.sqlite3");
         var body = (Map<String,Object>) registry.registryDataset(Map.of("path", db.toString(), "id", id));
-        if (body == null) throw new IllegalArgumentException("Unregistered dataset: " + id);
+        if (body == null) {
+            var parts = id.split("/", -1);
+            if (parts.length == 4) {
+                var index = catalog.declaration(root, id);
+                if (index != null) return index;
+            } else if (parts.length == 3) {
+                var index = catalog.queryIndex(root, null, Map.of("dataset", id));
+                if (index != null) return index;
+            }
+            throw new IllegalArgumentException("Unregistered dataset: " + id);
+        }
         for (String frequency : (List<String>) body.get("frequencies")) {
             var declaration = catalog.declaration(root, id + "/" + frequency);
             if (declaration != null)
@@ -112,10 +141,17 @@ public final class SdkMarket {
         var overrides = (Map<String,Map<String,String>>)args.getOrDefault("patterns", Map.of());
         MarketRegistryView.Contract contract = null;
         Map<String,Object> criteria = null;
-        if (schema != null) {
+        var index = catalog.declaration(root, dataset + "/" + frequency);
+        boolean external = index != null && (schema == null || ranges.contract(schema, frequency, index) == null);
+        if (external) {
+            criteria = new LinkedHashMap<>(args);
+            criteria.remove("patterns");
+            criteria.put("descriptor", true);
+            criteria.put("keys", List.of(index.get("instrument_column"),index.get("time_column")));
+            criteria.put("allowed", index.get("fields"));
+        } else if (schema != null) {
             if (!((List<?>)schema.get("frequencies")).contains(frequency))
                 throw new IllegalArgumentException("Frequency not declared in dataset: " + frequency);
-            var index = load ? catalog.declaration(root, dataset + "/" + frequency) : null;
             contract = contracts.forSdk(schema, frequency, index, overrides);
             criteria = new LinkedHashMap<>(args);
             criteria.put("frequency",frequency);
@@ -132,7 +168,7 @@ public final class SdkMarket {
         if (criteria != null) {
             Object names = args.get("factos") == null ? args.get("fields") : args.get("factos");
             var fields = names instanceof String name ? List.of(name) : names instanceof List<?> list ? list : List.of();
-            optional = load && auto && previous == null && frequency.equals("1d") && definitions.supportsLimits((String)criteria.get("asset"))
+            optional = !external && load && auto && previous == null && frequency.equals("1d") && definitions.supportsLimits((String)criteria.get("asset"))
                     && (fields.contains("limit_up") || fields.contains("limit_down"));
             if (optional) criteria.put("allowed",List.copyOf(definitions.columns("1d",(String)criteria.get("asset"),true).keySet()));
             selected = (Map<String,Object>)selection.querySelect(criteria);
@@ -158,6 +194,13 @@ public final class SdkMarket {
             if (plan.get("unindexed") instanceof List<?> periods && !periods.isEmpty())
                 return Map.of("type","data","error","Missing trading-day row-group index for " + periods);
             return Map.of("type","data","error",policy.get("error"));
+        }
+        if (external) {
+            try {
+                return descriptors.sdk(root, db, index, selected, plan, args, output == Output.RECORDS);
+            } catch (IOException invalid) {
+                return Map.of("type","data","error",Objects.toString(invalid.getMessage(),"Catalog query failed"));
+            }
         }
         return read(root, dataset, frequency, contract, args, selected, plan, policy, output == Output.RECORDS);
     }

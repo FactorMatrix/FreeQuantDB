@@ -31,21 +31,12 @@ public class MarketRegistryView {
 
     @SdkOperation("schema.contract_hash")
     public Object contractHash(Map<String,Object> args) {
-        return marketRegistryView(Step.CONTRACT_HASH, args);
+        return hash((Map<String,Object>)args.get("body"));
     }
 
     @SdkOperation("schema.readable_hashes")
     public Object schemaReadableHashes(Map<String,Object> args) {
-        return marketRegistryView(Step.READABLE_HASHES, args);
-    }
-
-    private enum Step {
-        CONTRACT_HASH, READABLE_HASHES
-    }
-
-    private Object marketRegistryView(Step operation, Map<String,Object> args) {
-        var body = (Map<String,Object>) args.get("body");
-        return (operation == Step.CONTRACT_HASH) ? hash(body) : readableHashes(body, (String)args.get("frequency"));
+        return readableHashes((Map<String,Object>)args.get("body"), (String)args.get("frequency"));
     }
 
     public record Contract(Map<String,Object> body, Map<String,String> fields, Map<String,String> patterns) {

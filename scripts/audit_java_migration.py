@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inventory production Python and Java callback sites for the Java migration."""
+"""Inventory Python modules and Java source sites for migration review."""
 
 import ast
 import io
@@ -12,6 +12,8 @@ import re
 
 ROOT = Path(__file__).resolve().parents[1]
 CALLBACK = re.compile(r"\b(?:bridge|nativeBridge)\.invoke\s*\(")
+DYNAMIC_MAP = re.compile(r"\bMap<String,\s*Object>")
+STEP = re.compile(r"\benum\s+Step\b")
 
 
 def python_lines(source, tree):
@@ -77,13 +79,21 @@ def inventory(root=ROOT):
             modules.append(module)
         collection = production if module["path"].startswith(("python/src/", "libtorrent/fqdb_bt/")) else support
         collection.append(module | {"sloc": python_lines(source, tree)})
-    callbacks = []
+    callbacks, maps, steps = [], [], []
     java_files = sorted(java_root.rglob("*.java"))
     for path in java_files:
-        for line, text in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        relative = path.relative_to(root).as_posix()
+        source = path.read_text(encoding="utf-8")
+        # Lexical review locations, not a quota. Keep duplicate uses on the same line.
+        for line, text in enumerate(source.splitlines(), 1):
+            if occurrences := len(DYNAMIC_MAP.findall(text)):
+                maps.append({"path": relative, "line": line, "occurrences": occurrences})
+            if STEP.search(text):
+                steps.append({"path": relative, "line": line})
             if CALLBACK.search(text):
-                callbacks.append({"path": path.relative_to(root).as_posix(), "line": line, "code": text.strip()})
+                callbacks.append({"path": relative, "line": line, "code": text.strip()})
     return {"python_modules": modules, "java_production_files": len(java_files), "java_callback_sites": callbacks,
+            "java_map_sites": maps, "java_step_declarations": steps,
             "python_production": production, "support_and_tests": support, "counts": counts(root, production, java_files)}
 
 

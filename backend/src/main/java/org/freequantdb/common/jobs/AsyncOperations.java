@@ -1,6 +1,8 @@
 package org.freequantdb.common.jobs;
 
 import jakarta.annotation.PreDestroy;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import org.springframework.stereotype.Service;
 
 import java.util.concurrent.CompletableFuture;
@@ -14,6 +16,20 @@ import java.util.function.Supplier;
 @Service
 public final class AsyncOperations {
     private final ExecutorService workers = Executors.newFixedThreadPool(2);
+
+    @FunctionalInterface
+    public interface IoTask<T> { T run() throws IOException; }
+
+    public <T> CompletableFuture<T> io(IoTask<T> task) {
+        return io(workers, task);
+    }
+
+    public <T> CompletableFuture<T> io(Executor executor, IoTask<T> task) {
+        return submit(executor, () -> {
+            try { return task.run(); }
+            catch (IOException error) { throw new UncheckedIOException(error.getMessage(), error); }
+        });
+    }
 
     public <T> CompletableFuture<T> submit(Supplier<T> operation) {
         return submit(workers, operation);

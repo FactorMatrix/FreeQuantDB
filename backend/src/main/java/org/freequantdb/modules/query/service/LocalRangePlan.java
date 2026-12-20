@@ -58,8 +58,13 @@ public class LocalRangePlan {
         });
     }
 
-    public @SuppressWarnings("unchecked")
-    Map<String,Object> transferPlan(Map<String,Object> args) throws IOException {
+    public sealed interface TransferPlan permits Refresh, Ready {}
+    public record Refresh(String source) implements TransferPlan {}
+    public record Ready(Map<String,Object> plan, List<Map<String,Object>> packages, String status)
+            implements TransferPlan {}
+
+    @SuppressWarnings("unchecked")
+    public TransferPlan transferPlan(Map<String,Object> args) throws IOException {
         if (!(args.getOrDefault("require_complete", false) instanceof Boolean strict))
             throw new IllegalArgumentException("require_complete must be boolean");
         var plan = plan(args);
@@ -67,13 +72,11 @@ public class LocalRangePlan {
         if (refreshed) plan.put("needs_latest",false);
         var policy = ReadPolicy.fromPlan(plan,!strict,true);
         if (!refreshed && Boolean.TRUE.equals(policy.get("refresh")))
-            return Collections.singletonMap("refresh", plan.get("refresh_source"));
+            return new Refresh((String)plan.get("refresh_source"));
         var packages = (List<Map<String,Object>>)plan.get("missing_packages");
-        var items = Boolean.TRUE.equals(policy.get("enqueue"))
-                ? packages.stream().map(pkg -> Map.of("package",pkg,"action","verify_or_download")).toList()
-                : List.of();
+        List<Map<String,Object>> items = Boolean.TRUE.equals(policy.get("enqueue")) ? packages : List.of();
         plan.put("missing_packages",packages.stream().map(pkg -> pkg.get("path")).toList());
-        return Map.of("plan", plan, "items", items, "status",items.isEmpty() ? policy.get("status") : "queued");
+        return new Ready(plan,items,items.isEmpty() ? (String)policy.get("status") : "queued");
     }
 
     public record Contract(Map<String, String> fields, String timezone, Set<String> calendar) {}

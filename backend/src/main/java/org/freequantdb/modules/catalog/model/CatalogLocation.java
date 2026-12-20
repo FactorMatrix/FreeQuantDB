@@ -52,9 +52,13 @@ public final class CatalogLocation {
         return path.endsWith("index.json") ? path.getParent().toString() : path.toString();
     }
 
-    public static Map<String,Object> sync(String directory, String source, String primary) {
-        String base = root(source);
-        return Map.of("root", directory, "source", base, "base", base, "default_source", primary,
-                "primary", base.equals(primary), "official", base.equals(root(OFFICIAL)));
+    public record Sync(String source, String defaultSource, String base, String archive, String prefix) {
+        public boolean primary() { return source.equals(defaultSource); }
+    }
+
+    public static Sync sync(String source, String primary, Map<String,Object> transport) {
+        String canonical = root(source);
+        return new Sync(canonical, primary == null ? root(defaultSource()) : primary, (String)transport.getOrDefault("base", canonical),
+                (String)transport.get("archive"), (String)transport.get("prefix"));
     }
 }

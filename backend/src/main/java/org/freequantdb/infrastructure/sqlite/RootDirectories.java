@@ -25,7 +25,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.UUID;
 
 /** Choose a data root, verify its mount and initialize or change its canonical files. */
@@ -51,79 +50,78 @@ public final class RootDirectories {
 
     @SdkOperation("root.resolve")
     public Map<String, Object> rootResolve(Map<String, Object> args) {
-        return execute(Step.RESOLVE, args);
+        return Map.of("root",resolve(args).root().toString());
     }
 
     @SdkOperation("root.saved")
     public Map<String, Object> rootSaved(Map<String, Object> args) {
-        return execute(Step.SAVED, args);
+        var saved = registry((String)args.get("registry")).get("data_dir");
+        return saved == null ? Map.of() : Map.of("root",saved);
     }
 
     @SdkOperation("root.open")
     public Map<String, Object> rootOpen(Map<String, Object> args) {
-        return execute(Step.OPEN, args);
+        return open(resolve(args),args);
     }
 
     @SdkOperation("root.check")
     public Map<String, Object> rootCheck(Map<String, Object> args) {
-        return execute(Step.CHECK, args);
+        return access(args, (root,state) -> {
+            check(root,state);
+            return state;
+        });
     }
 
     @SdkOperation("root.ensure")
     public CompletableFuture<Map<String, Object>> rootEnsure(Map<String, Object> args) {
-        return jobs.submit(() -> execute(Step.ENSURE, args));
+        return jobs.submit(() -> access(args, this::ensure));
     }
 
     @SdkOperation("root.remember")
     public CompletableFuture<Map<String, Object>> rootRemember(Map<String, Object> args) {
-        return jobs.submit(() -> execute(Step.REMEMBER, args));
+        return jobs.submit(() -> access(args, (root,state) -> {
+            check(root,state);
+            return remember(root,state,args);
+        }));
     }
 
     @SdkOperation("root.read")
     public Map<String, Object> rootRead(Map<String, Object> args) {
-        return execute(Step.READ, args);
+        return access(args, (root,state) -> {
+            if (Boolean.TRUE.equals(state.get("known")) || state.get("snapshot") != null) check(root,state);
+            return read(root);
+        });
     }
 
     @SdkOperation("root.write")
     public CompletableFuture<Map<String, Object>> rootWrite(Map<String, Object> args) {
-        return jobs.submit(() -> execute(Step.WRITE, args));
+        return jobs.submit(() -> write(args, config -> update(config,args)));
     }
 
     @SdkOperation("root.peers")
     public CompletableFuture<Map<String, Object>> rootPeers(Map<String, Object> args) {
-        return jobs.submit(() -> execute(Step.PEERS, args));
+        return jobs.submit(() -> write(args, config -> changePeers(config,args)));
     }
 
-    private enum Step {
-        RESOLVE, SAVED, OPEN, CHECK,
-        ENSURE, REMEMBER, READ, WRITE,
-        PEERS
-    }
-
-    @SuppressWarnings("unchecked")
-    private Map<String, Object> execute(Step operation, Map<String, Object> args) {
-        if (Set.of(Step.SAVED, Step.OPEN, Step.RESOLVE).contains(operation)) return open(operation, args);
-        var state = new LinkedHashMap<>((Map<String, Object>) args.get("state"));
-        Path root = Path.of((String) state.get("root"));
-        try {
-            if (operation == Step.ENSURE) return ensure(root, state);
-            if (!(operation == Step.READ) || Boolean.TRUE.equals(state.get("known")) || state.get("snapshot") != null)
-                check(root, state);
-            return switch (operation) {
-                case CHECK -> state;
-                case READ -> read(root);
-                case REMEMBER -> remember(root, state, args);
-                case WRITE, PEERS -> write(operation, root, state, args);
-                default -> throw new IllegalArgumentException("Unknown data root operation");
-            };
-        } catch (IOException failure) { throw new Unavailable(root, failure.getMessage()); }
+    @FunctionalInterface
+    private interface Access {
+        Map<String,Object> apply(Path root, Map<String,Object> state) throws IOException;
     }
 
     @SuppressWarnings("unchecked")
-    private Map<String, Object> open(Step operation, Map<String, Object> args) {
-        var user = registry((String) args.get("registry"));
-        var saved = (String) user.get("data_dir");
-        if (operation == Step.SAVED) return saved == null ? Map.of() : Map.of("root", saved);
+    private Map<String,Object> access(Map<String,Object> args, Access operation) {
+        var state = new LinkedHashMap<>((Map<String,Object>)args.get("state"));
+        Path root = Path.of((String)state.get("root"));
+        try { return operation.apply(root, state); }
+        catch (IOException failure) { throw new Unavailable(root, failure.getMessage()); }
+    }
+
+    private record Selection(Path root, Path requested, Path cwd, String saved, String old,
+                             String explicit, String environment, Map<?,?> roots, Map<?,?> aliases) {}
+
+    private Selection resolve(Map<String,Object> args) {
+        var user = registry((String)args.get("registry"));
+        var saved = (String)user.get("data_dir");
         String environment = (String) args.get("environment");
         String process = (String) args.get("process");
         String explicit = (String) args.get("explicit");
@@ -135,7 +133,14 @@ public final class RootDirectories {
         Path cwd = Path.of((String) args.get("cwd"));
         Path requested = requested(cwd, explicit == null ? old : explicit);
         Path root = resolved(requested, saved, roots, aliases);
-        if (operation == Step.RESOLVE) return Map.of("root", root.toString());
+        return new Selection(root,requested,cwd,saved,old,explicit,environment,roots,aliases);
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String,Object> open(Selection choice, Map<String,Object> args) {
+        Path root = choice.root(), requested = choice.requested();
+        String saved = choice.saved(), explicit = choice.explicit(), environment = choice.environment();
+        var roots = choice.roots();
         var state = new LinkedHashMap<String, Object>();
         state.put("root", root.toString()); state.put("requested", requested.toString());
         state.put("known", roots.containsKey(root.toString()) || root.toString().equals(saved));
@@ -150,7 +155,7 @@ public final class RootDirectories {
         if (args.get("selection") instanceof Map<?, ?> flags) {
             var previous = new java.util.LinkedHashSet<String>();
             if (Boolean.TRUE.equals(flags.get("persist"))) {
-                try { previous.add(resolved(requested(cwd, old), saved, roots, aliases).toString()); }
+                try { previous.add(resolved(requested(choice.cwd(), choice.old()), saved, roots, choice.aliases()).toString()); }
                 catch (Unavailable unavailable) { if (explicit == null) throw unavailable; }
                 if (saved != null) previous.add(saved);
                 previous.remove(root.toString());
@@ -214,14 +219,23 @@ public final class RootDirectories {
         return state;
     }
 
+    @FunctionalInterface
+    private interface ConfigChange { Map<String,Object> apply(Path config) throws IOException; }
+
+    private Map<String,Object> write(Map<String,Object> args, ConfigChange change) {
+        return access(args, (root,state) -> {
+            check(root,state);
+            Path config = LocalFileEvidence.checked(root, ".state/config.json");
+            try (var ignored = RootFileLock.acquire(config.resolveSibling("config.json.lock"))) {
+                check(root,state);
+                return change.apply(config);
+            }
+        });
+    }
+
     @SuppressWarnings("unchecked")
-    private Map<String, Object> write(Step operation, Path root, Map<String, Object> state, Map<String, Object> args) throws IOException {
-        Path config = LocalFileEvidence.checked(root, ".state/config.json");
-        try (var ignored = RootFileLock.acquire(config.resolveSibling("config.json.lock"))) {
-            check(root, state);
-            if (operation == Step.PEERS) return changePeers(config, args);
-            return Map.of("settings", settings.writeAt(config, (Map<String, Object>) args.get("updates")));
-        }
+    private Map<String,Object> update(Path config, Map<String,Object> args) throws IOException {
+        return Map.of("settings", settings.writeAt(config, (Map<String,Object>)args.get("updates")));
     }
 
     @SuppressWarnings("unchecked")

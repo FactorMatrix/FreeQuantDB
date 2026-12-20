@@ -19,7 +19,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.file.*;
 import java.util.*;
 
@@ -51,46 +50,50 @@ public class CatalogEdits {
 
     @SdkOperation("catalog.write_index")
     public CompletableFuture<Map<String,Object>> writeIndex(Map<String,Object> args) {
-        return catalogEdits(Step.WRITE_INDEX, args);
+        return edit(args, root -> {
+            writeDocuments(root, Map.of(LocalCatalogFiles.indexPath((String)args.get("scope")), object(args,"index")));
+            return Map.of("done",true);
+        });
     }
 
     @SdkOperation("catalog.write_package")
     public CompletableFuture<Map<String,Object>> writePackage(Map<String,Object> args) {
-        return catalogEdits(Step.WRITE_PACKAGE, args);
+        return edit(args, root -> {
+            writePackage(root, (String)args.get("scope"), (String)args.get("period"), object(args,"package"));
+            return Map.of("done",true);
+        });
     }
 
     @SdkOperation("catalog.write_publication")
     public CompletableFuture<Map<String,Object>> writePublication(Map<String,Object> args) {
-        return catalogEdits(Step.WRITE_PUBLICATION, args);
+        return edit(args, root -> {
+            writePublication(root, (String)args.get("scope"), (String)args.get("period"), object(args,"index"), object(args,"package"));
+            return Map.of("done",true);
+        });
     }
 
     @SdkOperation("catalog.import_files")
     public CompletableFuture<Map<String,Object>> catalogImportFiles(Map<String,Object> args) {
-        return catalogEdits(Step.IMPORT_FILES, args);
+        return edit(args, root -> {
+            var paths = importFiles(root, Path.of((String)args.get("source")).toAbsolutePath().normalize(),
+                    (String)args.get("relative"));
+            var request = new HashMap<>(args);
+            request.put("changed",paths);
+            var result = new LinkedHashMap<>(scans.scanUnderLock(request));
+            result.put("imported",paths);
+            return Map.of("value",result);
+        });
     }
 
-    public enum Step {
-        WRITE_INDEX, WRITE_PACKAGE, WRITE_PUBLICATION, IMPORT_FILES
-    }
+    @FunctionalInterface
+    private interface Edit { Map<String,Object> apply(Path root) throws IOException; }
 
-    private CompletableFuture<Map<String,Object>> catalogEdits(Step op, Map<String,Object> args) {
-        return jobs.submit(() -> {
-            try {
-                Path root = Path.of((String)args.get("root")).toAbsolutePath().normalize();
-                try (var ignored = transactions.lock(root)) {
-                    if (op == Step.IMPORT_FILES) {
-                        var paths = importFiles(root, Path.of((String)args.get("source")).toAbsolutePath().normalize(),
-                                (String)args.get("relative"));
-                        var request = new HashMap<>(args);
-                        request.put("changed",paths);
-                        var result = new LinkedHashMap<>(scans.scanUnderLock(request));
-                        result.put("imported",paths);
-                        return Map.of("value",result);
-                    }
-                    write(op, root, args);
-                    return Map.of("done", true);
-                }
-            } catch (IOException e) { throw new UncheckedIOException(e.getMessage(), e); }
+    private CompletableFuture<Map<String,Object>> edit(Map<String,Object> args, Edit edit) {
+        return jobs.io(() -> {
+            Path root = Path.of((String)args.get("root")).toAbsolutePath().normalize();
+            try (var ignored = transactions.lock(root)) {
+                return edit.apply(root);
+            }
         });
     }
 
@@ -105,11 +108,7 @@ public class CatalogEdits {
         else if ("easytier.json".equals(name)) network.networkPublicConfig(Map.of("config", data));
         else throw new IllegalArgumentException("Invalid editable catalog component: " + name);
         var previous = files.records(root);
-        var facts = new HashMap<String,Object>();
-        facts.put("records", previous);
-        facts.put("path", name);
-        facts.put("source", source);
-        var records = CatalogManifest.map(mirrors.catalogManualRoot(facts));
+        var records = mirrors.manualRoot(name, source, previous);
         Path target = LocalFileEvidence.checked(root, "catalog/" + name);
         boolean changed = Files.notExists(target) || !Arrays.equals(payload, Files.readAllBytes(target));
         transactions.apply(root, changed ? Map.of(name, payload) : Map.of(), previous.equals(records) ? null : records);
@@ -214,7 +213,7 @@ public class CatalogEdits {
             try {
                 var defaults = files.read(incoming.directory(), "labels.json");
                 CatalogManifest.labels(defaults);
-                translations = CatalogManifest.map(mirrors.catalogLabels(Map.of("indexes",indexes,"defaults",defaults)));
+                translations = mirrors.labels(indexes, defaults);
             } catch (NoSuchFileException noTranslations) { /* Labels are optional. */ }
             catch (IllegalArgumentException | IOException invalid) { throw new IOException("labels.json: " + invalid.getMessage(), invalid); }
         }
@@ -229,23 +228,26 @@ public class CatalogEdits {
         return paths.keySet().stream().sorted().toList();
     }
 
-    public void write(Step op, Path root, Map<String,Object> args) throws IOException {
-        String scope = (String) args.get("scope"), index = LocalCatalogFiles.indexPath(scope);
-        var docs = new LinkedHashMap<String,Map<String,Object>>();
-        if (op == Step.WRITE_INDEX) docs.put(index, object(args, "index"));
-        else {
-            if (op == Step.WRITE_PUBLICATION) {
-                Map<String,Object> previous;
-                try { previous = files.rawIndex(root, index); }
-                catch (NoSuchFileException missing) { previous = Map.of(); }
-                docs.put(index, CatalogManifest.map(selection.publicationIndex(Map.of(
-                        "dataset", scope.substring(0, scope.lastIndexOf('/')), "previous", previous, "proposal", object(args,"index")))));
-            } else if (!Files.isRegularFile(LocalFileEvidence.checked(root, "catalog/" + index))) {
-                throw new IllegalArgumentException("A dataset index is required before writing its package");
-            }
-            docs.put(CatalogManifest.filePath(scope, args.get("period")) + ".json", object(args, "package"));
-        }
+    /** Caller holds the catalog transaction lock. */
+    public void writePackage(Path root, String scope, String period, Map<String,Object> document) throws IOException {
+        if (!Files.isRegularFile(LocalFileEvidence.checked(root, "catalog/" + LocalCatalogFiles.indexPath(scope))))
+            throw new IllegalArgumentException("A dataset index is required before writing its package");
+        writeDocuments(root, Map.of(CatalogManifest.filePath(scope,period) + ".json", document));
+    }
 
+    /** Merge the dataset declaration and receipt in one catalog transaction. */
+    public void writePublication(Path root, String scope, String period, Map<String,Object> proposal,
+                                 Map<String,Object> document) throws IOException {
+        String index = LocalCatalogFiles.indexPath(scope);
+        Map<String,Object> previous;
+        try { previous = files.rawIndex(root, index); }
+        catch (NoSuchFileException missing) { previous = Map.of(); }
+        var merged = CatalogManifest.map(selection.publicationIndex(Map.of(
+                "dataset", scope.substring(0, scope.lastIndexOf('/')), "previous", previous, "proposal", proposal)));
+        writeDocuments(root, Map.of(index, merged, CatalogManifest.filePath(scope,period) + ".json", document));
+    }
+
+    private void writeDocuments(Path root, Map<String,Map<String,Object>> docs) throws IOException {
         var changes = new LinkedHashMap<String,byte[]>();
         for (var entry : docs.entrySet()) {
             String path = entry.getKey();

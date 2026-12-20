@@ -58,37 +58,38 @@ public class EasyTierProfileRegistry {
 
     @SdkOperation("easytier.profile_list")
     public CompletableFuture<Map<String, Object>> profileList(Map<String, Object> args) {
-        return easyTierProfileRegistry(Step.PROFILE_LIST, args);
+        return submit(() -> locked(args, (file, connections, saved) -> summaries(saved)));
     }
 
     @SdkOperation("easytier.profile_get")
     public CompletableFuture<Map<String, Object>> profileGet(Map<String, Object> args) {
-        return easyTierProfileRegistry(Step.PROFILE_GET, args);
+        return submit(() -> getProfile(args));
     }
 
     @SdkOperation("easytier.profile_save")
     public CompletableFuture<Map<String, Object>> profileSave(Map<String, Object> args) {
-        return easyTierProfileRegistry(Step.PROFILE_SAVE, args);
+        return submit(() -> locked(args, (file, connections, saved) -> change(file, connections, saved,
+                args.containsKey("id") ? id(args.get("id")) : null, argsMap(args.get("profile")))));
     }
 
     @SdkOperation("easytier.profile_remove")
     public CompletableFuture<Map<String, Object>> profileRemove(Map<String, Object> args) {
-        return easyTierProfileRegistry(Step.PROFILE_REMOVE, args);
+        return submit(() -> locked(args, (file, connections, saved) -> change(file, connections, saved, id(args.get("id")), null)));
     }
 
     @SdkOperation("easytier.profile_load")
     public CompletableFuture<Map<String, Object>> profileLoad(Map<String, Object> args) {
-        return easyTierProfileRegistry(Step.PROFILE_LOAD, args);
+        return submit(() -> loadProfile(args));
     }
 
     @SdkOperation("easytier.profile_read_auth")
     public CompletableFuture<Map<String, Object>> profileReadAuth(Map<String, Object> args) {
-        return easyTierProfileRegistry(Step.PROFILE_READ_AUTH, args);
+        return submit(() -> readAuth(EasyTierProcess.path(args.get("path")), args.get("mode")));
     }
 
     @SdkOperation("easytier.private_directory")
     public CompletableFuture<Map<String, Object>> privateDirectory(Map<String, Object> args) {
-        return easyTierProfileRegistry(Step.PRIVATE_DIRECTORY, args);
+        return submit(() -> secureDirectory(args));
     }
 
     @SdkOperation("easytier.private_path")
@@ -101,13 +102,8 @@ public class EasyTierProfileRegistry {
         return localPath(args.get("value")).toString();
     }
 
-    enum Step {
-        PROFILE_LIST, PROFILE_GET, PROFILE_SAVE, PROFILE_REMOVE,
-        PROFILE_LOAD, PROFILE_READ_AUTH, PRIVATE_DIRECTORY
-    }
-
-    private CompletableFuture<Map<String, Object>> easyTierProfileRegistry(Step operation, Map<String, Object> args) {
-        return jobs.submit(files, () -> Map.of("value", execute(operation, args)));
+    private CompletableFuture<Map<String,Object>> submit(java.util.function.Supplier<Object> task) {
+        return jobs.submit(files, () -> Map.of("value", task.get()));
     }
 
     private Path privatePath(Map<String, Object> args) {
@@ -132,20 +128,31 @@ public class EasyTierProfileRegistry {
         files.shutdownNow();
     }
 
-    Object execute(Step operation, Map<String, Object> args) {
-        if (operation == Step.PROFILE_READ_AUTH) {
-            return readAuth(EasyTierProcess.path(args.get("path")), args.get("mode"));
+    private boolean secureDirectory(Map<String,Object> args) {
+        try {
+            EasyTierPrivateFiles.secure(EasyTierProcess.path(args.get("path")));
+            return true;
+        } catch (IOException | InterruptedException error) {
+            if (error instanceof InterruptedException) Thread.currentThread().interrupt();
+            throw new IllegalArgumentException("无法创建或验证本机组网凭据目录的访问权限。");
         }
-        if (operation == Step.PRIVATE_DIRECTORY) {
-            try {
-                EasyTierPrivateFiles.secure(EasyTierProcess.path(args.get("path")));
-                return true;
-            } catch (IOException | InterruptedException error) {
-                if (error instanceof InterruptedException) Thread.currentThread().interrupt();
-                throw new IllegalArgumentException("无法创建或验证本机组网凭据目录的访问权限。");
-            }
-        }
-        if ((operation == Step.PROFILE_GET) && "public".equals(args.get("id"))) return PUBLIC;
+    }
+
+    Map<String,Object> getProfile(Map<String,Object> args) {
+        if ("public".equals(args.get("id"))) return PUBLIC;
+        return locked(args, (file, connections, saved) -> selected(saved,id(args.get("id"))));
+    }
+
+    Map<String,Object> loadProfile(Map<String,Object> args) {
+        return locked(args, (file, connections, saved) -> load(connections,selected(saved,id(args.get("id")))));
+    }
+
+    @FunctionalInterface
+    private interface RegistryAccess<T> {
+        T apply(Path file, Path connections, Map<String,Map<String,Object>> profiles) throws IOException, InterruptedException;
+    }
+
+    private <T> T locked(Map<String,Object> args, RegistryAccess<T> access) {
         Path directory = EasyTierProcess.path(args.get("directory"));
         Path connections = EasyTierProcess.path(args.get("connections"));
         Path path = directory.resolve(REGISTRY + ".json");
@@ -164,15 +171,7 @@ public class EasyTierProfileRegistry {
         try (var channel = FileChannel.open(lock, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
              var ignored = lock(channel)) {
             Map<String, Map<String, Object>> saved = read(path, connections);
-            return switch (operation) {
-                case PROFILE_LIST -> summaries(saved);
-                case PROFILE_GET -> selected(saved, id(args.get("id")));
-                case PROFILE_LOAD -> load(connections, selected(saved, id(args.get("id"))));
-                case PROFILE_REMOVE -> change(path, connections, saved, id(args.get("id")), null);
-                case PROFILE_SAVE -> change(path, connections, saved,
-                        args.containsKey("id") ? id(args.get("id")) : null, argsMap(args.get("profile")));
-                default -> throw new IllegalArgumentException("Unknown EasyTier connection profile operation");
-            };
+            return access.apply(path, connections, saved);
         } catch (IOException | InterruptedException error) {
             if (error instanceof InterruptedException) Thread.currentThread().interrupt();
             throw new IllegalArgumentException("无法访问本机组网连接配置。");

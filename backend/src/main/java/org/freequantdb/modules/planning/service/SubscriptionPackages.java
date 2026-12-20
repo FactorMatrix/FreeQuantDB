@@ -19,7 +19,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.*;
@@ -49,58 +48,48 @@ public class SubscriptionPackages {
     public java.util.concurrent.CompletableFuture<Map<String,Object>> subscriptionsPackages(Map<String,Object> args) {
         var root = Path.of((String)args.get("root")).toAbsolutePath().normalize();
         var body = (Map<String,Object>) args.get("body");
-        return jobs.submit(() -> {
-            try { return select(root,body,(Map<String,Object>)args.get("snapshot")); }
-            catch (IOException error) { throw new UncheckedIOException(error); }
+        return jobs.io(() -> {
+            var batch = select(root,body,(Map<String,Object>)args.get("snapshot"));
+            var result = new LinkedHashMap<String,Object>();
+            result.put("entries",batch.entries());
+            result.put("observed",batch.observed());
+            return result;
         });
     }
 
     private static String db(Path root) { return root.resolve(".state/state/index.sqlite3").toString(); }
     public List<String> resume(Path root, Map<String,Object> body) {
         var bounds = ScopeBounds.resolve(body);
-        var args = new HashMap<String,Object>();
-        args.put("expected",plans.periods(body,bounds,List.of()).get("expected"));
-        args.put("first",bounds.first()); args.put("last",bounds.last());
-        args.put("allow_fallback",body.get("allow_daily_fallback"));
+        var expected = plans.periods(body,bounds,List.of()).expected();
         var rows = (List<Map<String,Object>>)tasks.taskSubscription(Map.of("path",db(root),
                 "id",body.get("dataset") + "/" + body.get("frequency"),"states",DownloadManagement.workStates()));
-        var facts = new ArrayList<Map<String,Object>>();
+        var pending = new ArrayList<CatalogEnrollment.Pending>();
         for (var row : rows) {
             var entry = (Map<?,?>)((Map<?,?>)row.get("body")).get("entry");
-            facts.add(Map.of("id",row.get("id"),"period_kind",entry.get("period_kind"),"start_date",entry.get("start_date"),
-                    "end_date",entry.get("end_date")));
+            pending.add(new CatalogEnrollment.Pending((String)row.get("id"),(String)entry.get("period_kind"),
+                    (String)entry.get("start_date"),(String)entry.get("end_date")));
         }
-        args.put("tasks",facts);
-        return (List<String>)enrollment.catalogResume(args);
+        return enrollment.resume(bounds,expected,Boolean.TRUE.equals(body.get("allow_daily_fallback")),pending);
     }
 
-    public Map<String,Object> select(Path root, Map<String,Object> body, Map<String,Object> snapshot) throws IOException {
+    public record Batch(List<Map<String,Object>> entries, Map<String,String> observed) {}
+
+    public Batch select(Path root, Map<String,Object> body, Map<String,Object> snapshot) throws IOException {
         var bounds = ScopeBounds.resolve(body);
         String scope = body.get("dataset") + "/" + body.get("frequency");
         var candidates = plans.candidates(scope,bounds,snapshot,true);
         var index = candidates.index();
         var packages = candidates.packages();
-        var args = new HashMap<String,Object>();
-        args.put("first",bounds.first()); args.put("last",bounds.last());
         var previous = registry.subscriptionPackages(Map.of("path",db(root),"id",scope));
         var plan = plans.periods(body,bounds,packages);
-        var selected = ((List<Integer>)plan.get("positions")).stream().map(packages::get).toList();
-        args.put("previous",previous); args.put("packages",packages); args.put("selected",selected);
-        args.put("added",snapshot.getOrDefault("added",List.of())); args.put("updated",snapshot.getOrDefault("updated",List.of()));
-        var change = (Map<?,?>)enrollment.enrollChanges(args);
-        var result = new LinkedHashMap<String,Object>();
-        result.put("entries",List.of());
-        result.put("observed",Boolean.TRUE.equals(change.get("unchanged")) ? null : change.get("observed"));
-        if (Boolean.TRUE.equals(change.get("unchanged"))) return result;
-        var changed = ((List<Integer>)change.get("positions")).stream().map(selected::get).toList();
-        if (changed.isEmpty()) return result;
+        var selected = plan.positions().stream().map(packages::get).toList();
+        var change = enrollment.changes(bounds,packages,selected,previous,
+                (Collection<String>)snapshot.getOrDefault("added",List.of()),
+                (Collection<String>)snapshot.getOrDefault("updated",List.of()));
+        var changed = change.positions().stream().map(selected::get).toList();
+        if (changed.isEmpty()) return new Batch(List.of(),change.observed());
         var needed = missing(root,bounds,index,changed,previous);
-        var entries = new ArrayList<Map<String,Object>>();
-        for (var p : needed) {
-            entries.add(MagnetEntries.fromPackage(p));
-        }
-        result.put("entries",entries);
-        return result;
+        return new Batch(needed.stream().map(MagnetEntries::fromPackage).toList(),change.observed());
     }
 
     private record Verified(Map<String,Object> entry, Path file, long size, long modified) {
@@ -111,7 +100,7 @@ public class SubscriptionPackages {
     }
 
     private List<Map<String,Object>> missing(Path root, ScopeBounds.Bounds bounds, Map<String,Object> index,
-                                            List<Map<String,Object>> selected, Object previous) throws IOException {
+                                            List<Map<String,Object>> selected, Map<String,String> previous) throws IOException {
         String first = selected.stream().map(p -> (String)p.get("start_date")).min(String::compareTo).orElseThrow();
         String last = selected.stream().map(p -> (String)p.get("end_date")).max(String::compareTo).orElseThrow();
         if (bounds.first() != null && bounds.first().compareTo(first) > 0) first = bounds.first();
@@ -120,7 +109,7 @@ public class SubscriptionPackages {
         var rows = (List<Map<String,Object>>)inventory.inventoryActive(Map.of("path",db(root),
                 "dataset",index.get("dataset"),"frequency",frequency,"first",first,"last",last));
         if (rows.isEmpty()) return selected;
-        var local = new LinkedHashMap<String,Object>();
+        var local = new LinkedHashMap<String,String>();
         var verified = new LinkedHashMap<String,Verified>();
         for (var row : rows) {
             var entry = mapper.readValue((String)row.get("body"),new TypeReference<Map<String,Object>>() {});
@@ -135,14 +124,9 @@ public class SubscriptionPackages {
         }
         var schema = (Map<String,Object>)registry.registryDataset(Map.of("path",db(root),"id",index.get("dataset")));
         var contract = ranges.contract(schema,frequency,index);
-        var args = new HashMap<String,Object>();
-        args.put("local",local); args.put("ready",List.copyOf(verified.keySet())); args.put("previous",previous == null ? Map.of() : previous);
-        args.put("market",contract != null); args.put("first",bounds.first()); args.put("last",bounds.last());
-        args.put("packages",selected.stream().map(row -> {
-            var p = new HashMap<>(row); p.put("rollup",row.get("rollup") instanceof Map<?,?> recipe && !recipe.isEmpty()); return p;
-        }).toList());
-        var proof = (Map<String,Object>) enrollment.enrollProof(args);
-        var wanted = new TreeSet<>((Collection<String>)proof.get("wanted"));
+        var proof = enrollment.proof(bounds, selected, verified.keySet(), local,
+                previous == null ? Map.of() : previous, contract != null);
+        var wanted = proof.wanted();
         var covered = new HashSet<String>();
         if (!wanted.isEmpty() && contract != null) {
             for (var candidate : verified.values()) {
@@ -160,7 +144,6 @@ public class SubscriptionPackages {
                 } catch (IOException | IllegalArgumentException unavailable) { /* Unreadable files cannot prove coverage. */ }
             }
         }
-        args.putAll(proof); args.put("covered",List.copyOf(covered));
-        return ((Collection<Integer>) enrollment.catalogUncovered(args)).stream().map(selected::get).toList();
+        return proof.uncovered(covered).stream().map(selected::get).toList();
     }
 }

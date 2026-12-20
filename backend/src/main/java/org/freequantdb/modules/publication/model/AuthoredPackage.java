@@ -148,7 +148,7 @@ public class AuthoredPackage {
         snapshots.acceptDownload(root, entry, content, size);
         if (!id.equals(inventory.inventoryActiveHash(selection)))
             throw new IllegalArgumentException("A newer local package revision is already active");
-        edits.write(CatalogEdits.Step.WRITE_PACKAGE, root, Map.of("scope", scope, "period", period, "package", published));
+        edits.writePackage(root, scope, period, published);
         FileOperations.writeAtomic(metadata.resolveSibling("authored.json"), json.writeValueAsBytes(Map.of("package",published)), false);
         return Map.of("path",descriptor,"info_hash",id,"package",published,"external_publication",false);
     }

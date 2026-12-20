@@ -76,15 +76,10 @@ class CatalogPolicyTest {
 
     @Test
     void duplicateInputDigestIsRejectedEvenIfItsTargetIsPublishedElsewhere() {
-        var policy = new CatalogSyncPolicy();
-        var evidence =
-                List.of(
-                        Map.of("path", "a.json", "id", "hash"),
-                        Map.of("path", "b.json", "id", "hash"));
-        var error =
-                assertThrows(
-                        IllegalArgumentException.class,
-                        () -> policy.catalogIdentities(Map.of("packages", evidence)));
+        var seen = new java.util.HashSet<String>();
+        CatalogSyncPolicy.registerIdentity(seen, "hash", "a.json");
+        var error = assertThrows(IllegalArgumentException.class,
+                () -> CatalogSyncPolicy.registerIdentity(seen, "hash", "b.json"));
         assertTrue(error.getMessage().contains("b.json"));
     }
 
@@ -105,63 +100,30 @@ class CatalogPolicyTest {
     @Test
     void enrollmentUsesMostSpecificDayAndRetainsExplicitNoIncrement() {
         String first = "2005-01-04", second = "2005-01-05", last = "2005-01-06";
-        var rows =
-                List.of(
-                        Map.of("period", "200501", "daily_rows", Map.of(first, 3, second, 5)),
-                        Map.of("period", "20050105", "daily_rows", Map.of(second, 0)));
-        var choice =
-                new CatalogEnrollment()
-                        .scopeCandidates(Map.of(
-                                        "first",
-                                        first,
-                                        "last",
-                                        last,
-                                        "packages",
-                                        rows,
-                                        "states",
-                                        Map.of(first, "empty", last, "empty")));
-        assertEquals(
-                Map.of("positions", List.of(0), "states", Map.of(second, "empty", last, "empty")),
-                choice);
+        List<Map<String,Object>> rows = List.of(
+                Map.of("period", "200501", "daily_rows", Map.of(first, 3, second, 5)),
+                Map.of("period", "20050105", "daily_rows", Map.of(second, 0)));
+        var choice = new CatalogEnrollment().scopeCandidates(new ScopeBounds.Bounds(first,last),
+                Map.of("period_states",Map.of(first,"empty",last,"empty")),rows);
+        assertEquals(List.of(0), choice.positions());
+        assertEquals(Map.of(second,"empty",last,"empty"), choice.states());
     }
 
     @Test
     void knownEmptyPeriodAndMissingDeclarationAreDistinct() {
         var policy = new CatalogEnrollment();
-        var options =
-                new HashMap<String, Object>(
-                        Map.of("first", "2025-01-01", "last", "2025-01-03", "state_count", 2));
-        assertEquals("no_data", policy.emptyStatus(options));
-        options.put("state_count", 3);
-        assertEquals("empty", policy.emptyStatus(options));
+        assertEquals("no_data",policy.emptyStatus("2025-01-01","2025-01-03",2));
+        assertEquals("empty",policy.emptyStatus("2025-01-01","2025-01-03",3));
     }
 
     @Test
     void monthlyCorrectionRequiresItsExactIdentityEvenWhenAllDaysAreLocallyVerified() {
-        var candidate =
-                Map.of(
-                        "info_hash",
-                        "new",
-                        "file",
-                        "market.parquet",
-                        "path",
-                        "a.json",
-                        "daily_rows",
-                        Map.of("2005-01-04", 10));
-        var policy = new CatalogEnrollment();
-        var proof =
-                (Map<?, ?>)
-                        policy.enrollProof(Map.of(
-                                        "ready",
-                                        List.of(),
-                                        "packages",
-                                        List.of(candidate),
-                                        "market",
-                                        true,
-                                        "previous",
-                                        Map.of("a.json", "old")));
-        assertEquals(List.of(0), proof.get("scheduled"));
-        assertEquals(Map.of(), proof.get("days"));
+        Map<String,Object> candidate = Map.of("info_hash","new","file","market.parquet",
+                "path","a.json","daily_rows",Map.of("2005-01-04",10));
+        var proof = new CatalogEnrollment().proof(new ScopeBounds.Bounds(null,null),List.of(candidate),
+                Set.of(), Map.of(),Map.of("a.json","old"),true);
+        assertEquals(List.of(0),proof.scheduled());
+        assertTrue(proof.days().isEmpty());
     }
 
     @Test

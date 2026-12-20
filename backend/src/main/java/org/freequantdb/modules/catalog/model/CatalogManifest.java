@@ -150,6 +150,12 @@ public class CatalogManifest {
         return data;
     }
 
+    public static void validateDataset(String dataset) {
+        var parts = dataset.split("/", -1);
+        require(parts.length == 3 && Arrays.stream(parts).allMatch(s -> matches(SEGMENT, s)),
+                "Dataset scope must be market/asset/data_type/frequency");
+    }
+
     public static Map<String, Object> identity(Object raw) {
         require(raw instanceof String, "Dataset scope must be market/asset/data_type/frequency");
         String scope = (String) raw;
@@ -179,7 +185,7 @@ public class CatalogManifest {
             result.put("frequency", null);
             return result;
         }
-        require(raw instanceof String, "Dataset must be a catalog path such as cn/stock/base/1d");
+        require(raw instanceof String, "Dataset must be a catalog path such as market/asset/data_type/frequency");
         String scope = (String) raw;
         boolean datasetOnly = scope.split("/", -1).length == 3;
         var qualified = identity(datasetOnly ? scope + "/1d" : scope);

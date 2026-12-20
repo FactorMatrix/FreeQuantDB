@@ -323,6 +323,19 @@ public class InventoryQueryStorage {
         return result;
     }
 
+    public record ActiveFile(String path, long size, long modified) {}
+
+    public Map<String,ActiveFile> activeEvidence(java.nio.file.Path database, String dataset, String frequency) {
+        var files = new LinkedHashMap<String,ActiveFile>();
+        var rows = inventoryActiveFiles(Map.of("path",database.toString(),"scope",List.of(dataset,frequency)));
+        if (rows instanceof Map<?,?> entries) entries.forEach((path, value) -> {
+            if (value instanceof List<?> row && row.get(0) instanceof String hash
+                    && row.get(1) instanceof Number size && row.get(2) instanceof Number modified)
+                files.put(hash, new ActiveFile((String)path, size.longValue(), modified.longValue()));
+        });
+        return files;
+    }
+
     private Object activeFiles(Connection connection, Map<String, Object> args) throws SQLException {
         var result = new LinkedHashMap<String, Object>();
         String sql = "SELECT json_extract(e.body, '$.file') AS file,a.hash,a.size,a.mtime_ns "

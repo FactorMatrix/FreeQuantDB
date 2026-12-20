@@ -36,19 +36,18 @@ public class FileOperations {
 
     @SdkOperation("files.install_immutable")
     public CompletableFuture<Map<String,Object>> filesInstallImmutable(Map<String, Object> args) {
-        return fileOperations(Step.INSTALL_IMMUTABLE, args);
+        return transfer(args, FileOperations::installImmutable);
     }
 
     @SdkOperation("files.atomic_link")
     public CompletableFuture<Map<String,Object>> filesAtomicLink(Map<String, Object> args) {
-        return fileOperations(Step.ATOMIC_LINK, args);
+        return transfer(args, FileOperations::atomicLink);
     }
 
-    private enum Step {
-        INSTALL_IMMUTABLE, ATOMIC_LINK
-    }
+    @FunctionalInterface
+    private interface Transfer { void copy(Path from, Path to, boolean verify) throws IOException; }
 
-    private CompletableFuture<Map<String,Object>> fileOperations(Step operation, Map<String, Object> args) {
+    private CompletableFuture<Map<String,Object>> transfer(Map<String,Object> args, Transfer transfer) {
         if (!(args.get("source") instanceof String source) || source.isEmpty()
                 || !(args.get("destination") instanceof String destination) || destination.isEmpty()
                 || !(args.get("verify_copy") instanceof Boolean verify))
@@ -56,8 +55,7 @@ public class FileOperations {
         Path from = Path.of(source).toAbsolutePath(), to = Path.of(destination).toAbsolutePath();
         return jobs.submit(() -> {
             try {
-                if (operation == Step.ATOMIC_LINK) atomicLink(from, to, verify);
-                else installImmutable(from, to, verify);
+                transfer.copy(from, to, verify);
                 return Map.of("status", "ok");
             } catch (IOException error) {
                 String kind = error instanceof FileAlreadyExistsException ? "exists"

@@ -43,66 +43,66 @@ public class LocalCatalogFiles {
 
     @SdkOperation("catalog.read_index")
     public CompletableFuture<Map<String,Object>> readIndex(Map<String, Object> args) {
-        return localCatalogFiles(Step.READ_INDEX, args);
+        return readStable(args, root -> index(root, indexPath((String) args.get("scope")), (String) args.get("primary")));
     }
 
     @SdkOperation("catalog.read_indexes")
     public CompletableFuture<Map<String,Object>> readIndexes(Map<String, Object> args) {
-        return localCatalogFiles(Step.READ_INDEXES, args);
+        return readStable(args, root -> indexes(root, (String) args.get("primary"), new ArrayList<>()));
     }
 
     @SdkOperation("catalog.read_range")
     public CompletableFuture<Map<String,Object>> readRange(Map<String, Object> args) {
-        return localCatalogFiles(Step.READ_RANGE, args);
+        return readStable(args, root -> range(root, (String) args.get("scope"), (String) args.get("primary"), args));
     }
 
     @SdkOperation("catalog.read_package")
     public CompletableFuture<Map<String,Object>> readPackage(Map<String, Object> args) {
-        return localCatalogFiles(Step.READ_PACKAGE, args);
+        return readStable(args, root -> visiblePackage(root, (String) args.get("path")));
     }
 
     @SdkOperation("catalog.read_source")
     public CompletableFuture<Map<String,Object>> readSource(Map<String, Object> args) {
-        return localCatalogFiles(Step.READ_SOURCE, args);
+        return readStable(args, root -> source(root, indexPath((String) args.get("scope"))));
     }
 
     @SdkOperation("catalog.read_scope")
     public CompletableFuture<Map<String,Object>> readScope(Map<String, Object> args) {
-        return localCatalogFiles(Step.READ_SCOPE, args);
+        return readStable(args, root -> queryIndex(root, (String) args.get("primary"), args));
     }
 
     @SdkOperation("catalog.component_record")
     public CompletableFuture<Map<String,Object>> componentRecord(Map<String, Object> args) {
-        return localCatalogFiles(Step.COMPONENT_RECORD, args);
+        return readStable(args, root -> records(root).get((String) args.get("path")));
     }
 
-    private enum Step {
-        READ_INDEX, READ_INDEXES, READ_RANGE, READ_PACKAGE,
-        READ_SOURCE, READ_SCOPE, COMPONENT_RECORD
-    }
+    @FunctionalInterface
+    private interface Read { Object apply(Path root) throws IOException; }
 
-    private CompletableFuture<Map<String,Object>> localCatalogFiles(Step operation, Map<String, Object> args) {
+    private CompletableFuture<Map<String,Object>> readStable(Map<String,Object> args, Read read) {
         return jobs.submit(() -> {
             try {
                 Path root = Path.of((String) args.get("root")).toAbsolutePath().normalize();
                 var before = stamp(root);
-                String scope = (String) args.get("scope"), primary = (String) args.get("primary");
-                Object answer = switch (operation) {
-                    case READ_INDEX -> index(root, indexPath(scope), primary);
-                    case COMPONENT_RECORD -> records(root).get((String) args.get("path"));
-                    case READ_SOURCE -> source(root, indexPath(scope));
-                    case READ_PACKAGE -> visiblePackage(root, (String) args.get("path"));
-                    case READ_RANGE -> range(root, scope, primary, args);
-                    case READ_INDEXES -> indexes(root, primary, new ArrayList<>());
-                    case READ_SCOPE -> queryIndex(root, primary, args);
-                    default -> throw new IllegalArgumentException("Unknown local catalog read");
-                };
+                Object answer = read.apply(root);
                 if (!Objects.equals(before, stamp(root))) throw new IllegalArgumentException(CHANGING);
                 return Collections.singletonMap("value", answer);
             } catch (IOException e) {
                 throw new UncheckedIOException(e.getMessage(), e);
             }
         });
+    }
+
+    /** Resolve a publisher-defined frequency only when the dataset has one unambiguous declaration. */
+    public List<String> frequencies(Path root, String dataset) throws IOException {
+        CatalogManifest.validateDataset(dataset);
+        var base = LocalFileEvidence.checked(root,"catalog/" + dataset);
+        if (Files.notExists(base)) return List.of();
+        try (var entries = Files.list(base)) {
+            return entries.filter(entry -> Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)
+                            && Files.isRegularFile(entry.resolve("index.json"),LinkOption.NOFOLLOW_LINKS))
+                    .map(entry -> entry.getFileName().toString()).sorted().toList();
+        }
     }
 
     public boolean hasIndex(Path root, String scope, String primary) throws IOException {
@@ -192,7 +192,12 @@ public class LocalCatalogFiles {
         return result;
     }
 
-    public List<Map<String, Object>> label(Path root, List<Map<String, Object>> rows, String primary) throws IOException {
+    private List<Map<String, Object>> label(Path root, List<Map<String, Object>> rows, String primary) throws IOException {
+        return label(root, rows, primary, false);
+    }
+
+    public List<Map<String, Object>> label(Path root, List<Map<String, Object>> rows, String primary,
+                                            boolean showSource) throws IOException {
         if (rows.isEmpty()) return rows;
         var synced = records(root);
         var locals = new ArrayList<Map<String, Object>>();
@@ -208,16 +213,24 @@ public class LocalCatalogFiles {
             var defaults = optional(root, "catalog/labels.json");
             if (defaults != null) {
                 CatalogManifest.labels(defaults);
-                labels.putAll(CatalogManifest.map(policy.catalogLabels(Map.of("indexes", locals, "defaults", defaults))));
+                labels.putAll(policy.labels(locals, defaults));
             }
         }
-        return rows.stream().map(row -> {
-            var translated = object(labels, (String) row.get("path"));
-            if (translated.isEmpty()) return row;
-            var withLabels = new LinkedHashMap<>(row);
-            withLabels.put("labels", translated);
-            return (Map<String, Object>) withLabels;
-        }).toList();
+        var result = new ArrayList<Map<String,Object>>(rows.size());
+        for (var row : rows) {
+            String path = (String)row.get("path");
+            var translated = object(labels, path);
+            var owner = showSource ? source(root, path, synced) : null;
+            if (translated.isEmpty() && owner == null) {
+                result.add(row);
+                continue;
+            }
+            var view = new LinkedHashMap<>(row);
+            if (!translated.isEmpty()) view.put("labels", translated);
+            if (owner != null) view.put("subscription_source", owner);
+            result.add(view);
+        }
+        return result;
     }
 
     public Map<String, Object> records(Path root) throws IOException {
@@ -226,7 +239,11 @@ public class LocalCatalogFiles {
     }
 
     public String source(Path root, String path) throws IOException {
-        var record = object(records(root), path);
+        return source(root, path, records(root));
+    }
+
+    private static String source(Path root, String path, Map<String,Object> synced) throws IOException {
+        var record = object(synced, path);
         if (record.get("source") == null) return null;
         try {
             var current = HexFormat.of().formatHex(FileOperations.digest(LocalFileEvidence.checked(root, "catalog/" + path)));
@@ -241,7 +258,7 @@ public class LocalCatalogFiles {
         catch (NoSuchFileException missing) { return null; }
     }
 
-    List<Map<String, Object>> indexes(Path root, String primary, List<Map<String, Object>> issues) throws IOException {
+    public List<Map<String, Object>> indexes(Path root, String primary, List<Map<String, Object>> issues) throws IOException {
         return indexes(root, paths(root, null, "index.json"), primary, issues);
     }
 

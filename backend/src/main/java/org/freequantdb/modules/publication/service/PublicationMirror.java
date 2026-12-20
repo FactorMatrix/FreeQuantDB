@@ -22,7 +22,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.file.*;
 import java.util.*;
 
@@ -55,10 +54,7 @@ public class PublicationMirror {
 
     @SdkOperation("publication.export_mirror")
     public CompletableFuture<Map<String,Object>> exportMirror(Map<String,Object> args) {
-        return jobs.submit(() -> {
-            try { return Map.of("value", write(args)); }
-            catch (IOException e) { throw new UncheckedIOException(e.getMessage(), e); }
-        });
+        return jobs.io(() -> Map.of("value", write(args)));
     }
 
     private record Candidate(Map<String,Object> entry, Map<String,Object> registered, String scope, String id,
@@ -185,6 +181,8 @@ public class PublicationMirror {
         var scopes = (Collection<?>) policy.publicationDocuments(Map.of("indexes", rawIndexes, "referenced", List.copyOf(references)));
         var indexes = scopes.stream().map(String.class::cast).sorted().toList();
         indexes.forEach(index -> publish.put(index, rawIndexes.get(index)));
+        var labels = publishedLabels(root, indexes);
+        if (!labels.isEmpty()) publish.put("labels.json", labels);
         var ordered = new LinkedHashMap<>(publish);
         ordered.put("index.json", Map.of("schema_version", 5, "datasets", indexes, "packages", packageNames));
         if (!dry) {
@@ -196,6 +194,24 @@ public class PublicationMirror {
         return Map.of("output_dir", output.toString(), "schema_version", 5, "magnet_only", true, "dry_run", dry,
                 "entries", packageNames.size(), "datasets", indexes, "files", ordered.keySet().stream().map(k -> Map.of("path", k)).toList(),
                 "external_publication", false);
+    }
+
+    /** Export only label keys referenced by the selected scopes. Never copy unrelated root files. */
+    private Map<String,Map<String,String>> publishedLabels(Path root, List<String> indexes) throws IOException {
+        Map<String,Object> dictionary;
+        try { dictionary = files.read(root, "catalog/labels.json"); }
+        catch (NoSuchFileException absent) { return Map.of(); }
+        CatalogManifest.labels(dictionary);
+        var selected = new TreeMap<String,Map<String,String>>();
+        for (String path : indexes) {
+            var identity = CatalogManifest.identity(path.substring(0, path.length() - "/index.json".length()));
+            for (String level : dictionary.keySet()) {
+                String key = (String)identity.get(level);
+                if (object(dictionary, level).get(key) instanceof String label)
+                    selected.computeIfAbsent(level, ignored -> new TreeMap<>()).put(key, label);
+            }
+        }
+        return selected;
     }
 
     private NavigableMap<String,Object> childDigests(Map<String,Object> settings, Map<String,Object> entry) {

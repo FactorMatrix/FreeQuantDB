@@ -1,7 +1,6 @@
 package org.freequantdb.modules.catalog.service;
 
 import static org.freequantdb.modules.catalog.service.CatalogPresentation.object;
-import static org.freequantdb.modules.catalog.service.CatalogPresentation.objects;
 
 import org.springframework.stereotype.Service;
 
@@ -13,36 +12,16 @@ import java.util.*;
 @Service
 public final class CatalogEnrollment {
 
-    public Object scopeCandidates(Map<String, Object> a) {
-        return scoped(a);
-    }
-
-    public Object emptyStatus(Map<String, Object> a) {
-        return empty(a);
-    }
-
-    public Object catalogItem(Map<String, Object> a) {
-        return item(a);
-    }
-
-    public Object catalogPreview(Map<String, Object> a) {
-        return preview(a);
-    }
-
-    public Object enrollChanges(Map<String, Object> a) {
-        return changes(a);
-    }
-
-    public Object enrollProof(Map<String, Object> a) {
-        return proof(a);
-    }
-
-    public Object catalogUncovered(Map<String, Object> a) {
-        return uncovered(a);
-    }
-
-    public Object catalogResume(Map<String, Object> a) {
-        return resume(a);
+    public record Candidates(Map<String,Object> states, List<Integer> positions) {}
+    public record Changes(Map<String,String> observed, List<Integer> positions) {}
+    public record Proof(List<Integer> scheduled, Map<Integer,Set<String>> days, NavigableSet<String> wanted) {
+        public Set<Integer> uncovered(Set<String> covered) {
+            var result = new TreeSet<>(scheduled);
+            days.forEach((i,dates) -> {
+                if (!covered.containsAll(dates)) result.add(i);
+            });
+            return result;
+        }
     }
 
     private static String bound(Map<String, Object> a, String key, String fallback) {
@@ -64,11 +43,13 @@ public final class CatalogEnrollment {
         return dates;
     }
 
-    private static Object scoped(Map<String, Object> a) {
-        var provided = object(a, "provided");
-        String first = bound(a, "first", "0001-01-01"), last = bound(a, "last", "9999-12-31");
+    public Candidates scopeCandidates(ScopeBounds.Bounds bounds, Map<String,Object> index,
+                                      List<Map<String,Object>> packages) {
+        var provided = object(index, "provided_range");
+        String first = Objects.requireNonNullElse(bounds.first(), "0001-01-01");
+        String last = Objects.requireNonNullElse(bounds.last(), "9999-12-31");
         var states = new TreeMap<String, Object>();
-        object(a, "states")
+        object(index, "period_states")
                 .forEach(
                         (d, s) -> {
                             if (within(d, first, last)) states.put(d, s);
@@ -78,7 +59,6 @@ public final class CatalogEnrollment {
                 last.compareTo(bound(provided, "end_date", last)) <= 0
                         ? last
                         : (String) provided.get("end_date");
-        var packages = objects(a, "packages");
         CatalogSelection.days(start, end, packages)
                 .forEach(
                         (day, e) -> {
@@ -90,68 +70,56 @@ public final class CatalogEnrollment {
             if (!states.keySet().containsAll(positive(packages.get(i), start, end)))
                 positions.add(i);
         }
-        return Map.of("states", states, "positions", positions);
+        return new Candidates(states, positions);
     }
 
-    private static String empty(Map<String, Object> args) {
-        if (args.get("first") instanceof String first
-                && args.get("last") instanceof String last
-                && ((Number) args.get("state_count")).longValue()
-                        == 1
-                                + ChronoUnit.DAYS.between(
-                                        LocalDate.parse(first), LocalDate.parse(last)))
+    public String emptyStatus(String first, String last, int count) {
+        if (first != null && last != null
+                && count == 1 + ChronoUnit.DAYS.between(LocalDate.parse(first),LocalDate.parse(last)))
             return "empty";
         return "no_data";
     }
 
-    private static String item(Map<String, Object> p) {
+    public String catalogItem(Map<String, Object> p) {
         if (!"available".equals(p.get("magnet_status"))) return "no_magnet";
         if ("current".equals(p.get("version_status"))) return "ready";
         if ("new_version".equals(p.get("version_status"))) return "revision";
         return "verify_or_download";
     }
 
-    private static Object preview(Map<String, Object> a) {
-        var results = new LinkedHashMap<String, Object>();
-        var items = objects(a, "items");
-        boolean fallback = Boolean.TRUE.equals(a.get("fallback"));
-        long bytes =
-                items.stream()
-                        .filter(
-                                i ->
-                                        Set.of("verify_or_download", "revision")
-                                                .contains(i.get("action")))
-                        .mapToLong(i -> ((Number) i.get("size")).longValue())
-                        .sum();
+    public Map<String,Object> preview(ScopeBounds.Bounds bounds, int states, boolean calendar, Set<String> kinds,
+                                      boolean fallback, boolean allowFallback, List<Map<String,Object>> items) {
+        var results = new LinkedHashMap<String,Object>();
+        long bytes = 0;
+        for (var item : items) {
+            if (Set.of("verify_or_download","revision").contains(item.get("action"))
+                    && item.get("entry") instanceof Map<?,?> entry)
+                bytes += ((Number)entry.get("size")).longValue();
+        }
         results.put("bytes", bytes);
         results.put("catalog_empty", items.isEmpty());
-        results.put(
-                "calendar",
-                Boolean.TRUE.equals(a.get("calendar")) ? "known_within_declared_range" : "pending");
-        results.put("available_granularities", new TreeSet<>((List<?>) a.get("kinds")));
+        results.put("calendar", calendar ? "known_within_declared_range" : "pending");
+        results.put("available_granularities", new TreeSet<>(kinds));
         results.put("fallback_required", fallback);
-        results.put(
-                "daily_fallback_selected",
-                fallback && Boolean.TRUE.equals(a.get("allow_fallback")));
+        results.put("daily_fallback_selected", fallback && allowFallback);
         results.put("fallback_reason", fallback ? "Requested package kind unavailable" : null);
-        if (((List<?>) a.get("kinds")).isEmpty()) results.put("publication_status", empty(a));
+        if (kinds.isEmpty()) results.put("publication_status", emptyStatus(bounds.first(),bounds.last(),states));
         return results;
     }
 
-    private static Object changes(Map<String, Object> a) {
-        var packages = objects(a, "packages");
-        var selected = objects(a, "selected");
-        var observed = new LinkedHashMap<String, Object>();
-        for (var p : packages) observed.put((String) p.get("path"), p.get("info_hash"));
-        if (observed.equals(a.get("previous"))) return Map.of("unchanged", true);
+    /** A null observation means that the previous subscription snapshot remains authoritative. */
+    public Changes changes(ScopeBounds.Bounds bounds, List<Map<String,Object>> packages,
+                           List<Map<String,Object>> selected, Map<String,String> previous,
+                           Collection<String> added, Collection<String> updated) {
+        var observed = new LinkedHashMap<String,String>();
+        for (var p : packages) observed.put((String)p.get("path"),(String)p.get("info_hash"));
+        if (observed.equals(previous)) return new Changes(null,List.of());
         var positions = new ArrayList<Integer>();
-        boolean bounded = a.get("first") != null || a.get("last") != null;
-        var added = new HashSet<>((List<?>) a.get("added"));
-        var changed = new HashSet<Object>(added);
-        changed.addAll((List<?>) a.get("updated"));
-        var previous = object(a, "previous");
+        boolean bounded = bounds.first() != null || bounds.last() != null;
+        var changed = new HashSet<>(added);
+        changed.addAll(updated);
         boolean fresh =
-                a.get("previous") == null
+                previous == null
                         && !observed.isEmpty()
                         && added.containsAll(observed.keySet());
         String latest =
@@ -163,66 +131,43 @@ public final class CatalogEnrollment {
             var p = selected.get(i);
             Object path = p.get("path"), id = p.get("info_hash");
             if (bounded
-                    || (a.get("previous") != null
+                    || (previous != null
                             ? !Objects.equals(id, previous.get(path))
                             : fresh ? latest.equals(p.get("end_date")) : changed.contains(path)))
                 positions.add(i);
         }
-        return Map.of("positions", positions, "observed", observed, "unchanged", false);
+        return new Changes(observed,positions);
     }
 
-    private static Object proof(Map<String, Object> a) {
-        var packages = objects(a, "packages");
-        var ready = new HashSet<>((List<?>) a.get("ready"));
-        var local = object(a, "local");
-        var prev = object(a, "previous");
-        var daysByPosition = new TreeMap<String, Object>();
+    public Proof proof(ScopeBounds.Bounds bounds, List<Map<String,Object>> packages, Set<String> ready,
+                       Map<String,String> local, Map<String,String> prev, boolean market) {
+        var daysByPosition = new TreeMap<Integer,Set<String>>();
         var wanted = new TreeSet<String>();
         var scheduled = new ArrayList<Integer>();
+        String first = Objects.requireNonNullElse(bounds.first(), "0001-01-01");
+        String last = Objects.requireNonNullElse(bounds.last(), "9999-12-31");
         for (int i = 0; i < packages.size(); i++) {
             var p = packages.get(i);
-            var id = p.get("info_hash");
+            String id = (String)p.get("info_hash");
             if (ready.contains(id)) continue;
-            if (!Boolean.TRUE.equals(a.get("market"))
-                    || Boolean.TRUE.equals(p.get("rollup"))
+            if (!market || !object(p,"rollup").isEmpty()
                     || !Objects.equals(id, local.getOrDefault(p.get("file"), id))
                     || !Objects.equals(id, prev.getOrDefault(p.get("path"), id))) scheduled.add(i);
             else {
-                var dates =
-                        positive(
-                                p, bound(a, "first", "0001-01-01"), bound(a, "last", "9999-12-31"));
-                daysByPosition.put(Integer.toString(i), dates);
+                var dates = positive(p,first,last);
+                daysByPosition.put(i, dates);
                 wanted.addAll(dates);
             }
         }
-        return Map.of("scheduled", scheduled, "days", daysByPosition, "wanted", wanted);
+        return new Proof(scheduled,daysByPosition,wanted);
     }
 
-    private static Object uncovered(Map<String, Object> a) {
-        var selected = new TreeSet<>((List<Integer>) a.get("scheduled"));
-        var covered = new HashSet<>((List<?>) a.get("covered"));
-        object(a, "days")
-                .forEach(
-                        (i, days) -> {
-                            if (!covered.containsAll((Collection<?>) days))
-                                selected.add(Integer.parseInt(i));
-                        });
-        return selected;
-    }
+    public record Pending(String id, String kind, String start, String end) {}
 
-    private static Object resume(Map<String, Object> a) {
-        String first = bound(a, "first", "0001-01-01"), last = bound(a, "last", "9999-12-31");
-        var expected = a.get("expected");
-        boolean allow = Boolean.TRUE.equals(a.get("allow_fallback"));
-        return objects(a, "tasks").stream()
-                .filter(
-                        t ->
-                                ((String) t.get("end_date")).compareTo(first) >= 0
-                                        && ((String) t.get("start_date")).compareTo(last) <= 0
-                                        && ("auto".equals(expected)
-                                                || Objects.equals(t.get("period_kind"), expected)
-                                                || allow && "day".equals(t.get("period_kind"))))
-                .map(t -> t.get("id"))
-                .toList();
+    public List<String> resume(ScopeBounds.Bounds bounds, String expected, boolean allow, List<Pending> tasks) {
+        return tasks.stream().filter(t -> (bounds.first() == null || t.end().compareTo(bounds.first()) >= 0)
+                && (bounds.last() == null || t.start().compareTo(bounds.last()) <= 0)
+                && ("auto".equals(expected) || t.kind().equals(expected) || allow && "day".equals(t.kind())))
+                .map(Pending::id).toList();
     }
 }

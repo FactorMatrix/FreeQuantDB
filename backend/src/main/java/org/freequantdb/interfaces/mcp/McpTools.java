@@ -4,7 +4,6 @@ import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.modules.catalog.service.CatalogSelection;
 import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
 import org.freequantdb.modules.workbench.service.LocalCatalogScan;
-import org.freequantdb.modules.storage.repository.RegistryStorage;
 import org.freequantdb.modules.query.service.SdkAliases;
 import org.freequantdb.modules.query.service.SdkMarket;
 import org.freequantdb.modules.query.dto.SdkRequests;
@@ -27,7 +26,6 @@ final class McpTools {
     private final CatalogSelection catalogSelection;
     private final InventoryQueryStorage inventoryQueryStorage;
     private final LocalCatalogScan localCatalogScan;
-    private final RegistryStorage registryStorage;
     private final SdkAliases sdkAliases;
     private final SdkMarket sdkMarket;
     private final SdkRequests sdkRequests;
@@ -43,7 +41,6 @@ final class McpTools {
             CatalogSelection catalogSelection,
             InventoryQueryStorage inventoryQueryStorage,
             LocalCatalogScan localCatalogScan,
-            RegistryStorage registryStorage,
             SdkAliases sdkAliases,
             SdkMarket sdkMarket,
             SdkRequests sdkRequests) {
@@ -51,7 +48,6 @@ final class McpTools {
         this.catalogSelection = catalogSelection;
         this.inventoryQueryStorage = inventoryQueryStorage;
         this.localCatalogScan = localCatalogScan;
-        this.registryStorage = registryStorage;
         this.sdkAliases = sdkAliases;
         this.sdkMarket = sdkMarket;
         this.sdkRequests = sdkRequests;
@@ -96,22 +92,15 @@ final class McpTools {
         } else {
             value.put("provider",false);
             value.put("provider_configured",root.settings().get("provider"));
-            List<Map<String,Object>> datasets = ((List<Map<String,Object>>) registryStorage.registryDatasets(root.databaseArgs(Map.of())));
-            value.put("datasets", datasets.stream().map(d -> d.get("id")).toList());
+            value.put("datasets", sdkMarket.available(root.path()).stream().map(SdkMarket.DatasetSummary::id).toList());
             List<?> entries = ((List<?>) inventoryQueryStorage.inventoryEntries(root.databaseArgs(Map.of("latest",true))));
             value.put("active_entries_count",entries.size());
         }
         return value;
     }
 
-    private Object datasets(Root root) {
-        List<Map<String,Object>> datasets = ((List<Map<String,Object>>) registryStorage.registryDatasets(root.databaseArgs(Map.of())));
-        return Map.of("data_dir",root.path(),"datasets",datasets.stream().map(row -> {
-            var descriptor = new LinkedHashMap<String,Object>();
-            for (String key : List.of("id","frequencies","time_column","description"))
-                descriptor.put(key,row.get(key));
-            return descriptor;
-        }).toList());
+    private Object datasets(Root root) throws IOException {
+        return Map.of("data_dir",root.path(),"datasets",sdkMarket.available(root.path()));
     }
 
     private static int limit(Map<String,Object> args) {
@@ -163,10 +152,11 @@ final class McpTools {
         options.put("root",root.path());
         options.put("start",day(args.get("start")));
         options.put("end",day(args.get("end")));
-        Map<String,Object> request = ((Map<String,Object>) sdkAliases.resolveRequest(options));
-        options.putAll(request);
-        options.put("start_date", request.get("start"));
-        options.put("end_date", request.get("end"));
+        var request = sdkAliases.resolveRequest(options);
+        options.put("dataset", request.dataset());
+        options.put("frequency", request.frequency());
+        options.put("start_date", request.start());
+        options.put("end_date", request.end());
         options.put("primary",root.primary());
         options.put("instruments",args.get("instruments"));
         options.put("adjust",args.getOrDefault("adjust","none"));
@@ -188,7 +178,11 @@ final class McpTools {
                 if (background) throw new OwnerRequired(root.path());
                 transfer = foreground.download(root,options,strict,timeout);
             } else {
-                var payload = new LinkedHashMap<>(request);
+                var payload = new LinkedHashMap<String,Object>();
+                payload.put("dataset", request.dataset());
+                payload.put("frequency", request.frequency());
+                payload.put("start", request.start());
+                payload.put("end", request.end());
                 payload.put("require_complete",strict);
                 transfer = root.exchange(endpoint, "/api/action/sdk_download",payload);
             }

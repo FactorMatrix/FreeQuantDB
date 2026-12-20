@@ -52,53 +52,34 @@ public class EasyTierProcess {
 
     @SdkOperation("easytier.core_start")
     public Object coreStart(Map<String, Object> args) {
-        return easyTierProcess(Step.CORE_START, args);
+        try { return start(args); }
+        catch (IOException error) { throw new IllegalArgumentException("EasyTier 本机运行组件执行失败。"); }
     }
 
     @SdkOperation("easytier.core_status")
     public Object coreStatus(Map<String, Object> args) {
-        return easyTierProcess(Step.CORE_STATUS, args);
+        return status(args);
     }
 
     @SdkOperation("easytier.core_stop")
     public Object coreStop(Map<String, Object> args) {
-        return easyTierProcess(Step.CORE_STOP, args);
+        return nativeWork(() -> stop(args));
     }
 
     @SdkOperation("easytier.cli_json")
     public Object cliJson(Map<String, Object> args) {
-        return easyTierProcess(Step.CLI_JSON, args);
+        return nativeWork(() -> rpc(args));
     }
 
     @SdkOperation("easytier.find_linux_runtime")
     public Object findLinuxRuntime(Map<String, Object> args) {
-        return easyTierProcess(Step.FIND_LINUX_RUNTIME, args);
+        return nativeWork(EasyTierProcess::findRuntime);
     }
 
     @SdkOperation("easytier.isolated_core_start")
     public Object isolatedCoreStart(Map<String, Object> args) {
-        return easyTierProcess(Step.ISOLATED_CORE_START, args);
-    }
-
-    private enum Step {
-        CORE_START, CORE_STATUS, CORE_STOP, CLI_JSON,
-        FIND_LINUX_RUNTIME, ISOLATED_CORE_START
-    }
-
-    private Object easyTierProcess(Step operation, Map<String, Object> args) {
-        try {
-            return switch (operation) {
-                case CORE_START -> start(args);
-                case ISOLATED_CORE_START -> startIsolated(args);
-                case CORE_STATUS -> status(args);
-                case CORE_STOP -> nativeWork(() -> stop(args));
-                case CLI_JSON -> nativeWork(() -> rpc(args));
-                case FIND_LINUX_RUNTIME -> nativeWork(EasyTierProcess::findRuntime);
-                default -> throw new IllegalArgumentException("Unknown EasyTier process operation");
-            };
-        } catch (IOException error) {
-            throw new IllegalArgumentException("EasyTier 本机运行组件执行失败。");
-        }
+        try { return startIsolated(args); }
+        catch (IOException error) { throw new IllegalArgumentException("EasyTier 本机运行组件执行失败。"); }
     }
 
     @FunctionalInterface

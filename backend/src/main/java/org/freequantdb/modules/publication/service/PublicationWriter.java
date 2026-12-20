@@ -70,41 +70,18 @@ public class PublicationWriter {
 
     @SdkOperation("publication.run")
     public CompletableFuture<Map<String,Object>> publicationRun(Map<String, Object> args) {
-        return publicationWriter(Step.RUN, args);
+        return jobs.io(writers, () -> Map.of("value", run(args)));
     }
 
     @SdkOperation("publication.encode")
     public CompletableFuture<Map<String,Object>> publicationEncode(Map<String, Object> args) {
-        return publicationWriter(Step.ENCODE, args);
-    }
-
-    private enum Step {
-        RUN, ENCODE
-    }
-
-    private CompletableFuture<Map<String,Object>> publicationWriter(Step operation, Map<String, Object> args) {
-        return jobs.submit(
-                writers,
-                () -> {
-                    try {
-                        if (operation == Step.ENCODE) {
-                            Path path = Path.of((String) args.get("path")).toAbsolutePath();
-                            var codec = new Codec((String) args.get("callback"));
-                            List<String> days = feed(path.getParent(), codec, false);
-                            encode(
-                                    path,
-                                    days,
-                                    "1d".equals(args.get("frequency")),
-                                    (String) args.get("timezone"),
-                                    true,
-                                    codec);
-                            return Map.of("done", true);
-                        }
-                        return Map.of("value", run(args));
-                    } catch (IOException e) {
-                        throw new UncheckedIOException(e.getMessage(), e);
-                    }
-                });
+        return jobs.io(writers, () -> {
+            Path path = Path.of((String)args.get("path")).toAbsolutePath();
+            var codec = new Codec((String)args.get("callback"));
+            List<String> days = feed(path.getParent(), codec, false);
+            encode(path, days, "1d".equals(args.get("frequency")), (String)args.get("timezone"), true, codec);
+            return Map.of("done", true);
+        });
     }
 
     private class Codec {

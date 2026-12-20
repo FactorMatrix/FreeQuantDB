@@ -289,13 +289,17 @@ def main():
                 if name == "ready":
                     import libtorrent as lt
 
-                    expect(page.locator("#provider-message")).to_have_text("等待节点")
+                    def expect_active_seed():
+                        # Wait for the native piece audit before checking the next UI refresh.
+                        until(lambda: any(
+                            row["id"] == expected_entry.info_hash and row["seeding"]
+                            for row in client.get("/api/status")["transfers"]
+                        ))
+                        expect(page.locator("#provider-message")).to_have_text("等待节点")
+
+                    expect_active_seed()
                     metrics = page.locator("#provider-metrics .metric-card")
                     expect(metrics.filter(has_text="可共享数据包")).to_contain_text("1")
-                    until(lambda: any(
-                        row["id"] == expected_entry.info_hash and row["seeding"]
-                        for row in client.get("/api/status")["transfers"]
-                    ))
                     cached = torrent_cache_path(client.config.root, expected_entry)
                     assert info_hash(lt.torrent_info(str(cached))) == expected_entry.info_hash
                     rules = configure_limits(page, client)
@@ -311,7 +315,7 @@ def main():
                     page.screenshot(path=str(evidence / "seeding-paused.png"), full_page=True)
                     toggle.click()
                     expect(page.locator("#provider-state")).to_have_text("后台共享已开启")
-                    expect(page.locator("#provider-message")).to_have_text("等待节点")
+                    expect_active_seed()
                     check_daily_schedule(page, client, evidence)
                     checks.extend([
                         "Gateway restores the original synthetic torrent without waiting for a user click.",

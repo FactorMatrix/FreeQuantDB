@@ -66,57 +66,44 @@ public class SeedInventory {
     }
 
     public Object releaseInventory(Map<String, Object> args) {
-        return seedInventory(Step.RELEASE_INVENTORY, args);
+        snapshots.remove((String)args.get("snapshot"));
+        return true;
     }
 
     @SdkOperation("seeding.reconcile_inventory")
     public Object reconcileInventory(Map<String, Object> args) {
-        return seedInventory(Step.RECONCILE_INVENTORY, args);
-    }
-
-    public Object inventoryState(Map<String, Object> args) {
-        return seedInventory(Step.INVENTORY_STATE, args);
-    }
-
-    private enum Step {
-        RELEASE_INVENTORY, RECONCILE_INVENTORY, INVENTORY_STATE
-    }
-
-    private Object seedInventory(Step operation, Map<String, Object> args) {
-        if (operation == Step.RELEASE_INVENTORY) {
-            snapshots.remove((String) args.get("snapshot"));
-            return true;
-        }
-        Path root = Path.of((String) args.get("root")).toAbsolutePath().normalize();
-        Map<String, TorrentSessions.SeedFile> wanted = Map.of();
-        List<String> order = List.of();
-        if (args.get("snapshot") instanceof String token) {
-            var snapshot = snapshots.get(token);
-            if (snapshot == null || !root.equals(snapshot.root()))
-                throw new IllegalArgumentException("Seed inventory snapshot is unavailable");
-            wanted = snapshot.candidates();
-            order = snapshot.order();
-        }
-        var sessionId = (String) args.get("session");
-        if (operation == Step.INVENTORY_STATE) {
-            var facts = new HashMap<>(args);
-            facts.put("eligible", args.get("snapshot") != null ? wanted.size() : null);
-            Map<String, Object> observation = sessionId != null
-                    ? sessions.seedStatus(sessionId, root, wanted.keySet(), Boolean.TRUE.equals(args.get("include_transfers")))
-                    : Map.of("observed", Map.of(), "transfers", List.of());
-            facts.put("observed", observation.get("observed"));
-            return Map.of("provision", policy.seedingNativeState(facts), "transfers", observation.get("transfers"));
-        }
+        var snapshot = snapshot(args);
         var blocked = strings(args, "blocked");
         var authorized = strings(args, "authorized");
-        authorized.retainAll(wanted.keySet());
+        authorized.retainAll(snapshot.candidates().keySet());
         if (!authorized.isEmpty()) {
             var rows = (List<?>) tasks.taskScheduled(Map.of("path", args.get("path"),
                     "ids", authorized, "states", DownloadManagement.workStates(), "first_only", false));
             for (Object item : rows) blocked.add((String) ((Map<?, ?>) item).get("id"));
         }
-        return sessions.reconcileSeeds(sessionId, root, wanted, order, strings(args, "verifying"), blocked,
+        return sessions.reconcileSeeds((String)args.get("session"), snapshot.root(), snapshot.candidates(), snapshot.order(), strings(args, "verifying"), blocked,
                 Boolean.TRUE.equals(args.get("automatic")));
+    }
+
+    public Object inventoryState(Map<String, Object> args) {
+        var snapshot = snapshot(args);
+        var sessionId = (String)args.get("session");
+        var facts = new HashMap<>(args);
+        facts.put("eligible", args.get("snapshot") != null ? snapshot.candidates().size() : null);
+        Map<String, Object> observation = sessionId != null
+                ? sessions.seedStatus(sessionId, snapshot.root(), snapshot.candidates().keySet(), Boolean.TRUE.equals(args.get("include_transfers")))
+                : Map.of("observed", Map.of(), "transfers", List.of());
+        facts.put("observed", observation.get("observed"));
+        return Map.of("provision", policy.seedingNativeState(facts), "transfers", observation.get("transfers"));
+    }
+
+    private Snapshot snapshot(Map<String,Object> args) {
+        Path root = Path.of((String)args.get("root")).toAbsolutePath().normalize();
+        if (!(args.get("snapshot") instanceof String token)) return new Snapshot(root, Map.of(), List.of());
+        var snapshot = snapshots.get(token);
+        if (snapshot == null || !root.equals(snapshot.root()))
+            throw new IllegalArgumentException("Seed inventory snapshot is unavailable");
+        return snapshot;
     }
 
     private static Set<String> strings(Map<String, Object> args, String key) {

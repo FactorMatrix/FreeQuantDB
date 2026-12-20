@@ -29,9 +29,16 @@
 ## 下载、查询和组网
 
 - 工作台下载和做种共享 ForegroundTransfer.Engine。启动时仅恢复未结束的普通任务，已暂停任务保持暂停，订阅任务由 SubscriptionOwner 根据订阅配置授权。
-- Java 选择数据包版本、检查本地证据、读取 Parquet、投影和过滤字段。Python 接收读取结果并转换数据格式。外部 Parquet 登记和下载不重写文件。
+- Java 选择数据包版本、检查本地证据并按天确定应读取的文件。工作台和 MCP 通过 Java 读取 Parquet。已登记的行情合约有独立的字段、复权和交易日规则。外部 Parquet 登记和下载保留原始字节。
+- 对于自定义 Catalog，SDK 根据 Java 返回的文件、日期、列和过滤条件调用 PyArrow。读取前后核对文件长度和修改时间，并按标的、时间稳定排序。未声明的日期和显式无增量日分开处理。多个自定义频率并存时可通过四段路径或别名指定频率。
 - EasyTier 主机和客户端由 ResidentNetwork 管理。隔离模式的 Java 子进程使用单独的数据根和虚拟地址监听，在获得父进程授权后才接收节点。关闭控制管道会退出隔离任务。
 - SDK 管道的 PublicationBridge 仅用于显式数据生产时调用 Python 编码器。服务启动、下载轮询、做种和工作台请求不经过 Python 回调。
+
+## 多来源目录
+
+`CatalogMirrorSync` 先在暂存目录核验快照，再持有数据根的目录写锁执行合并。`MirrorCatalog` 区分数据内容、网络错误与 HTTP 错误，`CatalogSyncPolicy` 按路径、摘要和来源决定是否允许覆盖。配置中的默认地址可以替换。GitHub Raw 连接中断时可按仓库、引用和子目录读取归档。不同传输方式共用[多来源同步规则](DATA_SHARING_STANDARD.md#多来源同步与订阅)。
+
+订阅使用 `SubscriptionPackages.Batch` 传递待下载项和按包路径记录的磁力身份。选包和本地覆盖判断使用 `CatalogEnrollment` 的类型化结果。提交任务前再次检查订阅版本，防止已取消的订阅在后台继续入队。
 
 ## 依赖与会话
 
@@ -39,7 +46,7 @@
 - `modules/planning` 负责选择包和生成读取计划，`modules/jobs` 负责作业调度和持久化，`modules/transfer` 负责传输策略。`infrastructure/torrent` 把策略接到 libtorrent，`infrastructure/metainfo` 处理种子元信息。
 - 常驻服务为每个数据根建立一个订阅会话。订阅选包和队列授权使用相同的任务编号。重启时恢复未完成任务并尊重手动暂停。暂停共享时释放上传任务，保留上一次核验的可共享数量。
 - [ArchitectureTest](../backend/src/test/java/org/freequantdb/ArchitectureTest.java) 通过 JDK 的 jdeps 检查编译后的类，按业务模块、基础设施组件和接口类型检测依赖环，同时禁止 runtime 和业务模块反向调用 SDK。
-- 目录描述、指标和协议原文需要动态字段。部分仓储、传输队列和工作台内部方法也仍使用 Map，尚未完全转换为领域类型。
+- 目录描述、指标和协议原文需要动态字段。部分仓储、传输队列和工作台内部方法也仍使用 Map，尚未完全转换为领域类型。运行 `python scripts/audit_java_migration.py` 可按文件和行查看 Map、Step 声明及回调的词法扫描结果。正常的任务状态和协议枚举保留。
 
 ## 管理接口
 

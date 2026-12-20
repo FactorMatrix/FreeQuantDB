@@ -61,50 +61,39 @@ public class SnapshotFiles {
 
     @SdkOperation("snapshot.stage")
     public CompletableFuture<Map<String,Object>> snapshotStage(Map<String, Object> args) {
-        return snapshotFiles(Step.STAGE, args);
+        return jobs.io(() -> stage(root(args), entry(args.get("entry")), Path.of((String)args.get("source"))));
     }
 
     @SdkOperation("snapshot.activate")
     public CompletableFuture<Map<String,Object>> snapshotActivate(Map<String, Object> args) {
-        return snapshotFiles(Step.ACTIVATE, args);
+        return locked(root(args), root -> activate(root, entry(args.get("entry")), args));
     }
 
     @SdkOperation("snapshot.accept_bt")
     public CompletableFuture<Map<String,Object>> snapshotAcceptBt(Map<String, Object> args) {
-        return snapshotFiles(Step.ACCEPT_BT, args);
+        return locked(root(args), root -> acceptBt(root, entry(args.get("entry")), args));
     }
 
     @SdkOperation("snapshot.rollback")
     public CompletableFuture<Map<String,Object>> snapshotRollback(Map<String, Object> args) {
-        return snapshotFiles(Step.ROLLBACK, args);
+        return locked(root(args), root -> rollback(root, entry(args.get("entry")), args));
     }
 
     public CompletableFuture<Map<String,Object>> snapshotRecover(Map<String, Object> args) {
-        return snapshotFiles(Step.RECOVER, args);
+        return locked(root(args), this::recoverAll);
     }
 
-    private enum Step {
-        STAGE, ACTIVATE, ACCEPT_BT, ROLLBACK,
-        RECOVER
+    private static Path root(Map<String,Object> args) {
+        return Path.of((String)args.get("root")).toAbsolutePath().normalize();
     }
 
-    private CompletableFuture<Map<String,Object>> snapshotFiles(Step operation, Map<String, Object> args) {
-        Path root = Path.of((String) args.get("root")).toAbsolutePath().normalize();
-        return jobs.submit(() -> {
-            try {
-                if (operation == Step.STAGE)
-                    return stage(root, entry(args.get("entry")), Path.of((String) args.get("source")));
-                try (var ignored = RootFileLock.acquire(LocalFileEvidence.checked(root, ".state/state/market-publish.lock"))) {
-                    return switch (operation) {
-                        case ACTIVATE -> activate(root, entry(args.get("entry")), args);
-                        case ACCEPT_BT -> acceptBt(root, entry(args.get("entry")), args);
-                        case ROLLBACK -> rollback(root, entry(args.get("entry")), args);
-                        case RECOVER -> recoverAll(root);
-                        default -> throw new IllegalArgumentException("Unknown snapshot operation");
-                    };
-                }
-            } catch (IOException error) {
-                throw new IllegalArgumentException("Snapshot files are unavailable: " + error.getMessage(), error);
+    @FunctionalInterface
+    private interface Mutation { Map<String,Object> apply(Path root) throws IOException; }
+
+    private CompletableFuture<Map<String,Object>> locked(Path root, Mutation change) {
+        return jobs.io(() -> {
+            try (var ignored = RootFileLock.acquire(LocalFileEvidence.checked(root, ".state/state/market-publish.lock"))) {
+                return change.apply(root);
             }
         });
     }

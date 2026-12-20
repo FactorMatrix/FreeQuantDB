@@ -55,27 +55,60 @@ public final class EasyTierHostSessions {
 
     @SdkOperation("easytier.host_status")
     public Object hostStatus(Map<String, Object> args) {
-        return easyTierHostSessions(Step.HOST_STATUS, args);
+        String id = (String)args.get("id");
+        if (id == null && !owners.containsKey((String)args.get("owner"))) return List.of();
+        var owner = owner(args);
+        synchronized (owner) {
+            if (id == null) return owner.hosts.values().stream().map(Host::status).toList();
+            var host = owner.hosts.get(id);
+            return (host == null ? new Host(id,owner) : host).status();
+        }
     }
 
     @SdkOperation("easytier.host_start")
     public Object hostStart(Map<String, Object> args) {
-        return easyTierHostSessions(Step.HOST_START, args);
+        var owner = owner(args);
+        String id = (String)args.get("id");
+        synchronized (owner) {
+            var host = owner.hosts.get(id);
+            if (owner.transition("start", host, args).equals("none")) return host.status();
+            var next = new Host(id,owner);
+            next.start(args);
+            owner.hosts.put(id,next);
+            return next.status();
+        }
     }
 
     @SdkOperation("easytier.host_stop")
     public Object hostStop(Map<String, Object> args) {
-        return easyTierHostSessions(Step.HOST_STOP, args);
+        var owner = owner(args);
+        String id = (String)args.get("id");
+        synchronized (owner) {
+            var host = owner.hosts.get(id);
+            String decision = owner.transition("stop", host, args);
+            if (host != null) host.stop(decision);
+            return (host == null ? new Host(id, owner) : host).status();
+        }
     }
 
     @SdkOperation("easytier.host_active")
     public Object hostActive(Map<String, Object> args) {
-        return easyTierHostSessions(Step.HOST_ACTIVE, args);
+        var owner = owners.get((String)args.get("owner"));
+        if (owner == null) return false;
+        synchronized (owner) { return owner.hosts.values().stream().anyMatch(Host::alive); }
     }
 
     @SdkOperation("easytier.host_authorize")
     public Object hostAuthorize(Map<String, Object> args) {
-        return easyTierHostSessions(Step.HOST_AUTHORIZE, args);
+        var owner = owner(args);
+        synchronized (owner) {
+            String session = (String)args.get("session");
+            if (!Objects.equals(session, owner.session)) {
+                owner.session = session;
+                for (Host entry : owner.hosts.values()) entry.revokeIngress();
+            }
+            return true;
+        }
     }
 
     @SdkOperation("easytier.host_close")
@@ -93,42 +126,8 @@ public final class EasyTierHostSessions {
         return jobs.submit(() -> Map.of("value", owner.credentials((String)args.get("id"), args)));
     }
 
-    private enum Step { HOST_STATUS, HOST_START, HOST_STOP, HOST_ACTIVE, HOST_AUTHORIZE }
-
-    private Object easyTierHostSessions(Step operation, Map<String, Object> args) {
-        String key = (String) args.get("owner");
-        if ((operation == Step.HOST_ACTIVE) && !owners.containsKey(key)) return false;
-        if ((operation == Step.HOST_STATUS) && !owners.containsKey(key) && args.get("id") == null) return List.of();
-        var owner = owners.computeIfAbsent(key, ignored -> new Owner());
-        String id = (String) args.get("id");
-        synchronized (owner) {
-            var host = owner.hosts.get(id);
-            return switch (operation) {
-                case HOST_AUTHORIZE -> {
-                    String session = (String) args.get("session");
-                    if (!Objects.equals(session, owner.session)) {
-                        owner.session = session;
-                        for (Host entry : owner.hosts.values()) entry.revokeIngress();
-                    }
-                    yield true;
-                }
-                case HOST_ACTIVE -> owner.hosts.values().stream().anyMatch(Host::alive);
-                case HOST_STATUS -> id == null ? owner.hosts.values().stream().map(Host::status).toList()
-                        : (host == null ? new Host(id, owner) : host).status();
-                case HOST_START -> {
-                    if (owner.transition("start", host, args).equals("none")) yield host.status();
-                    var next = new Host(id, owner);
-                    next.start(args);
-                    owner.hosts.put(id, next);
-                    yield next.status();
-                }
-                case HOST_STOP -> {
-                    String decision = owner.transition("stop", host, args);
-                    if (host != null) host.stop(decision);
-                    yield (host == null ? new Host(id, owner) : host).status();
-                }
-            };
-        }
+    private Owner owner(Map<String,Object> args) {
+        return owners.computeIfAbsent((String)args.get("owner"), ignored -> new Owner());
     }
 
     @PreDestroy void close() {
@@ -212,7 +211,7 @@ public final class EasyTierHostSessions {
             Path directory;
             try {
                 Path base = EasyTierProcess.path(args.get("hosts"));
-                profile = (Map<String, Object>) profiles.execute(EasyTierManagedNetworks.Step.HOST_LOAD, args);
+                profile = (Map<String, Object>) profiles.host(args);
                 directory = base.resolve(id);
                 EasyTierPrivateFiles.secure(directory);
             } catch (IOException error) {

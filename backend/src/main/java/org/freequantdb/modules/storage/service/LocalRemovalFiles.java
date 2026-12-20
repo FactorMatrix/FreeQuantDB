@@ -43,27 +43,22 @@ public class LocalRemovalFiles {
 
     @SdkOperation("removal.observe")
     public CompletableFuture<Map<String,Object>> removalObserve(Map<String, Object> args) {
-        return localRemovalFiles(Step.OBSERVE, args);
+        return files(args, root -> Map.of("groups", observe(root, (List<?>)args.get("groups"))));
     }
 
     @SdkOperation("removal.execute")
     public CompletableFuture<Map<String,Object>> removalExecute(Map<String, Object> args) {
-        return localRemovalFiles(Step.EXECUTE, args);
+        return files(args, root -> Map.of("cleaned", remove(root, null, args)));
     }
 
-    private enum Step {
-        OBSERVE, EXECUTE
-    }
+    @FunctionalInterface
+    private interface Action { Map<String,Object> apply(Path root) throws IOException; }
 
-    private CompletableFuture<Map<String,Object>> localRemovalFiles(Step operation, Map<String, Object> args) {
-        Path root = Path.of((String) args.get("root")).toAbsolutePath().normalize();
+    private CompletableFuture<Map<String,Object>> files(Map<String,Object> args, Action action) {
+        Path root = Path.of((String)args.get("root")).toAbsolutePath().normalize();
         return jobs.submit(() -> {
             try {
-                return switch (operation) {
-                    case OBSERVE -> Map.of("groups", observe(root, (List<?>) args.get("groups")));
-                    case EXECUTE -> Map.of("cleaned", remove(root, null, args));
-                    default -> throw new IllegalArgumentException("Unknown local removal operation");
-                };
+                return action.apply(root);
             } catch (AccessDeniedException error) {
                 throw new IllegalArgumentException("本地文件正在被占用，请关闭正在读取它的程序后重试。", error);
             } catch (IOException error) {

@@ -14,7 +14,6 @@ import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.UncheckedIOException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
@@ -54,58 +53,40 @@ public class MirrorCatalog {
 
     @SdkOperation("mirror.read")
     public CompletableFuture<Map<String,Object>> mirrorRead(Map<String, Object> args) {
-        return mirrorCatalog(Step.READ, args);
+        return submit(() -> read(Source.from(args), (String)args.get("relative"), optional(args)).protocol());
     }
 
     @SdkOperation("mirror.read_many")
     public CompletableFuture<Map<String,Object>> readMany(Map<String, Object> args) {
-        return mirrorCatalog(Step.READ_MANY, args);
+        return submit(() -> batch(args, null));
     }
 
     @SdkOperation("mirror.archive_open")
     public CompletableFuture<Map<String,Object>> archiveOpen(Map<String, Object> args) {
-        return mirrorCatalog(Step.ARCHIVE_OPEN, args);
+        return submit(() -> openArchive(args));
     }
 
     @SdkOperation("mirror.archive_read")
     public CompletableFuture<Map<String,Object>> archiveRead(Map<String, Object> args) {
-        return mirrorCatalog(Step.ARCHIVE_READ, args);
+        return submit(() -> payload(archive(args).read(relative(args.get("relative"), true), optional(args))));
     }
 
     @SdkOperation("mirror.archive_read_many")
     public CompletableFuture<Map<String,Object>> archiveReadMany(Map<String, Object> args) {
-        return mirrorCatalog(Step.ARCHIVE_READ_MANY, args);
+        return submit(() -> batch(args, archive(args)));
     }
 
     @SdkOperation("mirror.archive_close")
     public CompletableFuture<Map<String,Object>> archiveClose(Map<String, Object> args) {
-        return mirrorCatalog(Step.ARCHIVE_CLOSE, args);
-    }
-
-    private enum Step {
-        READ, READ_MANY, ARCHIVE_OPEN, ARCHIVE_READ,
-        ARCHIVE_READ_MANY, ARCHIVE_CLOSE
-    }
-
-    private CompletableFuture<Map<String,Object>> mirrorCatalog(Step operation, Map<String, Object> args) {
-        return jobs.submit(reads, () -> {
-            try {
-                return switch (operation) {
-                    case READ -> read(args);
-                    case READ_MANY -> batch(args, null);
-                    case ARCHIVE_OPEN -> openArchive(args);
-                    case ARCHIVE_READ -> payload(archive(args).read(relative(args, true), optional(args)));
-                    case ARCHIVE_READ_MANY -> batch(args, archive(args));
-                    default -> {
-                        try (var archive = archives.remove((String) args.get("id"))) {
-                            yield Map.of("closed", true);
-                        }
-                    }
-                };
-            } catch (IOException error) {
-                throw new UncheckedIOException(error.getMessage(), error);
-            }
+        return submit(() -> {
+            var archive = archives.remove((String)args.get("id"));
+            if (archive != null) archive.close();
+            return Map.of("closed", true);
         });
+    }
+
+    private CompletableFuture<Map<String,Object>> submit(AsyncOperations.IoTask<Map<String,Object>> request) {
+        return jobs.io(reads, request);
     }
 
     @PreDestroy void close() {
@@ -116,35 +97,53 @@ public class MirrorCatalog {
         }
     }
 
-    public Map<String, Object> read(Map<String, Object> args) throws IOException {
-        String root = (String) args.get("root");
-        boolean remote = Boolean.TRUE.equals(args.get("remote"));
-        String relative = relative(args, remote);
-        if (!remote) return payload(local(root, relative, optional(args)));
+    public record Source(String root, boolean remote, Path cache) {
+        static Source from(Map<String,Object> args) {
+            return new Source((String)args.get("root"), Boolean.TRUE.equals(args.get("remote")),
+                    args.get("cache") instanceof String directory ? Path.of(directory) : null);
+        }
+    }
 
+    public sealed interface Result permits Content, NetworkError, HttpError {
+        Map<String,Object> protocol();
+    }
+    public record Content(byte[] bytes) implements Result {
+        public Map<String,Object> protocol() { return payload(bytes); }
+    }
+    public record NetworkError(String message) implements Result {
+        public Map<String,Object> protocol() { return Map.of("network_error", message); }
+    }
+    public record HttpError(int status) implements Result {
+        public Map<String,Object> protocol() { return Map.of("status", status); }
+    }
+
+    public Result read(Source source, String path, boolean optional) throws IOException {
+        String relative = relative(path, source.remote());
+        if (!source.remote()) return new Content(local(source.root(), relative, optional));
         URI uri;
         try {
-            uri = URI.create(root + "/").resolve(new URI(null, null, relative, null));
+            uri = URI.create(source.root() + "/").resolve(new URI(null, null, relative, null));
         } catch (URISyntaxException error) {
             throw new IllegalArgumentException("Invalid mirror catalog URL", error);
         }
-        Path cache = args.get("cache") instanceof String dir ? Path.of(dir).resolve(key(uri.toString())) : null;
-        return remote(uri, cache, optional(args));
+        Path cache = source.cache() == null ? null : source.cache().resolve(key(uri.toString()));
+        return remote(uri, cache, optional);
     }
 
     private Map<String, Object> batch(Map<String, Object> args, CatalogArchive archive) {
         if (!(args.get("paths") instanceof List<?> paths) || paths.isEmpty() || paths.size() > 128)
             throw new IllegalArgumentException("Expected up to 128 catalog paths");
         var contents = new ArrayList<byte[]>(paths.size());
-        var item = new LinkedHashMap<>(args);
+        var source = archive == null ? Source.from(args) : null;
         long bytes = 0;
         for (Object path : paths) {
-            item.put("relative", path);
             try {
-                var result = archive == null ? read(item) : payload(archive.read(relative(item, true), optional(item)));
-                if (result.containsKey("network_error") || result.containsKey("status"))
-                    return Map.of("failure", result, "path", path);
-                byte[] content = (byte[]) result.get("payload");
+                if (!(path instanceof String name)) throw new IllegalArgumentException("Expected a catalog path");
+                Result result = archive == null ? read(source, name, optional(args))
+                        : new Content(archive.read(relative(name, true), optional(args)));
+                if (!(result instanceof Content loaded))
+                    return Map.of("failure", result.protocol(), "path", name);
+                byte[] content = loaded.bytes();
                 contents.add(content);
                 if (content != null && (bytes += content.length) >= MAX_CATALOG) break;
             } catch (IOException | RuntimeException error) {
@@ -175,9 +174,9 @@ public class MirrorCatalog {
         return Boolean.TRUE.equals(args.get("optional"));
     }
 
-    private static String relative(Map<String, Object> args, boolean remote) {
-        if (!(args.get("relative") instanceof String path) || path.isEmpty() || path.contains("\\") || path.contains(":"))
-            throw new IllegalArgumentException("Unsafe relative path: " + args.get("relative"));
+    private static String relative(Object value, boolean remote) {
+        if (!(value instanceof String path) || path.isEmpty() || path.contains("\\") || path.contains(":"))
+            throw new IllegalArgumentException("Unsafe relative path: " + value);
         for (String part : path.split("/", -1)) {
             if (part.isEmpty() || part.equals(".") || part.equals(".."))
                 throw new IllegalArgumentException("Unsafe relative path: " + path);
@@ -199,7 +198,7 @@ public class MirrorCatalog {
         }
     }
 
-    private Map<String, Object> remote(URI uri, Path cache, boolean optional) throws IOException {
+    private Result remote(URI uri, Path cache, boolean optional) throws IOException {
         var saved = cached(cache);
         Map<String, String> headers = Map.of();
         if (saved != null) {
@@ -210,13 +209,13 @@ public class MirrorCatalog {
         byte[] content;
         String etag, modified;
         try (var response = MirrorHttp.get(uri, headers)) {
-            if (optional && response.code() == 404) return Map.of();
+            if (optional && response.code() == 404) return new Content(null);
             if (response.code() == 304 && saved != null) {
                 response.finishNotModified();
-                return payload(saved.body());
+                return new Content(saved.body());
             }
             if (!response.successful())
-                return Map.of("status", response.code());
+                return new HttpError(response.code());
             try (var stream = response.stream()) {
                 content = limited(stream);
                 response.consumed(content.length);
@@ -224,7 +223,7 @@ public class MirrorCatalog {
             etag = response.header("ETag");
             modified = response.header("Last-Modified");
         } catch (IOException network) {
-            return Map.of("network_error", String.valueOf(network.getMessage()));
+            return new NetworkError(String.valueOf(network.getMessage()));
         }
 
         if (cache != null && (etag != null || modified != null)) {
@@ -234,7 +233,7 @@ public class MirrorCatalog {
             record.put("payload", content);
             FileOperations.writeAtomic(cache, false, output -> cacheMapper.writeValue(output, record));
         }
-        return payload(content);
+        return new Content(content);
     }
 
     private record Cached(String etag, String modified, byte[] body) {}

@@ -20,34 +20,24 @@ public class LocalRemovalStorage {
 
     @SdkOperation("removal.committed")
     public Object removalCommitted(Map<String, Object> args) {
-        return localRemovalStorage(Step.COMMITTED, args);
+        return SqliteAccess.transaction(args.get("path"), true, connection -> committed(connection, id(args)));
     }
 
     public Object removalForget(Map<String, Object> args) {
-        return localRemovalStorage(Step.FORGET, args);
+        return SqliteAccess.transaction(args.get("path"), false, connection -> forget(connection, id(args)));
     }
 
     @SdkOperation("removal.commit")
     public Object removalCommit(Map<String, Object> args) {
-        return localRemovalStorage(Step.COMMIT, args);
+        return SqliteAccess.transaction(args.get("path"), false, connection -> commit(connection, id(args), args));
     }
 
-    private enum Step {
-        COMMITTED, FORGET, COMMIT
+    private static String id(Map<String,Object> args) {
+        if (!(args.get("id") instanceof String id) || !id.matches("[a-f0-9]{32}"))
+            throw new IllegalArgumentException("Invalid removal identity");
+        return id;
     }
 
-    private Object localRemovalStorage(Step operation, Map<String, Object> args) {
-        return SqliteAccess.transaction(args.get("path"), (operation == Step.COMMITTED), connection -> {
-            if (!(args.get("id") instanceof String id) || !id.matches("[a-f0-9]{32}"))
-                throw new IllegalArgumentException("Invalid removal identity");
-            return switch (operation) {
-                case COMMITTED -> committed(connection, id);
-                case FORGET -> forget(connection, id);
-                case COMMIT -> commit(connection, id, args);
-                default -> throw new IllegalArgumentException("Unknown removal operation");
-            };
-        });
-    }
     private boolean committed(Connection connection, String id) throws SQLException {
         try (var statement = connection.prepareStatement("SELECT 1 FROM local_removals WHERE id=?")) {
             statement.setString(1, id);

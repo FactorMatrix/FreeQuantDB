@@ -127,6 +127,6 @@ public class PublicationReceipts {
         var keys = (List<?>)args.get("keys");
         var dataset = Map.of("schema_version", 5, "fields", args.get("fields"), "instrument_column", keys.get(0),
                 "time_column", keys.get(1));
-        edits.write(CatalogEdits.Step.WRITE_PUBLICATION, root, Map.of("scope", scope, "period", period, "index", dataset, "package", document));
+        edits.writePublication(root, scope, period, dataset, document);
     }
 }

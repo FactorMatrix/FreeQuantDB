@@ -1079,6 +1079,7 @@ final class TorrentSession implements AutoCloseable {
         resumeRequested.remove(identity, alert.handle().id());
         var active = torrents.get(identity);
         if (discardedResume.contains(identity) || active != null && active.handle.id() != alert.handle().id()) return;
+        if (active != null && active.resumeSeed && !params.savePath().equals(active.handle.savePath())) return;
         // The SWIG alert is valid only until pop_alerts() runs again. Copy its native payload here;
         // coalescing, duplicate detection, file sync and atomic installation all run on the disk worker.
         var bytes = Vectors.byte_vector2bytesAndDelete(libtorrent.write_resume_data_buf_ex(params.swig()));
@@ -1103,6 +1104,9 @@ final class TorrentSession implements AutoCloseable {
             }
             case STORAGE_MOVED -> {
                 if (active.move != null) {
+                    // A completed move invalidates every outstanding staging-path snapshot.
+                    // Retire it before the staging link disappears, then request the seed path.
+                    resumeWriter.discard(identity);
                     releaseStaging(identity, active);
                     movedSincePoll.add(identity);
                     requestResume(identity, handle, true);

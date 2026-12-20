@@ -268,8 +268,9 @@ def test_explicit_root_components_stay_local_when_catalog_sources_sync(data_root
     assert catalog.dataset_descriptor(SCOPE)["labels"] == {"market": "本地选定"}
 
     write(mirror, DATASET, DATASET_BODY | {"name": "SYNTHETIC third-party stock bars"})
-    catalog.sync(mirror)
-    assert catalog.dataset_descriptor(SCOPE)["labels"]["market"] == "第三方目录"
+    with pytest.raises(FQDBError, match="Catalog source conflict"):
+        catalog.sync(mirror)
+    assert catalog.dataset_descriptor(SCOPE)["labels"]["market"] == "本地选定"
 
 
 def test_catalog_labels_follow_their_source_and_disappear_when_removed(data_root):
@@ -529,7 +530,7 @@ def serve_github_snapshot(request):
 
 
 @pytest.mark.parametrize("raw_unavailable", [False, True])
-def test_official_refresh_updates_matching_descriptions_and_preserves_local_packages(
+def test_official_refresh_respects_local_edits_like_any_other_source(
     data_root, monkeypatch, raw_unavailable, serve_github_snapshot
 ):
     annual = description(DAY, "a")
@@ -551,10 +552,10 @@ def test_official_refresh_updates_matching_descriptions_and_preserves_local_pack
     stamp = parquet.stat().st_mtime_ns
     result = catalog.sync(OFFICIAL_SOURCE)
 
-    assert set(result["updated"]) == {DATASET, ANNUAL}
+    assert result["updated"] == []
     assert result["removed"] == [] and result["hidden"] == [DAILY]
-    assert (catalog.directory / ANNUAL).read_bytes() == files[ANNUAL]
-    assert (catalog.directory / DATASET).read_bytes() == files[DATASET]
+    assert json.loads((catalog.directory / ANNUAL).read_bytes())["rows"] == 3
+    assert json.loads((catalog.directory / DATASET).read_bytes())["name"] == "Manual override"
     assert (catalog.directory / MONTHLY).read_bytes() == (mirror / MONTHLY).read_bytes()
     assert parquet.read_bytes() == b"offline fixture; refresh must leave data untouched"
     assert parquet.stat().st_mtime_ns == stamp
@@ -762,3 +763,34 @@ def test_publication_preserves_description_and_uses_root_labels(data_root):
     descriptor = catalog.dataset_descriptor(SCOPE)
     assert descriptor["name"] == "示例报价" and descriptor["labels"] == labels
     assert "labels" not in json.loads((catalog.directory / DATASET).read_bytes())
+
+
+def test_competing_publisher_cannot_replace_a_package_or_partially_install(data_root):
+    first = install_mirror(data_root / "one", {ANNUAL: description(DAY, "a")})
+    other = install_mirror(data_root / "two", {
+        MONTHLY: description("2026-01-05", "c"), ANNUAL: description(DAY, "b"),
+    })
+    reader = MagnetCatalog(data_root / "reader")
+    reader.sync(first)
+    before = reader.sync_state.read_bytes()
+    with pytest.raises(FQDBError, match="Catalog source conflict"):
+        reader.sync(other)
+    assert reader.sync_state.read_bytes() == before
+    assert not (reader.directory / MONTHLY).exists()
+    assert (reader.directory / ANNUAL).read_bytes() == (first / ANNUAL).read_bytes()
+    install_mirror(first, {ANNUAL: description(DAY, "d")})
+    assert reader.sync(first)["updated"] == [ANNUAL]
+
+
+@pytest.mark.parametrize("period", ["202611", "2026"])
+def test_bounded_feed_can_replace_daily_descriptor_with_archive(data_root, period):
+    day = "2026-11-17"
+    index = DATASET_BODY | {"provided_range": {"start_date": day, "end_date": day}}
+    source = install_mirror(data_root / "one", {DAILY: description(day, "a")}, index)
+    reader = MagnetCatalog(data_root / "reader")
+    reader.sync(source)
+    archive = package_path(SCOPE, period)
+    install_mirror(source, {archive: description(day, "b")}, index)
+    result = reader.sync(source)
+    assert result["removed"] == [DAILY]
+    assert [item["path"] for item in result["packages"]] == [archive]

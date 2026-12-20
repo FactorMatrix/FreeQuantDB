@@ -23,28 +23,7 @@ public class MinuteDayIndex {
 
     @SdkOperation("minute_index.decode")
     public Object decode(Map<String, Object> args) {
-        return minuteDayIndex(Step.DECODE, args);
-    }
-
-    @SdkOperation("minute_index.encode")
-    public Object encode(Map<String, Object> args) {
-        return minuteDayIndex(Step.ENCODE, args);
-    }
-
-    private enum Step {
-        DECODE, ENCODE
-    }
-
-    private Object minuteDayIndex(Step operation, Map<String, Object> args) {
         try {
-            if (operation == Step.ENCODE) {
-                if (!(args.get("groups") instanceof Map<?, ?> groups)) throw invalid();
-                var sorted = new TreeMap<String, Object>();
-                for (var entry : groups.entrySet()) sorted.put((String) entry.getKey(), entry.getValue());
-                var pairs = new ArrayList<List<Object>>();
-                for (var entry : sorted.entrySet()) pairs.add(List.of(entry.getKey(), entry.getValue()));
-                return mapper.writeValueAsString(pairs);
-            }
             if (!(args.get("raw") instanceof String raw) || !(args.get("count") instanceof Number value)
                     || !(args.get("first") instanceof String first) || !(args.get("last") instanceof String last))
                 throw invalid();
@@ -78,6 +57,21 @@ public class MinuteDayIndex {
             throw invalid();
         }
     }
+
+    @SdkOperation("minute_index.encode")
+    public Object encode(Map<String, Object> args) {
+        try {
+            if (!(args.get("groups") instanceof Map<?, ?> groups)) throw invalid();
+            var sorted = new TreeMap<String, Object>();
+            for (var entry : groups.entrySet()) sorted.put((String) entry.getKey(), entry.getValue());
+            var pairs = new ArrayList<List<Object>>();
+            for (var entry : sorted.entrySet()) pairs.add(List.of(entry.getKey(), entry.getValue()));
+            return mapper.writeValueAsString(pairs);
+        } catch (JsonProcessingException error) {
+            throw invalid();
+        }
+    }
+
     private static boolean validDate(String value) {
         try { return LocalDate.parse(value).toString().equals(value); }
         catch (DateTimeParseException error) { return false; }

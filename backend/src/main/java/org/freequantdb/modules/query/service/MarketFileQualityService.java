@@ -14,7 +14,6 @@ import org.apache.parquet.example.data.Group;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -48,44 +47,25 @@ public class MarketFileQualityService {
 
     @SdkOperation("file_quality.inspect")
     public CompletableFuture<Map<String,Object>> fileQualityInspect(Map<String, Object> args) {
-        return marketFileQualityService(Step.INSPECT, args);
+        return jobs.io(readers, () -> inspect(mapper.convertValue(args, Request.class)));
     }
 
     @SdkOperation("file_quality.open")
     public CompletableFuture<Map<String,Object>> fileQualityOpen(Map<String, Object> args) {
-        return marketFileQualityService(Step.OPEN, args);
+        return jobs.io(readers, () -> open(mapper.convertValue(args, Request.class)));
     }
 
     @SdkOperation("file_quality.next")
     public CompletableFuture<Map<String,Object>> fileQualityNext(Map<String, Object> args) {
-        return marketFileQualityService(Step.NEXT, args);
+        return jobs.io(readers, () -> existing(args));
     }
 
     @SdkOperation("file_quality.close")
     public CompletableFuture<Map<String,Object>> fileQualityClose(Map<String, Object> args) {
-        return marketFileQualityService(Step.CLOSE, args);
-    }
-
-    private enum Step {
-        INSPECT, OPEN, NEXT, CLOSE
-    }
-
-    private CompletableFuture<Map<String,Object>> marketFileQualityService(Step operation, Map<String, Object> args) {
-        return jobs.submit(readers, () -> {
-            try {
-                return switch (operation) {
-                    case INSPECT -> inspect(mapper.convertValue(args, Request.class));
-                    case OPEN -> open(mapper.convertValue(args, Request.class));
-                    case NEXT -> existing(args);
-                    default -> {
-                        try (var inspection = active.remove((String) args.get("id"))) {
-                            yield Map.of("closed", true);
-                        }
-                    }
-                };
-            } catch (IOException error) {
-                throw new UncheckedIOException(error.getMessage(), error);
-            }
+        return jobs.io(readers, () -> {
+            var inspection = active.remove((String)args.get("id"));
+            if (inspection != null) inspection.close();
+            return Map.of("closed", true);
         });
     }
 

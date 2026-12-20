@@ -55,7 +55,11 @@ public class RegistryStorage {
             try (var query = connection.prepareStatement("SELECT rules FROM dataset_patterns WHERE id=?")) {
                 query.setString(1, id);
                 try (var rows = query.executeQuery()) {
-                    return rows.next() ? mapper.readValue(rows.getString(1), new TypeReference<Map<String,String>>() {}) : null;
+                    if (!rows.next()) return null;
+                var value = mapper.readTree(rows.getString(1));
+                // Early SDK clients encoded an empty observation as [].
+                if (value.isArray() && value.isEmpty()) return Map.of();
+                return mapper.convertValue(value, new TypeReference<Map<String,String>>() {});
                 }
             }
         });
@@ -76,10 +80,13 @@ public class RegistryStorage {
                 connection -> dataset(connection, args.get("id")));
     }
 
+    public java.util.List<Map<String,Object>> datasets(String database) {
+        return SqliteAccess.transaction(database, true, this::datasets);
+    }
+
     @SdkOperation("registry.datasets")
     public Object registryDatasets(Map<String, Object> args) {
-        return SqliteAccess.transaction(args.get("path"), true,
-                connection -> datasets(connection));
+        return datasets((String)args.get("path"));
     }
 
     @SdkOperation("registry.register")
@@ -125,7 +132,7 @@ public class RegistryStorage {
     }
 
     @SdkOperation("registry.subscription_packages")
-    public Object subscriptionPackages(Map<String, Object> args) {
+    public Map<String,String> subscriptionPackages(Map<String, Object> args) {
         return SqliteAccess.transaction(args.get("path"), true,
                 connection -> packageSelection(connection, args.get("id")));
     }
@@ -177,7 +184,7 @@ public class RegistryStorage {
         }
     }
 
-    private Object datasets(Connection connection) throws SQLException, JsonProcessingException {
+    private java.util.List<Map<String,Object>> datasets(Connection connection) throws SQLException, JsonProcessingException {
         var result = new ArrayList<Map<String, Object>>();
         try (var statement = connection.prepareStatement("SELECT body FROM datasets ORDER BY id");
                 var rows = statement.executeQuery()) {
@@ -234,10 +241,9 @@ public class RegistryStorage {
             var changes = new TreeSet<String>(saved.keySet());
             changes.addAll(body.keySet());
             changes.removeIf(key -> java.util.Objects.equals(saved.get(key), body.get(key)));
-            if (!changes.isEmpty() && Boolean.TRUE.equals(definitions.schemaRefresh(Map.of(
-                    "changes", new ArrayList<>(changes), "id", id,
-                    "previousFrequencies", saved.getOrDefault("frequencies", java.util.List.of()),
-                    "frequencies", body.getOrDefault("frequencies", java.util.List.of()))))) {
+            if (!changes.isEmpty() && saved.get("frequencies") instanceof java.util.List<?> previousFrequencies
+                    && body.get("frequencies") instanceof java.util.List<?> frequencies
+                    && definitions.schemaRefresh(changes, previousFrequencies, frequencies)) {
                 try (var statement = connection.prepareStatement("UPDATE datasets SET body=? WHERE id=? AND body=?")) {
                     statement.setString(1, encoded); statement.setObject(2, id); statement.setString(3, previous);
                     statement.executeUpdate();
@@ -318,11 +324,15 @@ public class RegistryStorage {
         return true;
     }
 
-    private Object packageSelection(Connection connection, Object id) throws SQLException, JsonProcessingException {
+    private Map<String,String> packageSelection(Connection connection, Object id) throws SQLException, JsonProcessingException {
         try (var statement = connection.prepareStatement("SELECT body FROM subscription_packages WHERE id=?")) {
             statement.setObject(1, id);
             try (var rows = statement.executeQuery()) {
-                return rows.next() ? mapper.readValue(rows.getString(1), Object.class) : null;
+                if (!rows.next()) return null;
+                var value = mapper.readTree(rows.getString(1));
+                // Early SDK clients encoded an empty observation as [].
+                if (value.isArray() && value.isEmpty()) return Map.of();
+                return mapper.convertValue(value, new TypeReference<Map<String,String>>() {});
             }
         }
     }

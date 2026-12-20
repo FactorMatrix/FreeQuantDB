@@ -107,7 +107,7 @@ public class LocalCatalogScan {
                 if (result.issue() != null) issues.add(result.issue());
                 else rows.add(result.value());
             }
-            var datasets = files.label(root, rows, (String) args.get("primary"));
+            var datasets = files.label(root, rows, (String) args.get("primary"), args.containsKey("workspace"));
             var groups = new LinkedHashMap<String, List<String>>();
             for (String name : packages) {
                 String[] parts = name.split("/", 5);

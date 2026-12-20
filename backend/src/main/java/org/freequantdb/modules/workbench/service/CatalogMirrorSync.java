@@ -11,16 +11,15 @@ import org.freequantdb.infrastructure.network.NetworkProfiles;
 import org.freequantdb.infrastructure.sqlite.RootFileLock;
 import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.catalog.model.CatalogLocation;
+import org.freequantdb.modules.catalog.model.CatalogLocation.Sync;
 import org.freequantdb.modules.catalog.model.CatalogManifest;
 import org.freequantdb.modules.catalog.service.PublicationPolicy;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.net.URI;
 import java.nio.file.*;
 import java.security.*;
@@ -58,18 +57,16 @@ public class CatalogMirrorSync {
     private final LocalCatalogScan scans;
     private final MirrorCatalog mirrors;
     private final LocalCatalogFiles files;
-    private final ObjectMapper json;
     private final CatalogSyncPolicy policy;
     private final CatalogTransactions transactions;
     private final NetworkProfiles network;
     private final AsyncOperations jobs;
 
-    public CatalogMirrorSync(MirrorCatalog mirrors, LocalCatalogFiles files, ObjectMapper json, CatalogSyncPolicy policy,
+    public CatalogMirrorSync(MirrorCatalog mirrors, LocalCatalogFiles files, CatalogSyncPolicy policy,
                              CatalogTransactions transactions, NetworkProfiles network, AsyncOperations jobs, LocalCatalogScan scans) {
         this.scans = scans;
         this.mirrors = mirrors;
         this.files = files;
-        this.json = json;
         this.policy = policy;
         this.transactions = transactions;
         this.network = network;
@@ -78,52 +75,39 @@ public class CatalogMirrorSync {
 
     @SdkOperation("catalog.test_mirror")
     public CompletableFuture<Map<String,Object>> testMirror(Map<String,Object> args) {
-        return catalogMirrorSync(Step.TEST_MIRROR, args);
+        return jobs.io(() -> Map.of("value", fetch(root(args), null, transport(args)).summary()));
     }
 
     @SdkOperation("catalog.sync_mirror")
     public CompletableFuture<Map<String,Object>> syncMirror(Map<String,Object> args) {
-        return catalogMirrorSync(Step.SYNC_MIRROR, args);
+        return jobs.io(() -> Map.of("value", sync(root(args), CatalogLocation.sync(
+                (String)args.get("source"), (String)args.get("default_source"), args))));
     }
 
-    private enum Step {
-        TEST_MIRROR, SYNC_MIRROR
+    private static Path root(Map<String,Object> args) {
+        return Path.of((String)args.get("root")).toAbsolutePath().normalize();
     }
 
-    private CompletableFuture<Map<String,Object>> catalogMirrorSync(Step op, Map<String,Object> args) {
-        return jobs.submit(() -> {
-            try {
-                Path root = Path.of((String)args.get("root")).toAbsolutePath().normalize();
-                return Map.of("value", (op == Step.TEST_MIRROR) ? fetch(root, null, args) : sync(root, syncOptions(root, args)));
-            } catch (IOException error) { throw new UncheckedIOException(error.getMessage(), error); }
-        });
-    }
-
-    private Map<String,Object> syncOptions(Path root, Map<String,Object> args) {
-        var options = new HashMap<>(CatalogLocation.sync(root.toString(), (String) args.get("source"),
-                (String) args.get("default_source")));
-        for (var key : List.of("base", "prefix", "archive"))
-            if (args.containsKey(key)) options.put(key, args.get(key));
-        return options;
-    }
-
-    Map<String,Object> sync(Path root, Map<String,Object> args) throws IOException {
+    Map<String,Object> sync(Path root, Sync sync) throws IOException {
         Path lock = LocalFileEvidence.checked(root,".state/catalog/sync.lock");
         Files.createDirectories(lock.getParent());
         try (var single = RootFileLock.acquire(lock)) {
             Path work = Files.createTempDirectory(lock.getParent(),"mirror-");
             try {
-                var snapshot = fetch(root,work,args);
+                var snapshot = fetch(root, work, sync);
                 try (var ignored = transactions.lock(root)) {
-                    var result = apply(root,work,args);
-                    var changed = new ArrayList<>(strings(result,"added"));
-                    changed.addAll(strings(result,"updated"));
-                    var request = new HashMap<>(args);
-                    request.put("primary",args.get("default_source"));
-                    request.put("changed",changed);
+                    var result = apply(root, work, sync, snapshot);
+                    var changed = new ArrayList<>(result.added());
+                    changed.addAll(result.updated());
+                    var request = Map.<String,Object>of("root",root.toString(),
+                            "primary",sync.defaultSource(),"changed",changed);
                     var all = new LinkedHashMap<>(scans.scanUnderLock(request));
-                    all.putAll(result);
-                    if (snapshot.containsKey("transport")) all.put("transport",snapshot.get("transport"));
+                    all.put("source",sync.source());
+                    all.put("added",result.added());
+                    all.put("updated",result.updated());
+                    all.put("removed",result.removed());
+                    all.put("hidden",result.hidden());
+                    if (snapshot.viaArchive()) all.put("transport","github_archive");
                     return all;
                 }
             } finally {
@@ -145,20 +129,31 @@ public class CatalogMirrorSync {
     @FunctionalInterface private interface Reader { byte[] read(String name, boolean optional) throws IOException; }
     private static final class ConnectionLost extends IOException { ConnectionLost(String message) { super(message); } }
 
-    private Map<String,Object> fetch(Path root, Path work, Map<String,Object> args) throws IOException {
-        return fromSource(root, work != null, args, (reader, viaArchive) -> {
-            var snapshot = snapshot(work, reader, Boolean.TRUE.equals(args.get("primary")),
-                    !viaArchive && ((String)args.get("base")).matches("https?://.*"));
-            if (viaArchive) snapshot.put("transport", "github_archive");
-            return snapshot;
-        });
+    private static Sync transport(Map<String,Object> args) {
+        var base = (String)args.get("base");
+        return new Sync(base, null, base, (String)args.get("archive"), (String)args.get("prefix"));
+    }
+
+    private record Changes(List<String> added, List<String> updated, List<String> removed, List<String> hidden) {}
+
+    private record Snapshot(int datasets, int packages, boolean viaArchive, Map<String,String> files,
+                            Map<String,String> components, Map<String,Object> labels) {
+        Map<String,Object> summary() {
+            return viaArchive ? Map.of("datasets", datasets, "packages", packages, "transport", "github_archive")
+                    : Map.of("datasets", datasets, "packages", packages);
+        }
+    }
+
+    private Snapshot fetch(Path root, Path work, Sync sync) throws IOException {
+        return fromSource(root, work != null, sync, (reader, viaArchive) ->
+                snapshot(work, reader, sync.primary(), viaArchive, !viaArchive && sync.base().matches("https?://.*")));
     }
 
     /** Fetch one editable component without modifying either the mirror cache or the managed catalog. */
     public byte[] readComponent(Path root, Map<String,Object> transport, String name) throws IOException {
         if (!COMPONENTS.contains(name)) throw new IllegalArgumentException("Invalid component path");
         for (int attempt = 1; ; attempt++) {
-            try { return fromSource(root, false, transport, (reader, viaArchive) -> reader.read(name, false)); }
+            try { return fromSource(root, false, transport(transport), (reader, viaArchive) -> reader.read(name, false)); }
             catch (ConnectionLost unavailable) {
                 if (attempt == 3) throw unavailable;
                 try { Thread.sleep(500); }
@@ -172,33 +167,31 @@ public class CatalogMirrorSync {
 
     @FunctionalInterface private interface ReadFrom<T> { T apply(Reader reader, boolean viaArchive) throws IOException; }
 
-    private <T> T fromSource(Path root, boolean cache, Map<String,Object> args, ReadFrom<T> action) throws IOException {
-        String source = (String)args.get("base");
+    private <T> T fromSource(Path root, boolean cache, Sync args, ReadFrom<T> action) throws IOException {
+        String source = args.base();
         boolean remote = source.startsWith("http://") || source.startsWith("https://");
-        var options = new HashMap<String,Object>();
-        options.put("root", source);
-        options.put("remote", remote);
-        if (cache) options.put("cache", LocalFileEvidence.checked(root, ".state/catalog/http").toString());
+        var location = new MirrorCatalog.Source(source, remote,
+                cache ? LocalFileEvidence.checked(root, ".state/catalog/http") : null);
         Reader raw = (name, optional) -> {
-            var request = new HashMap<>(options);
-            request.put("relative", name);
-            request.put("optional", optional);
-            Map<String,Object> result;
-            try { result = mirrors.read(request); }
+            MirrorCatalog.Result result;
+            try { result = mirrors.read(location, name, optional); }
             catch (java.nio.file.NoSuchFileException missing) {
                 throw new IOException("Cannot read catalog object " + name + ": No such file or directory", missing);
             }
             catch (IOException e) { throw new IOException("Cannot read catalog object " + name + ": " + e.getMessage(), e); }
-            if (result.containsKey("network_error")) throw new ConnectionLost("Cannot read catalog object " + name + ": " + result.get("network_error"));
-            if (result.containsKey("status")) throw new IOException("Cannot read catalog object " + name + ": Catalog mirror HTTP " + result.get("status"));
-            return (byte[])result.get("payload");
+            if (result instanceof MirrorCatalog.Content content) return content.bytes();
+            if (result instanceof MirrorCatalog.NetworkError error)
+                throw new ConnectionLost("Cannot read catalog object " + name + ": " + error.message());
+            throw new IOException("Cannot read catalog object " + name + ": Catalog mirror HTTP "
+                    + ((MirrorCatalog.HttpError)result).status());
         };
         try {
             return action.apply(raw, false);
         } catch (ConnectionLost failure) {
-            var fallback = args.get("archive") instanceof String ? args : githubArchive(source);
-            if (!(fallback.get("archive") instanceof String url)) throw failure;
-            try (var archive = CatalogArchive.open(URI.create(url), (String)fallback.get("prefix"))) {
+            var fallback = args.archive() == null ? githubArchive(source) : Map.of("archive",args.archive(),"prefix",args.prefix());
+            var url = fallback.get("archive");
+            if (url == null) throw failure;
+            try (var archive = CatalogArchive.open(URI.create(url), fallback.get("prefix"))) {
                 return action.apply(archive::read, true);
             } catch (CatalogArchive.NetworkFailure e) {
                 throw new ConnectionLost(failure.getMessage() + ". GitHub archive fallback failed: " + e.getMessage());
@@ -208,19 +201,16 @@ public class CatalogMirrorSync {
         }
     }
 
-    private Map<String,Object> snapshot(Path work, Reader reader, boolean primary, boolean parallel) throws IOException {
+    private Snapshot snapshot(Path work, Reader reader, boolean primary, boolean viaArchive, boolean parallel) throws IOException {
         var manifest = reader.read("index.json", false);
         Map<String,Object> root;
         try { root = files.decode(manifest); CatalogManifest.root(root); }
         catch (IOException | IllegalArgumentException e) { throw new IOException("Catalog index: " + e.getMessage(), e); }
         var datasets = PublicationPolicy.<String>list(root, "datasets");
         var packages = PublicationPolicy.<String>list(root, "packages");
-        var result = new LinkedHashMap<String,Object>();
-        result.put("datasets", datasets.size());
-        result.put("packages", packages.size());
-        if (work == null) return result;
-        var components = new HashMap<String,Object>();
-        var digests = new LinkedHashMap<String,Object>();
+        if (work == null) return new Snapshot(datasets.size(), packages.size(), viaArchive, Map.of(), Map.of(), Map.of());
+        var components = new HashMap<String,String>();
+        var digests = new LinkedHashMap<String,String>();
         record(work, "index.json", manifest, components);
         var translations = reader.read("labels.json", true);
         record(work, "labels.json", translations, components);
@@ -239,7 +229,7 @@ public class CatalogMirrorSync {
             catch (IOException | IllegalArgumentException e) { throw new IOException(name + ": " + e.getMessage(), e); }
             record(work, name, bytes, digests);
         }
-        var identities = new HashSet<Object>();
+        var identities = new HashSet<String>();
         for (int offset = 0; offset < packages.size();) {
             int end = Math.min(packages.size(),offset + FETCH_CONCURRENCY);
             if (!parallel || end - offset == 1) {
@@ -262,27 +252,26 @@ public class CatalogMirrorSync {
             }
             offset = end;
         }
-        Object labels = primary || defaults.isEmpty() ? Map.of() : policy.catalogLabels(Map.of("indexes", indexes, "defaults", defaults));
-        json.writeValue(work.resolve("snapshot-info.json").toFile(), Map.of("files",digests, "root",components, "labels",labels));
-        return result;
+        Map<String,Object> labels = primary || defaults.isEmpty() ? Map.of() : policy.labels(indexes, defaults);
+        return new Snapshot(datasets.size(),packages.size(),viaArchive,digests,components,labels);
     }
 
-    private record PackageFile(String name, Object identity, String digest) {}
+    private record PackageFile(String name, String identity, String digest) {}
 
     private PackageFile fetchPackage(Path work, Reader reader, String name) throws IOException {
         byte[] bytes = reader.read(name,false);
         Map<String,Object> row;
         try { row = CatalogManifest.parsePackage(Map.of("path",name,"payload",files.decode(bytes),"strict",false,"required",true)); }
         catch (IOException | IllegalArgumentException invalid) { throw new IOException(name + ": " + invalid.getMessage(),invalid); }
-        return new PackageFile(name,row.get("info_hash"),stage(work,name,bytes));
+        return new PackageFile(name,(String)row.get("info_hash"),stage(work,name,bytes));
     }
 
-    private static void recordPackage(PackageFile file, Set<Object> identities, Map<String,Object> digests) {
-        if (!identities.add(file.identity())) throw new IllegalArgumentException("Multiple package paths use one magnet identity: " + file.name());
+    private static void recordPackage(PackageFile file, Set<String> identities, Map<String,String> digests) {
+        CatalogSyncPolicy.registerIdentity(identities, file.identity(), file.name());
         digests.put(file.name(),file.digest());
     }
 
-    private static void record(Path work, String name, byte[] bytes, Map<String,Object> hashes) throws IOException {
+    private static void record(Path work, String name, byte[] bytes, Map<String,String> hashes) throws IOException {
         hashes.put(name, bytes == null ? null : stage(work,name,bytes));
     }
 
@@ -293,74 +282,49 @@ public class CatalogMirrorSync {
         return hash(bytes);
     }
 
-    private Map<String,Object> apply(Path root, Path work, Map<String,Object> args) throws IOException {
-        var snapshot = files.read(work, "snapshot-info.json");
-        var upstream = object(snapshot, "files");
-        var primaryFiles = object(snapshot, "root");
-        var labels = object(snapshot, "labels");
+    private Changes apply(Path root, Path work, Sync sync, Snapshot snapshot) throws IOException {
+        var upstream = snapshot.files();
+        var primaryFiles = snapshot.components();
+        var labels = snapshot.labels();
         var before = files.records(root);
         var metadata = new HashMap<>(before);
         COMPONENTS.forEach(metadata::remove);
-        var current = new HashMap<String,Object>();
+        var current = new HashMap<String,String>();
         var touched = new HashSet<>(metadata.keySet());
         touched.addAll(upstream.keySet());
         for (String path : touched) current.put(path, current(root, path));
-        var plan = CatalogManifest.map(policy.catalogMerge(Map.of("source", args.get("source"), "official", args.get("official"),
-                "records",metadata, "remote",upstream, "current",current)));
-        var candidates = strings(plan, "candidates");
-        var evidence = new ArrayList<Map<String,Object>>();
-        for (String name : candidates) {
-            var item = new HashMap<String,Object>();
-            item.put("path", name);
-            if (name.endsWith("/index.json")) item.put("children", LocalCatalogFiles.paths(root, name.substring(0,name.length()-11), ".parquet.json"));
-            else if (Boolean.TRUE.equals(args.get("official"))) {
-                String parent = LocalCatalogFiles.indexPath(LocalCatalogFiles.scopeOf(name));
-                if (upstream.containsKey(parent)) {
-                    var range = object(files.read(work, parent), "provided_range");
-                    if (!range.isEmpty()) {
-                        try {
-                            var desc = files.packageFile(root, name);
-                            item.put("bounds", range);
-                            item.put("published", Map.of("start_date", desc.get("start_date"), "end_date", desc.get("end_date")));
-                        } catch (IllegalArgumentException | IOException malformed) { /* No trusted old range to preserve. */ }
-                    }
-                }
-            }
-            evidence.add(item);
-        }
-        var removed = stringList(policy.catalogRetire(Map.of("official",args.get("official"),
-                "candidates", candidates, "evidence", evidence)));
+        var plan = policy.merge(sync.source(), current, upstream, metadata);
+        var removed = retire(root, work, upstream, plan.candidates());
         var changes = new LinkedHashMap<String,Path>();
-        var records = new HashMap<>(object(plan, "records"));
+        var records = plan.records();
         for (String name : COMPONENTS) if (before.containsKey(name)) records.put(name, before.get(name));
-        var added = strings(plan,"added");
-        var updated = strings(plan,"updated");
+        var added = plan.added();
+        var updated = plan.updated();
         for (var paths : List.of(added, updated)) for (String name : paths) changes.put(name, LocalFileEvidence.checked(work, name));
         for (String name : removed) { records.remove(name); changes.put(name, null); }
         for (String name : upstream.keySet()) {
             if (!name.endsWith("/index.json")) continue;
             var prior = object(records, name);
-            if (!Objects.equals(args.get("source"), prior.get("source")) || Boolean.TRUE.equals(prior.get("hidden"))) continue;
+            if (!Objects.equals(sync.source(), prior.get("source")) || Boolean.TRUE.equals(prior.get("hidden"))) continue;
             var enriched = new HashMap<>(prior);
             if (labels.containsKey(name)) enriched.put("catalog_labels", labels.get(name));
             else enriched.remove("catalog_labels");
             records.put(name, enriched);
         }
-        if (Boolean.TRUE.equals(args.get("primary"))) {
-            var local = new HashMap<String,Object>();
+        if (sync.primary()) {
+            var local = new HashMap<String,String>();
             var previous = new HashMap<String,Object>();
             for (String name : COMPONENTS) {
                 local.put(name, current(root, name));
                 previous.put(name, object(records, name));
             }
-            var components = CatalogManifest.map(policy.catalogRootFiles(Map.of("source", args.get("source"),
-                    "records",previous, "current",local, "remote",primaryFiles)));
-            for (String name : strings(components, "write")) {
+            var components = policy.rootFiles(sync.source(), local, primaryFiles, previous);
+            for (String name : components.write()) {
                 if (name.equals("easytier.json") && primaryFiles.get(name) != null)
                     network.networkPublicConfig(Map.of("config", files.read(work, name)));
                 changes.put(name, primaryFiles.get(name) == null ? null : LocalFileEvidence.checked(work, name));
             }
-            var newRoot = object(components, "records");
+            var newRoot = components.records();
             for (String name : COMPONENTS) {
                 var item = object(newRoot,name);
                 if (item.isEmpty()) records.remove(name);
@@ -369,7 +333,42 @@ public class CatalogMirrorSync {
         }
         transactions.apply(root, changes, changes.isEmpty() && records.equals(before) ? null : records);
         var hidden = records.keySet().stream().filter(name -> Boolean.TRUE.equals(object(records,name).get("hidden"))).sorted().toList();
-        return Map.of("added",added, "updated",updated, "removed",removed, "hidden",hidden, "source",args.get("source"));
+        return new Changes(List.copyOf(added),List.copyOf(updated),List.copyOf(removed),hidden);
+    }
+
+    /** A bounded feed may omit unchanged periods. Preserve those until explicitly
+     * superseded by an archive. Never retire a parent with surviving children. */
+    private Set<String> retire(Path root, Path work, Map<String,String> remote, Set<String> candidates)
+            throws IOException {
+        var removed = new TreeSet<String>();
+        for (String name : candidates) {
+            if (name.endsWith("/index.json")) continue;
+            String parent = LocalCatalogFiles.indexPath(LocalCatalogFiles.scopeOf(name));
+            if (remote.containsKey(parent)) {
+                var bounds = object(files.read(work, parent), "provided_range");
+                if (!bounds.isEmpty() && !archived(remote, name)) {
+                    var published = files.packageFile(root, name);
+                    if (((String)published.get("end_date")).compareTo((String)bounds.get("start_date")) >= 0
+                            && ((String)published.get("start_date")).compareTo((String)bounds.get("end_date")) <= 0)
+                        continue;
+                }
+            }
+            removed.add(name);
+        }
+        for (String name : candidates) {
+            if (name.endsWith("/index.json") && removed.containsAll(LocalCatalogFiles.paths(root,
+                    name.substring(0,name.length()-11), ".parquet.json"))) removed.add(name);
+        }
+        return removed;
+    }
+
+    private static boolean archived(Map<String,String> remote, String name) {
+        String scope = LocalCatalogFiles.scopeOf(name);
+        String period = name.substring(name.lastIndexOf('/') + 1, name.length() - ".parquet.json".length());
+        for (int n = 4; n < period.length(); n += 2) {
+            if (remote.containsKey(CatalogManifest.filePath(scope, period.substring(0, n)) + ".json")) return true;
+        }
+        return false;
     }
 
     private static String current(Path root, String name) throws IOException {
@@ -385,6 +384,4 @@ public class CatalogMirrorSync {
         catch (NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }
     }
 
-    private static List<String> strings(Map<String,Object> map, String key) { return stringList(map.get(key)); }
-    private static List<String> stringList(Object list) { return ((Collection<?>) list).stream().map(String.class::cast).toList(); }
 }

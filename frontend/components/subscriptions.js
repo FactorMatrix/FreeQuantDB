@@ -95,7 +95,7 @@ export function mountSubscriptionDialog(ctx, dialog, onChange) {
     const row = rows.get(id);
     const body = row?.body ?? {};
     $("#subscribe-source-label", form).textContent = body.source ? "任务指定数据源" : "当前数据源";
-    $("#subscribe-source", form).textContent = body.source || source || "默认数据源";
+    $("#subscribe-source", form).textContent = body.source || scope?.subscription_source || source || "默认数据源";
     $("#subscribe-submit", form).textContent = row ? "保存修改" : scope ? "保存订阅" : "保存定时同步";
     toggle.hidden = remove.hidden = !row;
     toggle.textContent = body.enabled === false ? "启用" : "停用";

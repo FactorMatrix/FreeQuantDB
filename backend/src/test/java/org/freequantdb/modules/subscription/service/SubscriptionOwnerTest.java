@@ -49,7 +49,7 @@ class SubscriptionOwnerTest {
         when(selection.select(any(), anyMap(), anyMap())).thenAnswer(call -> {
             entered.countDown();
             assertTrue(release.await(10, TimeUnit.SECONDS));
-            return Map.of("entries", List.of(), "observed", Map.of("fixture", "fixture"));
+            return new SubscriptionPackages.Batch(List.of(), Map.of("fixture", "fixture"));
         });
         var pool = Executors.newSingleThreadExecutor();
         try {

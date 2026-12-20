@@ -14,7 +14,6 @@ import org.apache.parquet.example.data.Group;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -46,28 +45,12 @@ public class MarketReadService {
 
     @SdkOperation("market.parquet_groups")
     public CompletableFuture<Map<String,Object>> parquetGroups(Map<String, Object> args) {
-        return marketReadService(Step.PARQUET_GROUPS, args);
+        return jobs.io(readers, () -> groups(mapper.convertValue(args, GroupsRequest.class)));
     }
 
     @SdkOperation("market.parquet_read")
     public CompletableFuture<Map<String,Object>> parquetRead(Map<String, Object> args) {
-        return marketReadService(Step.PARQUET_READ, args);
-    }
-
-    private enum Step {
-        PARQUET_GROUPS, PARQUET_READ
-    }
-
-    private CompletableFuture<Map<String,Object>> marketReadService(Step operation, Map<String, Object> args) {
-        return jobs.submit(readers, () -> {
-            try {
-                return (operation == Step.PARQUET_GROUPS)
-                        ? groups(mapper.convertValue(args, GroupsRequest.class))
-                        : read(mapper.convertValue(args, ReadRequest.class));
-            } catch (IOException error) {
-                throw new UncheckedIOException(error.getMessage(), error);
-            }
-        });
+        return jobs.io(readers, () -> read(mapper.convertValue(args, ReadRequest.class)));
     }
 
     @PreDestroy void close() { readers.shutdownNow(); }

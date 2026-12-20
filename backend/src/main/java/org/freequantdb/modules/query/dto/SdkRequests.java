@@ -24,7 +24,8 @@ public class SdkRequests {
 
     @SdkOperation("sdk.alias")
     public Object sdkAlias(Map<String, Object> a) {
-        return alias(a);
+        return alias((String)a.get("dataset"), (String)a.get("frequency"),
+                a.get("frequencies") instanceof Collection<?> frequencies ? frequencies : null);
     }
 
     private static Object options(Map<String, Object> a) {
@@ -48,48 +49,29 @@ public class SdkRequests {
                 "lookupAlias", a.get("dataset") instanceof String name && !name.contains("/"));
     }
 
-    public static Object aliasName(Object value) {
+    public static String aliasName(Object value) {
         if (!(value instanceof String name) || name.isEmpty() || name.contains("/"))
             throw new IllegalArgumentException("Alias must be a nonempty name without slashes");
         return name;
     }
 
-    public static Map<String,Object> alias(Map<String, Object> a) {
-        if (a.get("frequencies") instanceof Collection<?> frequencies
-                && !frequencies.contains(a.get("frequency")))
+    public record Alias(String dataset, String frequency) {
+        public String scope() { return dataset + "/" + frequency; }
+    }
+
+    public static Alias alias(String dataset, String frequency, Collection<?> frequencies) {
+        if (frequency == null || frequencies != null && !frequencies.contains(frequency))
             throw new IllegalArgumentException("Alias frequency is not declared by its dataset");
-        return Map.of("dataset", a.get("dataset"), "frequency", a.get("frequency"));
+        CatalogManifest.identity(dataset + "/" + frequency);
+        return new Alias(dataset, frequency);
     }
 
-    public static Object request(Map<String, Object> a) {
-        Object scope = a.get("dataset");
-        if (scope instanceof String raw) {
-            if (!raw.contains("/") && a.get("alias") instanceof Map<?, ?> alias)
-                raw = alias.get("dataset") + "/" + alias.get("frequency");
-            if (raw.chars().filter(c -> c == '/').count() == 2) raw += "/1d";
-            scope = raw;
-        }
+    public record Window(String dataset, String frequency, String start, String end) {}
+
+    public static Window request(String scope, String start, String end) {
         var identity = CatalogManifest.identity(scope);
-        String start = (String) a.get("start"), end = (String) a.get("end");
         QuerySelection.checkBounds(start, end);
-        var result = new LinkedHashMap<String, Object>();
-        result.put("dataset", identity.get("dataset"));
-        result.put("frequency", identity.get("frequency"));
-        result.put("start", start);
-        result.put("end", end);
-        return result;
-    }
-
-    private static Object descriptor(Map<String, Object> a) {
-        if (Boolean.TRUE.equals(a.get("registered"))) return Map.of("source", "registered");
-        String name = (String) a.get("dataset");
-        if (((Collection<?>) a.get("contracts")).contains(name)) {
-            var parts = name.split("/");
-            return Map.of("source", "builtin", "market", parts[0], "asset", parts[1]);
-        }
-        if (Boolean.TRUE.equals(a.get("required")))
-            throw new IllegalArgumentException("No market query contract for " + name);
-        return Map.of("source", "generic");
+        return new Window((String)identity.get("dataset"), (String)identity.get("frequency"), start, end);
     }
 
     public static String transferError(Map<String,Object> transfer, String scope) {

@@ -46,81 +46,63 @@ public final class EasyTierIsolatedInstances {
     @SdkOperation("easytier.instance_init")
     @SuppressWarnings("unchecked")
      public Object instanceInit(Map<String, Object> args) {
-        return easyTierIsolatedInstances(Step.INSTANCE_INIT, args);
+        return fileOperation(() -> EasyTierIsolatedFiles.initialize(EasyTierProcess.path(args.get("directory"))).toString());
     }
 
     @SdkOperation("easytier.instance_config")
     @SuppressWarnings("unchecked")
      public Object instanceConfig(Map<String, Object> args) {
-        return easyTierIsolatedInstances(Step.INSTANCE_CONFIG, args);
+        return fileOperation(() -> files.config((Map<String,Object>)args.get("profile"), (String)args.get("interface"),
+                (String)args.get("hostname"),args.get("database"),args.get("dhcp")));
     }
 
     @SdkOperation("easytier.instance_peer")
     @SuppressWarnings("unchecked")
      public Object instancePeer(Map<String, Object> args) {
-        return easyTierIsolatedInstances(Step.INSTANCE_PEER, args);
+        return fileOperation(() -> files.peer(EasyTierProcess.path(args.get("path")), (String)args.get("subnet"), (String)args.get("local")));
     }
 
     @SdkOperation("easytier.instance_database")
     @SuppressWarnings("unchecked")
      public Object instanceDatabase(Map<String, Object> args) {
-        return easyTierIsolatedInstances(Step.INSTANCE_DATABASE, args);
+        return fileOperation(() -> EasyTierIsolatedFiles.database(EasyTierProcess.path(args.get("directory")),
+                EasyTierProcess.path(args.get("path")),EasyTierProcess.path(args.get("instance")),(int)args.get("uid")).toString());
     }
 
     @SdkOperation("easytier.instance_version")
     @SuppressWarnings("unchecked")
      public Object instanceVersion(Map<String, Object> args) {
-        return easyTierIsolatedInstances(Step.INSTANCE_VERSION, args);
+        return fileOperation(() -> {
+            EasyTierIsolatedFiles.version(EasyTierProcess.path(args.get("binary")));
+            return true;
+        });
     }
 
     @SdkOperation("easytier.instance_start")
     @SuppressWarnings("unchecked")
      public Object instanceStart(Map<String, Object> args) {
-        return easyTierIsolatedInstances(Step.INSTANCE_START, args);
+        return start(args);
     }
 
     @SdkOperation("easytier.instance_poll")
     @SuppressWarnings("unchecked")
      public Object instancePoll(Map<String, Object> args) {
-        return easyTierIsolatedInstances(Step.INSTANCE_POLL, args);
+        var instance = instances.get(args.get("id"));
+        if (instance == null) throw new IllegalArgumentException("Unknown isolated EasyTier instance");
+        return instance.poll();
     }
 
     @SdkOperation("easytier.instance_close")
     @SuppressWarnings("unchecked")
      public Object instanceClose(Map<String, Object> args) {
-        return easyTierIsolatedInstances(Step.INSTANCE_CLOSE, args);
+        var instance = instances.remove(args.get("id"));
+        if (instance != null) instance.close();
+        return true;
     }
 
-    private enum Step {
-        INSTANCE_INIT, INSTANCE_CONFIG, INSTANCE_PEER, INSTANCE_DATABASE,
-        INSTANCE_VERSION, INSTANCE_START, INSTANCE_POLL, INSTANCE_CLOSE
-    }
-
-    @SuppressWarnings("unchecked")
-     private Object easyTierIsolatedInstances(Step operation, Map<String, Object> args) {
-        try {
-            return switch (operation) {
-                case INSTANCE_INIT -> EasyTierIsolatedFiles.initialize(EasyTierProcess.path(args.get("directory"))).toString();
-                case INSTANCE_PEER -> files.peer(EasyTierProcess.path(args.get("path")), (String) args.get("subnet"), (String) args.get("local"));
-                case INSTANCE_CONFIG -> files.config((Map<String, Object>) args.get("profile"), (String) args.get("interface"),
-                        (String) args.get("hostname"), args.get("database"), args.get("dhcp"));
-                case INSTANCE_DATABASE -> EasyTierIsolatedFiles.database(EasyTierProcess.path(args.get("directory")),
-                        EasyTierProcess.path(args.get("path")), EasyTierProcess.path(args.get("instance")), (int) args.get("uid")).toString();
-                case INSTANCE_VERSION -> { EasyTierIsolatedFiles.version(EasyTierProcess.path(args.get("binary"))); yield true; }
-                case INSTANCE_START -> start(args);
-                case INSTANCE_POLL -> {
-                    var instance = instances.get(args.get("id"));
-                    if (instance == null) throw new IllegalArgumentException("Unknown isolated EasyTier instance");
-                    yield instance.poll();
-                }
-                case INSTANCE_CLOSE -> {
-                    var instance = instances.remove(args.get("id"));
-                    if (instance != null) instance.close();
-                    yield true;
-                }
-                default -> throw new IllegalArgumentException("Unknown isolated EasyTier operation");
-            };
-        } catch (IOException error) {
+    private static <T> T fileOperation(org.freequantdb.common.jobs.AsyncOperations.IoTask<T> action) {
+        try { return action.run(); }
+        catch (IOException error) {
             throw new IllegalArgumentException("EasyTier isolated instance file operation failed: " + error.getMessage(), error);
         }
     }
@@ -259,7 +241,7 @@ public final class EasyTierIsolatedInstances {
         @SuppressWarnings("unchecked")
         void execute(Account user) throws IOException, InterruptedException {
             Path profilePath = EasyTierProcess.path(args.get("path"));
-            var profile = (Map<String, Object>) profiles.execute(EasyTierManagedNetworks.Step.ISOLATED_LOAD, Map.of("path", profilePath.toString()));
+            var profile = (Map<String, Object>) profiles.isolated(Map.of("path", profilePath.toString()));
             Path binary = EasyTierProcess.onPath("easytier-core");
             if (binary == null) throw new IllegalArgumentException("Missing easytier-core on PATH");
             boolean shared = profile.containsKey("public_config");
@@ -289,17 +271,17 @@ public final class EasyTierIsolatedInstances {
                 try {
                     Files.setAttribute(state, "unix:gid", user.gid(), LinkOption.NOFOLLOW_LINKS);
                     Files.setPosixFilePermissions(state, PosixFilePermissions.fromString("rwxr-x---"));
-                    network = (String) namespaces.execute(EasyTierNamespace.Step.NAMESPACE_START, Map.of("address", address, "state", state.toString())).get("id");
+                    network = (String) namespaces.start(Map.of("address", address, "state", state.toString())).get("id");
                     String hostname = shared ? "fqdb-join-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16) : "fqdb";
-                    if (shared) namespace(EasyTierNamespace.Step.NAMESPACE_TUN, Map.of());
+                    if (shared) namespaces.tun(Map.of("id", network));
                     String assigned = launch(binary, profile, subnet, shared, hostname, db);
                     var options = new LinkedHashMap<String, Object>();
                     for (String key : List.of("instance_dir", "catalog", "package")) if (profile.containsKey(key)) options.put(key, profile.get(key));
-                    var worker = namespace(EasyTierNamespace.Step.NAMESPACE_WORKER_START, Map.of("uid", user.uid(), "gid", user.gid(), "home", user.home(),
+                    var worker = namespaces.startWorker(Map.of("id",network,"uid", user.uid(), "gid", user.gid(), "home", user.home(),
                             "interpreter", args.get("interpreter"), "core", core, "options", options, "public", shared));
                     if (shared) {
                         stopCore();
-                        namespace(EasyTierNamespace.Step.NAMESPACE_FLUSH_TUN, Map.of());
+                        namespaces.flushTun(Map.of("id", network));
                         var fixed = new LinkedHashMap<>(profile);
                         fixed.put("virtual_ip", assigned + "/" + subnet.split("/", 2)[1]);
                         launch(binary, fixed, subnet, false, "fqdb-bt-v1-" + worker.get("port"), null);
@@ -307,8 +289,8 @@ public final class EasyTierIsolatedInstances {
                     var enable = new LinkedHashMap<String, Object>();
                     enable.put("core", core);
                     enable.put("peer", peer);
-                    emit(mapper.writeValueAsString(namespace(EasyTierNamespace.Step.NAMESPACE_WORKER_ENABLE, enable)));
-                    if (shared) namespace(EasyTierNamespace.Step.NAMESPACE_SWARM, Map.of("cli", cli.toString(), "subnet", subnet, "hostname", hostname));
+                    emit(mapper.writeValueAsString(namespaces.enableWorker(workerOptions(enable))));
+                    if (shared) namespaces.swarm(Map.of("id",network,"cli", cli.toString(), "subnet", subnet, "hostname", hostname));
                     while (!closing) {
                         var status = (Map<?, ?>) namespaces.namespaceWorkerGet(Map.of("id", network));
                         ((List<?>) status.get("events")).forEach(line -> emit((String) line));
@@ -321,10 +303,10 @@ public final class EasyTierIsolatedInstances {
                     Thread.interrupted();
                     try {
                         if (network != null) {
-                            try { namespace(EasyTierNamespace.Step.NAMESPACE_WORKER_STOP, Map.of()); }
+                            try { namespaces.stopWorker(Map.of("id", network)); }
                             finally {
                                 try { stopCore(); }
-                                finally { namespace(EasyTierNamespace.Step.NAMESPACE_STOP, Map.of()); }
+                                finally { namespaces.stop(Map.of("id", network)); }
                             }
                         }
                     } finally {
@@ -338,10 +320,10 @@ public final class EasyTierIsolatedInstances {
             }
         }
 
-        private Map<String, Object> namespace(EasyTierNamespace.Step action, Map<String, Object> args) throws IOException, InterruptedException {
+        private Map<String,Object> workerOptions(Map<String,Object> args) {
             var input = new LinkedHashMap<>(args);
-            input.put("id", network);
-            return namespaces.execute(action, input);
+            input.put("id",network);
+            return input;
         }
 
         private String launch(Path binary, Map<String, Object> profile, String subnet, boolean dhcp, String hostname, Path db) throws IOException, InterruptedException {
@@ -350,7 +332,7 @@ public final class EasyTierIsolatedInstances {
             EasyTierPrivateFiles.write(file, toml.getBytes(StandardCharsets.UTF_8), true);
             var launched = processes.startIsolated(Map.of("namespace", network, "binary", binary.toString(), "config", file.toString(), "subnet", subnet));
             core = (String) launched.get("id");
-            return (String) namespace(EasyTierNamespace.Step.NAMESPACE_WAIT_CORE, Map.of("pid", launched.get("pid"), "core", core, "subnet", subnet, "dhcp", dhcp)).get("address");
+            return (String) namespaces.waitCore(Map.of("id",network,"pid", launched.get("pid"), "core", core, "subnet", subnet, "dhcp", dhcp)).get("address");
         }
 
         private void stopCore() {

@@ -75,9 +75,8 @@ def author_catalog(sender, root):
         "spread_value": [1.25, 4.75],
     }))
     mirror = root / "public-catalog"
-    export_public_catalog(sender.config, mirror)
-    atomic_json(mirror / "labels.json", {
-        "market": {"synthetic": EVENT_LABELS["market"]},
+    atomic_json(sender.config.root / "catalog" / "labels.json", {
+        "market": {"synthetic": EVENT_LABELS["market"], "unrelated": "not selected"},
         "asset": {"research": EVENT_LABELS["asset"]},
         "data_type": {
             "disclosure": EVENT_LABELS["data_type"],
@@ -85,6 +84,8 @@ def author_catalog(sender, root):
         },
         "frequency": {"per-event": EVENT_LABELS["frequency"]},
     })
+    export_public_catalog(sender.config, mirror)
+    assert "unrelated" not in (mirror / "labels.json").read_text(encoding="utf-8")
     return mirror, {EVENT: events, MARKET: market}
 
 
@@ -240,7 +241,12 @@ def check_browser(root):
                 event_row.get_by_role("button", name="订阅", exact=True).click()
                 subscription = page.locator("#subscription-editor")
                 expect(subscription.locator("#subscription-scope")).to_have_text(EVENT_TITLE)
-                subscription.get_by_role("button", name="关闭", exact=True).click()
+                expect(subscription.locator("#subscribe-source")).to_have_text(str(mirror))
+                subscription.locator("#subscribe-submit").click()
+                expect(subscription).to_be_hidden()
+                saved = {row["id"]: row["body"] for row in receiver.get("/api/status")["subscriptions"]}
+                assert saved[EVENT]["source"] == str(mirror)
+                receiver.call("unsubscribe", {"id": EVENT})
 
                 tree = page.locator("#dataset-tree")
                 expect(tree.locator('[data-catalog-select="synthetic"]')).to_have_text(EVENT_LABELS["market"])

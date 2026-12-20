@@ -22,26 +22,16 @@ public class EasyTierConfig {
 
     @SdkOperation("easytier.config_no_tun")
     public Object configNoTun(Map<String, Object> args) {
-        return easyTierConfig(Step.CONFIG_NO_TUN, args);
+        try { return noTun(map(args.get("profile")), args); }
+        catch (JsonProcessingException error) {
+            throw new IllegalArgumentException("无法生成 EasyTier 运行配置。");
+        }
     }
 
     @SdkOperation("easytier.config_isolated")
     public Object configIsolated(Map<String, Object> args) {
-        return easyTierConfig(Step.CONFIG_ISOLATED, args);
-    }
-
-    private enum Step {
-        CONFIG_NO_TUN, CONFIG_ISOLATED
-    }
-
-    private Object easyTierConfig(Step operation, Map<String, Object> args) {
-        try {
-            return switch (operation) {
-                case CONFIG_NO_TUN -> noTun(map(args.get("profile")), args);
-                case CONFIG_ISOLATED -> isolated(map(args.get("profile")), map(args.get("auth")), args);
-                default -> throw new IllegalArgumentException("Unknown EasyTier configuration operation");
-            };
-        } catch (JsonProcessingException error) {
+        try { return isolated(map(args.get("profile")), map(args.get("auth")), args); }
+        catch (JsonProcessingException error) {
             throw new IllegalArgumentException("无法生成 EasyTier 运行配置。");
         }
     }

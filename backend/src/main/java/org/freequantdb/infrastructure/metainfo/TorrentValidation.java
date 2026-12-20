@@ -41,42 +41,6 @@ public class TorrentValidation {
 
     @SdkOperation("torrent.validate_info")
     public Object validateInfo(Map<String, Object> args) {
-        return torrentValidation(Step.VALIDATE_INFO, args);
-    }
-
-    @SdkOperation("torrent.wrap_metadata")
-    public Object torrentWrapMetadata(Map<String, Object> args) {
-        return torrentValidation(Step.WRAP_METADATA, args);
-    }
-
-    @SdkOperation("torrent.make_magnet")
-    public Object torrentMakeMagnet(Map<String, Object> args) {
-        return torrentValidation(Step.MAKE_MAGNET, args);
-    }
-
-    @SdkOperation("torrent.parse_magnet")
-    public Object parseMagnet(Map<String, Object> args) {
-        return torrentValidation(Step.PARSE_MAGNET, args);
-    }
-
-    @SdkOperation("torrent.check_metadata")
-    public Object torrentCheckMetadata(Map<String, Object> args) {
-        return torrentValidation(Step.CHECK_METADATA, args);
-    }
-
-    private enum Step {
-        VALIDATE_INFO, WRAP_METADATA, MAKE_MAGNET, PARSE_MAGNET,
-        CHECK_METADATA
-    }
-
-    private Object torrentValidation(Step operation, Map<String, Object> args) {
-        if (operation == Step.WRAP_METADATA) return wrapMetadata(args);
-        if (operation == Step.MAKE_MAGNET) return makeMagnet(args);
-        if (operation == Step.CHECK_METADATA) return checkMetadata(args);
-        if (operation == Step.PARSE_MAGNET) {
-            var result = MagnetParser.parse(args.get("uri"));
-            return Map.of("normalized", result.normalized(), "identity", result.identity());
-        }
         if (!(args.get("info") instanceof String encoded) || !(args.get("identity") instanceof String identity)
                 || !(args.get("name") instanceof String expectedName)) {
             throw new IllegalArgumentException("Invalid torrent metadata arguments");
@@ -91,6 +55,27 @@ public class TorrentValidation {
         try (TorrentInfo info = new TorrentInfo(metadata)) {
             return Map.of("name", validate(info, Entry.bdecode(raw), identity, expectedName, args.get("size")));
         }
+    }
+
+    @SdkOperation("torrent.wrap_metadata")
+    public Object torrentWrapMetadata(Map<String, Object> args) {
+        return wrapMetadata(args);
+    }
+
+    @SdkOperation("torrent.make_magnet")
+    public Object torrentMakeMagnet(Map<String, Object> args) {
+        return makeMagnet(args);
+    }
+
+    @SdkOperation("torrent.parse_magnet")
+    public Object parseMagnet(Map<String, Object> args) {
+        var result = MagnetParser.parse(args.get("uri"));
+        return Map.of("normalized", result.normalized(), "identity", result.identity());
+    }
+
+    @SdkOperation("torrent.check_metadata")
+    public Object torrentCheckMetadata(Map<String, Object> args) {
+        return checkMetadata(args);
     }
 
     public static String validate(TorrentInfo info, Entry body, String identity, String expectedName, Object expectedSize) {

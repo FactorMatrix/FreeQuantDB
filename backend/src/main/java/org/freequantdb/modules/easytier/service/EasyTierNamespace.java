@@ -60,74 +60,67 @@ public final class EasyTierNamespace {
 
     @SdkOperation("easytier.namespace_start")
     public Object namespaceStart(Map<String, Object> args) {
-        return easyTierNamespace(Step.NAMESPACE_START, args);
+        return submit(() -> start(args));
     }
 
     @SdkOperation("easytier.namespace_stop")
     public Object namespaceStop(Map<String, Object> args) {
-        return easyTierNamespace(Step.NAMESPACE_STOP, args);
+        return submit(() -> stop(args));
     }
 
     @SdkOperation("easytier.namespace_check")
     public Object namespaceCheck(Map<String, Object> args) {
-        return easyTierNamespace(Step.NAMESPACE_CHECK, args);
+        network(args).check();
+        return true;
     }
 
     @SdkOperation("easytier.namespace_wait_core")
     public Object namespaceWaitCore(Map<String, Object> args) {
-        return easyTierNamespace(Step.NAMESPACE_WAIT_CORE, args);
+        return submit(() -> waitCore(args));
     }
 
     @SdkOperation("easytier.namespace_tun")
     public Object namespaceTun(Map<String, Object> args) {
-        return easyTierNamespace(Step.NAMESPACE_TUN, args);
+        return submit(() -> tun(args));
     }
 
     @SdkOperation("easytier.namespace_flush_tun")
     public Object namespaceFlushTun(Map<String, Object> args) {
-        return easyTierNamespace(Step.NAMESPACE_FLUSH_TUN, args);
+        return submit(() -> flushTun(args));
     }
 
     @SdkOperation("easytier.namespace_swarm")
     public Object namespaceSwarm(Map<String, Object> args) {
-        return easyTierNamespace(Step.NAMESPACE_SWARM, args);
+        return submit(() -> swarm(args));
     }
 
     @SdkOperation("easytier.namespace_worker_start")
     public Object namespaceWorkerStart(Map<String, Object> args) {
-        return easyTierNamespace(Step.NAMESPACE_WORKER_START, args);
+        return submit(() -> startWorker(args));
     }
 
     @SdkOperation("easytier.namespace_worker_enable")
     public Object namespaceWorkerEnable(Map<String, Object> args) {
-        return easyTierNamespace(Step.NAMESPACE_WORKER_ENABLE, args);
+        return submit(() -> enableWorker(args));
     }
 
     @SdkOperation("easytier.namespace_worker_get")
     public Object namespaceWorkerGet(Map<String, Object> args) {
-        return easyTierNamespace(Step.NAMESPACE_WORKER_GET, args);
+        return network(args).workerStatus();
     }
 
     @SdkOperation("easytier.namespace_worker_stop")
     public Object namespaceWorkerStop(Map<String, Object> args) {
-        return easyTierNamespace(Step.NAMESPACE_WORKER_STOP, args);
+        return submit(() -> stopWorker(args));
     }
 
-    enum Step {
-        NAMESPACE_START, NAMESPACE_STOP, NAMESPACE_CHECK, NAMESPACE_WAIT_CORE,
-        NAMESPACE_TUN, NAMESPACE_FLUSH_TUN, NAMESPACE_SWARM, NAMESPACE_WORKER_START,
-        NAMESPACE_WORKER_ENABLE, NAMESPACE_WORKER_GET, NAMESPACE_WORKER_STOP
-    }
+    @FunctionalInterface
+    interface Command { Map<String,Object> run() throws IOException, InterruptedException; }
 
-    private Object easyTierNamespace(Step operation, Map<String, Object> args) {
-        if (operation == Step.NAMESPACE_CHECK) {
-            network(args).check();
-            return true;
-        }
-        if (operation == Step.NAMESPACE_WORKER_GET) return network(args).workerStatus();
+    private Object submit(Command task) {
         return jobs.submit(operations, () -> {
             try {
-                return execute(operation, args);
+                return task.run();
             } catch (InterruptedException error) {
                 Thread.currentThread().interrupt();
                 throw new IllegalArgumentException("EasyTier isolated network operation was interrupted");
@@ -137,28 +130,43 @@ public final class EasyTierNamespace {
         });
     }
 
-    Map<String, Object> execute(Step operation, Map<String, Object> args) throws IOException, InterruptedException {
-        if (operation == Step.NAMESPACE_START) return start(args);
-        if (operation == Step.NAMESPACE_STOP) {
-            Network old = networks.remove(args.get("id"));
-            if (old != null) old.close();
-            return Map.of();
-        }
-        Network network = network(args);
-        switch (operation) {
-            case NAMESPACE_WAIT_CORE -> {
-                return Map.of("address", network.waitCore((String) args.get("core"), Math.toIntExact(((Number) args.get("pid")).longValue()),
-                        EasyTierProcess.subnet(args.get("subnet")), Boolean.TRUE.equals(args.get("dhcp"))));
-            }
-            case NAMESPACE_TUN -> network.inside(5, "ip", "tuntap", "add", "dev", TUN, "mode", "tun");
-            case NAMESPACE_FLUSH_TUN -> network.inside(5, "ip", "-4", "address", "flush", "dev", TUN);
-            case NAMESPACE_SWARM -> network.startSwarm(EasyTierProcess.path(args.get("cli")),
-                    EasyTierProcess.subnet(args.get("subnet")), (String) args.get("hostname"));
-            case NAMESPACE_WORKER_START -> { return network.startWorker(args); }
-            case NAMESPACE_WORKER_ENABLE -> { return network.enableWorker(args); }
-            case NAMESPACE_WORKER_STOP -> network.stopWorker();
-            default -> throw new IllegalArgumentException("Unknown EasyTier isolated network operation");
-        }
+    Map<String,Object> stop(Map<String,Object> args) throws IOException, InterruptedException {
+        Network old = networks.remove(args.get("id"));
+        if (old != null) old.close();
+        return Map.of();
+    }
+
+    Map<String,Object> waitCore(Map<String,Object> args) throws IOException, InterruptedException {
+        return Map.of("address", network(args).waitCore((String)args.get("core"), Math.toIntExact(((Number)args.get("pid")).longValue()),
+                EasyTierProcess.subnet(args.get("subnet")), Boolean.TRUE.equals(args.get("dhcp"))));
+    }
+
+    Map<String,Object> tun(Map<String,Object> args) throws IOException, InterruptedException {
+        network(args).inside(5, "ip", "tuntap", "add", "dev", TUN, "mode", "tun");
+        return Map.of();
+    }
+
+    Map<String,Object> flushTun(Map<String,Object> args) throws IOException, InterruptedException {
+        network(args).inside(5, "ip", "-4", "address", "flush", "dev", TUN);
+        return Map.of();
+    }
+
+    Map<String,Object> swarm(Map<String,Object> args) {
+        network(args).startSwarm(EasyTierProcess.path(args.get("cli")),
+                EasyTierProcess.subnet(args.get("subnet")), (String)args.get("hostname"));
+        return Map.of();
+    }
+
+    Map<String,Object> startWorker(Map<String,Object> args) throws IOException, InterruptedException {
+        return network(args).startWorker(args);
+    }
+
+    Map<String,Object> enableWorker(Map<String,Object> args) throws IOException, InterruptedException {
+        return network(args).enableWorker(args);
+    }
+
+    Map<String,Object> stopWorker(Map<String,Object> args) throws IOException, InterruptedException {
+        network(args).stopWorker();
         return Map.of();
     }
 
@@ -171,7 +179,7 @@ public final class EasyTierNamespace {
         return network;
     }
 
-    private Map<String, Object> start(Map<String, Object> args) throws IOException, InterruptedException {
+    Map<String, Object> start(Map<String, Object> args) throws IOException, InterruptedException {
         if (!"Linux".equals(System.getProperty("os.name")) || EasyTierPrivateFiles.Linux.INSTANCE.geteuid() != 0) {
             throw new IllegalArgumentException("Creating an isolated EasyTier network requires Linux network administrator privileges");
         }

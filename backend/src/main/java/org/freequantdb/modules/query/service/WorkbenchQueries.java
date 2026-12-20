@@ -43,7 +43,7 @@ public class WorkbenchQueries {
         this.external = external;
     }
 
-    private static DescriptorReadService.Descriptor descriptor(Map<String, Object> index) {
+    static DescriptorReadService.Descriptor descriptor(Map<String, Object> index) {
         return new DescriptorReadService.Descriptor(
                 (List<String>) index.get("fields"),
                 (String) index.get("instrument_column"),

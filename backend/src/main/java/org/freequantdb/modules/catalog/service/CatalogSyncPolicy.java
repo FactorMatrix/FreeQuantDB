@@ -10,38 +10,17 @@ import org.springframework.stereotype.Service;
 
 import java.util.*;
 
-/** Decide which advertised versions an official feed or an independent mirror may change. */
+/** Merge by local ownership and digest, independent of publisher and transport. */
 @Service
 public class CatalogSyncPolicy {
 
-    public Object catalogMerge(Map<String, Object> a) {
-        return merge(a);
+    public static void registerIdentity(Set<String> seen, String identity, String path) {
+        require(seen.add(identity), "Multiple package paths use one magnet identity: " + path);
     }
 
-    public Object catalogRootFiles(Map<String, Object> a) {
-        return rootFiles(a);
-    }
-
-    public Object catalogManualRoot(Map<String, Object> a) {
-        return manualRoot(a);
-    }
-
-    public Object catalogRetire(Map<String, Object> a) {
-        return retire(a);
-    }
-
-    public Object catalogLabels(Map<String, Object> a) {
-        return labels(a);
-    }
-
-    public Object catalogIdentities(Map<String, Object> a) {
-        var seen = new HashSet<>();
-        for (var p : CatalogPresentation.objects(a, "packages"))
-            require(
-                    seen.add(p.get("id")),
-                    "Multiple package paths use one magnet identity: " + p.get("path"));
-        return true;
-    }
+    public record MergePlan(Map<String,Object> records, Set<String> added, Set<String> updated,
+                            Set<String> candidates) {}
+    public record ComponentPlan(Set<String> write, Map<String,Object> records) {}
 
     @SdkOperation("catalog.resolve")
     public Object catalogResolve(Map<String, Object> a) {
@@ -69,15 +48,13 @@ public class CatalogSyncPolicy {
     }
 
     /** Track editable default-source root files without overwriting local edits. */
-    private static Object rootFiles(Map<String, Object> args) {
-        var current = object(args, "current");
-        var remote = object(args, "remote");
-        var previous = object(args, "records");
+    public ComponentPlan rootFiles(String source, Map<String,String> current,
+                                   Map<String,String> remote, Map<String,Object> previous) {
         var records = new TreeMap<String, Object>(previous);
         var write = new TreeSet<String>();
         for (var item : remote.entrySet()) {
             String path = item.getKey();
-            Object desired = item.getValue(), local = current.get(path);
+            String desired = item.getValue(), local = current.get(path);
             var record = object(previous, path);
             if (Boolean.TRUE.equals(record.get("manual"))) continue;
             if (desired == null) {
@@ -90,25 +67,23 @@ public class CatalogSyncPolicy {
             if (local != null && !Objects.equals(local, desired)
                     && (record.isEmpty() || !Objects.equals(local, record.get("digest")))) continue;
             if (!Objects.equals(local, desired)) write.add(path);
-            records.put(path, Map.of("digest", desired, "source", args.get("source"), "hidden", false));
+            records.put(path, Map.of("digest", desired, "source", source, "hidden", false));
         }
-        return Map.of("write", write, "records", records);
+        return new ComponentPlan(write, records);
     }
 
-    private static Object manualRoot(Map<String, Object> args) {
-        Object path = args.get("path");
+    public Map<String,Object> manualRoot(String path, String source, Map<String,Object> previous) {
         require("easytier.json".equals(path) || "labels.json".equals(path), "Invalid local catalog component");
-        var records = new TreeMap<String, Object>(object(args, "records"));
+        var records = new TreeMap<String, Object>(previous);
         var record = new TreeMap<String, Object>(Map.of("manual", true, "hidden", false));
-        if (args.get("source") instanceof String source) record.put("refresh_source", source);
-        records.put((String) path, record);
+        if (source != null) record.put("refresh_source", source);
+        records.put(path, record);
         return records;
     }
 
-    private static Map<String, Object> labels(Map<String, Object> a) {
-        var defaults = object(a, "defaults");
+    public Map<String, Object> labels(List<Map<String,Object>> indexes, Map<String,Object> defaults) {
         var result = new TreeMap<String, Object>();
-        for (var index : CatalogPresentation.objects(a, "indexes")) {
+        for (var index : indexes) {
             var translated = new TreeMap<String, Object>();
             for (var level : defaults.keySet()) {
                 var label = object(defaults, level).get(index.get(level));
@@ -168,18 +143,14 @@ public class CatalogSyncPolicy {
                 target == null ? "" : target);
     }
 
-    private static Object merge(Map<String, Object> args) {
-        var remote = object(args, "remote");
-        var available = object(args, "current");
-        var recorded = object(args, "records");
+    public MergePlan merge(String source, Map<String,String> available,
+                           Map<String,String> remote, Map<String,Object> recorded) {
         var records = new TreeMap<String, Object>();
         for (var e : recorded.entrySet()) {
             var record = new LinkedHashMap<>(object(recorded, e.getKey()));
             record.put("hidden", available.get(e.getKey()) == null);
             records.put(e.getKey(), record);
         }
-        boolean official = Boolean.TRUE.equals(args.get("official"));
-        var source = args.get("source");
         var added = new TreeSet<String>();
         var updated = new TreeSet<String>();
         var candidates = new TreeSet<String>();
@@ -193,8 +164,7 @@ public class CatalogSyncPolicy {
                         String.join("/", Arrays.copyOfRange(p.split("/"), 0, 4)) + "/index.json";
                 if (Boolean.TRUE.equals(object(records, parent).get("hidden"))) continue;
             }
-            if (!official
-                    && current != null
+            if (current != null
                     && (record.isEmpty() || !current.equals(record.get("digest")))) {
                 if (record.isEmpty()) {
                     var protectedLocal = new HashMap<String, Object>();
@@ -205,6 +175,10 @@ public class CatalogSyncPolicy {
                 continue;
             }
             boolean matches = Objects.equals(current, e.getValue());
+            // Identical indexes may describe complementary periods. Never let a second
+            // publisher replace the first publisher's descriptor or take its ownership.
+            if (!matches && record.get("source") instanceof String owner && !owner.equals(source))
+                throw new IllegalArgumentException("Catalog source conflict: " + p);
             if (!matches) (current == null ? added : updated).add(p);
             var owner = matches ? record.get("source") : null;
             var updatedRecord = new HashMap<String, Object>(Map.of(
@@ -220,30 +194,6 @@ public class CatalogSyncPolicy {
                     && available.get(p) != null
                     && available.get(p).equals(record.get("digest"))) candidates.add(p);
         }
-        return Map.of(
-                "records", records, "added", added, "updated", updated, "candidates", candidates);
-    }
-
-    private static Object retire(Map<String, Object> args) {
-        var candidates = new HashSet<>((List<?>) args.get("candidates"));
-        var removed = new TreeSet<String>();
-        boolean official = Boolean.TRUE.equals(args.get("official"));
-        for (var e : CatalogPresentation.objects(args, "evidence")) {
-            if (official) {
-                var bounds = object(e, "bounds");
-                var published = object(e, "published");
-                if (bounds.isEmpty() || published.isEmpty()) continue;
-                if (((String) published.get("end_date"))
-                                        .compareTo((String) bounds.get("start_date"))
-                                >= 0
-                        && ((String) published.get("start_date"))
-                                        .compareTo((String) bounds.get("end_date"))
-                                <= 0) continue;
-            }
-            if (e.get("children") instanceof List<?> children && !candidates.containsAll(children))
-                continue;
-            removed.add((String) e.get("path"));
-        }
-        return removed;
+        return new MergePlan(records, added, updated, candidates);
     }
 }
