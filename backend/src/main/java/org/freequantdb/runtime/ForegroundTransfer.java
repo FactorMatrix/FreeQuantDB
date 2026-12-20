@@ -6,6 +6,7 @@ import org.freequantdb.modules.workbench.service.CatalogSources;
 import org.freequantdb.modules.download.service.DownloadManagement;
 import org.freequantdb.modules.jobs.JobScheduler;
 import org.freequantdb.modules.planning.service.PackagePlans;
+import org.freequantdb.modules.planning.service.OverviewSnapshot;
 import org.freequantdb.infrastructure.network.PeerPolicy;
 import org.freequantdb.modules.seeding.service.SeedInventory;
 import org.freequantdb.modules.subscription.service.SubscriptionOwner;
@@ -32,6 +33,7 @@ public final class ForegroundTransfer {
     private final JobScheduler jobScheduler;
     private final CatalogSources sources;
     private final CalendarCatalog calendars;
+    private final OverviewSnapshot overviews;
     private final PackagePlans packagePlans;
     private final PeerPolicy peerPolicy;
     private final SeedInventory seedInventory;
@@ -46,7 +48,7 @@ public final class ForegroundTransfer {
     public ForegroundTransfer(SeedingManagement seedingPolicy,
             AsyncOperations asyncOperations,
             DownloadManagement downloadManagement,
-            JobScheduler jobScheduler, CatalogSources sources, CalendarCatalog calendars,
+            JobScheduler jobScheduler, CatalogSources sources, CalendarCatalog calendars, OverviewSnapshot overviews,
             PackagePlans packagePlans,
             PeerPolicy peerPolicy,
             SeedInventory seedInventory,
@@ -60,6 +62,7 @@ public final class ForegroundTransfer {
         this.jobScheduler = jobScheduler;
         this.sources = sources;
         this.calendars = calendars;
+        this.overviews = overviews;
         this.packagePlans = packagePlans;
         this.peerPolicy = peerPolicy;
         this.seedInventory = seedInventory;
@@ -152,7 +155,12 @@ public final class ForegroundTransfer {
             for (String key : List.of("max_active","max_retries","retry_interval")) queue.put(key,settings.get(key));
             subscriptions = subscriptionOwner.open(root.workerRoot(), scheduler);
             jobScheduler.open(scheduler, root.database(), root.workerRoot(), subscriptions::runScheduled,
-                    sources::refresh, calendars::invalidate);
+                    sources::refresh, this::inventoryChanged);
+        }
+
+        void inventoryChanged() {
+            calendars.invalidate();
+            overviews.invalidate(scheduler);
         }
 
         void overlayPeers(List<Map<String,Object>> peers) {
@@ -318,7 +326,10 @@ public final class ForegroundTransfer {
                 pending.remove(id);
                 changed = true;
             }
-            if (changed) queue.put("ids",ids());
+            if (changed) {
+                queue.put("ids", ids());
+                inventoryChanged();
+            }
             return changed;
         }
 

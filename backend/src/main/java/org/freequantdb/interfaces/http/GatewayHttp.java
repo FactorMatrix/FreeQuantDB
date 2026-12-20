@@ -49,6 +49,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Locale;
 import java.util.Set;
 
 /** Authenticated workbench controller for one locked data root. */
@@ -121,7 +122,7 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
         this.primary = primary;
         this.container = container;
         leaseOwner = java.util.UUID.randomUUID().toString();
-        leases.bind(leaseOwner,true,true);
+        leases.bind(leaseOwner);
         admission.open();
         server = WorkbenchServer.start(port, container, this, (request,response,chain) ->
                 authorize((HttpServletRequest)request,(HttpServletResponse)response,chain));
@@ -190,23 +191,13 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
             var authority = URI.create("http://" + request.getHeader("Host"));
             String cookie = "fqdb_" + (authority.getPort() == -1 ? 80 : authority.getPort());
             boolean authenticated = authenticated(request, cookie);
-            var facts = new HashMap<String, Object>();
-            facts.put("path", path);
-            facts.put("host", authority.getHost());
-            facts.put("base", "http://" + authority.getRawAuthority());
-            facts.put("origin", request.getHeader("Origin"));
-            facts.put("fetchSite", request.getHeader("Sec-Fetch-Site"));
-            String peer = request.getRemoteAddr();
-            facts.put("peer", peer);
-            facts.put("forwarded", Collections.list(request.getHeaderNames()).stream().map(String::toLowerCase)
-                    .anyMatch(s -> Set.of("via", "forwarded", "x-real-ip").contains(s) || s.startsWith("x-forwarded-")));
-            facts.put("container", container);
-            facts.put("authenticated", authenticated);
-            facts.put("seedPeers", List.of());
-            var gate = (Map<?, ?>) access.gatewayAccess(facts);
-            int status = (int) gate.get("status");
-            if (status != 200) {
-                respond(request,x, new Reply(status, gate.get("body")));
+            boolean forwarded = Collections.list(request.getHeaderNames()).stream().map(s -> s.toLowerCase(Locale.ROOT))
+                    .anyMatch(s -> Set.of("via", "forwarded", "x-real-ip").contains(s) || s.startsWith("x-forwarded-"));
+            var gate = access.authorize(new GatewayPolicy.Request(path, authority.getHost(),
+                    "http://" + authority.getRawAuthority(), request.getHeader("Origin"),
+                    request.getHeader("Sec-Fetch-Site"), request.getRemoteAddr(), forwarded, container, authenticated));
+            if (gate.status() != 200) {
+                respond(request, x, new Reply(gate.status(), gate.body()));
                 return;
             }
             if (workbench == null || !admission.enter()) {
@@ -214,15 +205,15 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
                 return;
             }
             entered = true;
-            if (Boolean.TRUE.equals(gate.get("checkRoot"))) {
+            if (gate.checkRoot()) {
                 try { guard.checked(); }
                 catch (IllegalArgumentException unavailable) {
                     respond(request,x,new Reply(503,Map.of("error",unavailable.getMessage(),"type","DataRootUnavailable")));
                     return;
                 }
             }
-            if (Boolean.TRUE.equals(gate.get("needsGateway"))
-                    && !Boolean.TRUE.equals(leases.browser(leaseOwner,"available",Map.of()))) {
+            if (gate.needsGateway()
+                    && !leases.available(leaseOwner)) {
                 respond(request,x,new Reply(403,Map.of("error","管理界面未开启，请运行 fqdb gateway")));
                 return;
             }
@@ -319,7 +310,7 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
         String path = request.getRequestURI();
         String cookie = (String)request.getAttribute("fqdb.cookie");
         boolean authenticated = Boolean.TRUE.equals(request.getAttribute("fqdb.authenticated"));
-        var gate = (Map<?,?>)request.getAttribute("fqdb.access");
+        var gate = (GatewayPolicy.Access)request.getAttribute("fqdb.access");
         var params = parameters(request.getQueryString());
         String method = request.getMethod();
         if (method.equals("GET") || method.equals("HEAD")) {
@@ -328,7 +319,7 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
                 respond(request,x,new Reply(200,Map.of("pid",ProcessHandle.current().pid())));
             } else if (path.equals("/")) {
                 String session = (String) params.getOrDefault("session", "");
-                if (container && !authenticated && !Boolean.TRUE.equals(leases.browser(leaseOwner,"claim",Map.of("id",session)))) {
+                if (container && !authenticated && !leases.claim(leaseOwner, session)) {
                     GatewayContent.text(request,x, 401, "text/plain; charset=utf-8",
                             "请运行 docker compose exec fqdb fqdb gateway --url-only 获取管理链接。");
                     return;
@@ -339,8 +330,7 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
                     x.setStatus(303);
                     return;
                 }
-                var entry = leases.browser(leaseOwner,"entry",Map.of("id",session,"supplied",params.containsKey("session")));
-                if ("redirect".equals(entry)) {
+                if (params.containsKey("session") && !leases.valid(leaseOwner, session)) {
                     x.setHeader("Location", "/");
                     x.setStatus(303);
                     return;
@@ -371,15 +361,12 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
             } else if (path.startsWith("/api/console/")) {
                 String name = path.substring(13);
                 if (name.equals("layout")) {
-                    var layout = new LinkedHashMap<>(json.convertValue(workbench.layout(),OBJECT));
-                    layout.put("storage_can_switch", Boolean.TRUE.equals(gate.get("local")));
-                    respond(request,x,new Reply(200,layout));
+                    respond(request, x, new Reply(200, workbench.layout(gate.local())));
                     return;
                 }
                 if (name.equals("features") || name.equals("settings")) {
-                    var capabilities = access.gatewayCapabilities(Map.of("local",gate.get("local"),"seed",gate.get("seed"),
-                            "container",container,"public",true,"hosts",true,"platform",System.getProperty("os.name").toLowerCase()));
-                    var result = new LinkedHashMap<>(json.convertValue(capabilities,OBJECT));
+                    var result = new LinkedHashMap<String,Object>(gate.capabilities(
+                            "Linux".equalsIgnoreCase(System.getProperty("os.name"))));
                     if (name.equals("settings")) result.putAll(json.convertValue(workbench.settings(),OBJECT));
                     respond(request,x,new Reply(200,result));
                     return;
@@ -403,44 +390,33 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
             }
             if (path.startsWith("/api/action/")) {
                 String name = path.substring(12);
-                Object target = access.gatewayAction(Map.of("name", name, "body", body,
-                        "overview", true, "container", container));
-                if ("storage".equals(target)) {
-                    if (!Boolean.TRUE.equals(gate.get("local"))) {
-                        respond(request,x,new Reply(404,Map.of("detail","Not Found")));
-                        return;
+                if ("overview_refresh".equals(name) && !body.isEmpty())
+                    throw new IllegalArgumentException("校验本地数据无需额外参数。");
+                Object value = switch (name) {
+                    case "gateway_open" -> leases.open(leaseOwner);
+                    case "gateway_heartbeat" -> leases.heartbeat(leaseOwner, sessionId(body), Boolean.TRUE.equals(body.get("browser")));
+                    case "gateway_close" -> leases.close(leaseOwner, sessionId(body),
+                            body.get("grace") instanceof Number grace ? grace : null);
+                    case "storage_list", "storage_switch" -> {
+                        if (!body.keySet().equals(Set.of("path"))) throw new IllegalArgumentException("文件夹操作或参数无效。");
+                        yield workbench.storage("storage_list".equals(name), body.get("path"));
                     }
-                    String op = (String) access.gatewayStorage(Map.of("operation",name.substring(8),
-                            "fields",List.copyOf(body.keySet()),"container",container,"gateway",true));
-                    var change = workbench.storage("list".equals(op),body.get("path"));
-                    respond(request,x,new Reply(200,change));
-                    if (change.containsKey("url")) { x.flushBuffer(); workbench.shutdown(); }
-                    return;
-                }
-                boolean release = "background_release".equals(target);
-                boolean exclusive = release && admission.reserve(1);
-                Reply result;
-                boolean stopping = false;
+                    case "storage_choose", "storage_open" -> {
+                        if (!body.isEmpty()) throw new IllegalArgumentException("文件夹操作无需额外参数。");
+                        yield workbench.desktop("storage_choose".equals(name));
+                    }
+                    default -> action(name, body);
+                };
+                if ("overview_refresh".equals(name)) calendars.invalidate();
+                boolean stopping = "shutdown".equals(name) ||
+                        ("storage_switch".equals(name) && value instanceof Map<?,?> result && result.get("url") != null);
+                if (stopping) admission.stopAccepting();
                 try {
-                    Object value = switch (name) {
-                        case "gateway_open" -> leases.browser(leaseOwner,"open",Map.of("activated",true,"persistent",true));
-                        case "gateway_heartbeat", "gateway_close" -> {
-                            var options = new HashMap<>(body);
-                            options.put("id",body.get("session_id"));
-                            options.remove("now");
-                            yield leases.browser(leaseOwner,name.substring(8),options);
-                        }
-                        default -> action(name, body);
-                    };
-                    result = new Reply(200,value);
-                    stopping = result.status()==200 && ("shutdown".equals(target) ||
-                            exclusive && result.value() instanceof Map<?,?> state && "stopping".equals(state.get("status")));
+                    respond(request, x, new Reply(200, value));
+                    if (stopping) x.flushBuffer();
                 } finally {
-                    if (exclusive || stopping) admission.finish(stopping);
+                    if (stopping) workbench.shutdown();
                 }
-                if (result.status() == 200 && "overview_refresh".equals(target)) calendars.invalidate();
-                respond(request,x, result);
-                if (stopping) { x.flushBuffer(); workbench.shutdown(); }
                 return;
             }
             if (path.equals("/api/console/plan")) {
@@ -466,9 +442,14 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
         respond(request,x, new Reply(404, Map.of("detail", "Not Found")));
     }
 
+    private static String sessionId(Map<String,Object> body) {
+        if (body.get("session_id") instanceof String id && !id.isBlank()) return id;
+        throw new IllegalArgumentException("Missing browser session");
+    }
+
     private void events(HttpServletRequest request, HttpServletResponse x, String session) throws IOException {
         String owner = leaseOwner;
-        var attached = leases.browser(owner,"attach",Map.of("id",session));
+        var attached = leases.attach(owner, session);
         if (attached == null) {
             respond(request,x, new Reply(410, Map.of("error", "Gateway session has ended")));
             return;
@@ -478,14 +459,14 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
             x.setStatus(200);
             var out = x.getOutputStream();
             while (!Thread.currentThread().isInterrupted()) {
-                var state = leases.browser(owner,"heartbeat",Map.of("id",session,"browser",true));
+                var state = leases.heartbeat(owner, session, true);
                 out.write(("data: " + json.writeValueAsString(state) + "\n\n").getBytes(StandardCharsets.UTF_8));
                 out.flush();
-                if (!(state instanceof Map<?, ?> lease) || !Boolean.TRUE.equals(lease.get("active"))) break;
+                if (!state.active()) break;
                 try { Thread.sleep(2000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
             }
         } finally {
-            leases.browser(owner,"detach",Map.of("id",session,"connection",attached));
+            leases.detach(owner, session, attached);
         }
     }
 

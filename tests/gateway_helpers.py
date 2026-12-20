@@ -33,12 +33,12 @@ def gateway_session(client):
     session_id = session["session_id"]
     stopped = threading.Event()
 
-    def send(action):
+    def send(action, **options):
         try:
             with httpx.Client(trust_env=False, timeout=3) as http:
                 return http.post(
                     endpoint["url"] + "/api/action/" + action,
-                    json={"session_id": session_id, "browser": False},
+                    json={"session_id": session_id, "browser": False, **options},
                     headers={"Authorization": "Bearer " + endpoint["token"]},
                 )
         except httpx.HTTPError:
@@ -57,4 +57,4 @@ def gateway_session(client):
     finally:
         stopped.set()
         thread.join(timeout=4)
-        send("gateway_close")
+        send("gateway_close", grace=0)

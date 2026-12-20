@@ -173,7 +173,8 @@ public final class WorkerProcesses {
             }
             String executable = ProcessHandle.current().info().command()
                     .orElseThrow(() -> new IOException("Cannot locate current Java executable"));
-            Path jar = Path.of(System.getProperty("java.class.path")).toAbsolutePath();
+            Path jar = Path.of(System.getProperty("fqdb.service.jar", System.getProperty("java.class.path")))
+                    .toAbsolutePath();
             if (!Files.isRegularFile(jar)) throw new IOException("Expected executable FreeQuantDB JAR");
             var log = LocalFileEvidence.checked(root, ".state/logs/service.log");
             var launch = new ProcessBuilder(executable,"-jar",jar.toString(),"service","run","--data-dir",root.toString());

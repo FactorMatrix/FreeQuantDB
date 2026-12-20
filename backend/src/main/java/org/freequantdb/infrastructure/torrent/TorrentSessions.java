@@ -135,7 +135,8 @@ public class TorrentSessions {
     @SdkOperation("bt.session.remove")
     public Object btSessionRemove(Map<String, Object> args) {
         return use(args, runtime -> {
-            runtime.remove(string(args, "identity"), !enabled(args, "forget_resume"));
+            runtime.remove(string(args, "identity"), enabled(args, "forget_resume")
+                    ? TorrentSession.ResumeMode.DISCARD : TorrentSession.ResumeMode.SAVE);
             return null;
         });
     }

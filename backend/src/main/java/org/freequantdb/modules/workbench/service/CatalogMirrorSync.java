@@ -185,6 +185,9 @@ public class CatalogMirrorSync {
             request.put("optional", optional);
             Map<String,Object> result;
             try { result = mirrors.read(request); }
+            catch (java.nio.file.NoSuchFileException missing) {
+                throw new IOException("Cannot read catalog object " + name + ": No such file or directory", missing);
+            }
             catch (IOException e) { throw new IOException("Cannot read catalog object " + name + ": " + e.getMessage(), e); }
             if (result.containsKey("network_error")) throw new ConnectionLost("Cannot read catalog object " + name + ": " + result.get("network_error"));
             if (result.containsKey("status")) throw new IOException("Cannot read catalog object " + name + ": Catalog mirror HTTP " + result.get("status"));

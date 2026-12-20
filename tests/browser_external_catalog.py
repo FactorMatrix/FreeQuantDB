@@ -16,6 +16,7 @@ os.environ["FQDB_AUTOSTART"] = "0"
 
 from fqdb.catalog.magnet_manifest import SCHEMA_VERSION, dataset_path, package_path
 from fqdb.service.client import Client
+from fqdb.publish.catalog import export_public_catalog
 from fqdb.util import atomic_json, sha256
 from gateway_helpers import loopback_config
 
@@ -74,7 +75,7 @@ def author_catalog(sender, root):
         "spread_value": [1.25, 4.75],
     }))
     mirror = root / "public-catalog"
-    sender.call("catalog_export", {"output_dir": str(mirror)})
+    export_public_catalog(sender.config, mirror)
     atomic_json(mirror / "labels.json", {
         "market": {"synthetic": EVENT_LABELS["market"]},
         "asset": {"research": EVENT_LABELS["asset"]},
@@ -109,7 +110,7 @@ def verify_coverage(page, scope, download):
     if scope == EVENT:
         empty = details.locator('[data-coverage-day="20250304"]')
         expect(empty).to_have_attribute("data-data-status", "empty")
-        expect(empty).to_have_attribute("aria-label", "2025-03-04 · 无增量")
+        expect(empty).to_have_attribute("aria-label", "2025-03-04 · 0 条 · 无增量")
         expect(empty).not_to_contain_text("无增量")
         assert empty.get_attribute("data-download-status") is None
     absent = details.locator('[data-coverage-day="20250305"]')
@@ -213,7 +214,7 @@ def check_browser(root):
         receiver.call("peers_add", {"ip": "127.0.0.1", "port": seed["listen_port"]})
         endpoint, session = receiver.open_gateway()
         with sync_playwright() as playwright:
-            browser = playwright.chromium.launch()
+            browser = playwright.chromium.launch(executable_path=os.getenv("FQDB_BROWSER_EXE"))
             try:
                 page = browser.new_page(viewport={"width": 1440, "height": 1000})
                 errors = []

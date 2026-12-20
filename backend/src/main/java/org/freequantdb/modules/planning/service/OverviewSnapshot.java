@@ -43,9 +43,12 @@ public final class OverviewSnapshot {
         return workspace(args).get(args, false, force);
     }
 
-    public void overviewInvalidate(Map<String,Object> args) {
-        catalog.invalidateScopes(args);
-        workspace(args).invalidate(args);
+    /** Invalidate only the owner that committed a mutation. Never create a reader for a headless transfer. */
+    public void invalidate(String workspace) {
+        catalog.invalidateScopes(Map.of("workspace", workspace));
+        Snapshot state;
+        synchronized (states) { state = states.get(workspace); }
+        if (state != null) state.invalidate();
     }
 
     private Snapshot workspace(Map<String,Object> args) {
@@ -114,8 +117,7 @@ public final class OverviewSnapshot {
             return result;
         }
 
-        synchronized void invalidate(Map<String,Object> args) {
-            latest = args;
+        synchronized void invalidate() {
             refreshAt = 0;
             if (!closed && running && active == requested) requested++;
         }

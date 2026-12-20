@@ -256,6 +256,12 @@
 
 @media (max-width: 760px) {
   #dataset-table th:first-child { width: min(49vw, 224px); }
+  /* Reserve room for the sticky delete, subscribe and download buttons. */
+  #dataset-table .catalog-dataset-name {
+    max-width: min(224px, max(80px, 100vw - 220px));
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
   #dataset-table .catalog-transfer-cell {
     position: sticky;
     inset-inline-end: 0;

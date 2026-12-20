@@ -59,19 +59,14 @@ public final class LocalPackageRemoval {
     }
 
     public CompletableFuture<Map<String,Object>> previewPackages(Map<String, Object> args) {
-        return localPackageRemoval(Step.PREVIEW_PACKAGES, args);
+        return localPackageRemoval(false, args);
     }
 
     public CompletableFuture<Map<String,Object>> deletePackages(Map<String, Object> args) {
-        return localPackageRemoval(Step.DELETE_PACKAGES, args);
+        return localPackageRemoval(true, args);
     }
 
-    private enum Step {
-        PREVIEW_PACKAGES, DELETE_PACKAGES
-    }
-
-    private CompletableFuture<Map<String,Object>> localPackageRemoval(Step operation, Map<String, Object> args) {
-        boolean remove = (operation == Step.DELETE_PACKAGES);
+    private CompletableFuture<Map<String,Object>> localPackageRemoval(boolean remove, Map<String, Object> args) {
         if (remove) policy.localValidateIds(Collections.singletonMap("ids", args.get("ids")));
         var scope = CatalogManifest.identity(args.get("dataset") + "/" + args.get("frequency"));
         if (!scope.get("dataset").equals(args.get("dataset")) || !scope.get("frequency").equals(args.get("frequency")))
@@ -110,7 +105,6 @@ public final class LocalPackageRemoval {
             for (String id : identities) {
                 payload.add(".state/history/" + id + "/" + name);
                 stages.add(".state/staging/" + id + "/" + name);
-                candidates.add(".state/state/" + id + ".fastresume");
             }
             candidates.addAll(0, stages);
             candidates.addAll(0, payload);
@@ -202,18 +196,24 @@ public final class LocalPackageRemoval {
                 "rows", rows, "verifying", args.getOrDefault("verifying", List.of()), "moving", args.getOrDefault("moving", List.of())));
         var retired = new ArrayList<String>();
         var result = new LinkedHashMap<String, Object>();
-        try {
-            boolean cleaned = torrents.commit((String) args.get("session"), guard.checked(), identities, retired, () -> {
+        boolean cleaned = torrents.commit((String) args.get("session"), guard.checked(), identities, retired, () -> {
+            try {
+                // Resume data may be replaced by libtorrent right up to detachment. Observe it
+                // only after the writer is frozen. Payload and staging stamps stay unchanged.
+                for (String id : identities) {
+                    String relative = ".state/state/" + id + ".fastresume";
+                    var stamp = LocalFileEvidence.stamp(LocalFileEvidence.checked(guard.checked(), relative));
+                    if (stamp != null) observed.put(relative, stamp);
+                }
                 var records = observed.entrySet().stream().map(e -> List.of(e.getKey(), e.getValue())).toList();
-                try { return files.remove(root, guard, Map.of("files", records, "keys", List.copyOf(keys), "identities", List.copyOf(identities))); }
-                catch (IOException failure) { throw new UncheckedIOException(failure); }
-            });
-            result.put("deleted", selected.size());
-            if (!cleaned) result.put("cleanup_pending", true);
-        } catch (RuntimeException problem) {
-            if (retired.isEmpty()) throw problem;
-            result.put("error", problem.getMessage());
-        }
+                return files.remove(root, guard, Map.of("files", records, "keys", List.copyOf(keys),
+                        "identities", List.copyOf(identities)));
+            } catch (IOException failure) {
+                throw new UncheckedIOException(failure);
+            }
+        });
+        result.put("deleted", selected.size());
+        if (!cleaned) result.put("cleanup_pending", true);
         // Invalidate seed candidates even when the current worker has no native session.
         result.put("retired", retired);
         result.put("invalidated", identities);

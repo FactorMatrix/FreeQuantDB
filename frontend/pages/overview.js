@@ -51,7 +51,7 @@ function bindDailyMissing(view, datasets, scopes) {
       const byScope = new Map(datasets.map((row) => [row.scope, row]));
       entries = scopes.map((scope) => {
         const name = scopeLabel(byScope.get(scope) || { scope });
-        return { scope, name, search: `${name} ${scope}`.toLowerCase() };
+        return { scope, name, search: `${name} ${scope} ${byScope.get(scope)?.name || ""}`.toLowerCase() };
       });
     }
     if (search) search.value = "";

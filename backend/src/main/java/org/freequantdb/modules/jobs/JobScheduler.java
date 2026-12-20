@@ -146,7 +146,8 @@ public class JobScheduler {
                 var row = storage.get(database(), id);
                 if (!"running".equals(row.get("status"))) return;
                 var payload = map(row.get("args"));
-                Object result = switch (Kind.valueOf((String) row.get("kind"))) {
+                var kind = Kind.valueOf((String) row.get("kind"));
+                Object result = switch (kind) {
                     case transfer_prepare -> {
                         var prepared = staging.prepare(root.checked(), map(payload.get("entry")));
                         yield Map.of("save_path", prepared.get("save_path"));
@@ -155,17 +156,10 @@ public class JobScheduler {
                         var ids = ((List<?>) payload.get("identities")).stream().map(String.class::cast).toList();
                         yield Map.of("published", verifier.verify(root, database(), ids));
                     }
-                    case catalog_refresh -> {
-                        var refreshed = refresh.run(root, payload.get("source"), CatalogLocation.defaultSource(), false);
-                        invalidate.run();
-                        yield refreshed;
-                    }
-                    case subscription_check -> {
-                        var checked = subscriptions.run(id, payload);
-                        invalidate.run();
-                        yield checked;
-                    }
+                    case catalog_refresh -> refresh.run(root, payload.get("source"), CatalogLocation.defaultSource(), false);
+                    case subscription_check -> subscriptions.run(id, payload);
                 };
+                if (kind != Kind.transfer_prepare) invalidate.run();
                 set(id, JobChange.complete(mapper.writeValueAsString(result)));
             } catch (Exception error) {
                 set(id, JobChange.failed(String.valueOf(error.getMessage())));

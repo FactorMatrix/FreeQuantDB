@@ -70,17 +70,26 @@ public final class LocalRuntime {
         return value;
     }
 
+    static String defaultDirectory() {
+        return Path.of(home(), ".fqdb").toString();
+    }
+
+    private static String home() {
+        return System.getenv().getOrDefault(System.getProperty("os.name").startsWith("Windows")
+                ? "USERPROFILE" : "HOME", System.getProperty("user.home"));
+    }
+
     public Root open(String explicit, Map<String,Object> selection) throws IOException {
         var env = System.getenv();
         boolean windows = System.getProperty("os.name").startsWith("Windows");
-        String home = env.getOrDefault(windows ? "USERPROFILE" : "HOME", System.getProperty("user.home"));
+        String home = home();
         Path registry = windows
                 ? Path.of(env.getOrDefault("LOCALAPPDATA", home + "/AppData/Local"), "FQDB", "config.json")
                 : Path.of(env.getOrDefault("XDG_CONFIG_HOME", home + "/.config"), "fqdb", "config.json");
         var options = new HashMap<String,Object>();
         options.put("registry", expand(env.getOrDefault("FQDB_USER_CONFIG", registry.toString()), home));
         options.put("cwd", Path.of("").toAbsolutePath().toString());
-        options.put("default", Path.of(home, ".fqdb").toString());
+        options.put("default", defaultDirectory());
         options.put("environment", expand(env.get("FQDB_DATA_DIR"), home));
         if (selection != null) options.putAll(selection);
         options.put("explicit", expand(explicit, home));

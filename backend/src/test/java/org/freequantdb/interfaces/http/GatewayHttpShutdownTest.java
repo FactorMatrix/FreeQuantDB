@@ -28,7 +28,7 @@ class GatewayHttpShutdownTest {
     void disconnectedEnterReturnsRetryable503AndStopClosesListener() throws Exception {
         var json = new ObjectMapper();
         var gateway = new GatewayHttp(json, new GatewayPolicy(), mock(CalendarCatalog.class),
-                new GatewayLeases(json), new RequestAdmission(),
+                new GatewayLeases(), new RequestAdmission(),
                 mock(org.freequantdb.common.jobs.AsyncOperations.class),
                 mock(org.freequantdb.modules.planning.service.CatalogInspection.class),
                 mock(org.freequantdb.modules.planning.service.PackagePlans.class),

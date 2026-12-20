@@ -1,6 +1,5 @@
 package org.freequantdb.security;
 
-import java.util.Map;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -8,10 +7,18 @@ class GatewayPolicyTest {
     private final GatewayPolicy policy = new GatewayPolicy();
 
     private int status(String path, boolean authenticated) {
-        var result = (Map<?,?>) policy.gatewayAccess(Map.of(
-                "path", path, "host", "127.0.0.1", "peer", "127.0.0.1",
-                "container", true, "authenticated", authenticated));
-        return (int) result.get("status");
+        return policy.authorize(new GatewayPolicy.Request(path, "127.0.0.1", "http://127.0.0.1",
+                null, null, "127.0.0.1", false, true, authenticated)).status();
+    }
+
+    @Test
+    void forwardedRequestsCannotAdvertiseOrAccessHostOperations() {
+        for (var name : java.util.List.of("storage_open", "storage_switch", "easytier_host_start", "catalog_import")) {
+            var gate = policy.authorize(new GatewayPolicy.Request("/api/action/" + name, "localhost",
+                    "http://localhost", null, null, "::1", true, false, true));
+            assertEquals(404, gate.status());
+            assertEquals(false, gate.capabilities(true).get("easytier_can_manage"));
+        }
     }
 
     @Test

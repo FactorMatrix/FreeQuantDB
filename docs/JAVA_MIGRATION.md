@@ -51,13 +51,13 @@ docker run --rm -v fqdb-data:/data fqdb-java provider run
 | BT 会话 | Java 的 `TorrentSession` 持有准备任务编号、单调时钟计时和接收中的任务集合。`TransferWorker` 统一推进元数据、超时重试、文件验收和做种交接。最后一个接收任务结束或被移除时恢复已配置的上传限速。常驻服务在同一 JVM 内处理授权、轮询和原生错误。 |
 | 订阅 | `JobScheduler` 直接调用 `SubscriptionOwner`。在目录同步前检查订阅，选包后再次检查订阅版本，避免停用订阅后仍提交下载。 |
 | 网页 | 请求准入、会话、服务登记与撤销、一次性链接、SSE、健康检查、日志、报告、下载计划、查询和导出在 Java 处理。任务列表、数据集和标的读取只向常驻适配器获取会话、授权编号和缓存标识，由 Java 读取、筛选并返回结果。Spring MVC 监听器只在常驻模式启动。 |
-| 待迁移 | 部分内部业务仍通过字符串操作名和 Map 路由。历史测试中依赖旧 Python 后台对象的场景仍需按对外协议重写。 |
+| SDK | 外部协议名由 `ManagementController` 绑定到已声明的方法。常驻服务直接调用 Java 模块。模块依赖检查和类型化进度见[代码架构](ARCHITECTURE.md)。 |
 
 ### 外部 Parquet 与文件身份
 
 `catalog describe` 调用 Java 的 `AuthoredPackage` 校验并登记标准化文件。Java 负责读取、查询、摘要、分片校验与原文件分发。日包、月包、年包都由 `JobScheduler` 调用 `TransferStaging`，保留对应磁力的历史副本和部分下载。没有原文件的归档须从原磁力获取，旧目录中的 `rollup` 不再触发本地重写。
 
-Python SDK 的 DataFrame 转换，以及显式调用旧发布和聚合 API 时的输入转换与编码，仍使用 PyArrow。下载端不要求复现这些编码器的输出。
+Python SDK 的 DataFrame 转换，以及显式调用旧发布和聚合 API 时的输入转换与编码，仍使用 PyArrow。下载端不要求复现这些编码器的输出。对于 `sources.fetch(background=True)`，外部适配器读取和发布在调用进程内完成，只有发布后的核验由常驻 JVM 异步执行。
 
 ### 复现
 

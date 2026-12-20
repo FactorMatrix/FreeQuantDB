@@ -6,9 +6,9 @@ export function catalogError(message) {
   // Report recognized diagnostics without copying request URLs, paths or credentials into the page.
   const status = message.match(/(?:HTTP\s+|(?:Client|Server) error ')([45]\d{2})\b/i);
   if (status) return `目录源返回 HTTP ${status[1]}。`;
-  if (/UNEXPECTED_EOF_WHILE_READING|EOF occurred in violation of protocol/i.test(message))
+  if (/UNEXPECTED_EOF_WHILE_READING|EOF occurred in violation of protocol|Remote host terminated the handshake|SSL peer shut down incorrectly/i.test(message))
     return "目录源的 TLS 连接中断（EOF）。";
-  if (/CERTIFICATE_VERIFY_FAILED|certificate verify failed/i.test(message)) return "目录源的 TLS 校验失败（CERTIFICATE_VERIFY_FAILED）。";
+  if (/CERTIFICATE_VERIFY_FAILED|certificate verify failed|PKIX path building failed|unable to find valid certification path/i.test(message)) return "目录源的 TLS 校验失败（CERTIFICATE_VERIFY_FAILED）。";
   if (/timed?\s*out/i.test(message)) return "读取目录源超时。";
   if (/No such file or directory|WinError 2\b/i.test(message)) return "找不到目录源文件。";
   if (/Cannot read catalog object/i.test(message)) return "无法读取目录源文件。";
@@ -46,7 +46,7 @@ export async function refreshCatalog(ctx, button) {
       showResult("目录已同步，页面刷新失败。请点击「校验本地数据」重试。");
     } else if (jobStatus === "failed") {
       const retained = ctx.summary.datasets.length ? "继续使用本地目录。" : "本地目录为空。";
-      const detail = error.message.startsWith("Catalog index:")
+      const detail = /^(Catalog index:|Cannot read catalog object index\.json:)/i.test(error.message)
         ? "读取或校验目录索引 index.json 时出错。"
         : "可在「下载管理 → 后台作业」查看本次同步记录。";
       showResult(`同步失败。${catalogError(error.message)}${retained}`, detail);

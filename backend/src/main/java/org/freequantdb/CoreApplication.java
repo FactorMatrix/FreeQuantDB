@@ -1,6 +1,7 @@
 package org.freequantdb;
 
 import org.freequantdb.interfaces.sdk.PublicationBridge;
+import org.freequantdb.infrastructure.filesystem.DesktopFolders;
 import org.freequantdb.modules.catalog.model.CatalogRequest;
 import org.freequantdb.interfaces.sdk.ManagementController;
 import org.freequantdb.modules.catalog.controller.CatalogController;
@@ -34,6 +35,7 @@ public class CoreApplication {
         var responses = System.out;
         System.setOut(System.err);
         try (var context = new SpringApplicationBuilder(CoreApplication.class)
+                .headless(args.length == 0 || !"service".equals(args[0]) || !DesktopFolders.available())
                 .registerShutdownHook(args.length == 0 || !java.util.Set.of("provider","service").contains(args[0]))
                 .web(WebApplicationType.NONE).bannerMode(Banner.Mode.OFF)
                 .logStartupInfo(false).run(args);

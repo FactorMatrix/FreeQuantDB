@@ -530,8 +530,8 @@ def check_delete_local_data(page, client, other_catalog_path):
 def check_download_management(page, client, task_id):
     store = Store(client.config.root)
     completed = next(entry for entry, _ in store.active("cn/etf/base", "1d"))
-    completed_id = store.enqueue(completed)
-    store.set_task(completed_id, status="complete", progress=1)
+    completed_id = store._storage("storage.task_enqueue", id=completed.info_hash, entry=completed.to_dict(), kind="day")
+    store._storage("storage.task_set", id=completed_id, values={"status": "complete", "progress": 1})
 
     page.locator('.sidebar [data-page="overview"]').click()
     page.get_by_role("button", name="查看任务 →").click()
@@ -591,7 +591,7 @@ def check_download_management(page, client, task_id):
     expect(attention).to_have_count(0)
     page.locator('.sidebar [data-page="jobs"]').click()
     expect(queue).to_be_visible()
-    store.set_task(task_id, status="failed", reason="no_metadata_peers")
+    store._storage("storage.task_set", id=task_id, values={"status": "failed", "reason": "no_metadata_peers"})
     page.locator('.sidebar [data-page="overview"]').click()
     expect(attention.get_by_role("button")).to_have_count(1)
     attention.get_by_role("button", name="下载失败 1", exact=True).click()
@@ -599,7 +599,7 @@ def check_download_management(page, client, task_id):
     expect(queue.locator('[data-download-filter="failed"]')).to_have_attribute("aria-pressed", "true")
     expect(task).to_have_attribute("data-task-status", "failed")
     expect(finished).to_have_count(0)
-    store.set_task(task_id, status="cancelled", reason=None)
+    store._storage("storage.task_set", id=task_id, values={"status": "cancelled", "reason": None})
 
     select("all")
     page.once("dialog", lambda dialog: dialog.accept())
@@ -608,7 +608,7 @@ def check_download_management(page, client, task_id):
     assert removed.value.ok and removed.value.json()["removed"] == 1
     expect(finished).to_have_count(0)
     expect(task).to_be_visible()
-    assert store.task(completed_id)["status"] == "complete"
+    assert store._storage("storage.task_get", id=completed_id)["status"] == "complete"
     assert (store.root / completed.file).is_file()
 
     page.once("dialog", lambda dialog: dialog.accept())
@@ -616,7 +616,7 @@ def check_download_management(page, client, task_id):
         queue.get_by_role("button", name="清空已结束记录", exact=True).click()
     assert cleared.value.ok and cleared.value.json()["removed"] == 1
     expect(task).to_have_count(0)
-    assert store.task(task_id)["status"] == "cancelled"
+    assert store._storage("storage.task_get", id=task_id)["status"] == "cancelled"
     queue.get_by_role("link", name="发起下载", exact=True).click()
     expect(page.locator('.sidebar [data-page="datasets"]')).to_have_attribute("aria-current", "page")
 
@@ -1122,13 +1122,14 @@ def main():
     client, mirror, local_path, remote_path = prepare(root)
     errors = []
     try:
-        session = client.call("gateway_open")
-        entry = client.endpoint()["url"] + "/?session=" + session["session_id"]
         with sync_playwright() as playwright:
-            browser = playwright.chromium.launch()
+            browser = playwright.chromium.launch(executable_path=os.getenv("FQDB_BROWSER_EXE"))
             check_empty_refresh(browser, root)
             check_catalog_tree(browser, root)
             check_query_instruments(browser, root)
+            # Issue the short-lived browser ticket only when the page is ready to use it.
+            endpoint, session = client.open_gateway()
+            entry = endpoint["url"] + "/?session=" + session["session_id"]
             page = browser.new_page(viewport={"width": 1440, "height": 1000})
             page.on("pageerror", lambda error: errors.append(str(error)))
             with page.expect_response("**/api/action/gateway_heartbeat") as verified:

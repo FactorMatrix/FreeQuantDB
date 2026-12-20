@@ -167,7 +167,7 @@ public class TransferWorker {
                     }
                 }
                 try {
-                    session.remove(id, false);
+                    session.remove(id, TorrentSession.ResumeMode.DISCARD);
                     java.nio.file.Files.deleteIfExists(flushed.path());
                     return Map.<String, Object>of("promoted", false);
                 } catch (IOException | RuntimeException error) {

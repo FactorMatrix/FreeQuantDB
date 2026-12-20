@@ -55,7 +55,12 @@ final class ResumeDataWriter implements AutoCloseable {
         return queued != null ? queued : id.equals(writing) && !superseded ? writingBytes : null;
     }
 
-    void discard(String id) {
+    void discard(String id) { stopWriting(id, true); }
+
+    // The local removal journal owns the final file and must be able to restore it on rollback.
+    void freeze(String id) { stopWriting(id, false); }
+
+    private void stopWriting(String id, boolean unlink) {
         synchronized (publishing) {
             synchronized (this) {
                 if (id.equals(writing)) superseded = true;
@@ -63,7 +68,7 @@ final class ResumeDataWriter implements AutoCloseable {
                 if (removed != null) pendingBytes -= removed.length;
                 digests.remove(id);
             }
-            if (guard.available()) {
+            if (unlink && guard.available()) {
                 try {
                     Path root = guard.checked();
                     var directory = TorrentSessionFiles.inside(root, root, root.resolve(".state/state"));

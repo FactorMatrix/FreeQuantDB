@@ -715,7 +715,7 @@ def check_background_reopen(pw, client, start_foreground, evidence):
     link = re.search(r"http://\S+", output).group()
     assert link.rstrip("/") == endpoint["url"]
 
-    browser = pw.chromium.launch()
+    browser = pw.chromium.launch(executable_path=os.getenv("FQDB_BROWSER_EXE"))
     try:
         page = browser.new_page()
         page.goto(link)
@@ -740,7 +740,7 @@ def check_background_reopen(pw, client, start_foreground, evidence):
 
     time.sleep(6)  # The foreground tab's unload grace is three seconds.
     assert client.endpoint()["pid"] == endpoint["pid"]
-    browser = pw.chromium.launch()
+    browser = pw.chromium.launch(executable_path=os.getenv("FQDB_BROWSER_EXE"))
     try:
         for address in (saved_link, link, link.rstrip("/") + "/?session=expired-synthetic-link#/settings"):
             page = browser.new_page()
@@ -998,13 +998,13 @@ def main():
                 stdout=log,
                 stderr=subprocess.STDOUT,
             )
-        url = until(lambda: re.search(r"FQDB gateway: (http://\S+)", log_path.read_text()))[1]
+        url = until(lambda: re.search(r"(http://\S+)", log_path.read_text()))[1]
         return process, url
 
     process = None
     try:
         with sync_playwright() as pw:
-            browser = pw.chromium.launch()
+            browser = pw.chromium.launch(executable_path=os.getenv("FQDB_BROWSER_EXE"))
             page = browser.new_page(viewport={"width": 1440, "height": 1000})
             page.on("pageerror", lambda error: errors.append(str(error)))
             process, url = start_gateway()
@@ -1139,15 +1139,13 @@ def main():
             process, url = start_gateway()
             page.goto(url)
             expect(page.locator("#connection")).to_contain_text("本地服务在线")
+            owner = client.endpoint()
             page.close()
             assert process.wait(timeout=15) == 0
-            until(
-                lambda: (
-                    client.endpoint() is None
-                    and not (client.config.root / ".state/state/service.json").exists()
-                )
-            )
-            checks.append("Closing the browser tab releases its lease and stops the empty worker.")
+            assert client.endpoint()["pid"] == owner["pid"]
+            client.call("shutdown")
+            until(lambda: client.endpoint() is None)
+            checks.append("Closing a tab keeps the Java service available until explicit shutdown.")
 
             for terminate in (False, True):
                 process, url = start_gateway()

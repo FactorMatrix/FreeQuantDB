@@ -43,3 +43,28 @@ def test_workbench_overview_serves_snapshot_without_waiting_for_catalog(data_roo
         assert end["completed"] == next_state["completed"] + 1
     finally:
         owner.close()
+
+
+def test_background_catalog_refresh_invalidates_the_warm_overview(data_root):
+    from test_magnet_catalog import ANNUAL, DAY, install_mirror
+
+    owner = Resident(Config(data_root))
+    source = install_mirror(data_root / "synthetic-source", {ANNUAL: description(DAY, "a")})
+    try:
+        browser = owner.browser()
+        summary = browser.get("/api/console/summary?include_runtime=false").json()
+        before = _settled(browser, summary["snapshot"]["request"])
+        assert before["summary"]["totals"]["published"] == 0
+        job = owner.client.call("job_submit", {"kind": "catalog_refresh", "args": {"source": str(source)}})
+        deadline = monotonic() + 12
+        while True:
+            status = owner.client.call("job_status", {"id": job["job_id"]})
+            if status["status"] == "complete":
+                break
+            assert status["status"] in ("queued", "running") and monotonic() < deadline, status
+            sleep(0.05)
+        after = _settled(browser, before["request"] + 1)
+        assert after["generation"] != before["generation"]
+        assert after["summary"]["totals"]["published"] == 1
+    finally:
+        owner.close()

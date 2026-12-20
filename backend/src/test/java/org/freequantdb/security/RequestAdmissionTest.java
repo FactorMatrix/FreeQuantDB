@@ -4,22 +4,17 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RequestAdmissionTest {
-    @Test void releaseCannotRaceWithNewOrUnfinishedRequests() {
+    @Test void shutdownRejectsNewRequestsUntilAllAdmittedRequestsDrain() {
         var gate = new RequestAdmission();
         assertFalse(gate.enter());
         gate.open();
         assertTrue(gate.enter());
-        assertFalse(gate.reserve(0));
         assertTrue(gate.enter());
-        assertFalse(gate.reserve(1));
-        gate.leave();
-        assertTrue(gate.reserve(1));
+        gate.stopAccepting();
         assertFalse(gate.enter());
-        gate.finish(false);
         gate.leave();
-        assertTrue(gate.reserve(0));
-        assertFalse(gate.enter());
-        gate.finish(true);
+        assertThrows(IllegalStateException.class, gate::open);
+        gate.leave();
         assertFalse(gate.enter());
         gate.drain();
         gate.open();

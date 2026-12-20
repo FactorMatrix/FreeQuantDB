@@ -6,6 +6,7 @@ from copy import deepcopy
 from datetime import date, timedelta
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 from urllib.parse import parse_qs, urljoin, urlsplit
@@ -615,7 +616,9 @@ def check_revision_download(browser, root):
 
     def connect_sender():
         peer = sender.call("provider_start", {"datasets": [scope]})
-        receiver.call("peers_add", {"ip": "127.0.0.1", "port": peer["listen_port"]})
+        address = {"ip": "127.0.0.1", "port": peer["listen_port"]}
+        receiver.call("peers_add", address)
+        return address
 
     try:
         original = publish(0)
@@ -625,11 +628,11 @@ def check_revision_download(browser, root):
         atomic_json(index_path, index)
         receiver.call("source", {"source": str(mirror(sender.config.root))})
         session = receiver.call("gateway_open")
-        connect_sender()
+        address = connect_sender()
         initial = receiver.call("download_package", {"catalog_path": expected_path})
         assert receiver.wait(initial, timeout=45)["status"] == "complete"
         sender.call("provider_stop")
-        receiver.call("settings", {"peer_nodes": []})
+        receiver.call("peers_remove", address)
         revised = publish(2)
         local = receiver.config.root / original["file"]
         assert original["file"] == revised["file"] and original["info_hash"] != revised["info_hash"]
@@ -1617,7 +1620,7 @@ def main():
         session = client.call("gateway_open")
         addr = client.endpoint()["url"] + "/?session=" + session["session_id"]
         with sync_playwright() as pw:
-            browser = pw.chromium.launch()
+            browser = pw.chromium.launch(executable_path=os.getenv("FQDB_BROWSER_EXE"))
             page = browser.new_page(viewport={"width": 1366, "height": 900})
             errors = []
             boot_assets = set()

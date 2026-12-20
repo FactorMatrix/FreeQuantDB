@@ -739,15 +739,18 @@ final class TorrentSession implements AutoCloseable {
         if (receiving.remove(id) && receiving.isEmpty()) uploadPolicy(seedLimit);
     }
 
-    synchronized void remove(String identity) { remove(identity, true); }
+    enum ResumeMode { SAVE, DISCARD, JOURNAL }
 
-    synchronized void remove(String identity, boolean preserveResume) {
+    synchronized void remove(String identity) { remove(identity, ResumeMode.SAVE); }
+
+    synchronized void remove(String identity, ResumeMode mode) {
         clearAttempt(identity);
-        if (!preserveResume) {
+        if (mode != ResumeMode.SAVE) {
             discardedResume.add(identity);
             resumeRequested.remove(identity);
             resumeWaiting.remove(identity);
-            resumeWriter.discard(identity);
+            if (mode == ResumeMode.JOURNAL) resumeWriter.freeze(identity);
+            else resumeWriter.discard(identity);
         }
         var active = torrents.remove(identity);
         hotSeeds.remove(identity);
@@ -759,7 +762,7 @@ final class TorrentSession implements AutoCloseable {
         if (active == null) return;
         if (active.upload) untrackSeed(identity, active.scope);
         if (active.handle.isValid()) {
-            if (preserveResume && resumable(active)) requestResume(identity, active.handle, false);
+            if (mode == ResumeMode.SAVE && resumable(active)) requestResume(identity, active.handle, false);
             nativeSession.remove_torrent(active.handle.swig());
         }
         active.handle.swig().delete();

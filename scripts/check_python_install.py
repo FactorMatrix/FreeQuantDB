@@ -15,7 +15,6 @@ import json
 import os
 from pathlib import Path
 import platform
-import re
 import sqlite3
 import subprocess
 import sys
@@ -92,13 +91,15 @@ def exercise(root, report):
     from filelock import FileLock
 
     fqdb, command, package = installed_package()
-    # Child CLI and daemon processes must import this installed wheel too,
+    # Child CLI processes must import this installed wheel too,
     # including when validating a pip --target installation beside a checkout.
     installed_root = str(Path(fqdb.__file__).resolve().parent.parent)
     previous_path = os.environ.get("PYTHONPATH")
     os.environ["PYTHONPATH"] = installed_root + (os.pathsep + previous_path if previous_path else "")
     from fqdb.demo import market_frame, market_schema
     from fqdb.backend.spring import manage
+    from fqdb.backend.repositories.metadata import Store
+    from fqdb.publish.publisher import Publisher
     from fqdb.layout import runtime_path
     from fqdb.service.client import Client
 
@@ -124,24 +125,18 @@ def exercise(root, report):
     client.config.update(listen="127.0.0.1:0", discovery=False)
     automatic_environment = os.environ.copy()
     automatic_environment.pop("FQDB_AUTOSTART", None)
-    gateway = None
-    gateway_log = root / "SYNTHETIC-gateway.log"
     try:
         days = ["2024-01-02", "2024-01-03"]
         schema = market_schema(days=days, symbols=["000100.SZ", "600000.SH"])
-        fqdb.register_dataset(schema)
+        store = Store(root)
+        store.register(schema)
         source = runtime_path(root, "imports") / "SYNTHETIC-installed-wheel.csv"
         market_frame(days=days, symbols=["000100.SZ", "600000.SH"]).to_csv(source, index=False)
-        published = client.call(
-            "publish", {"dataset": schema.id, "frequency": "1d", "input_path": str(source)}
-        )
+        published = Publisher(store).publish(schema.id, "1d", source)
         require(
             published["synthetic"] and len(published["entries"]) == 2,
             "Synthetic publication did not produce two day packages",
         )
-        checked = fqdb.check(schema.id, "1d", start_date=days[0], end_date=days[-1], deep=True)
-        require(checked.summary["file_verified"] == 2, "Deep check did not verify both files")
-        require(checked.summary["anomalies"] == 0, "Deep check reported synthetic file anomalies")
         fields, symbols = ["close", "volume"], ["000100.SZ", "600000.SH"]
         queried = fqdb.load(schema.id, instruments=symbols, start=days[0], end=days[-1], fields=fields)
         require(queried.shape == (4, 2), "Installed query returned an unexpected frame")
@@ -169,24 +164,17 @@ def exercise(root, report):
         require(not starter.stdout and not starter.stderr, "Python import printed service output")
         imported_owner = client.endpoint()
         require(imported_owner is not None, "Ordinary Python import did not start the background")
-        with gateway_log.open("w", encoding="utf-8") as log:
-            gateway = subprocess.Popen(
-                [sys.executable, "-m", "fqdb", "gateway", "--no-browser", "-d", str(root)],
-                stdout=log,
-                stderr=subprocess.STDOUT,
-                env=automatic_environment,
-            )
-        deadline = time.monotonic() + 30
-        endpoint = None
-        with httpx.Client(trust_env=False, timeout=5) as browser:
-            while time.monotonic() < deadline:
-                require(gateway.poll() is None, "Gateway exited: " + gateway_log.read_text(encoding="utf-8"))
-                endpoint = client.endpoint()
-                if endpoint and browser.get(endpoint["url"]).status_code == 200:
-                    break
-                time.sleep(0.1)
-            else:
-                raise RuntimeError("Installed gateway did not become ready")
+        require(fqdb.register_dataset(schema)["id"] == schema.id, "Registration failed")
+        checked = fqdb.check(schema.id, "1d", start_date=days[0], end_date=days[-1], deep=True)
+        require(checked.summary["file_verified"] == 2, "Deep check did not verify both files")
+        require(checked.summary["anomalies"] == 0, "Deep check reported synthetic file anomalies")
+        gateway = subprocess.run(
+            [str(command), "gateway", "--no-browser", "-d", str(root)],
+            capture_output=True, text=True, env=automatic_environment, check=True, timeout=30,
+        )
+        endpoint = client.endpoint()
+        require(endpoint and gateway.stdout.strip().rstrip("/") == endpoint["url"],
+                "Gateway did not print the resident workbench address")
         before_pid = endpoint["pid"]
         require(imported_owner["pid"] == before_pid, "Gateway replaced the worker started by Python import")
         cli = subprocess.run(
@@ -234,10 +222,14 @@ def exercise(root, report):
             "console_summary_status": summary.status_code,
             "restored_seeds": len(ready),
         }
-        session = re.search(r"[?&]session=([A-Za-z0-9_-]+)", gateway_log.read_text(encoding="utf-8"))
-        require(session is not None, "Gateway did not print its session URL")
-        client.call("gateway_close", {"session_id": session[1]})
-        require(gateway.wait(timeout=15) == 0, "Foreground gateway did not exit normally")
+        with httpx.Client(trust_env=False, base_url=url, timeout=15) as browser:
+            browser.get("/").raise_for_status()
+            opened = browser.post("/api/action/gateway_open", json={})
+            opened.raise_for_status()
+            session_id = opened.json()["session_id"]
+            closed = browser.post("/api/action/gateway_close", json={"session_id": session_id, "grace": 0})
+            closed.raise_for_status()
+            require(closed.json()["status"] == "closed", "Gateway ticket did not close")
         require(client.endpoint() == endpoint, "Closing Gateway stopped the seed worker")
         paused = client.call("provider_stop")
         require(not paused["provider"] and not paused["settings"]["auto_seed"], "Pause was not saved")
@@ -259,12 +251,6 @@ def exercise(root, report):
     finally:
         if client.endpoint():
             client.call("shutdown")
-        if gateway is not None and gateway.poll() is None:
-            try:
-                gateway.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                gateway.terminate()
-                gateway.wait(timeout=10)
         # HTTP stops before libtorrent releases the data-root ownership lock.
         with FileLock(runtime_path(root, "state") / "service.lock", timeout=30):
             pass

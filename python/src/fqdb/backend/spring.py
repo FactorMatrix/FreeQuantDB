@@ -65,9 +65,13 @@ def _source_jar(path):
 def _command():
     package = Path(__file__).resolve().parents[1]
     jar = package / "_jvm" / "fqdb-core.jar"
+    options = []
     if not jar.is_file() and package.parent.name == "src":
         built = package.parents[2] / "backend" / "target" / "fqdb-core.jar"
         if built.is_file():
+            # Only this SDK process owns the temporary copy. A detached service
+            # must still be able to launch another root after the CLI exits.
+            options.append(f"-Dfqdb.service.jar={built}")
             jar = _source_jar(built)
     if not jar.is_file():
         raise CoreUnavailable("找不到 fqdb-core.jar。源码开发请先运行 mvn -f backend/pom.xml package。")
@@ -83,7 +87,7 @@ def _command():
             raise CoreUnavailable("安装包缺少 Java 运行环境，请重新安装当前平台的 fqdb。")
     else:
         java = str(bundled)
-    return [java, "-XX:+ExitOnOutOfMemoryError", "-jar", str(jar)]
+    return [java, "-XX:+ExitOnOutOfMemoryError", *options, "-jar", str(jar)]
 
 
 class _Channel:

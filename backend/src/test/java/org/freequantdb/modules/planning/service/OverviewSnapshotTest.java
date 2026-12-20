@@ -42,7 +42,7 @@ class OverviewSnapshotTest {
             assertNull(first.get(Map.of(), true, false).get("summary"));
             assertTrue(started.await(5, TimeUnit.SECONDS));
             for (int i = 0; i < 50; i++) assertEquals(1L, first.get(Map.of(),false,true).get("request"));
-            first.invalidate(Map.of()); first.invalidate(Map.of());
+            first.invalidate(); first.invalidate();
             assertEquals(2L, first.get(Map.of(),false,true).get("request"));
             release.countDown();
             var ready = until(first, s -> "ready".equals(s.get("state")));

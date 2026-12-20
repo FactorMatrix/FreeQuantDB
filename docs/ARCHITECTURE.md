@@ -33,9 +33,17 @@
 - EasyTier 主机和客户端由 ResidentNetwork 管理。隔离模式的 Java 子进程使用单独的数据根和虚拟地址监听，在获得父进程授权后才接收节点。关闭控制管道会退出隔离任务。
 - SDK 管道的 PublicationBridge 仅用于显式数据生产时调用 Python 编码器。服务启动、下载轮询、做种和工作台请求不经过 Python 回调。
 
+## 依赖与会话
+
+- SDK 的标准输入协议由 `interfaces/sdk/ManagementController` 解析。只绑定显式标记 `@SdkOperation` 的方法。重复名称会在启动时失败。Java 模块通过构造器依赖和方法调用协作，不向 SDK 发送操作字符串。
+- `modules/planning` 负责选择包和生成读取计划，`modules/jobs` 负责作业调度和持久化，`modules/transfer` 负责传输策略。`infrastructure/torrent` 把策略接到 libtorrent，`infrastructure/metainfo` 处理种子元信息。
+- 常驻服务为每个数据根建立一个订阅会话。订阅选包和队列授权使用相同的任务编号。重启时恢复未完成任务并尊重手动暂停。暂停共享时释放上传任务，保留上一次核验的可共享数量。
+- [ArchitectureTest](../backend/src/test/java/org/freequantdb/ArchitectureTest.java) 通过 JDK 的 jdeps 检查编译后的类，按业务模块、基础设施组件和接口类型检测依赖环，同时禁止 runtime 和业务模块反向调用 SDK。
+- 目录描述、指标和协议原文需要动态字段。部分仓储、传输队列和工作台内部方法也仍使用 Map，尚未完全转换为领域类型。
+
 ## 管理接口
 
-Spring MVC 在请求入口通过 Jakarta Validation 校验任务命令 `TaskCommand`、做种选项 `ProviderRequest` 和校验范围 `CheckRequest`。部分领域服务仍接收 operation 和 Map。
+Spring MVC 在请求入口通过 Jakarta Validation 校验任务命令 `TaskCommand`、做种选项 `ProviderRequest` 和校验范围 `CheckRequest`。任务控制使用枚举和 `DownloadManagement.Transition`，恢复时由 `TaskStorage` 在同一事务中更新任务并恢复其历史可见性。
 
 - 工作台的共享开关会保存 `auto_seed`。停止前台做种只结束对应进程的共享，不退出其他客户端使用的工作台。活动传输期间不能切换监听地址或发现设置。
 - `check` 读取本地文件和已登记的包信息。深度检查结合原始种子、哈希和 Parquet 内容进行验证。只有 `repair` 显式设置 `dry_run=false` 才会创建修复任务，提交前在同一根目录的 SQLite 事务中核对整批包身份。

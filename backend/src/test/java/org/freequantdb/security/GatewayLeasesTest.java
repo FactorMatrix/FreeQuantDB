@@ -1,45 +1,51 @@
 package org.freequantdb.security;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
-
-import java.util.Map;
-
 import static org.junit.jupiter.api.Assertions.*;
 
 class GatewayLeasesTest {
-    private final GatewayLeases leases = new GatewayLeases(new ObjectMapper());
+    private long seconds;
+    private final GatewayLeases leases = new GatewayLeases(() -> TimeUnit.SECONDS.toNanos(seconds));
 
-    @Test void activationIsRequiredAndOnlyTheOwningListenerCanClaimTheTokenOnce() {
-        leases.bind("one",false,false);
-        var pending = leases.gatewayLease(Map.of("action","open","owner","one","persistent",false));
-        assertEquals(Map.of("activate",true),pending);
-        assertEquals(false,leases.browser("one","available",Map.of()));
-        var active = leases.gatewayLease(Map.of("action","open","owner","one",
-                "persistent",false,"activated",true));
-        var id = ((Map<?,?>)active.get("result")).get("session_id");
-        assertNotNull(id);
-        assertFalse(active.containsKey("state"));
-        assertEquals(false,leases.browser("other","claim",Map.of("id",id)));
-        assertEquals(true,leases.browser("one","claim",Map.of("id",id)));
-        assertEquals(false,leases.browser("one","claim",Map.of("id",id)));
-        assertNotNull(leases.browser("one","attach",Map.of("id",id)));
+    @Test void onlyTheRunningListenerCanIssueAndClaimATicketOnce() {
+        assertThrows(IllegalStateException.class, () -> leases.open("one"));
+        leases.bind("one");
+        var id = leases.open("one").id();
+        assertFalse(leases.claim("other", id));
+        assertTrue(leases.claim("one", id));
+        assertFalse(leases.claim("one", id));
+        assertNotNull(leases.attach("one", id));
         leases.release("one");
-        leases.bind("one",true,false);
-        assertNull(leases.browser("one","attach",Map.of("id",id)));
-        assertEquals(false,leases.browser("one","claim",Map.of("id",id)));
+        assertFalse(leases.available("one"));
+        leases.bind("one");
+        assertNull(leases.attach("one", id));
+        assertFalse(leases.claim("one", id));
+    }
+
+    @Test void aLateHeartbeatCannotReviveAnExpiredTicket() {
+        leases.bind("tabs");
+        var id = leases.open("tabs").id();
+        seconds = 30;
+        assertFalse(leases.heartbeat("tabs", id, true).active());
+        assertFalse(leases.claim("tabs", id));
+        assertThrows(IllegalArgumentException.class, () -> leases.close("tabs", id, Double.NaN));
     }
 
     @Test void oneTabClosingKeepsOtherTabsAliveAndTheLastCloseExpiresAfterGrace() {
-        var lease = leases.gatewayLease(Map.of("action","open","owner","tabs",
-                "now",10,"persistent",false,"activated",true));
-        var id = ((Map<?,?>)lease.get("result")).get("session_id");
-        var first = leases.browser("tabs","attach",Map.of("id",id,"now",11));
-        var second = leases.browser("tabs","attach",Map.of("id",id,"now",12));
-        leases.browser("tabs","detach",Map.of("id",id,"connection",first,"now",13));
-        assertEquals(true,leases.browser("tabs","available",Map.of("now",20)));
-        leases.browser("tabs","detach",Map.of("id",id,"connection",second,"now",21));
-        assertEquals(true,leases.browser("tabs","available",Map.of("now",23)));
-        assertEquals(false,leases.browser("tabs","available",Map.of("now",24)));
+        leases.bind("tabs");
+        var id = leases.open("tabs").id();
+        var first = leases.attach("tabs", id);
+        var second = leases.attach("tabs", id);
+        leases.close("tabs", id, 3);
+        leases.detach("tabs", id, first);
+        seconds = 10;
+        assertTrue(leases.valid("tabs", id));
+        leases.detach("tabs", id, second);
+        seconds = 12;
+        assertTrue(leases.valid("tabs", id));
+        seconds = 13;
+        assertFalse(leases.valid("tabs", id));
+        assertTrue(leases.available("tabs"));
     }
 }

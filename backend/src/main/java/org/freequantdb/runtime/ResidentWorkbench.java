@@ -1,6 +1,7 @@
 package org.freequantdb.runtime;
 
 import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.infrastructure.filesystem.DesktopFolders;
 import org.freequantdb.modules.publication.model.AuthoredPackage;
 import org.freequantdb.modules.workbench.service.CatalogEdits;
 import org.freequantdb.modules.planning.service.CatalogInspection;
@@ -220,7 +221,13 @@ public final class ResidentWorkbench {
             while (ancestor != null && !Files.exists(ancestor)) ancestor = ancestor.getParent();
             if (ancestor == null) throw new IllegalArgumentException("目录不可用。");
             Path target = ancestor.toRealPath().resolve(ancestor.relativize(path));
-            if (current.equals(target)) { root.select(); return Map.of("data_dir",root.path()); }
+            if (current.equals(target)) {
+                root.select();
+                var unchanged = new LinkedHashMap<String,Object>();
+                unchanged.put("data_dir", root.path());
+                unchanged.put("url", null);
+                return unchanged;
+            }
             if (current.startsWith(target) || target.startsWith(current))
                 throw new IllegalArgumentException("请选择独立的数据目录。");
             var next = runtime.open(target.toString(),null);
@@ -233,13 +240,21 @@ public final class ResidentWorkbench {
         }
     }
 
-    public Object layout() {
+    public Object desktop(boolean choose) {
+        return choose ? DesktopFolders.choose(Path.of(root.path())) : DesktopFolders.open(Path.of(root.path(), "data"));
+    }
+
+    public Object layout(boolean local) {
         var paths = new LinkedHashMap<String,Object>();
         for (String name : List.of("data","catalog","state","staging","imports","logs")) {
             Path path = Path.of(root.path(),Set.of("data","catalog").contains(name) ? "" : ".state",name);
             paths.put(name,Map.of("path",path.toString(),"exists",Files.isDirectory(path)));
         }
-        return Map.of("data_dir",root.path(),"paths",paths,"layout","current","format_version",2);
+        return Map.of("data_dir",root.path(),"paths",paths,"layout","current","format_version",2,
+                "storage_can_switch", local && System.getenv("FQDB_DATA_DIR") == null,
+                "default_data_dir", LocalRuntime.defaultDirectory(),
+                "desktop_choose", local && DesktopFolders.available(),
+                "desktop_open", local && DesktopFolders.canOpen());
     }
 
     public Object packageDetails(String path) {
@@ -361,14 +376,18 @@ public final class ResidentWorkbench {
     }
 
     public Object catalogRefresh(Map<String,Object> body) {
-        return root.refresh(body.get("source"));
+        var result = root.refresh(body.get("source"));
+        engine.inventoryChanged();
+        return result;
     }
 
     public Object catalogImport(Map<String,Object> body) {
         var args = request(body);
         args.put("source",body.get("source"));
         args.put("relative",body.get("relative"));
-        return services.asyncOperations().await(services.catalogEdits().catalogImportFiles(args)).get("value");
+        var result = services.asyncOperations().await(services.catalogEdits().catalogImportFiles(args)).get("value");
+        engine.inventoryChanged();
+        return result;
     }
 
     public Object verifyHash(String path) {
@@ -394,12 +413,15 @@ public final class ResidentWorkbench {
             args.put("dataset",body.get("dataset"));
             args.put("frequency",body.get("frequency"));
             args.put("ids",body.get("ids"));
-            var change = (preview ? services.asyncOperations().await(services.localPackageRemoval().previewPackages(args)) : services.asyncOperations().await(services.localPackageRemoval().deletePackages(args)));
-            if (!preview) {
+            var removal = services.localPackageRemoval();
+            if (preview) return services.asyncOperations().await(removal.previewPackages(args));
+            try {
+                return services.asyncOperations().await(removal.deletePackages(args));
+            } finally {
+                // A failed transaction may have detached native seeds before restoring the files.
                 engine.rescan = true;
-                services.overviewSnapshot().overviewInvalidate(args);
+                engine.inventoryChanged();
             }
-            return change;
         }
     }
 
@@ -407,7 +429,9 @@ public final class ResidentWorkbench {
         var args = request(body);
         args.put("source",body.get("source"));
         args.put("activate",true);
-        return services.asyncOperations().await(services.catalogSources().catalogRefresh(args)).get("value");
+        var result = services.asyncOperations().await(services.catalogSources().catalogRefresh(args)).get("value");
+        engine.inventoryChanged();
+        return result;
     }
 
     public Object editSource(Map<String,Object> body, boolean remove) {
@@ -451,8 +475,10 @@ public final class ResidentWorkbench {
     }
 
     public Object catalogDescribe(Map<String,Object> body) {
-        return services.asyncOperations().await(services.authoredPackage().publicationDescribe(Map.of("root",root.path(),"path",body.get("catalog_path"),
+        var result = services.asyncOperations().await(services.authoredPackage().publicationDescribe(Map.of("root",root.path(),"path",body.get("catalog_path"),
                 "source",body.get("input_path"),"creator","FreeQuantDB"))).get("value");
+        engine.inventoryChanged();
+        return result;
     }
 
     public Object configure(Map<String,Object> body) {
