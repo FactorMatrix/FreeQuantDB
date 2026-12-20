@@ -311,7 +311,7 @@
   "instrument_column": "instrument",
   "time_column": "disclosed_on",
   "provided_range": {
-    "start_date": "1990-12-31",
+    "start_date": "2005-01-01",
     "end_date": "2026-12-20"
   },
   "period_states": {
