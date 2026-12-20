@@ -56,10 +56,10 @@ function syncTimelineRange(strip) {
   range.title = name;
 }
 
-function timelineCell(row, level, title, yearAxis) {
+function timelineCell(row, level, title) {
   const units = row.coverage_timeline[level];
   if (!units.length) return `<td data-coverage-level="${level}"><span class="muted">—</span></td>`;
-  const axis = level === "year" ? yearAxis : units.map(({ period }) => period);
+  const axis = units.map(({ period }) => period);
 
   const byPeriod = new Map(units.map((unit) => [unit.period, unit]));
   const lastPeriod = units.at(-1).period;
@@ -227,10 +227,6 @@ export function bindOverviewCoverage(ctx, root) {
       renderMarkup(matrix, rows.length ? empty("没有匹配的数据集") : empty("暂无数据集", "更新磁力链接后可查看数据包覆盖。"));
       return;
     }
-    const firstYear = rows.reduce(
-      (first, row) => Math.min(first, Number(row.coverage_timeline.year[0]?.period || currentYear)), currentYear,
-    );
-    const yearAxis = Array.from({ length: currentYear - firstYear }, (_, i) => String(firstYear + i).padStart(4, "0"));
     renderMarkup(matrix, `<table class="coverage-matrix" id="coverage-matrix" aria-label="各数据集的年月日覆盖进度">
       <thead><tr><th class="coverage-row-name" scope="col">数据集</th>
       ${coverageLevels.map(([, title, period]) => `<th scope="col">${title}<span class="coverage-period-caption">（${period}）</span></th>`).join("")}</tr></thead>
@@ -242,7 +238,7 @@ export function bindOverviewCoverage(ctx, root) {
               <span class="coverage-row-meta">${esc(row.scope)}</span>
             </button>
           </th>
-          ${coverageLevels.map(([level, title]) => timelineCell(row, level, title, yearAxis)).join("")}
+          ${coverageLevels.map(([level, title]) => timelineCell(row, level, title)).join("")}
         </tr>`).join("")}</tbody></table>`);
     $$(".coverage-timeline", matrix).forEach((strip) => {
       strip.onscroll = () => syncTimelineRange(strip);
