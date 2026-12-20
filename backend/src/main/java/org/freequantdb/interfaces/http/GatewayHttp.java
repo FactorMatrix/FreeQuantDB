@@ -35,9 +35,15 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.stereotype.Controller;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.net.StandardProtocolFamily;
 import java.net.URI;
 import java.net.URLDecoder;
+import java.net.UnixDomainSocketAddress;
+import java.nio.ByteBuffer;
+import java.nio.channels.Channels;
+import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Files;
@@ -367,6 +373,7 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
                 if (name.equals("features") || name.equals("settings")) {
                     var result = new LinkedHashMap<String,Object>(gate.capabilities(
                             "Linux".equalsIgnoreCase(System.getProperty("os.name"))));
+                    if (seedControlSocket() != null) result.put("easytier_can_manage_seed", true);
                     if (name.equals("settings")) result.putAll(json.convertValue(workbench.settings(),OBJECT));
                     respond(request,x,new Reply(200,result));
                     return;
@@ -583,6 +590,13 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
             case "easytier_public_status" -> workbench.network().publicStatus(body);
             case "easytier_public_set" -> workbench.network().publicSet(body);
             case "easytier_public_refresh" -> workbench.network().publicRefresh(body);
+            case "easytier_seed_status" -> seedControl(Map.of("action", "status"));
+            case "easytier_seed_set" -> {
+                if (!(body.get("enabled") instanceof Boolean enabled)) {
+                    throw new IllegalArgumentException("Missing boolean enabled");
+                }
+                yield seedControl(Map.of("action", "set", "enabled", enabled));
+            }
             case "easytier_host_shared_auth" -> workbench.network().invitation(body, true);
             case "easytier_host_invite" -> workbench.network().invitation(body, false);
             case "easytier_host_status" -> workbench.network().hostStatus(body);
@@ -593,5 +607,34 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
             case "easytier_host_credential_revoke" -> workbench.network().credential(body, ResidentNetwork.Credential.REVOKE);
             default -> throw new IllegalArgumentException("Unknown action: " + name);
         };
+    }
+
+    private static Path seedControlSocket() {
+        String raw = System.getenv("FQDB_EASYTIER_ADMIN_SOCKET");
+        if (raw == null || raw.isBlank()) return null;
+        Path path = Path.of(raw.strip());
+        return Files.exists(path) ? path : null;
+    }
+
+    private Object seedControl(Map<String, Object> request) {
+        Path socket = seedControlSocket();
+        if (socket == null) throw new IllegalStateException("当前容器未接入组网做种控制。");
+        try (SocketChannel channel = SocketChannel.open(StandardProtocolFamily.UNIX)) {
+            channel.connect(UnixDomainSocketAddress.of(socket));
+            byte[] payload = (json.writeValueAsString(request) + "\n").getBytes(StandardCharsets.UTF_8);
+            ByteBuffer out = ByteBuffer.wrap(payload);
+            while (out.hasRemaining()) channel.write(out);
+            BufferedReader reader = new BufferedReader(Channels.newReader(channel, StandardCharsets.UTF_8));
+            String line = reader.readLine();
+            if (line == null || line.isBlank()) throw new IllegalStateException("无法管理公开组网，请稍后重试。");
+            Map<String, Object> reply = json.readValue(line, OBJECT);
+            if (!Boolean.TRUE.equals(reply.get("ok"))) {
+                Object error = reply.get("error");
+                throw new IllegalStateException(error instanceof String s && !s.isBlank() ? s : "无法管理公开组网，请稍后重试。");
+            }
+            return reply.get("status");
+        } catch (IOException error) {
+            throw new IllegalStateException("无法管理公开组网，请稍后重试。", error);
+        }
     }
 }

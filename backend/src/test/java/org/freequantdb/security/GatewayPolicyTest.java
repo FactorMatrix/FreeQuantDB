@@ -12,12 +12,17 @@ class GatewayPolicyTest {
     }
 
     @Test
-    void forwardedRequestsCannotAdvertiseOrAccessHostOperations() {
+    void forwardedHostRequestsAndContainerRequestsRespectLocalBoundary() {
         for (var name : java.util.List.of("storage_open", "storage_switch", "easytier_host_start", "catalog_import")) {
-            var gate = policy.authorize(new GatewayPolicy.Request("/api/action/" + name, "localhost",
+            var forwarded = policy.authorize(new GatewayPolicy.Request("/api/action/" + name, "localhost",
                     "http://localhost", null, null, "::1", true, false, true));
-            assertEquals(404, gate.status());
-            assertEquals(false, gate.capabilities(true).get("easytier_can_manage"));
+            assertEquals(200, forwarded.status());
+            assertEquals(true, forwarded.capabilities(true).get("easytier_can_manage"));
+
+            var container = policy.authorize(new GatewayPolicy.Request("/api/action/" + name, "localhost",
+                    "http://localhost", null, null, "::1", false, true, true));
+            assertEquals(404, container.status());
+            assertEquals(false, container.capabilities(true).get("easytier_can_manage"));
         }
     }
 

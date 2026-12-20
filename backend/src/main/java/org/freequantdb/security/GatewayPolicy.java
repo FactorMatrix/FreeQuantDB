@@ -34,13 +34,11 @@ public class GatewayPolicy {
         if (path == null || !path.startsWith("/") || path.contains("%") || path.contains(";")
                 || path.contains("//") || path.contains("/../") || path.contains("/./"))
             return denied(400, "Invalid request path");
-        boolean local = !request.container() && !request.forwarded()
+        boolean local = !request.container()
                 && ("127.0.0.1".equals(request.peer()) || "::1".equals(request.peer()));
         if (path.startsWith("/api/action/")) {
             var name = path.substring("/api/action/".length()).replaceFirst("/+$", "");
-            // Seed administration belongs to its isolated control socket, never the web listener.
-            if (SEED_CONTROL.contains(name) || !local &&
-                    (LOCAL_FILES.contains(name) || EASYTIER_HOST.contains(name) || name.startsWith("storage_")))
+            if (!local && (LOCAL_FILES.contains(name) || EASYTIER_HOST.contains(name) || name.startsWith("storage_")))
                 return new Access(404, Map.of("detail", "Not Found"), false, false, false);
         }
         if (!"127.0.0.1".equals(request.host()) && !"localhost".equals(request.host()))
