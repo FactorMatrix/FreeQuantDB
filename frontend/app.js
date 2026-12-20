@@ -82,7 +82,7 @@ function gatewayEnded(shutdownState) {
 
 function updateGateway(session) {
   if (gatewayClosed || sendingShutdown) return;
-  if (session.active) setConnection("本地服务在线", true);
+  if (session.active) setConnection(session.version ? `v${session.version} · 本地服务在线` : "本地服务在线", true);
   else gatewayEnded();
 }
 
