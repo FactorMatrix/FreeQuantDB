@@ -18,9 +18,7 @@
   "frequency": {
     "1d": "日线",
     "1m": "分钟线",
-    "balance-sheet": "资产负债表",
-    "cash-flow": "现金流量表",
-    "income-statement": "利润表",
+    "statement": "财务报表",
     "event": "证券信息"
   }
 }
