@@ -12,7 +12,7 @@ class GatewayPolicyTest {
     }
 
     @Test
-    void forwardedHostRequestsAndContainerRequestsRespectLocalBoundary() {
+    void forwardedContainerAndLanRequestsAllowLocalManagement() {
         for (var name : java.util.List.of("storage_open", "storage_switch", "easytier_host_start", "catalog_import")) {
             var forwarded = policy.authorize(new GatewayPolicy.Request("/api/action/" + name, "localhost",
                     "http://localhost", null, null, "::1", true, false, true));
@@ -21,8 +21,13 @@ class GatewayPolicyTest {
 
             var container = policy.authorize(new GatewayPolicy.Request("/api/action/" + name, "localhost",
                     "http://localhost", null, null, "::1", false, true, true));
-            assertEquals(404, container.status());
-            assertEquals(false, container.capabilities(true).get("easytier_can_manage"));
+            assertEquals(200, container.status());
+            assertEquals(true, container.capabilities(true).get("easytier_can_manage"));
+
+            var lan = policy.authorize(new GatewayPolicy.Request("/api/action/" + name, "100.126.208.69",
+                    "http://100.126.208.69:18787", null, null, "100.109.63.80", false, true, true));
+            assertEquals(200, lan.status());
+            assertEquals(true, lan.capabilities(true).get("easytier_can_manage"));
         }
     }
 
@@ -31,7 +36,7 @@ class GatewayPolicyTest {
         assertEquals(200, status("/healthz", false));
         assertEquals(401, status("/api/action/provider_start", false));
         assertEquals(200, status("/api/action/provider_start", true));
-        assertEquals(404, status("/api/action/catalog_import", true));
+        assertEquals(200, status("/api/action/catalog_import", true));
         assertEquals(400, status("/api/action/sample%20route", true));
         assertEquals(400, status("/api//action/sample", true));
     }

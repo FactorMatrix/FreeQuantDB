@@ -36,7 +36,7 @@ public final class ResidentNetwork implements AutoCloseable {
         this.root = root;
         String os = System.getProperty("os.name");
         String platform = os.startsWith("Windows") ? "win32" : os.equals("Linux") ? "linux" : "unknown";
-        supported = !"unknown".equals(platform) && !"1".equals(System.getenv("FQDB_CONTAINER"));
+        supported = !"unknown".equals(platform);
         var args = new HashMap<String,Object>();
         args.put("owner",owner);
         args.put("supported",supported);
