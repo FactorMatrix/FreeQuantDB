@@ -1,21 +1,21 @@
-# FreeQuantDB
+<h1 align="center">FreeQuantDB</h1>
 
-[![Java CI](https://img.shields.io/github/actions/workflow/status/FactorMatrix/FreeQuantDB/java-core.yml?branch=main&label=Java%20CI)](https://github.com/FactorMatrix/FreeQuantDB/actions/workflows/java-core.yml)
-[![Python CI](https://img.shields.io/github/actions/workflow/status/FactorMatrix/FreeQuantDB/python-compatibility.yml?branch=main&label=Python%20CI)](https://github.com/FactorMatrix/FreeQuantDB/actions/workflows/python-compatibility.yml)
-[![PyPI](https://img.shields.io/pypi/v/fqdb?logo=pypi)](https://pypi.org/project/fqdb/)
-[![Downloads](https://img.shields.io/pypi/dm/fqdb)](https://pypi.org/project/fqdb/)
-[![License](https://img.shields.io/github/license/FactorMatrix/FreeQuantDB)](https://github.com/FactorMatrix/FreeQuantDB/blob/main/LICENSE)
-[![Stars](https://img.shields.io/github/stars/FactorMatrix/FreeQuantDB)](https://github.com/FactorMatrix/FreeQuantDB/stargazers)
-[![Last commit](https://img.shields.io/github/last-commit/FactorMatrix/FreeQuantDB/main)](https://github.com/FactorMatrix/FreeQuantDB/commits/main/)
+<p align="center">
+  <a href="https://github.com/FactorMatrix/FreeQuantDB/actions"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/FactorMatrix/FreeQuantDB/python-compatibility.yml?branch=main&amp;label=CI"></a>
+  <a href="https://pypi.org/project/fqdb/"><img alt="PyPI" src="https://img.shields.io/pypi/v/fqdb?label=PyPI"></a>
+  <a href="https://pypi.org/project/fqdb/"><img alt="Downloads" src="https://img.shields.io/pypi/dm/fqdb?label=Downloads"></a>
+  <a href="https://github.com/FactorMatrix/FreeQuantDB/blob/main/LICENSE"><img alt="License" src="https://img.shields.io/github/license/FactorMatrix/FreeQuantDB?label=License"></a>
+  <a href="https://github.com/FactorMatrix/FreeQuantDB/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/FactorMatrix/FreeQuantDB?label=Stars&amp;color=dfb317"></a>
+</p>
 
-[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://github.com/FactorMatrix/FreeQuantDB/blob/main/docs/PYTHON_SUPPORT.md)
-[![Spring Boot](https://img.shields.io/badge/Spring%20Boot-Backend-6DB33F?logo=springboot&logoColor=white)](https://github.com/FactorMatrix/FreeQuantDB/blob/main/docs/JAVA_MIGRATION.md)
-[![Vue 3](https://img.shields.io/badge/Vue-3-42B883?logo=vuedotjs&logoColor=white)](https://github.com/FactorMatrix/FreeQuantDB/blob/main/docs/DASHBOARD.md)
-[![Parquet](https://img.shields.io/badge/Data-Parquet-50ABF1)](https://github.com/FactorMatrix/FreeQuantDB/blob/main/docs/MARKET_DATA.md)
-[![P2P](https://img.shields.io/badge/Distribution-P2P-orange)](https://github.com/FactorMatrix/FreeQuantDB)
-[![Docker](https://img.shields.io/badge/Docker-supported-2496ED?logo=docker&logoColor=white)](https://github.com/FactorMatrix/FreeQuantDB#三快速上手)
-[![MCP](https://img.shields.io/badge/MCP-supported-555555)](https://github.com/FactorMatrix/FreeQuantDB/blob/main/docs/AI_INTEGRATION.md)
-[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-lightgrey)](https://github.com/FactorMatrix/FreeQuantDB/blob/main/docs/PYTHON_SUPPORT.md)
+<p align="center">
+  <a href="https://github.com/FactorMatrix/FreeQuantDB/blob/main/docs/PYTHON_SUPPORT.md"><img alt="Python" src="https://img.shields.io/badge/Python-3.11%2B-3776AB"></a>
+  <a href="https://github.com/FactorMatrix/FreeQuantDB/blob/main/docs/JAVA_MIGRATION.md"><img alt="Backend" src="https://img.shields.io/badge/Backend-Spring%20Boot-6DB33F"></a>
+  <a href="https://github.com/FactorMatrix/FreeQuantDB/blob/main/docs/DASHBOARD.md"><img alt="Frontend" src="https://img.shields.io/badge/Frontend-Vue%203-42B883"></a>
+  <a href="https://github.com/FactorMatrix/FreeQuantDB/blob/main/docs/MARKET_DATA.md"><img alt="Data" src="https://img.shields.io/badge/Data-Parquet-007ec6"></a>
+  <a href="https://github.com/FactorMatrix/FreeQuantDB"><img alt="Distribution" src="https://img.shields.io/badge/Distribution-P2P-8957e5"></a>
+  <a href="https://github.com/FactorMatrix/FreeQuantDB/blob/main/docs/AI_INTEGRATION.md"><img alt="MCP" src="https://img.shields.io/badge/MCP-Supported-2ea44f"></a>
+</p>
 
 ## 一、项目介绍
 
