@@ -120,7 +120,7 @@ public class ParquetEvidenceService {
         Map<String, Object> evidence() {
             if (instruments == 0) throw new IllegalArgumentException("Parquet contains no usable instrument keys");
             if (counts.isEmpty()) return Map.of("instruments", instruments);
-            return Map.of("instruments", instruments, "trading_days", counts.size(),
+            return Map.of("instruments", instruments, "data_days", counts.size(),
                     "start_date", counts.firstKey(), "end_date", counts.lastKey());
         }
     }

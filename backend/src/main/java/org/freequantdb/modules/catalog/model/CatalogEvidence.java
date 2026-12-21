@@ -40,18 +40,54 @@ public final class CatalogEvidence {
                                     expected.get(key),
                                     observed.get(key)));
             coverage = (observed.containsKey("data_days") || observed.containsKey("trading_days")) ? "verified" : "pending";
-            for (String key : List.of("instruments", "data_days", "trading_days", "start_date", "end_date")) {
-                if (observed.containsKey(key) && expected.containsKey(key)
-                        && !Objects.equals(expected.get(key), observed.get(key))) {
-                    issues.add(
-                            issue(
-                                    path,
-                                    key,
-                                    "Parquet " + key + " differs",
-                                    expected.get(key),
-                                    observed.get(key)));
-                    coverage = "mismatch";
-                }
+            if (observed.containsKey("instruments") && expected.containsKey("instruments")
+                    && !Objects.equals(expected.get("instruments"), observed.get("instruments"))) {
+                issues.add(
+                        issue(
+                                path,
+                                "instruments",
+                                "Parquet instruments differs",
+                                expected.get("instruments"),
+                                observed.get("instruments")));
+                coverage = "mismatch";
+            }
+            Object expectedDays = expected.containsKey("data_days") ? expected.get("data_days") : expected.get("trading_days");
+            Object observedDays = observed.containsKey("data_days") ? observed.get("data_days") : observed.get("trading_days");
+            if (expectedDays != null && observedDays != null && !Objects.equals(expectedDays, observedDays)) {
+                issues.add(
+                        issue(
+                                path,
+                                "data_days",
+                                "Parquet data_days differs",
+                                expectedDays,
+                                observedDays));
+                coverage = "mismatch";
+            }
+            // In Catalog v6, expected start_date/end_date are full natural period bounds;
+            // observed start_date/end_date are the actual first/last record dates inside the file.
+            if (observed.get("start_date") instanceof String obsStart
+                    && expected.get("start_date") instanceof String expStart
+                    && obsStart.compareTo(expStart) < 0) {
+                issues.add(
+                        issue(
+                                path,
+                                "start_date",
+                                "Parquet start_date falls before package natural period",
+                                expStart,
+                                obsStart));
+                coverage = "mismatch";
+            }
+            if (observed.get("end_date") instanceof String obsEnd
+                    && expected.get("end_date") instanceof String expEnd
+                    && obsEnd.compareTo(expEnd) > 0) {
+                issues.add(
+                        issue(
+                                path,
+                                "end_date",
+                                "Parquet end_date falls after package natural period",
+                                expEnd,
+                                obsEnd));
+                coverage = "mismatch";
             }
             if (p.get("error") instanceof String error && !error.isEmpty()) {
                 issues.add(issue(path, "coverage", error, null, null));

@@ -150,4 +150,50 @@ class CatalogV6ProtocolTest {
                                 "row_date_runs", List.of(List.of("2026-12-01", 2), List.of("2026-12-03", 4))))));
         assertTrue(Set.of("202612").contains(ok.get("period")));
     }
+
+    @Test
+    void verifiesActualParquetDatesInsideV6NaturalPeriodBounds() {
+        var verified = org.freequantdb.modules.catalog.model.CatalogEvidence.verify(Map.of(
+                "path", "cn/etf/base/1d/2012/2012.parquet",
+                "read", "ok",
+                "expected", Map.of(
+                        "size_bytes", 1315852,
+                        "fields", List.of("instrument", "trading_date"),
+                        "rows", 10147,
+                        "instruments", 47,
+                        "data_days", 243,
+                        "start_date", "2012-01-01",
+                        "end_date", "2012-12-31"),
+                "observed", Map.of(
+                        "size_bytes", 1315852,
+                        "fields", List.of("instrument", "trading_date"),
+                        "rows", 10147,
+                        "instruments", 47,
+                        "data_days", 243,
+                        "start_date", "2012-01-04",
+                        "end_date", "2012-12-31")));
+        assertEquals("available", verified.get("local_status"));
+        assertEquals("verified", verified.get("coverage_status"));
+        assertTrue(((List<?>) verified.get("issues")).isEmpty());
+
+        var outside = org.freequantdb.modules.catalog.model.CatalogEvidence.verify(Map.of(
+                "path", "cn/etf/base/1d/2012/2012.parquet",
+                "read", "ok",
+                "expected", Map.of(
+                        "size_bytes", 1315852,
+                        "fields", List.of("instrument", "trading_date"),
+                        "rows", 10147,
+                        "data_days", 243,
+                        "start_date", "2012-01-01",
+                        "end_date", "2012-12-31"),
+                "observed", Map.of(
+                        "size_bytes", 1315852,
+                        "fields", List.of("instrument", "trading_date"),
+                        "rows", 10147,
+                        "data_days", 243,
+                        "start_date", "2011-12-31",
+                        "end_date", "2012-12-31")));
+        assertEquals("invalid", outside.get("local_status"));
+        assertEquals("mismatch", outside.get("coverage_status"));
+    }
 }
