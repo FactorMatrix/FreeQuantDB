@@ -95,7 +95,7 @@ class Client:
         return response.json()
 
     def call(self, action, args=None, timeout=120):
-        return self._retry_unaccepted(lambda: self._call_once(action, args, timeout))
+        return self._retry_unaccepted(lambda: self._call_once(action, args, timeout), read_only=action == "plan")
 
     def activate(self, *, explicit=False):
         return self.ensure()
@@ -116,11 +116,13 @@ class Client:
         return endpoint["url"] + "/?session=" + lease["session_id"]
 
     @staticmethod
-    def _retry_unaccepted(operation):
+    def _retry_unaccepted(operation, *, read_only=False):
         for attempt in range(2):
             try:
                 return operation()
-            except (httpx.ConnectError, _WorkerStopping) as exc:
+            except (httpx.ConnectError, httpx.RemoteProtocolError, _WorkerStopping) as exc:
+                if isinstance(exc, httpx.RemoteProtocolError) and not read_only:
+                    raise
                 # Connection failure occurs before dispatch. A worker can finish
                 # its idle shutdown between endpoint discovery and this POST.
                 # Timeouts/read failures may follow a mutation and never retry.
@@ -153,7 +155,7 @@ class Client:
         for attempt in range(2):
             try:
                 return self._get_once(path)
-            except (httpx.ConnectError, _WorkerStopping) as exc:
+            except (httpx.ConnectError, httpx.RemoteProtocolError, _WorkerStopping) as exc:
                 if attempt:
                     raise FQDBError("Worker stopped before accepting the read; retry the operation") from exc
                 time.sleep(0.1)

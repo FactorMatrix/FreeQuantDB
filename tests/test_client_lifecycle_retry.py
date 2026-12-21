@@ -154,3 +154,17 @@ def test_real_daemon_shutdown_rejects_stale_endpoint_without_remote_protocol_err
     finally:
         if client.endpoint() is not None:
             client.call("shutdown")
+
+
+def test_passive_read_retries_disconnected_worker(monkeypatch):
+    attempts = []
+
+    def handler(request):
+        attempts.append(request)
+        if len(attempts) == 1:
+            raise httpx.RemoteProtocolError("Worker disconnected")
+        return httpx.Response(200, json={"provider": False})
+
+    client = rpc_client(monkeypatch, handler)
+    assert client.get("/api/status") == {"provider": False}
+    assert len(attempts) == 2
