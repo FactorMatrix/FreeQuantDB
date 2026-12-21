@@ -222,3 +222,13 @@ def _catalog_frame(plan):
     if sort_cols:
         frame = frame.sort_values(sort_cols, kind="stable", ignore_index=True)
     return frame[plan["fields"]]
+
+
+def _load_qlib(**kwargs):
+    """Export FQDB data into Qlib's native binary format."""
+    from .bridge.exporters.qlib import export_qlib
+
+    return export_qlib(**kwargs)
+
+
+load.qlib = _load_qlib
