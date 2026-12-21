@@ -30,7 +30,11 @@ def test_spring_serves_workbench_assets_and_native_views_on_one_port(data_root):
             assert http.get("/static/app.js").headers["cache-control"] == "private, no-cache"
             assert http.get("/api/console/layout").json()["data_dir"] == str(data_root)
             assert http.get("/api/health").json()["status"] == "running"
-            restricted = http.post("/api/action/local_delete_preview", json={}, headers={"Via": "test-proxy"})
-            assert restricted.status_code == 404
+            direct = http.post("/api/action/local_delete_preview", json={})
+            proxied = http.post("/api/action/local_delete_preview", json={}, headers={"Via": "test-proxy"})
+            assert proxied.status_code == direct.status_code == 400
+            with httpx.Client(base_url=endpoint["url"], trust_env=False, timeout=10) as anonymous:
+                assert anonymous.post("/api/action/local_delete_preview", json={},
+                                      headers={"Via": "test-proxy"}).status_code == 401
     finally:
         client.call("shutdown")

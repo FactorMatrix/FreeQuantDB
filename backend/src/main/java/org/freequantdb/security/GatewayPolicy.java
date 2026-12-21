@@ -1,14 +1,11 @@
 package org.freequantdb.security;
 
 import java.util.Map;
-import java.util.Set;
 import org.springframework.stereotype.Service;
 
 /** Shared by local API clients and the workbench. Transports supply socket facts, never authorization decisions. */
 @Service
 public class GatewayPolicy {
-
-    private static final Set<String> SENSITIVE = Set.of("local_delete", "local_delete_preview", "catalog_describe", "catalog_import");
 
     private static boolean acceptedHost(String host) {
         if (host == null || host.isBlank()) return false;
@@ -41,12 +38,6 @@ public class GatewayPolicy {
                 || path.contains("//") || path.contains("/../") || path.contains("/./"))
             return denied(400, "Invalid request path");
         if (!acceptedHost(request.host())) return denied(403, "Untrusted host");
-        if (request.forwarded() && !Boolean.parseBoolean(System.getenv("FQDB_TRUST_PROXY"))
-                && path.startsWith("/api/action/")) {
-            String action = path.substring("/api/action/".length()).replaceFirst("/+$", "");
-            if (action.startsWith("storage_") || action.startsWith("easytier_") || SENSITIVE.contains(action))
-                return new Access(404, Map.of("detail", "Not Found"), false, false, false);
-        }
         boolean local = true;
         String origin = request.origin();
         if (origin != null && !origin.isEmpty() && !origin.equals(request.base()))

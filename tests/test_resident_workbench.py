@@ -86,8 +86,10 @@ def test_local_folder_selection_and_profile_secrets(empty_data_root):
         with httpx.Client(base_url=endpoint["url"], trust_env=False) as browser:
             assert browser.get("/").status_code == 200
             assert browser.post("/api/action/task", json={"operation": "resume"}).status_code == 400
-            assert browser.post("/api/action/storage_list", json={"path": str(root)},
-                                headers={"X-Forwarded-For": "127.0.0.1"}).status_code == 404
+            proxied = browser.post("/api/action/storage_list", json={"path": str(root)},
+                                   headers={"X-Forwarded-For": "127.0.0.1"})
+            assert proxied.status_code == 200
+            assert "data" in proxied.json()["directories"]
             assert browser.post("/api/action/storage_switch", json={"path": str(root / "data")}).status_code == 400
         assert "data" in client.call("storage_list", {"path": str(root)})["directories"]
         auth = {"network_name": "synthetic", "network_secret": "synthetic-shared-test"}
