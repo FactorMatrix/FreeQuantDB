@@ -1,5 +1,22 @@
 # FreeQuantDB
 
+[![Java CI](https://img.shields.io/github/actions/workflow/status/FactorMatrix/FreeQuantDB/java-core.yml?branch=main&label=Java%20CI)](https://github.com/FactorMatrix/FreeQuantDB/actions/workflows/java-core.yml)
+[![Python CI](https://img.shields.io/github/actions/workflow/status/FactorMatrix/FreeQuantDB/python-compatibility.yml?branch=main&label=Python%20CI)](https://github.com/FactorMatrix/FreeQuantDB/actions/workflows/python-compatibility.yml)
+[![PyPI](https://img.shields.io/pypi/v/fqdb?logo=pypi)](https://pypi.org/project/fqdb/)
+[![Downloads](https://img.shields.io/pypi/dm/fqdb)](https://pypi.org/project/fqdb/)
+[![License](https://img.shields.io/github/license/FactorMatrix/FreeQuantDB)](https://github.com/FactorMatrix/FreeQuantDB/blob/main/LICENSE)
+[![Stars](https://img.shields.io/github/stars/FactorMatrix/FreeQuantDB)](https://github.com/FactorMatrix/FreeQuantDB/stargazers)
+[![Last commit](https://img.shields.io/github/last-commit/FactorMatrix/FreeQuantDB/main)](https://github.com/FactorMatrix/FreeQuantDB/commits/main/)
+
+[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://github.com/FactorMatrix/FreeQuantDB/blob/main/docs/PYTHON_SUPPORT.md)
+[![Spring Boot](https://img.shields.io/badge/Spring%20Boot-Backend-6DB33F?logo=springboot&logoColor=white)](https://github.com/FactorMatrix/FreeQuantDB/blob/main/docs/JAVA_MIGRATION.md)
+[![Vue 3](https://img.shields.io/badge/Vue-3-42B883?logo=vuedotjs&logoColor=white)](https://github.com/FactorMatrix/FreeQuantDB/blob/main/docs/DASHBOARD.md)
+[![Parquet](https://img.shields.io/badge/Data-Parquet-50ABF1)](https://github.com/FactorMatrix/FreeQuantDB/blob/main/docs/MARKET_DATA.md)
+[![P2P](https://img.shields.io/badge/Distribution-P2P-orange)](https://github.com/FactorMatrix/FreeQuantDB)
+[![Docker](https://img.shields.io/badge/Docker-supported-2496ED?logo=docker&logoColor=white)](https://github.com/FactorMatrix/FreeQuantDB#三快速上手)
+[![MCP](https://img.shields.io/badge/MCP-supported-555555)](https://github.com/FactorMatrix/FreeQuantDB/blob/main/docs/AI_INTEGRATION.md)
+[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-lightgrey)](https://github.com/FactorMatrix/FreeQuantDB/blob/main/docs/PYTHON_SUPPORT.md)
+
 ## 一、项目介绍
 
 FreeQuantDB 是由[FactorMatrix社区](https://factormatrix.club/)维护的量化数据共享项目，致力于降低量化研究中的数据获取和维护成本。
