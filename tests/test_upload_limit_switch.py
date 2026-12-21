@@ -46,8 +46,8 @@ def test_active_download_lifts_the_cap_for_old_seeds_and_restores_saved_limit(da
                 },
                 str(year),
                 {
-                    "start_date": f"{year}-01-05",
-                    "end_date": f"{year}-01-05",
+                    "start_date": f"{year}-01-01",
+                    "end_date": f"{year}-12-31",
                     "rows": 1,
                     "instruments": 1,
                     "data_days": 1,
