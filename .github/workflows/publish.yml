@@ -63,7 +63,7 @@ jobs:
           version = project['version']
           assert project['name'] == 'fqdb' and os.environ['GITHUB_REF_NAME'] == f'v{version}'
           assert ElementTree.parse('backend/pom.xml').getroot().findtext('{*}version') == version
-          installer = Path("install.sh").read_text()
+          installer = Path("install.sh").read_text(encoding="utf-8")
           assert f'version="{version}"' in installer
           digest = hashlib.sha256(Path("compose.yaml").read_bytes().replace(b"\r\n", b"\n")).hexdigest()
           assert f'compose_sha256="{digest}"' in installer
