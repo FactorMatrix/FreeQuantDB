@@ -225,6 +225,18 @@ function showError(error) {
   if (gatewayClosed || error.name === "AbortError") return;
   let message = error.message || String(error);
   if (
+    error instanceof TypeError &&
+    /failed to fetch|load failed|networkerror/i.test(message)
+  )
+    message = "无法连接到服务，请检查服务是否正在运行后重试。";
+  else if (
+    error instanceof TypeError ||
+    error instanceof ReferenceError ||
+    error instanceof RangeError ||
+    error instanceof SyntaxError
+  )
+    message = "页面渲染或数据格式异常，请刷新重试；若仍出现请反馈问题详情。";
+  else if (
     message.includes("Missing=") ||
     message.includes("needs verification") ||
     message.includes("Record gaps=")

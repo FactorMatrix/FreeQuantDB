@@ -137,7 +137,10 @@ export async function mountTransferSettings(ctx, view) {
       : uploadLimit === 0 ? "设置上传总限速后，优先级参与带宽分配。" : "";
     $("#priority-note", view).textContent = priorityNote + "规则变更在节点重连后生效。";
 
-    const issues = [...provision.issues, ...current.provider_issues];
+    const issues = [
+      ...(Array.isArray(provision?.issues) ? provision.issues : []),
+      ...(Array.isArray(current.provider_issues) ? current.provider_issues : []),
+    ];
     const uniqueIssues = [...new Map(issues.map((issue) => [
       `${issue.entry?.info_hash || issue.file || ""}/${issue.reason}`,
       issue,

@@ -140,7 +140,7 @@ public final class ForegroundTransfer {
         ResidentNetwork network;
         Long providerParent;
         boolean rescan;
-        Map<String,Object> provision = Map.of("status","stopped");
+        Map<String,Object> provision = Map.of("status","stopped","issues",List.of());
         List<?> issues = List.of();
         private final Set<String> pending = new LinkedHashSet<>();
         private long connect;
@@ -223,6 +223,7 @@ public final class ForegroundTransfer {
             var stopped = new LinkedHashMap<String,Object>();
             stopped.put("status", "stopped");
             stopped.put("message", "本次做种已结束。");
+            stopped.put("issues", List.of());
             if (provision.get("eligible") instanceof Number count) stopped.put("eligible", count);
             provision = Map.copyOf(stopped);
             publishSharing();

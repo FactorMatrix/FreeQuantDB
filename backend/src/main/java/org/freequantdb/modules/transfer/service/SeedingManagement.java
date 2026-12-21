@@ -81,7 +81,7 @@ public class SeedingManagement {
 
     private static Object foreground(Map<String, Object> args) {
         if (Boolean.TRUE.equals(args.get("closed"))) {
-            return Map.of("status", "stopped", "message", "本次前台做种已结束。");
+            return Map.of("status", "stopped", "message", "本次前台做种已结束。", "issues", List.of());
         }
         return Boolean.TRUE.equals(args.get("enabled")) && args.get("parent") != null
                 && args.get("parent").equals(args.get("owner"));
