@@ -7,7 +7,7 @@
   "daily_rows" : {
     "2026-12-07" : 3
   },
-  "size_bytes" : 1903,
-  "sha256" : "0b6126367103cba7b22e19476680e7ec1894cedeade92d9c60e68e3731c80740",
-  "magnet" : "magnet:?xt=urn:btih:b4e646aa02027824b97e6be86ed27f8080503702&dn=20261207.parquet"
+  "size_bytes" : 1542,
+  "sha256" : "609c427df3e7aa0b08e3254be615ea133d6cf85a30eac071546c43a49ac7c64f",
+  "magnet" : "magnet:?xt=urn:btih:ec8901d58ee7798c9c54edc335f3af83304c8bdc&dn=20261207.parquet"
 }
