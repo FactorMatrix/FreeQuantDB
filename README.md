@@ -79,7 +79,7 @@ fqdb subscribe cn/stock/base/1d --download
 
 <table>
 <thead>
-<tr><th>产品</th><th>数据类型</th><th>数据集</th><th>频率</th><th>开始时间&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</th><th>包含字段</th><th>备注</th></tr>
+<tr><th>产品</th><th>数据类型</th><th>数据集</th><th>频率</th><th>开始时间&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</th><th>包含字段</th><th>备注&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</th></tr>
 </thead>
 <tbody>
 <tr><td rowspan="4"><code>stock</code></td><td rowspan="2"><code>base</code></td><td><a href="catalog/cn/stock/base/1d/index.json"><code>cn/stock/base</code></a></td><td>1d</td><td>2005-01-04</td><td>开高低收、<br>成交量/额、<br>前收、<br>涨跌停价</td><td>持续更新ing</td></tr>
