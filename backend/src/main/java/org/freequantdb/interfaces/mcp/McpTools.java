@@ -2,6 +2,7 @@ package org.freequantdb.interfaces.mcp;
 
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.modules.catalog.service.CatalogSelection;
+import org.freequantdb.modules.catalog.service.DatasetSchemaService;
 import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
 import org.freequantdb.modules.workbench.service.LocalCatalogScan;
 import org.freequantdb.modules.query.service.SdkAliases;
@@ -24,6 +25,7 @@ import java.util.*;
 final class McpTools {
     private final AsyncOperations asyncOperations;
     private final CatalogSelection catalogSelection;
+    private final DatasetSchemaService datasetSchemaService;
     private final InventoryQueryStorage inventoryQueryStorage;
     private final LocalCatalogScan localCatalogScan;
     private final SdkAliases sdkAliases;
@@ -39,6 +41,7 @@ final class McpTools {
     McpTools(LocalRuntime runtime, TransferWait waits, ForegroundTransfer foreground,
             AsyncOperations asyncOperations,
             CatalogSelection catalogSelection,
+            DatasetSchemaService datasetSchemaService,
             InventoryQueryStorage inventoryQueryStorage,
             LocalCatalogScan localCatalogScan,
             SdkAliases sdkAliases,
@@ -46,6 +49,7 @@ final class McpTools {
             SdkRequests sdkRequests) {
         this.asyncOperations = asyncOperations;
         this.catalogSelection = catalogSelection;
+        this.datasetSchemaService = datasetSchemaService;
         this.inventoryQueryStorage = inventoryQueryStorage;
         this.localCatalogScan = localCatalogScan;
         this.sdkAliases = sdkAliases;
@@ -68,10 +72,7 @@ final class McpTools {
         return switch (name) {
             case "status" -> status(root);
             case "list_datasets" -> datasets(root);
-            case "dataset_schema" -> {
-                String id = ((String) sdkAliases.schemaId(Map.of("root",root.path(), "dataset",args.get("dataset"))));
-                yield asyncOperations.await(sdkMarket.sdkSchema(Map.of("root",root.path(),"dataset",id))).get("value");
-            }
+            case "dataset_schema" -> datasetSchema(root, args);
             case "catalog_entries" -> entries(root, args);
             case "refresh_catalog" -> refresh(root, args);
             case "load_market_data", "download_market_data" -> market(root, args, name.equals("load_market_data"));
@@ -97,6 +98,38 @@ final class McpTools {
             value.put("active_entries_count",entries.size());
         }
         return value;
+    }
+
+    private Object datasetSchema(Root root, Map<String, Object> args) {
+        Object rawDataset = args.get("dataset");
+        String id = ((String) sdkAliases.schemaId(Map.of("root", root.path(), "dataset", rawDataset)));
+        Object raw = asyncOperations.await(sdkMarket.sdkSchema(Map.of("root", root.path(), "dataset", id))).get("value");
+        if (!(raw instanceof Map<?, ?> base)) {
+            return raw;
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        base.forEach((k, v) -> out.put(String.valueOf(k), v));
+        // Resolve optional schema.json v1 + state.json v2 when a 4-segment catalog scope is available.
+        String scope = null;
+        if (rawDataset instanceof String s && s.split("/", -1).length == 4) {
+            scope = s;
+        } else if (out.get("frequencies") instanceof List<?> freqs && !freqs.isEmpty() && id.split("/", -1).length == 3) {
+            scope = id + "/" + freqs.get(0);
+        }
+        if (scope != null && scope.split("/", -1).length == 4) {
+            List<String> fieldNames = out.get("fields") instanceof Map<?, ?> fm
+                    ? fm.keySet().stream().map(String::valueOf).toList()
+                    : List.of();
+            Map<String, String> physicalTypes = new LinkedHashMap<>();
+            if (out.get("fields") instanceof Map<?, ?> fm) {
+                fm.forEach((k, v) -> {
+                    if (k != null && v instanceof String type) physicalTypes.put(String.valueOf(k), type);
+                });
+            }
+            out.put("schema_definition", datasetSchemaService.resolve(
+                    java.nio.file.Path.of(root.path()), scope, fieldNames, physicalTypes));
+        }
+        return out;
     }
 
     private Object datasets(Root root) throws IOException {
