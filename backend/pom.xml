@@ -74,7 +74,7 @@
         </dependency>
         <dependency>
             <groupId>org.slf4j</groupId>
-            <artifactId>slf4j-nop</artifactId>
+            <artifactId>slf4j-simple</artifactId>
             <scope>runtime</scope>
         </dependency>
         <dependency>
@@ -205,7 +205,19 @@
     <build>
         <resources>
             <resource><directory>src/main/resources</directory></resource>
-            <resource><directory>../frontend</directory><targetPath>workbench</targetPath></resource>
+            <resource>
+                <directory>../frontend</directory>
+                <targetPath>workbench</targetPath>
+                <includes>
+                    <include>index.html</include>
+                    <include>assets/**</include>
+                    <include>*.png</include>
+                    <include>*.woff2</include>
+                    <include>*.svg</include>
+                    <include>*.txt</include>
+                    <include>vendor/*.txt</include>
+                </includes>
+            </resource>
             <resource>
                 <directory>../skills/fqdb</directory>
                 <includes><include>SKILL.md</include></includes>

@@ -39,13 +39,13 @@ def console(client, view, **params):
 
 def test_workbench_revalidates_assets_and_compresses_large_summaries(console_client):
     client, _ = console_client
-    asset = client.get("/static/app.js", headers={"Accept-Encoding": "gzip"})
+    asset = client.get("/static/icons.svg", headers={"Accept-Encoding": "gzip"})
     assert asset.status_code == 200 and asset.headers["content-encoding"] == "gzip"
     assert asset.headers["cache-control"] == "private, no-cache"
-    cached = client.get("/static/app.js", headers={"If-None-Match": asset.headers["etag"]})
+    cached = client.get("/static/icons.svg", headers={"If-None-Match": asset.headers["etag"]})
     assert cached.status_code == 304 and cached.content == b""
     assert cached.headers["vary"] == "Accept-Encoding"
-    part = client.get("/static/app.js", headers={"Range": "bytes=0-15", "Accept-Encoding": "gzip"})
+    part = client.get("/static/icons.svg", headers={"Range": "bytes=0-15", "Accept-Encoding": "gzip"})
     assert part.status_code == 206 and part.content == asset.content[:16] and "content-encoding" not in part.headers
     path = "/api/console/summary?include_runtime=false"
     plain = client.get(path, headers={"Accept-Encoding": "gzip;q=0, identity"})

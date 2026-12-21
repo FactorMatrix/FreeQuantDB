@@ -194,6 +194,16 @@ public class TaskStorage {
                 connection -> inventory.resolve(connection, entry(args)).entry());
     }
 
+    /** Each preview must see the same revision snapshot across all selected packages. */
+    public List<Map<String,Object>> validateEntries(String database, List<Map<String,Object>> entries) {
+        if (entries.isEmpty()) return List.of();
+        return SqliteAccess.transaction(database, true, connection -> {
+            var resolved = new ArrayList<Map<String,Object>>(entries.size());
+            for (var entry : entries) resolved.add(inventory.resolve(connection, entry).entry());
+            return resolved;
+        });
+    }
+
     @SdkOperation("storage.inventory_write")
     public Object inventoryWrite(Map<String, Object> args) {
         return SqliteAccess.transaction(args.get("path"), false,
@@ -282,6 +292,122 @@ public class TaskStorage {
             }
         }
         return decisions;
+    }
+
+    public record TaskPage(List<Map<String,Object>> rows, List<Map<String,Object>> groups,
+                           Map<String,Integer> counts, int total) {}
+    private record GroupKey(String dataset, String frequency, String month) {}
+    private static final class Totals {
+        int count, subscriptions;
+        long size, weight;
+        double progress, weighted;
+        boolean known = true;
+        final Map<String,Integer> counts = new LinkedHashMap<>();
+
+        void add(ResultSet row) throws SQLException {
+            int amount = row.getInt("amount");
+            count += amount;
+            counts.put(row.getString("state"), amount);
+            subscriptions += row.getInt("subscriptions");
+            progress += row.getDouble("fractions");
+            known &= amount == row.getInt("sized");
+            weight += row.getLong("weight");
+            size += row.getLong("bytes_total");
+            weighted += row.getDouble("weighted");
+        }
+
+        Map<String,Object> report(GroupKey key) {
+            var result = new LinkedHashMap<String,Object>();
+            result.put("dataset",key.dataset());
+            result.put("frequency",key.frequency());
+            result.put("month",key.month());
+            result.put("total",count);
+            result.put("subscription_tasks",subscriptions);
+            result.put("counts",counts);
+            result.put("size",known ? size : null);
+            result.put("progress",known ? weighted / weight : progress / count);
+            return result;
+        }
+    }
+
+    /** Aggregate scalar columns and page full JSON in the same SQLite snapshot. */
+    public TaskPage page(String path, List<?> authorized, Map<String,Object> filters, long offset, int limit) {
+        return SqliteAccess.transaction(path, true, connection -> {
+            var parameters = new ArrayList<Object>();
+            parameters.add(mapper.writeValueAsString(DownloadManagement.workStates()));
+            parameters.add(mapper.writeValueAsString(authorized));
+            String sql = """
+                    WITH visible AS (
+                        SELECT id,updated_at,progress,
+                            CASE WHEN status IN (SELECT value FROM json_each(?))
+                                AND id NOT IN (SELECT value FROM json_each(?)) THEN 'paused' ELSE status END AS state,
+                            json_extract(body,'$.entry.dataset') AS dataset,
+                            json_extract(body,'$.entry.frequency') AS frequency,
+                            json_extract(body,'$.origin') AS origin,
+                            coalesce(json_extract(body,'$.entry.size'),json_extract(metrics,'$.native_size')) AS bytes,
+                            CASE WHEN json_extract(body,'$.entry.period_kind')='year'
+                                THEN json_extract(body,'$.entry.period')
+                                ELSE coalesce(nullif(substr(json_extract(body,'$.entry.trading_date'),1,7),''),'—') END AS period
+                        FROM tasks WHERE NOT EXISTS (SELECT 1 FROM hidden_task_history h WHERE h.id=tasks.id)
+                    ), selected AS (SELECT * FROM visible WHERE 1
+                    """;
+            for (String field : List.of("dataset","frequency","status","exact_month","month")) {
+                if (!(filters.get(field) instanceof String value) || value.isEmpty()) continue;
+                sql += switch (field) {
+                    case "dataset" -> " AND dataset=?";
+                    case "frequency" -> " AND frequency=?";
+                    case "status" -> " AND state=?";
+                    case "exact_month" -> " AND period=?";
+                    default -> " AND instr(period,?)=1";
+                };
+                parameters.add(value);
+            }
+            if ("active".equals(filters.get("status_group"))) {
+                sql += " AND state NOT IN (SELECT value FROM json_each(?))";
+                parameters.add(mapper.writeValueAsString(DownloadManagement.finishedStates()));
+            }
+            sql += ") ";
+            var groups = new LinkedHashMap<GroupKey,Totals>();
+            var counts = new LinkedHashMap<String,Integer>();
+            int total = 0;
+            // Preserve first-seen group order without shipping every task across JDBC.
+            try (var query = connection.prepareStatement(sql + """
+                    , ranked AS (
+                        SELECT *, row_number() OVER (ORDER BY updated_at DESC,id) AS position FROM selected
+                    )
+                    SELECT dataset, frequency, period, state, count(*) AS amount,
+                           sum(origin='subscription') AS subscriptions, count(bytes) AS sized,
+                           sum(bytes) AS bytes_total, sum(max(1,bytes)) AS weight,
+                           sum(progress) AS fractions, sum(progress * max(1,bytes)) AS weighted
+                    FROM ranked GROUP BY dataset, frequency, period, state ORDER BY min(position)
+                    """)) {
+                for (int i=0; i<parameters.size(); i++) query.setObject(i+1,parameters.get(i));
+                try (var rows = query.executeQuery()) {
+                    while (rows.next()) {
+                        var key = new GroupKey(rows.getString("dataset"), rows.getString("frequency"), rows.getString("period"));
+                        groups.computeIfAbsent(key, ignored -> new Totals()).add(rows);
+                        int amount = rows.getInt("amount");
+                        counts.merge(rows.getString("state"),amount,Integer::sum);
+                        total += amount;
+                    }
+                }
+            }
+            var items = new ArrayList<Map<String,Object>>();
+            if (offset < total) {
+                try (var query = connection.prepareStatement(sql + """
+                        SELECT * FROM tasks WHERE id IN (SELECT id FROM selected ORDER BY updated_at DESC,id LIMIT ? OFFSET ?)
+                        ORDER BY updated_at DESC,id
+                        """)) {
+                    parameters.add(limit);
+                    parameters.add(offset);
+                    for (int i=0; i<parameters.size(); i++) query.setObject(i+1,parameters.get(i));
+                    try (var rows = query.executeQuery()) {
+                        while (rows.next()) items.add(record(rows));
+                    }
+                }
+            }
+            return new TaskPage(items,groups.entrySet().stream().map(g -> g.getValue().report(g.getKey())).toList(),counts,total);
+        });
     }
 
     private Object query(Connection connection, Query operation, Map<String, Object> args)

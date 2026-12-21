@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import atexit
 import os
+from threading import Lock
 import time
 
 import httpx
@@ -10,6 +12,37 @@ import httpx
 from ..config import Config
 from ..util import FQDBError
 from fqdb.backend.spring import manage, wait_native_job
+
+
+_pool_lock = Lock()
+_pool = None
+_pool_factory = None
+
+
+def _http():
+    global _pool, _pool_factory
+    with _pool_lock:
+        if _pool is None or _pool_factory is not httpx.Client:
+            if _pool is not None:
+                _pool.close()
+            _pool_factory = httpx.Client
+            _pool = httpx.Client(trust_env=False, limits=httpx.Limits(max_keepalive_connections=8))
+        return _pool
+
+
+@atexit.register
+def _close_pool():
+    if _pool is not None:
+        _pool.close()
+
+
+def _after_fork():
+    global _pool, _pool_lock
+    _pool, _pool_lock = None, Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_after_fork)
 
 
 class _WorkerStopping(FQDBError):
@@ -52,12 +85,10 @@ class Client:
 
     @staticmethod
     def _post(endpoint, action, args, timeout):
-        with httpx.Client(trust_env=False, timeout=timeout) as c:
-            response = c.post(
-                endpoint["url"] + "/api/action/" + action,
-                json=args,
-                headers={"Authorization": "Bearer " + endpoint["token"]},
-            )
+        response = _http().post(
+            endpoint["url"] + "/api/action/" + action, timeout=timeout, json=args,
+            headers={"Authorization": "Bearer " + endpoint["token"]},
+        )
         _check_stopping(response)
         if not response.is_success:
             raise FQDBError(response.text)
@@ -81,7 +112,8 @@ class Client:
         return self._retry_unaccepted(request)
 
     def start_gateway(self, port=0, *, persistent=False):
-        return self.ensure(port=port)["url"]
+        endpoint, lease = self.open_gateway(port=port, persistent=persistent)
+        return endpoint["url"] + "/?session=" + lease["session_id"]
 
     @staticmethod
     def _retry_unaccepted(operation):
@@ -111,8 +143,8 @@ class Client:
 
     @staticmethod
     def _get(endpoint, path):
-        with httpx.Client(trust_env=False, timeout=30) as c:
-            response = c.get(endpoint["url"] + path, headers={"Authorization": "Bearer " + endpoint["token"]})
+        response = _http().get(endpoint["url"] + path, timeout=30,
+                               headers={"Authorization": "Bearer " + endpoint["token"]})
         _check_stopping(response)
         response.raise_for_status()
         return response.json()

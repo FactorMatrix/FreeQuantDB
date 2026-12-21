@@ -22,6 +22,7 @@ main() {
     source_dir="$install_dir/source"
     version="0.2.4"
     published_image="ghcr.io/factormatrix/freequantdb:$version"
+    compose_sha256="1f395b0ca1d3ebb8686298897d76fe61d2621df99e8fd4f7bcd4de94543fdb76"
     release_url="https://github.com/FactorMatrix/FreeQuantDB/releases/download/v$version"
     lock_dir="$install_dir/.install-lock"
     work_dir=""
@@ -42,6 +43,11 @@ main() {
         work_dir="$(mktemp -d "$install_dir/.install.XXXXXX")"
         curl -fsSL "https://raw.githubusercontent.com/FactorMatrix/FreeQuantDB/v$version/compose.yaml" \
             -o "$work_dir/compose.yaml"
+        if command -v sha256sum >/dev/null; then
+            printf '%s  %s\n' "$compose_sha256" "$work_dir/compose.yaml" | sha256sum -c -
+        else
+            printf '%s  %s\n' "$compose_sha256" "$work_dir/compose.yaml" | shasum -a 256 -c -
+        fi
         mkdir -p -- "$source_dir"
         mv -- "$work_dir/compose.yaml" "$source_dir/compose.yaml"
     fi
@@ -54,6 +60,10 @@ main() {
     compose=(docker compose -p "$project_name")
     if [[ -f "$install_dir/.env" ]]; then
         compose+=(--env-file "$install_dir/.env")
+    fi
+    # Respect a custom image in the installation environment or its .env.
+    if [[ ! -f "$install_dir/.env" ]] || ! grep -Eq '^[[:space:]]*(export[[:space:]]+)?FQDB_IMAGE[[:space:]]*=' "$install_dir/.env"; then
+        export FQDB_IMAGE="${FQDB_IMAGE:-$published_image}"
     fi
     compose+=(-f "$source_dir/compose.yaml")
     if [[ "$("${compose[@]}" config --images fqdb)" == "$published_image" ]]; then
@@ -84,7 +94,7 @@ main() {
         fi
         "${compose[@]}" up -d --pull never --no-build --wait
     else
-        "${compose[@]}" up -d --wait
+        "${compose[@]}" up -d --no-build --wait
     fi
     printf 'FreeQuantDB 已启动。请打开下方的管理地址。\n'
     "${compose[@]}" exec -T fqdb fqdb gateway --url-only </dev/null

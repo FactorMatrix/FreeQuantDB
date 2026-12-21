@@ -37,6 +37,13 @@ public class MarketFileQualityService {
     private final MinuteDayIndex minuteIndex;
     private final AsyncOperations jobs;
     private final ExecutorService readers = Executors.newFixedThreadPool(2);
+    private final java.util.concurrent.ScheduledExecutorService reaper =
+            Executors.newSingleThreadScheduledExecutor(r -> {
+                var thread = new Thread(r, "fqdb-inspection-reaper");
+                thread.setDaemon(true);
+                return thread;
+            });
+    private boolean reaping;
     private final Map<String, Inspection> active = new ConcurrentHashMap<>();
 
     public MarketFileQualityService(ObjectMapper mapper, MinuteDayIndex minuteIndex, AsyncOperations jobs) {
@@ -70,6 +77,7 @@ public class MarketFileQualityService {
     }
 
     @PreDestroy void close() {
+        reaper.shutdownNow();
         readers.shutdownNow();
         active.values().forEach(file -> {
             try { file.close(); }
@@ -88,7 +96,13 @@ public class MarketFileQualityService {
             return Map.of("unindexed", true);
         }
         String id = UUID.randomUUID().toString();
-        active.put(id, file);
+        synchronized (this) {
+            if (!reaping) {
+                reaper.scheduleWithFixedDelay(this::expire, 1, 1, java.util.concurrent.TimeUnit.MINUTES);
+                reaping = true;
+            }
+            active.put(id, file);
+        }
         return Map.of("id", id);
     }
 
@@ -106,10 +120,30 @@ public class MarketFileQualityService {
         }
     }
 
+    private void expire() {
+        long now = System.nanoTime();
+        active.forEach((id, file) -> {
+            synchronized (file) {
+                if (now - file.lastUse < java.util.concurrent.TimeUnit.MINUTES.toNanos(10)) return;
+                if (active.remove(id, file)) try { file.close(); }
+                catch (IOException error) { error.printStackTrace(System.err); }
+            }
+        });
+    }
+
     private Map<String, Object> existing(Map<String, Object> args) throws IOException {
         var file = active.get((String) args.get("id"));
         if (file == null) throw new IllegalArgumentException("Unknown market file inspection");
-        return file.next(Path.of((String) args.get("output")));
+        synchronized (file) {
+            try {
+                var result = file.next(Path.of((String) args.get("output")));
+                if (Boolean.TRUE.equals(result.get("complete")) && active.remove((String)args.get("id"), file))
+                    file.close();
+                return result;
+            } finally {
+                file.lastUse = System.nanoTime();
+            }
+        }
     }
 
     private record Bounds(MarketDayQuality.Key first, MarketDayQuality.Key last) {}
@@ -136,6 +170,7 @@ public class MarketFileQualityService {
         private Row pending;
         private MarketDayQuality.Key previousDaily;
         private boolean closed;
+        private long lastUse = System.nanoTime();
 
         Inspection(Request request, MinuteDayIndex minuteIndex) throws IOException {
             in = request;

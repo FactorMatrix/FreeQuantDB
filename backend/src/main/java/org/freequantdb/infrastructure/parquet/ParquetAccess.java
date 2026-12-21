@@ -32,6 +32,8 @@ public final class ParquetAccess {
     private static final long FOOTER_AGE_NANOS = Duration.ofSeconds(20).toNanos();
     private static final LinkedHashMap<Stamp, Footer> FOOTERS = new LinkedHashMap<>(16, .75f, true);
 
+    private static final Map<String,List<Field>> SCHEMAS = new LinkedHashMap<>(16, .75f, true);
+
     private record Footer(ParquetMetadata metadata, long addedAt) {}
 
     private static ParquetMetadata cached(Stamp stamp) {
@@ -63,7 +65,7 @@ public final class ParquetAccess {
             if (stamp.key() != null && opened.getRowGroups().size() < 2048) {
                 synchronized (FOOTERS) {
                     FOOTERS.put(stamp, new Footer(opened.getFooter(), System.nanoTime()));
-                    if (FOOTERS.size() > 24) FOOTERS.remove(FOOTERS.keySet().iterator().next());
+                    if (FOOTERS.size() > 256) FOOTERS.remove(FOOTERS.keySet().iterator().next());
                 }
             }
             return opened;
@@ -99,8 +101,17 @@ public final class ParquetAccess {
     public static List<Field> arrowSchema(FileMetaData meta) throws IOException {
         String raw = meta.getKeyValueMetaData().get("ARROW:schema");
         if (raw == null) return null;
+        synchronized (SCHEMAS) {
+            var cached = SCHEMAS.get(raw);
+            if (cached != null) return cached;
+        }
         try (var stream = new ReadChannel(Channels.newChannel(new ByteArrayInputStream(Base64.getDecoder().decode(raw))))) {
-            return MessageSerializer.deserializeSchema(stream).getFields();
+            var fields = List.copyOf(MessageSerializer.deserializeSchema(stream).getFields());
+            if (raw.length() <= 65536) synchronized (SCHEMAS) {
+                SCHEMAS.put(raw, fields);
+                if (SCHEMAS.size() > 128) SCHEMAS.remove(SCHEMAS.keySet().iterator().next());
+            }
+            return fields;
         } catch (RuntimeException error) {
             throw new IOException("Invalid Arrow schema embedded in Parquet", error);
         }

@@ -152,7 +152,7 @@ public class FileOperations {
         try { digest = MessageDigest.getInstance("SHA-256"); }
         catch (NoSuchAlgorithmException error) { throw new IllegalStateException(error); }
         try (var input = Files.newInputStream(path)) {
-            byte[] buffer = new byte[1024 * 1024];
+            byte[] buffer = new byte[(int)Math.max(1, Math.min(65536, Files.size(path)))];
             for (int n; (n = input.read(buffer)) != -1;) if (n > 0) digest.update(buffer, 0, n);
         }
         return digest.digest();

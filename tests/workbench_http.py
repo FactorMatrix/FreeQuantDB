@@ -21,7 +21,7 @@ class Resident:
         url = self.client.ensure()["url"]
         http = httpx.Client(base_url=url, trust_env=False, timeout=20, follow_redirects=True)
         self._browsers.append(http)
-        http.get("/").raise_for_status()
+        http.get(self.client.start_gateway()).raise_for_status()
         return http
 
     def close(self):

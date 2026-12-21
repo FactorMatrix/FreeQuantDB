@@ -28,7 +28,7 @@ def test_authenticated_workbench_task_controls_and_integrity(data_root):
         assert receiver.ensure() == endpoint
         with httpx.Client(base_url=endpoint["url"], trust_env=False, timeout=15) as browser:
             assert browser.get("/api/status").status_code == 401
-            assert browser.get("/").status_code == 200
+            assert browser.get(receiver.start_gateway(), follow_redirects=True).status_code == 200
             assert browser.get("/api/status").status_code == 200
             assert browser.post("/api/action/shutdown", json={}, headers={"Origin": "https://example.org"}).status_code == 403
             scope = {"dataset": "cn/stock/base", "frequency": "1d"}
@@ -84,7 +84,7 @@ def test_local_folder_selection_and_profile_secrets(empty_data_root):
     try:
         endpoint = client.ensure()
         with httpx.Client(base_url=endpoint["url"], trust_env=False) as browser:
-            assert browser.get("/").status_code == 200
+            assert browser.get(client.start_gateway(), follow_redirects=True).status_code == 200
             assert browser.post("/api/action/task", json={"operation": "resume"}).status_code == 400
             proxied = browser.post("/api/action/storage_list", json={"path": str(root)},
                                    headers={"X-Forwarded-For": "127.0.0.1"})
@@ -100,7 +100,8 @@ def test_local_folder_selection_and_profile_secrets(empty_data_root):
         assert auth["network_secret"] not in json.dumps(client.call("easytier_network_list"))
         assert client.call("easytier_host_shared_auth", {"id": saved["id"]})["auth"] == auth
         result = client.call("storage_switch", {"path": str(target)})
-        assert result["url"] == next_client.endpoint()["url"]
+        assert result["url"].startswith(next_client.endpoint()["url"] + "/?session=")
+        assert httpx.get(result["url"], trust_env=False, follow_redirects=True).status_code == 200
         assert next_client.get("/api/health")["data_dir"] == str(target)
         wait_for(lambda: client.endpoint() is None)
     finally:

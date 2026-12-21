@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import json
+import os
 import signal
 import time
 from pathlib import Path
@@ -100,7 +101,11 @@ async def _serve(endpoint_file, socket_path):
         task.add_done_callback(clients.discard)
 
     await target_port()
-    server = await asyncio.start_unix_server(accept, path=socket_path)
+    old_mask = os.umask(0o177)
+    try:
+        server = await asyncio.start_unix_server(accept, path=socket_path)
+    finally:
+        os.umask(old_mask)
     try:
         socket_path.chmod(0o600)
         async with server:

@@ -713,7 +713,7 @@ def check_background_reopen(pw, client, start_foreground, evidence):
     output = subprocess.check_output([*gateway, "--background", "--no-browser"], text=True, timeout=30)
     endpoint = client.endpoint()
     link = re.search(r"http://\S+", output).group()
-    assert link.rstrip("/") == endpoint["url"]
+    assert link.startswith(endpoint["url"] + "/?session=")
 
     browser = pw.chromium.launch(executable_path=os.getenv("FQDB_BROWSER_EXE"))
     try:
@@ -742,18 +742,17 @@ def check_background_reopen(pw, client, start_foreground, evidence):
     assert client.endpoint()["pid"] == endpoint["pid"]
     browser = pw.chromium.launch(executable_path=os.getenv("FQDB_BROWSER_EXE"))
     try:
-        for address in (saved_link, link, link.rstrip("/") + "/?session=expired-synthetic-link#/settings"):
+        for address in (saved_link, link, endpoint["url"] + "/?session=expired-synthetic-link#/settings"):
             page = browser.new_page()
-            page.goto(address)
-            expect(page.locator("#connection")).to_contain_text("本地服务在线")
-            expect(page.locator("#exit-gateway")).to_be_visible()
-            assert "session=" not in page.url
+            assert page.goto(address).status == 401
             page.close()
         context = browser.new_context()
         first, second = context.new_page(), context.new_page()
+        first.goto(client.start_gateway())
+        second.goto(saved_link)
         for tab in (first, second):
-            tab.goto(link)
             expect(tab.locator("#connection")).to_contain_text("本地服务在线")
+            assert "session=" not in tab.url
         port = urlsplit(link).port
         restore = f"fqdb gateway --background --port {port}"
         first.get_by_role("button", name="彻底关闭", exact=True).click()
@@ -792,11 +791,13 @@ def check_background_reopen(pw, client, start_foreground, evidence):
             probe.settimeout(2)
             assert probe.connect_ex(("127.0.0.1", port)) != 0
         output = subprocess.check_output([sys.executable, "-m", *command, "--no-browser"], text=True, timeout=30)
-        assert re.search(r"http://\S+", output).group() == link
+        restored_link = re.search(r"http://\S+", output).group()
+        assert restored_link != link and restored_link.startswith(endpoint["url"] + "/?session=")
         restored_pid = client.endpoint()["pid"]
         assert restored_pid != endpoint["pid"]
         # Changing just the fragment in the stopped document does not reload the server.
-        first.reload()
+        assert first.reload().status == 401
+        first.goto(restored_link)
         first.goto(saved_link)
         expect(first.locator("#connection")).to_contain_text("本地服务在线")
     finally:
@@ -1010,6 +1011,7 @@ def main():
             process, url = start_gateway()
             page.goto(url)
             expect(page.locator("#connection")).to_contain_text("本地服务在线")
+            url = url.split("?", 1)[0]
             groups = page.get_by_role("navigation", name="主导航").locator(".nav-group")
             expect(groups.locator(".nav-caption")).to_have_text(["数据", "管理"])
             expect(groups.nth(0).get_by_role("link")).to_have_text(["看板", "数据集", "查询"])

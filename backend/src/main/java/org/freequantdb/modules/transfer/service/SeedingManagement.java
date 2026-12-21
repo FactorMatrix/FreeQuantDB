@@ -122,6 +122,9 @@ public class SeedingManagement {
     @SuppressWarnings("unchecked")
     private static Map<String, Object> nativeState(Map<String, Object> args) {
         Map<String, Object> result = new LinkedHashMap<>((Map<String, Object>) args.get("state"));
+        var issues = args.get("issues") instanceof List<?> current ? current
+                : result.get("issues") instanceof List<?> previous ? previous : List.of();
+        result.put("issues", issues);
         Number eligible = (Number) args.get("eligible");
         if (Boolean.TRUE.equals(args.get("enabled"))) {
             if (eligible == null) {
@@ -131,9 +134,10 @@ public class SeedingManagement {
                 return result;
             }
             Map<String, Object> observed = (Map<String, Object>) args.get("observed");
-            List<Map<String, Object>> issues = (List<Map<String, Object>>) args.get("issues");
             Set<String> reasons = new HashSet<>();
-            for (Map<String, Object> issue : issues) reasons.add((String) issue.get("reason"));
+            for (var issue : issues)
+                if (issue instanceof Map<?,?> problem && problem.get("reason") instanceof String reason)
+                    reasons.add(reason);
             State nativeStatus = new State(eligible.intValue(),
                     Boolean.TRUE.equals(observed.get("uploading")), Boolean.TRUE.equals(observed.get("connected")),
                     Boolean.TRUE.equals(observed.get("seeding")), reasons);
@@ -142,7 +146,6 @@ public class SeedingManagement {
             return result;
         }
         result.put("eligible", eligible);
-        result.put("issues", args.get("issues"));
         return result;
     }
 

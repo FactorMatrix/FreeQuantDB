@@ -10,6 +10,14 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class EasyTierProcessTest {
+    @Test @EnabledOnOs(OS.LINUX)
+    void rejectsUntrustedExecutablesUnderWritableDirectories(@org.junit.jupiter.api.io.TempDir Path root) throws Exception {
+        var fake = java.nio.file.Files.writeString(root.resolve("ip"), "synthetic");
+        assertTrue(fake.toFile().setExecutable(true));
+        org.junit.jupiter.api.Assertions.assertThrows(java.io.IOException.class, () -> EasyTierProcess.trustedTool(fake));
+        assertTrue(EasyTierProcess.trustedTool(Path.of("/bin/sh")).isAbsolute());
+    }
+
     @Test @EnabledOnOs(OS.WINDOWS)
     void windowsNativeJobTerminatesItsProcessOnClose() throws Exception {
         String command = Path.of(System.getenv("SystemRoot"), "System32", "cmd.exe").toString();

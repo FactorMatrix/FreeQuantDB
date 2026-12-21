@@ -1,7 +1,10 @@
-"""Locate the Vue workbench in a wheel or its source checkout."""
+"""Read the Vue workbench from the source checkout or the installed Spring JAR."""
 
 from pathlib import Path
+import zipfile
 
-STATIC_DIR = Path(__file__).with_name("static")
-if not STATIC_DIR.is_dir() and Path(__file__).resolve().parents[2].name == "src":
-    STATIC_DIR = Path(__file__).resolve().parents[4] / "frontend"
+_package = Path(__file__).resolve().parent.parent
+if _package.parent.name == "src" and (_package.parents[2] / "frontend").is_dir():
+    STATIC_DIR = _package.parents[2] / "frontend"
+else:
+    STATIC_DIR = zipfile.Path(_package / "_jvm/fqdb-core.jar", "BOOT-INF/classes/workbench/")

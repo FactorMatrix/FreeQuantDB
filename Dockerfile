@@ -1,6 +1,6 @@
 ARG CORE_SOURCE=compiled-core
 ARG RUNTIME_SOURCE=core-runtime
-FROM maven:3.9-eclipse-temurin-17 AS jdk
+FROM maven:3.9-eclipse-temurin-17@sha256:1a352420f7aba21f5ad08df31bab55f74c013fb491f1ae8ab1dd7ff9ed698584 AS jdk
 WORKDIR /core
 
 # Upstream's pinned x86-64 toolchain cross-compiles the three JNI binaries.
@@ -39,6 +39,13 @@ RUN --mount=type=cache,target=/root/.m2/repository \
 # CI supplies its tested architecture-independent JAR as a named build context.
 FROM ${CORE_SOURCE} AS selected-core
 
+# The wheel and container use the same native library selection. The build tool stays here.
+FROM --platform=$BUILDPLATFORM python:3.11-slim-trixie@sha256:d53230baf257e695b3d3096b8bfe47bb24ebde171eb74b9d3c5164cf017849cf AS platform-core
+ARG TARGETARCH
+COPY scripts/platform_core.py /platform_core.py
+RUN --mount=type=bind,from=selected-core,source=/fqdb-core.jar,target=/input.jar \
+    python /platform_core.py /input.jar /fqdb-core.jar "$TARGETARCH"
+
 FROM jdk AS core-runtime
 COPY backend/runtime-modules.txt ./
 RUN jlink --add-modules "$(cat runtime-modules.txt)" --strip-debug --no-header-files \
@@ -47,7 +54,7 @@ RUN jlink --add-modules "$(cat runtime-modules.txt)" --strip-debug --no-header-f
 # An optional named context supplies reviewed dependencies for offline builds.
 FROM scratch AS python-wheels
 
-FROM python:3.11-slim-trixie AS python-sdk
+FROM python:3.11-slim-trixie@sha256:d53230baf257e695b3d3096b8bfe47bb24ebde171eb74b9d3c5164cf017849cf AS python-sdk
 
 ENV PYTHONUNBUFFERED=1 \
     FQDB_DATA_DIR=/data
@@ -76,9 +83,9 @@ CMD ["python", "-m", "fqdb"]
 
 # Default runtime: standalone Java resident service.
 FROM ${RUNTIME_SOURCE} AS selected-runtime
-FROM debian:trixie-slim AS java-runtime
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS java-runtime
 COPY --from=selected-runtime /core/runtime /opt/fqdb/runtime
-COPY --from=selected-core /fqdb-core.jar /opt/fqdb/fqdb-core.jar
+COPY --from=platform-core /fqdb-core.jar /opt/fqdb/fqdb-core.jar
 RUN groupadd --gid 10001 fqdb && \
     useradd --uid 10001 --gid fqdb --create-home fqdb && \
     install -d -o fqdb -g fqdb /data /home/fqdb/.config/fqdb && \

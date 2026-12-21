@@ -1,6 +1,7 @@
 package org.freequantdb.interfaces.http;
 
 import org.freequantdb.runtime.WorkbenchViews;
+import org.freequantdb.modules.easytier.service.EasyTierSeedAdmin;
 
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.modules.planning.service.CatalogInspection;
@@ -17,6 +18,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import org.freequantdb.modules.query.dto.CheckRequest;
+import org.freequantdb.modules.query.service.WorkbenchQueries;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.boot.web.server.WebServer;
 import java.util.Collections;
@@ -31,19 +33,12 @@ import org.freequantdb.security.RequestAdmission;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.stereotype.Controller;
 
-import java.io.BufferedReader;
 import java.io.IOException;
-import java.net.StandardProtocolFamily;
 import java.net.URI;
 import java.net.URLDecoder;
-import java.net.UnixDomainSocketAddress;
-import java.nio.ByteBuffer;
-import java.nio.channels.Channels;
-import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Files;
@@ -51,7 +46,6 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.nio.file.Path;
 import java.security.MessageDigest;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -61,6 +55,7 @@ import java.util.Set;
 /** Authenticated workbench controller for one locked data root. */
 @Controller
 public final class GatewayHttp implements DisposableBean, org.freequantdb.runtime.WorkbenchListener {
+    private final EasyTierSeedAdmin seedAdmin;
     private final AsyncOperations asyncOperations;
     private final CatalogInspection catalogInspection;
     private final PackagePlans packagePlans;
@@ -91,6 +86,7 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
     private final CalendarCatalog calendars;
     private final GatewayLeases leases;
     private String leaseOwner;
+    private GatewayEvents events;
     private String primary;
     private WebServer server;
     private Path dataDir;
@@ -105,7 +101,8 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
             PackagePlans packagePlans,
             TaskStorage taskStorage,
             WorkbenchViews workbenchViews,
-            WorkerProcesses workerProcesses) {
+            WorkerProcesses workerProcesses, EasyTierSeedAdmin seedAdmin) {
+        this.seedAdmin = seedAdmin;
         this.asyncOperations = asyncOperations;
         this.catalogInspection = catalogInspection;
         this.packagePlans = packagePlans;
@@ -129,6 +126,7 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
         this.container = container;
         leaseOwner = java.util.UUID.randomUUID().toString();
         leases.bind(leaseOwner);
+        events = new GatewayEvents(leases,leaseOwner,json);
         admission.open();
         server = WorkbenchServer.start(port, container, this, (request,response,chain) ->
                 authorize((HttpServletRequest)request,(HttpServletResponse)response,chain));
@@ -177,12 +175,17 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
     @Override public void destroy() { stopListener(); }
 
     private synchronized void stopListener() {
-        if (server != null) {
+        if (events != null) {
+            admission.stopAccepting();
+            events.close();
+            leases.release(leaseOwner);
             admission.drain();
+            events = null;
+        }
+        if (server != null) {
             withdraw();
             server.stop();
             server.destroy();
-            leases.release(leaseOwner);
             server = null;
             workbench = null;
         }
@@ -194,13 +197,20 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
         try {
             GatewayContent.headers(x);
             String path = request.getRequestURI();
-            var authority = URI.create("http://" + request.getHeader("Host"));
-            String cookie = "fqdb_" + (authority.getPort() == -1 ? 80 : authority.getPort());
-            boolean authenticated = authenticated(request, cookie);
+            String host = request.getHeader("Host");
+            boolean secure = request.isSecure() || access.httpsProxy(host);
+            var authority = URI.create((secure ? "https://" : "http://") + host);
+            if (host == null || !host.equals(authority.getRawAuthority()) || authority.getUserInfo() != null)
+                throw new IllegalArgumentException("Invalid Host header");
+            request.setAttribute("fqdb.secure", secure);
+            String cookie = "fqdb_" + (authority.getPort() == -1 ? (secure ? 443 : 80) : authority.getPort());
+            boolean owner = owner(request);
+            boolean authenticated = owner || browser(request, cookie);
+            request.setAttribute("fqdb.owner", owner);
             boolean forwarded = Collections.list(request.getHeaderNames()).stream().map(s -> s.toLowerCase(Locale.ROOT))
                     .anyMatch(s -> Set.of("via", "forwarded", "x-real-ip").contains(s) || s.startsWith("x-forwarded-"));
             var gate = access.authorize(new GatewayPolicy.Request(path, authority.getHost(),
-                    "http://" + authority.getRawAuthority(), request.getHeader("Origin"),
+                    authority.toString(), request.getHeader("Origin"),
                     request.getHeader("Sec-Fetch-Site"), request.getRemoteAddr(), forwarded, container, authenticated));
             if (gate.status() != 200) {
                 respond(request, x, new Reply(gate.status(), gate.body()));
@@ -231,7 +241,12 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
             var loader = thread.getContextClassLoader();
             try {
                 thread.setContextClassLoader(getClass().getClassLoader());
-                chain.doFilter(request,x);
+                var bounded = BoundedRequest.check(request);
+                if (bounded == null) {
+                    respond(request,x,new Reply(413, Map.of("error","Request body exceeds 2 MiB")));
+                    return;
+                }
+                chain.doFilter(bounded,x);
             } finally {
                 thread.setContextClassLoader(loader);
             }
@@ -253,9 +268,15 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
         respond(request,x,new Reply(400,Map.of("error",String.valueOf(error.getMessage()))));
     }
 
+    @ExceptionHandler({org.freequantdb.common.StorageException.class, java.util.concurrent.RejectedExecutionException.class})
+    void unavailable(HttpServletRequest request, HttpServletResponse x, RuntimeException error) throws IOException {
+        error.printStackTrace(System.err);
+        respond(request,x,new Reply(503,Map.of("error","Service temporarily unavailable")));
+    }
+
     @ExceptionHandler(RuntimeException.class)
     void internalError(HttpServletRequest request, HttpServletResponse x, RuntimeException error) throws IOException {
-        System.err.println("Workbench request failed: " + error.getClass().getSimpleName());
+        error.printStackTrace(System.err);
         respond(request,x,new Reply(500,Map.of("error","Workbench request failed")));
     }
 
@@ -296,19 +317,17 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
         return workbench.control(command);
     }
 
-    private boolean authenticated(HttpServletRequest request, String name) {
-        String supplied = request.getHeader("Authorization");
-        if (supplied != null && supplied.startsWith("Bearer ")) supplied = supplied.substring(7);
-        if (supplied == null || supplied.isEmpty()) {
-            for (String line : Collections.list(request.getHeaders("Cookie"))) {
-                for (String part : line.split(";")) {
-                    String item = part.strip();
-                    if (item.startsWith(name + "=")) supplied = item.substring(name.length() + 1);
-                }
-            }
-        }
-        return supplied != null && MessageDigest.isEqual(token.getBytes(StandardCharsets.UTF_8),
-                supplied.getBytes(StandardCharsets.UTF_8));
+    private boolean owner(HttpServletRequest request) {
+        String auth = request.getHeader("Authorization");
+        return auth != null && auth.startsWith("Bearer ") && MessageDigest.isEqual(
+                token.getBytes(StandardCharsets.UTF_8), auth.substring(7).getBytes(StandardCharsets.UTF_8));
+    }
+
+    private boolean browser(HttpServletRequest request, String name) {
+        if (request.getHeader("Authorization") != null || request.getCookies() == null) return false;
+        for (var cookie : request.getCookies())
+            if (cookie.getName().equals(name) && leases.authenticated(leaseOwner, cookie.getValue())) return true;
+        return false;
     }
 
     @RequestMapping(path="/**", method={RequestMethod.GET,RequestMethod.HEAD,RequestMethod.POST})
@@ -325,23 +344,21 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
                 respond(request,x,new Reply(200,Map.of("pid",ProcessHandle.current().pid())));
             } else if (path.equals("/")) {
                 String session = (String) params.getOrDefault("session", "");
-                if (container && !authenticated && !leases.claim(leaseOwner, session)) {
-                    GatewayContent.text(request,x, 401, "text/plain; charset=utf-8",
-                            "请运行 docker compose exec fqdb fqdb gateway --url-only 获取管理链接。");
-                    return;
-                }
-                if (container && !authenticated) {
-                    x.setHeader("Set-Cookie", cookie + "=" + token + "; Path=/; HttpOnly; SameSite=Strict");
+                if (!authenticated || params.containsKey("session")) {
+                    String credential = method.equals("GET") ? leases.exchange(leaseOwner,session) : null;
+                    if (credential == null && !authenticated) {
+                        String command = (container ? "docker compose exec fqdb " : "") + "fqdb gateway --url-only";
+                        GatewayContent.text(request,x,401,"text/plain; charset=utf-8",
+                                "请运行 " + command + " 获取一次性管理链接。");
+                        return;
+                    }
+                    if (credential != null)
+                        x.setHeader("Set-Cookie", cookie + "=" + credential + "; Path=/; HttpOnly; SameSite=Strict"
+                                + (Boolean.TRUE.equals(request.getAttribute("fqdb.secure")) ? "; Secure" : ""));
                     x.setHeader("Location","/");
                     x.setStatus(303);
                     return;
                 }
-                if (params.containsKey("session") && !leases.valid(leaseOwner, session)) {
-                    x.setHeader("Location", "/");
-                    x.setStatus(303);
-                    return;
-                }
-                x.setHeader("Set-Cookie", cookie + "=" + token + "; Path=/; HttpOnly; SameSite=Strict");
                 GatewayContent.file(request, x, "index.html", false);
             } else if (path.startsWith("/static/")) {
                 GatewayContent.file(request, x, path.substring(8), true);
@@ -367,7 +384,7 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
             } else if (path.startsWith("/api/console/")) {
                 String name = path.substring(13);
                 if (name.equals("layout")) {
-                    respond(request, x, new Reply(200, workbench.layout(gate.local())));
+                    respond(request, x, new Reply(200, workbench.layout(gate.management())));
                     return;
                 }
                 if (name.equals("features") || name.equals("settings")) {
@@ -380,7 +397,8 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
                 }
                 respond(request, x, console(name, params));
             } else if (path.startsWith("/api/gateway/")) {
-                events(request,x, path.substring(13));
+                if (!method.equals("GET") || !events.attach(request,x,path.substring(13)))
+                    respond(request,x,new Reply(410, Map.of("error","Gateway session has ended")));
             } else {
                 respond(request,x, new Reply(404, Map.of("detail", "Not Found")));
             }
@@ -401,7 +419,7 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
                     throw new IllegalArgumentException("校验本地数据无需额外参数。");
                 Object value = switch (name) {
                     case "gateway_open" -> {
-                        var opened = leases.open(leaseOwner);
+                        var opened = leases.open(leaseOwner, Boolean.TRUE.equals(request.getAttribute("fqdb.owner")));
                         var map = json.convertValue(opened, OBJECT);
                         String version = GatewayHttp.class.getPackage().getImplementationVersion();
                         if (version != null && !version.isBlank()) map.put("version", version);
@@ -456,7 +474,11 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
                         "primary",primary,"readonly",true,"authorized",List.of(),"query",body)));
                 if (Boolean.TRUE.equals(body.get("export"))) {
                     x.setHeader("Content-Disposition", "attachment; filename=\"data.csv\"");
-                    GatewayContent.text(request,x,200,"text/csv; charset=utf-8",(String)result.get("value"));
+                    x.setContentType("text/csv; charset=utf-8");
+                    var writer = new java.io.BufferedWriter(new java.io.OutputStreamWriter(
+                            x.getOutputStream(), StandardCharsets.UTF_8));
+                    ((WorkbenchQueries.CsvPage) result.get("value")).writeTo(writer);
+                    writer.flush();
                 } else respond(request,x,new Reply(200,result.get("value")));
                 return;
             }
@@ -467,29 +489,6 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
     private static String sessionId(Map<String,Object> body) {
         if (body.get("session_id") instanceof String id && !id.isBlank()) return id;
         throw new IllegalArgumentException("Missing browser session");
-    }
-
-    private void events(HttpServletRequest request, HttpServletResponse x, String session) throws IOException {
-        String owner = leaseOwner;
-        var attached = leases.attach(owner, session);
-        if (attached == null) {
-            respond(request,x, new Reply(410, Map.of("error", "Gateway session has ended")));
-            return;
-        }
-        try {
-            x.setHeader("Content-Type", "text/event-stream; charset=utf-8");
-            x.setStatus(200);
-            var out = x.getOutputStream();
-            while (!Thread.currentThread().isInterrupted()) {
-                var state = leases.heartbeat(owner, session, true);
-                out.write(("data: " + json.writeValueAsString(state) + "\n\n").getBytes(StandardCharsets.UTF_8));
-                out.flush();
-                if (!state.active()) break;
-                try { Thread.sleep(2000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-            }
-        } finally {
-            leases.detach(owner, session, attached);
-        }
     }
 
     private void respond(HttpServletRequest request, HttpServletResponse x, Reply result) throws IOException {
@@ -625,22 +624,6 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
     private Object seedControl(Map<String, Object> request) {
         Path socket = seedControlSocket();
         if (socket == null) throw new IllegalStateException("当前容器未接入组网做种控制。");
-        try (SocketChannel channel = SocketChannel.open(StandardProtocolFamily.UNIX)) {
-            channel.connect(UnixDomainSocketAddress.of(socket));
-            byte[] payload = (json.writeValueAsString(request) + "\n").getBytes(StandardCharsets.UTF_8);
-            ByteBuffer out = ByteBuffer.wrap(payload);
-            while (out.hasRemaining()) channel.write(out);
-            BufferedReader reader = new BufferedReader(Channels.newReader(channel, StandardCharsets.UTF_8));
-            String line = reader.readLine();
-            if (line == null || line.isBlank()) throw new IllegalStateException("无法管理公开组网，请稍后重试。");
-            Map<String, Object> reply = json.readValue(line, OBJECT);
-            if (!Boolean.TRUE.equals(reply.get("ok"))) {
-                Object error = reply.get("error");
-                throw new IllegalStateException(error instanceof String s && !s.isBlank() ? s : "无法管理公开组网，请稍后重试。");
-            }
-            return reply.get("status");
-        } catch (IOException error) {
-            throw new IllegalStateException("无法管理公开组网，请稍后重试。", error);
-        }
+        return seedAdmin.workbench(socket, request);
     }
 }

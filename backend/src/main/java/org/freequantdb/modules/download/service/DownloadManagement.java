@@ -4,12 +4,9 @@ import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.download.dto.TaskCommand;
 import org.freequantdb.modules.download.model.ResumeTransition;
 
-import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Stream;
 
@@ -36,10 +33,6 @@ public class DownloadManagement {
 
     public static boolean inProgress(Object status) {
         return WORK.contains(status) || "validating".equals(status) || "moving".equals(status);
-    }
-
-    public Object downloadsList(Map<String, Object> arguments) {
-        return list(arguments);
     }
 
     public Object downloadsFailure(Map<String, Object> arguments) {
@@ -105,94 +98,6 @@ public class DownloadManagement {
     @SuppressWarnings("unchecked")
     private static List<Map<String, Object>> rows(Map<String, Object> arguments) {
         return (List<Map<String, Object>>) arguments.get("rows");
-    }
-
-    private static boolean matches(Object filter, Object candidate) {
-        return filter == null || "".equals(filter) || Objects.equals(filter, candidate);
-    }
-
-    private record GroupKey(Object dataset, Object frequency, String month) {}
-
-    private static final class Group {
-        int size;
-        int subscriptions;
-        long knownSize;
-        long weight;
-        double progress;
-        double weightedProgress;
-        boolean sizesKnown = true;
-        final Map<String, Integer> counts = new LinkedHashMap<>();
-
-        void add(Map<String, Object> task) {
-            size++;
-            if ("subscription".equals(task.get("origin"))) {
-                subscriptions++;
-            }
-            counts.merge((String) task.get("status"), 1, Integer::sum);
-            double progressValue = ((Number) task.get("progress")).doubleValue();
-            progress += progressValue;
-            if (task.get("size") instanceof Number value) {
-                long bytes = value.longValue();
-                long itemWeight = Math.max(bytes, 1);
-                knownSize += bytes;
-                weight += itemWeight;
-                weightedProgress += progressValue * itemWeight;
-            } else {
-                sizesKnown = false;
-            }
-        }
-
-        Map<String, Object> report(GroupKey key) {
-            Map<String, Object> result = new HashMap<>();
-            result.put("dataset", key.dataset());
-            result.put("frequency", key.frequency());
-            result.put("month", key.month());
-            result.put("total", size);
-            result.put("subscription_tasks", subscriptions);
-            result.put("counts", counts);
-            result.put("progress", sizesKnown ? weightedProgress / weight : progress / size);
-            result.put("size", sizesKnown ? knownSize : null);
-            return result;
-        }
-    }
-
-    private static String period(Map<String, Object> task) {
-        if ("year".equals(task.get("period_kind"))) {
-            return (String) task.get("period");
-        }
-        String date = (String) task.get("date");
-        return date == null || date.isEmpty() ? "—" : date.substring(0, Math.min(7, date.length()));
-    }
-
-    private static Map<String, Object> list(Map<String, Object> args) {
-        Object statusGroup = args.get("status_group");
-        if (!matches(statusGroup, "active")) {
-            throw new IllegalArgumentException("无效的下载任务状态分类。");
-        }
-        List<Map<String, Object>> selected = new ArrayList<>();
-        Map<GroupKey, Group> groups = new LinkedHashMap<>();
-        Map<String, Integer> counts = new LinkedHashMap<>();
-        String month = (String) args.get("month");
-        for (Map<String, Object> task : rows(args)) {
-            String state = (String) task.get("status");
-            String period = period(task);
-            Object dataset = task.get("dataset");
-            Object frequency = task.get("frequency");
-            if (!matches(args.get("dataset"), dataset) || !matches(args.get("frequency"), frequency)
-                    || !matches(args.get("status"), state) || ("active".equals(statusGroup) && FINISHED.contains(state))
-                    || (month != null && !period.startsWith(month)) || !matches(args.get("exact_month"), period)) {
-                continue;
-            }
-            selected.add(task);
-            groups.computeIfAbsent(new GroupKey(dataset, frequency, period), key -> new Group()).add(task);
-            counts.merge(state, 1, Integer::sum);
-        }
-        List<Map<String, Object>> reports = groups.entrySet().stream()
-                .map(group -> group.getValue().report(group.getKey())).toList();
-        int offset = Math.min(selected.size(), ((Number) args.get("offset")).intValue());
-        int limit = ((Number) args.get("limit")).intValue();
-        return Map.of("items", selected.subList(offset, Math.min(selected.size(), offset + limit)),
-                "total", selected.size(), "groups", reports, "counts", counts);
     }
 
     @SuppressWarnings("unchecked")

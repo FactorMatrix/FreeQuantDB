@@ -169,7 +169,12 @@ public class JobScheduler {
         }
 
         boolean set(String id, JobChange values) {
-            return storage.update(database(), id, values);
+            boolean changed = storage.update(database(), id, values);
+            if (changed && switch (values.action()) {
+                case COMPLETE, FAIL, CANCEL -> true;
+                default -> false;
+            }) synchronized (this) { authorized.remove(id); }
+            return changed;
         }
 
         void release(String id) {

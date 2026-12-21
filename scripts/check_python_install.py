@@ -173,7 +173,8 @@ def exercise(root, report):
             capture_output=True, text=True, env=automatic_environment, check=True, timeout=30,
         )
         endpoint = client.endpoint()
-        require(endpoint and gateway.stdout.strip().rstrip("/") == endpoint["url"],
+        link = gateway.stdout.strip()
+        require(endpoint and link.startswith(endpoint["url"] + "/?session="),
                 "Gateway did not print the resident workbench address")
         before_pid = endpoint["pid"]
         require(imported_owner["pid"] == before_pid, "Gateway replaced the worker started by Python import")
@@ -189,10 +190,11 @@ def exercise(root, report):
         require(client.endpoint()["pid"] == before_pid, "CLI created a second owner")
         url = endpoint["url"]
         with httpx.Client(trust_env=False, timeout=20) as browser:
-            index = browser.get(url)
+            require(browser.get(url).status_code == 401, "Unauthenticated gateway access")
+            index = browser.get(link, follow_redirects=True)
             index.raise_for_status()
             require("FreeQuantDB" in index.text, "Dashboard index is missing")
-            static = browser.get(url + "/static/app.js")
+            static = browser.get(url + "/static/icons.svg")
             static.raise_for_status()
             # This uses real SQLite JSON/window-function projections, beyond a
             # health response or merely importing a newer Python interpreter.
@@ -223,7 +225,7 @@ def exercise(root, report):
             "restored_seeds": len(ready),
         }
         with httpx.Client(trust_env=False, base_url=url, timeout=15) as browser:
-            browser.get("/").raise_for_status()
+            browser.get(client.start_gateway(), follow_redirects=True).raise_for_status()
             opened = browser.post("/api/action/gateway_open", json={})
             opened.raise_for_status()
             session_id = opened.json()["session_id"]

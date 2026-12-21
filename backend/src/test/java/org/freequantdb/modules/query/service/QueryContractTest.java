@@ -11,6 +11,12 @@ import org.junit.jupiter.api.Test;
 import java.util.*;
 
 class QueryContractTest {
+    @Test void protectTextCellsAndColumnNamesInSpreadsheetExports() {
+        for (String text : List.of("=1+1"," +1","-1+5","@SUM","\t=1"))
+            assertEquals("'" + text, WorkbenchQueries.csvText(text));
+        assertEquals("ABC-01", WorkbenchQueries.csvText("ABC-01"));
+    }
+
     @Test
     void auditsPreserveDeclaredDayOrderAndResolveLongRevisionNumbers() {
         var days = List.of("2025-01-03", "2025-01-02");

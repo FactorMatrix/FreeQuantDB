@@ -34,7 +34,7 @@ public class CatalogPackageHash {
     }
 
     public CompletableFuture<Map<String,Object>> verifyHash(Map<String,Object> args) {
-        return jobs.submit(() -> {
+        return jobs.inspect(() -> {
             try { return Map.of("value", verify(Path.of((String) args.get("root")).toRealPath(), (String) args.get("path"))); }
             catch (IOException e) { throw new UncheckedIOException(e.getMessage(), e); }
         });

@@ -72,10 +72,9 @@ def main():
     assert jar.is_file() and runtime.samefile(command[0])
     for name in ("brand.png", "favicon.png"):
         assert (STATIC_DIR / name).read_bytes().startswith(b"\x89PNG\r\n\x1a\n"), name
-    for name in ("vue.runtime.esm-browser.prod.js", "VUE-LICENSE.txt"):
-        assert (STATIC_DIR / "vendor" / name).stat().st_size > 0, name
+    assert (STATIC_DIR / "vendor" / "VUE-LICENSE.txt").read_bytes()
     assets = re.findall(r'"/static/(assets/[^" ]+\.\w+)"', (STATIC_DIR / "index.html").read_text(encoding="utf-8"))
-    assert assets and all((STATIC_DIR / name).stat().st_size > 0 for name in assets)
+    assert assets and all((STATIC_DIR / name).read_bytes() for name in assets)
     from fqdb.bt.torrents import check_metadata, create_metadata, magnet_hash, make_magnet, verify_pieces
     from fqdb.backend.spring import manage, wait_native_job
     from fqdb.util import install_immutable

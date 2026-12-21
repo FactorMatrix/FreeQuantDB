@@ -24,7 +24,6 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.NotDirectoryException;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
-import java.nio.file.attribute.FileTime;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -70,7 +69,7 @@ public final class CalendarEvidence {
 
     private record Contract(List<String> fields, String instrument, String time, Object kind) {}
     private record Package(Map<String, Object> descriptor, String file, String year, String identity) {}
-    private record Inspections(Path path, FileTime changed) {}
+    private record Inspections(Path path) {}
     private record FooterKey(Path path, Contract contract, Inspections inspections) {}
     private record Footer(List<Number> stamp, Map<String, Object> observed, String error) {}
     private record Observation(String read, Map<String, Object> observed, String error, List<Number> stamp) {
@@ -126,6 +125,7 @@ public final class CalendarEvidence {
                         evidence.put("fingerprint", fingerprint(contract, stamp));
                         try {
                             FileOperations.writeAtomic(cache.resolve(cacheName(relative)), json.writeValueAsBytes(evidence), false);
+                            synchronized (footers) { footers.remove(new FooterKey(file, contract, new Inspections(cache))); }
                         } catch (IOException ignored) { /* A read-only cache does not invalidate the inspection. */ }
                     }
                 }
@@ -242,7 +242,7 @@ public final class CalendarEvidence {
         try {
             var candidate = LocalFileEvidence.checked(root, INSPECTIONS);
             var stats = Files.readAttributes(candidate, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-            return stats.isDirectory() ? new Inspections(candidate, stats.lastModifiedTime()) : null;
+            return stats.isDirectory() ? new Inspections(candidate) : null;
         } catch (IOException | IllegalArgumentException unavailable) {
             return null;
         }

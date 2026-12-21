@@ -313,7 +313,7 @@ public class WorkbenchQueries {
                         ? criteria.offset.add(BigInteger.valueOf(records.size()))
                         : null);
         var result = new LinkedHashMap<String, Object>();
-        result.put("value", criteria.csv ? csv(criteria.fields, records, contract == null) : value);
+        result.put("value", criteria.csv ? (CsvPage) out -> csv(out, criteria.fields, records, contract == null) : value);
         for (String key : List.of("projection", "groupsRead", "rowsRead", "filesOpened"))
             if (read.containsKey(key)) result.put(key, read.get(key));
         return result;
@@ -474,11 +474,23 @@ public class WorkbenchQueries {
                 }
             };
 
-    private String csv(List<String> fields, List<Map<String, Object>> records, boolean descriptor)
+    /** HTTP writes each row directly. Only the SDK JSON protocol needs the complete string. */
+    @FunctionalInterface
+    public interface CsvPage {
+        void writeTo(Appendable output) throws IOException;
+
+        @com.fasterxml.jackson.annotation.JsonValue
+        default String asText() throws IOException {
+            var text = new StringBuilder();
+            writeTo(text);
+            return text.toString();
+        }
+    }
+
+    private void csv(Appendable out, List<String> fields, List<Map<String, Object>> records, boolean descriptor)
             throws IOException {
         String newline = descriptor ? "\r\n" : "\n";
-        var out = new StringBuilder();
-        writeRow(out, fields, newline);
+        writeRow(out, fields.stream().map(WorkbenchQueries::csvText).toList(), newline);
         for (var record : records) {
             var values = new ArrayList<String>();
             for (String field : fields) {
@@ -486,14 +498,20 @@ public class WorkbenchQueries {
                 if (value instanceof Map<?, ?> || value instanceof List<?>)
                     values.add(mapper.writer(JSON_IN_CSV).writeValueAsString(value));
                 else if (value instanceof Boolean b) values.add(b ? "True" : "False");
+                else if (value instanceof String text) values.add(csvText(text));
                 else values.add(value == null ? "" : value.toString());
             }
             writeRow(out, values, newline);
         }
-        return out.toString();
     }
 
-    private static void writeRow(StringBuilder out, List<String> values, String newline) {
+    static String csvText(String value) {
+        String stripped = value.stripLeading();
+        if (!stripped.isEmpty() && "=+-@".indexOf(stripped.charAt(0)) >= 0) return "'" + value;
+        return value;
+    }
+
+    private static void writeRow(Appendable out, List<String> values, String newline) throws IOException {
         for (int i = 0; i < values.size(); i++) {
             if (i > 0) out.append(',');
             String value = values.get(i);

@@ -31,7 +31,9 @@
 
 「彻底关闭」右侧的小图标用于切换外观。浅色时点击月亮切到深色，深色时点击太阳切到浅色。浏览器会记住选择。
 
-运行 `fqdb gateway --background --no-browser --port 18787` 可保持网页入口开启。关闭浏览器或终端后，仍可打开命令输出的本机网址。已有后台时，命令沿用该后台的实际管理端口。需要关闭后台网页入口时运行 `fqdb gateway --stop`。电脑重启后，可用相同命令重新启动工作台。
+运行 `fqdb gateway --background --no-browser --port 18787` 可保持网页入口开启。已有后台时，命令沿用实际管理端口。输出的管理链接仅可使用一次，30 秒内有效。浏览器打开后会跳转到不含票据的地址。同一浏览器可在登录有效期内刷新和使用书签。新浏览器、会话过期或后台重启后，运行 `fqdb gateway --url-only` 获取新链接。Docker 用户在部署目录运行 `docker compose exec fqdb fqdb gateway --url-only`。需要关闭后台网页入口时运行 `fqdb gateway --stop`。
+
+通过反向代理管理时，使用本机签发的同一条一次性链接，将地址中的协议、主机和端口替换为代理入口，保留 `/?session=…`。链接能授予完整管理权限，请勿分享或记录查询参数。HTTPS 域名的配置见[架构说明](ARCHITECTURE.md)。
 
 帮助、状态和停止命令可以在后台关闭时使用。网页或 `fqdb.provider.stop()` 保存的共享暂停设置会保留。需要显式恢复时，可在网页开启共享或调用 `fqdb.provider.start()`。
 

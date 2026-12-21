@@ -71,7 +71,8 @@ public final class CalendarCatalog {
     private final Set<String> diskCacheInvalidated = new LinkedHashSet<>();
     private record Watched(Key scope, boolean payloads) {}
     private final Map<WatchKey, Watched> directories = new HashMap<>();
-    private final WatchService watcher;
+    private volatile WatchService watcher;
+    private boolean started;
     private volatile Path warmRoot;
     private FileStamp warmRegistry;
     private LocalDate warmDate;
@@ -83,6 +84,11 @@ public final class CalendarCatalog {
         this.coverage = coverage;
         this.evidence = evidence;
         this.cache = new CalendarCache(json);
+    }
+
+    private synchronized void startWatching() {
+        if (started) return;
+        started = true;
         this.watcher = openWatcher();
         maintenance.scheduleWithFixedDelay(this::prewarm, 1, 1, TimeUnit.SECONDS);
     }
@@ -176,6 +182,7 @@ public final class CalendarCatalog {
     }
 
     Map<String, Object> read(Path root, Map<String, Object> args, LocalDate today) throws IOException {
+        startWatching();
         String scope = (String) CatalogManifest.identity(args.get("dataset") + "/" + args.get("frequency")).get("scope");
         var key = new Key(root, scope, today);
         var window = new Window(number(args, "first_year", 9999, "起始年份"),
@@ -209,6 +216,7 @@ public final class CalendarCatalog {
     }
 
     public void warm(Path root) {
+        startWatching();
         warmRoot = root;
         maintenance.execute(this::prewarm);
     }

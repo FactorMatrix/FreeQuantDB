@@ -13,6 +13,24 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 class AsyncOperationsTest {
     @Test
+    void stalledMetadataDoesNotBlockTransferCommitsOrMirrors() throws Exception {
+        var operations = new AsyncOperations();
+        var release = new java.util.concurrent.CompletableFuture<Integer>();
+        var started = new CountDownLatch(2);
+        try {
+            for (int i = 0; i < 2; i++)
+                operations.submit(() -> { started.countDown(); return release.join(); });
+            assertEquals(true, started.await(3, TimeUnit.SECONDS));
+            assertEquals(1, operations.settle(() -> 1).get(3, TimeUnit.SECONDS));
+            assertEquals(2, operations.remote(() -> 2).get(3, TimeUnit.SECONDS));
+            assertEquals(3, operations.inspect(() -> 3).get(3, TimeUnit.SECONDS));
+        } finally {
+            release.complete(0);
+            operations.close();
+        }
+    }
+
+    @Test
     void nativeIoCompletesWithOriginalResultOrCause() throws Exception {
         var operations = new AsyncOperations();
         var release = new CountDownLatch(1);

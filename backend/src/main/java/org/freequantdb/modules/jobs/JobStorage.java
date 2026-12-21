@@ -33,6 +33,7 @@ public class JobStorage {
             statement.execute("CREATE TABLE IF NOT EXISTS service_jobs("
                     + "id TEXT PRIMARY KEY,kind TEXT,args TEXT,status TEXT,progress REAL,"
                     + "detail TEXT,result TEXT,error TEXT,created_at TEXT,updated_at TEXT)");
+            statement.execute("CREATE INDEX IF NOT EXISTS service_jobs_status_created ON service_jobs(status,created_at)");
             statement.execute("CREATE TABLE IF NOT EXISTS service_job_owners(owner TEXT NOT NULL,id TEXT NOT NULL,"
                     + "PRIMARY KEY(owner,id))");
         }

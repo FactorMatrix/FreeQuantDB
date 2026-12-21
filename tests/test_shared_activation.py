@@ -117,7 +117,7 @@ def test_cli_saves_root_and_concurrent_python_imports_share_the_detached_worker(
         seeded = publisher.entries()[0].info_hash
         wait_for(lambda: share_ready(client, seeded))
         with httpx.Client(trust_env=False, timeout=3) as http:
-            assert http.get(endpoint["url"] + "/").status_code == 200
+            assert http.get(client.start_gateway(), follow_redirects=True).status_code == 200
 
         assert run_cli("service", "stop")["status"] in ("stopping", "stopped")
         wait_for(lambda: stopped(client))

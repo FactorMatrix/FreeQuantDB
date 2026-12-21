@@ -89,10 +89,11 @@ def test_only_fqdb_is_shipped_and_installed(data_root):
         assert "fqdb/api.py" in names and "fqdb/service/daemon.py" not in names
         assert "fqdb/ai/mcp.py" in names
         assert archive.read("fqdb/ai/SKILL.md") == (source / "skills/fqdb/SKILL.md").read_bytes()
-        assert static_files <= set(names)
-        assert not any(name.startswith("fqdb/web/static/") for name in names)
-        for name in static_files:
-            assert archive.read(name) == (static / name.removeprefix("fqdb/frontend/static/")).read_bytes()
+        assert not any(name.startswith(("fqdb/frontend/static/", "fqdb/web/static/")) for name in names)
+        root = "BOOT-INF/classes/workbench/"
+        for asset in [static / "index.html", static / "icons.svg", *list((static / "assets").glob("*"))]:
+            assert trimmed_classes[root + asset.relative_to(static).as_posix()] == asset.read_bytes()
+        assert root + "app.js" not in trimmed_classes
         metadata = next(name for name in names if name.endswith(".dist-info/METADATA"))
         metadata = archive.read(metadata).decode()
         assert "\nName: fqdb\n" in metadata

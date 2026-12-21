@@ -72,7 +72,6 @@ final class TorrentSession implements AutoCloseable {
     private final Map<String,Long> resumeRequested = new HashMap<>();
     private final Set<String> resumeWaiting = new LinkedHashSet<>();
     private final Set<String> needResumeIds = new LinkedHashSet<>();
-    private final Set<String> discardedResume = new HashSet<>();
     private final Set<String> movedSincePoll = new LinkedHashSet<>();
 
     private boolean discovery;
@@ -84,7 +83,7 @@ final class TorrentSession implements AutoCloseable {
     private double nextSeedLookup;
     private double checkSeedAt;
     private double nextDownloadLookup;
-    private double resumeSavedAt;
+    private double resumeSavedAt, downloadSavedAt;
     private Integer loopbackPort;
     private Map<String, TorrentSessions.SeedFile> lastSeedInventory;
     private int nextSeed;
@@ -350,7 +349,6 @@ final class TorrentSession implements AutoCloseable {
                         downloading.put(identity, true);
                         if (scope != null) rendezvousLookup.registerScope(scope);
                     }
-                    discardedResume.remove(identity);
                     if (recheck) active.handle.forceRecheck();
                 } finally {
                     resume.swig().delete();
@@ -427,7 +425,6 @@ final class TorrentSession implements AutoCloseable {
                 if (scope != null) rendezvousLookup.registerScope(scope);
                 cachedStatuses.put(identity, readCachedStatus(active.handle));
                 downloading.put(identity, false);
-                discardedResume.remove(identity);
             } catch (RuntimeException failure) {
                 finishGuard();
                 throw failure;
@@ -741,12 +738,26 @@ final class TorrentSession implements AutoCloseable {
 
     enum ResumeMode { SAVE, DISCARD, JOURNAL }
 
+    synchronized void pause(String identity) {
+        var active = torrents.get(identity);
+        // A removed native handle can lose its identity before the alert is delivered.
+        // Capture the checkpoint first, even on a rapid pause/resume between periodic saves.
+        if (active != null && !active.upload && active.handle.isValid() && resumable(active)) {
+            if (!resumeRequested.containsKey(identity)) requestResume(identity, active.handle, true);
+            double end = now() + 0.5;
+            while (resumeRequested.containsKey(identity) && now() < end) {
+                nativeSession.wait_for_alert_ms(10);
+                drainAlerts();
+            }
+        }
+        remove(identity, ResumeMode.SAVE);
+    }
+
     synchronized void remove(String identity) { remove(identity, ResumeMode.SAVE); }
 
     synchronized void remove(String identity, ResumeMode mode) {
         clearAttempt(identity);
         if (mode != ResumeMode.SAVE) {
-            discardedResume.add(identity);
             resumeRequested.remove(identity);
             resumeWaiting.remove(identity);
             if (mode == ResumeMode.JOURNAL) resumeWriter.freeze(identity);
@@ -957,9 +968,17 @@ final class TorrentSession implements AutoCloseable {
             nativeSession.wait_for_alert_ms(5);
             drainAlerts();
         }
-        if (currentTime - resumeSavedAt > 5) {
+        if (currentTime - resumeSavedAt > 30) {
             saveResume(true);
             resumeSavedAt = currentTime;
+            downloadSavedAt = currentTime;
+        } else if (currentTime - downloadSavedAt > 5 && !downloading.isEmpty()) {
+            // Preserve short recovery checkpoints for incomplete files without rewriting idle seeds.
+            downloading.forEach((id, accepted) -> {
+                if (accepted && !resumeRequested.containsKey(id)) resumeWaiting.add(id);
+            });
+            dispatchResumes();
+            downloadSavedAt = currentTime;
         }
     }
 
@@ -1076,9 +1095,10 @@ final class TorrentSession implements AutoCloseable {
     private void saveResumeAlert(SaveResumeDataAlert alert) {
         var params = alert.params();
         String identity = params.getInfoHashes().getV1().toHex();
-        resumeRequested.remove(identity, alert.handle().id());
+        // A discard cancels the outstanding request. Reject late replies without retaining IDs forever.
+        if (!resumeRequested.remove(identity, alert.handle().id())) return;
         var active = torrents.get(identity);
-        if (discardedResume.contains(identity) || active != null && active.handle.id() != alert.handle().id()) return;
+        if (active != null && active.handle.id() != alert.handle().id()) return;
         if (active != null && active.resumeSeed && !params.savePath().equals(active.handle.savePath())) return;
         // The SWIG alert is valid only until pop_alerts() runs again. Copy its native payload here;
         // coalescing, duplicate detection, file sync and atomic installation all run on the disk worker.
@@ -1396,16 +1416,13 @@ final class TorrentSession implements AutoCloseable {
     synchronized Map<String, Object> status(String identity) { return status(torrent(identity).handle); }
 
     synchronized Map<String, Object> statuses(List<?> requested) {
-        var selection = requested == null ? null : new HashSet<ActiveTorrent>();
-        if (selection != null) {
-            for (Object identity : requested) {
-                var active = torrents.get(identity);
-                if (active != null) selection.add(active);
-            }
-        }
         var result = new LinkedHashMap<String, Object>();
-        observe(active -> selection == null || selection.contains(active),
-                (row, status) -> result.put(row.getKey(), statusView(status)));
+        for (Object key : requested == null ? torrents.keySet() : requested) {
+            var active = torrents.get(key);
+            if (active == null || !active.handle.isValid()) continue;
+            var id = (String) key;
+            result.put(id, cachedStatus(id, active.handle).statusView());
+        }
         return result;
     }
 

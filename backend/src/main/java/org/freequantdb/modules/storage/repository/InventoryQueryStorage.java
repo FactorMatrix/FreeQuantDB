@@ -211,6 +211,15 @@ public class InventoryQueryStorage {
                 values.add(args.get(column));
             }
         }
+        // Calendar coverage can span a year. Filter by the actual package interval, never its slot.
+        if (args.get("first") instanceof String first) {
+            sql.append(" AND COALESCE(json_extract(body,'$.end_date'),'') >= ?");
+            values.add(first);
+        }
+        if (args.get("last") instanceof String last) {
+            sql.append(" AND COALESCE(json_extract(body,'$.start_date'),'') <= ?");
+            values.add(last);
+        }
         var rows = new ArrayList<Map<String, Object>>();
         try (var statement = connection.prepareStatement(sql.toString())) {
             for (int i = 0; i < values.size(); i++) statement.setObject(i + 1, values.get(i));
@@ -298,6 +307,14 @@ public class InventoryQueryStorage {
                 parameters.add(value);
             }
         }
+        if (args.get("first") instanceof String first && !first.isEmpty()) {
+            sql.append(" AND COALESCE(json_extract(e.body,'$.end_date'),'') >= ?");
+            parameters.add(first);
+        }
+        if (args.get("last") instanceof String last && !last.isEmpty()) {
+            sql.append(" AND COALESCE(json_extract(e.body,'$.start_date'),'') <= ?");
+            parameters.add(last);
+        }
         sql.append(" ORDER BY a.day");
         var result = new ArrayList<Map<String, Object>>();
         try (var statement = connection.prepareStatement(sql.toString())) {
@@ -305,13 +322,6 @@ public class InventoryQueryStorage {
             try (var rows = statement.executeQuery()) {
                 while (rows.next()) {
                     String body = rows.getString("body");
-                    if (args.get("first") != null || args.get("last") != null) {
-                        var entry = mapper.readTree(body);
-                        String first = entry.path("start_date").asText(), last = entry.path("end_date").asText();
-                        if (args.get("first") instanceof String after && !after.isEmpty() && last.compareTo(after) < 0
-                                || args.get("last") instanceof String before && !before.isEmpty() && first.compareTo(before) > 0)
-                            continue;
-                    }
                     var row = new LinkedHashMap<String, Object>();
                     row.put("body", body);
                     for (String key : List.of("verified_at", "mtime_ns", "size", "verification"))

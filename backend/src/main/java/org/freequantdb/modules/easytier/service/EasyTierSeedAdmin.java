@@ -84,6 +84,16 @@ public class EasyTierSeedAdmin {
         } catch (IllegalArgumentException invalid) { return null; }
     }
 
+    public Object workbench(Path socket, Map<String, Object> request) {
+        try {
+            if (control(socket, request) instanceof Map<?, ?> reply && Boolean.TRUE.equals(reply.get("ok"))
+                    && reply.get("status") != null) return reply.get("status");
+        } catch (IOException e) {
+            throw new IllegalStateException("无法管理公开组网，请稍后重试。", e);
+        }
+        throw new IllegalStateException("无法管理公开组网，请稍后重试。");
+    }
+
     private Object control(Path socket, Map<String, Object> request) throws IOException {
         if (((int) Files.getAttribute(socket, "unix:mode", LinkOption.NOFOLLOW_LINKS) & 0170000) != 0140000) {
             throw new IOException("Invalid private seed control socket");

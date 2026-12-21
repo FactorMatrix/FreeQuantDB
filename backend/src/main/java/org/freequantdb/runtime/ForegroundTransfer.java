@@ -144,7 +144,24 @@ public final class ForegroundTransfer {
         List<?> issues = List.of();
         private final Set<String> pending = new LinkedHashSet<>();
         private long connect;
-        private String session;
+        private volatile String session;
+        private volatile List<String> authorized = List.of();
+        // Read-only workbench requests must not wait for file verification or a queue commit.
+        // The owner serializes mutations and publishes only immutable snapshots to readers.
+        record Sharing(boolean enabled, Long parent, Map<String,Object> provision, List<?> issues) {}
+        private volatile Sharing sharing = new Sharing(false, null, provision, issues);
+        final Object binding = new Object();
+
+        Sharing sharing() { return sharing; }
+
+        void publishSharing() {
+            sharing = new Sharing(seeding, providerParent, provision, List.copyOf(issues));
+        }
+
+        private void publishQueue() {
+            authorized = List.copyOf(pending);
+            queue.put("ids",authorized);
+        }
 
         Engine(Root root) {
             this.root = root;
@@ -208,6 +225,7 @@ public final class ForegroundTransfer {
             stopped.put("message", "本次做种已结束。");
             if (provision.get("eligible") instanceof Number count) stopped.put("eligible", count);
             provision = Map.copyOf(stopped);
+            publishSharing();
             return new ProviderResult(false,provision);
         }
 
@@ -238,6 +256,7 @@ public final class ForegroundTransfer {
                 rescan = true;
                 provision = attempt;
                 issues = problems;
+                publishSharing();
                 return new ProviderResult(true,provision);
             } finally {
                 seedInventory.releaseInventory(Map.of("snapshot",candidate.get("snapshot")));
@@ -251,13 +270,14 @@ public final class ForegroundTransfer {
                 if (taskStorage.taskGet(root.databaseArgs(Map.of("id",id))) == null)
                     throw new IllegalArgumentException("Unknown task");
             var tasks = new ArrayList<Object>();
-            for (String id : command.ids()) {
-                var result = transferWorker.control(root.database(), session, id, command.operation(), pending.contains(id));
-                if (result.authorize()) pending.add(id);
-                else pending.remove(id);
-                tasks.add(result.task());
-            }
-            queue.put("ids",ids());
+            try {
+                for (String id : command.ids()) {
+                    var result = transferWorker.control(root.database(), session, id, command.operation(), pending.contains(id));
+                    if (result.authorize()) pending.add(id);
+                    else pending.remove(id);
+                    tasks.add(result.task());
+                }
+            } finally { publishQueue(); }
             return tasks.size() == 1 ? tasks.get(0) : Map.of("tasks",tasks,"task_ids",command.ids());
         }
 
@@ -270,7 +290,7 @@ public final class ForegroundTransfer {
                     seeding && !"no_data".equals(provision.get("status"))))
                 throw new IllegalArgumentException("Stop active BitTorrent work before changing listen or discovery");
             settings.putAll(root.updateSettings(changes));
-            if (rebind && session != null) {
+            if (rebind && session != null) synchronized (binding) {
                 torrentSessions.close(session);
                 session = null;
                 queue.remove("session");
@@ -303,14 +323,14 @@ public final class ForegroundTransfer {
             return session;
         }
 
-        List<String> ids() { return List.copyOf(pending); }
+        List<String> ids() { return authorized; }
 
         void authorize(List<String> selected, boolean resume) {
             var fresh = selected.stream().filter(id -> !pending.contains(id)).distinct().toList();
             if (fresh.isEmpty()) return;
             if (resume) taskStorage.resume(root.database(), fresh, downloadManagement.resumeTransition());
             pending.addAll(fresh);
-            queue.put("ids",ids());
+            publishQueue();
         }
 
         List<Map<String,Object>> states() {
@@ -327,7 +347,7 @@ public final class ForegroundTransfer {
                 changed = true;
             }
             if (changed) {
-                queue.put("ids", ids());
+                publishQueue();
                 inventoryChanged();
             }
             return changed;
@@ -369,6 +389,7 @@ public final class ForegroundTransfer {
                     Thread.sleep(50);
                 }
             } finally {
+                overviews.release(scheduler);
                 if (session != null) torrentSessions.close(session);
             }
         }

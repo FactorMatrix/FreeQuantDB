@@ -23,6 +23,26 @@ class GatewayLeasesTest {
         assertFalse(leases.claim("one", id));
     }
 
+    @Test void browserCredentialsCannotBeRedeemedOrRenewedAsTickets() {
+        leases.bind("host");
+        var ticket = leases.open("host").id();
+        var credential = leases.exchange("host", ticket);
+        assertNotNull(credential);
+        assertNotEquals(ticket, credential);
+        assertTrue(leases.authenticated("host", credential));
+        assertNull(leases.exchange("host", ticket));
+        assertFalse(leases.authenticated("host", ticket));
+        assertNull(leases.exchange("host", leases.open("host", false).id()));
+        var another = leases.open("host").id();
+        seconds = 25;
+        leases.heartbeat("host", another, false);
+        seconds = 31;
+        assertNull(leases.exchange("host", another));
+        seconds = 43200;
+        assertFalse(leases.authenticated("host", credential));
+        leases.release("host");
+    }
+
     @Test void aLateHeartbeatCannotReviveAnExpiredTicket() {
         leases.bind("tabs");
         var id = leases.open("tabs").id();

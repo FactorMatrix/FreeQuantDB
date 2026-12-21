@@ -35,6 +35,7 @@ final class MirrorHttp implements AutoCloseable {
         if (!("http".equals(uri.getScheme()) || "https".equals(uri.getScheme())) || uri.getHost() == null
                 || uri.getUserInfo() != null || uri.getRawFragment() != null)
             throw new IllegalArgumentException("Catalog mirror requires an HTTP(S) host and cannot embed credentials");
+        MirrorTargets.check(uri);
         var proxy = proxy(uri);
         var connection = (HttpURLConnection) (proxy == null ? uri.toURL().openConnection()
                 : uri.toURL().openConnection(proxy.route()));
@@ -65,7 +66,8 @@ final class MirrorHttp implements AutoCloseable {
         String encoding = header("Content-Encoding");
         if (encoding == null) return stream;
         try {
-            String[] layers = encoding.toLowerCase(Locale.ROOT).split(",");
+            String[] layers = encoding.toLowerCase(Locale.ROOT).split(",", 3);
+            if (layers.length > 2) throw new IOException("Too many mirror content encoding layers");
             for (int i = layers.length - 1; i >= 0; i--) {
                 stream = switch (layers[i].strip()) {
                     case "identity" -> stream;

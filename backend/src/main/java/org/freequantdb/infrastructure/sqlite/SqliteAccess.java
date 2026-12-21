@@ -2,6 +2,7 @@ package org.freequantdb.infrastructure.sqlite;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import org.sqlite.SQLiteConfig;
+import org.freequantdb.common.StorageException;
 import org.sqlite.SQLiteOpenMode;
 
 import java.nio.file.Files;
@@ -36,7 +37,7 @@ public final class SqliteAccess {
         try {
             Files.createDirectories(path.getParent());
         } catch (IOException error) {
-            throw new IllegalArgumentException("Database directory is unavailable: " + error.getMessage(), error);
+            throw new StorageException(error);
         }
         SQLiteConfig config = new SQLiteConfig();
         config.setBusyTimeout(30_000);
@@ -54,6 +55,9 @@ public final class SqliteAccess {
                             + "reason TEXT,progress REAL DEFAULT 0,attempts INTEGER DEFAULT 0,"
                             + "updated_at TEXT,next_retry REAL DEFAULT 0,metrics TEXT DEFAULT '{}')",
                     "CREATE TABLE IF NOT EXISTS hidden_task_history(id TEXT PRIMARY KEY)",
+                    "CREATE INDEX IF NOT EXISTS active_hash ON active(hash)",
+                    "CREATE INDEX IF NOT EXISTS tasks_updated_id ON tasks(updated_at DESC,id)",
+                    "CREATE INDEX IF NOT EXISTS tasks_retry ON tasks(status,next_retry)",
                     "CREATE INDEX IF NOT EXISTS tasks_status_id ON tasks(status,id)",
                     "CREATE TABLE IF NOT EXISTS reports(id INTEGER PRIMARY KEY,created_at TEXT,body TEXT)",
                     "CREATE TABLE IF NOT EXISTS local_removals(id TEXT PRIMARY KEY)",
@@ -66,27 +70,33 @@ public final class SqliteAccess {
             }
             return true;
         } catch (SQLException error) {
-            throw new IllegalArgumentException("Database initialization failed: " + error.getMessage(), error);
+            throw new StorageException(error);
         }
     }
 
     public static <T> T transaction(Object filename, boolean readOnly, Operation<T> operation) {
         if (!(filename instanceof String name) || name.isEmpty())
             throw new IllegalArgumentException("Invalid database path");
-        Path path = Path.of(name).toAbsolutePath();
-        if (!Files.isRegularFile(path)) throw new IllegalArgumentException("Database is unavailable");
+        Path path = Path.of(name).toAbsolutePath().normalize();
+        if (!Files.isRegularFile(path)) throw new StorageException(new IOException("Database is unavailable"));
+        try (var lease = ResidentConnections.borrow(path,readOnly)) {
+            lease.connection.setAutoCommit(false);
+            T result = operation.run(lease.connection);
+            lease.commit();
+            return result;
+        } catch (SQLException | JsonProcessingException error) {
+            throw new StorageException(error);
+        }
+    }
+
+    static Connection connect(Path path, boolean readOnly) throws SQLException {
         SQLiteConfig config = new SQLiteConfig();
         config.setReadOnly(readOnly);
         config.resetOpenMode(SQLiteOpenMode.CREATE);
         config.setBusyTimeout(30_000);
+        config.setCacheSize(-8192);
+        config.setTempStore(SQLiteConfig.TempStore.MEMORY);
         if (!readOnly) config.setTransactionMode(SQLiteConfig.TransactionMode.IMMEDIATE);
-        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + path, config.toProperties())) {
-            connection.setAutoCommit(false);
-            T result = operation.run(connection);
-            connection.commit();
-            return result;
-        } catch (SQLException | JsonProcessingException error) {
-            throw new IllegalArgumentException("Database operation failed: " + error.getMessage(), error);
-        }
+        return DriverManager.getConnection("jdbc:sqlite:" + path, config.toProperties());
     }
 }

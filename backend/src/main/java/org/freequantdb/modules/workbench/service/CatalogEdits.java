@@ -134,10 +134,22 @@ public class CatalogEdits {
             if (Files.isDirectory(input.resolve("catalog"))) input = input.resolve("catalog").toRealPath();
             if (!Files.isRegularFile(input.resolve("index.json"))) {
                 var paths = new TreeMap<String,Path>();
-                try (var files = Files.walk(input)) {
-                    var base = input;
-                    files.filter(p -> p.getFileName().toString().equals("index.json") || p.getFileName().toString().endsWith(".parquet.json"))
-                            .forEach(p -> paths.put(base.relativize(p).toString().replace(java.io.File.separatorChar, '/'), p));
+                try (var files = Files.walk(input, 16)) {
+                    var entries = files.iterator();
+                    for (int count = 0; entries.hasNext(); count++) {
+                        if (count >= 100_000) throw new IOException("Catalog import exceeds 100000 entries");
+                        Path file = entries.next();
+                        if (Files.isSymbolicLink(file)) throw new IOException("Catalog import cannot follow symbolic links");
+                        Path name = input.relativize(file);
+                        if (Files.isDirectory(file)) {
+                            if (name.getNameCount() >= 16) throw new IOException("Catalog import exceeds directory depth limit");
+                            continue;
+                        }
+                        if (!Files.isRegularFile(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) continue;
+                        String leaf = file.getFileName().toString();
+                        if (leaf.equals("index.json") || leaf.endsWith(".parquet.json"))
+                            paths.put(name.toString().replace(java.io.File.separatorChar, '/'), file);
+                    }
                 }
                 return new Inputs(input, paths);
             }

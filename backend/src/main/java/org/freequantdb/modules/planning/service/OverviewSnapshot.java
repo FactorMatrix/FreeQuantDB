@@ -65,6 +65,13 @@ public final class OverviewSnapshot {
         }
     }
 
+    public void release(String workspace) {
+        Snapshot state;
+        synchronized (states) { state = states.remove(workspace); }
+        if (state != null) state.close();
+        catalog.invalidateScopes(Map.of("workspace",workspace));
+    }
+
     @PreDestroy void close() {
         synchronized (states) { states.values().forEach(Snapshot::close); states.clear(); }
         reader.shutdownNow();

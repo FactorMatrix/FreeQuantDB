@@ -33,9 +33,11 @@ final class WorkbenchServer {
         context.addBeanFactoryPostProcessor(factoryBean -> factoryBean.registerSingleton("gatewayHttp", controller));
         var security = new FilterChainProxy(new DefaultSecurityFilterChain(AnyRequestMatcher.INSTANCE, access));
         var server = factory.getWebServer(servlet -> {
-            servlet.addFilter("gatewaySecurity", security)
-                    .addMappingForUrlPatterns(EnumSet.of(DispatcherType.REQUEST), false, "/*");
+            var filter = servlet.addFilter("gatewaySecurity", security);
+            filter.setAsyncSupported(true);
+            filter.addMappingForUrlPatterns(EnumSet.of(DispatcherType.REQUEST), false, "/*");
             var dispatcher = servlet.addServlet("workbench", new DispatcherServlet(context));
+            dispatcher.setAsyncSupported(true);
             dispatcher.setLoadOnStartup(1);
             dispatcher.addMapping("/");
         });

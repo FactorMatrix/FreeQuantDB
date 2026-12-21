@@ -171,7 +171,8 @@ public final class ResidentService {
             catch (InterruptedException e) { Thread.currentThread().interrupt(); }
         }, "fqdb-provider-stop");
         Runtime.getRuntime().addShutdownHook(shutdown);
-        try (var lock = root.lock()) {
+        try (var lock = root.lock();
+             var database = org.freequantdb.infrastructure.sqlite.ResidentConnections.open(root.database())) {
             boolean scheduled = "service".equals(args[0]);
             boolean container = "1".equals(System.getenv("FQDB_CONTAINER"));
             int port = 0;
@@ -193,6 +194,7 @@ public final class ResidentService {
                     network.restore(engine.settings);
                     engine.authorize(recovery.unfinished(Path.of(root.path())),true);
                 }
+                engine.publishSharing();
                 if (scheduled) engine.subscriptions.activate();
                 try (var http = scheduled ? gateway.start(root, new ResidentWorkbench(runtime,root,engine,stop,audits,repairs,workbenchServices), port, container) : null) {
                     runOwner(root,engine,!scheduled,stop,output);
@@ -212,17 +214,22 @@ public final class ResidentService {
         long started = System.nanoTime(), nextScan = started, nextSchedule = started;
         Map<String,Object> inventory = null;
         boolean reported = false;
+        long nextReconcile = started;
         try {
             while (stop.getCount() != 0) {
                 root.path();
                 long now = System.nanoTime();
-                synchronized (engine) {
-                    if (!manual && now >= nextSchedule) {
-                        var scheduled = engine.subscriptions.tick(root.defaultSource());
+                if (!manual && now >= nextSchedule) {
+                    var scheduled = engine.subscriptions.tick(root.defaultSource());
+                    synchronized (engine) {
                         engine.authorize(scheduled.queued(),false);
                         engine.authorize(scheduled.resume(),true);
-                        nextSchedule = now + TimeUnit.SECONDS.toNanos(1);
                     }
+                    nextSchedule = now + TimeUnit.SECONDS.toNanos(1);
+                }
+                Map<String,Object> scan = null;
+                Map<String,Object> state;
+                synchronized (engine) {
                     if (engine.providerParent != null && !WorkerProcesses.alive(engine.providerParent))
                         engine.stopProvider(engine.providerParent);
                     if (engine.rescan) {
@@ -230,16 +237,28 @@ public final class ResidentService {
                         engine.rescan = false;
                     }
                     if (engine.seeding && inventory == null) engine.session();
-                    var state = engine.tick();
+                    state = engine.tick();
                     if (engine.retireCompleted()) nextScan = now;
-                    if (engine.seeding) {
-                        if (now >= nextScan) {
-                            var snapshot = root.scanSeeds(engine.settings);
-                            if (inventory != null) release(inventory);
-                            inventory = snapshot;
-                            engine.issues = (List<?>)snapshot.get("issues");
-                            nextScan = now + TimeUnit.SECONDS.toNanos(30);
+                    if (engine.seeding && (inventory == null || now >= nextScan))
+                        scan = new HashMap<>(engine.settings);
+                }
+                // Scans can block on thousands of files. A concurrent removal or provider
+                // change must invalidate this candidate before it reaches the BT session.
+                var snapshot = scan == null ? null : root.scanSeeds(scan);
+                synchronized (engine) {
+                    if (snapshot != null) {
+                        if (!engine.seeding || engine.rescan || !scan.equals(engine.settings)) {
+                            release(snapshot);
+                            nextScan = now;
+                            continue;
                         }
+                        if (inventory != null) release(inventory);
+                        inventory = snapshot;
+                        engine.issues = (List<?>)snapshot.get("issues");
+                        nextScan = now + TimeUnit.SECONDS.toNanos(30);
+                        nextReconcile = now;
+                    }
+                    if (engine.seeding && inventory != null && !engine.rescan && now >= nextReconcile) {
                         if (manual && !((Map<?,?>)state.get("errors")).isEmpty())
                             throw new IOException("Native provider reported a storage or transfer failure");
                         Map<String,Object> reconciliation = ((Map<String,Object>) seedInventory.reconcileInventory(root.databaseArgs(Map.of(
@@ -249,8 +268,11 @@ public final class ResidentService {
                                 "root",root.path(),"session",engine.session(),"snapshot",inventory.get("snapshot"),
                                 "enabled",true,"state",Map.of(),"issues",engine.issues))));
                         engine.provision = (Map<String,Object>)observed.get("provision");
+                        engine.publishSharing();
                         if (!((Map<?,?>)reconciliation.get("issues")).isEmpty())
                             throw new IOException("Could not load verified seed inventory");
+                        if (reported && !Boolean.TRUE.equals(reconciliation.get("pending")))
+                            nextReconcile = now + TimeUnit.SECONDS.toNanos(2);
                         if (!reported) {
                             if (!Boolean.TRUE.equals(state.get("listening")) || ((Number)state.get("listen_port")).intValue() < 1) {
                                 if (now-started > TimeUnit.SECONDS.toNanos(10))
@@ -262,10 +284,10 @@ public final class ResidentService {
                                 reported = true;
                             }
                         }
-                    } else if (inventory != null) {
+                    } else if (!engine.seeding && inventory != null) {
                         release(inventory);
                         inventory = null;
-                    } else if (!reported) {
+                    } else if (!engine.seeding && !reported) {
                         output.println(json.writeValueAsString(Map.of("status","running","auto_seed",false)));
                         output.flush();
                         reported = true;

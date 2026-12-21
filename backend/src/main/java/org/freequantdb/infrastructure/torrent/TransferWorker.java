@@ -68,7 +68,7 @@ public class TransferWorker {
         }
         var root = new WorkerRoot(Path.of((String)args.get("root")));
         root.requireDatabase(Path.of((String)args.get("path")));
-        return io.submit(() -> settle(id,root,args,progress));
+        return io.settle(() -> settle(id,root,args,progress));
     }
 
     public Object downloadsTaskViews(Map<String, Object> args) {
@@ -349,7 +349,10 @@ public class TransferWorker {
             values.put("reason", null);
             values.put("attempts", 0);
         }
-        if (session != null) session.remove(id);
+        if (session != null) {
+            if ("paused".equals(decision.status())) session.pause(id);
+            else session.remove(id);
+        }
         update(args, id, values);
         return new ControlResult(decision.authorize(), stored(args, id));
     }

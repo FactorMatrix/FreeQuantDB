@@ -18,6 +18,17 @@ from uuid import uuid4
 from fqdb.util import FQDBError
 
 
+def _native_timeout(payload):
+    # The Java wait operation has its own deadline. Give it time to send its final status.
+    timeout = float(os.environ.get("FQDB_NATIVE_TIMEOUT", "1800"))
+    requested = payload.get("args", {}).get("timeout")
+    if isinstance(requested, (int, float)):
+        timeout = max(timeout, requested + 30)
+    if not 0 < timeout < float("inf"):
+        raise ValueError("FQDB_NATIVE_TIMEOUT must be positive and finite")
+    return timeout
+
+
 class CoreUnavailable(FQDBError):
     """A missing or unusable dashboard runtime with an operator-facing remedy."""
 
@@ -158,6 +169,7 @@ class _Channel:
         self.outgoing.put(number + b"\t" + reply + b"\n")
 
     def request(self, payload, *, native=False):
+        timeout = _native_timeout(payload) if native else _RESPONSE_TIMEOUT
         wire = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
         with self.lock:
             if self.closed:
@@ -168,7 +180,7 @@ class _Channel:
             self.pending[number] = reply = Future()
             self.outgoing.put(str(number).encode() + b"\t" + wire + b"\n")
         try:
-            response = reply.result(timeout=None if native else _RESPONSE_TIMEOUT)
+            response = reply.result(timeout=timeout)
         except TimeoutError as error:
             # Dispatch already occurred. A late response belongs only to this request,
             # while the same JVM still owns other requests and the live torrent session.
@@ -287,12 +299,15 @@ class CoreProcess:
                         result = channel.request(params | snapshot.payload)
                     return result
                 except OSError as exc:
-                    if attempt:
-                        raise CoreUnavailable("Java 工作台内核未能响应，请检查工作台日志。") from exc
                     with self._lock:
                         if self._channel is channel:
                             channel.close()
                             self._channel = None
+                    # Once written to the pipe an operation may already have committed.
+                    if attempt or (snapshot is None and params.get("operation") not in {
+                        "worker.endpoint", "worker.logs", "storage.task_list", "catalog.location",
+                    }):
+                        raise CoreUnavailable("Java 工作台内核连接中断，请检查操作结果和工作台日志。") from exc
 
 
 core = CoreProcess()

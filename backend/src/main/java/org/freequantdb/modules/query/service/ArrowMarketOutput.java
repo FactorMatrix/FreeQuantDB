@@ -38,7 +38,7 @@ final class ArrowMarketOutput implements MarketOutput {
         root = VectorSchemaRoot.create(new Schema(
                 columns.stream().map(c -> field(c, types.get(c), timezone)).toList()), allocator);
         try {
-            writer = new ArrowStreamWriter(root, null, Files.newOutputStream(path, StandardOpenOption.CREATE_NEW));
+            writer = new ArrowStreamWriter(root, null, new java.io.BufferedOutputStream(Files.newOutputStream(path, StandardOpenOption.CREATE_NEW), 65536));
         } catch (IOException | RuntimeException error) {
             root.close();
             allocator.close();

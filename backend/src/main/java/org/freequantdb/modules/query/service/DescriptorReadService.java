@@ -10,19 +10,18 @@ import org.apache.parquet.example.data.simple.convert.GroupRecordConverter;
 import org.apache.parquet.hadoop.ParquetFileReader;
 import org.apache.parquet.io.ColumnIOFactory;
 import org.apache.parquet.io.LocalInputFile;
-import org.apache.parquet.io.SeekableInputStream;
 import org.apache.parquet.schema.LogicalTypeAnnotation;
 import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.schema.Type;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
-import java.io.InputStream;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.time.ZoneId;
+import org.apache.parquet.io.api.Binary;
+import org.apache.parquet.hadoop.metadata.BlockMetaData;
+import org.freequantdb.infrastructure.filesystem.FileOperations;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
@@ -78,11 +77,15 @@ public class DescriptorReadService {
         String start = (String)args.get("startTime"), end = (String)args.get("endTime");
         var files = new ArrayList<VerifiedFile>();
         var packages = new ArrayList<Package>();
-        var types = new LinkedHashMap<String,String>();
         for (var entry : days.entrySet()) {
             var file = active.get(entry.getKey());
             if (file == null) throw new IOException("Package changed during query planning");
             var evidence = new Evidence(root.toString(),file.path(),entry.getKey(),file.size(),file.modified(),null,false);
+            if (records) {
+                packages.add(new Package(evidence,entry.getValue().stream().map(LocalDate::parse)
+                        .collect(java.util.stream.Collectors.toSet())));
+                continue;
+            }
             // Removing a staging hard link changes ctime. Repeat verification once on
             // that transition, without relaxing the snapshot checks or selecting a new hash.
             Path immutable;
@@ -91,27 +94,20 @@ public class DescriptorReadService {
                     immutable = snapshot.path;
                     if ((start != null || end != null) && !ParquetJson.timestamp(snapshot.schema.getType(descriptor.time())))
                         throw new IllegalArgumentException("Time filters require a timestamp column");
-                    if (records) {
-                        for (String name : fields) types.put(name, snapshot.schema.getType(name).toString());
-                    }
                 } catch (ChangedSnapshot changed) {
                     if (attempt == 0) continue;
                     throw changed;
                 }
                 break;
             }
-            if (records) {
-                packages.add(new Package(evidence,entry.getValue().stream().map(LocalDate::parse)
-                        .collect(java.util.stream.Collectors.toSet())));
-            } else {
-                files.add(new VerifiedFile(immutable.toString(),file.size(),file.modified(),entry.getValue()));
-            }
+            files.add(new VerifiedFile(immutable.toString(),file.size(),file.modified(),entry.getValue()));
         }
         if (records) {
             var query = new Query(descriptor,packages,symbols,fields,start,end,((Number)args.get("limit")).intValue(),0);
-            var result = read(query,true);
-            return Map.of("projection", fields, "dtypes", types, "total_rows",result.get("total_rows"),
-                    "records",result.get("records"));
+            // Collect types from the same verified reader as the rows, including empty selections.
+            // A transient hard-link change discards the whole attempt. Never mix snapshots.
+            try { return read(query, true); }
+            catch (ChangedSnapshot changed) { return read(query, true); }
         }
         return Map.of("catalog_read",new ArrowPlan(descriptor,files,fields,symbols,start,end),
                 "metadata", Map.of("unavailable_days", gaps));
@@ -186,6 +182,9 @@ public class DescriptorReadService {
         String instrumentName = in.descriptor().instrument(), timeName = in.descriptor().time();
         var wanted = new LinkedHashSet<>(List.of(instrumentName, timeName));
         wanted.addAll(in.selected());
+        var types = new LinkedHashMap<String,String>();
+        var symbols = new TreeSet<Binary>(Binary::lexicographicCompare);
+        for (var instrumentId : in.instruments()) symbols.add(Binary.fromString(instrumentId));
         for (var candidate : in.packages()) {
             try (var source = Snapshot.open(in.descriptor(), candidate.evidence())) {
                 var projection = new MessageType(source.schema.getName(), wanted.stream().map(source.schema::getType).toList());
@@ -203,8 +202,11 @@ public class DescriptorReadService {
                 var columns = new ColumnIOFactory().getColumnIO(projection, source.schema, true);
                 int instrument = projection.getFieldIndex(instrumentName), timeColumn = projection.getFieldIndex(timeName);
                 int[] fields = in.selected().stream().mapToInt(projection::getFieldIndex).toArray();
+                var days = new TreeSet<>(candidate.days());
+                if (countAll) for (String name : in.selected()) types.put(name, source.schema.getType(name).toString());
                 for (int group = 0; group < reader.getRowGroups().size(); group++) {
-                    if (reader.getRowGroups().get(group).getRowCount() == 0) continue;
+                    if (!mayMatch(reader.getRowGroups().get(group), instrumentName, timeName,
+                            symbols, days, stamp, zone, first, last)) continue;
                     try (var pages = reader.readRowGroup(group)) {
                         var records = columns.getRecordReader(pages, new GroupRecordConverter(projection));
                         for (long i = 0; i < pages.getRowCount(); i++) {
@@ -244,8 +246,38 @@ public class DescriptorReadService {
                 }
             }
         }
-        if (countAll) return Map.of("records", rows, "total_rows",total);
+        if (countAll) return Map.of("projection", in.selected(), "dtypes", types, "records", rows, "total_rows",total);
         return Map.of("records", rows, "hasMore", false);
+    }
+
+    private static boolean mayMatch(BlockMetaData group, String instrument, String time,
+                                    TreeSet<Binary> symbols, TreeSet<LocalDate> days,
+                                    LogicalTypeAnnotation.TimestampLogicalTypeAnnotation timestamp,
+                                    ZoneId zone, Instant first, Instant last) {
+        if (group.getRowCount() == 0 || days.isEmpty()) return false;
+        for (var column : group.getColumns()) {
+            var path = column.getPath().toArray();
+            if (path.length != 1) continue;
+            var stats = column.getStatistics();
+            if (stats == null || !stats.hasNonNullValue() || !stats.isNumNullsSet() || stats.getNumNulls() != 0) continue;
+            if (instrument.equals(path[0]) && !symbols.isEmpty()
+                    && stats.genericGetMin() instanceof Binary min && stats.genericGetMax() instanceof Binary max) {
+                var candidate = symbols.ceiling(min);
+                if (candidate == null || Binary.lexicographicCompare(candidate, max) > 0) return false;
+            }
+            if (!time.equals(path[0])) continue;
+            if (timestamp == null && stats.genericGetMin() instanceof Integer min && stats.genericGetMax() instanceof Integer max) {
+                var day = days.ceiling(LocalDate.ofEpochDay(min));
+                if (day == null || day.toEpochDay() > max) return false;
+            } else if (timestamp != null && stats.genericGetMin() instanceof Long min && stats.genericGetMax() instanceof Long max) {
+                var from = ParquetJson.instant(min, timestamp.getUnit());
+                var to = ParquetJson.instant(max, timestamp.getUnit());
+                if (first != null && to.isBefore(first) || last != null && from.isAfter(last)) return false;
+                if (to.isBefore(days.first().atStartOfDay(zone).toInstant())
+                        || !from.isBefore(days.last().plusDays(1).atStartOfDay(zone).toInstant())) return false;
+            }
+        }
+        return true;
     }
 
     private static Instant bound(String value, LogicalTypeAnnotation.TimestampLogicalTypeAnnotation timestamp) {
@@ -312,7 +344,7 @@ public class DescriptorReadService {
                     if (!verified(before, evidence) || !verified(ParquetAccess.Stamp.read(visible), evidence))
                         throw new IOException("Verified package bytes changed: " + evidence.file());
                 } else {
-                    if (!digest(path).equals(evidence.sha256()))
+                    if (!digest(path,before).equals(evidence.sha256()))
                         throw new IOException("Local package SHA-256 differs from its descriptor: " + evidence.file());
                 }
                 reader = ParquetAccess.open(input, before, stream);
@@ -326,15 +358,22 @@ public class DescriptorReadService {
             }
         }
 
-        private static String digest(Path path) throws IOException {
-            MessageDigest digest;
-            try { digest = MessageDigest.getInstance("SHA-256"); }
-            catch (NoSuchAlgorithmException error) { throw new IllegalStateException(error); }
-            byte[] data = new byte[1024 * 1024];
-            try (InputStream stream = Files.newInputStream(path)) {
-                for (int n; (n = stream.read(data)) != -1;) digest.update(data, 0, n);
+        private static final Map<ParquetAccess.Stamp,String> hashes = new LinkedHashMap<>(16, .75f, true);
+
+        private static String digest(Path path, ParquetAccess.Stamp stamp) throws IOException {
+            // Only Unix stamps include change time in addition to inode, size and modification time.
+            boolean reusable = stamp.key() != null && path.getFileSystem().supportedFileAttributeViews().contains("unix");
+            if (reusable) synchronized (hashes) {
+                String cached = hashes.get(stamp);
+                if (cached != null) return cached;
             }
-            return HexFormat.of().formatHex(digest.digest());
+            var value = HexFormat.of().formatHex(FileOperations.digest(path));
+            if (!stamp.equals(ParquetAccess.Stamp.read(path))) throw new ChangedSnapshot(path.getFileName().toString());
+            if (reusable) synchronized (hashes) {
+                hashes.put(stamp,value);
+                if (hashes.size() > 256) hashes.remove(hashes.keySet().iterator().next());
+            }
+            return value;
         }
 
         @Override public void close() throws IOException {

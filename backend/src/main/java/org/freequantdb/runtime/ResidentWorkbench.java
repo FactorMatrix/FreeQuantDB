@@ -83,13 +83,11 @@ public final class ResidentWorkbench {
     public void shutdown() { stop.countDown(); }
 
     public Map<String,Object> context() {
-        synchronized (engine) {
-            var args = new HashMap<String,Object>();
-            args.put("authorized",engine.ids());
-            args.put("session",engine.activeSession());
-            args.put("workspace",engine.scheduler);
-            return args;
-        }
+        var args = new HashMap<String,Object>();
+        args.put("authorized", engine.ids());
+        args.put("session", engine.activeSession());
+        args.put("workspace", engine.scheduler);
+        return args;
     }
 
     private Map<String,Object> request() {
@@ -141,7 +139,8 @@ public final class ResidentWorkbench {
 
     public Map<String,Object> runtimeView() {
         var result = settings();
-        synchronized (engine) {
+        synchronized (engine.binding) {
+            var sharing = engine.sharing();
             String session = engine.activeSession();
             List<?> rows = session == null ? List.of() : services.torrentSessions().transfers(session);
             result.put("transfers",rows);
@@ -150,24 +149,24 @@ public final class ResidentWorkbench {
                 result.put("listen_port",listener.get("listen_port"));
                 result.put("listening",listener.get("listening"));
             }
-            result.put("provider",engine.seeding);
-            result.put("provider_parent_pid",engine.providerParent);
-            result.put("provision",engine.provision);
-            result.put("provider_issues",engine.issues);
+            result.put("provider",sharing.enabled());
+            result.put("provider_parent_pid",sharing.parent());
+            result.put("provision",sharing.provision());
+            result.put("provider_issues",sharing.issues());
             result.putAll(((Map<String,Object>) services.downloadManagement().downloadsRuntimeTotals(Map.of("rows",rows))));
             result.putAll(session == null
-                    ? ((Map<String,Object>) services.peerPolicy().peersUploadLimit(Map.of("receiving",false,"seed_limit",engine.settings.get("upload_limit"))))
+                    ? ((Map<String,Object>) services.peerPolicy().peersUploadLimit(Map.of("receiving",false,"seed_limit",((Map<?,?>)result.get("settings")).get("upload_limit"))))
                     : ((Map<String,Object>) services.torrentSessions().sessionUploadPolicy(Map.of("session",session))));
         }
         return result;
     }
 
     public Map<String,Object> startProvider(ProviderRequest request) {
-        synchronized (engine) { return providerView(engine.startProvider(request)); }
+        return providerView(engine.startProvider(request));
     }
 
     public Map<String,Object> stopProvider(Long parentPid) {
-        synchronized (engine) { return providerView(engine.stopProvider(parentPid)); }
+        return providerView(engine.stopProvider(parentPid));
     }
 
     private Map<String,Object> providerView(ForegroundTransfer.Engine.ProviderResult result) {
@@ -232,9 +231,10 @@ public final class ResidentWorkbench {
                 throw new IllegalArgumentException("请选择独立的数据目录。");
             var next = runtime.open(target.toString(),null);
             Map<String,Object> started = services.asyncOperations().await(services.workerProcesses().workerStart(Map.of("root",next.path(),"port",0)));
-            var endpoint = (Map<?,?>)started.get("endpoint");
+            var endpoint = (Map<String,Object>)started.get("endpoint");
+            Map<String,Object> ticket = next.exchange(endpoint, "/api/action/gateway_open", Map.of());
             next.select();
-            return Map.of("url",endpoint.get("url"),"data_dir",next.path());
+            return Map.of("url",endpoint.get("url") + "/?session=" + ticket.get("session_id"),"data_dir",next.path());
         } catch (java.io.IOException error) {
             throw new IllegalArgumentException("无法访问数据目录。",error);
         }
@@ -409,12 +409,14 @@ public final class ResidentWorkbench {
 
     public Object removeLocal(Map<String,Object> body, boolean preview) {
         var args = request(body);
+        args.put("dataset",body.get("dataset"));
+        args.put("frequency",body.get("frequency"));
+        args.put("ids",body.get("ids"));
+        var removal = services.localPackageRemoval();
+        if (preview) return services.asyncOperations().await(removal.previewPackages(args));
         synchronized (engine) {
-            args.put("dataset",body.get("dataset"));
-            args.put("frequency",body.get("frequency"));
-            args.put("ids",body.get("ids"));
-            var removal = services.localPackageRemoval();
-            if (preview) return services.asyncOperations().await(removal.previewPackages(args));
+            // Session and authorization may have changed while waiting for a transfer commit.
+            args.putAll(context());
             try {
                 return services.asyncOperations().await(removal.deletePackages(args));
             } finally {

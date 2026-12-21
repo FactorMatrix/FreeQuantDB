@@ -137,13 +137,17 @@ public class EasyTierProcess {
         if (LINUX) {
             // setpriv and the process both exec in place. Check the actual parent after
             // installing the death signal, so the child also dies across a startup race.
+            if (EasyTierPrivateFiles.Linux.INSTANCE.geteuid() == 0) {
+                program = trustedTool(program);
+                argv.set(0,program.toString());
+            }
             requireUnprivileged(program);
             Path setpriv = onPath("setpriv");
             if (setpriv != null) {
                 argv.addAll(0, List.of(setpriv.toString(), "--no-new-privs", "--pdeathsig", "KILL", "/bin/sh", "-c",
                         "test \"$PPID\" = \"$1\" || exit 1; shift; exec \"$@\"", "fqdb-easytier", Long.toString(ProcessHandle.current().pid())));
             } else {
-                if ("".equals(args.get("interpreter"))) throw new IOException("EasyTier requires setpriv on Linux");
+                if (EasyTierPrivateFiles.Linux.INSTANCE.geteuid() == 0 || "".equals(args.get("interpreter"))) throw new IOException("EasyTier requires setpriv on Linux");
                 Path interpreter = path(args.get("interpreter"));
                 argv.addAll(0, List.of(interpreter.toString(), "-IS", "-c", LINUX_CHILD_DEATH,
                         Long.toString(ProcessHandle.current().pid())));
@@ -166,14 +170,17 @@ public class EasyTierProcess {
         if (ip == null || setpriv == null) throw new IOException("Missing Linux EasyTier utilities");
         Path program = path(args.get("binary"));
         Path config = path(args.get("config"));
+        if (!program.equals(onPath("easytier-core"))) throw new IOException("Untrusted isolated EasyTier binary");
+        requireUnprivileged(program);
         Path state = config.getParent();
         String subnet = subnet(args.get("subnet"));
         var argv = coreArguments(program, config, 15888, subnet);
-        argv.addAll(0, List.of(ip.toString(), "netns", "exec", namespace, setpriv.toString(), "--pdeathsig", "KILL",
+        argv.addAll(0, List.of(ip.toString(), "netns", "exec", namespace, setpriv.toString(), "--no-new-privs", "--pdeathsig", "KILL",
                 "/bin/sh", "-c", "test \"$PPID\" = \"$1\" || exit 1; shift; umask 077; exec \"$@\"",
                 "fqdb-isolated-easytier", Long.toString(ProcessHandle.current().pid())));
         var command = builder(argv, state);
-        command.environment().keySet().retainAll(Set.of("PATH", "LD_LIBRARY_PATH"));
+        command.environment().clear();
+        command.environment().put("PATH", SYSTEM_PATH);
         command.environment().put("HOME", state.toString());
         command.environment().put("XDG_CONFIG_HOME", state.toString());
         command.environment().put("XDG_DATA_HOME", state.toString());
@@ -266,6 +273,10 @@ public class EasyTierProcess {
     }
 
     Object rpc(Path tool, int port, List<String> command) throws IOException, InterruptedException, ExecutionException {
+        if (LINUX && EasyTierPrivateFiles.Linux.INSTANCE.geteuid() == 0) {
+            tool = trustedTool(tool);
+            requireUnprivileged(tool);
+        }
         var argv = new ArrayList<>(List.of(tool.toString(), "-p", "127.0.0.1:" + port, "-o", "json"));
         argv.addAll(command);
         byte[] response = output(argv, tool.getParent(), 3);
@@ -317,12 +328,31 @@ public class EasyTierProcess {
         }
     }
 
+    private static final String SYSTEM_PATH = "/usr/sbin:/sbin:/usr/bin:/bin";
+
+    static Path trustedTool(Path candidate) throws IOException {
+        if (!candidate.isAbsolute() || !Files.isExecutable(candidate) || !Files.isRegularFile(candidate))
+            throw new IOException("Unavailable system tool");
+        Path real = candidate.toRealPath();
+        for (Path cursor = real; cursor != null; cursor = cursor.getParent()) {
+            var attributes = Files.readAttributes(cursor, "unix:uid,mode", java.nio.file.LinkOption.NOFOLLOW_LINKS);
+            if ((int) attributes.get("uid") != 0 || ((int) attributes.get("mode") & 022) != 0)
+                throw new IOException("Unsafe ownership or permissions for privileged tool");
+        }
+        return real;
+    }
+
     static Path onPath(String filename) {
-        String path = System.getenv("PATH");
+        boolean privileged = LINUX && EasyTierPrivateFiles.Linux.INSTANCE.geteuid() == 0;
+        String path = privileged ? SYSTEM_PATH : System.getenv("PATH");
         if (path == null) return null;
         for (String entry : path.split(java.io.File.pathSeparator, -1)) {
-            Path candidate = Path.of(entry).resolve(filename).toAbsolutePath();
-            if (Files.isRegularFile(candidate) && Files.isExecutable(candidate)) return candidate;
+            if (entry.isBlank() || !Path.of(entry).isAbsolute()) continue;
+            Path candidate = Path.of(entry).resolve(filename);
+            if (!Files.isRegularFile(candidate) || !Files.isExecutable(candidate)) continue;
+            if (!privileged) return candidate;
+            try { return trustedTool(candidate); }
+            catch (IOException unsafe) { /* Continue only in fixed system directories. */ }
         }
         return null;
     }

@@ -44,7 +44,7 @@ def test_empty_worker_persists_until_explicit_shutdown(data_root):
         endpoint = client.ensure()
         assert endpoint["url"].startswith("http://127.0.0.1:")
         with httpx.Client(trust_env=False, timeout=3) as http:
-            response = http.get(endpoint["url"] + "/")
+            response = http.get(client.start_gateway(), follow_redirects=True)
         assert response.status_code == 200
         assert client.endpoint() == endpoint
         shutdown(client)
@@ -95,7 +95,7 @@ def test_browser_exit_preserves_worker_and_upload_preference(data_root):
         assert session["active"]
         wait_for(lambda: any(t["seeding"] for t in client.get("/api/status")["transfers"]))
         with httpx.Client(trust_env=False) as browser:
-            assert browser.get(endpoint["url"]).status_code == 200
+            assert browser.get(endpoint["url"] + "/?session=" + session["session_id"], follow_redirects=True).status_code == 200
         assert client.endpoint()["pid"] == endpoint["pid"]
         client.call("provider_stop")
         assert not client.get("/api/status")["provider"]

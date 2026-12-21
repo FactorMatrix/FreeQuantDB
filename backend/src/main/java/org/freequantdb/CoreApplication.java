@@ -112,7 +112,7 @@ public class CoreApplication {
     private static Map<String, Object> response(Object result, Throwable error) {
         if (error == null) return Collections.singletonMap("result", result);
         if (error instanceof CompletionException && error.getCause() != null) error = error.getCause();
-        if (error instanceof IllegalArgumentException) return Map.of("error", String.valueOf(error.getMessage()));
+        if (error instanceof IllegalArgumentException || error instanceof org.freequantdb.common.StorageException) return Map.of("error", String.valueOf(error.getMessage()));
         System.err.println("Core request failed: " + error.getClass().getSimpleName());
         return Map.of("error", "工作台处理请求失败。");
     }

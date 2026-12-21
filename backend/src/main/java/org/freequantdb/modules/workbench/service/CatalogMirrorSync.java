@@ -75,12 +75,12 @@ public class CatalogMirrorSync {
 
     @SdkOperation("catalog.test_mirror")
     public CompletableFuture<Map<String,Object>> testMirror(Map<String,Object> args) {
-        return jobs.io(() -> Map.of("value", fetch(root(args), null, transport(args)).summary()));
+        return jobs.remote(() -> Map.of("value", fetch(root(args), null, transport(args)).summary()));
     }
 
     @SdkOperation("catalog.sync_mirror")
     public CompletableFuture<Map<String,Object>> syncMirror(Map<String,Object> args) {
-        return jobs.io(() -> Map.of("value", sync(root(args), CatalogLocation.sync(
+        return jobs.remote(() -> Map.of("value", sync(root(args), CatalogLocation.sync(
                 (String)args.get("source"), (String)args.get("default_source"), args))));
     }
 

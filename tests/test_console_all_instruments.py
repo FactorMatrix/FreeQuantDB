@@ -110,6 +110,12 @@ def test_blank_minute_request_applies_timezone_bounds_across_pages_and_csv(query
     assert last["next_offset"] is None
     export = request(client, **options, offset=1, export=True)
     assert export.headers["content-disposition"] == 'attachment; filename="data.csv"'
+    direct = magnet.wait_native_job("workbench.query", {
+        "root": str(owner.store.root), "readonly": True, "authorized": [],
+        "primary": magnet.source_root(magnet.default_catalog_source()),
+        "query": options | {"dataset": DATASET, "offset": 1, "export": True},
+    })
+    assert direct["value"] == export.text
     assert list(csv.reader(StringIO(export.text))) == [["close", "instrument"], ["10.501", SYMBOLS[1]]]
 
 

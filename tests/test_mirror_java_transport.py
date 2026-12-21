@@ -73,6 +73,8 @@ def test_java_mirror_respects_conditional_cache_optional_and_redirect_behavior(d
             return 302, {"Location": "/redirect-target.json"}, b""
         if path == "/incomplete.json":
             return 200, {"Content-Length": "30"}, b"short"
+        if path == "/nested.json":
+            return 200, {"Content-Encoding": "identity, identity, identity"}, payload
         if path == "/encoded.json":
             return 200, {"Content-Encoding": "gzip, deflate"}, deflate(compress(payload))
         return 404, {}, b""
@@ -82,6 +84,8 @@ def test_java_mirror_respects_conditional_cache_optional_and_redirect_behavior(d
         assert read_source(address, "index.json", cache_dir=cache) == payload
         assert read_source(address, "index.json", cache_dir=cache) == payload
         assert read_source(address, "encoded.json") == payload
+        with pytest.raises(FQDBError, match="encoding layers"):
+            read_source(address, "nested.json")
         assert read_source(address, "missing.json", optional=True) is None
         with pytest.raises(FQDBError, match="missing.json.*404"):
             read_sources(address, ["index.json", "missing.json"], cache_dir=cache)
@@ -147,10 +151,10 @@ def test_java_mirror_uses_configured_authenticated_http_proxy():
                    no_proxy="", NO_PROXY="")
         result = subprocess.run([sys.executable, "-c", (
             "from fqdb.catalog.remote import read_source; "
-            "assert read_source('http://synthetic.invalid', 'index.json') == b'{\"synthetic\": true}'"
+            "assert read_source('http://203.0.113.22', 'index.json') == b'{\"synthetic\": true}'"
         )], env=env, capture_output=True, text=True, timeout=25)
         assert result.returncode == 0, result.stderr
-        assert requests and all(path == "http://synthetic.invalid/index.json" and auth is None
+        assert requests and all(path == "http://203.0.113.22/index.json" and auth is None
                                 for path, auth in requests)
 
 

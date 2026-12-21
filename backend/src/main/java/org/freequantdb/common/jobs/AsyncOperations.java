@@ -9,13 +9,34 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
-/** Native I/O shares a bounded worker pool. No ticket registry or result polling. */
+/** Isolate disk-heavy checks, remote requests and transfer commits from metadata reads. */
 @Service
 public final class AsyncOperations {
-    private final ExecutorService workers = Executors.newFixedThreadPool(2);
+    private static ExecutorService pool(String name, int threads) {
+        var sequence = new AtomicInteger();
+        var pool = new ThreadPoolExecutor(threads, threads, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(128), r -> {
+            var thread = new Thread(r, "fqdb-" + name + "-" + sequence.incrementAndGet());
+            thread.setDaemon(true);
+            return thread;
+        });
+        pool.allowCoreThreadTimeOut(true);
+        return pool;
+    }
+
+    private final ExecutorService workers = pool("metadata", 2);
+    private final ExecutorService commits = pool("settle", 1);
+    private final ExecutorService network = pool("mirror", 2);
+    private final ExecutorService scans = pool("inspection", Math.min(2, Runtime.getRuntime().availableProcessors()));
+
+    public <T> CompletableFuture<T> settle(Supplier<T> task) { return submit(commits, task); }
+    public <T> CompletableFuture<T> inspect(Supplier<T> task) { return submit(scans, task); }
+    public <T> CompletableFuture<T> remote(IoTask<T> task) { return io(network, task); }
 
     @FunctionalInterface
     public interface IoTask<T> { T run() throws IOException; }
@@ -39,6 +60,8 @@ public final class AsyncOperations {
         return CompletableFuture.supplyAsync(() -> {
             try {
                 return operation.get();
+            } catch (org.freequantdb.common.StorageException error) {
+                throw error;
             } catch (RuntimeException error) {
                 throw new IllegalArgumentException("Native I/O operation failed: " + error.getMessage(), error);
             }
@@ -54,5 +77,7 @@ public final class AsyncOperations {
         }
     }
 
-    @PreDestroy void close() { workers.shutdownNow(); }
+    @PreDestroy void close() {
+        for (var pool : java.util.List.of(workers, commits, network, scans)) pool.shutdown();
+    }
 }

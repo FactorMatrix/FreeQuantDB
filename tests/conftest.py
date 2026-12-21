@@ -7,6 +7,8 @@ import pytest
 # Keep test collection and existing explicit lifecycle fixtures passive. The
 # default startup tests opt back in inside subprocesses with isolated homes.
 os.environ["FQDB_AUTOSTART"] = "0"
+# Synthetic HTTP mirrors bind only to the test process's loopback interface.
+os.environ["FQDB_PRIVATE_MIRRORS"] = "127.0.0.1,::1"
 
 from gateway_helpers import loopback_config
 

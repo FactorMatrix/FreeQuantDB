@@ -34,7 +34,7 @@ public final class CatalogSources {
 
     @SdkOperation("catalog.refresh")
     public CompletableFuture<Map<String,Object>> catalogRefresh(Map<String,Object> args) {
-        return jobs.io(() -> Map.of("value", refresh(root(args), args.get("source"), defaultSource(args),
+        return jobs.remote(() -> Map.of("value", refresh(root(args), args.get("source"), defaultSource(args),
                 Boolean.TRUE.equals(args.get("activate")))));
     }
 

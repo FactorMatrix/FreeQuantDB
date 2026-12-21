@@ -168,8 +168,8 @@ public final class PackagePlans {
         var pack = packages.get(0);
         if (!"available".equals(pack.get("magnet_status")))
             throw new IllegalArgumentException("Package has no usable magnet link: " + path);
-        var item = item(context.guard().checked(), context.db(), pack);
-        return submit(context, List.of(item), true, "package", pack);
+        var items = items(context.guard().checked(), context.db(), List.of(pack));
+        return submit(context, items, true, "package", pack);
     }
 
     private Map<String,Object> plan(Context context, Map<String,Object> body) throws IOException {
@@ -204,19 +204,27 @@ public final class PackagePlans {
         return Map.of(key, detail, "task_ids", ids, "status", ids.isEmpty() ? "complete" : "queued");
     }
 
-    private Map<String,Object> item(Path root, String db, Map<String,Object> pack) throws IOException {
-        var item = new LinkedHashMap<String,Object>();
-        var action = enrollment.catalogItem(pack);
-        item.put("action",action);
-        item.put("package",pack);
-        item.put("local",pack.get("local_status"));
-        item.put("entry",null);
-        if (!"no_magnet".equals(action)) {
-            var entry = MagnetEntries.fromPackage(pack);
-            LocalFileEvidence.checked(root,(String)entry.get("file"));
-            item.put("entry",tasks.inventoryValidate(Map.of("path",db,"entry",entry)));
+    private List<Map<String,Object>> items(Path root, String db, List<Map<String,Object>> packages) throws IOException {
+        var items = new ArrayList<Map<String,Object>>(packages.size());
+        var entries = new ArrayList<Map<String,Object>>();
+        // Do path checks before opening the SQLite snapshot, especially on network mounts.
+        for (var pack : packages) {
+            var item = new LinkedHashMap<String,Object>();
+            var action = enrollment.catalogItem(pack);
+            item.put("action",action);
+            item.put("package",pack);
+            item.put("local",pack.get("local_status"));
+            if (!"no_magnet".equals(action)) {
+                var entry = MagnetEntries.fromPackage(pack);
+                LocalFileEvidence.checked(root,(String)entry.get("file"));
+                entries.add(entry);
+            }
+            items.add(item);
         }
-        return item;
+        var resolved = tasks.validateEntries(db, entries).iterator();
+        for (var item : items)
+            item.put("entry", "no_magnet".equals(item.get("action")) ? null : resolved.next());
+        return items;
     }
 
     private Map<String,Object> preview(Path root, String db, Map<String,Object> body, Map<String,Object> snapshot)
@@ -226,8 +234,9 @@ public final class PackagePlans {
         var candidates = candidates(dataset + "/" + frequency,bounds,snapshot,false);
         var packages = candidates.packages();
         var selection = periods(body,bounds,packages);
-        var items = new ArrayList<Map<String,Object>>();
-        for (int i : selection.positions()) items.add(item(root,db,packages.get(i)));
+        var selected = new ArrayList<Map<String,Object>>();
+        for (int i : selection.positions()) selected.add(packages.get(i));
+        var items = items(root, db, selected);
         var index = candidates.index();
         var schema = (Map<String,Object>)registry.registryDataset(Map.of("path",db,"id",dataset));
         var contract = index.isEmpty() ? null : ranges.contract(schema,frequency,index);

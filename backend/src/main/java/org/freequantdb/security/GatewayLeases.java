@@ -8,6 +8,7 @@ import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
@@ -28,12 +29,15 @@ public final class GatewayLeases {
 
     private static final class Lease {
         long deadline;
+        long redeemUntil;
         boolean browser;
         boolean claimed;
         final Set<String> connections = new HashSet<>();
     }
 
     private final Map<String, Map<String, Lease>> listeners = new HashMap<>();
+    private final Map<String, LinkedHashMap<String, Long>> browsers = new HashMap<>();
+    private static final long SESSION_LIFETIME = TimeUnit.HOURS.toNanos(12);
     private final SecureRandom random = new SecureRandom();
     private final LongSupplier clock;
 
@@ -44,9 +48,34 @@ public final class GatewayLeases {
     public synchronized void bind(String owner) {
         if (listeners.putIfAbsent(owner, new HashMap<>()) != null)
             throw new IllegalStateException("Listener already registered");
+        browsers.put(owner, new LinkedHashMap<>());
     }
 
-    public synchronized void release(String owner) { listeners.remove(owner); }
+    public synchronized void release(String owner) {
+        listeners.remove(owner);
+        browsers.remove(owner);
+    }
+
+    public synchronized String exchange(String owner, String ticket) {
+        if (!claim(owner, ticket)) return null;
+        var sessions = browsers.get(owner);
+        long now = clock.getAsLong();
+        sessions.values().removeIf(deadline -> now - deadline >= 0);
+        if (sessions.size() >= 256) sessions.remove(sessions.keySet().iterator().next());
+        String cookie = token(32);
+        sessions.put(cookie, now + SESSION_LIFETIME);
+        return cookie;
+    }
+
+    public synchronized boolean authenticated(String owner, String cookie) {
+        var sessions = browsers.get(owner);
+        if (sessions == null || cookie == null) return false;
+        Long deadline = sessions.get(cookie);
+        if (deadline == null) return false;
+        if (clock.getAsLong() - deadline < 0) return true;
+        sessions.remove(cookie);
+        return false;
+    }
 
     public synchronized boolean available(String owner) { return listeners.containsKey(owner); }
 
@@ -62,6 +91,10 @@ public final class GatewayLeases {
     }
 
     public synchronized Ticket open(String owner) {
+        return open(owner, true);
+    }
+
+    public synchronized Ticket open(String owner, boolean redeemable) {
         var sessions = listeners.get(owner);
         if (sessions == null) throw new IllegalStateException("Gateway is not running");
         long now = clock.getAsLong();
@@ -69,6 +102,8 @@ public final class GatewayLeases {
         String id = token(24);
         var lease = new Lease();
         lease.deadline = now + TTL;
+        lease.redeemUntil = lease.deadline;
+        lease.claimed = !redeemable;
         sessions.put(id, lease);
         return new Ticket(id, true, lease.browser, available(owner));
     }
@@ -79,7 +114,7 @@ public final class GatewayLeases {
 
     public synchronized boolean claim(String owner, String id) {
         var lease = lookup(owner, id, clock.getAsLong());
-        if (lease == null || lease.browser || lease.claimed) return false;
+        if (lease == null || lease.browser || lease.claimed || clock.getAsLong() - lease.redeemUntil >= 0) return false;
         lease.claimed = true;
         return true;
     }

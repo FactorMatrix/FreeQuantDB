@@ -6,6 +6,21 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class GatewayPolicyTest {
     private final GatewayPolicy policy = new GatewayPolicy();
 
+    @Test
+    void explicitProxyOriginStillRequiresServiceCredentialsAndSameOrigin() {
+        String base = "https://workbench.example:8443";
+        var proxy = new GatewayPolicy(base);
+        assertEquals(true, proxy.httpsProxy("workbench.example:8443"));
+        assertEquals(false, proxy.httpsProxy("workbench.example"));
+        for (boolean signed : java.util.List.of(true, false)) {
+            assertEquals(signed ? 200 : 401, proxy.authorize(new GatewayPolicy.Request(
+                    "/api/action/storage_list", "workbench.example", base, base, "same-origin",
+                    "127.0.0.1", true, true, signed)).status());
+        }
+        assertEquals(403, proxy.authorize(new GatewayPolicy.Request("/api/action/storage_list",
+                "workbench.example", base, "https://other.example", null, "::1", true, true, true)).status());
+    }
+
     private int status(String path, boolean authenticated) {
         return policy.authorize(new GatewayPolicy.Request(path, "127.0.0.1", "http://127.0.0.1",
                 null, null, "127.0.0.1", false, true, authenticated)).status();
@@ -32,6 +47,16 @@ class GatewayPolicyTest {
                     "http://100.126.208.69:18787", null, null, "100.109.63.80", false, true, true));
             assertEquals(200, lan.status());
             assertEquals(true, lan.capabilities(true).get("easytier_can_manage"));
+        }
+    }
+
+    @Test
+    void supportsBracketedIpv6WithoutGrantingImplicitAccess() {
+        for (boolean authenticated : java.util.List.of(true, false)) {
+            var result = policy.authorize(new GatewayPolicy.Request("/api/status", "[::1]",
+                    "http://[::1]:8787", null, null, "::1", false, false, authenticated));
+            assertEquals(authenticated ? 200 : 401, result.status());
+            assertEquals(authenticated, result.management());
         }
     }
 
