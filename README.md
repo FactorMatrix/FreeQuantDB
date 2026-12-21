@@ -73,7 +73,42 @@ fqdb subscribe cn/stock/base/1d --download
 
 ## 五、数据列表
 
-查看已发布的数据（含ETF、LOF、指数分钟线）、字段和日期范围。 [数据列表](catalog/README.md#数据列表)
+按市场、产品和数据类型查看。`base` 为基础数据，`finance` 为财务数据，`info` 为证券信息。
+
+### （一）中国市场 `cn`
+
+| 产品 | 数据类型 | 数据集 | 频率 | 开始时间 | 包含字段 | 备注 |
+| --- | --- | --- | --- | --- | --- | --- |
+| stock | base | [cn/stock/base](https://github.com/FactorMatrix/FreeQuantDB/blob/main/catalog/cn/stock/base/1d/index.json) | 1d | 2005-01-04 | 开高低收、成交量/额、前收、涨跌停价（`limit_up` / `limit_down`） | 持续更新ing |
+| stock | base | [cn/stock/base](https://github.com/FactorMatrix/FreeQuantDB/blob/main/catalog/cn/stock/base/1m/index.json) | 1min | 2005-01-04 | 开高低收、成交量/额 | 持续更新ing |
+| stock | finance | [cn/stock/finance/statement](https://github.com/FactorMatrix/FreeQuantDB/blob/main/catalog/cn/stock/finance/statement/index.json) · [字段说明](https://github.com/FactorMatrix/FreeQuantDB/blob/main/catalog/cn/stock/finance/statement/schema.json) | 财报 | 2005-01-01 | 资产负债表、利润表、现金流量表（宽表 304 字段） | 持续更新ing |
+| stock | info | [cn/stock/info/event](https://github.com/FactorMatrix/FreeQuantDB/blob/main/catalog/cn/stock/info/event/index.json) · [状态默认值](https://github.com/FactorMatrix/FreeQuantDB/blob/main/catalog/cn/stock/info/event/state.json) | 事件 | 2005-01-01 | 上市/退市与发行价、ST 状态切换、停复牌状态切换、拆合股、分红 | 持续更新ing |
+| etf | base | [cn/etf/base](https://github.com/FactorMatrix/FreeQuantDB/blob/main/catalog/cn/etf/base/1d/index.json) | 1d | 2005-02-23 | 开高低收、成交量/额、前收、涨跌停价（`limit_up` / `limit_down`） | 持续更新ing |
+| etf | base | [cn/etf/base](https://github.com/FactorMatrix/FreeQuantDB/blob/main/catalog/cn/etf/base/1m/index.json) | 1min | 2005-02-23 | 开高低收、成交量/额、参考净值（IOPV） | 持续更新ing |
+| lof | base | [cn/lof/base](https://github.com/FactorMatrix/FreeQuantDB/blob/main/catalog/cn/lof/base/1d/index.json) | 1d | 2005-01-04 | 开高低收、成交量/额、前收、涨跌停价（`limit_up` / `limit_down`） | 持续更新ing |
+| lof | base | [cn/lof/base](https://github.com/FactorMatrix/FreeQuantDB/blob/main/catalog/cn/lof/base/1m/index.json) | 1min | 2005-01-04 | 开高低收、成交量/额 | 持续更新ing |
+| index | base | [cn/index/base](https://github.com/FactorMatrix/FreeQuantDB/blob/main/catalog/cn/index/base/1d/index.json) | 1d | 2005-01-04 | 开高低收、成交量/额、前收 | 持续更新ing |
+| index | base | [cn/index/base](https://github.com/FactorMatrix/FreeQuantDB/blob/main/catalog/cn/index/base/1m/index.json) | 1min | 2005-01-04 | 开高低收、成交量/额 | 持续更新ing |
+| future | base | [cn/future/base](https://github.com/FactorMatrix/FreeQuantDB/blob/main/catalog/cn/future/base/1d/index.json) | 1d | 2005-01-04 | 开高低收、成交量/额、前收、结算价、前结算价、持仓量、涨跌停价（`limit_up` / `limit_down`） | 持续更新ing |
+| future | base | cn/future/base | 1min | — | — | 尚未发布 |
+
+### （二）币安 `binance`
+
+| 产品 | 数据类型 | 数据集 | 频率 | 开始时间 | 包含字段 | 备注 |
+| --- | --- | --- | --- | --- | --- | --- |
+| spot | — | — | — | — | — | — |
+| future | — | — | — | — | — | — |
+| option | — | — | — | — | — | — |
+| contract | — | — | — | — | — | — |
+
+### （三）美国市场 `us`
+
+| 产品 | 数据类型 | 数据集 | 频率 | 开始时间 | 包含字段 | 备注 |
+| --- | --- | --- | --- | --- | --- | --- |
+| stock | — | — | — | — | — | — |
+| index | — | — | — | — | — | — |
+| future | — | — | — | — | — | — |
+| option | — | — | — | — | — | — |
 
 ## 六、文档与许可
 
