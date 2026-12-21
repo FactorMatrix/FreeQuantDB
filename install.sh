@@ -20,7 +20,7 @@ main() {
     cd -- "$install_dir"
     install_dir="$(pwd -P)"
     source_dir="$install_dir/source"
-    version="0.2.6"
+    version="0.2.7"
     published_image="ghcr.io/factormatrix/freequantdb:$version"
     compose_sha256="1f395b0ca1d3ebb8686298897d76fe61d2621df99e8fd4f7bcd4de94543fdb76"
     release_url="https://github.com/FactorMatrix/FreeQuantDB/releases/download/v$version"
