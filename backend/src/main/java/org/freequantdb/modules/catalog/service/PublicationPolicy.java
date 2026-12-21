@@ -153,7 +153,7 @@ public class PublicationPolicy {
         var states = obj(index, "period_states");
         var bounds = obj(index, "provided_range");
         require(
-                days.stream().noneMatch(states::containsKey),
+                days.stream().noneMatch(day -> CatalogManifest.declaredEmpty(states, day)),
                 "Included records conflict with a declared date state");
         if (!bounds.isEmpty())
             require(
@@ -184,7 +184,7 @@ public class PublicationPolicy {
         var states = obj(obj(a, "index"), "period_states");
         var calendar = new TreeSet<>(PublicationPolicy.<String>list(a, "calendar"));
         for (var d : dates) {
-            if (states.containsKey(d)
+            if (CatalogManifest.declaredEmpty(states, d)
                     || (!calendar.isEmpty()
                             && d.compareTo(calendar.first()) >= 0
                             && d.compareTo(calendar.last()) <= 0

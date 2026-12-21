@@ -39,7 +39,7 @@ def local_daily_without_registration(root):
     MagnetCatalog(root).write_publication(
         f"{schema.id}/1d",
         {
-            "schema_version": 5,
+            "schema_version": 6,
             "name": "Synthetic stock",
             "fields": list(schema.fields_for("1d")),
             "instrument_column": "instrument",
@@ -51,7 +51,7 @@ def local_daily_without_registration(root):
             "end_date": DAY,
             "rows": 1,
             "instruments": 1,
-            "trading_days": 1,
+            "data_days": 1,
             "size_bytes": data.stat().st_size,
             "daily_rows": {DAY: 1},
             "magnet": magnet,

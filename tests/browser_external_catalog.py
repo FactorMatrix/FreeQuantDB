@@ -57,7 +57,7 @@ def author_catalog(sender, root):
         "kind": "event",
         "instrument_column": "entity_key",
         "time_column": "reported_on",
-        "period_states": {"2025-03-04": "empty"},
+        "period_states": {"20250304": 0},
     }, pa.table({
         "entity_key": ["SYNTH-A", "SYNTH-A"],
         "reported_on": [date.fromisoformat(DAY)] * 2,

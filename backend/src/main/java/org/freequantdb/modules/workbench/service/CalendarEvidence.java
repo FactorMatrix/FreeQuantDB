@@ -82,7 +82,7 @@ public final class CalendarEvidence {
                                        boolean deep, boolean minute, boolean readonly, boolean fileStat, boolean absent) {
         String relative = (String) row.get("file");
         var expected = new LinkedHashMap<String, Object>();
-        STATS.forEach(k -> expected.put(k, row.get(k)));
+        STATS.forEach(k -> { if (row.containsKey(k)) expected.put(k, row.get(k)); });
         expected.put("fields", index.get("fields"));
         var facts = new LinkedHashMap<String, Object>();
         facts.put("expected", expected);
@@ -349,7 +349,7 @@ public final class CalendarEvidence {
             return descriptor;
         var row = new LinkedHashMap<>(descriptor);
         var expected = new LinkedHashMap<String, Object>();
-        for (String key : STATS) expected.put(key, descriptor.get(key));
+        for (String key : STATS) if (descriptor.containsKey(key)) expected.put(key, descriptor.get(key));
         expected.put("fields", contract.fields());
         var evidence = new LinkedHashMap<String, Object>();
         evidence.put("path", item.file());

@@ -162,8 +162,8 @@ def test_coverage_api_reads_only_selected_scope_and_never_verifies_payload(data_
         file.parent.mkdir(parents=True)
         pq.write_table(pa.table({"symbol": ["A"], "date": [date(2026, 11, 18)]}), file)
         atomic_json(root / "catalog" / relative, _description(size=file.stat().st_size))
-        atomic_json(root / "catalog" / package_path(scope, "2026"), _description(first="2026-02-01"))
-        atomic_json(root / "catalog" / package_path(scope, "202611"), _description(first="2026-11-01"))
+        atomic_json(root / "catalog" / package_path(scope, "202602"), _description(first="2026-02-01") | {"end_date": "2026-02-28"})
+        atomic_json(root / "catalog" / package_path(scope, "20261101"), _description(first="2026-11-01"))
         body = checked_calendar(client, params)
         assert (body["data_dir"], body["window_start"], body["window_end"], body["scope"]) == (
             str(root),
@@ -172,7 +172,7 @@ def test_coverage_api_reads_only_selected_scope_and_never_verifies_payload(data_
             scope,
         )
         assert body["years"][-1]["counts"] == {"local": 1, "pending": 2}
-        assert body["years"][-1]["kinds"] == {"year": 1, "month": 1, "day": 1}
+        assert body["years"][-1]["kinds"] == {"month": 1, "day": 2}
         assert body["months"][10]["counts"] == {"local": 1, "pending": 1}
         assert body["months"][3]["data_status"] == "no_data"
         assert body["months"][3]["missing_days"] == 30

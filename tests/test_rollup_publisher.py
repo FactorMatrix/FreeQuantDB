@@ -72,21 +72,21 @@ def test_seal_respects_confirmed_empty_dates_and_refuses_gaps(data_root):
     catalog = MagnetCatalog(data_root)
     with pytest.raises(FQDBError, match="missing-day"):
         pub.aggregate(dataset, "1d", "month", "201001", complete=True)
-    states = {dates[1]: "empty"}
+    states = {dates[1].replace("-", ""): 0}
     catalog.write_dataset(scope, index | {"period_states": states})
     with pytest.raises(FQDBError, match="missing-day"):
         pub.aggregate(dataset, "1d", "month", "201001", complete=True)
-    states[dates[2]] = "empty"
+    states[dates[2].replace("-", "")] = 0
     catalog.write_dataset(scope, index | {"period_states": states})
     result = pub.aggregate(dataset, "1d", "month", "201001", complete=True)
     assert result["entries"][0]["complete"] and package(store, "201001")["rollup"]
-    states[dates[0]] = "empty"
+    states[dates[0].replace("-", "")] = 0
     catalog.write_dataset(scope, index | {"period_states": states})
     with pytest.raises(FQDBError, match="conflict"):
         pub.aggregate(dataset, "1d", "month", "201001", complete=True)
 
 
-def test_uncertified_writer_keeps_packages_without_hiding_children(data_root, monkeypatch):
+def test_uncertified_writer_exports_one_archive_without_reconstruction_recipe(data_root, monkeypatch):
     dates = ["2010-01-04", "2010-01-06"]
     store, dataset, pub = setup_store(data_root, dates, calendar=["2009-12-31", *dates, "2010-02-02"])
     pub.publish(dataset, "1d", market_frame(days=dates))
@@ -97,7 +97,7 @@ def test_uncertified_writer_keeps_packages_without_hiding_children(data_root, mo
     assert "rollup" not in package(store, "201001")
     mirror = data_root / "uncertified-mirror"
     export_public_catalog(store, mirror)
-    assert len(json_object((mirror / "index.json").read_bytes())["packages"]) == 3
+    assert json_object((mirror / "index.json").read_bytes())["packages"] == [package_path(dataset + "/1d", "201001")]
 
 
 def test_new_daily_revision_during_publication_does_not_seal_stale_inputs(data_root):
@@ -152,11 +152,11 @@ def test_provider_declared_date_range_and_absences_cover_expected_days_without_t
     scope = dataset + "/1d"
     index = json_object((data_root / "catalog" / dataset_path(scope)).read_bytes())
     index["provided_range"] = {"start_date": dates[0], "end_date": dates[-1]}
-    index["period_states"] = {dates[1]: "empty"}
+    index["period_states"] = {dates[1].replace("-", ""): 0}
     catalog = MagnetCatalog(data_root)
     catalog.write_dataset(scope, index)
     with pytest.raises(FQDBError, match="missing-day"):
         pub.aggregate(dataset, "1d", "month", "201001", complete=True)
-    index["period_states"][dates[-1]] = "empty"
+    index["period_states"][dates[-1].replace("-", "")] = 0
     catalog.write_dataset(scope, index)
     assert pub.aggregate(dataset, "1d", "month", "201001", complete=True)["entries"][0]["complete"]

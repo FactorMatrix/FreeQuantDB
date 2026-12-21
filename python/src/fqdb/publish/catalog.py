@@ -28,7 +28,7 @@ def export_public_catalog(
     end_date=None,
     dry_run=False,
 ):
-    """Export verified, visible local publications to one v5 catalog root."""
+    """Export verified, visible local publications to one v6 catalog root."""
     return wait_native_job("publication.export_mirror", {
         "root": str(store.root), "output": str(Path(output).expanduser().resolve()), "dataset": dataset,
         "frequency": frequency, "period": period or None, "year": year, "month": month, "start_date": start_date,

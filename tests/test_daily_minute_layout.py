@@ -90,13 +90,13 @@ def test_period_requires_explicit_daily_fallback_and_export_preserves_periods(da
     Publisher(store).aggregate(schema.id, "1d", "year", "2026")
     target = data_root / "local-catalog-review"
     exported = export_public_catalog(store, target)
-    assert exported["entries"] == 2
+    assert exported["entries"] == 1
     client = data_root / "SYNTHETIC-client"
     Config(client).ensure()
     catalog = MagnetCatalog(client)
     catalog.sync(str(target))
-    assert {e["period_kind"] for e in catalog.scan()["packages"]} == {"day", "year"}
-    assert len(json.loads((target / "index.json").read_text())["packages"]) == 2
+    assert {e["period_kind"] for e in catalog.scan()["packages"]} == {"year"}
+    assert len(json.loads((target / "index.json").read_text())["packages"]) == 1
 
 
 @pytest.mark.parametrize("frequency", ["1d", "1m"])

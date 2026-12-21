@@ -49,7 +49,7 @@ def package(first, last, size, magnet=None):
         "end_date": last,
         "rows": 1,
         "instruments": 1,
-        "trading_days": 1,
+        "data_days": 1,
         "size_bytes": size,
         "daily_rows": {first: 1},
     }
@@ -99,7 +99,8 @@ def prepare(root):
     })
     atomic_json(
         mirror / remote_path,
-        package("2026-10-08", "2026-10-08", 1200, "magnet:?xt=urn:btih:" + "22" * 20),
+        package("2026-10-08", "2026-10-08", 1200, "magnet:?xt=urn:btih:" + "22" * 20)
+        | {"start_date": "2026-10-01", "end_date": "2026-10-31"},
     )
     return Client(client_root), mirror, local_path, remote_path
 

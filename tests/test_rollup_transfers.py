@@ -57,7 +57,7 @@ def rollup_pair(data_root):
         )
         descriptor = json.loads((catalog / dataset_path(scope)).read_bytes())
         descriptor["provided_range"] = {"start_date": "2026-01-01", "end_date": "2026-11-20"}
-        descriptor["period_states"] = {"2026-11-16": "empty"}
+        document["daily_rows"]["2026-11-16"] = 0
         mirror = install_mirror(data_root / "SYNTHETIC-mirror", {relative: document}, descriptor)
         refreshed = receiver.client.call("source", {"source": str(mirror)})
         assert [row["info_hash"] for row in refreshed["packages"]] == [parent.info_hash]
@@ -244,9 +244,10 @@ def test_declared_empty_day_within_an_archive_creates_no_transfer(data_root):
     receiver = Resident(loopback_config(data_root / "SYNTHETIC-receiver"))
     scope = {"dataset": "cn/stock/base", "frequency": "1d"}
     path = package_path(SCOPE, "202611")
-    package = description("2026-11-12", "a", end_date="2026-11-16", trading_days=2,
+    package = description("2026-11-12", "a", period="202611", data_days=2,
                           daily_rows={"2026-11-12": 1, "2026-11-14": 0, "2026-11-16": 1})
-    descriptor = DATASET_BODY | {"period_states": {"2026-11-13": "empty"}}
+    package["daily_rows"]["2026-11-13"] = 0
+    descriptor = DATASET_BODY
     try:
         mirror = install_mirror(data_root / "SYNTHETIC-mirror", {path: package}, descriptor)
         refreshed = receiver.client.call("source", {"source": str(mirror)})

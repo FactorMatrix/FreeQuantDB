@@ -58,7 +58,7 @@ def test_native_publication_keeps_catalog_json_and_private_swarm_history(data_ro
     destination = data_root / "synthetic-mirror"
     export_public_catalog(store, destination)
     assert json.loads((destination / "index.json").read_text()) == {
-        "schema_version": 5,
+        "schema_version": 6,
         "datasets": [index],
         "packages": [package],
     }

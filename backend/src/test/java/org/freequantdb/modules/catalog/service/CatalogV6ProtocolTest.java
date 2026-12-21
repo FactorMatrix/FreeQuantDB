@@ -13,6 +13,14 @@ import org.junit.jupiter.api.Test;
 
 class CatalogV6ProtocolTest {
     @Test
+    void compactZerosAreClippedToTheRequestedDays() {
+        var states = Map.of("2023", 0, "202402", 0, "20240302", 0);
+        assertTrue(CatalogManifest.declaredEmpty(states, "2023-11-12"));
+        assertEquals(Set.of("2024-02-28", "2024-02-29", "2024-03-02"),
+                CatalogManifest.emptyDays(states, "2024-02-28", "2024-03-02"));
+    }
+
+    @Test
     void validatesLeapAndNonLeapCalendarBounds() {
         assertEquals(LocalDate.of(2012, 2, 29), CatalogManifest.bounds("201202").end());
         assertEquals(LocalDate.of(2024, 2, 29), CatalogManifest.bounds("202402").end());

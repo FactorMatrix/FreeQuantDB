@@ -62,8 +62,8 @@ def test_calendar_sums_published_daily_counts_without_reading_parquet_rows(data_
     pq.write_table(pa.table({"symbol": ["S"] * len(items), "trading_date": items}), path)
     catalog.write_dataset(scope, _index(scope, ["symbol", "trading_date"], "symbol", "trading_date"))
     catalog.write_package(scope, "2025", {
-        "start_date": min(positives), "end_date": max(positives), "size_bytes": path.stat().st_size,
-        "rows": 8, "instruments": 1, "trading_days": 4, "daily_rows": daily,
+        "start_date": "2025-01-01", "end_date": "2025-12-31", "size_bytes": path.stat().st_size,
+        "rows": 8, "instruments": 1, "data_days": 4, "daily_rows": daily,
     })
 
     def forbid_count_scan(*args, **kwargs):
@@ -86,7 +86,7 @@ def test_calendar_sums_published_daily_counts_without_reading_parquet_rows(data_
 
         daily_descriptor = {
             "start_date": "2025-03-01", "end_date": "2025-03-01", "size_bytes": 123,
-            "rows": 6, "instruments": 1, "trading_days": 1,
+            "rows": 6, "instruments": 1, "data_days": 1,
             "daily_rows": {"2025-03-01": 6},
         }
         catalog.write_package(scope, "20250301", daily_descriptor)

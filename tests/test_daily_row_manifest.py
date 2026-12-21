@@ -23,9 +23,9 @@ FIRST, MIDDLE, LAST = "2024-02-27", "2024-02-28", "2024-02-29"
 BODY = {
     "rows": 5,
     "instruments": 1,
-    "trading_days": 2,
+    "data_days": 2,
     "size_bytes": 123,
-    "start_date": FIRST,
+    "start_date": "2024-02-01",
     "end_date": LAST,
 }
 
@@ -42,7 +42,7 @@ def test_daily_rows_is_required_and_can_include_zeros_outside_the_observed_span(
 
 def test_day_package_has_exactly_one_positive_count_matching_its_rows():
     path = package_path(SCOPE, "20240227")
-    body = BODY | {"end_date": FIRST, "trading_days": 1}
+    body = BODY | {"start_date": FIRST, "end_date": FIRST, "data_days": 1}
     assert parse_package(path, body | {"daily_rows": {FIRST: 5}})["daily_rows"] == {FIRST: 5}
     for values in ({}, {FIRST: 0}, {FIRST: 4}, {MIDDLE: 5}, {FIRST: 5, MIDDLE: 0}):
         with pytest.raises(FQDBError, match="daily_rows"):
@@ -60,8 +60,8 @@ def test_day_package_has_exactly_one_positive_count_matching_its_rows():
         {FIRST: 4, MIDDLE: 0, LAST: True},
         {FIRST: 4, MIDDLE: 0, LAST: 1.0},
         {FIRST: 4, MIDDLE: -1, LAST: 2},
-        {FIRST: 2, MIDDLE: 3, LAST: 0},
-        {FIRST: 0, MIDDLE: 3, LAST: 2},
+        {FIRST: 2, MIDDLE: 4, LAST: 0},
+        {FIRST: 0, MIDDLE: 3, LAST: 1},
         {FIRST: 3, MIDDLE: 0, LAST: 2, "2024-03-01": 0},
         {FIRST: 3, "20240228": 0, LAST: 2},
     ],
@@ -92,7 +92,7 @@ def test_publish_counts_partial_then_seal_same_hash_and_export_without_payload_s
     relative = dataset_path(scope)
     index = json_object((data_root / "catalog" / relative).read_bytes())
     provided = {"start_date": "2024-02-25", "end_date": "2024-03-03"}
-    states = {MIDDLE: "empty"}
+    states = {MIDDLE.replace("-", ""): 0}
     index.update(provided_range=provided, period_states=states)
     assert parse_dataset(relative, index)["period_states"] == states
     catalog.write_dataset(scope, index)
@@ -143,7 +143,7 @@ def test_only_verified_empty_days_survive_republish_and_export(data_root):
     fresh = catalog.package_descriptor(path)["daily_rows"]
     assert set(fresh) == {first, last}
     index = json_object((data_root / "catalog" / dataset_path(SCOPE)).read_bytes())
-    catalog.write_dataset(SCOPE, index | {"period_states": {"2024-02-27": "empty", "2024-02-28": "empty"}})
+    catalog.write_dataset(SCOPE, index | {"period_states": {"20240227": 0, "20240228": 0}})
     pub.aggregate(schema.id, "1d", "month", "202402")
     original = catalog.package_descriptor(path)["daily_rows"]
     assert original["2024-02-27"] == original["2024-02-28"] == 0
@@ -170,13 +170,13 @@ def test_authored_event_counts_local_dates_and_records_confirmed_empty_dates(dat
     catalog.write_dataset(
         scope,
         {
-            "schema_version": 5,
+            "schema_version": 6,
             "name": "Synthetic events",
             "kind": "event",
             "fields": ["instrument", "time"],
             "instrument_column": "instrument",
             "time_column": "time",
-            "period_states": {"2024-02-25": state, MIDDLE: state} if state else {},
+            "period_states": {"20240225": 0, "20240228": 0} if state else {},
         },
     )
     source = data_root / "events.parquet"

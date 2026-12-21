@@ -32,6 +32,15 @@ COVERAGE_LABELS = {
 }
 
 
+def archive_bounds(period):
+    if len(period) == 8:
+        return {}
+    year = int(period[:4])
+    first, last = (1, 12) if len(period) == 4 else (int(period[4:]),) * 2
+    return {"start_date": date(year, first, 1).isoformat(),
+            "end_date": date(year, last, monthrange(year, last)[1]).isoformat()}
+
+
 def add_record_count_fixture(root):
     scope = "xx/stock/filings/daily"
     atomic_json(root / "catalog" / dataset_path(scope), dataset("合成事件", ["symbol", "date"], "symbol", "date") | {
@@ -59,8 +68,8 @@ def add_record_count_fixture(root):
         path = root / "data" / relative.removesuffix(".json")
         path.parent.mkdir(parents=True, exist_ok=True)
         pq.write_table(pa.Table.from_pylist(records), path)
-        descriptor = package(first, last, path.stat().st_size) | {
-            "rows": len(records), "instruments": max(counts.values()), "trading_days": len(counts),
+        descriptor = package(first, last, path.stat().st_size) | archive_bounds(period) | {
+            "rows": len(records), "instruments": max(counts.values()), "data_days": len(counts),
             "sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "daily_rows": daily_rows,
         }
         atomic_json(root / "catalog" / relative, descriptor)
@@ -84,7 +93,8 @@ def prepare_periods(root):
     annual["daily_rows"]["2026-02-04"] = 0
     atomic_json(annual_path, annual)
     remote = package("2026-11-16", "2026-11-19", 1200, "magnet:?xt=urn:btih:" + "55" * 20) | {
-        "rows": 2, "trading_days": 2, "daily_rows": {"2026-11-16": 1, "2026-11-19": 1},
+        "start_date": "2026-11-01", "end_date": "2026-11-30",
+        "rows": 2, "data_days": 2, "daily_rows": {"2026-11-16": 1, "2026-11-19": 1},
     }
     atomic_json(config.root / "catalog" / package_path("cn/stock/base/1d", "202611"), remote)
 
@@ -97,8 +107,8 @@ def prepare_periods(root):
             data.parent.mkdir(parents=True, exist_ok=True)
             table = pa.table({"symbol": ["TEST"] * len(days), date_column: [date.fromisoformat(d) for d in days]})
             pq.write_table(table, data)
-            descriptor = package(days[0], days[-1], data.stat().st_size) | {
-                "rows": len(days), "trading_days": len(days),
+            descriptor = package(days[0], days[-1], data.stat().st_size) | archive_bounds(period) | {
+                "rows": len(days), "data_days": len(days),
                 "daily_rows": dict.fromkeys(days, 1),
             }
             atomic_json(config.root / "catalog" / relative, descriptor)
@@ -140,22 +150,23 @@ def prepare_periods(root):
     atomic_json(config.root / "catalog" / package_path(calendar_scope, "2025"), full_year)
     calendar_index = config.root / "catalog" / dataset_path(calendar_scope)
     calendar = json.loads(calendar_index.read_bytes())
-    calendar["period_states"] = {
-        day: "empty" for n in range(365)
-        if (day := (date(2003, 1, 1) + timedelta(days=n)).isoformat()) != "2003-05-14"
-    }
-    calendar["period_states"].update({
-        (date(2006, 1, 1) + timedelta(days=n)).isoformat(): "empty" for n in range(365)
-    })
-    calendar["period_states"].update({f"2026-03-{n:02}": "empty" for n in range(1, 32)})
-    calendar["period_states"].update({f"2026-04-{n:02}": "empty" for n in range(1, 31) if n != 6})
+    calendar["period_states"] = {"2006": 0, "202603": 0}
+    for period in ("2003", "202604"):
+        path = config.root / "catalog" / package_path(calendar_scope, period)
+        body = json.loads(path.read_bytes())
+        bounds = archive_bounds(period)
+        day = date.fromisoformat(bounds["start_date"])
+        while day.isoformat() <= bounds["end_date"]:
+            body["daily_rows"].setdefault(day.isoformat(), 0)
+            day += timedelta(days=1)
+        atomic_json(path, body)
     atomic_json(calendar_index, calendar)
     declared = "xx/stock/notices/daily"
     atomic_json(
         config.root / "catalog" / dataset_path(declared),
         dataset("合成披露日历", ["symbol", "date"], "symbol", "date") | {
             "provided_range": {"start_date": "2001-01-01", "end_date": "2026-06-10"},
-            "kind": "event", "period_states": {"2026-06-04": "empty"},
+            "kind": "event", "period_states": {"20260604": 0},
         },
     )
     atomic_json(

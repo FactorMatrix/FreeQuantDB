@@ -115,6 +115,9 @@ public class AuthoredPackage {
         var empty = previous.entrySet().stream().filter(e -> e.getValue() instanceof Number n && n.longValue() == 0)
                 .map(Map.Entry::getKey).toList();
         var published = new LinkedHashMap<>(CatalogPresentation.object(stats,"statistics"));
+        var range = CatalogManifest.bounds(period);
+        published.put("start_date", range.start().toString());
+        published.put("end_date", range.end().toString());
         published.put("daily_rows", policy.publicationCounts(Map.of("counts", stats.get("counts"), "index", index,
                 "first", entry.get("start_date"), "last", entry.get("end_date"), "approved_empty", empty)));
         published.put("size_bytes", size);

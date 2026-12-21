@@ -8,7 +8,7 @@ from fqdb.util import FQDBError
 
 SCOPE = "xx/stock/financial/events"
 DATASET = {
-    "schema_version": 5, "name": "Synthetic statements", "fields": ["symbol", "date"],
+    "schema_version": 6, "name": "Synthetic statements", "fields": ["symbol", "date"],
     "instrument_column": "symbol", "time_column": "date",
 }
 
@@ -19,8 +19,8 @@ def source(period, char):
 
 def package(*inputs):
     return {
-        "start_date": "2024-02-01", "end_date": "2024-04-30",
-        "rows": 2, "instruments": 1, "trading_days": 2, "size_bytes": 12,
+        "start_date": "2024-01-01", "end_date": "2024-12-31",
+        "rows": 2, "instruments": 1, "data_days": 2, "size_bytes": 12,
         "daily_rows": {"2024-02-01": 1, "2024-04-30": 1},
         "sha256": "a" * 64, "magnet": "magnet:?xt=urn:btih:" + "b" * 40,
         "rollup": {
@@ -31,8 +31,8 @@ def package(*inputs):
 
 def test_declared_days_survive_publication_and_recipe_inputs_stay_outside_discovery(tmp_path):
     catalog = MagnetCatalog(tmp_path)
-    states = {"2024-02-02": "empty"}
-    bounds = {"start_date": "2024-02-01", "end_date": "2024-04-30"}
+    states = {"20250202": 0}
+    bounds = {"start_date": "2024-01-01", "end_date": "2025-02-02"}
     catalog.write_dataset(SCOPE, DATASET | {"kind": "event", "period_states": states, "provided_range": bounds})
     body = package(source("202402", "1"), source("20240430", "2"))
     catalog.write_publication(SCOPE, DATASET, "2024", body)
@@ -48,9 +48,9 @@ def test_declared_days_survive_publication_and_recipe_inputs_stay_outside_discov
 
 
 @pytest.mark.parametrize("changes", [
-    {"kind": "unknown"}, {"period_states": []}, {"period_states": {"20240229": "empty"}},
+    {"kind": "invalid kind"}, {"period_states": []}, {"period_states": {"20240229": "empty"}},
     {"period_states": {"2023-02-29": "empty"}}, {"period_states": {"2024-02-29": "other"}},
-    {"provided_range": None}, {"provided_range": {"start_date": "2024-01-01"}},
+    {"provided_range": []}, {"provided_range": {"start_date": "2024-01-01"}},
     {"provided_range": {"start_date": "2024-02-01", "end_date": "2024-01-01"}},
     {"provided_range": {"start_date": "20240201", "end_date": "2024-02-29"}},
     {"provided_range": {"start_date": "2024-02-01", "end_date": "2024-02-29"},
@@ -64,7 +64,7 @@ def test_invalid_scope_declarations(changes):
 @pytest.mark.parametrize("inputs", [
     [], [source("202402", "1"), source("20240229", "2")],
     [source("202404", "1"), source("202402", "2")], [source("2024", "1")],
-    [source("20240230", "1")], [source("20250201", "1")], [source("20240101", "1")],
+    [source("20240230", "1")], [source("20250201", "1")], [source("20231231", "1")],
     [source("20240201", "1"), source("20240202", "1")], [source("20240201", "b")],
     [source("20240201", "1") | {"sha256": "abc"}], [source("20240201", "G")],
     [source("20240201", "1") | {"url": "unsupported"}],
@@ -77,7 +77,7 @@ def test_rollup_inputs_must_be_unambiguous(inputs):
 def test_rollup_targets_require_parent_magnet_sha_and_pinned_writer():
     path = package_path(SCOPE, "202402")
     body = package(source("20240201", "1"), source("20240229", "2")) | {
-        "end_date": "2024-02-29",
+        "start_date": "2024-02-01", "end_date": "2024-02-29",
         "daily_rows": {"2024-02-01": 1, "2024-02-29": 1},
     }
     assert parse_package(path, body, require_magnet=True)["rollup"] == body["rollup"]

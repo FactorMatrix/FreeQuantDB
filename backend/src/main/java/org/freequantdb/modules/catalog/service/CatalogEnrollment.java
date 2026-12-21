@@ -1,5 +1,6 @@
 package org.freequantdb.modules.catalog.service;
 
+import org.freequantdb.modules.catalog.model.CatalogManifest;
 import static org.freequantdb.modules.catalog.service.CatalogPresentation.object;
 
 import org.springframework.stereotype.Service;
@@ -49,11 +50,8 @@ public final class CatalogEnrollment {
         String first = Objects.requireNonNullElse(bounds.first(), "0001-01-01");
         String last = Objects.requireNonNullElse(bounds.last(), "9999-12-31");
         var states = new TreeMap<String, Object>();
-        object(index, "period_states")
-                .forEach(
-                        (d, s) -> {
-                            if (within(d, first, last)) states.put(d, s);
-                        });
+        CatalogManifest.emptyDays(object(index, "period_states"), first, last)
+                .forEach(day -> states.put(day, "empty"));
         String start = CatalogPresentation.max(first, bound(provided, "start_date", first));
         String end =
                 last.compareTo(bound(provided, "end_date", last)) <= 0

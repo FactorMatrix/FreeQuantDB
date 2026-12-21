@@ -23,7 +23,7 @@ def test_large_catalog_validates_magnets_without_python_native_parsing(monkeypat
         day = current.isoformat()
         path = current.strftime("cn/stock/base/1d/%Y/%m/%Y%m%d.parquet.json")
         body = {"start_date": day, "end_date": day, "rows": 1, "instruments": 1,
-                "trading_days": 1, "size_bytes": 1, "daily_rows": {day: 1},
+                "data_days": 1, "size_bytes": 1, "daily_rows": {day: 1},
                 "magnet": f"magnet:?xt=urn:btih:{index + 1:040x}"}
         items.append(package_input(path, body, required=True))
     results = validate_packages(items)

@@ -264,7 +264,7 @@ def test_minute_catalog_variants_preserve_package_day_through_offline_query(data
 
     scope = f"{original.id}/1m"
     MagnetCatalog(data_root).write_dataset(scope, {
-        "schema_version": 5, "name": "SYNTHETIC minute", "kind": "market", "fields": fields,
+        "schema_version": 6, "name": "SYNTHETIC minute", "kind": "market", "fields": fields,
         "instrument_column": "instrument", "time_column": "datetime",
     })
     path = f"{scope}/2026/11/20261130.parquet.json"

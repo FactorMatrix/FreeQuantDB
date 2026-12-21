@@ -254,7 +254,7 @@ def test_light_reads_use_footer_and_bound_multiyear_lists(console_client, monkey
                 "end_date": value.isoformat(),
                 "rows": 1,
                 "instruments": 1,
-                "trading_days": 1,
+                "data_days": 1,
                 "size_bytes": 100,
                 "daily_rows": {value.isoformat(): 1},
             },

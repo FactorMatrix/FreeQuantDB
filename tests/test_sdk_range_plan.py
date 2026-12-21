@@ -39,20 +39,21 @@ def test_unbounded_publication_reports_undeclared_dates_and_open_start_after_lat
 def test_plans_only_positive_days_and_distinguishes_empty_unknown_and_unavailable(data_root):
     owner = Resident(loopback_config(data_root))
     first, second, third, fourth = [f"2026-01-0{n}" for n in range(1, 5)]
-    p = description(first, "a", end_date=fourth, trading_days=2, rows=4,
-                    daily_rows={first: 2, second: 0, fourth: 2})
+    p = description(first, "a", rows=2,
+                    daily_rows={first: 2})
     try:
         owner.catalog.write_dataset(SCOPE, DATASET_BODY | {
             "provided_range": {"start_date": first, "end_date": fourth},
+            "period_states": {"20260102": 0},
         })
-        owner.catalog.write_package(SCOPE, "2026", p)
+        owner.catalog.write_package(SCOPE, "20260101", p)
         owner.catalog.write_package(SCOPE, "20260104", description(fourth))
         plan = range_plan(owner.store, DATASET, FREQUENCY)
         assert (plan["start"], plan["end"]) == (first, fourth)
         assert plan["unavailable_days"] == [third, fourth]
         assert plan["data_days"] == [first, fourth]
         assert plan["source_hashes"] == {first: "a" * 40}
-        assert [p["period"] for p in plan["missing_packages"]] == ["2026"]
+        assert [p["period"] for p in plan["missing_packages"]] == ["20260101"]
         assert plan_status(plan) == "partial"
 
         empty = range_plan(owner.store, DATASET, FREQUENCY, second, second)
@@ -110,7 +111,7 @@ def test_explicit_newer_dates_refresh_the_original_mirror_once(data_root, with_b
             plan = range_plan(owner.store, DATASET, FREQUENCY, following, following)
             assert plan["needs_catalog"]
             # A new declaration of zero needs only the updated JSON, with no data task.
-            updated = index | {"period_states": {following: "empty"}}
+            updated = index | {"period_states": {following.replace("-", ""): 0}}
             if with_bounds:
                 updated["provided_range"] = {"start_date": first, "end_date": following}
             install_mirror(source, packages, dataset=updated)
@@ -120,7 +121,7 @@ def test_explicit_newer_dates_refresh_the_original_mirror_once(data_root, with_b
             assert sum(path == "/index.json" for path, _ in calls) == 1
             # The installed index already covers the start. An omitted end follows the mirror forward.
             latest = "2026-01-04"
-            updated["period_states"][latest] = "empty"
+            updated["period_states"][latest.replace("-", "")] = 0
             if with_bounds:
                 updated["provided_range"]["end_date"] = latest
             install_mirror(source, packages, dataset=updated)

@@ -101,6 +101,7 @@ public class CatalogSyncPolicy {
         if (latest == null)
             latest =
                     object(index, "period_states").keySet().stream()
+                            .map(key -> CatalogManifest.bounds(key).end().toString())
                             .max(String::compareTo)
                             .orElse("");
         String start = (String) a.get("start"), end = (String) a.get("end");

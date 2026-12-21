@@ -35,7 +35,7 @@ def _description(*, first=DATE, last=None, size=1234, rows=1, magnet=None):
         "end_date": last,
         "rows": rows,
         "instruments": 1,
-        "trading_days": len(daily),
+        "data_days": len(daily),
         "size_bytes": size,
         "daily_rows": daily,
     } | ({"magnet": magnet} if magnet else {})
@@ -80,8 +80,8 @@ def test_overview_counts_latest_daily_magnet_entries(data_root):
             "invalid": {},
             "waiting": {},
             "unpublished": {},
-            "closed": {"period_states": {DATE: "empty"}},
-            "empty": {"kind": "event", "period_states": {DATE: "empty"}},
+            "closed": {"period_states": {DATE.replace("-", ""): 0}},
+            "empty": {"kind": "event", "period_states": {DATE.replace("-", ""): 0}},
             "outside": {"provided_range": {"start_date": MON, "end_date": "2026-11-17"}},
             "archive": {},
             "older-archive": {},
@@ -97,7 +97,7 @@ def test_overview_counts_latest_daily_magnet_entries(data_root):
             return [f"venue/{asset}/records/regular" for asset in sorted(set(scopes) - set(updated))]
 
         magnet = "magnet:?xt=urn:btih:" + "a" * 40
-        package("older-archive", "2026", _description(first=MON, last="2026-11-30", rows=2, magnet=magnet))
+        package("older-archive", "2026", _description(first=MON, last="2026-11-30", rows=2, magnet=magnet) | {"start_date": "2026-01-01", "end_date": "2026-12-31"})
         assert summary() == {
             "date": DATE, "available": 0, "no_increment": 2, "expected": len(scopes),
             "missing_scopes": missing("closed", "empty"),
@@ -107,7 +107,7 @@ def test_overview_counts_latest_daily_magnet_entries(data_root):
         package("invalid", "20261118", _description(magnet="invalid"))
         for asset in ("waiting", "closed", "empty", "outside", "archive"):
             package(asset, "20261117", _description(first="2026-11-17", magnet=magnet) | {"end_date": "2026-11-17"})
-        package("archive", "202611", _description(first=MON, last=DATE, rows=2, magnet=magnet))
+        package("archive", "202611", _description(first=MON, last=DATE, rows=2, magnet=magnet) | {"end_date": "2026-11-30"})
 
         today = {
             "date": DATE, "available": 1, "no_increment": 2, "expected": len(scopes),
@@ -147,7 +147,7 @@ def test_overview_latest_daily_publication_includes_weekend_states(data_root):
             return response.json()["latest_daily_magnets"]
 
         atomic_json(catalog / dataset_path(market), market_index | {
-            "period_states": {saturday: "empty", sunday: "empty"},
+            "period_states": {saturday.replace("-", ""): 0, sunday.replace("-", ""): 0},
         })
         atomic_json(catalog / dataset_path(events), events_index)
         assert summary() == {
@@ -164,7 +164,7 @@ def test_overview_latest_daily_publication_includes_weekend_states(data_root):
 
         recorded.unlink()
         atomic_json(catalog / dataset_path(events), events_index | {
-            "period_states": {sunday: "empty"},
+            "period_states": {sunday.replace("-", ""): 0},
         })
         assert summary() == {
             "date": sunday, "available": 0, "no_increment": 2, "expected": 2, "missing_scopes": [],
@@ -241,7 +241,7 @@ def test_catalog_views_offline_and_manual_file_evidence(data_root, monkeypatch):
 
         checked = client.post("/api/action/catalog_check", json={"catalog_path": descriptor}).json()
         assert checked["coverage_status"] == "verified"
-        assert checked["observed"]["fields"] == fields and checked["observed"]["trading_days"] == 1
+        assert checked["observed"]["fields"] == fields and checked["observed"]["data_days"] == 1
         data = client.get("/api/console/package", params={"catalog_path": descriptor}).json()
         assert data["expected"]["instruments"] == data["observed"]["instruments"] == 1
 

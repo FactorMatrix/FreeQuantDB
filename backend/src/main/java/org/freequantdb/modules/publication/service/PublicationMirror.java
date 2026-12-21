@@ -59,6 +59,11 @@ public class PublicationMirror {
 
     private record Candidate(Map<String,Object> entry, Map<String,Object> registered, String scope, String id,
                              String period, boolean sparse) {}
+    private static String periodOf(Document doc) {
+        String path = doc.packagePath();
+        return path.substring(path.lastIndexOf('/') + 1, path.length() - ".parquet.json".length());
+    }
+
     private record Document(String packagePath, String indexPath, Map<String,Object> payload) {}
 
     private Map<String,Object> write(Map<String,Object> args) throws IOException {
@@ -177,10 +182,54 @@ public class PublicationMirror {
             references.add(doc.indexPath());
             publish.put(doc.packagePath(), doc.payload());
         }
+        // A verified archive supersedes its descendants in this snapshot only.
+        // Keep local files and their original swarm identities available.
+        var periods = new HashMap<String, Set<String>>();
+        var visible = new ArrayList<Document>();
+        for (var doc : packages.values()) {
+            if (!publish.containsKey(doc.packagePath())) continue;
+            visible.add(doc);
+            periods.computeIfAbsent(doc.indexPath(), ignored -> new HashSet<>()).add(periodOf(doc));
+        }
+        for (var doc : visible) {
+            var period = periodOf(doc);
+            var active = periods.get(doc.indexPath());
+            for (int length = 4; length < period.length(); length += 2) {
+                String parent = period.substring(0, length);
+                if (!active.contains(parent)) continue;
+                String scope = LocalCatalogFiles.scopeOf(doc.packagePath());
+                var archive = CatalogManifest.map(publish.get(CatalogManifest.filePath(scope, parent) + ".json"));
+                var counts = object(archive, "daily_rows");
+                for (var day : object(doc.payload(), "daily_rows").entrySet()) {
+                    if (!(counts.get(day.getKey()) instanceof Number n)
+                            || n.longValue() != ((Number) day.getValue()).longValue())
+                        throw new IllegalArgumentException("Archive does not cover child: " + doc.packagePath());
+                }
+                publish.remove(doc.packagePath());
+                break;
+            }
+        }
         var packageNames = List.copyOf(publish.keySet());
         var scopes = (Collection<?>) policy.publicationDocuments(Map.of("indexes", rawIndexes, "referenced", List.copyOf(references)));
         var indexes = scopes.stream().map(String.class::cast).sorted().toList();
-        indexes.forEach(index -> publish.put(index, rawIndexes.get(index)));
+        for (String index : indexes) {
+            var dataset = new LinkedHashMap<>(CatalogManifest.map(rawIndexes.get(index)));
+            var active = periods.getOrDefault(index, Set.of());
+            var states = object(dataset, "period_states");
+            if (!active.isEmpty() && !states.isEmpty()) {
+                var remaining = new TreeMap<String,Object>();
+                for (var state : states.entrySet()) {
+                    String key = state.getKey();
+                    boolean absorbed = false;
+                    for (int length = 4; length <= key.length(); length += 2)
+                        absorbed |= active.contains(key.substring(0, length));
+                    if (!absorbed) remaining.put(key, state.getValue());
+                }
+                if (remaining.isEmpty()) dataset.remove("period_states");
+                else dataset.put("period_states", remaining);
+            }
+            publish.put(index, dataset);
+        }
         var labels = publishedLabels(root, indexes);
         if (!labels.isEmpty()) publish.put("labels.json", labels);
         var ordered = new LinkedHashMap<>(publish);

@@ -18,7 +18,7 @@ from fqdb.service.client import Client
 from fqdb.backend.repositories.metadata import Store
 from fqdb.util import sha256
 from gateway_helpers import loopback_config
-from magnet_helpers import mirror
+from fqdb.publish.catalog import export_public_catalog
 
 
 def until(fn, timeout=45):
@@ -85,8 +85,10 @@ def test_six_formats_independent_day_month_year_bt_and_offline_queries(data_root
         source.call("provider_start", {"datasets": [s["dataset"] + "/" + s["frequency"] for s in scopes]})
         until(lambda: len(source.get("/api/status")["transfers"]) == 24)
         source_port = source.get("/api/status")["listen_port"]
+        snapshot = data_root / "snapshot"
+        export_public_catalog(Store(source.config.root), snapshot, period="20261113")
+        daily_receiver.call("source", {"source": str(snapshot)})
         for receiver in (daily_receiver, period_receiver):
-            receiver.call("source", {"source": str(mirror(source.config.root))})
             receiver.call("peers_add", {"ip": "127.0.0.1", "port": source_port})
         daily_ids = []
         for scope in scopes:
@@ -109,6 +111,8 @@ def test_six_formats_independent_day_month_year_bt_and_offline_queries(data_root
         period_ids = []
         future_scope = {"dataset": "cn/future/base", "frequency": "1m"}
         for kind, extra in (("month", {"year": 2026, "month": 11}), ("year", {"year": 2026})):
+            export_public_catalog(Store(source.config.root), snapshot, period="202611" if kind == "month" else "2026")
+            period_receiver.call("source", {"source": str(snapshot)})
             plan = period_receiver.call("plan", future_scope | extra | {"granularity": kind})
             assert len(plan["items"]) == 1 and plan["items"][0]["entry"]["period_kind"] == kind
             period_ids.extend(

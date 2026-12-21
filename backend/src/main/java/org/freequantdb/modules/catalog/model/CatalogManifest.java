@@ -358,6 +358,26 @@ public class CatalogManifest {
         return id;
     }
 
+    public static boolean declaredEmpty(Map<String, ?> states, String day) {
+        String key = day.replace("-", "");
+        return states.containsKey(key) || states.containsKey(key.substring(0, 6))
+                || states.containsKey(key.substring(0, 4));
+    }
+
+    /** Expand compact declarations only inside the requested interval. */
+    public static Set<String> emptyDays(Map<String, ?> states, String first, String last) {
+        Set<String> days = new TreeSet<>();
+        for (String key : states.keySet()) {
+            var period = bounds(key);
+            var start = period.start();
+            if (first != null && first.compareTo(start.toString()) > 0) start = LocalDate.parse(first);
+            var end = period.end();
+            if (last != null && last.compareTo(end.toString()) < 0) end = LocalDate.parse(last);
+            for (var d = start; !d.isAfter(end); d = d.plusDays(1)) days.add(d.toString());
+        }
+        return days;
+    }
+
     /** Validate v6 period_states: compact YYYY/YYYYMM/YYYYMMDD keys mapped strictly to integer 0, no overlaps. */
     public static List<Period> validatePeriodStates(Map<String, Object> states) {
         var ranges = new ArrayList<Period>();

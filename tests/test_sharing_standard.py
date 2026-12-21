@@ -30,7 +30,7 @@ def test_publish_standardized_events_and_export_discovery(tmp_path):
         result = owner.call("catalog_describe", {"catalog_path": descriptor, "input_path": str(source)})
         package = result["package"]
         assert result["external_publication"] is False
-        assert package["rows"] == 2 and package["instruments"] == 1 and package["trading_days"] == 1
+        assert package["rows"] == 2 and package["instruments"] == 1 and package["data_days"] == 1
         assert package["sha256"] == sha256(source)
         entry = owner_store.active()[0][0]
         assert sha256(owner_store.root / entry.file) == package["sha256"]
@@ -83,7 +83,6 @@ def test_catalog_query_accepts_independent_verified_parquet_and_respects_finer_d
     index = {
         "schema_version": SCHEMA_VERSION,
         "name": "SYNTHETIC catalogue quotes",
-        "labels": {"market": "旧索引名称"},
         "kind": "market",
         "fields": ["asset code", "observed at", "2", "decimal.value"],
         "instrument_column": "asset code",
@@ -97,9 +96,10 @@ def test_catalog_query_accepts_independent_verified_parquet_and_respects_finer_d
     try:
         MagnetCatalog(author_store.root).write_dataset(scope, index)
         for period, moments, sequence in (
-            ("2025", ["2025-03-04T00:10+09:00", "2025-03-05T00:30+09:00", "2025-03-07T00:15+09:00"], [90, 5, 7]),
-            ("202503", ["2025-03-04T00:10+09:00", "2025-03-04T00:20+09:00", "2025-03-06T00:30+09:00"],
-             [9007199254740993, None, 6]),
+            ("20250307", ["2025-03-07T00:15+09:00"], [7]),
+            ("20250306", ["2025-03-06T00:30+09:00"], [6]),
+            ("20250304", ["2025-03-04T00:10+09:00", "2025-03-04T00:20+09:00"],
+             [9007199254740993, None]),
         ):
             source = tmp_path / f"input-{period}.parquet"
             frame = pa.table({
@@ -127,9 +127,7 @@ def test_catalog_query_accepts_independent_verified_parquet_and_respects_finer_d
         export_public_catalog(author_store, mirror)
         assert (mirror / index_path).is_file()
         atomic_json(mirror / "labels.json", dictionary)
-        relative, _, body = copies[1]
-        body["daily_rows"]["2025-03-05"] = 0
-        atomic_json(mirror / relative, body)
+        atomic_json(mirror / index_path, index | {"period_states": {"20250305": 0}})
         MagnetCatalog(reader_store.root).import_local(mirror)
         for relative, source, _ in copies:
             destination = reader_store.root / "data" / relative.removesuffix(".json")

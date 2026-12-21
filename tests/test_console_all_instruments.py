@@ -224,8 +224,8 @@ def test_blank_sparse_daily_request_filters_mixed_groups_before_applying_offset(
     catalog = owner.catalog
     catalog.write_dataset(scope, _index(scope, list(schema.fields), "instrument", "trading_date"))
     catalog.write_package(scope, period, {
-        "start_date": days[0], "end_date": days[-1], "rows": len(market), "instruments": len(SYMBOLS),
-        "trading_days": len(days), "size_bytes": Path(owner.store.root / entry.file).stat().st_size,
+        "start_date": "2026-11-01", "end_date": "2026-11-30", "rows": len(market), "instruments": len(SYMBOLS),
+        "data_days": len(days), "size_bytes": Path(owner.store.root / entry.file).stat().st_size,
         "daily_rows": dict.fromkeys(days, len(SYMBOLS)), "magnet": magnet,
     })
 

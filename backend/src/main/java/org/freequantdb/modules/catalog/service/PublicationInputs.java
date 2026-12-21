@@ -55,7 +55,7 @@ public class PublicationInputs {
                 a.get("rows"),
                 "instruments",
                 a.get("instruments"),
-                "trading_days",
+                "data_days",
                 days.size());
     }
 

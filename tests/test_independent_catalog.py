@@ -28,7 +28,7 @@ def test_independent_subscription_revision_read_and_relay(data_root, monkeypatch
     public = data_root / "public"
     other = data_root / "other"
     other.mkdir()
-    atomic_json(other / "index.json", {"schema_version": 5, "datasets": [], "packages": []})
+    atomic_json(other / "index.json", {"schema_version": 6, "datasets": [], "packages": []})
     monkeypatch.setenv("FQDB_DEFAULT_CATALOG_SOURCE", str(other))
     descriptor = package_path(SCOPE, "20250303")
     local = reader.config.root / "data" / descriptor.removesuffix(".json")
@@ -46,9 +46,9 @@ def test_independent_subscription_revision_read_and_relay(data_root, monkeypatch
 
     try:
         MagnetCatalog(author.config.root).write_dataset(SCOPE, {
-            "schema_version": 5, "name": "Synthetic measurements", "kind": "event",
+            "schema_version": 6, "name": "Synthetic measurements", "kind": "event",
             "fields": ["sensor", "sample_day", "humidity"], "instrument_column": "sensor",
-            "time_column": "sample_day", "period_states": {"2025-03-04": "empty"},
+            "time_column": "sample_day", "period_states": {"20250304": 0},
         })
         atomic_json(author.config.root / "catalog/labels.json", {"asset": {"sensors": "传感器"}})
         first, port = publish(10)
@@ -94,7 +94,7 @@ def test_alias_selects_one_of_two_external_frequency_schemas(data_root):
     dataset = "lab/sensors/humidity"
     for frequency, time_column in (("per-sample", "sample_day"), ("hourly", "observation_hour")):
         catalog.write_dataset(f"{dataset}/{frequency}", {
-            "schema_version": 5, "name": "Synthetic measurements", "fields": ["sensor", time_column, "humidity"],
+            "schema_version": 6, "name": "Synthetic measurements", "fields": ["sensor", time_column, "humidity"],
             "instrument_column": "sensor", "time_column": time_column,
         })
         fqdb.query.register_alias(frequency, dataset, frequency, data_dir=data_root)

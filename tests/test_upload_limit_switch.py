@@ -38,7 +38,7 @@ def test_active_download_lifts_the_cap_for_old_seeds_and_restores_saved_limit(da
             catalog.write_publication(
                 SCOPE,
                 {
-                    "schema_version": 5,
+                    "schema_version": 6,
                     "name": "Synthetic upload limit fixture",
                     "fields": ["instrument", "trading_date"],
                     "instrument_column": "instrument",
@@ -50,7 +50,7 @@ def test_active_download_lifts_the_cap_for_old_seeds_and_restores_saved_limit(da
                     "end_date": f"{year}-01-05",
                     "rows": 1,
                     "instruments": 1,
-                    "trading_days": 1,
+                    "data_days": 1,
                     "size_bytes": size,
                     "daily_rows": {f"{year}-01-05": 1},
                     "magnet": "magnet:?xt=urn:btih:" + identity,

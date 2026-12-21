@@ -75,7 +75,7 @@ def test_downloaded_minute_package_uses_official_session_dates_from_footer(data_
     catalog.import_local(producer.root / "catalog")
     package = catalog.scan(deep=True)["packages"][0]
     assert package["coverage_status"] == "verified"
-    assert package["observed"]["start_date"] == DAYS[0] and package["observed"]["trading_days"] == 2
+    assert package["observed"]["start_date"] == DAYS[0] and package["observed"]["data_days"] == 2
     schema = market_schema("future", DAYS, symbols=[SYMBOL])
     audit = inspect_file(receiver.root, entry, schema)
     assert audit["trading_days"] == DAYS and audit["rows"] == 2
@@ -111,7 +111,7 @@ def test_date_grouped_minute_parquet_preserves_source_days_in_description_and_qu
     MagnetCatalog(data_root).write_dataset(
         scope,
         {
-            "schema_version": 5,
+            "schema_version": 6,
             "name": "Synthetic grouped minute data",
             "fields": physical.names,
             "instrument_column": "instrument",

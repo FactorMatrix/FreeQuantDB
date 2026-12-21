@@ -49,7 +49,7 @@ def test_background_catalog_refresh_invalidates_the_warm_overview(data_root):
     from test_magnet_catalog import ANNUAL, DAY, install_mirror
 
     owner = Resident(Config(data_root))
-    source = install_mirror(data_root / "synthetic-source", {ANNUAL: description(DAY, "a")})
+    source = install_mirror(data_root / "synthetic-source", {ANNUAL: description(DAY, "a", period="2005")})
     try:
         browser = owner.browser()
         summary = browser.get("/api/console/summary?include_runtime=false").json()

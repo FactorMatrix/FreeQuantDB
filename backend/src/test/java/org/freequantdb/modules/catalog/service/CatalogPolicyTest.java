@@ -104,7 +104,7 @@ class CatalogPolicyTest {
                 Map.of("period", "200501", "daily_rows", Map.of(first, 3, second, 5)),
                 Map.of("period", "20050105", "daily_rows", Map.of(second, 0)));
         var choice = new CatalogEnrollment().scopeCandidates(new ScopeBounds.Bounds(first,last),
-                Map.of("period_states",Map.of(first,"empty",last,"empty")),rows);
+                Map.of("period_states",Map.of("20050104",0,"20050106",0)),rows);
         assertEquals(List.of(0), choice.positions());
         assertEquals(Map.of(second,"empty",last,"empty"), choice.states());
     }

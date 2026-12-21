@@ -1,5 +1,6 @@
 package org.freequantdb.modules.query.service;
 
+import org.freequantdb.modules.catalog.model.CatalogManifest;
 import java.util.concurrent.CompletableFuture;
 
 import org.freequantdb.modules.market.service.MarketDefinitions;
@@ -149,7 +150,7 @@ public class LocalRangePlan {
         var observed = observe(root, frequency, contract, bounds, files, active, byPeriod);
         var source = Boolean.TRUE.equals(probes.get("source")) ? catalog.source(root, LocalCatalogFiles.indexPath(scope)) : null;
         if (!Objects.equals(stamp, LocalCatalogFiles.stamp(root))) throw new IllegalArgumentException("磁力目录正在更新，请稍后刷新。");
-        Set<String> empty = index == null ? Set.of() : ((Map<String,Object>) index.getOrDefault("period_states", Map.of())).keySet();
+        Set<String> empty = index == null ? Set.of() : CatalogManifest.emptyDays((Map<String,Object>) index.getOrDefault("period_states", Map.of()), bounds.first(), bounds.last());
         var result = RangePlanner.plan(new RangePlanner.Range(bounds.first(), bounds.last(), lower, upper, latest, index != null,
                 source != null, calendar, empty, packs, observed.dates, observed.trusted, observed.aliases, List.copyOf(releases.values())));
         if (!observed.unindexed.isEmpty()) result.put("unindexed",observed.unindexed);

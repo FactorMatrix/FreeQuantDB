@@ -228,7 +228,7 @@ def test_missing_metadata_peers_do_not_activate_or_write_payload(data_root):
     catalog.write_publication(
         SCOPE,
         {
-            "schema_version": 5,
+            "schema_version": 6,
             "name": "Synthetic offline fixture",
             "fields": ["instrument", "trading_date"],
             "instrument_column": "instrument",
@@ -236,11 +236,11 @@ def test_missing_metadata_peers_do_not_activate_or_write_payload(data_root):
         },
         PERIOD,
         {
-            "start_date": "2005-01-04",
-            "end_date": "2005-01-04",
+            "start_date": "2005-01-01",
+            "end_date": "2005-12-31",
             "rows": 1,
             "instruments": 1,
-            "trading_days": 1,
+            "data_days": 1,
             "size_bytes": 1024,
             "daily_rows": {"2005-01-04": 1},
             "magnet": "magnet:?xt=urn:btih:" + "a" * 40,

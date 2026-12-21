@@ -86,7 +86,7 @@ def test_lists_symbols_from_a_sparse_native_package_and_excludes_an_old_revision
         payload = catalog.package_descriptor(path)
         descriptor = {
             field: payload[field]
-            for field in ("start_date", "end_date", "rows", "instruments", "trading_days", "size_bytes", "daily_rows")
+            for field in ("start_date", "end_date", "rows", "instruments", "data_days", "size_bytes", "daily_rows")
         }
         catalog.write_package(f"{DATASET}/1m", rich.period, descriptor | {"magnet": "magnet:?xt=urn:btih:" + "a" * 40})
         assert _suggestions(client, DATASET, "1m") == {"symbols": []}
