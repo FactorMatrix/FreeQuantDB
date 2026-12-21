@@ -599,7 +599,40 @@ public class TaskStorage {
                 statement.executeUpdate();
             }
         }
+        if ("complete".equals(status)) {
+            cancelSuperseded(connection, String.valueOf(args.get("id")), String.valueOf(values.get("updated_at")));
+        }
         return true;
+    }
+
+    /** Cancel stale unfinished tasks for the same (dataset, frequency, period) once a newer info_hash completes. */
+    private static void cancelSuperseded(Connection connection, String completedId, String now) throws SQLException {
+        String dataset = null, frequency = null, period = null;
+        try (var select = connection.prepareStatement(
+                "SELECT json_extract(body,'$.entry.dataset'), json_extract(body,'$.entry.frequency'), "
+                        + "json_extract(body,'$.entry.period') FROM tasks WHERE id=?")) {
+            select.setString(1, completedId);
+            try (var row = select.executeQuery()) {
+                if (!row.next()) return;
+                dataset = row.getString(1);
+                frequency = row.getString(2);
+                period = row.getString(3);
+            }
+        }
+        if (dataset == null || frequency == null || period == null) return;
+        try (var cancel = connection.prepareStatement(
+                "UPDATE tasks SET status='cancelled', reason='superseded', next_retry=NULL, updated_at=? "
+                        + "WHERE id<>? AND status IN ('queued','retry_wait','waiting_metadata_peers','waiting_peers') "
+                        + "AND json_extract(body,'$.entry.dataset')=? "
+                        + "AND json_extract(body,'$.entry.frequency')=? "
+                        + "AND json_extract(body,'$.entry.period')=?")) {
+            cancel.setString(1, now);
+            cancel.setString(2, completedId);
+            cancel.setString(3, dataset);
+            cancel.setString(4, frequency);
+            cancel.setString(5, period);
+            cancel.executeUpdate();
+        }
     }
 
     private int resume(Connection connection, List<String> taskIds, ResumeTransition transition)
