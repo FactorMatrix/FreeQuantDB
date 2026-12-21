@@ -1,5 +1,5 @@
 {
-  "schema_version": 5,
+  "schema_version": 6,
   "datasets": [
     "cn/etf/base/1d/index.json",
     "cn/etf/base/1m/index.json",

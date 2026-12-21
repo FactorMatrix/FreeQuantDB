@@ -3,8 +3,9 @@
   "end_date": "2008-12-31",
   "rows": 656084,
   "instruments": 2845,
-  "trading_days": 262,
+  "data_days": 262,
   "size_bytes": 24875723,
+  "sha256": "3f21a06df7a63c653fb308a49e09a734bee031d2b83ef45dfe0878c7c9193dc5",
   "magnet": "magnet:?xt=urn:btih:ed8f3a112558b437f5ee295470c38e021444537f&dn=2008.parquet",
   "daily_rows": {
     "2008-01-01": 159,

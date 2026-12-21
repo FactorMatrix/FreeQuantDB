@@ -1,10 +1,11 @@
 {
-  "start_date": "2006-01-04",
-  "end_date": "2006-12-29",
+  "start_date": "2006-01-01",
+  "end_date": "2006-12-31",
   "rows": 26066,
   "instruments": 218,
-  "trading_days": 243,
+  "data_days": 243,
   "size_bytes": 1886670,
+  "sha256": "67ffdc0cb31b9c48997068af5d53be3a4cbe3bdb88eddd45af62b4a45703d6fc",
   "magnet": "magnet:?xt=urn:btih:f250abcf689e0286a29cc6a8d12c55f92d9e18a5&dn=2006.parquet",
   "daily_rows": {
     "2006-01-01": 0,

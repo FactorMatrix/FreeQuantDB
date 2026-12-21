@@ -1,9 +1,12 @@
 {
-  "instruments": 681,
+  "start_date": "2011-01-01",
+  "end_date": "2011-12-31",
   "rows": 34886160,
-  "end_date": "2011-12-30",
-  "start_date": "2011-01-04",
-  "trading_days": 244,
+  "instruments": 681,
+  "data_days": 244,
+  "size_bytes": 1494783082,
+  "sha256": "45624f2b943653e3ae4a4924b3706190d9b64510f05d1a0448ad6fac0d86ae76",
+  "magnet": "magnet:?xt=urn:btih:2387daec4bf3f3147ce29dd9e78583ffabf7a1ce&dn=2011.parquet",
   "daily_rows": {
     "2011-01-01": 0,
     "2011-01-02": 0,
@@ -370,8 +373,5 @@
     "2011-12-29": 162960,
     "2011-12-30": 162960,
     "2011-12-31": 0
-  },
-  "size_bytes": 1494783082,
-  "sha256": "45624f2b943653e3ae4a4924b3706190d9b64510f05d1a0448ad6fac0d86ae76",
-  "magnet": "magnet:?xt=urn:btih:2387daec4bf3f3147ce29dd9e78583ffabf7a1ce&dn=2011.parquet"
+  }
 }

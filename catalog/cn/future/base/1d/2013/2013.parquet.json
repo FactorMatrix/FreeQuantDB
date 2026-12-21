@@ -1,10 +1,11 @@
 {
-  "start_date": "2013-01-04",
+  "start_date": "2013-01-01",
   "end_date": "2013-12-31",
   "rows": 74182,
   "instruments": 666,
-  "trading_days": 238,
+  "data_days": 238,
   "size_bytes": 3953028,
+  "sha256": "5a9e698ac61536c23ebc1934edec71ddc84a993fbdd5873d53d245687f81a968",
   "magnet": "magnet:?xt=urn:btih:cffc8b1f769288997c45ca24cf29dfa40c0fb6f8&dn=2013.parquet",
   "daily_rows": {
     "2013-01-01": 0,

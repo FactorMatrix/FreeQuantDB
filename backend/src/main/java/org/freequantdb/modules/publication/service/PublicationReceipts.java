@@ -125,7 +125,7 @@ public class PublicationReceipts {
         document.put("daily_rows", counts);
         if (!recipe.isEmpty()) document.put("rollup", recipe.get("rollup"));
         var keys = (List<?>)args.get("keys");
-        var dataset = Map.of("schema_version", 5, "fields", args.get("fields"), "instrument_column", keys.get(0),
+        var dataset = Map.of("schema_version", 6, "fields", args.get("fields"), "instrument_column", keys.get(0),
                 "time_column", keys.get(1));
         edits.writePublication(root, scope, period, dataset, document);
     }

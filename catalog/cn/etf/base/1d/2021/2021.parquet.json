@@ -1,10 +1,11 @@
 {
-  "start_date": "2021-01-04",
+  "start_date": "2021-01-01",
   "end_date": "2021-12-31",
   "rows": 121976,
   "instruments": 650,
-  "trading_days": 243,
+  "data_days": 243,
   "size_bytes": 6423239,
+  "sha256": "543388a47b155c7ab05f2e0674f5a9517ed093078724e81a1e41b57a5af9b689",
   "magnet": "magnet:?xt=urn:btih:f2f8b099aa2153ae990fa7e7105de127769c4d07&dn=2021.parquet",
   "daily_rows": {
     "2021-01-01": 0,
@@ -372,6 +373,5 @@
     "2021-12-29": 634,
     "2021-12-30": 635,
     "2021-12-31": 635
-  },
-  "sha256": "543388a47b155c7ab05f2e0674f5a9517ed093078724e81a1e41b57a5af9b689"
+  }
 }

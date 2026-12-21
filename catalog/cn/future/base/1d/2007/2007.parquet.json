@@ -1,10 +1,11 @@
 {
-  "start_date": "2007-01-04",
-  "end_date": "2007-12-28",
+  "start_date": "2007-01-01",
+  "end_date": "2007-12-31",
   "rows": 32738,
   "instruments": 287,
-  "trading_days": 242,
+  "data_days": 242,
   "size_bytes": 2140887,
+  "sha256": "4992ee600386fb9c92a03b18fa26c9d103ea380b2e551daa12bc8873a883fb36",
   "magnet": "magnet:?xt=urn:btih:9f6d819677cbdae8d385001d7eea6c3939d6489a&dn=2007.parquet",
   "daily_rows": {
     "2007-01-01": 0,

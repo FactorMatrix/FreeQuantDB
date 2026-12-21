@@ -31,8 +31,8 @@ class LocalCatalogScanTest {
         Path catalog = root.resolve("catalog");
         Files.createDirectories(catalog.resolve(NAME).getParent());
         json.writeValue(catalog.resolve(NAME).toFile(), Map.of("start_date", "2025-01-02", "end_date", "2025-01-02",
-                "rows", 1, "instruments", 1, "trading_days", 1, "size_bytes", 123, "daily_rows", Map.of("2025-01-02", 1)));
-        json.writeValue(catalog.resolve(SCOPE + "/index.json").toFile(), Map.of("schema_version", 5,
+                "rows", 1, "instruments", 1, "data_days", 1, "size_bytes", 123, "daily_rows", Map.of("2025-01-02", 1)));
+        json.writeValue(catalog.resolve(SCOPE + "/index.json").toFile(), Map.of("schema_version", 6,
                 "instrument_column", "instrument", "time_column", "day", "fields", List.of("instrument","day"), "name", "Prices"));
     }
 

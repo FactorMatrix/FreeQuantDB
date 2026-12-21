@@ -1,10 +1,11 @@
 {
-  "start_date": "2008-01-02",
+  "start_date": "2008-01-01",
   "end_date": "2008-12-31",
   "rows": 387928,
   "instruments": 1606,
-  "trading_days": 246,
+  "data_days": 246,
   "size_bytes": 14552040,
+  "sha256": "2bde8963422feba272eda545c27d5e79a7d4d18fd700acf7a0680b2dfeacb000",
   "magnet": "magnet:?xt=urn:btih:721d400d9be8a225249d3939ca95f07596686764&dn=2008.parquet",
   "daily_rows": {
     "2008-01-01": 0,
@@ -373,6 +374,5 @@
     "2008-12-29": 1604,
     "2008-12-30": 1604,
     "2008-12-31": 1604
-  },
-  "sha256": "2bde8963422feba272eda545c27d5e79a7d4d18fd700acf7a0680b2dfeacb000"
+  }
 }

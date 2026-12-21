@@ -1,10 +1,11 @@
 {
-  "start_date": "2010-01-04",
+  "start_date": "2010-01-01",
   "end_date": "2010-12-31",
   "rows": 9953,
   "instruments": 51,
-  "trading_days": 242,
+  "data_days": 242,
   "size_bytes": 1310116,
+  "sha256": "314c38918b01068c8fd693756a42657682e4ed4dd4069b32d954c03392980477",
   "magnet": "magnet:?xt=urn:btih:9c3bef32fca778666ac1976dc6788bfa089efb3d&dn=2010.parquet",
   "daily_rows": {
     "2010-01-01": 0,
@@ -372,6 +373,5 @@
     "2010-12-29": 51,
     "2010-12-30": 51,
     "2010-12-31": 51
-  },
-  "sha256": "314c38918b01068c8fd693756a42657682e4ed4dd4069b32d954c03392980477"
+  }
 }

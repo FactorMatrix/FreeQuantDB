@@ -6,8 +6,8 @@ import json
 from ..util import FQDBError
 from ..backend.spring import manage
 
-SCHEMA_VERSION = 5
-PACKAGE_STATS = ("start_date", "end_date", "rows", "instruments", "trading_days", "size_bytes")
+SCHEMA_VERSION = 6
+PACKAGE_STATS = ("start_date", "end_date", "rows", "data_days", "size_bytes")
 ROLLUP_FORMAT = "fqdb-parquet-v1"
 ROLLUP_PYARROW = "26.0.1"
 ROLLUP_PIECE_SIZE = 262144

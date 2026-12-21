@@ -1,10 +1,11 @@
 {
-  "start_date": "2015-01-05",
+  "start_date": "2015-01-01",
   "end_date": "2015-12-31",
   "rows": 113361,
   "instruments": 948,
-  "trading_days": 244,
+  "data_days": 244,
   "size_bytes": 5527408,
+  "sha256": "fe899cae5fd45ec662b5f8fb25e9912c33cc920fe48226fdba2371e78238e982",
   "magnet": "magnet:?xt=urn:btih:cb92cf6937ba408b0c8bbe84c82431e006af8566&dn=2015.parquet",
   "daily_rows": {
     "2015-01-01": 0,

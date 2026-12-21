@@ -3,7 +3,10 @@
   "end_date": "2026-04-30",
   "rows": 109150,
   "instruments": 5204,
-  "trading_days": 21,
+  "data_days": 21,
+  "size_bytes": 4576193,
+  "sha256": "b2b73239bfe9e7bbbb07779e63c6ffe3e48d901bb30b325e85045bce2bdf49bd",
+  "magnet": "magnet:?xt=urn:btih:2a7b4a10d62499e895bc54cf6c9070fd8a34e3a0&dn=202604.parquet",
   "daily_rows": {
     "2026-04-01": 5194,
     "2026-04-02": 5194,
@@ -35,8 +38,5 @@
     "2026-04-28": 5200,
     "2026-04-29": 5200,
     "2026-04-30": 5201
-  },
-  "size_bytes": 4576193,
-  "sha256": "b2b73239bfe9e7bbbb07779e63c6ffe3e48d901bb30b325e85045bce2bdf49bd",
-  "magnet": "magnet:?xt=urn:btih:2a7b4a10d62499e895bc54cf6c9070fd8a34e3a0&dn=202604.parquet"
+  }
 }

@@ -1,9 +1,12 @@
 {
-  "instruments": 153,
-  "rows": 8018640,
+  "start_date": "2015-01-01",
   "end_date": "2015-12-31",
-  "start_date": "2015-01-05",
-  "trading_days": 244,
+  "rows": 8018640,
+  "instruments": 153,
+  "data_days": 244,
+  "size_bytes": 31875780,
+  "sha256": "7aed070c340e63cb56511d06fd3366948f967a6e1e1ea4c53da2b7f47479bf38",
+  "magnet": "magnet:?xt=urn:btih:378ba129dc62d04d0d993acd567543de08fbd400&dn=2015.parquet",
   "daily_rows": {
     "2015-01-01": 0,
     "2015-01-02": 0,
@@ -370,8 +373,5 @@
     "2015-12-29": 36720,
     "2015-12-30": 36720,
     "2015-12-31": 36720
-  },
-  "size_bytes": 31875780,
-  "sha256": "7aed070c340e63cb56511d06fd3366948f967a6e1e1ea4c53da2b7f47479bf38",
-  "magnet": "magnet:?xt=urn:btih:378ba129dc62d04d0d993acd567543de08fbd400&dn=2015.parquet"
+  }
 }

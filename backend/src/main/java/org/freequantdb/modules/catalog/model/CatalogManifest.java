@@ -14,9 +14,10 @@ import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.regex.Pattern;
 
-/** Validation of public v5 manifests. Native libtorrent supplies the decoded v1 identity. */
+/** Validation of public v6 manifests. Native libtorrent supplies the decoded v1 identity. */
 @Service
 public class CatalogManifest {
+    public static final int SCHEMA_VERSION = 6;
     private static final Pattern SEGMENT = Pattern.compile("[a-z0-9][a-z0-9_-]{0,63}");
     private static final Pattern PERIOD = Pattern.compile("(?:[0-9]{4}|[0-9]{6}|[0-9]{8})");
     private static final Pattern DATE = Pattern.compile("[0-9]{4}-[0-9]{2}-[0-9]{2}");
@@ -25,16 +26,19 @@ public class CatalogManifest {
     private static final Set<String> DIMENSIONS =
             Set.of("market", "asset", "data_type", "frequency");
     private static final Set<String> DATASET =
-            Set.of("schema_version", "name", "fields", "instrument_column", "time_column");
+            Set.of("schema_version", "name", "fields");
+    private static final Set<String> DATASET_OPTIONAL =
+            Set.of("instrument_column", "time_column", "kind", "archive_timezone", "provided_range", "period_states");
     private static final Set<String> PACKAGE =
             Set.of(
                     "start_date",
                     "end_date",
                     "rows",
-                    "instruments",
-                    "trading_days",
+                    "data_days",
                     "size_bytes",
                     "daily_rows");
+    private static final Set<String> PACKAGE_OPTIONAL =
+            Set.of("instruments", "magnet", "sha256", "row_date_runs", "rollup");
 
     @SdkOperation("manifest.scope")
     public Object manifestScope(Map<String, Object> a) {
@@ -292,9 +296,10 @@ public class CatalogManifest {
                 fields(
                         payload,
                         DATASET,
-                        Set.of("kind", "labels", "period_states", "provided_range"),
+                        DATASET_OPTIONAL,
                         "Invalid dataset descriptor fields");
-        require(equalsInt(d.get("schema_version"), 5), "Unsupported dataset descriptor version");
+        require(equalsInt(d.get("schema_version"), SCHEMA_VERSION),
+                "不支持的目录协议版本：预期 schema_version=" + SCHEMA_VERSION);
         require(
                 d.get("fields") instanceof List<?> cols
                         && !cols.isEmpty()
@@ -303,52 +308,167 @@ public class CatalogManifest {
                 "Dataset fields must be a list of distinct column names");
         var cols = (List<?>) d.get("fields");
         require(label(d.get("name")), "Dataset must have a display name");
-        if (d.containsKey("labels"))
-            require(
-                    d.get("labels") instanceof Map<?, ?> m
-                            && DIMENSIONS.containsAll(m.keySet())
-                            && m.values().stream().allMatch(CatalogManifest::label),
-                    "Dataset labels must map market, asset, data_type or frequency to display"
-                            + " strings");
-        require(
-                cols.contains(d.get("instrument_column"))
-                        && cols.contains(d.get("time_column"))
-                        && !Objects.equals(d.get("instrument_column"), d.get("time_column")),
-                "Dataset instrument and time columns must name distinct fields");
-        if (d.containsKey("kind"))
-            require(
-                    "market".equals(d.get("kind")) || "event".equals(d.get("kind")),
-                    "Dataset kind must be market or event");
-        LocalDate start = null, end = null;
-        if (d.containsKey("provided_range")) {
+        Object instCol = d.get("instrument_column");
+        Object timeCol = d.get("time_column");
+        if (instCol != null) {
+            require(instCol instanceof String s && !s.isBlank() && cols.contains(s),
+                    "Dataset instrument_column must reference a field in fields");
+        }
+        if (timeCol != null) {
+            require(timeCol instanceof String s && !s.isBlank() && cols.contains(s),
+                    "Dataset time_column must reference a field in fields");
+        }
+        if (instCol != null && timeCol != null) {
+            require(!Objects.equals(instCol, timeCol),
+                    "Dataset instrument_column and time_column must name distinct fields");
+        }
+        if (d.containsKey("kind") && d.get("kind") != null) {
+            require(matches(SEGMENT, d.get("kind")),
+                    "Dataset kind must be a valid identifier matching [a-z0-9][a-z0-9_-]{0,63}");
+        }
+        if (d.containsKey("archive_timezone") && d.get("archive_timezone") != null) {
+            require(d.get("archive_timezone") instanceof String tz && !tz.isBlank(),
+                    "Dataset archive_timezone must be a valid IANA timezone");
+            try {
+                java.time.ZoneId.of((String) d.get("archive_timezone"));
+            } catch (DateTimeException e) {
+                throw new IllegalArgumentException("Dataset archive_timezone must be a valid IANA timezone");
+            }
+        }
+        if (d.containsKey("provided_range") && d.get("provided_range") != null) {
             var b =
                     fields(
                             d.get("provided_range"),
                             Set.of("start_date", "end_date"),
                             Set.of(),
                             "Invalid dataset provided_range");
-            start = date(b.get("start_date"));
-            end = date(b.get("end_date"));
+            LocalDate start = date(b.get("start_date"));
+            LocalDate end = date(b.get("end_date"));
             require(
                     start != null && end != null && !start.isAfter(end),
                     "Invalid dataset provided_range");
         }
-        if (d.containsKey("period_states")) {
+        if (d.containsKey("period_states") && d.get("period_states") != null) {
             require(
                     d.get("period_states") instanceof Map<?, ?>,
-                    "Dataset period_states must map dates to publication states");
-            for (var e : map(d.get("period_states")).entrySet()) {
-                var day = date(e.getKey());
-                require(
-                        day != null && "empty".equals(e.getValue()),
-                        "Invalid dataset period_states date or publication state");
-                require(
-                        start == null || (!day.isBefore(start) && !day.isAfter(end)),
-                        "Dataset period state falls outside provided_range");
-            }
+                    "Dataset period_states must map compact periods to integer 0");
+            validatePeriodStates(map(d.get("period_states")));
         }
         id.put("path", path);
         return id;
+    }
+
+    /** Validate v6 period_states: compact YYYY/YYYYMM/YYYYMMDD keys mapped strictly to integer 0, no overlaps. */
+    public static List<Period> validatePeriodStates(Map<String, Object> states) {
+        var ranges = new ArrayList<Period>();
+        for (var e : states.entrySet()) {
+            Period p = bounds(e.getKey());
+            require(equalsInt(e.getValue(), 0),
+                    "Dataset period_states value must be integer 0 for period " + e.getKey());
+            ranges.add(p);
+        }
+        ranges.sort(Comparator.comparing(Period::start).thenComparing(Period::end));
+        for (int i = 1; i < ranges.size(); i++) {
+            require(ranges.get(i).start.isAfter(ranges.get(i - 1).end),
+                    "Dataset period_states periods must not overlap: "
+                            + ranges.get(i - 1).start + ".." + ranges.get(i - 1).end
+                            + " vs " + ranges.get(i).start + ".." + ranges.get(i).end);
+        }
+        return ranges;
+    }
+
+    /** Validate row_date_runs: [ISO date, positive int] pairs covering all rows, consecutive same dates merged. */
+    public static Map<String, BigInteger> validateRowDateRuns(
+            Object rawRuns, Period range, BigInteger expectedRows) {
+        require(rawRuns instanceof List<?> list && !list.isEmpty(),
+                "row_date_runs must be a non-empty list of [date, positive_count] pairs");
+        var list = (List<?>) rawRuns;
+        var totals = new LinkedHashMap<String, BigInteger>();
+        BigInteger sum = BigInteger.ZERO;
+        LocalDate prevDate = null;
+        for (Object item : list) {
+            require(item instanceof List<?> pair && pair.size() == 2,
+                    "Each row_date_runs entry must be a [date, count] pair");
+            var pair = (List<?>) item;
+            LocalDate d = date(pair.get(0));
+            Object countObj = pair.get(1);
+            require(d != null && !d.isBefore(range.start) && !d.isAfter(range.end),
+                    "row_date_runs date falls outside package natural period");
+            require(integer(countObj) && number(countObj).signum() > 0,
+                    "row_date_runs count must be a positive integer");
+            require(!d.equals(prevDate),
+                    "row_date_runs must merge consecutive entries with the same date");
+            prevDate = d;
+            var count = number(countObj);
+            sum = sum.add(count);
+            totals.merge(d.toString(), count, BigInteger::add);
+        }
+        require(sum.equals(expectedRows),
+                "row_date_runs counts must sum to package rows");
+        return totals;
+    }
+
+    /** Compress a set of confirmed-zero dates into the largest non-overlapping YYYY / YYYYMM / YYYYMMDD periods. */
+    public static Map<String, Integer> compressZeroDates(Collection<LocalDate> dates) {
+        var remaining = new TreeSet<>(dates);
+        var out = new LinkedHashMap<String, Integer>();
+        var years = new TreeSet<Integer>();
+        for (LocalDate d : remaining) years.add(d.getYear());
+        for (int year : years) {
+            LocalDate yStart = LocalDate.of(year, 1, 1);
+            LocalDate yEnd = LocalDate.of(year, 12, 31);
+            boolean fullYear = true;
+            for (LocalDate d = yStart; !d.isAfter(yEnd); d = d.plusDays(1)) {
+                if (!remaining.contains(d)) {
+                    fullYear = false;
+                    break;
+                }
+            }
+            if (fullYear) {
+                out.put(String.format("%04d", year), 0);
+                continue;
+            }
+            for (int month = 1; month <= 12; month++) {
+                YearMonth ym = YearMonth.of(year, month);
+                LocalDate mStart = ym.atDay(1);
+                LocalDate mEnd = ym.atEndOfMonth();
+                boolean fullMonth = true;
+                for (LocalDate d = mStart; !d.isAfter(mEnd); d = d.plusDays(1)) {
+                    if (!remaining.contains(d)) {
+                        fullMonth = false;
+                        break;
+                    }
+                }
+                if (fullMonth) {
+                    out.put(String.format("%04d%02d", year, month), 0);
+                } else {
+                    for (LocalDate d = mStart; !d.isAfter(mEnd); d = d.plusDays(1)) {
+                        if (remaining.contains(d)) {
+                            out.put(String.format("%04d%02d%02d", year, month, d.getDayOfMonth()), 0);
+                        }
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    /** Ensure active package natural periods do not overlap each other or any declared period_states. */
+    public static void checkNoOverlaps(List<Period> packageRanges, List<Period> zeroRanges) {
+        var sorted = new ArrayList<>(packageRanges);
+        sorted.sort(Comparator.comparing(Period::start).thenComparing(Period::end));
+        for (int i = 1; i < sorted.size(); i++) {
+            require(sorted.get(i).start.isAfter(sorted.get(i - 1).end),
+                    "Active package natural periods must not overlap");
+        }
+        for (Period zero : zeroRanges) {
+            for (Period pkg : sorted) {
+                boolean disjoint = zero.end.isBefore(pkg.start) || zero.start.isAfter(pkg.end);
+                require(disjoint,
+                        "period_states overlaps active package natural period: "
+                                + zero.start + ".." + zero.end + " vs " + pkg.start + ".." + pkg.end);
+            }
+        }
     }
 
     public static List<?> rollup(Object parent, Object recipe) {
@@ -414,7 +534,7 @@ public class CatalogManifest {
                 fields(
                         a.get("payload"),
                         PACKAGE,
-                        Set.of("magnet", "sha256", "rollup"),
+                        PACKAGE_OPTIONAL,
                         "Invalid package descriptor fields");
         if (p.containsKey("sha256"))
             require(matches(HEX64, p.get("sha256")), "Invalid package SHA-256");
@@ -422,21 +542,27 @@ public class CatalogManifest {
         var end = date(p.get("end_date"));
         require(start != null && end != null, "Package dates must use YYYY-MM-DD");
         require(
-                !start.isBefore(range.start) && !start.isAfter(end) && !end.isAfter(range.end),
-                "Package coverage falls outside its path period");
-        for (String key : List.of("rows", "instruments", "trading_days", "size_bytes"))
+                start.equals(range.start) && end.equals(range.end),
+                "Package start_date and end_date must match the full natural period: "
+                        + range.start + ".." + range.end);
+        for (String key : List.of("rows", "data_days", "size_bytes"))
             require(
                     integer(p.get(key)) && number(p.get(key)).signum() > 0,
-                    "Package statistics must be positive integers");
+                    "Package statistics must be positive integers: " + key);
         var rows = number(p.get("rows"));
-        var trading = number(p.get("trading_days"));
+        var dataDays = number(p.get("data_days"));
+        if (p.containsKey("instruments")) {
+            require(
+                    integer(p.get("instruments")) && number(p.get("instruments")).signum() > 0,
+                    "Package instruments must be a positive integer");
+            require(
+                    number(p.get("instruments")).compareTo(rows) <= 0,
+                    "Package instrument count exceeds rows");
+        }
         require(
-                number(p.get("instruments")).compareTo(rows) <= 0
-                        && trading.compareTo(rows) <= 0
-                        && trading.compareTo(
-                                        BigInteger.valueOf(ChronoUnit.DAYS.between(start, end) + 1))
-                                <= 0,
-                "Package instrument or trading-day count exceeds its coverage");
+                dataDays.compareTo(rows) <= 0
+                        && dataDays.compareTo(BigInteger.valueOf(days(range))) <= 0,
+                "Package data_days count exceeds its coverage");
         require(
                 p.get("daily_rows") instanceof Map<?, ?> counts
                         && !counts.isEmpty()
@@ -444,7 +570,7 @@ public class CatalogManifest {
                 "Package daily_rows must map the covered dates to row counts");
         BigInteger total = BigInteger.ZERO;
         int positive = 0;
-        LocalDate first = null, last = null;
+        var positiveDaily = new LinkedHashMap<String, BigInteger>();
         for (var row : map(p.get("daily_rows")).entrySet()) {
             var d = date(row.getKey());
             Object n = row.getValue();
@@ -459,16 +585,18 @@ public class CatalogManifest {
             total = total.add(count);
             if (count.signum() > 0) {
                 positive++;
-                if (first == null || d.isBefore(first)) first = d;
-                if (last == null || d.isAfter(last)) last = d;
+                positiveDaily.put(d.toString(), count);
             }
         }
         require(
-                trading.equals(BigInteger.valueOf(positive))
-                        && start.equals(first)
-                        && end.equals(last)
-                        && rows.equals(total),
-                "Package daily_rows must match its positive-date coverage and row statistics");
+                positive > 0 && dataDays.equals(BigInteger.valueOf(positive)) && rows.equals(total),
+                "Package daily_rows must match its data_days and rows statistics");
+        if (p.containsKey("row_date_runs")) {
+            var runTotals = validateRowDateRuns(p.get("row_date_runs"), range, rows);
+            require(
+                    runTotals.equals(positiveDaily),
+                    "row_date_runs aggregated counts must match positive daily_rows entries");
+        }
         Object hash = null, error = null;
         if (p.containsKey("magnet") || Boolean.TRUE.equals(a.get("required"))) {
             try {
@@ -515,8 +643,9 @@ public class CatalogManifest {
                         raw,
                         Set.of("schema_version", "datasets", "packages"),
                         Set.of(),
-                        "Expected version 5 catalog index");
-        require(equalsInt(p.get("schema_version"), 5), "Expected version 5 catalog index");
+                        "Expected version 6 catalog index");
+        require(equalsInt(p.get("schema_version"), SCHEMA_VERSION),
+                "不支持的目录协议版本：预期 schema_version=" + SCHEMA_VERSION);
         for (String key : List.of("datasets", "packages")) {
             require(
                     p.get(key) instanceof List<?> list
@@ -528,9 +657,15 @@ public class CatalogManifest {
         var scopes = new HashSet<>();
         for (Object path : (List<?>) p.get("datasets"))
             scopes.add(datasetIdentity(path).get("scope"));
-        for (Object path : (List<?>) p.get("packages"))
-            require(
-                    scopes.contains(fromPath(path).identity.get("scope")),
-                    "Package references an unlisted dataset: " + path);
+        var byScope = new HashMap<Object, List<Period>>();
+        for (Object path : (List<?>) p.get("packages")) {
+            var loc = fromPath(path);
+            Object scope = loc.identity.get("scope");
+            require(scopes.contains(scope), "Package references an unlisted dataset: " + path);
+            byScope.computeIfAbsent(scope, ignored -> new ArrayList<>()).add(loc.range);
+        }
+        for (var entry : byScope.entrySet()) {
+            checkNoOverlaps(entry.getValue(), List.of());
+        }
     }
 }

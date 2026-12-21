@@ -3,10 +3,10 @@
   "end_date": "2026-07-31",
   "rows": 8602,
   "instruments": 374,
-  "trading_days": 23,
+  "data_days": 23,
   "size_bytes": 493016,
-  "magnet": "magnet:?xt=urn:btih:1b2f25e8cc12b35da5e713fadc837f5fcac149af&dn=202607.parquet",
   "sha256": "350bfa6d4c9d11752ec3d6be7e60d5df94e4ebbd9974eb66e77d25c04e391832",
+  "magnet": "magnet:?xt=urn:btih:1b2f25e8cc12b35da5e713fadc837f5fcac149af&dn=202607.parquet",
   "daily_rows": {
     "2026-07-01": 374,
     "2026-07-02": 374,

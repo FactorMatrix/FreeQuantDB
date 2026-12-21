@@ -65,7 +65,7 @@ class CalendarCacheTest {
         var date = "2026-02-01";
         var path = scope + "/2026/02/20260201.parquet.json";
         var row = new LinkedHashMap<String, Object>(Map.of("start_date", date, "end_date", date, "rows", 8,
-                "trading_days", 1, "instruments", 1, "size_bytes", 500, "daily_rows", Map.of(date, 8)));
+                "data_days", 1, "instruments", 1, "size_bytes", 500, "daily_rows", Map.of(date, 8)));
         row.putAll(CatalogManifest.parsePackage(Map.of("path", path, "payload", row)));
         row.put("local_status", "missing");
         row.put("status", CatalogPresentation.status(row));

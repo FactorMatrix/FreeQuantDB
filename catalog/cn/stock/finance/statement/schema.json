@@ -1,10 +1,18 @@
 {
   "schema_version": 1,
   "groups": {
-    "basic": "基础信息",
-    "balance": "资产负债表",
-    "income": "利润表",
-    "cashflow": "现金流量表"
+    "basic": {
+      "label": "基础信息"
+    },
+    "balance": {
+      "label": "资产负债表"
+    },
+    "income": {
+      "label": "利润表"
+    },
+    "cashflow": {
+      "label": "现金流量表"
+    }
   },
   "fields": {
     "instrument": {

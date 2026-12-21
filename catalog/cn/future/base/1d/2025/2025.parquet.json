@@ -1,10 +1,11 @@
 {
-  "start_date": "2025-01-02",
+  "start_date": "2025-01-01",
   "end_date": "2025-12-31",
   "rows": 190833,
   "instruments": 1671,
-  "trading_days": 243,
+  "data_days": 243,
   "size_bytes": 9514542,
+  "sha256": "4816fedb81b8fe56915c6ca13070a3a760a12088f8aad0bd40faec0b84c693a4",
   "magnet": "magnet:?xt=urn:btih:5be31f3471919b1fa6c7ab115df67321e8e32d28&dn=2025.parquet",
   "daily_rows": {
     "2025-01-01": 0,

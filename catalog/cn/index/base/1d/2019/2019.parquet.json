@@ -3,8 +3,9 @@
   "end_date": "2019-12-31",
   "rows": 1467315,
   "instruments": 6111,
-  "trading_days": 261,
+  "data_days": 261,
   "size_bytes": 53336343,
+  "sha256": "4443aac87b54e39b013aa79e660648430ee62ea4b84322266d13154153ba976b",
   "magnet": "magnet:?xt=urn:btih:1e0bce9a9d7cf2b64f1cfb823f687ce5135ab4d0&dn=2019.parquet",
   "daily_rows": {
     "2019-01-01": 173,

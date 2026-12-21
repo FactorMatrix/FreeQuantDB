@@ -1,10 +1,12 @@
 {
-  "start_date": "2020-01-02",
+  "start_date": "2020-01-01",
   "end_date": "2020-12-31",
   "rows": 228534960,
   "instruments": 4157,
-  "trading_days": 243,
+  "data_days": 243,
   "size_bytes": 2688192598,
+  "sha256": "56b242b92ea6cebeb692eb15901fe35457b5bca8dc6ca5d28f4c69031f516d45",
+  "magnet": "magnet:?xt=urn:btih:2f21812081e17e21d9f34c221fbd7745b8ed0f1b&dn=2020.parquet",
   "daily_rows": {
     "2020-01-01": 0,
     "2020-01-02": 902640,
@@ -372,7 +374,5 @@
     "2020-12-29": 992400,
     "2020-12-30": 993120,
     "2020-12-31": 993840
-  },
-  "magnet": "magnet:?xt=urn:btih:2f21812081e17e21d9f34c221fbd7745b8ed0f1b&dn=2020.parquet",
-  "sha256": "56b242b92ea6cebeb692eb15901fe35457b5bca8dc6ca5d28f4c69031f516d45"
+  }
 }

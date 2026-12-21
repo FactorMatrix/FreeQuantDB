@@ -98,6 +98,8 @@ async function distribution(ctx, target, summary) {
 function fieldChildren(field) {
   const list = Array.isArray(field.fields) ? [...field.fields] : [];
   if (field.items) list.push(field.items);
+  if (field.keys) list.push(field.keys);
+  if (field.values) list.push(field.values);
   return list;
 }
 
@@ -112,14 +114,26 @@ function collectExpandablePaths(fields, out = new Set()) {
   return out;
 }
 
+function collectGroupPaths(groups, prefix = "", out = new Set()) {
+  if (!groups || typeof groups !== "object") return out;
+  for (const [key, spec] of Object.entries(groups)) {
+    const path = prefix ? `${prefix}.${key}` : key;
+    out.add(`group:${path}`);
+    if (spec && typeof spec === "object" && spec.groups) {
+      collectGroupPaths(spec.groups, path, out);
+    }
+  }
+  return out;
+}
+
 function filterFieldTree(fields, query) {
   if (!query) return fields;
   const q = query.toLowerCase();
   const kept = [];
   for (const field of fields) {
     const haystack = [
-      field.name, field.path, field.type, field.logical_type,
-      field.description, field.unit, field.group_label,
+      field.name, field.path, field.label, field.type, field.logical_type,
+      field.description, field.unit, field.group_label, field.group,
     ].filter(Boolean).join(" ").toLowerCase();
     const matchedSelf = haystack.includes(q);
     const filteredChildren = Array.isArray(field.fields)
@@ -128,11 +142,19 @@ function filterFieldTree(fields, query) {
     const filteredItems = field.items
       ? (filterFieldTree([field.items], query)[0] || null)
       : null;
-    if (matchedSelf || (filteredChildren && filteredChildren.length) || filteredItems) {
+    const filteredKeys = field.keys
+      ? (filterFieldTree([field.keys], query)[0] || null)
+      : null;
+    const filteredValues = field.values
+      ? (filterFieldTree([field.values], query)[0] || null)
+      : null;
+    if (matchedSelf || (filteredChildren && filteredChildren.length) || filteredItems || filteredKeys || filteredValues) {
       kept.push({
         ...field,
         fields: matchedSelf ? field.fields : filteredChildren,
         items: matchedSelf ? field.items : filteredItems,
+        keys: matchedSelf ? field.keys : filteredKeys,
+        values: matchedSelf ? field.values : filteredValues,
       });
     }
   }
@@ -140,7 +162,7 @@ function filterFieldTree(fields, query) {
 }
 
 function formatFieldType(field) {
-  const base = field.type || field.physical_type || "待核对";
+  const base = field.type || field.physical_type || "未知";
   const logical = field.logical_type ? ` <span class="pill">${esc(field.logical_type)}</span>` : "";
   const mismatch = field.type_verified === false
     ? ` <span class="pill is-failed" title="物理类型：${esc(field.physical_type || "")}">类型不一致</span>`
@@ -158,12 +180,15 @@ function renderFieldRows(fields, depth, expanded, forceExpand) {
     const toggle = hasChildren
       ? `<button type="button" class="text-link schema-toggle" data-schema-toggle="${esc(field.path)}" aria-expanded="${isExpanded}">${isExpanded ? "▾" : "▸"}</button> `
       : `<span class="schema-leaf-spacer"></span>`;
+    const nullableText = field.nullable === true ? "是" : field.nullable === false ? "否" : "—";
     const defaultCell = field.default_value === true ? "true" : field.default_value === false ? "false" : "—";
     html += `<tr data-schema-depth="${depth}">
-      <td style="padding-left:${12 + indent}px">${toggle}<code>${esc(field.name)}</code></td>
+      <td style="padding-left:${12 + indent}px">${toggle}<code title="${esc(field.path)}">${esc(field.name)}</code></td>
+      <td>${esc(field.label || "—")}</td>
       <td>${formatFieldType(field)}</td>
-      <td>${esc(field.description || "—")}</td>
       <td>${esc(field.unit || "—")}</td>
+      <td>${nullableText}</td>
+      <td>${esc(field.description || "—")}</td>
       <td>${defaultCell === "—" ? "—" : `<code>${defaultCell}</code>`}</td>
     </tr>`;
     if (hasChildren && isExpanded) {
@@ -173,25 +198,70 @@ function renderFieldRows(fields, depth, expanded, forceExpand) {
   return html;
 }
 
+function renderGroupTree(groups, fieldsByGroup, prefix, depth, expanded, forceExpand) {
+  let html = "";
+  for (const [key, rawSpec] of Object.entries(groups || {})) {
+    const path = prefix ? `${prefix}.${key}` : key;
+    const label = typeof rawSpec === "string" ? rawSpec : (rawSpec?.label || key);
+    const desc = typeof rawSpec === "object" ? rawSpec?.description : null;
+    const subGroups = typeof rawSpec === "object" ? rawSpec?.groups : null;
+    const directMembers = fieldsByGroup.get(path) || [];
+    const hasSubMatch = subGroups && hasGroupMembers(subGroups, fieldsByGroup, path);
+    if (!directMembers.length && !hasSubMatch) continue;
+    const gPath = `group:${path}`;
+    const open = forceExpand || expanded.has(gPath);
+    const indent = depth * 18;
+    html += `<tr class="schema-group-row" data-schema-depth="${depth}">
+      <td colspan="7" style="padding-left:${12 + indent}px">
+        <button type="button" class="text-link schema-toggle" data-schema-toggle="${esc(gPath)}" aria-expanded="${open}">${open ? "▾" : "▸"} <strong>${esc(label)}</strong></button>
+        ${desc ? `<span class="muted"> — ${esc(desc)}</span>` : ""}
+      </td>
+    </tr>`;
+    if (open) {
+      if (directMembers.length) {
+        html += renderFieldRows(directMembers, depth + 1, expanded, forceExpand);
+      }
+      if (subGroups) {
+        html += renderGroupTree(subGroups, fieldsByGroup, path, depth + 1, expanded, forceExpand);
+      }
+    }
+  }
+  return html;
+}
+
+function hasGroupMembers(groups, fieldsByGroup, prefix) {
+  for (const [key, spec] of Object.entries(groups || {})) {
+    const path = `${prefix}.${key}`;
+    if ((fieldsByGroup.get(path) || []).length) return true;
+    if (spec && typeof spec === "object" && spec.groups && hasGroupMembers(spec.groups, fieldsByGroup, path)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function renderSchemaSection(target, ctx, schema, summary, definition) {
   const allFields = Array.isArray(definition?.fields) && definition.fields.length
     ? definition.fields
     : (schema.field_order || Object.keys(schema.fields)).map((field) => ({
         name: field,
-        path: field,
+        path: `/${field}`,
+        label: null,
         type: schema.fields[field] || null,
         physical_type: schema.fields[field] || null,
         description: null,
         unit: null,
+        nullable: null,
         default_value: null,
       }));
   const groups = definition?.groups || {};
-  const groupKeys = Object.keys(groups);
-  const hasGroups = groupKeys.length > 0;
+  const hasGroups = Object.keys(groups).length > 0;
   const expandable = collectExpandablePaths(allFields);
-  for (const key of groupKeys) expandable.add(`group:${key}`);
+  collectGroupPaths(groups, "", expandable);
 
-  const uiState = (ctx.state.schemaTree ??= { expanded: new Set(), initialized: false, query: "" });
+  const uiState = (ctx.state.schemaTree ??= {
+    expanded: new Set(), initialized: false, query: "", viewMode: hasGroups ? "group" : "raw",
+  });
   if (!uiState.initialized) {
     for (const key of expandable) uiState.expanded.add(key);
     uiState.initialized = true;
@@ -203,31 +273,19 @@ function renderSchemaSection(target, ctx, schema, summary, definition) {
     const filtered = filterFieldTree(allFields, query);
     let bodyHtml = "";
     if (!filtered.length) {
-      bodyHtml = `<tr><td colspan="5" class="muted">未找到匹配的字段</td></tr>`;
-    } else if (hasGroups) {
-      const grouped = new Map();
+      bodyHtml = `<tr><td colspan="7" class="muted">未找到匹配的字段</td></tr>`;
+    } else if (hasGroups && uiState.viewMode === "group") {
+      const fieldsByGroup = new Map();
       const ungrouped = [];
       for (const f of filtered) {
-        if (f.group && groups[f.group]) {
-          if (!grouped.has(f.group)) grouped.set(f.group, []);
-          grouped.get(f.group).push(f);
+        if (f.group && definition?.group_labels?.[f.group]) {
+          if (!fieldsByGroup.has(f.group)) fieldsByGroup.set(f.group, []);
+          fieldsByGroup.get(f.group).push(f);
         } else {
           ungrouped.push(f);
         }
       }
-      for (const key of groupKeys) {
-        const members = grouped.get(key);
-        if (!members || !members.length) continue;
-        const gPath = `group:${key}`;
-        const open = forceExpand || uiState.expanded.has(gPath);
-        bodyHtml += `<tr class="schema-group-row">
-          <td colspan="5">
-            <button type="button" class="text-link schema-toggle" data-schema-toggle="${esc(gPath)}" aria-expanded="${open}">${open ? "▾" : "▸"} <strong>${esc(groups[key])}</strong></button>
-            <span class="muted">（${members.length} 个字段）</span>
-          </td>
-        </tr>`;
-        if (open) bodyHtml += renderFieldRows(members, 1, uiState.expanded, forceExpand);
-      }
+      bodyHtml = renderGroupTree(groups, fieldsByGroup, "", 0, uiState.expanded, forceExpand);
       if (ungrouped.length) bodyHtml += renderFieldRows(ungrouped, 0, uiState.expanded, forceExpand);
     } else {
       bodyHtml = renderFieldRows(filtered, 0, uiState.expanded, forceExpand);
@@ -245,18 +303,19 @@ function renderSchemaSection(target, ctx, schema, summary, definition) {
       <dl class="facts">
         <div class="fact"><dt>目录记录行数</dt><dd>${num(summary.published_rows)}</dd></div>
         <div class="fact"><dt>标的数</dt><dd>${summary.published_instruments == null ? "见单包" : num(summary.published_instruments)}</dd></div>
-        <div class="fact"><dt>标的列</dt><dd>${esc(schema.instrument_column)}</dd></div>
-        <div class="fact"><dt>时间列</dt><dd>${esc(schema.time_column)}</dd></div>
+        <div class="fact"><dt>标的列</dt><dd>${esc(schema.instrument_column || "无")}</dd></div>
+        <div class="fact"><dt>时间列</dt><dd>${esc(schema.time_column || "无")}</dd></div>
       </dl>
       ${statusNotices.join("")}
       <div class="action-row" style="margin: 12px 0;">
-        <input id="schema-search" type="search" placeholder="搜索字段名、说明、类型或单位…" value="${esc(uiState.query)}" style="flex:1; max-width:360px;">
+        <input id="schema-search" type="search" placeholder="搜索字段路径、名称、说明、类型或单位…" value="${esc(uiState.query)}" style="flex:1; max-width:360px;">
+        ${hasGroups ? `<button type="button" class="button button-small" id="schema-view-toggle">${uiState.viewMode === "group" ? "按原始字段" : "按分组展示"}</button>` : ""}
         <button type="button" class="button button-small" id="schema-expand-all">全部展开</button>
         <button type="button" class="button button-small" id="schema-collapse-all">全部折叠</button>
       </div>
       <div class="table-wrap">
         <table class="data-table schema-tree-table">
-          <thead><tr><th>字段名称</th><th>数据类型</th><th>字段说明</th><th>单位</th><th>默认值</th></tr></thead>
+          <thead><tr><th>字段路径</th><th>名称</th><th>类型</th><th>单位</th><th>可空</th><th>说明</th><th>默认值</th></tr></thead>
           <tbody>${bodyHtml}</tbody>
         </table>
       </div>
@@ -272,6 +331,13 @@ function renderSchemaSection(target, ctx, schema, summary, definition) {
         try { next.setSelectionRange(pos, pos); } catch {}
       }
     };
+    const viewBtn = $("#schema-view-toggle", target);
+    if (viewBtn) {
+      viewBtn.onclick = () => {
+        uiState.viewMode = uiState.viewMode === "group" ? "raw" : "group";
+        paint();
+      };
+    }
     $("#schema-expand-all", target).onclick = () => {
       uiState.expanded = new Set(expandable);
       paint();

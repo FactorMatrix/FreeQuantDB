@@ -140,8 +140,19 @@ public class CatalogPresentation {
         coverage.sort(Comparator.comparing(Span::start));
         for (int i = 1; known && i < coverage.size(); i++)
             if (coverage.get(i - 1).end.compareTo(coverage.get(i).start) >= 0) known = false;
-        for (var state : object(index, "period_states").entrySet())
-            if ("empty".equals(state.getValue())) latestEmpty = max(latestEmpty, state.getKey());
+        for (var state : object(index, "period_states").entrySet()) {
+            Object v = state.getValue();
+            boolean isZero = v instanceof Number n && n.longValue() == 0L;
+            if (isZero || "empty".equals(v)) {
+                String k = state.getKey();
+                if (k.length() == 4 || k.length() == 6 || k.length() == 8) {
+                    var p = org.freequantdb.modules.catalog.model.CatalogManifest.bounds(k);
+                    latestEmpty = max(latestEmpty, p.end().toString());
+                } else {
+                    latestEmpty = max(latestEmpty, k);
+                }
+            }
+        }
 
         localRanges.sort(Comparator.comparing(Span::start).thenComparing(Span::end));
         var ranges = new ArrayList<Span>();

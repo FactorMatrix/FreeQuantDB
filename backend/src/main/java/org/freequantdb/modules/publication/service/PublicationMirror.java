@@ -184,14 +184,14 @@ public class PublicationMirror {
         var labels = publishedLabels(root, indexes);
         if (!labels.isEmpty()) publish.put("labels.json", labels);
         var ordered = new LinkedHashMap<>(publish);
-        ordered.put("index.json", Map.of("schema_version", 5, "datasets", indexes, "packages", packageNames));
+        ordered.put("index.json", Map.of("schema_version", 6, "datasets", indexes, "packages", packageNames));
         if (!dry) {
             var paths = new HashMap<String,Path>();
             for (String name : ordered.keySet()) paths.put(name, LocalFileEvidence.checked(output, name));
             for (var doc : ordered.entrySet())
                 FileOperations.writeAtomic(paths.get(doc.getKey()), json.writerWithDefaultPrettyPrinter().writeValueAsBytes(doc.getValue()), false);
         }
-        return Map.of("output_dir", output.toString(), "schema_version", 5, "magnet_only", true, "dry_run", dry,
+        return Map.of("output_dir", output.toString(), "schema_version", 6, "magnet_only", true, "dry_run", dry,
                 "entries", packageNames.size(), "datasets", indexes, "files", ordered.keySet().stream().map(k -> Map.of("path", k)).toList(),
                 "external_publication", false);
     }
@@ -240,11 +240,13 @@ public class PublicationMirror {
 
     Map<String,Object> document(Map<String,Object> e) {
         var doc = new LinkedHashMap<String,Object>();
-        doc.put("start_date", e.get("start_date"));
-        doc.put("end_date", e.get("end_date"));
+        var range = CatalogManifest.bounds(e.get("period"));
+        doc.put("start_date", range.start().toString());
+        doc.put("end_date", range.end().toString());
         doc.put("rows", e.get("rows"));
-        doc.put("instruments", PublicationPolicy.list(e, "symbols").size());
-        doc.put("trading_days", PublicationPolicy.list(e, "trading_days").size());
+        var symbols = PublicationPolicy.list(e, "symbols");
+        if (!symbols.isEmpty()) doc.put("instruments", symbols.size());
+        doc.put("data_days", PublicationPolicy.list(e, "trading_days").size());
         doc.put("size_bytes", e.get("size"));
         String name = Path.of((String)e.get("file")).getFileName().toString();
         Object magnet = e.get("magnet");

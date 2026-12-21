@@ -3,8 +3,9 @@
   "end_date": "2016-12-31",
   "rows": 1289847,
   "instruments": 5606,
-  "trading_days": 262,
+  "data_days": 262,
   "size_bytes": 47179181,
+  "sha256": "62ee79962ba74de818d94d11a14f694fe8707f406de579a86c9a6dce975d7e7e",
   "magnet": "magnet:?xt=urn:btih:5f77aff7f1995a86fa47ed39803eb46ca07812df&dn=2016.parquet",
   "daily_rows": {
     "2016-01-01": 221,

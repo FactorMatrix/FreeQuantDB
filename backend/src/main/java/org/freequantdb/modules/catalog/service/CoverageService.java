@@ -51,17 +51,33 @@ public class CoverageService {
             this.today = today;
             scope = index.get("scope");
             eventDataset = "event".equals(index.get("kind"));
-            Map<String, String> states = fields(index, "period_states");
+            Map<String, Object> rawStates = fields(index, "period_states");
             Map<String, String> provided = fields(index, "provided_range");
             String cutoff = today.toString();
             String start = provided.getOrDefault("start_date", "0001-01-01");
             String end = provided.getOrDefault("end_date", "9999-12-31");
-            coverage = new Coverage(Map.copyOf(states), start, end, cutoff);
+            Map<String, Integer> expandedZeros = new HashMap<>();
+            List<String> stateDates = new ArrayList<>();
+            for (var e : rawStates.entrySet()) {
+                if (isZero(e.getValue())) {
+                    String k = e.getKey();
+                    if (k.length() == 4 || k.length() == 6 || k.length() == 8) {
+                        expandedZeros.put(k, 0);
+                        var p = org.freequantdb.modules.catalog.model.CatalogManifest.bounds(k);
+                        stateDates.add(p.start().toString());
+                        stateDates.add(p.end().toString());
+                    } else if (k.length() == 10) {
+                        expandedZeros.put(k.replace("-", ""), 0);
+                        stateDates.add(k);
+                    }
+                }
+            }
+            coverage = new Coverage(Map.copyOf(expandedZeros), start, end, cutoff);
             String earliest = null;
             String latest = null;
             String local = null;
             String published = null;
-            List<String> dates = new ArrayList<>(states.keySet());
+            List<String> dates = new ArrayList<>(stateDates);
             dates.addAll(provided.values());
             for (String date : dates) {
                 earliest = earlier(earliest, date);
@@ -302,9 +318,14 @@ public class CoverageService {
         }
     }
 
-    /** Request-local declarations. Native month archives take precedence over a month's share of a year archive. */
+    private static boolean isZero(Object v) {
+        if (v instanceof Number n) return n.longValue() == 0L;
+        return "empty".equals(v);
+    }
+
+    /** Request-local declarations. In v6 active packages are disjoint; specificity tie-breaker kept only defensively. */
     private static final class Coverage {
-        private final Map<String, String> states;
+        private final Map<String, Integer> states;
         private final LocalDate start;
         private final LocalDate end;
         private final String first;
@@ -318,7 +339,7 @@ public class CoverageService {
         private final Map<String, Archive> monthsInYears = new HashMap<>();
         private final Map<String, Bucket> buckets = new ConcurrentHashMap<>();
 
-        Coverage(Map<String, String> states, String first, String last, String cutoff) {
+        Coverage(Map<String, Integer> states, String first, String last, String cutoff) {
             this.states = states;
             this.first = first;
             this.last = last;
@@ -326,6 +347,13 @@ public class CoverageService {
             // Keep all declared days for the dialog while counting coverage only through the service date.
             this.end = LocalDate.parse(earlier(last, cutoff));
             this.cutoff = cutoff;
+        }
+
+        private boolean isConfirmedZero(String isoDate) {
+            String compact = isoDate.replace("-", "");
+            return states.containsKey(compact)
+                    || states.containsKey(compact.substring(0, 6))
+                    || states.containsKey(compact.substring(0, 4));
         }
 
         void addPackage(Map<String, Object> p, int position, String period, String download, boolean started) {
@@ -381,7 +409,7 @@ public class CoverageService {
                 String key = d.toString();
                 Number value = daily.get(key);
                 if (value == null) {
-                    if (!"empty".equals(states.get(key))) {
+                    if (!isConfirmedZero(key)) {
                         complete = false;
                         monthHasGap[d.getMonthValue()] = true;
                     }
@@ -405,7 +433,7 @@ public class CoverageService {
         Day day(String isoDate) {
             Day declared = records.get(isoDate);
             if (declared != null) return declared;
-            return "empty".equals(states.get(isoDate)) ? Day.EMPTY : Day.UNKNOWN;
+            return isConfirmedZero(isoDate) ? Day.EMPTY : Day.UNKNOWN;
         }
 
         Bucket year(int y, Overlay overlay) {

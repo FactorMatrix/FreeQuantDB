@@ -1,13 +1,13 @@
 {
-  "instruments": 1534,
-  "rows": 368250,
-  "end_date": "2026-12-01",
   "start_date": "2026-12-01",
-  "trading_days": 1,
-  "daily_rows": {
-    "2026-12-01": 368250
-  },
+  "end_date": "2026-12-01",
+  "rows": 368250,
+  "instruments": 1534,
+  "data_days": 1,
   "size_bytes": 15782755,
   "sha256": "01c2307fc8a1cc2c92b2cd71c60f803d6af22f9c4701eaa2978810c37b6261f5",
-  "magnet": "magnet:?xt=urn:btih:e18bde674c8e93ab96a61d4d4c7d699811a700f0&dn=20261201.parquet"
+  "magnet": "magnet:?xt=urn:btih:e18bde674c8e93ab96a61d4d4c7d699811a700f0&dn=20261201.parquet",
+  "daily_rows": {
+    "2026-12-01": 368250
+  }
 }

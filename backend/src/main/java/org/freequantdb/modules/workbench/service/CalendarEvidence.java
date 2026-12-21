@@ -44,8 +44,8 @@ public final class CalendarEvidence {
     private static final int MAX_FOOTERS = 24_576;
     private static final int MAX_INSPECTION_BYTES = 65_536;
     private static final List<String> STATS = List.of("size_bytes", "rows", "instruments",
-            "trading_days", "start_date", "end_date");
-    private static final List<String> MEASURED_RANGE = List.of("instruments", "trading_days", "start_date", "end_date");
+            "data_days", "trading_days", "start_date", "end_date");
+    private static final List<String> MEASURED_RANGE = List.of("instruments", "data_days", "trading_days", "start_date", "end_date");
 
     private final ObjectMapper json;
     private final InventoryQueryStorage inventory;

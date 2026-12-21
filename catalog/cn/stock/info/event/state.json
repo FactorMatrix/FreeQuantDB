@@ -1,7 +1,7 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "default_state": {
-    "is_st": false,
-    "is_suspended": false
+    "/events/is_st": false,
+    "/events/is_suspended": false
   }
 }

@@ -39,9 +39,9 @@ public final class CatalogEvidence {
                                     "Parquet " + key + " differs",
                                     expected.get(key),
                                     observed.get(key)));
-            coverage = observed.containsKey("trading_days") ? "verified" : "pending";
-            for (String key : List.of("instruments", "trading_days", "start_date", "end_date")) {
-                if (observed.containsKey(key)
+            coverage = (observed.containsKey("data_days") || observed.containsKey("trading_days")) ? "verified" : "pending";
+            for (String key : List.of("instruments", "data_days", "trading_days", "start_date", "end_date")) {
+                if (observed.containsKey(key) && expected.containsKey(key)
                         && !Objects.equals(expected.get(key), observed.get(key))) {
                     issues.add(
                             issue(

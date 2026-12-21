@@ -36,13 +36,13 @@ class CalendarCatalogTest {
     @Test
     void publishedDatesRenderWhileEvidenceIsHeldAndDeletingAJsonDropsTheDate() throws Exception {
         var index = write("index.json", """
-                {"schema_version":5,"name":"Synthetic","fields":["instrument","trading_date"],
+                {"schema_version":6,"name":"Synthetic","fields":["instrument","trading_date"],
                  "instrument_column":"instrument","time_column":"trading_date",
                  "provided_range":{"start_date":"2026-02-01","end_date":"2026-02-03"},
-                 "period_states":{"2026-02-02":"empty"}}
+                 "period_states":{"20260202":0}}
                 """);
         var packageFile = write("2026/02/20260201.parquet.json", """
-                {"start_date":"2026-02-01","end_date":"2026-02-01","rows":8,"trading_days":1,
+                {"start_date":"2026-02-01","end_date":"2026-02-01","rows":8,"data_days":1,
                  "instruments":1,"size_bytes":500,"daily_rows":{"2026-02-01":8},"magnet":"magnet:?xt=urn:btih:%s"}
                 """.formatted(HASH));
         var evidence = mock(CalendarEvidence.class);
@@ -106,16 +106,16 @@ class CalendarCatalogTest {
         String date = today.toString();
         String period = date.replace("-", "");
         write("index.json", """
-                {"schema_version":5,"name":"Synthetic","fields":["instrument","trading_date"],
+                {"schema_version":6,"name":"Synthetic","fields":["instrument","trading_date"],
                  "instrument_column":"instrument","time_column":"trading_date",
                  "provided_range":{"start_date":"%s","end_date":"%s"}}
                 """.formatted(date, date));
         write(period.substring(0, 4) + "/" + period.substring(4, 6) + "/" + period + ".parquet.json", """
-                {"start_date":"%s","end_date":"%s","rows":8,"trading_days":1,
+                {"start_date":"%s","end_date":"%s","rows":8,"data_days":1,
                  "instruments":1,"size_bytes":500,"daily_rows":{"%s":8},"magnet":"magnet:?xt=urn:btih:%s"}
                 """.formatted(date, date, date, HASH));
         Files.writeString(root.resolve("catalog/index.json"),
-                "{\"schema_version\":5,\"datasets\":[\"zz/market/sample/1d/index.json\"]}");
+                "{\"schema_version\":6,\"datasets\":[\"zz/market/sample/1d/index.json\"],\"packages\":[]}");
         var window = Map.<String, Object>of("dataset", "zz/market/sample", "frequency", "1d",
                 "year", period.substring(0, 4), "month", period.substring(4, 6));
         var json = new ObjectMapper();

@@ -1,10 +1,12 @@
 {
-  "instruments": 1106,
-  "rows": 3462,
-  "start_date": "2026-03-03",
+  "start_date": "2026-03-01",
   "end_date": "2026-03-31",
-  "trading_days": 25,
+  "rows": 3462,
+  "instruments": 1106,
+  "data_days": 25,
   "size_bytes": 3617552,
+  "sha256": "dbbd56548b6af538f7448ae8aae1d78f3c282c58f4d1dfe2aa0b16a618798063",
+  "magnet": "magnet:?xt=urn:btih:600ca25b68b0c649f9e94c54f926c9beafe813e4&dn=202603.parquet",
   "daily_rows": {
     "2026-03-01": 0,
     "2026-03-02": 0,
@@ -37,7 +39,5 @@
     "2026-03-29": 3,
     "2026-03-30": 60,
     "2026-03-31": 1144
-  },
-  "sha256": "dbbd56548b6af538f7448ae8aae1d78f3c282c58f4d1dfe2aa0b16a618798063",
-  "magnet": "magnet:?xt=urn:btih:600ca25b68b0c649f9e94c54f926c9beafe813e4&dn=202603.parquet"
+  }
 }

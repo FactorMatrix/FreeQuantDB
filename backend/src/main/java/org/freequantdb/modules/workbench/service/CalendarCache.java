@@ -45,9 +45,9 @@ final class CalendarCache {
     private static final LinkOption NOFOLLOW = LinkOption.NOFOLLOW_LINKS;
     private static final Pattern CACHE_NAME = Pattern.compile("[0-9a-f]{64}\\.json");
     private static final Pattern IDENTITY = Pattern.compile("[0-9a-f]{40}");
-    private static final List<String> STATS = List.of("rows", "instruments", "trading_days", "size_bytes");
+    private static final List<String> STATS = List.of("rows", "data_days", "size_bytes");
     private static final Set<String> PUBLISHED = Set.of("start_date", "end_date", "rows", "instruments",
-            "trading_days", "size_bytes", "daily_rows", "magnet", "sha256", "rollup", "scope", "dataset",
+            "data_days", "trading_days", "size_bytes", "daily_rows", "row_date_runs", "magnet", "sha256", "rollup", "scope", "dataset",
             "market", "asset", "data_type", "frequency", "path", "period", "period_kind", "file", "data_file",
             "info_hash", "magnet_status", "magnet_error", "local_status", "status");
     private static final TypeReference<List<Map<String, Object>>> ROWS = new TypeReference<>() {};
@@ -126,6 +126,7 @@ final class CalendarCache {
         var start = CatalogManifest.date(row.get("start_date"));
         var end = CatalogManifest.date(row.get("end_date"));
         if (start == null || end == null || start.isAfter(end) || !STATS.stream().allMatch(key -> integer(row.get(key), 1))
+                || (row.containsKey("instruments") && row.get("instruments") != null && !integer(row.get("instruments"), 1))
                 || !(row.get("daily_rows") instanceof Map<?, ?> daily) || daily.isEmpty() || daily.size() > 366
                 || !daily.entrySet().stream().allMatch(day -> day.getKey() instanceof String date
                         && date.length() == 10 && integer(day.getValue(), 0))) return false;

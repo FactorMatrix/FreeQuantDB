@@ -1,9 +1,12 @@
 {
-  "instruments": 2024,
-  "rows": 13769,
+  "start_date": "2010-01-01",
   "end_date": "2010-12-31",
-  "start_date": "2010-01-04",
-  "trading_days": 264,
+  "rows": 13769,
+  "instruments": 2024,
+  "data_days": 264,
+  "size_bytes": 46483,
+  "sha256": "c20cfa43230d46a89c29297394d9e5819d8ad075a6fb7cc90c1263a979e0f11f",
+  "magnet": "magnet:?xt=urn:btih:87ca44ddd96565da1d1ae4bab650d359dd0a9ca2&dn=2010.parquet",
   "daily_rows": {
     "2010-01-01": 0,
     "2010-01-02": 0,
@@ -370,8 +373,5 @@
     "2010-12-29": 57,
     "2010-12-30": 62,
     "2010-12-31": 64
-  },
-  "size_bytes": 46483,
-  "sha256": "c20cfa43230d46a89c29297394d9e5819d8ad075a6fb7cc90c1263a979e0f11f",
-  "magnet": "magnet:?xt=urn:btih:87ca44ddd96565da1d1ae4bab650d359dd0a9ca2&dn=2010.parquet"
+  }
 }

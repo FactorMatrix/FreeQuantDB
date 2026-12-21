@@ -1,10 +1,12 @@
 {
-  "instruments": 4170,
+  "start_date": "2017-01-01",
+  "end_date": "2017-12-31",
   "rows": 50306,
-  "start_date": "2017-01-03",
-  "end_date": "2017-12-30",
-  "trading_days": 278,
+  "instruments": 4170,
+  "data_days": 278,
   "size_bytes": 30565412,
+  "sha256": "6dfe27ffac46831ade15f54096c9de8caf5fba59e4d9e9d447b467bb0f2f986e",
+  "magnet": "magnet:?xt=urn:btih:4122b0348667631b47a8d58d4457e807d42aea35&dn=2017.parquet",
   "daily_rows": {
     "2017-01-01": 0,
     "2017-01-02": 0,
@@ -371,7 +373,5 @@
     "2017-12-29": 126,
     "2017-12-30": 6,
     "2017-12-31": 0
-  },
-  "sha256": "6dfe27ffac46831ade15f54096c9de8caf5fba59e4d9e9d447b467bb0f2f986e",
-  "magnet": "magnet:?xt=urn:btih:4122b0348667631b47a8d58d4457e807d42aea35&dn=2017.parquet"
+  }
 }

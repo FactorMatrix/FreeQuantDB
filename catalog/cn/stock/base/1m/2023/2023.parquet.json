@@ -1,10 +1,12 @@
 {
-  "start_date": "2023-01-03",
-  "end_date": "2023-12-29",
+  "start_date": "2023-01-01",
+  "end_date": "2023-12-31",
   "rows": 290916480,
   "instruments": 5142,
-  "trading_days": 242,
+  "data_days": 242,
   "size_bytes": 3452407674,
+  "sha256": "52ddcfc562d8218d925171168239849df2111a3df3fdeff57a5ff7cf235e3af8",
+  "magnet": "magnet:?xt=urn:btih:53bf362176d50fc82b4c98e152ebcb51e77e770f&dn=2023.parquet",
   "daily_rows": {
     "2023-01-01": 0,
     "2023-01-02": 0,
@@ -371,7 +373,5 @@
     "2023-12-29": 1223280,
     "2023-12-30": 0,
     "2023-12-31": 0
-  },
-  "magnet": "magnet:?xt=urn:btih:53bf362176d50fc82b4c98e152ebcb51e77e770f&dn=2023.parquet",
-  "sha256": "52ddcfc562d8218d925171168239849df2111a3df3fdeff57a5ff7cf235e3af8"
+  }
 }

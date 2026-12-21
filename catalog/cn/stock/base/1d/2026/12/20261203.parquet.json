@@ -3,10 +3,10 @@
   "end_date": "2026-12-03",
   "rows": 5225,
   "instruments": 5225,
-  "trading_days": 1,
+  "data_days": 1,
   "size_bytes": 212704,
-  "magnet": "magnet:?xt=urn:btih:48ddefa9568f7587ba07a765f56906897af1a72a&dn=20261203.parquet",
   "sha256": "613138604ef6f22260dd2f438e279055b720ebde7f3296550ec4993c6580756b",
+  "magnet": "magnet:?xt=urn:btih:48ddefa9568f7587ba07a765f56906897af1a72a&dn=20261203.parquet",
   "daily_rows": {
     "2026-12-03": 5225
   }

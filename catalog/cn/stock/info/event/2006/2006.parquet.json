@@ -1,9 +1,12 @@
 {
-  "instruments": 1424,
+  "start_date": "2006-01-01",
+  "end_date": "2006-12-31",
   "rows": 11192,
-  "end_date": "2006-12-29",
-  "start_date": "2006-01-04",
-  "trading_days": 260,
+  "instruments": 1424,
+  "data_days": 260,
+  "size_bytes": 38984,
+  "sha256": "640eacb90e8b960d749d0132a074fc5fa0eeb0dae8cb0d93413469ac953c0178",
+  "magnet": "magnet:?xt=urn:btih:93f92b025bef7b328b05d3e80cf12e8e2fa2a58c&dn=2006.parquet",
   "daily_rows": {
     "2006-01-01": 0,
     "2006-01-02": 0,
@@ -370,8 +373,5 @@
     "2006-12-29": 68,
     "2006-12-30": 0,
     "2006-12-31": 0
-  },
-  "size_bytes": 38984,
-  "sha256": "640eacb90e8b960d749d0132a074fc5fa0eeb0dae8cb0d93413469ac953c0178",
-  "magnet": "magnet:?xt=urn:btih:93f92b025bef7b328b05d3e80cf12e8e2fa2a58c&dn=2006.parquet"
+  }
 }
