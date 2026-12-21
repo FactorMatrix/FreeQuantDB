@@ -173,8 +173,13 @@ def _catalog_frame(plan):
     import pyarrow.parquet as pq
 
     descriptor = plan["descriptor"]
-    key, time = descriptor["instrument"], descriptor["time"]
-    columns = list(dict.fromkeys([key, time, *plan["fields"]]))
+    key = descriptor.get("instrument")
+    time = descriptor.get("time")
+    if plan.get("instruments") and not key:
+        raise MissingDataError("该数据集不包含标的列，不支持按标的筛选")
+    if (plan.get("start") or plan.get("end")) and not time:
+        raise MissingDataError("该数据集不包含时间列，不支持按时间筛选")
+    columns = list(dict.fromkeys([c for c in (key, time, *plan["fields"]) if c]))
     tables = []
     for item in plan["files"]:
         with open(item["path"], "rb") as stream:
@@ -186,17 +191,34 @@ def _catalog_frame(plan):
             check_stamp()
             table = pq.ParquetFile(stream).read(columns=columns)
             check_stamp()
-        times = table[time]
-        local = pc.local_timestamp(times) if pa.types.is_timestamp(times.type) else times
-        dates = pc.cast(local, pa.date32())
-        mask = pc.is_in(dates, value_set=pc.cast(pa.array(item["days"]), pa.date32()))
-        if plan["instruments"]:
-            mask = pc.and_(mask, pc.is_in(table[key], value_set=pa.array(plan["instruments"], type=table[key].type)))
-        for bound, compare in ((plan.get("start"), pc.greater_equal), (plan.get("end"), pc.less_equal)):
-            if bound:
-                mask = pc.and_(mask, compare(times, pa.scalar(pd.Timestamp(bound), type=times.type)))
-        tables.append(table.filter(mask))
+        wanted_days = set(item["days"])
+        mask = None
+        if item.get("row_date_runs") is not None:
+            keep = []
+            for day_str, count in item["row_date_runs"]:
+                keep.extend([day_str in wanted_days] * count)
+            if len(keep) != table.num_rows:
+                raise MissingDataError("row_date_runs 行数与 Parquet 实际行数不一致")
+            mask = pa.array(keep, type=pa.bool_())
+        elif time:
+            times = table[time]
+            local = pc.local_timestamp(times) if pa.types.is_timestamp(times.type) else times
+            dates = pc.cast(local, pa.date32())
+            mask = pc.is_in(dates, value_set=pc.cast(pa.array(item["days"]), pa.date32()))
+        if time:
+            times = table[time]
+            for bound, compare in ((plan.get("start"), pc.greater_equal), (plan.get("end"), pc.less_equal)):
+                if bound:
+                    cond = compare(times, pa.scalar(pd.Timestamp(bound), type=times.type))
+                    mask = cond if mask is None else pc.and_(mask, cond)
+        if plan.get("instruments"):
+            cond = pc.is_in(table[key], value_set=pa.array(plan["instruments"], type=table[key].type))
+            mask = cond if mask is None else pc.and_(mask, cond)
+        tables.append(table.filter(mask) if mask is not None else table)
     if not tables:
         return pd.DataFrame(columns=plan["fields"])
     frame = pa.concat_tables(tables).to_pandas()
-    return frame.sort_values([key, time], kind="stable", ignore_index=True)[plan["fields"]]
+    sort_cols = [c for c in (key, time) if c]
+    if sort_cols:
+        frame = frame.sort_values(sort_cols, kind="stable", ignore_index=True)
+    return frame[plan["fields"]]
