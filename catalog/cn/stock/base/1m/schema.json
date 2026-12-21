@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "fields": {
+    "instrument": {
+      "type": "string",
+      "description": "标的代码",
+      "nullable": true
+    },
+    "datetime": {
+      "type": "timestamp",
+      "description": "K 线时间（Asia/Shanghai）",
+      "nullable": true
+    },
+    "open": {
+      "type": "float64",
+      "description": "开盘价",
+      "nullable": true
+    },
+    "high": {
+      "type": "float64",
+      "description": "最高价",
+      "nullable": true
+    },
+    "low": {
+      "type": "float64",
+      "description": "最低价",
+      "nullable": true
+    },
+    "close": {
+      "type": "float64",
+      "description": "收盘价",
+      "nullable": true
+    },
+    "volume": {
+      "type": "float64",
+      "description": "成交量",
+      "nullable": true,
+      "unit": "股"
+    },
+    "amount": {
+      "type": "float64",
+      "description": "成交额",
+      "nullable": true,
+      "unit": "元"
+    }
+  }
+}

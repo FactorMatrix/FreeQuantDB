@@ -508,6 +508,10 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
         context.put("primary",primary);
         context.put("readonly",true);
         context.put("scope",params.get("dataset") + "/" + params.get("frequency"));
+        if (name.equals("schema")) {
+            var dataset = (Map<?, ?>) asyncOperations.await(catalogInspection.workbenchDataset(context)).get("value");
+            return dataset.get("schema_definition");
+        }
         return (name.equals("dataset") ? asyncOperations.await(catalogInspection.workbenchDataset(context)) : asyncOperations.await(catalogInspection.workbenchInstruments(context))).get("value");
     }
 
@@ -533,7 +537,7 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
     private Reply console(String name, Map<String,Object> params) throws IOException {
         return switch (name) {
             case "runtime" -> new Reply(200, workbench.runtimeView());
-            case "tasks", "dataset", "instruments" -> new Reply(200, transferView(name, params, workbench.context()));
+            case "tasks", "dataset", "instruments", "schema" -> new Reply(200, transferView(name, params, workbench.context()));
             case "summary", "overview_status" -> new Reply(200, workbench.overview("summary".equals(name),
                     flag(params, "activity", false), flag(params, "include_runtime", true),
                     (String) params.get("generation")));

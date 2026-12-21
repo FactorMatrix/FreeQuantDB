@@ -89,6 +89,26 @@ def register_dataset(descriptor):
     return client().call("register", descriptor.to_dict() if hasattr(descriptor, "to_dict") else descriptor)
 
 
+def get_schema(dataset, frequency=None, *, data_dir=None, physical_types=None):
+    """Query the structured schema.json v1 definition for a dataset via the Java backend."""
+    import json
+    from pathlib import Path
+    from .backend.spring import manage
+
+    scope = f"{dataset}/{frequency}" if frequency else dataset
+    root = Path(data_dir).expanduser().resolve() if data_dir else client().config.root
+    index_path = root / "catalog" / scope / "index.json"
+    fields = []
+    if index_path.is_file():
+        fields = list(json.loads(index_path.read_text(encoding="utf-8")).get("fields") or [])
+    return manage("catalog.schema", {
+        "root": str(root),
+        "scope": scope,
+        "fields": fields,
+        "physical_types": dict(physical_types or {}),
+    })
+
+
 def add_source(source):
     return client().call("source", {"source": str(source)})
 

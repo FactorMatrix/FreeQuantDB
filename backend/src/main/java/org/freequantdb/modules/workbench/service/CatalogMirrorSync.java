@@ -50,6 +50,13 @@ public class CatalogMirrorSync {
                       "prefix", repo + "-" + ref + directory + "/");
     }
     private static final List<String> COMPONENTS = List.of("index.json", "labels.json", "easytier.json", "README.md");
+    private static final List<String> DATASET_SIBLINGS = List.of("schema.json", "state.json", "README.md");
+    private static boolean isDatasetSibling(String name) {
+        for (String sibling : DATASET_SIBLINGS) {
+            if (name.endsWith("/" + sibling)) return true;
+        }
+        return false;
+    }
     private static final int FETCH_CONCURRENCY = 4;
     private final ExecutorService downloads = Executors.newFixedThreadPool(FETCH_CONCURRENCY);
     @PreDestroy void close() { downloads.shutdownNow(); }
@@ -228,6 +235,11 @@ public class CatalogMirrorSync {
             try { indexes.add(CatalogManifest.dataset(name, files.decode(bytes))); }
             catch (IOException | IllegalArgumentException e) { throw new IOException(name + ": " + e.getMessage(), e); }
             record(work, name, bytes, digests);
+            String prefix = name.substring(0, name.length() - "index.json".length());
+            for (String sibling : DATASET_SIBLINGS) {
+                byte[] extra = reader.read(prefix + sibling, true);
+                if (extra != null) record(work, prefix + sibling, extra, digests);
+            }
         }
         var identities = new HashSet<String>();
         for (int offset = 0; offset < packages.size();) {
@@ -343,6 +355,10 @@ public class CatalogMirrorSync {
         var removed = new TreeSet<String>();
         for (String name : candidates) {
             if (name.endsWith("/index.json")) continue;
+            if (isDatasetSibling(name)) {
+                removed.add(name);
+                continue;
+            }
             String parent = LocalCatalogFiles.indexPath(LocalCatalogFiles.scopeOf(name));
             if (remote.containsKey(parent)) {
                 var bounds = object(files.read(work, parent), "provided_range");

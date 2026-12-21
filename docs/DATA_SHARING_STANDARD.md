@@ -16,11 +16,14 @@
 | 公开根索引 `index.json` | 列出需要同步的数据集和数据包。 |
 | 可选的 `labels.json` | 提供各层目录标识的显示名，适用于目录树和数据集标题。 |
 | 可选的 `easytier.json` | 为当前数据根提供可替换的公开 EasyTier 配置。 |
-| 数据集索引 | 从路径读取市场、资产、数据类型和频率的标识，从 JSON 读取记录列和日期声明。看板、数据集、查询和下载管理共用这些信息。 |
-| 数据包描述 | 读取年月日周期、逐日条数、文件大小、磁力链接和校验值，生成覆盖日历、下载和校验操作。 |
+| 数据集索引 `index.json` | 从路径读取市场、资产、数据类型和频率的标识，从 JSON 读取记录列和日期声明。看板、数据集、查询和下载管理共用这些信息。 |
+| 可选的 `schema.json` | 位于数据集 `index.json` 同级，提供机器可读的字段定义、逻辑类型、嵌套结构、单位和展示分组。 |
+| 可选的 `state.json` | 位于数据集 `index.json` 同级，提供布尔状态列的默认初始状态。 |
+| 可选的 `README.md` | 位于数据集 `index.json` 同级，记录数据来源、许可、使用说明和日期口径。 |
+| 数据包描述 `*.parquet.json` | 读取年月日周期、逐日条数、文件大小、磁力链接和校验值，生成覆盖日历、下载和校验操作。 |
 | 对应的本地 Parquet | 查询使用数据集索引声明的标的列和时间列，其余查询列及物理类型来自 Parquet。 |
 
-自建的数据集用自己的标识、频率和列名，按照同一个目录格式接入。工作台可在只有目录时展示数据集、包和覆盖状态。本地具备与目录一致的 Parquet 后，可查询实际记录。字段含义、单位和许可写在随目录发布的说明里。
+各文件职责独立，不重复维护同一信息。自建的数据集用自己的标识、频率和列名，按照同一个目录格式接入。工作台可在只有目录时展示数据集、包、字段说明和覆盖状态。本地具备与目录一致的 Parquet 后，可查询实际记录。
 
 第三方发布者可提供根 `index.json` 的地址，也可交付一个目录或单份 JSON 供导入。工作台以本地 `catalog/` 中实际存在的文件为准，完成同步后重读目录。删除数据集索引会移除对应范围，删除数据包描述后，日历按其他仍存在的声明重新计算。可通过 `fqdb catalog import` 单独替换 `labels.json` 和 `easytier.json`。[EasyTier 配置](EASYTIER.md)
 
@@ -59,7 +62,125 @@ data/demo-venue/otc-note/disclosures/by-event/2025/03/20250303.parquet
 | `provided_range` | 可选，用 `start_date` 和 `end_date` 声明提供范围，含两端。 |
 | `period_states` | 可选，按自然日声明 `empty`，表示已确认无增量，详见[每天怎样声明](#每天怎样声明)。 |
 
-新增市场或频率时，建立相应目录和数据集索引，再把索引路径加入根索引。任意合法标识均可使用。下载、订阅和本地路径以目录标识为准。目录标签只影响显示。
+新增市场或频率时，建立相应目录和数据集索引，再把索引路径加入根索引。任意合法标识均可使用。下载、订阅和本地路径以目录标识为准。目录标签只影响显示。不允许将 `field_descriptions`、`event_types`、`groups` 等字段说明属性加入 `index.json`。
+
+## 数据集字段定义标准（`schema.json`）
+
+`schema.json` 位于对应数据集 `index.json` 同级（`catalog/<market>/<asset>/<data_type>/<frequency>/schema.json`），独立使用 `schema_version: 1`，不影响 `index.json` 的版本（`5`），也不参与磁力身份、数据包哈希或文件命名计算。
+
+根对象属性：
+
+| 属性 | 类型 | 要求 |
+| --- | --- | --- |
+| `schema_version` | integer | 必填，固定为 `1` |
+| `fields` | object | 必填，字段定义 |
+| `groups` | object | 可选，字段展示分组键到显示名称的映射 |
+
+字段定义对象属性：
+
+| 属性 | 类型 | 要求 |
+| --- | --- | --- |
+| `type` | string | 必填，字段数据类型 |
+| `logical_type` | string | 可选，逻辑数据类型 |
+| `description` | string | 可选，字段含义（普通文本，禁止作为可执行代码或 HTML 注入） |
+| `unit` | string | 可选，字段单位 |
+| `nullable` | boolean | 可选，是否允许空值；省略表示未声明，不得推断为 `true` 或 `false` |
+| `group` | string | 可选，所属展示分组，必须引用已定义的 `groups` 键 |
+| `fields` | object | 可选，递归子字段定义（适用于 `struct` 或 `logical_type: "json"` / `type: "object"`） |
+| `items` | object | 可选，数组元素定义（适用于 `list` 或 `type: "array"`） |
+
+核心规则：
+
+1. 顶层 `fields` 的键必须与同级 `index.json.fields` 声明的列名集合一致，展示顺序以 `index.json.fields` 为准。
+2. `fields` 允许递归嵌套，支持多层 JSON 对象、Parquet `struct` 等复合数据；`items` 用于定义数组元素，元素可以是基础类型或复合对象。
+3. `groups` 仅用于展示分类，不代表实际数据层级；同一分组内按实际字段顺序展示，未声明 `group` 的字段直接展示。分组与字段嵌套可同时使用。
+4. 嵌套字段必须对应真实数据内容，不得虚构字段；不在 `schema.json` 中重复定义状态默认值。
+5. 字段可缺失与字段值为 `null` 是不同概念；在事件 JSON 中，缺失字段表示当天未发生对应事件，`null` 不得自动解释为 `false`。
+
+### 数据类型与逻辑类型
+
+顶层字段 `type` 应与实际 Parquet/Arrow 物理类型对应：
+
+- 标量：`string`、`boolean`、`int8`、`int16`、`int32`、`int64`、`uint8`、`uint16`、`uint32`、`uint64`、`float32`、`float64`、`decimal`、`date32`、`date64`、`timestamp`、`binary`
+- 复合：`struct`、`list`、`map`
+
+JSON 内部字段可使用逻辑类型（不无依据地声明特定物理位宽）：`string`、`boolean`、`integer`、`number`、`object`、`array`。
+
+对于字符串承载 JSON 的列，顶层声明为 `type: "string"`、`logical_type: "json"`，并在 `fields` 中描述内部结构。时间精度、时区、Decimal 精度/小数位等参数化类型优先与现有 Parquet/Arrow 类型系统保持一致。
+
+### 示例：普通平铺、嵌套事件、分组与第三方自定义数据
+
+普通行情数据集可保持平铺字段定义：
+
+```json
+{
+  "schema_version": 1,
+  "fields": {
+    "instrument": { "type": "string", "description": "标的代码", "nullable": false },
+    "trading_date": { "type": "date32", "description": "交易日期", "nullable": false },
+    "close": { "type": "float64", "description": "收盘价" }
+  }
+}
+```
+
+事件数据集可用 `logical_type: "json"` 递归描述嵌套事件与单字段状态：
+
+```json
+{
+  "schema_version": 1,
+  "fields": {
+    "instrument": { "type": "string", "description": "标的代码", "nullable": false },
+    "date": { "type": "date32", "description": "事件记录日期", "nullable": false },
+    "events": {
+      "type": "string",
+      "logical_type": "json",
+      "description": "事件集合",
+      "nullable": false,
+      "fields": {
+        "is_flagged": { "type": "boolean", "description": "标记状态变更" },
+        "adjustment": {
+          "type": "object",
+          "description": "调整事件",
+          "fields": {
+            "ratio": { "type": "number", "description": "调整比例" },
+            "effective_date": { "type": "string", "logical_type": "date", "description": "生效日期" }
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+宽表数据集可使用 `groups` 对字段做展示分类（分组键由发布者自行定义，系统不硬编码具体分类名）：
+
+```json
+{
+  "schema_version": 1,
+  "groups": {
+    "basic": "基础信息",
+    "metrics": "指标"
+  },
+  "fields": {
+    "instrument": { "type": "string", "description": "标的代码", "group": "basic" },
+    "value": { "type": "float64", "description": "指标值", "unit": "unit", "group": "metrics" },
+    "tags": { "type": "list", "description": "标签列表", "items": { "type": "string" } }
+  }
+}
+```
+
+### 日期与事件的一般性规范
+
+- `date` 为事件记录日期，具体口径由数据集在其 `README.md` 与字段说明中明确。
+- 历史初始化日期不得伪装为真实公告日期；公告日期与生效日期不同且具有实际意义时，应在事件内部保留对应日期字段。
+- 同日同标的允许多条事件记录，同日同类多事件不得被覆盖或丢失。
+
+### 同级可选文件发现、同步、校验与容错
+
+- 发现顺序：从根 `index.json` 发现数据集索引后，自动探测同级可选文件 `schema.json`、`state.json`、`README.md`，无需修改根或数据集 `index.json` 的 v5 属性。
+- 同步规则：同级可选文件不存在（本地缺失或 HTTP 404）时正常跳过；必须区分 HTTP 404 与临时网络错误/权限错误，不得把临时错误视为远端删除；同一来源更新时按受管规则更新，确认远端删除时清理受管文件；不覆盖用户手工维护的本地文件；不允许不同来源静默覆盖彼此的字段定义；导出数据集时携带其有效的同级可选文件，删除数据集时按受管规则处理其同级文件。
+- 安全边界：所有同步与导入路径严格限定在合法 Catalog 数据集目录内，防止路径穿越和任意文件覆盖；限制文件大小、递归深度与字段数量。
+- 校验与回退：校验 `schema_version`、根/字段属性、顶层字段集合与 `index.json.fields` 一致性、`type` / `logical_type` 合法性、`group` 引用有效性、`fields`/`items` 与复合类型匹配、`state.json` 引用字段存在且为 `boolean`；本地存在 Parquet 时进一步核对顶层物理类型一致性，无本地 Parquet 时仅展示目录声明并不得声称已校验物理类型。校验失败或版本不支持时保留上一份有效文件、明确提示并回退到 `index.json` 基础字段展示，不影响标准数据集的识别、下载和分发。
 
 ### 重放布尔状态事件
 
@@ -72,11 +193,14 @@ data/demo-venue/otc-note/disclosures/by-event/2025/03/20250303.parquet
 }
 ```
 
-`default_state` 为非空对象。键为索引 `fields` 中的布尔状态列，值为 JSON 布尔值。标的列和时间列继续由数据集索引指定。
+`default_state` 为非空对象，值为 JSON 布尔值。键支持两种形式：
 
-每只股票从 `provided_range.start_date` 和上市日中较晚的一天使用 `default_state`。发行方可以在这一天写入事件表示已有状态。状态事件从时间列所指日期当天生效，有记录时以该标的最新事件为准。一个标的在同一天应只有一条状态事件。新增股票在上市日适用同一个默认值。
+1. Parquet 顶层布尔状态列（例如 `is_st`）。
+2. JSON 或 `struct` 内部的布尔状态字段，使用点分完整字段路径无歧义引用（例如 `events.is_st`）。不得依赖特定业务名称猜测状态字段位置，也不得静默匹配多个同名字段。
 
-从中途开始查询时，先回放起点之前的事件以得到进入区间时的状态。已确认无增量的日子延续上一状态。发布覆盖缺失的区间不能据此推断状态。股票在上市前和退市后，以及在声明的时间范围之外均无适用状态。
+状态默认值仅在 `state.json` 维护，工作台根据字段路径自动关联展示。
+
+每只标的从 `provided_range.start_date` 和上市日中较晚的一天使用 `default_state`。状态事件在对应日期生效；缺失状态事件时延续上一状态；显式 `false` 表示状态解除；`null` 不得解释为 `false`；已确认无增量的日期延续状态；未确认覆盖的日期不能推断状态有效；上市前、退市后及覆盖范围外不适用状态。同日不同状态字段可同时更新，同日同一状态字段冲突时须有确定规则。
 
 ### 目录显示名对照表
 

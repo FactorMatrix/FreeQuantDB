@@ -95,10 +95,207 @@ async function distribution(ctx, target, summary) {
   bindPackages(ctx, target);
 }
 
+function fieldChildren(field) {
+  const list = Array.isArray(field.fields) ? [...field.fields] : [];
+  if (field.items) list.push(field.items);
+  return list;
+}
+
+function collectExpandablePaths(fields, out = new Set()) {
+  for (const field of fields) {
+    const children = fieldChildren(field);
+    if (children.length) {
+      out.add(field.path);
+      collectExpandablePaths(children, out);
+    }
+  }
+  return out;
+}
+
+function filterFieldTree(fields, query) {
+  if (!query) return fields;
+  const q = query.toLowerCase();
+  const kept = [];
+  for (const field of fields) {
+    const haystack = [
+      field.name, field.path, field.type, field.logical_type,
+      field.description, field.unit, field.group_label,
+    ].filter(Boolean).join(" ").toLowerCase();
+    const matchedSelf = haystack.includes(q);
+    const filteredChildren = Array.isArray(field.fields)
+      ? filterFieldTree(field.fields, query)
+      : null;
+    const filteredItems = field.items
+      ? (filterFieldTree([field.items], query)[0] || null)
+      : null;
+    if (matchedSelf || (filteredChildren && filteredChildren.length) || filteredItems) {
+      kept.push({
+        ...field,
+        fields: matchedSelf ? field.fields : filteredChildren,
+        items: matchedSelf ? field.items : filteredItems,
+      });
+    }
+  }
+  return kept;
+}
+
+function formatFieldType(field) {
+  const base = field.type || field.physical_type || "待核对";
+  const logical = field.logical_type ? ` <span class="pill">${esc(field.logical_type)}</span>` : "";
+  const mismatch = field.type_verified === false
+    ? ` <span class="pill is-failed" title="物理类型：${esc(field.physical_type || "")}">类型不一致</span>`
+    : "";
+  return `<code>${esc(base)}</code>${logical}${mismatch}`;
+}
+
+function renderFieldRows(fields, depth, expanded, forceExpand) {
+  let html = "";
+  for (const field of fields) {
+    const children = fieldChildren(field);
+    const hasChildren = children.length > 0;
+    const isExpanded = forceExpand || expanded.has(field.path);
+    const indent = depth * 18;
+    const toggle = hasChildren
+      ? `<button type="button" class="text-link schema-toggle" data-schema-toggle="${esc(field.path)}" aria-expanded="${isExpanded}">${isExpanded ? "▾" : "▸"}</button> `
+      : `<span class="schema-leaf-spacer"></span>`;
+    const defaultCell = field.default_value === true ? "true" : field.default_value === false ? "false" : "—";
+    html += `<tr data-schema-depth="${depth}">
+      <td style="padding-left:${12 + indent}px">${toggle}<code>${esc(field.name)}</code></td>
+      <td>${formatFieldType(field)}</td>
+      <td>${esc(field.description || "—")}</td>
+      <td>${esc(field.unit || "—")}</td>
+      <td>${defaultCell === "—" ? "—" : `<code>${defaultCell}</code>`}</td>
+    </tr>`;
+    if (hasChildren && isExpanded) {
+      html += renderFieldRows(children, depth + 1, expanded, forceExpand);
+    }
+  }
+  return html;
+}
+
+function renderSchemaSection(target, ctx, schema, summary, definition) {
+  const allFields = Array.isArray(definition?.fields) && definition.fields.length
+    ? definition.fields
+    : (schema.field_order || Object.keys(schema.fields)).map((field) => ({
+        name: field,
+        path: field,
+        type: schema.fields[field] || null,
+        physical_type: schema.fields[field] || null,
+        description: null,
+        unit: null,
+        default_value: null,
+      }));
+  const groups = definition?.groups || {};
+  const groupKeys = Object.keys(groups);
+  const hasGroups = groupKeys.length > 0;
+  const expandable = collectExpandablePaths(allFields);
+  for (const key of groupKeys) expandable.add(`group:${key}`);
+
+  const uiState = (ctx.state.schemaTree ??= { expanded: new Set(), initialized: false, query: "" });
+  if (!uiState.initialized) {
+    for (const key of expandable) uiState.expanded.add(key);
+    uiState.initialized = true;
+  }
+
+  const paint = () => {
+    const query = uiState.query.trim();
+    const forceExpand = Boolean(query);
+    const filtered = filterFieldTree(allFields, query);
+    let bodyHtml = "";
+    if (!filtered.length) {
+      bodyHtml = `<tr><td colspan="5" class="muted">未找到匹配的字段</td></tr>`;
+    } else if (hasGroups) {
+      const grouped = new Map();
+      const ungrouped = [];
+      for (const f of filtered) {
+        if (f.group && groups[f.group]) {
+          if (!grouped.has(f.group)) grouped.set(f.group, []);
+          grouped.get(f.group).push(f);
+        } else {
+          ungrouped.push(f);
+        }
+      }
+      for (const key of groupKeys) {
+        const members = grouped.get(key);
+        if (!members || !members.length) continue;
+        const gPath = `group:${key}`;
+        const open = forceExpand || uiState.expanded.has(gPath);
+        bodyHtml += `<tr class="schema-group-row">
+          <td colspan="5">
+            <button type="button" class="text-link schema-toggle" data-schema-toggle="${esc(gPath)}" aria-expanded="${open}">${open ? "▾" : "▸"} <strong>${esc(groups[key])}</strong></button>
+            <span class="muted">（${members.length} 个字段）</span>
+          </td>
+        </tr>`;
+        if (open) bodyHtml += renderFieldRows(members, 1, uiState.expanded, forceExpand);
+      }
+      if (ungrouped.length) bodyHtml += renderFieldRows(ungrouped, 0, uiState.expanded, forceExpand);
+    } else {
+      bodyHtml = renderFieldRows(filtered, 0, uiState.expanded, forceExpand);
+    }
+
+    const statusNotices = [];
+    if (definition?.error) statusNotices.push(`<div class="callout error-callout">${esc(definition.error)}</div>`);
+    if (definition?.status === "missing") statusNotices.push(`<p class="panel-note">当前数据集未提供 schema.json，以下展示来自 index.json 的基础字段列表。</p>`);
+    if (!definition?.physical_verified) statusNotices.push(`<p class="panel-note">本地暂无已校验 Parquet，当前仅展示目录声明，尚未核对物理类型。</p>`);
+    if (Array.isArray(definition?.warnings) && definition.warnings.length) {
+      statusNotices.push(`<div class="callout">${definition.warnings.map((w) => `<div>${esc(w)}</div>`).join("")}</div>`);
+    }
+
+    renderMarkup(target, `
+      <dl class="facts">
+        <div class="fact"><dt>目录记录行数</dt><dd>${num(summary.published_rows)}</dd></div>
+        <div class="fact"><dt>标的数</dt><dd>${summary.published_instruments == null ? "见单包" : num(summary.published_instruments)}</dd></div>
+        <div class="fact"><dt>标的列</dt><dd>${esc(schema.instrument_column)}</dd></div>
+        <div class="fact"><dt>时间列</dt><dd>${esc(schema.time_column)}</dd></div>
+      </dl>
+      ${statusNotices.join("")}
+      <div class="action-row" style="margin: 12px 0;">
+        <input id="schema-search" type="search" placeholder="搜索字段名、说明、类型或单位…" value="${esc(uiState.query)}" style="flex:1; max-width:360px;">
+        <button type="button" class="button button-small" id="schema-expand-all">全部展开</button>
+        <button type="button" class="button button-small" id="schema-collapse-all">全部折叠</button>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table schema-tree-table">
+          <thead><tr><th>字段名称</th><th>数据类型</th><th>字段说明</th><th>单位</th><th>默认值</th></tr></thead>
+          <tbody>${bodyHtml}</tbody>
+        </table>
+      </div>
+    `);
+    const search = $("#schema-search", target);
+    search.oninput = () => {
+      const pos = search.selectionStart;
+      uiState.query = search.value;
+      paint();
+      const next = $("#schema-search", target);
+      if (next) {
+        next.focus();
+        try { next.setSelectionRange(pos, pos); } catch {}
+      }
+    };
+    $("#schema-expand-all", target).onclick = () => {
+      uiState.expanded = new Set(expandable);
+      paint();
+    };
+    $("#schema-collapse-all", target).onclick = () => {
+      uiState.expanded = new Set();
+      paint();
+    };
+    $$("[data-schema-toggle]", target).forEach((btn) => {
+      btn.onclick = () => {
+        const key = btn.dataset.schemaToggle;
+        if (uiState.expanded.has(key)) uiState.expanded.delete(key);
+        else uiState.expanded.add(key);
+        paint();
+      };
+    });
+  };
+  paint();
+}
+
 export async function detail(ctx) {
   const data = await ctx.api("dataset", ctx.selection());
   if (!ctx.live()) return;
-  const { schema, summary } = data;
+  const { schema, schema_definition: schemaDefinition, summary } = data;
   const tab = ctx.state.detailTab || "coverage";
   workbench.title = scopeLabel(summary);
   renderMarkup($("#view"), `
@@ -125,18 +322,7 @@ export async function detail(ctx) {
   );
   const target = $("#detail-body");
   if (tab === "fields") {
-    renderMarkup(target, `
-      <dl class="facts">
-        <div class="fact"><dt>目录记录行数</dt><dd>${num(summary.published_rows)}</dd></div>
-        <div class="fact"><dt>标的数</dt><dd>${summary.published_instruments == null ? "见单包" : num(summary.published_instruments)}</dd></div>
-        <div class="fact"><dt>标的列</dt><dd>${esc(schema.instrument_column)}</dd></div>
-        <div class="fact"><dt>时间列</dt><dd>${esc(schema.time_column)}</dd></div>
-      </dl>
-      ${table([
-        { title: "字段", key: "field" },
-        { title: "类型", render: (row) => esc(row.type || "待核对") },
-      ], (schema.field_order || Object.keys(schema.fields)).map((field) => ({ field, type: schema.fields[field] })))}
-    `);
+    renderSchemaSection(target, ctx, schema, summary, schemaDefinition);
   } else {
     await distribution(ctx, target, summary);
   }

@@ -1,0 +1,128 @@
+{
+  "schema_version": 1,
+  "fields": {
+    "instrument": {
+      "type": "string",
+      "description": "证券代码",
+      "nullable": false
+    },
+    "date": {
+      "type": "date32",
+      "description": "事件记录日期",
+      "nullable": false
+    },
+    "events": {
+      "type": "string",
+      "logical_type": "json",
+      "description": "证券信息事件",
+      "nullable": false,
+      "fields": {
+        "listing": {
+          "type": "object",
+          "description": "上市信息",
+          "fields": {
+            "listed_date": {
+              "type": "string",
+              "logical_type": "date",
+              "description": "上市日期"
+            },
+            "issue_price": {
+              "type": "number",
+              "description": "发行价格",
+              "unit": "元/股"
+            }
+          }
+        },
+        "delisted_date": {
+          "type": "string",
+          "logical_type": "date",
+          "description": "退市日期"
+        },
+        "is_st": {
+          "type": "boolean",
+          "description": "ST 状态变更（true 表示进入 ST，false 表示解除）"
+        },
+        "is_suspended": {
+          "type": "boolean",
+          "description": "停复牌状态变更（true 表示停牌，false 表示复牌）"
+        },
+        "dividend": {
+          "type": "object",
+          "description": "分红事件",
+          "fields": {
+            "dividend_cash_before_tax": {
+              "type": "number",
+              "description": "每分红基数对应的税前现金分红",
+              "unit": "元"
+            },
+            "round_lot": {
+              "type": "number",
+              "description": "分红基数",
+              "unit": "股"
+            },
+            "book_closure_date": {
+              "type": "string",
+              "logical_type": "date",
+              "description": "股权登记日"
+            },
+            "ex_dividend_date": {
+              "type": "string",
+              "logical_type": "date",
+              "description": "除权除息日"
+            },
+            "payable_date": {
+              "type": "string",
+              "logical_type": "date",
+              "description": "派息日"
+            },
+            "effective_date": {
+              "type": "string",
+              "logical_type": "date",
+              "description": "生效日期（与记录日期不同时保留）"
+            }
+          }
+        },
+        "split": {
+          "type": "object",
+          "description": "拆分/送转事件",
+          "fields": {
+            "split_factor": {
+              "type": "number",
+              "description": "拆分因子"
+            },
+            "split_coefficient_from": {
+              "type": "number",
+              "description": "拆分前基数"
+            },
+            "split_coefficient_to": {
+              "type": "number",
+              "description": "拆分后数量"
+            }
+          }
+        },
+        "share_transformation": {
+          "type": "object",
+          "description": "代码变更/合并/转板事件",
+          "fields": {
+            "event": {
+              "type": "string",
+              "description": "变更类型（code_change / merge / board_switch）"
+            },
+            "successor": {
+              "type": "string",
+              "description": "承接标的代码"
+            },
+            "share_conversion_ratio": {
+              "type": "number",
+              "description": "折股比例"
+            },
+            "discretionary_execution": {
+              "type": "boolean",
+              "description": "是否可选择执行"
+            }
+          }
+        }
+      }
+    }
+  }
+}

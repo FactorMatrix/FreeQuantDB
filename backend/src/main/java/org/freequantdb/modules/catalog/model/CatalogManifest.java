@@ -260,7 +260,7 @@ public class CatalogManifest {
         return loc;
     }
 
-    private static Map<String, Object> datasetIdentity(Object path) {
+    public static Map<String, Object> datasetIdentity(Object path) {
         require(
                 path instanceof String && ((String) path).endsWith("/index.json"),
                 "Expected a dataset index path");

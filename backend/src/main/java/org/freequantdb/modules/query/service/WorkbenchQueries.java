@@ -1,6 +1,7 @@
 package org.freequantdb.modules.query.service;
 
 import org.freequantdb.modules.catalog.model.InventoryRevisions;
+import org.freequantdb.modules.catalog.service.DatasetSchemaService;
 import org.freequantdb.modules.query.vo.MarketRegistryView;
 import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
 
@@ -27,6 +28,7 @@ public class WorkbenchQueries {
     private final QuerySelection selection;
     private final VerifiedMarketRead market;
     private final DescriptorReadService external;
+    private final DatasetSchemaService schemaService;
 
     public WorkbenchQueries(
             ObjectMapper mapper,
@@ -34,13 +36,15 @@ public class WorkbenchQueries {
             InventoryQueryStorage inventory,
             QuerySelection selection,
             VerifiedMarketRead market,
-            DescriptorReadService external) {
+            DescriptorReadService external,
+            DatasetSchemaService schemaService) {
         this.mapper = mapper;
         this.registry = registry;
         this.inventory = inventory;
         this.selection = selection;
         this.market = market;
         this.external = external;
+        this.schemaService = schemaService;
     }
 
     static DescriptorReadService.Descriptor descriptor(Map<String, Object> index) {
@@ -120,7 +124,14 @@ public class WorkbenchQueries {
         schema.put("time_column", declared.time());
         var summary = new LinkedHashMap<>(index);
         summary.putAll(statistics);
-        return Map.of("schema", schema, "summary", summary, "symbols", symbols);
+        String scope = index.get("dataset") + "/" + index.get("frequency");
+        var schemaDefinition = schemaService.resolve(
+                Path.of(root).toAbsolutePath().normalize(), scope, declared.fields(), fields);
+        return Map.of(
+                "schema", schema,
+                "schema_definition", schemaDefinition,
+                "summary", summary,
+                "symbols", symbols);
     }
 
     public Map<String, Object> pack(

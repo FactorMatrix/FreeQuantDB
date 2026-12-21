@@ -1,0 +1,2132 @@
+{
+  "schema_version": 1,
+  "groups": {
+    "basic": "基础信息",
+    "balance": "资产负债表",
+    "income": "利润表",
+    "cashflow": "现金流量表"
+  },
+  "fields": {
+    "instrument": {
+      "type": "string",
+      "description": "证券代码",
+      "nullable": false,
+      "group": "basic"
+    },
+    "report_period_end": {
+      "type": "date32",
+      "description": "报告期期末日期",
+      "nullable": false,
+      "group": "basic"
+    },
+    "disclosed_on": {
+      "type": "date32",
+      "description": "公告日期",
+      "nullable": false,
+      "group": "basic"
+    },
+    "is_comparative": {
+      "type": "boolean",
+      "description": "是否为非当期对比/调整记录",
+      "nullable": false,
+      "group": "basic"
+    },
+    "version_id": {
+      "type": "string",
+      "description": "披露版本标识",
+      "nullable": false,
+      "group": "basic"
+    },
+    "cash_and_bank_balances": {
+      "type": "float64",
+      "description": "货币资金",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "held_for_trading_financial_assets": {
+      "type": "float64",
+      "description": "交易性金融资产",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "notes_receivable": {
+      "type": "float64",
+      "description": "应收票据",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "net_trade_receivables": {
+      "type": "float64",
+      "description": "应收账款净额",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "notes_and_trade_receivables": {
+      "type": "float64",
+      "description": "应收票据及应收账款",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "receivables_financing": {
+      "type": "float64",
+      "description": "应收款项融资",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "prepayments": {
+      "type": "float64",
+      "description": "预付款项",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "contract_assets": {
+      "type": "float64",
+      "description": "合同资产",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "interest_receivable": {
+      "type": "float64",
+      "description": "Interest receivable",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "dividends_receivable": {
+      "type": "float64",
+      "description": "Dividends receivable",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "gross_other_receivables": {
+      "type": "float64",
+      "description": "Gross other receivables",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "other_receivables_including_interest_and_dividends": {
+      "type": "float64",
+      "description": "Other receivables including interest and dividends",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "inventories": {
+      "type": "float64",
+      "description": "存货",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "consumable_biological_assets": {
+      "type": "float64",
+      "description": "Consumable biological assets",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "deferred_expenses": {
+      "type": "float64",
+      "description": "Deferred expenses",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "assets_held_for_sale": {
+      "type": "float64",
+      "description": "Assets held for sale",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "non_current_assets_due_within_one_year": {
+      "type": "float64",
+      "description": "Non current assets due within one year",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "other_current_assets": {
+      "type": "float64",
+      "description": "Other current assets",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "total_current_assets": {
+      "type": "float64",
+      "description": "流动资产合计",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "available_for_sale_financial_assets": {
+      "type": "float64",
+      "description": "Available for sale financial assets",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "held_to_maturity_investments": {
+      "type": "float64",
+      "description": "Held to maturity investments",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "debt_investments": {
+      "type": "float64",
+      "description": "Debt investments",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "other_debt_investments": {
+      "type": "float64",
+      "description": "Other debt investments",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "net_long_term_equity_investments": {
+      "type": "float64",
+      "description": "Net long term equity investments",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "other_equity_instrument_investments": {
+      "type": "float64",
+      "description": "Other equity instrument investments",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "other_non_current_financial_assets": {
+      "type": "float64",
+      "description": "Other non current financial assets",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "investment_property": {
+      "type": "float64",
+      "description": "Investment property",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "long_term_receivables": {
+      "type": "float64",
+      "description": "Long term receivables",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "finance_lease_receivables": {
+      "type": "float64",
+      "description": "Finance lease receivables",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "net_property_plant_and_equipment": {
+      "type": "float64",
+      "description": "Net property plant and equipment",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "total_fixed_assets": {
+      "type": "float64",
+      "description": "Total fixed assets",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "construction_materials": {
+      "type": "float64",
+      "description": "Construction materials",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "construction_in_progress": {
+      "type": "float64",
+      "description": "Construction in progress",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "total_construction_in_progress": {
+      "type": "float64",
+      "description": "Total construction in progress",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "fixed_assets_pending_disposal": {
+      "type": "float64",
+      "description": "Fixed assets pending disposal",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "productive_biological_assets": {
+      "type": "float64",
+      "description": "Productive biological assets",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "oil_and_gas_assets": {
+      "type": "float64",
+      "description": "Oil and gas assets",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "right_of_use_assets": {
+      "type": "float64",
+      "description": "Right of use assets",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "intangible_assets": {
+      "type": "float64",
+      "description": "Intangible assets",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "capitalized_development_expenditure": {
+      "type": "float64",
+      "description": "Capitalized development expenditure",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "goodwill": {
+      "type": "float64",
+      "description": "Goodwill",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "long_term_deferred_expenses": {
+      "type": "float64",
+      "description": "Long term deferred expenses",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "deferred_tax_assets": {
+      "type": "float64",
+      "description": "Deferred tax assets",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "other_non_current_assets": {
+      "type": "float64",
+      "description": "Other non current assets",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "total_non_current_assets": {
+      "type": "float64",
+      "description": "非流动资产合计",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "client_fund_deposits": {
+      "type": "float64",
+      "description": "Client fund deposits",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "settlement_reserves": {
+      "type": "float64",
+      "description": "Settlement reserves",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "client_settlement_reserves": {
+      "type": "float64",
+      "description": "Client settlement reserves",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "precious_metals": {
+      "type": "float64",
+      "description": "Precious metals",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "deposits_placed_with_banks": {
+      "type": "float64",
+      "description": "Deposits placed with banks",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "interbank_funds_lent": {
+      "type": "float64",
+      "description": "Interbank funds lent",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "margin_financing_receivables": {
+      "type": "float64",
+      "description": "Margin financing receivables",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "derivative_financial_assets": {
+      "type": "float64",
+      "description": "Derivative financial assets",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "financial_assets_purchased_under_resale_agreements": {
+      "type": "float64",
+      "description": "Financial assets purchased under resale agreements",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "loans_and_advances_to_customers": {
+      "type": "float64",
+      "description": "Loans and advances to customers",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "loans_and_receivables_investments": {
+      "type": "float64",
+      "description": "Loans and receivables investments",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "insurance_premiums_receivable": {
+      "type": "float64",
+      "description": "Insurance premiums receivable",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "subrogation_receivables": {
+      "type": "float64",
+      "description": "Subrogation receivables",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "reinsurance_receivables": {
+      "type": "float64",
+      "description": "Reinsurance receivables",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "reinsurance_contract_reserves_receivable": {
+      "type": "float64",
+      "description": "Reinsurance contract reserves receivable",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "reinsurance_unearned_premium_reserves_receivable": {
+      "type": "float64",
+      "description": "Reinsurance unearned premium reserves receivable",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "reinsurance_outstanding_claim_reserves_receivable": {
+      "type": "float64",
+      "description": "Reinsurance outstanding claim reserves receivable",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "reinsurance_life_insurance_reserves_receivable": {
+      "type": "float64",
+      "description": "Reinsurance life insurance reserves receivable",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "reinsurance_long_term_health_insurance_reserves_receivable": {
+      "type": "float64",
+      "description": "Reinsurance long term health insurance reserves receivable",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "policyholder_pledged_loans": {
+      "type": "float64",
+      "description": "Policyholder pledged loans",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "term_deposits_placed": {
+      "type": "float64",
+      "description": "Term deposits placed",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "security_deposits_placed": {
+      "type": "float64",
+      "description": "Security deposits placed",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "capital_security_deposits_placed": {
+      "type": "float64",
+      "description": "Capital security deposits placed",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "securities_exchange_seat_costs": {
+      "type": "float64",
+      "description": "Securities exchange seat costs",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "separate_account_assets": {
+      "type": "float64",
+      "description": "Separate account assets",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "other_assets": {
+      "type": "float64",
+      "description": "Other assets",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "total_assets": {
+      "type": "float64",
+      "description": "资产总计",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "short_term_borrowings": {
+      "type": "float64",
+      "description": "Short term borrowings",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "pledged_borrowings": {
+      "type": "float64",
+      "description": "Pledged borrowings",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "short_term_bonds_payable": {
+      "type": "float64",
+      "description": "Short term bonds payable",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "held_for_trading_financial_liabilities": {
+      "type": "float64",
+      "description": "Held for trading financial liabilities",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "notes_payable": {
+      "type": "float64",
+      "description": "Notes payable",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "trade_payables": {
+      "type": "float64",
+      "description": "Trade payables",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "notes_and_trade_payables": {
+      "type": "float64",
+      "description": "Notes and trade payables",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "advances_from_customers": {
+      "type": "float64",
+      "description": "Advances from customers",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "contract_liabilities": {
+      "type": "float64",
+      "description": "Contract liabilities",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "employee_benefits_payable": {
+      "type": "float64",
+      "description": "Employee benefits payable",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "taxes_and_levies_payable": {
+      "type": "float64",
+      "description": "Taxes and levies payable",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "other_statutory_payables": {
+      "type": "float64",
+      "description": "Other statutory payables",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "interest_payable": {
+      "type": "float64",
+      "description": "Interest payable",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "dividends_payable": {
+      "type": "float64",
+      "description": "Dividends payable",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "other_payables": {
+      "type": "float64",
+      "description": "Other payables",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "other_payables_including_interest_and_dividends": {
+      "type": "float64",
+      "description": "Other payables including interest and dividends",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "accrued_expenses": {
+      "type": "float64",
+      "description": "Accrued expenses",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "provisions": {
+      "type": "float64",
+      "description": "Provisions",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "deferred_income": {
+      "type": "float64",
+      "description": "Deferred income",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "liabilities_held_for_sale": {
+      "type": "float64",
+      "description": "Liabilities held for sale",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "non_current_liabilities_due_within_one_year": {
+      "type": "float64",
+      "description": "Non current liabilities due within one year",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "long_term_liabilities_due_within_one_year": {
+      "type": "float64",
+      "description": "Long term liabilities due within one year",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "other_current_liabilities": {
+      "type": "float64",
+      "description": "Other current liabilities",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "total_current_liabilities": {
+      "type": "float64",
+      "description": "流动负债合计",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "long_term_borrowings": {
+      "type": "float64",
+      "description": "Long term borrowings",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "bonds_payable": {
+      "type": "float64",
+      "description": "Bonds payable",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "preferred_shares_classified_as_debt": {
+      "type": "float64",
+      "description": "Preferred shares classified as debt",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "perpetual_bonds_classified_as_debt": {
+      "type": "float64",
+      "description": "Perpetual bonds classified as debt",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "long_term_payables": {
+      "type": "float64",
+      "description": "Long term payables",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "total_long_term_payables": {
+      "type": "float64",
+      "description": "Total long term payables",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "long_term_employee_benefits_payable": {
+      "type": "float64",
+      "description": "Long term employee benefits payable",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "special_purpose_payables": {
+      "type": "float64",
+      "description": "Special purpose payables",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "deferred_tax_liabilities": {
+      "type": "float64",
+      "description": "Deferred tax liabilities",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "non_current_deferred_income": {
+      "type": "float64",
+      "description": "Non current deferred income",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "lease_liabilities": {
+      "type": "float64",
+      "description": "Lease liabilities",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "finance_lease_payables": {
+      "type": "float64",
+      "description": "Finance lease payables",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "other_non_current_liabilities": {
+      "type": "float64",
+      "description": "Other non current liabilities",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "total_non_current_liabilities": {
+      "type": "float64",
+      "description": "非流动负债合计",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "borrowings_from_central_banks": {
+      "type": "float64",
+      "description": "Borrowings from central banks",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "interbank_funds_borrowed": {
+      "type": "float64",
+      "description": "Interbank funds borrowed",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "derivative_financial_liabilities": {
+      "type": "float64",
+      "description": "Derivative financial liabilities",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "financial_assets_sold_under_repurchase_agreements": {
+      "type": "float64",
+      "description": "Financial assets sold under repurchase agreements",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "customer_deposits": {
+      "type": "float64",
+      "description": "Customer deposits",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "deposits_from_banks_and_other_financial_institutions": {
+      "type": "float64",
+      "description": "Deposits from banks and other financial institutions",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "customer_and_interbank_deposits": {
+      "type": "float64",
+      "description": "Customer and interbank deposits",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "securities_brokerage_payables": {
+      "type": "float64",
+      "description": "Securities brokerage payables",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "securities_underwriting_payables": {
+      "type": "float64",
+      "description": "Securities underwriting payables",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "security_deposits_received": {
+      "type": "float64",
+      "description": "Security deposits received",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "insurance_premiums_received_in_advance": {
+      "type": "float64",
+      "description": "Insurance premiums received in advance",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "fees_and_commissions_payable": {
+      "type": "float64",
+      "description": "Fees and commissions payable",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "reinsurance_payables": {
+      "type": "float64",
+      "description": "Reinsurance payables",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "insurance_claims_payable": {
+      "type": "float64",
+      "description": "Insurance claims payable",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "policyholder_dividends_payable": {
+      "type": "float64",
+      "description": "Policyholder dividends payable",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "insurance_contract_reserves": {
+      "type": "float64",
+      "description": "Insurance contract reserves",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "policyholder_deposits_and_investment_funds": {
+      "type": "float64",
+      "description": "Policyholder deposits and investment funds",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "unearned_premium_reserves": {
+      "type": "float64",
+      "description": "Unearned premium reserves",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "outstanding_claims_reserves": {
+      "type": "float64",
+      "description": "Outstanding claims reserves",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "life_insurance_reserves": {
+      "type": "float64",
+      "description": "Life insurance reserves",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "long_term_health_insurance_reserves": {
+      "type": "float64",
+      "description": "Long term health insurance reserves",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "separate_account_liabilities": {
+      "type": "float64",
+      "description": "Separate account liabilities",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "other_liabilities": {
+      "type": "float64",
+      "description": "Other liabilities",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "total_liabilities": {
+      "type": "float64",
+      "description": "负债合计",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "paid_in_capital": {
+      "type": "float64",
+      "description": "Paid in capital",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "other_equity_instruments": {
+      "type": "float64",
+      "description": "Other equity instruments",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "preferred_shares_classified_as_equity": {
+      "type": "float64",
+      "description": "Preferred shares classified as equity",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "perpetual_bonds_classified_as_equity": {
+      "type": "float64",
+      "description": "Perpetual bonds classified as equity",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "capital_reserves": {
+      "type": "float64",
+      "description": "Capital reserves",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "surplus_reserves": {
+      "type": "float64",
+      "description": "Surplus reserves",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "retained_earnings": {
+      "type": "float64",
+      "description": "Retained earnings",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "treasury_stock": {
+      "type": "float64",
+      "description": "Treasury stock",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "accumulated_other_comprehensive_income": {
+      "type": "float64",
+      "description": "Accumulated other comprehensive income",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "general_risk_reserves": {
+      "type": "float64",
+      "description": "General risk reserves",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "trading_risk_reserves": {
+      "type": "float64",
+      "description": "Trading risk reserves",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "foreign_currency_translation_reserve": {
+      "type": "float64",
+      "description": "Foreign currency translation reserve",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "balance_sheet_unrecognized_investment_losses": {
+      "type": "float64",
+      "description": "Balance sheet unrecognized investment losses",
+      "nullable": true,
+      "unit": "元"
+    },
+    "other_reserves": {
+      "type": "float64",
+      "description": "Other reserves",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "special_reserves": {
+      "type": "float64",
+      "description": "Special reserves",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "equity_attributable_to_parent": {
+      "type": "float64",
+      "description": "归属于母公司所有者权益合计",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "non_controlling_interests": {
+      "type": "float64",
+      "description": "Non controlling interests",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "total_equity": {
+      "type": "float64",
+      "description": "所有者权益合计",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "total_equity_and_liabilities": {
+      "type": "float64",
+      "description": "Total equity and liabilities",
+      "nullable": true,
+      "unit": "元",
+      "group": "balance"
+    },
+    "operating_revenue": {
+      "type": "float64",
+      "description": "Operating revenue",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "other_operating_revenue": {
+      "type": "float64",
+      "description": "Other operating revenue",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "total_operating_costs": {
+      "type": "float64",
+      "description": "Total operating costs",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "operating_cost": {
+      "type": "float64",
+      "description": "营业成本",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "other_operating_cost": {
+      "type": "float64",
+      "description": "Other operating cost",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "principal_business_profit": {
+      "type": "float64",
+      "description": "Principal business profit",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "sales_taxes": {
+      "type": "float64",
+      "description": "Sales taxes",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "selling_expenses": {
+      "type": "float64",
+      "description": "Selling expenses",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "general_and_administrative_expenses": {
+      "type": "float64",
+      "description": "General and administrative expenses",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "research_and_development_expenses": {
+      "type": "float64",
+      "description": "Research and development expenses",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "finance_costs": {
+      "type": "float64",
+      "description": "Finance costs",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "finance_costs_interest_income": {
+      "type": "float64",
+      "description": "Finance costs interest income",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "finance_costs_interest_expense": {
+      "type": "float64",
+      "description": "Finance costs interest expense",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "foreign_exchange_gains_or_losses": {
+      "type": "float64",
+      "description": "Foreign exchange gains or losses",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "investment_income": {
+      "type": "float64",
+      "description": "Investment income",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "investment_income_from_associates_and_joint_ventures": {
+      "type": "float64",
+      "description": "Investment income from associates and joint ventures",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "net_fair_value_change_gains_or_losses": {
+      "type": "float64",
+      "description": "Net fair value change gains or losses",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "net_exposure_hedging_gains_or_losses": {
+      "type": "float64",
+      "description": "Net exposure hedging gains or losses",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "other_gains": {
+      "type": "float64",
+      "description": "Other gains",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "gains_or_losses_on_disposal_of_assets": {
+      "type": "float64",
+      "description": "Gains or losses on disposal of assets",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "operating_profit": {
+      "type": "float64",
+      "description": "营业利润",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "non_operating_income": {
+      "type": "float64",
+      "description": "Non operating income",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "non_operating_expenses": {
+      "type": "float64",
+      "description": "Non operating expenses",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "net_losses_on_disposal_of_non_current_assets": {
+      "type": "float64",
+      "description": "Net losses on disposal of non current assets",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "net_non_operating_gains_or_losses": {
+      "type": "float64",
+      "description": "Net non operating gains or losses",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "other_items_affecting_profit_before_tax": {
+      "type": "float64",
+      "description": "Other items affecting profit before tax",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "profit_before_tax": {
+      "type": "float64",
+      "description": "Profit before tax",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "income_tax_expense": {
+      "type": "float64",
+      "description": "Income tax expense",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "income_statement_unrecognized_investment_losses": {
+      "type": "float64",
+      "description": "Income statement unrecognized investment losses",
+      "nullable": true,
+      "unit": "元"
+    },
+    "other_items_affecting_net_profit": {
+      "type": "float64",
+      "description": "Other items affecting net profit",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "net_profit": {
+      "type": "float64",
+      "description": "净利润",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "net_profit_from_continuing_operations": {
+      "type": "float64",
+      "description": "Net profit from continuing operations",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "net_profit_from_discontinued_operations": {
+      "type": "float64",
+      "description": "Net profit from discontinued operations",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "net_profit_attributable_to_parent": {
+      "type": "float64",
+      "description": "归属于母公司所有者的净利润",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "net_profit_attributable_to_non_controlling_interests": {
+      "type": "float64",
+      "description": "Net profit attributable to non controlling interests",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "net_interest_income": {
+      "type": "float64",
+      "description": "Net interest income",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "interest_income": {
+      "type": "float64",
+      "description": "Interest income",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "interest_expense": {
+      "type": "float64",
+      "description": "Interest expense",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "net_fee_and_commission_income": {
+      "type": "float64",
+      "description": "Net fee and commission income",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "fee_and_commission_income": {
+      "type": "float64",
+      "description": "Fee and commission income",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "fee_and_commission_expense": {
+      "type": "float64",
+      "description": "Fee and commission expense",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "net_securities_brokerage_income": {
+      "type": "float64",
+      "description": "Net securities brokerage income",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "net_securities_underwriting_income": {
+      "type": "float64",
+      "description": "Net securities underwriting income",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "net_client_asset_management_income": {
+      "type": "float64",
+      "description": "Net client asset management income",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "earned_premiums": {
+      "type": "float64",
+      "description": "Earned premiums",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "insurance_premium_income": {
+      "type": "float64",
+      "description": "Insurance premium income",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "reinsurance_premium_income": {
+      "type": "float64",
+      "description": "Reinsurance premium income",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "ceded_reinsurance_premiums": {
+      "type": "float64",
+      "description": "Ceded reinsurance premiums",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "provision_for_unearned_premium_reserves": {
+      "type": "float64",
+      "description": "Provision for unearned premium reserves",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "financial_sector_operating_expenses": {
+      "type": "float64",
+      "description": "Financial sector operating expenses",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "insurance_surrender_payments": {
+      "type": "float64",
+      "description": "Insurance surrender payments",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "insurance_claims_expense": {
+      "type": "float64",
+      "description": "Insurance claims expense",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "reinsurance_recoveries_on_claims": {
+      "type": "float64",
+      "description": "Reinsurance recoveries on claims",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "provision_for_insurance_contract_reserves": {
+      "type": "float64",
+      "description": "Provision for insurance contract reserves",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "reinsurance_recoveries_on_insurance_contract_reserves": {
+      "type": "float64",
+      "description": "Reinsurance recoveries on insurance contract reserves",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "policyholder_dividend_expense": {
+      "type": "float64",
+      "description": "Policyholder dividend expense",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "reinsurance_expense": {
+      "type": "float64",
+      "description": "Reinsurance expense",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "reinsurance_expense_recoveries": {
+      "type": "float64",
+      "description": "Reinsurance expense recoveries",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "business_and_administrative_expenses": {
+      "type": "float64",
+      "description": "Business and administrative expenses",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "insurance_fees_and_commissions_expense": {
+      "type": "float64",
+      "description": "Insurance fees and commissions expense",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "other_comprehensive_income": {
+      "type": "float64",
+      "description": "Other comprehensive income",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "other_comprehensive_income_not_reclassifiable_to_profit_or_loss": {
+      "type": "float64",
+      "description": "Other comprehensive income not reclassifiable to profit or loss",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "remeasurements_of_defined_benefit_plans": {
+      "type": "float64",
+      "description": "Remeasurements of defined benefit plans",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "share_of_non_reclassifiable_other_comprehensive_income_of_investees": {
+      "type": "float64",
+      "description": "Share of non reclassifiable other comprehensive income of investees",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "fair_value_changes_in_other_equity_instrument_investments": {
+      "type": "float64",
+      "description": "Fair value changes in other equity instrument investments",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "changes_in_fair_value_attributable_to_own_credit_risk": {
+      "type": "float64",
+      "description": "Changes in fair value attributable to own credit risk",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "other_comprehensive_income_reclassifiable_to_profit_or_loss": {
+      "type": "float64",
+      "description": "Other comprehensive income reclassifiable to profit or loss",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "share_of_reclassifiable_other_comprehensive_income_of_investees": {
+      "type": "float64",
+      "description": "Share of reclassifiable other comprehensive income of investees",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "fair_value_changes_in_available_for_sale_financial_assets": {
+      "type": "float64",
+      "description": "Fair value changes in available for sale financial assets",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "gains_or_losses_on_reclassification_of_held_to_maturity_investments": {
+      "type": "float64",
+      "description": "Gains or losses on reclassification of held to maturity investments",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "effective_portion_of_cash_flow_hedges": {
+      "type": "float64",
+      "description": "Effective portion of cash flow hedges",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "foreign_currency_translation_differences": {
+      "type": "float64",
+      "description": "Foreign currency translation differences",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "other_reclassifiable_other_comprehensive_income": {
+      "type": "float64",
+      "description": "Other reclassifiable other comprehensive income",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "fair_value_changes_in_other_debt_investments": {
+      "type": "float64",
+      "description": "Fair value changes in other debt investments",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "other_comprehensive_income_from_reclassification_of_financial_assets": {
+      "type": "float64",
+      "description": "Other comprehensive income from reclassification of financial assets",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "credit_loss_allowance_on_other_debt_investments": {
+      "type": "float64",
+      "description": "Credit loss allowance on other debt investments",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "other_comprehensive_income_attributable_to_parent": {
+      "type": "float64",
+      "description": "Other comprehensive income attributable to parent",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "other_comprehensive_income_attributable_to_non_controlling_interests": {
+      "type": "float64",
+      "description": "Other comprehensive income attributable to non controlling interests",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "total_comprehensive_income": {
+      "type": "float64",
+      "description": "Total comprehensive income",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "total_comprehensive_income_attributable_to_parent": {
+      "type": "float64",
+      "description": "Total comprehensive income attributable to parent",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "total_comprehensive_income_attributable_to_non_controlling_interests": {
+      "type": "float64",
+      "description": "Total comprehensive income attributable to non controlling interests",
+      "nullable": true,
+      "unit": "元",
+      "group": "income"
+    },
+    "cash_received_from_sales_and_services": {
+      "type": "float64",
+      "description": "Cash received from sales and services",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "tax_refunds_received": {
+      "type": "float64",
+      "description": "Tax refunds received",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "net_increase_in_customer_and_interbank_deposits": {
+      "type": "float64",
+      "description": "Net increase in customer and interbank deposits",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "net_increase_in_central_bank_borrowings": {
+      "type": "float64",
+      "description": "Net increase in central bank borrowings",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "net_increase_in_borrowings_from_other_financial_institutions": {
+      "type": "float64",
+      "description": "Net increase in borrowings from other financial institutions",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "net_increase_in_interbank_funds_borrowed": {
+      "type": "float64",
+      "description": "Net increase in interbank funds borrowed",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "cash_recovered_from_written_off_loans": {
+      "type": "float64",
+      "description": "Cash recovered from written off loans",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "cash_received_from_interest_fees_and_commissions": {
+      "type": "float64",
+      "description": "Cash received from interest fees and commissions",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "net_cash_from_disposal_of_trading_financial_assets": {
+      "type": "float64",
+      "description": "Net cash from disposal of trading financial assets",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "net_increase_in_repurchases": {
+      "type": "float64",
+      "description": "Net increase in repurchases",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "cash_received_from_direct_insurance_premiums": {
+      "type": "float64",
+      "description": "Cash received from direct insurance premiums",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "net_cash_received_from_reinsurance": {
+      "type": "float64",
+      "description": "Net cash received from reinsurance",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "net_increase_in_policyholder_deposits_and_investment_funds": {
+      "type": "float64",
+      "description": "Net increase in policyholder deposits and investment funds",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "net_cash_received_from_securities_brokerage": {
+      "type": "float64",
+      "description": "Net cash received from securities brokerage",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "net_cash_received_from_securities_underwriting": {
+      "type": "float64",
+      "description": "Net cash received from securities underwriting",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "cash_received_from_other_operating_activities": {
+      "type": "float64",
+      "description": "Cash received from other operating activities",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "total_operating_cash_inflows": {
+      "type": "float64",
+      "description": "Total operating cash inflows",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "cash_paid_for_goods_and_services": {
+      "type": "float64",
+      "description": "Cash paid for goods and services",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "cash_paid_to_and_on_behalf_of_employees": {
+      "type": "float64",
+      "description": "Cash paid to and on behalf of employees",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "cash_paid_for_taxes_and_levies": {
+      "type": "float64",
+      "description": "Cash paid for taxes and levies",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "net_increase_in_customer_loans_and_advances": {
+      "type": "float64",
+      "description": "Net increase in customer loans and advances",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "net_increase_in_deposits_placed_with_central_bank_and_banks": {
+      "type": "float64",
+      "description": "Net increase in deposits placed with central bank and banks",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "net_increase_in_interbank_funds_lent": {
+      "type": "float64",
+      "description": "Net increase in interbank funds lent",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "cash_paid_for_fees_and_commissions": {
+      "type": "float64",
+      "description": "Cash paid for fees and commissions",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "cash_paid_for_direct_insurance_claims": {
+      "type": "float64",
+      "description": "Cash paid for direct insurance claims",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "net_cash_paid_for_reinsurance": {
+      "type": "float64",
+      "description": "Net cash paid for reinsurance",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "cash_paid_for_policyholder_dividends": {
+      "type": "float64",
+      "description": "Cash paid for policyholder dividends",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "net_increase_in_held_for_trading_financial_assets": {
+      "type": "float64",
+      "description": "Net increase in held for trading financial assets",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "net_increase_in_operating_resale_agreements": {
+      "type": "float64",
+      "description": "Net increase in operating resale agreements",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "cash_paid_for_other_operating_activities": {
+      "type": "float64",
+      "description": "Cash paid for other operating activities",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "total_operating_cash_outflows": {
+      "type": "float64",
+      "description": "Total operating cash outflows",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "net_operating_cash_flow": {
+      "type": "float64",
+      "description": "经营活动产生的现金流量净额",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "cash_received_from_investment_disposals": {
+      "type": "float64",
+      "description": "Cash received from investment disposals",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "cash_received_from_investment_income": {
+      "type": "float64",
+      "description": "Cash received from investment income",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "net_cash_received_from_disposal_of_long_term_assets": {
+      "type": "float64",
+      "description": "Net cash received from disposal of long term assets",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "net_cash_received_from_disposal_of_businesses": {
+      "type": "float64",
+      "description": "Net cash received from disposal of businesses",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "cash_received_from_other_investing_activities": {
+      "type": "float64",
+      "description": "Cash received from other investing activities",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "total_investing_cash_inflows": {
+      "type": "float64",
+      "description": "Total investing cash inflows",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "cash_paid_for_long_term_assets": {
+      "type": "float64",
+      "description": "Cash paid for long term assets",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "cash_paid_for_investments": {
+      "type": "float64",
+      "description": "Cash paid for investments",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "net_cash_paid_for_acquisition_of_businesses": {
+      "type": "float64",
+      "description": "Net cash paid for acquisition of businesses",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "net_increase_in_pledged_loans": {
+      "type": "float64",
+      "description": "Net increase in pledged loans",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "net_increase_in_investing_resale_agreements": {
+      "type": "float64",
+      "description": "Net increase in investing resale agreements",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "cash_paid_for_other_investing_activities": {
+      "type": "float64",
+      "description": "Cash paid for other investing activities",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "total_investing_cash_outflows": {
+      "type": "float64",
+      "description": "Total investing cash outflows",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "net_investing_cash_flow": {
+      "type": "float64",
+      "description": "投资活动产生的现金流量净额",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "cash_received_from_capital_contributions": {
+      "type": "float64",
+      "description": "Cash received from capital contributions",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "cash_received_from_non_controlling_interests_in_subsidiaries": {
+      "type": "float64",
+      "description": "Cash received from non controlling interests in subsidiaries",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "cash_received_from_bond_issuance": {
+      "type": "float64",
+      "description": "Cash received from bond issuance",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "cash_received_from_borrowings": {
+      "type": "float64",
+      "description": "Cash received from borrowings",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "cash_received_from_issuing_other_equity_instruments": {
+      "type": "float64",
+      "description": "Cash received from issuing other equity instruments",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "net_increase_in_financing_repurchase_agreements": {
+      "type": "float64",
+      "description": "Net increase in financing repurchase agreements",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "cash_received_from_other_financing_activities": {
+      "type": "float64",
+      "description": "Cash received from other financing activities",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "total_financing_cash_inflows": {
+      "type": "float64",
+      "description": "Total financing cash inflows",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "cash_paid_for_debt_repayments": {
+      "type": "float64",
+      "description": "Cash paid for debt repayments",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "cash_paid_for_dividends_profit_distributions_and_interest": {
+      "type": "float64",
+      "description": "Cash paid for dividends profit distributions and interest",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "dividends_paid_to_non_controlling_interests_by_subsidiaries": {
+      "type": "float64",
+      "description": "Dividends paid to non controlling interests by subsidiaries",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "cash_paid_for_other_financing_activities": {
+      "type": "float64",
+      "description": "Cash paid for other financing activities",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "total_financing_cash_outflows": {
+      "type": "float64",
+      "description": "Total financing cash outflows",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "net_financing_cash_flow": {
+      "type": "float64",
+      "description": "筹资活动产生的现金流量净额",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "exchange_rate_effect_on_cash_and_cash_equivalents": {
+      "type": "float64",
+      "description": "Exchange rate effect on cash and cash equivalents",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "other_items_affecting_cash_and_cash_equivalents": {
+      "type": "float64",
+      "description": "Other items affecting cash and cash equivalents",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "net_increase_in_cash_and_cash_equivalents": {
+      "type": "float64",
+      "description": "现金及现金等价物净增加额",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "opening_cash_and_cash_equivalents": {
+      "type": "float64",
+      "description": "Opening cash and cash equivalents",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    },
+    "closing_cash_and_cash_equivalents": {
+      "type": "float64",
+      "description": "Closing cash and cash equivalents",
+      "nullable": true,
+      "unit": "元",
+      "group": "cashflow"
+    }
+  }
+}
