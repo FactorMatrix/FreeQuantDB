@@ -16,8 +16,8 @@ class GatewayPolicyTest {
         for (var name : java.util.List.of("storage_open", "storage_switch", "easytier_host_start", "catalog_import")) {
             var forwarded = policy.authorize(new GatewayPolicy.Request("/api/action/" + name, "localhost",
                     "http://localhost", null, null, "::1", true, false, true));
-            assertEquals(200, forwarded.status());
-            assertEquals(true, forwarded.capabilities(true).get("easytier_can_manage"));
+            assertEquals(404, forwarded.status());
+            assertEquals(false, forwarded.capabilities(true).get("easytier_can_manage"));
 
             var container = policy.authorize(new GatewayPolicy.Request("/api/action/" + name, "localhost",
                     "http://localhost", null, null, "::1", false, true, true));
@@ -29,6 +29,14 @@ class GatewayPolicyTest {
             assertEquals(200, lan.status());
             assertEquals(true, lan.capabilities(true).get("easytier_can_manage"));
         }
+    }
+
+    @Test
+    void rejectsUntrustedHostAndUnauthenticatedManagement() {
+        assertEquals(403, policy.authorize(new GatewayPolicy.Request("/", "example.invalid",
+                "http://example.invalid", null, null, "127.0.0.1", false, false, false)).status());
+        assertEquals(401, policy.authorize(new GatewayPolicy.Request("/api/action/storage_open", "192.168.1.2",
+                "http://192.168.1.2", null, null, "192.168.1.3", false, true, false)).status());
     }
 
     @Test

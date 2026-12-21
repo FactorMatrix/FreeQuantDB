@@ -1,11 +1,27 @@
 package org.freequantdb.security;
 
 import java.util.Map;
+import java.util.Set;
 import org.springframework.stereotype.Service;
 
 /** Shared by local API clients and the workbench. Transports supply socket facts, never authorization decisions. */
 @Service
 public class GatewayPolicy {
+
+    private static final Set<String> SENSITIVE = Set.of("local_delete", "local_delete_preview", "catalog_describe", "catalog_import");
+
+    private static boolean acceptedHost(String host) {
+        if (host == null || host.isBlank()) return false;
+        if (host.equalsIgnoreCase("localhost")) return true;
+        // Numeric addresses permit LAN and container access without trusting arbitrary DNS names.
+        if (host.indexOf(':') >= 0) return host.matches("[0-9a-fA-F:.]+") && host.contains(":");
+        String[] parts = host.split("\\.", -1);
+        if (parts.length != 4) return false;
+        for (String part : parts) {
+            if (!part.matches("[0-9]{1,3}") || Integer.parseInt(part) > 255) return false;
+        }
+        return true;
+    }
 
     public record Request(String path, String host, String base, String origin, String fetchSite,
                           String peer, boolean forwarded, boolean container, boolean authenticated) {}
@@ -24,6 +40,13 @@ public class GatewayPolicy {
         if (path == null || !path.startsWith("/") || path.contains("%") || path.contains(";")
                 || path.contains("//") || path.contains("/../") || path.contains("/./"))
             return denied(400, "Invalid request path");
+        if (!acceptedHost(request.host())) return denied(403, "Untrusted host");
+        if (request.forwarded() && !Boolean.parseBoolean(System.getenv("FQDB_TRUST_PROXY"))
+                && path.startsWith("/api/action/")) {
+            String action = path.substring("/api/action/".length()).replaceFirst("/+$", "");
+            if (action.startsWith("storage_") || action.startsWith("easytier_") || SENSITIVE.contains(action))
+                return new Access(404, Map.of("detail", "Not Found"), false, false, false);
+        }
         boolean local = true;
         String origin = request.origin();
         if (origin != null && !origin.isEmpty() && !origin.equals(request.base()))
