@@ -1,15 +1,32 @@
 {
   "schema_version": 1,
+  "groups": {
+    "identity": {
+      "label": "标识与日期"
+    },
+    "event": {
+      "label": "合约事件",
+      "groups": {
+        "lifecycle": {
+          "label": "挂牌与到期"
+        }
+      }
+    }
+  },
   "fields": {
     "instrument": {
       "type": "string",
       "description": "合约代码",
-      "nullable": false
+      "nullable": false,
+      "label": "合约代码",
+      "group": "identity"
     },
     "date": {
       "type": "date32",
       "description": "事件记录日期",
-      "nullable": false
+      "nullable": false,
+      "label": "事件归档日",
+      "group": "identity"
     },
     "events": {
       "type": "string",
@@ -18,8 +35,10 @@
       "nullable": false,
       "fields": {
         "listing": {
+          "label": "挂牌信息",
           "type": "object",
           "description": "合约挂牌信息",
+          "group": "event.lifecycle",
           "fields": {
             "listed_date": {
               "type": "string",
@@ -65,11 +84,15 @@
           }
         },
         "delisted_date": {
+          "label": "退市/到期日期",
           "type": "string",
           "logical_type": "date",
-          "description": "退市/到期日期"
+          "description": "退市/到期日期",
+          "group": "event.lifecycle"
         }
-      }
+      },
+      "label": "事件集合",
+      "group": "event"
     }
   }
 }

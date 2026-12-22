@@ -1,15 +1,43 @@
 {
   "schema_version": 1,
+  "groups": {
+    "identity": {
+      "label": "标识与日期"
+    },
+    "event": {
+      "label": "事件",
+      "groups": {
+        "lifecycle": {
+          "label": "上市退市"
+        },
+        "corporate_action": {
+          "label": "公司行为",
+          "groups": {
+            "dividend": {
+              "label": "现金分红"
+            },
+            "split": {
+              "label": "拆分折算"
+            }
+          }
+        }
+      }
+    }
+  },
   "fields": {
     "instrument": {
       "type": "string",
       "description": "基金代码",
-      "nullable": false
+      "nullable": false,
+      "label": "基金代码",
+      "group": "identity"
     },
     "date": {
       "type": "date32",
       "description": "事件记录日期",
-      "nullable": false
+      "nullable": false,
+      "label": "事件归档日",
+      "group": "identity"
     },
     "events": {
       "type": "string",
@@ -18,8 +46,10 @@
       "nullable": false,
       "fields": {
         "listing": {
+          "label": "上市信息",
           "type": "object",
           "description": "上市信息",
+          "group": "event.lifecycle",
           "fields": {
             "listed_date": {
               "type": "string",
@@ -42,13 +72,17 @@
           }
         },
         "delisted_date": {
+          "label": "退市日期",
           "type": "string",
           "logical_type": "date",
-          "description": "退市日期"
+          "description": "退市日期",
+          "group": "event.lifecycle"
         },
         "dividend": {
+          "label": "分红",
           "type": "object",
-          "description": "分红事件",
+          "description": "基金现金分红事件",
+          "group": "event.corporate_action.dividend",
           "fields": {
             "dividend_cash_before_tax": {
               "type": "number",
@@ -58,22 +92,22 @@
             "round_lot": {
               "type": "number",
               "description": "分红基数",
-              "unit": "股"
+              "unit": "份"
             },
             "book_closure_date": {
               "type": "string",
               "logical_type": "date",
-              "description": "股权登记日"
+              "description": "权益登记日"
             },
             "ex_dividend_date": {
               "type": "string",
               "logical_type": "date",
-              "description": "除权除息日"
+              "description": "除息日"
             },
             "payable_date": {
               "type": "string",
               "logical_type": "date",
-              "description": "派息日"
+              "description": "红利发放日"
             },
             "effective_date": {
               "type": "string",
@@ -83,6 +117,8 @@
           }
         },
         "split": {
+          "label": "拆分折算",
+          "group": "event.corporate_action.split",
           "type": "object",
           "description": "拆分/送转事件",
           "fields": {
@@ -100,7 +136,9 @@
             }
           }
         }
-      }
+      },
+      "label": "事件集合",
+      "group": "event"
     }
   }
 }
