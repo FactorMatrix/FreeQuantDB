@@ -1,0 +1,13 @@
+{
+  "data_days": 1,
+  "instruments": 1,
+  "rows": 1,
+  "end_date": "2005-12-31",
+  "start_date": "2005-01-01",
+  "daily_rows": {
+    "2005-02-23": 1
+  },
+  "size_bytes": 1620,
+  "sha256": "fedb75c312c4575d6b99535437420b30556999e4a34f27c0b4527eea444f863c",
+  "magnet": "magnet:?xt=urn:btih:872bbcc0e57084592117b0894d1bcc7e02ce4d9f&dn=2005.parquet"
+}

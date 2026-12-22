@@ -1,0 +1,13 @@
+{
+  "data_days": 1,
+  "instruments": 1,
+  "rows": 1,
+  "end_date": "2008-12-31",
+  "start_date": "2008-01-01",
+  "daily_rows": {
+    "2008-11-14": 1
+  },
+  "size_bytes": 1825,
+  "sha256": "0106cbe97cc81693ccc521d4c3fa4a5d81015f6e54f6dc3b1491e6b6c34aaec3",
+  "magnet": "magnet:?xt=urn:btih:5e9f2afd3752aabdfaa274f011b577c359814217&dn=2008.parquet"
+}

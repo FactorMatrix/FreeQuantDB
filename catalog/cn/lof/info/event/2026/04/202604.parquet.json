@@ -1,0 +1,16 @@
+{
+  "data_days": 4,
+  "instruments": 4,
+  "rows": 4,
+  "end_date": "2026-04-30",
+  "start_date": "2026-04-01",
+  "daily_rows": {
+    "2026-04-10": 1,
+    "2026-04-13": 1,
+    "2026-04-16": 1,
+    "2026-04-23": 1
+  },
+  "size_bytes": 1924,
+  "sha256": "16ad04cc533f6f32ab8d658d03e0c24b443d3a33ad613e2458345c0ec3b571b0",
+  "magnet": "magnet:?xt=urn:btih:ffeae13763172af0f5ce303ba73595b8c290c22f&dn=202604.parquet"
+}

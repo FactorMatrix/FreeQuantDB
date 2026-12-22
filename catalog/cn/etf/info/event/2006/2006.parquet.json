@@ -1,0 +1,18 @@
+{
+  "data_days": 6,
+  "instruments": 4,
+  "rows": 6,
+  "end_date": "2006-12-31",
+  "start_date": "2006-01-01",
+  "daily_rows": {
+    "2006-04-24": 1,
+    "2006-05-13": 1,
+    "2006-05-18": 1,
+    "2006-09-05": 1,
+    "2006-11-11": 1,
+    "2006-11-18": 1
+  },
+  "size_bytes": 1973,
+  "sha256": "bfa8e7e3528b20e1b21075072accff8ad26bda1b7dccb0c47ebbef373dd285fd",
+  "magnet": "magnet:?xt=urn:btih:3cfc414a411a96e3207fac2c6b3e91b93f478254&dn=2006.parquet"
+}

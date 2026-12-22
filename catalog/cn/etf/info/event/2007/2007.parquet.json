@@ -1,0 +1,14 @@
+{
+  "data_days": 2,
+  "instruments": 2,
+  "rows": 2,
+  "end_date": "2007-12-31",
+  "start_date": "2007-01-01",
+  "daily_rows": {
+    "2007-01-18": 1,
+    "2007-07-07": 1
+  },
+  "size_bytes": 1825,
+  "sha256": "762fe13e787c5c8f44c4e6f6eef1568e39e3bcd0c9a17b8d0ecee39f9e9874c0",
+  "magnet": "magnet:?xt=urn:btih:ad0cb587077dfc4b5178c016291d0f7260ffaed6&dn=2007.parquet"
+}

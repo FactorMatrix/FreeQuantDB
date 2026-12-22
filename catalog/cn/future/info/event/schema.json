@@ -1,0 +1,75 @@
+{
+  "schema_version": 1,
+  "fields": {
+    "instrument": {
+      "type": "string",
+      "description": "合约代码",
+      "nullable": false
+    },
+    "date": {
+      "type": "date32",
+      "description": "事件记录日期",
+      "nullable": false
+    },
+    "events": {
+      "type": "string",
+      "logical_type": "json",
+      "description": "期货合约事件",
+      "nullable": false,
+      "fields": {
+        "listing": {
+          "type": "object",
+          "description": "合约挂牌信息",
+          "fields": {
+            "listed_date": {
+              "type": "string",
+              "logical_type": "date",
+              "description": "挂牌日期"
+            },
+            "maturity_date": {
+              "type": "string",
+              "logical_type": "date",
+              "description": "最后交易日/到期日"
+            },
+            "start_delivery_date": {
+              "type": "string",
+              "logical_type": "date",
+              "description": "交割开始日"
+            },
+            "end_delivery_date": {
+              "type": "string",
+              "logical_type": "date",
+              "description": "交割结束日"
+            },
+            "underlying_symbol": {
+              "type": "string",
+              "description": "品种代码"
+            },
+            "product": {
+              "type": "string",
+              "description": "期货类别（Commodity / Index / Government）"
+            },
+            "contract_multiplier": {
+              "type": "number",
+              "description": "合约乘数"
+            },
+            "margin_rate": {
+              "type": "number",
+              "description": "基准保证金比例"
+            },
+            "round_lot": {
+              "type": "number",
+              "description": "最小交易单位",
+              "unit": "手"
+            }
+          }
+        },
+        "delisted_date": {
+          "type": "string",
+          "logical_type": "date",
+          "description": "退市/到期日期"
+        }
+      }
+    }
+  }
+}
