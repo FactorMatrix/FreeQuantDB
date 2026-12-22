@@ -38,7 +38,7 @@ public class CatalogManifest {
                     "size_bytes",
                     "daily_rows");
     private static final Set<String> PACKAGE_OPTIONAL =
-            Set.of("instruments", "magnet", "sha256", "row_date_runs", "rollup");
+            Set.of("instruments", "magnet", "sha256", "row_date_runs", "row_date_order", "rollup");
 
     @SdkOperation("manifest.scope")
     public Object manifestScope(Map<String, Object> a) {
@@ -611,6 +611,11 @@ public class CatalogManifest {
         require(
                 positive > 0 && dataDays.equals(BigInteger.valueOf(positive)) && rows.equals(total),
                 "Package daily_rows must match its data_days and rows statistics");
+        if (p.containsKey("row_date_order")) {
+            require(
+                    ArchiveRowIndex.ROW_DATE_ORDER_DAILY_ROWS.equals(p.get("row_date_order")),
+                    "Unsupported row_date_order: " + p.get("row_date_order"));
+        }
         if (p.containsKey("row_date_runs")) {
             var runTotals = validateRowDateRuns(p.get("row_date_runs"), range, rows);
             require(

@@ -171,6 +171,7 @@ def _catalog_frame(plan):
     """Apply the JVM's verified file and date selection without converting arbitrary values to JSON."""
     import pyarrow.compute as pc
     import pyarrow.parquet as pq
+    from fqdb.catalog.row_order import day_group_slices, single_positive_day
 
     descriptor = plan["descriptor"]
     key = descriptor.get("instrument")
@@ -182,6 +183,12 @@ def _catalog_frame(plan):
     columns = list(dict.fromkeys([c for c in (key, time, *plan["fields"]) if c]))
     tables = []
     for item in plan["files"]:
+        row_meta = {
+            "row_date_runs": item.get("row_date_runs") if item.get("row_date_runs") is not None else item.get("rowDateRuns"),
+            "row_date_order": item.get("row_date_order") if item.get("row_date_order") is not None else item.get("rowDateOrder"),
+            "daily_rows": item.get("daily_rows") if item.get("daily_rows") is not None else item.get("dailyRows"),
+        }
+        wanted_days = set(item["days"])
         with open(item["path"], "rb") as stream:
             def check_stamp():
                 stat = os.fstat(stream.fileno())
@@ -189,22 +196,42 @@ def _catalog_frame(plan):
                     raise MissingDataError("Catalog package changed during read")
 
             check_stamp()
-            table = pq.ParquetFile(stream).read(columns=columns)
-            check_stamp()
-        wanted_days = set(item["days"])
+            parquet = pq.ParquetFile(stream)
+            group_counts = [parquet.metadata.row_group(i).num_rows for i in range(parquet.num_row_groups)]
+            try:
+                slices = day_group_slices(row_meta, wanted_days, group_counts)
+            except ValueError as exc:
+                raise MissingDataError(str(exc)) from exc
+            if slices is not None:
+                # Priority 1 (row_date_runs) or Priority 2 (row_date_order == "daily_rows"):
+                # slice physically by archive-date row offsets BEFORE instrument or time filters.
+                parts = []
+                for group_idx, local_start, count in slices:
+                    part = parquet.read_row_group(group_idx, columns=columns)
+                    if local_start != 0 or count != group_counts[group_idx]:
+                        part = part.slice(local_start, count)
+                    parts.append(part)
+                check_stamp()
+                if not parts:
+                    continue
+                table = parts[0] if len(parts) == 1 else pa.concat_tables(parts)
+                explicit_order = True
+            else:
+                table = parquet.read(columns=columns)
+                check_stamp()
+                explicit_order = False
         mask = None
-        if item.get("row_date_runs") is not None:
-            keep = []
-            for day_str, count in item["row_date_runs"]:
-                keep.extend([day_str in wanted_days] * count)
-            if len(keep) != table.num_rows:
-                raise MissingDataError("row_date_runs 行数与 Parquet 实际行数不一致")
-            mask = pa.array(keep, type=pa.bool_())
-        elif time:
-            times = table[time]
-            local = pc.local_timestamp(times) if pa.types.is_timestamp(times.type) else times
-            dates = pc.cast(local, pa.date32())
-            mask = pc.is_in(dates, value_set=pc.cast(pa.array(item["days"]), pa.date32()))
+        if not explicit_order:
+            static_day = None if time else single_positive_day(row_meta)
+            if time:
+                # Priority 3: derive archive date from time_column.
+                times = table[time]
+                local = pc.local_timestamp(times) if pa.types.is_timestamp(times.type) else times
+                dates = pc.cast(local, pa.date32())
+                mask = pc.is_in(dates, value_set=pc.cast(pa.array(item["days"]), pa.date32()))
+            elif static_day is not None and static_day not in wanted_days:
+                # Priority 4: single-day static snapshot outside requested days.
+                continue
         if time:
             times = table[time]
             for bound, compare in ((plan.get("start"), pc.greater_equal), (plan.get("end"), pc.less_equal)):

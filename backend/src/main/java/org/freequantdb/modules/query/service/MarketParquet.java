@@ -92,6 +92,11 @@ final class MarketParquet implements AutoCloseable {
 
     int groups() { return reader.getRowGroups().size(); }
     long rows(int group) { return reader.getRowGroups().get(group).getRowCount(); }
+    List<Long> groupRowCounts() {
+        var counts = new ArrayList<Long>(reader.getRowGroups().size());
+        for (var block : reader.getRowGroups()) counts.add(block.getRowCount());
+        return counts;
+    }
 
     boolean oneDay(int group, long day) {
         var stats = statistics(group, "trading_date");

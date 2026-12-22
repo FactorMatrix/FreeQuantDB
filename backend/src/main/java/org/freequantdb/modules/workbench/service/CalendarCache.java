@@ -47,7 +47,7 @@ final class CalendarCache {
     private static final Pattern IDENTITY = Pattern.compile("[0-9a-f]{40}");
     private static final List<String> STATS = List.of("rows", "data_days", "size_bytes");
     private static final Set<String> PUBLISHED = Set.of("start_date", "end_date", "rows", "instruments",
-            "data_days", "trading_days", "size_bytes", "daily_rows", "row_date_runs", "magnet", "sha256", "rollup", "scope", "dataset",
+            "data_days", "trading_days", "size_bytes", "daily_rows", "row_date_runs", "row_date_order", "magnet", "sha256", "rollup", "scope", "dataset",
             "market", "asset", "data_type", "frequency", "path", "period", "period_kind", "file", "data_file",
             "info_hash", "magnet_status", "magnet_error", "local_status", "status");
     private static final TypeReference<List<Map<String, Object>>> ROWS = new TypeReference<>() {};
@@ -130,6 +130,8 @@ final class CalendarCache {
                 || !(row.get("daily_rows") instanceof Map<?, ?> daily) || daily.isEmpty() || daily.size() > 366
                 || !daily.entrySet().stream().allMatch(day -> day.getKey() instanceof String date
                         && date.length() == 10 && integer(day.getValue(), 0))) return false;
+        if (row.containsKey("row_date_order") && row.get("row_date_order") != null
+                && !org.freequantdb.modules.catalog.model.ArchiveRowIndex.ROW_DATE_ORDER_DAILY_ROWS.equals(row.get("row_date_order"))) return false;
         var hash = row.get("info_hash");
         return switch (String.valueOf(row.get("magnet_status"))) {
             case "available" -> hash instanceof String text && IDENTITY.matcher(text).matches();

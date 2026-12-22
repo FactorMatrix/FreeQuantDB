@@ -76,7 +76,6 @@ public final class MarketDefinitions {
         var current = AuditCoverage.map(schema.get("fields"));
         var selected = new java.util.HashMap<String,Object>();
         selected.put("active",schema.get("active_frequency"));
-        selected.put("daily",current.containsKey("trading_date"));
         selected.put("frequencies",schema.get("frequencies"));
         selected.put("requested",frequency);
         var fields = frequency.equals(schemaFrequency(selected)) ? current
@@ -171,8 +170,18 @@ public final class MarketDefinitions {
     @SdkOperation("schema.frequency")
     public Object schemaFrequency(Map<String, Object> args) {
         String active = (String) args.get("active");
-        String frequency = active != null && !active.isEmpty() ? active : Boolean.TRUE.equals(args.get("daily")) ? "1d" : "1m";
-        if (args.containsKey("requested") && !((List<?>) args.get("frequencies")).contains(args.get("requested")))
+        String frequency;
+        if (active != null && !active.isEmpty()) {
+            frequency = active;
+        } else if (args.get("frequencies") instanceof List<?> list && !list.isEmpty() && list.get(0) instanceof String first) {
+            frequency = first;
+        } else if (args.get("requested") instanceof String req && !req.isEmpty()) {
+            frequency = req;
+        } else {
+            throw new IllegalArgumentException("Dataset schema must declare active_frequency or frequencies");
+        }
+        if (args.containsKey("requested") && args.get("requested") != null
+                && !((List<?>) args.get("frequencies")).contains(args.get("requested")))
             throw new IllegalArgumentException("Frequency not declared in dataset: " + args.get("requested"));
         return frequency;
     }

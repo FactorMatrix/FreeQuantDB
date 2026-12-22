@@ -81,7 +81,7 @@ class Dataset:
         return dataset_parts(self.id)[2]
 
     def fields_for(self, frequency):
-        current = _frequency(self.active_frequency, "trading_date" in self.fields, tuple(self.frequencies), frequency)
+        current = _frequency(self.active_frequency, False, tuple(self.frequencies), frequency)
         from .market import market_fields
 
         if frequency == current:
@@ -89,7 +89,7 @@ class Dataset:
         return dict(self.frequency_fields.get(frequency) or market_fields(frequency, asset=self.asset))
 
     def _current_frequency(self):
-        return _frequency(self.active_frequency, "trading_date" in self.fields)
+        return _frequency(self.active_frequency, False, tuple(self.frequencies))
 
     def for_frequency(self, frequency):
         fields = self.fields_for(frequency)

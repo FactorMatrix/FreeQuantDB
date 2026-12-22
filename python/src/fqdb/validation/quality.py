@@ -98,7 +98,7 @@ def _frame(frame, schema, trading_date, trading_dates, check_units, mode, root):
            "column": frame.get("trading_date")}.get(source)
     data = _cast(frame, schema)
     table = pa.Table.from_pandas(data, schema=arrow_schema(schema), preserve_index=False).replace_schema_metadata(None)
-    frequency = schema.active_frequency or ("1d" if "trading_date" in schema.fields else "1m")
+    frequency = schema.active_frequency or schema.frequencies[0]
     names = ("id", "fields", "frequency_fields", "frequencies", "active_frequency", "timezone")
     if mode != "normalize":
         names += ("rules", "units", "units_confirmed", "calendars", "sessions")

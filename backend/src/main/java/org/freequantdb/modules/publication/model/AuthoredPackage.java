@@ -8,6 +8,7 @@ import org.freequantdb.modules.storage.service.SnapshotFiles;
 import org.freequantdb.infrastructure.metainfo.TorrentJobs;
 import org.freequantdb.infrastructure.metainfo.TorrentValidation;
 import org.freequantdb.common.SdkOperation;
+import org.freequantdb.modules.catalog.model.ArchiveRowIndex;
 import org.freequantdb.modules.catalog.model.CatalogManifest;
 import org.freequantdb.modules.workbench.service.CatalogEdits;
 import org.freequantdb.modules.catalog.service.CatalogPresentation;
@@ -102,8 +103,38 @@ public class AuthoredPackage {
         Path source = Path.of((String)args.get("source"));
         if (!Files.isRegularFile(source)) throw new IllegalArgumentException("Supply an existing standardized input Parquet file");
         Files.copy(source, content);
+        boolean dailyRowsOrder = ArchiveRowIndex.ROW_DATE_ORDER_DAILY_ROWS.equals(args.get(ArchiveRowIndex.ROW_DATE_ORDER_KEY));
+        if (args.containsKey(ArchiveRowIndex.ROW_DATE_ORDER_KEY) && args.get(ArchiveRowIndex.ROW_DATE_ORDER_KEY) != null && !dailyRowsOrder) {
+            throw new IllegalArgumentException("Unsupported row_date_order: " + args.get(ArchiveRowIndex.ROW_DATE_ORDER_KEY));
+        }
+        Map<String, Object> suppliedDaily = null;
+        Map<String, Object> rowOrderDesc = null;
+        var approvedEmpty = new LinkedHashSet<String>();
+        var range = CatalogManifest.bounds(period);
+        if (dailyRowsOrder) {
+            Object rawDaily = args.get("daily_rows");
+            if (rawDaily instanceof Map<?, ?> map && !map.isEmpty()) {
+                suppliedDaily = new LinkedHashMap<>();
+                for (var row : map.entrySet()) {
+                    String day = String.valueOf(row.getKey());
+                    suppliedDaily.put(day, row.getValue());
+                    if (row.getValue() instanceof Number n && n.longValue() == 0) {
+                        approvedEmpty.add(day);
+                    }
+                }
+            } else if (period.length() == 8) {
+                long totalRows;
+                try (var reader = org.freequantdb.infrastructure.parquet.ParquetAccess.open(content)) {
+                    totalRows = reader.getRecordCount();
+                }
+                suppliedDaily = Map.of(range.start().toString(), totalRows);
+            } else {
+                throw new IllegalArgumentException("row_date_order='daily_rows' requires daily_rows for multi-day packages");
+            }
+            rowOrderDesc = Map.of(ArchiveRowIndex.ROW_DATE_ORDER_KEY, ArchiveRowIndex.ROW_DATE_ORDER_DAILY_ROWS, "daily_rows", suppliedDaily);
+        }
         var stats = parquet.statistics(content, PublicationPolicy.list(index,"fields"), (String)index.get("instrument_column"),
-                (String)index.get("time_column"), market.usesMinuteIndex(index));
+                (String)index.get("time_column"), market.usesMinuteIndex(index), rowOrderDesc);
         var torrent = TorrentJobs.create(content, 256 * 1024, (String)args.get("creator"));
         String magnet = (String)torrents.torrentMakeMagnet(Map.of("identity", torrent.identity(),
                 "name", content.getFileName().toString(), "trackers", List.of()));
@@ -112,14 +143,15 @@ public class AuthoredPackage {
         entry.put("size", size);
         var receipt = mirrors.receipt(root, SnapshotFiles.immutable(root, entry), "authored");
         var previous = CatalogPresentation.object(CatalogPresentation.object(receipt,"package"),"daily_rows");
-        var empty = previous.entrySet().stream().filter(e -> e.getValue() instanceof Number n && n.longValue() == 0)
-                .map(Map.Entry::getKey).toList();
+        previous.entrySet().stream().filter(e -> e.getValue() instanceof Number n && n.longValue() == 0)
+                .map(Map.Entry::getKey).forEach(approvedEmpty::add);
+        var empty = new ArrayList<>(approvedEmpty);
         var published = new LinkedHashMap<>(CatalogPresentation.object(stats,"statistics"));
-        var range = CatalogManifest.bounds(period);
         published.put("start_date", range.start().toString());
         published.put("end_date", range.end().toString());
         published.put("daily_rows", policy.publicationCounts(Map.of("counts", stats.get("counts"), "index", index,
                 "first", entry.get("start_date"), "last", entry.get("end_date"), "approved_empty", empty)));
+        if (dailyRowsOrder) published.put(ArchiveRowIndex.ROW_DATE_ORDER_KEY, ArchiveRowIndex.ROW_DATE_ORDER_DAILY_ROWS);
         published.put("size_bytes", size);
         published.put("sha256", HexFormat.of().formatHex(FileOperations.digest(content)));
         published.put("magnet", magnet);

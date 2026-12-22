@@ -2,6 +2,7 @@ package org.freequantdb.modules.query.service;
 
 import java.util.concurrent.CompletableFuture;
 
+import org.freequantdb.modules.catalog.model.ArchiveRowIndex;
 import org.freequantdb.modules.market.service.MarketCoverage;
 import org.freequantdb.modules.market.service.MinuteDayIndex;
 
@@ -20,9 +21,11 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableMap;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
@@ -56,10 +59,53 @@ public class MarketReadService {
     @PreDestroy void close() { readers.shutdownNow(); }
 
     public record GroupsRequest(String path, Map<String, String> fields, String timezone, String frequency,
-                         String first, String last, String from, String to) {}
+                         String first, String last, String from, String to,
+                         Map<String, Object> descriptor) {
+        public GroupsRequest(String path, Map<String, String> fields, String timezone, String frequency,
+                             String first, String last, String from, String to) {
+            this(path, fields, timezone, frequency, first, last, from, to, null);
+        }
+    }
 
     public Map<String, Object> groups(GroupsRequest in) throws IOException {
         try (var file = MarketParquet.open(Path.of(in.path()), in.fields(), in.timezone())) {
+            var counts = file.groupRowCounts();
+            long totalRows = 0;
+            for (long c : counts) totalRows += c;
+            if (ArchiveRowIndex.hasExplicitRowOrder(in.descriptor())) {
+                NavigableMap<String, List<ArchiveRowIndex.RowSpan>> spans;
+                try {
+                    spans = ArchiveRowIndex.resolveRowSpans(in.descriptor(), totalRows);
+                } catch (IllegalArgumentException malformed) {
+                    throw new IOException(malformed.getMessage(), malformed);
+                }
+                var aligned = ArchiveRowIndex.alignedRowGroups(spans, counts);
+                if (aligned != null) {
+                    var selected = new java.util.TreeMap<String, List<Integer>>();
+                    aligned.forEach((day, indexes) -> {
+                        if (in.from().compareTo(day) <= 0 && day.compareTo(in.to()) <= 0) {
+                            selected.put(day, indexes);
+                        }
+                    });
+                    return Map.of("groups", selected, "row_order",
+                            ArchiveRowIndex.usesDailyRowsOrder(in.descriptor()) ? "daily_rows" : "row_date_runs");
+                }
+                var groupsByDay = new java.util.TreeMap<String, List<Integer>>();
+                var slicesByDay = new java.util.TreeMap<String, List<ArchiveRowIndex.GroupSlice>>();
+                for (String day : spans.keySet()) {
+                    if (in.from().compareTo(day) <= 0 && day.compareTo(in.to()) <= 0) {
+                        var daySlices = ArchiveRowIndex.slicesForDays(spans, Set.of(day), counts);
+                        if (!daySlices.isEmpty()) {
+                            slicesByDay.put(day, daySlices);
+                            var distinct = new LinkedHashSet<Integer>();
+                            for (var slice : daySlices) distinct.add(slice.group());
+                            groupsByDay.put(day, List.copyOf(distinct));
+                        }
+                    }
+                }
+                return Map.of("groups", groupsByDay, "slices", slicesByDay, "row_order",
+                        ArchiveRowIndex.usesDailyRowsOrder(in.descriptor()) ? "daily_rows" : "row_date_runs");
+            }
             if (in.frequency().equals("1d")) return Map.of("groups", file.dailyGroups(in.from(), in.to()));
             String raw = file.minuteDays();
             if (raw == null) return Map.of("unindexed", true);
@@ -79,7 +125,13 @@ public class MarketReadService {
     }
 
     record TradingDay(String date, String path, String file, List<Integer> groups, boolean sparse,
-                      Map<String, Map<String, Object>> declared) {}
+                      Map<String, Map<String, Object>> declared,
+                      List<ArchiveRowIndex.GroupSlice> slices) {
+        TradingDay(String date, String path, String file, List<Integer> groups, boolean sparse,
+                   Map<String, Map<String, Object>> declared) {
+            this(date, path, file, groups, sparse, declared, null);
+        }
+    }
 
     record ReadRequest(List<TradingDay> days, String frequency, Map<String, String> fields, String timezone,
                        List<String> selected, List<String> symbols, boolean all, boolean partial,
@@ -116,6 +168,48 @@ public class MarketReadService {
                 validateGroups(day, file);
                 var counts = new HashMap<String, Long>();
                 var seen = new HashSet<String>();
+                if (day.slices() != null) {
+                    var sliceByGroup = new LinkedHashMap<Integer, List<ArchiveRowIndex.GroupSlice>>();
+                    for (var slice : day.slices()) {
+                        if (slice.group() < 0 || slice.group() >= file.groups()) {
+                            throw new IOException("Invalid slice row group: " + day.file() + ", " + day.date());
+                        }
+                        sliceByGroup.computeIfAbsent(slice.group(), ignored -> new ArrayList<>()).add(slice);
+                    }
+                    for (var entry : sliceByGroup.entrySet()) {
+                        int group = entry.getKey();
+                        if (!file.matchInstrument(group, state.symbols)) continue;
+                        var groupSlices = entry.getValue();
+                        boolean wholeGroup = groupSlices.size() == 1
+                                && groupSlices.get(0).localStart() == 0
+                                && groupSlices.get(0).rowCount() == file.rows(group);
+                        boolean filterDay = day.sparse() && daily && !file.oneDay(group, epoch);
+                        if (wholeGroup && fast && !filterDay && !timeFilter && state.offset >= file.rows(group)) {
+                            state.offset -= file.rows(group);
+                            continue;
+                        }
+                        var projection = new LinkedHashSet<>(selected);
+                        if (filterDay || timeFilter) projection.add(time);
+                        var columns = List.copyOf(projection);
+                        arrow.project(columns);
+                        int timeColumn = columns.indexOf(time), instrument = columns.indexOf("instrument");
+                        boolean[] keep = wholeGroup ? null : ArchiveRowIndex.groupMask(groupSlices, Math.toIntExact(file.rows(group)));
+                        try (var scan = file.scan(group, columns)) {
+                            state.groupsRead++;
+                            for (long i = 0; i < scan.size(); i++) {
+                                var row = scan.next();
+                                if (keep != null && !keep[(int) i]) continue;
+                                state.rowsRead++;
+                                if (state.accept(row, day, epoch, timeColumn, instrument, filterDay, seen, counts, arrow))
+                                    break;
+                            }
+                        }
+                        if (fast && state.hasMore) break;
+                    }
+                    if (!fast) state.audit(day, counts);
+                    if (fast && state.hasMore) break;
+                    continue;
+                }
                 for (int group : day.groups()) {
                     if (!file.matchInstrument(group, state.symbols)) continue;
                     boolean filterDay = day.sparse() && daily && !file.oneDay(group, epoch);

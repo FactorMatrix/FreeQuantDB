@@ -340,4 +340,67 @@ public class LocalCatalogFiles {
         }
         return Arrays.asList(index, packages, latest == null || latest.isEmpty() ? null : latest);
     }
+
+    /**
+     * Find the closest positive archive days strictly before {@code startCal} and strictly after
+     * {@code endCal} by walking the scope's package descriptors across weekend, holiday, month,
+     * and year boundaries. Never assumes a fixed +1 calendar day offset.
+     */
+    public Map<String, String> neighborArchiveDays(
+            Path root, String scope, String primary, String startCal, String endCal)
+            throws IOException {
+        var result = new LinkedHashMap<String, String>();
+        var allPaths = paths(root, scope, ".parquet.json");
+        if (allPaths.isEmpty()) return result;
+        String prev = null;
+        String next = null;
+        // Walk sorted descriptor paths; stop early when next is resolved.
+        // Package natural periods are disjoint and ordered by path.
+        var periodEntries = new ArrayList<Map.Entry<String, String>>(allPaths.size());
+        for (String p : allPaths) {
+            String period = p.substring(p.lastIndexOf('/') + 1, p.length() - 13);
+            var b = CatalogManifest.bounds(period);
+            periodEntries.add(Map.entry(b.start() + ".." + b.end(), p));
+        }
+        periodEntries.sort(Map.Entry.comparingByKey());
+        if (startCal != null) {
+            for (int i = periodEntries.size() - 1; i >= 0; i--) {
+                var bounds = periodEntries.get(i).getKey().split("\\.\\.");
+                if (bounds[0].compareTo(startCal) >= 0) continue;
+                try {
+                    var pkg = packageFile(root, periodEntries.get(i).getValue());
+                    var daily = object(pkg, "daily_rows");
+                    for (var e : daily.entrySet()) {
+                        if (((Number) e.getValue()).longValue() > 0
+                                && e.getKey().compareTo(startCal) < 0
+                                && (prev == null || e.getKey().compareTo(prev) > 0)) {
+                            prev = e.getKey();
+                        }
+                    }
+                    if (prev != null) break;
+                } catch (NoSuchFileException | IllegalArgumentException ignored) { /* Skip concurrently removed/invalid. */ }
+            }
+        }
+        if (endCal != null) {
+            for (var entry : periodEntries) {
+                var bounds = entry.getKey().split("\\.\\.");
+                if (bounds[1].compareTo(endCal) <= 0) continue;
+                try {
+                    var pkg = packageFile(root, entry.getValue());
+                    var daily = object(pkg, "daily_rows");
+                    for (var e : daily.entrySet()) {
+                        if (((Number) e.getValue()).longValue() > 0
+                                && e.getKey().compareTo(endCal) > 0
+                                && (next == null || e.getKey().compareTo(next) < 0)) {
+                            next = e.getKey();
+                        }
+                    }
+                    if (next != null) break;
+                } catch (NoSuchFileException | IllegalArgumentException ignored) { /* Skip concurrently removed/invalid. */ }
+            }
+        }
+        if (prev != null) result.put("prev", prev);
+        if (next != null) result.put("next", next);
+        return result;
+    }
 }

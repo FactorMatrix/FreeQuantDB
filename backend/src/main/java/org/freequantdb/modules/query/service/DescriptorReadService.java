@@ -1,5 +1,8 @@
 package org.freequantdb.modules.query.service;
 
+import org.freequantdb.modules.catalog.model.ArchiveRowIndex;
+import org.freequantdb.modules.catalog.model.CatalogManifest;
+import org.freequantdb.modules.catalog.service.LocalCatalogFiles;
 import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
 import org.freequantdb.infrastructure.parquet.ArrowFieldLabels;
 import org.freequantdb.infrastructure.parquet.ParquetAccess;
@@ -39,20 +42,31 @@ import java.util.concurrent.TimeUnit;
 @Service
 public class DescriptorReadService {
     private final InventoryQueryStorage inventory;
+    private final LocalCatalogFiles catalog;
 
-    public DescriptorReadService(InventoryQueryStorage inventory) {
+    public DescriptorReadService(InventoryQueryStorage inventory, LocalCatalogFiles catalog) {
         this.inventory = inventory;
+        this.catalog = catalog;
     }
 
     record Descriptor(List<String> fields, String instrument, String time) {}
     record Evidence(String root, String file, String identity, Long size, Long modified, String sha256, boolean changed) {}
-    record Package(Evidence evidence, Set<LocalDate> days) {}
+    record Package(Evidence evidence, Set<LocalDate> days, Map<String, Object> rowDescriptor) {
+        Package(Evidence evidence, Set<LocalDate> days) {
+            this(evidence, days, null);
+        }
+    }
     record Query(Descriptor descriptor, List<Package> packages, Set<String> instruments, List<String> selected,
                  String start, String end, int limit, long offset) {}
     record Instruments(Descriptor descriptor, Evidence evidence, List<String> known) {}
     record Schemas(Descriptor descriptor, String root, List<String> files) {}
 
-    record VerifiedFile(String path, long size, long modified, Set<String> days) {}
+    record VerifiedFile(String path, long size, long modified, Set<String> days,
+                        List<List<Object>> rowDateRuns, String rowDateOrder, Map<String, Long> dailyRows) {
+        VerifiedFile(String path, long size, long modified, Set<String> days) {
+            this(path, size, modified, days, null, null, null);
+        }
+    }
     record ArrowPlan(Descriptor descriptor, List<VerifiedFile> files, List<String> fields,
                      Set<String> instruments, String start, String end) {}
 
@@ -81,9 +95,10 @@ public class DescriptorReadService {
             var file = active.get(entry.getKey());
             if (file == null) throw new IOException("Package changed during query planning");
             var evidence = new Evidence(root.toString(),file.path(),entry.getKey(),file.size(),file.modified(),null,false);
+            var pkgDescriptor = lookupPackageDescriptor(root, file.path(), entry.getKey());
             if (records) {
                 packages.add(new Package(evidence,entry.getValue().stream().map(LocalDate::parse)
-                        .collect(java.util.stream.Collectors.toSet())));
+                        .collect(java.util.stream.Collectors.toSet()), pkgDescriptor));
                 continue;
             }
             // Removing a staging hard link changes ctime. Repeat verification once on
@@ -100,7 +115,18 @@ public class DescriptorReadService {
                 }
                 break;
             }
-            files.add(new VerifiedFile(immutable.toString(),file.size(),file.modified(),entry.getValue()));
+            var runs = pkgDescriptor != null && pkgDescriptor.get("row_date_runs") instanceof List<?> list
+                    ? (List<List<Object>>) list : null;
+            var order = pkgDescriptor != null && pkgDescriptor.get("row_date_order") instanceof String s ? s : null;
+            Map<String, Long> dailyRows = null;
+            if (pkgDescriptor != null && pkgDescriptor.get("daily_rows") instanceof Map<?, ?> rawDaily) {
+                dailyRows = new LinkedHashMap<>();
+                for (var row : rawDaily.entrySet()) {
+                    dailyRows.put(String.valueOf(row.getKey()), ((Number) row.getValue()).longValue());
+                }
+            }
+            files.add(new VerifiedFile(immutable.toString(),file.size(),file.modified(),entry.getValue(),
+                    runs, order, dailyRows));
         }
         if (records) {
             var query = new Query(descriptor,packages,symbols,fields,start,end,((Number)args.get("limit")).intValue(),0);
@@ -203,29 +229,68 @@ public class DescriptorReadService {
                 int instrument = projection.getFieldIndex(instrumentName), timeColumn = projection.getFieldIndex(timeName);
                 int[] fields = in.selected().stream().mapToInt(projection::getFieldIndex).toArray();
                 var days = new TreeSet<>(candidate.days());
+                var wantedDayStrings = new LinkedHashSet<String>();
+                for (var d : days) wantedDayStrings.add(d.toString());
+                var groupRowCounts = new ArrayList<Long>(reader.getRowGroups().size());
+                long totalFileRows = 0;
+                for (var block : reader.getRowGroups()) {
+                    long rc = block.getRowCount();
+                    groupRowCounts.add(rc);
+                    totalFileRows += rc;
+                }
+                var rowSpans = ArchiveRowIndex.resolveRowSpans(candidate.rowDescriptor(), totalFileRows);
+                boolean explicitOrder = rowSpans != null;
+                Map<Integer, List<ArchiveRowIndex.GroupSlice>> slicesByGroup = null;
+                if (explicitOrder) {
+                    slicesByGroup = new LinkedHashMap<>();
+                    for (var slice : ArchiveRowIndex.slicesForDays(rowSpans, wantedDayStrings, groupRowCounts)) {
+                        slicesByGroup.computeIfAbsent(slice.group(), ignored -> new ArrayList<>()).add(slice);
+                    }
+                }
+                boolean staticSingleDay = !explicitOrder && (timeName == null || timeName.isEmpty())
+                        && candidate.rowDescriptor() != null
+                        && ArchiveRowIndex.singlePositiveDay(
+                                candidate.rowDescriptor().get("daily_rows") instanceof Map<?, ?> m ? m : null) != null;
                 if (countAll) for (String name : in.selected()) types.put(name, source.schema.getType(name).toString());
                 for (int group = 0; group < reader.getRowGroups().size(); group++) {
-                    if (!mayMatch(reader.getRowGroups().get(group), instrumentName, timeName,
-                            symbols, days, stamp, zone, first, last)) continue;
+                    if (explicitOrder) {
+                        var groupSlices = slicesByGroup.get(group);
+                        if (groupSlices == null || groupSlices.isEmpty()) continue;
+                        if (!mayMatch(reader.getRowGroups().get(group), instrumentName, timeName,
+                                symbols, days, stamp, zone, first, last, false)) continue;
+                    } else if (!mayMatch(reader.getRowGroups().get(group), instrumentName, timeName,
+                            symbols, days, stamp, zone, first, last, !staticSingleDay)) {
+                        continue;
+                    }
+                    boolean[] rowMask = null;
+                    if (explicitOrder) {
+                        var groupSlices = slicesByGroup.get(group);
+                        int gRows = Math.toIntExact(groupRowCounts.get(group));
+                        boolean whole = groupSlices.size() == 1
+                                && groupSlices.get(0).localStart() == 0
+                                && groupSlices.get(0).rowCount() == gRows;
+                        if (!whole) rowMask = ArchiveRowIndex.groupMask(groupSlices, gRows);
+                    }
                     try (var pages = reader.readRowGroup(group)) {
                         var records = columns.getRecordReader(pages, new GroupRecordConverter(projection));
                         for (long i = 0; i < pages.getRowCount(); i++) {
                             var row = records.read();
+                            if (rowMask != null && !rowMask[(int) i]) continue;
                             if (row.getFieldRepetitionCount(instrument) == 0 || row.getFieldRepetitionCount(timeColumn) == 0)
                                 throw new IOException("Parquet contains missing time or instrument keys");
                             String symbol = row.getString(instrument, 0);
                             if (symbol.isEmpty()) throw new IOException("Parquet contains missing time or instrument keys");
                             if (!in.instruments().isEmpty() && !in.instruments().contains(symbol)) continue;
-                            LocalDate day;
+                            LocalDate day = null;
                             if (timestamps) {
                                 Instant moment = ParquetJson.instant(row.getLong(timeColumn, 0), stamp.getUnit());
                                 if ((first != null && moment.isBefore(first)) || (last != null && moment.isAfter(last)))
                                     continue;
-                                day = moment.atZone(zone).toLocalDate();
-                            } else {
+                                if (!explicitOrder && !staticSingleDay) day = moment.atZone(zone).toLocalDate();
+                            } else if (!explicitOrder && !staticSingleDay) {
                                 day = LocalDate.ofEpochDay(row.getInteger(timeColumn, 0));
                             }
-                            if (!candidate.days().contains(day)) continue;
+                            if (!explicitOrder && !staticSingleDay && !candidate.days().contains(day)) continue;
                             if (skips > 0) {
                                 skips--;
                                 continue;
@@ -250,10 +315,27 @@ public class DescriptorReadService {
         return Map.of("records", rows, "hasMore", false);
     }
 
+    private Map<String, Object> lookupPackageDescriptor(Path root, String filePath, String infoHash) {
+        if (catalog == null || filePath == null || !filePath.startsWith("data/") || !filePath.endsWith(".parquet")) {
+            return null;
+        }
+        String relDescriptor = filePath.substring("data/".length()) + ".json";
+        try {
+            var desc = catalog.packageFile(root, relDescriptor);
+            Object declaredHash = desc.get("info_hash");
+            if (infoHash != null && declaredHash != null && !infoHash.equals(declaredHash)) {
+                return null;
+            }
+            return desc;
+        } catch (IOException | IllegalArgumentException missing) {
+            return null;
+        }
+    }
+
     private static boolean mayMatch(BlockMetaData group, String instrument, String time,
                                     TreeSet<Binary> symbols, TreeSet<LocalDate> days,
                                     LogicalTypeAnnotation.TimestampLogicalTypeAnnotation timestamp,
-                                    ZoneId zone, Instant first, Instant last) {
+                                    ZoneId zone, Instant first, Instant last, boolean filterByArchiveDate) {
         if (group.getRowCount() == 0 || days.isEmpty()) return false;
         for (var column : group.getColumns()) {
             var path = column.getPath().toArray();
@@ -266,15 +348,15 @@ public class DescriptorReadService {
                 if (candidate == null || Binary.lexicographicCompare(candidate, max) > 0) return false;
             }
             if (!time.equals(path[0])) continue;
-            if (timestamp == null && stats.genericGetMin() instanceof Integer min && stats.genericGetMax() instanceof Integer max) {
+            if (timestamp == null && filterByArchiveDate && stats.genericGetMin() instanceof Integer min && stats.genericGetMax() instanceof Integer max) {
                 var day = days.ceiling(LocalDate.ofEpochDay(min));
                 if (day == null || day.toEpochDay() > max) return false;
             } else if (timestamp != null && stats.genericGetMin() instanceof Long min && stats.genericGetMax() instanceof Long max) {
                 var from = ParquetJson.instant(min, timestamp.getUnit());
                 var to = ParquetJson.instant(max, timestamp.getUnit());
                 if (first != null && to.isBefore(first) || last != null && from.isAfter(last)) return false;
-                if (to.isBefore(days.first().atStartOfDay(zone).toInstant())
-                        || !from.isBefore(days.last().plusDays(1).atStartOfDay(zone).toInstant())) return false;
+                if (filterByArchiveDate && (to.isBefore(days.first().atStartOfDay(zone).toInstant())
+                        || !from.isBefore(days.last().plusDays(1).atStartOfDay(zone).toInstant()))) return false;
             }
         }
         return true;

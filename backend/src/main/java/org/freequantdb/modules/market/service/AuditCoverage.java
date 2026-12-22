@@ -2,6 +2,7 @@ package org.freequantdb.modules.market.service;
 
 import java.util.concurrent.CompletableFuture;
 
+import org.freequantdb.modules.catalog.model.ArchiveRowIndex;
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.infrastructure.parquet.ParquetAccess;
 import org.freequantdb.common.SdkOperation;
@@ -140,8 +141,28 @@ public class AuditCoverage {
             boolean sparse = Integer.valueOf(2).equals(entry.get("schema_version"));
             boolean dailyColumn = sparse && "1d".equals(entry.get("frequency"));
             var dayByGroup = new HashMap<Integer, String>();
+            var slicesByGroup = new HashMap<Integer, List<Map.Entry<String, ArchiveRowIndex.GroupSlice>>>();
             var epochs = new TreeMap<Integer, Map<String, Long>>();
-            if (dailyColumn) {
+            if (ArchiveRowIndex.hasExplicitRowOrder(entry)) {
+                var groupCounts = new ArrayList<Long>(reader.getRowGroups().size());
+                long totalRows = 0;
+                for (var block : reader.getRowGroups()) {
+                    long rc = block.getRowCount();
+                    groupCounts.add(rc);
+                    totalRows += rc;
+                }
+                var spans = ArchiveRowIndex.resolveRowSpans(entry, totalRows);
+                for (String day : days) {
+                    var daySlices = ArchiveRowIndex.slicesForDays(spans, Set.of(day), groupCounts);
+                    if (daySlices.isEmpty()) continue;
+                    result.put(day, new HashMap<>());
+                    for (var slice : daySlices) {
+                        slicesByGroup.computeIfAbsent(slice.group(), ignored -> new ArrayList<>())
+                                .add(Map.entry(day, slice));
+                    }
+                }
+                dailyColumn = false;
+            } else if (dailyColumn) {
                 for (String day : days) {
                     var counts = new HashMap<String, Long>();
                     epochs.put(Math.toIntExact(LocalDate.parse(day).toEpochDay()), counts);
@@ -186,8 +207,30 @@ public class AuditCoverage {
             var columns = new ColumnIOFactory().getColumnIO(projection, full, true);
             for (int i = 0; i < reader.getRowGroups().size(); i++) {
                 String day = dayByGroup.get(i);
-                if ((!dailyColumn && day == null)
+                var groupSliceEntries = slicesByGroup.get(i);
+                if ((!dailyColumn && day == null && groupSliceEntries == null)
                         || reader.getRowGroups().get(i).getRowCount() == 0) continue;
+                if (groupSliceEntries != null) {
+                    try (var pages = reader.readRowGroup(i)) {
+                        var records =
+                                columns.getRecordReader(pages, new GroupRecordConverter(projection));
+                        int groupRows = Math.toIntExact(pages.getRowCount());
+                        String[] rowOwners = new String[groupRows];
+                        for (var ownerSlice : groupSliceEntries) {
+                            var s = ownerSlice.getValue();
+                            int start = Math.toIntExact(s.localStart());
+                            int end = Math.toIntExact(s.localStart() + s.rowCount());
+                            java.util.Arrays.fill(rowOwners, start, end, ownerSlice.getKey());
+                        }
+                        for (int n = 0; n < groupRows; n++) {
+                            var row = records.read();
+                            String owner = rowOwners[n];
+                            if (owner == null || row.getFieldRepetitionCount(0) == 0) continue;
+                            result.get(owner).merge(row.getValueToString(0, 0), 1L, Long::sum);
+                        }
+                    }
+                    continue;
+                }
                 if (dailyColumn) {
                     var stats =
                             reader.getRowGroups()

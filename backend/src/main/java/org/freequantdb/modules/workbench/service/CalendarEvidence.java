@@ -1,5 +1,6 @@
 package org.freequantdb.modules.workbench.service;
 
+import org.freequantdb.modules.catalog.model.ArchiveRowIndex;
 import org.freequantdb.modules.catalog.model.CatalogEvidence;
 import org.freequantdb.modules.catalog.model.CatalogManifest;
 
@@ -108,8 +109,11 @@ public final class CalendarEvidence {
                     facts.put("error", previous.get("coverage_error"));
                 } else {
                     var bounds = CatalogManifest.bounds(row.get("period"));
-                    var value = parquet.inspect(file, contract.fields(), contract.instrument(), contract.time(), deep,
-                            deep && minute, bounds.start().toString(), bounds.end().toString());
+                    var value = ArchiveRowIndex.hasExplicitRowOrder(row)
+                            ? parquet.inspect(file, contract.fields(), contract.instrument(), contract.time(), deep,
+                                    deep && minute, bounds.start().toString(), bounds.end().toString(), row)
+                            : parquet.inspect(file, contract.fields(), contract.instrument(), contract.time(), deep,
+                                    deep && minute, bounds.start().toString(), bounds.end().toString());
                     if (!stamp.equals(LocalFileEvidence.stamp(file))) {
                         if (readonly && attempt == 0) continue;
                         throw new IOException("Parquet changed while it was being checked");

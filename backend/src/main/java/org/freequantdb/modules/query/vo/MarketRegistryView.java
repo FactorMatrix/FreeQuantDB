@@ -69,7 +69,9 @@ public class MarketRegistryView {
         String[] parts = ((String)body.get("id")).split("/");
         String asset = parts[1];
         var primary = (Map<String,String>)body.get("fields");
-        String current = (String)body.getOrDefault("active_frequency", primary.containsKey("trading_date") ? "1d" : "1m");
+        var freqs = (List<?>)body.getOrDefault("frequencies", List.of());
+        String current = (String)body.get("active_frequency");
+        if (current == null || current.isEmpty()) current = freqs.isEmpty() ? frequency : String.valueOf(freqs.get(0));
         var perFrequency = (Map<String,Map<String,String>>)body.getOrDefault("frequency_fields", Map.of());
         var fields = frequency.equals(current) ? primary : perFrequency.getOrDefault(frequency, definitions.columns(frequency, asset, false));
         var variants = definitions.contractVariants(frequency, asset);

@@ -111,6 +111,7 @@ public class PublicationInputs {
             return "period";
         }
         if ("rollup".equals(format)) {
+            if ("row_order".equals(proof)) return "row_order";
             if (daily) return "column";
             if (Boolean.TRUE.equals(a.get("embedded"))) return "embedded";
             require(day, "Minute rollup input has no trading-day index: " + p);

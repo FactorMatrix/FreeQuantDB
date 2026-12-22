@@ -477,8 +477,14 @@ public final class ResidentWorkbench {
     }
 
     public Object catalogDescribe(Map<String,Object> body) {
-        var result = services.asyncOperations().await(services.authoredPackage().publicationDescribe(Map.of("root",root.path(),"path",body.get("catalog_path"),
-                "source",body.get("input_path"),"creator","FreeQuantDB"))).get("value");
+        var request = new LinkedHashMap<String, Object>();
+        request.put("root", root.path());
+        request.put("path", body.get("catalog_path"));
+        request.put("source", body.get("input_path"));
+        request.put("creator", "FreeQuantDB");
+        if (body.get("row_date_order") != null) request.put("row_date_order", body.get("row_date_order"));
+        if (body.get("daily_rows") != null) request.put("daily_rows", body.get("daily_rows"));
+        var result = services.asyncOperations().await(services.authoredPackage().publicationDescribe(request)).get("value");
         engine.inventoryChanged();
         return result;
     }

@@ -1,7 +1,9 @@
 package org.freequantdb.modules.query.service;
 
+import org.freequantdb.modules.catalog.model.ArchiveRowIndex;
 import org.freequantdb.modules.catalog.model.CatalogManifest;
 import org.freequantdb.modules.catalog.model.InventoryRevisions;
+import org.freequantdb.modules.catalog.service.LocalCatalogFiles;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
 
@@ -23,11 +25,14 @@ import java.util.concurrent.TimeUnit;
 public class VerifiedMarketRead {
     private final InventoryQueryStorage inventory;
     private final MarketReadService parquet;
+    private final LocalCatalogFiles catalog;
     private final ObjectMapper mapper;
 
-    public VerifiedMarketRead(InventoryQueryStorage inventory, MarketReadService parquet, ObjectMapper mapper) {
+    public VerifiedMarketRead(InventoryQueryStorage inventory, MarketReadService parquet,
+                              LocalCatalogFiles catalog, ObjectMapper mapper) {
         this.inventory = inventory;
         this.parquet = parquet;
+        this.catalog = catalog;
         this.mapper = mapper;
     }
 
@@ -36,7 +41,18 @@ public class VerifiedMarketRead {
                    boolean all, boolean partial, Long startTime, Long endTime, Long limit, long offset,
                    String output, List<String> calendar, List<String> publishedDays, Map<String, String> pins,
                    Set<String> contractHashes, String source, boolean synthetic,
-                   Map<String, Map<String, Map<String, Object>>> instruments) {
+                   Map<String, Map<String, Map<String, Object>>> instruments,
+                   Map<String, Map<String, Object>> packageDescriptors) {
+        Request(String root, String dataset, String frequency, String first, String last,
+                Map<String, String> fields, String timezone, List<String> selected, List<String> symbols,
+                boolean all, boolean partial, Long startTime, Long endTime, Long limit, long offset,
+                String output, List<String> calendar, List<String> publishedDays, Map<String, String> pins,
+                Set<String> contractHashes, String source, boolean synthetic,
+                Map<String, Map<String, Map<String, Object>>> instruments) {
+            this(root, dataset, frequency, first, last, fields, timezone, selected, symbols, all, partial,
+                    startTime, endTime, limit, offset, output, calendar, publishedDays, pins, contractHashes,
+                    source, synthetic, instruments, Map.of());
+        }
         boolean includes(String day) { return first.compareTo(day) <= 0 && day.compareTo(last) <= 0; }
     }
 
@@ -57,7 +73,12 @@ public class VerifiedMarketRead {
             } catch (NoSuchFileException missing) { return false; }
         }
     }
-    record Supply(Local local, Path path, Map<String, List<Integer>> groups) {}
+    record Supply(Local local, Path path, Map<String, List<Integer>> groups,
+                  Map<String, List<ArchiveRowIndex.GroupSlice>> slices, String rowOrder) {
+        Supply(Local local, Path path, Map<String, List<Integer>> groups) {
+            this(local, path, groups, null, null);
+        }
+    }
 
     @SuppressWarnings("unchecked")
     Map<String, Object> read(Request in, Boolean csv) throws IOException {
@@ -144,13 +165,17 @@ public class VerifiedMarketRead {
         if (!readiness.isEmpty()) return readiness;
         var days = new ArrayList<MarketReadService.TradingDay>();
         boolean sparse = false;
+        String rowOrderBasis = null;
         for (var pair : chosen.entrySet()) {
             var supply = supplies.get(pair.getValue());
             var entry = supply.local.entry;
             var date = pair.getKey();
             sparse |= entry.sparse();
+            if (supply.rowOrder != null) rowOrderBasis = supply.rowOrder;
+            var daySlices = supply.slices == null ? null : supply.slices.get(date);
             days.add(new MarketReadService.TradingDay(date, supply.path.toString(), entry.file,
-                    supply.groups.get(date), entry.sparse(), in.instruments.getOrDefault(date, Map.of())));
+                    supply.groups.get(date), entry.sparse(), in.instruments.getOrDefault(date, Map.of()),
+                    daySlices));
         }
         var scanned = parquet.read(new MarketReadService.ReadRequest(days, in.frequency, in.fields, in.timezone,
                 in.selected, in.symbols, in.all, in.partial, in.startTime, in.endTime, in.limit, in.offset, in.output), csv, recordLimit);
@@ -163,7 +188,12 @@ public class VerifiedMarketRead {
         metadata.put("synthetic", sparse ? null : in.synthetic);
         metadata.put("source", sparse ? null : in.source);
         metadata.put("timezone", in.timezone);
-        metadata.put("date_basis", sparse && "1d".equals(in.frequency) ? "observed Parquet trading_date" : "inclusive trading_date via verified row-group index");
+        String basis = rowOrderBasis != null
+                ? "inclusive archive_date via " + rowOrderBasis + " row order"
+                : sparse && "1d".equals(in.frequency)
+                        ? "observed Parquet trading_date"
+                        : "inclusive trading_date via verified row-group index";
+        metadata.put("date_basis", basis);
         metadata.put("missing", missing);
         metadata.put("stale", stale);
         metadata.put("unavailable_packages", unavailable);
@@ -197,16 +227,38 @@ public class VerifiedMarketRead {
             var path = LocalFileEvidence.readable(root, ".state/history/" + e.info_hash + "/" + Path.of(e.file).getFileName());
             if (!local.matches(visible) || !local.matches(path)) return null;
             if (!e.sparse()) return new Supply(local, path, e.day_groups);
+            var descriptor = matchingDescriptor(root, in, e);
             var from = e.start_date.compareTo(in.first) > 0 ? e.start_date : in.first;
             var to = e.end_date.compareTo(in.last) < 0 ? e.end_date : in.last;
             var index = parquet.groups(new MarketReadService.GroupsRequest(path.toString(), in.fields, in.timezone,
-                    in.frequency, e.start_date, e.end_date, from, to));
-            if (index.get("groups") instanceof Map<?, ?> groups)
-                return new Supply(local, path, (Map<String, List<Integer>>) groups);
+                    in.frequency, e.start_date, e.end_date, from, to, descriptor));
+            if (index.get("groups") instanceof Map<?, ?> groups) {
+                var slices = index.get("slices") instanceof Map<?, ?> sliceMap
+                        ? (Map<String, List<ArchiveRowIndex.GroupSlice>>) sliceMap
+                        : null;
+                return new Supply(local, path, (Map<String, List<Integer>>) groups, slices,
+                        index.get("row_order") instanceof String order ? order : null);
+            }
             unindexed.add(e.period);
             return null;
         } catch (NoSuchFileException disappeared) { return null; }
         catch (IOException e1) { throw new IOException("Invalid Parquet package " + e.file + ": " + e1.getMessage() + "; run check explicitly", e1); }
+    }
+
+    private Map<String, Object> matchingDescriptor(Path root, Request in, Entry e) {
+        Map<String, Object> candidate = in.packageDescriptors == null ? null : in.packageDescriptors.get(e.period);
+        if (candidate == null && catalog != null) {
+            try {
+                String path = CatalogManifest.filePath(in.dataset + "/" + in.frequency, e.period) + ".json";
+                candidate = catalog.packageFile(root, path);
+            } catch (IOException | IllegalArgumentException missing) {
+                return null;
+            }
+        }
+        if (candidate == null) return null;
+        Object declaredHash = candidate.get("info_hash");
+        if (declaredHash != null && !Objects.equals(declaredHash, e.info_hash)) return null;
+        return ArchiveRowIndex.hasExplicitRowOrder(candidate) ? candidate : null;
     }
 
     private static List<String> unavailable(Request in, List<Entry> published, Map<String, Supply> supplies, Set<String> chosen) {

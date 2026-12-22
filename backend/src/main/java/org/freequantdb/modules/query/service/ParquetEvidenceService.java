@@ -4,6 +4,7 @@ import org.freequantdb.modules.market.service.MinuteDayIndex;
 
 import org.freequantdb.infrastructure.parquet.ParquetAccess;
 import org.freequantdb.infrastructure.parquet.ParquetJson;
+import org.freequantdb.modules.catalog.model.ArchiveRowIndex;
 import org.freequantdb.modules.catalog.service.PublicationInputs;
 
 import org.apache.arrow.vector.types.pojo.Field;
@@ -37,7 +38,12 @@ public class ParquetEvidenceService {
     }
 
     record Request(String path, List<String> fields, String instrument, String time, boolean deep, boolean minute,
-                   String first, String last) {}
+                   String first, String last, Map<String, Object> descriptor) {
+        Request(String path, List<String> fields, String instrument, String time, boolean deep, boolean minute,
+                String first, String last) {
+            this(path, fields, instrument, time, deep, minute, first, last, null);
+        }
+    }
 
     public Map<String, Object> inspectLight(Path path, List<String> fields, String instrument, String time)
             throws IOException {
@@ -47,6 +53,12 @@ public class ParquetEvidenceService {
     public Map<String, Object> inspect(Path path, List<String> fields, String instrument, String time,
                                        boolean deep, boolean minute, String first, String last) throws IOException {
         return inspect(new Request(path.toString(), fields, instrument, time, deep, minute, first, last));
+    }
+
+    public Map<String, Object> inspect(Path path, List<String> fields, String instrument, String time,
+                                       boolean deep, boolean minute, String first, String last,
+                                       Map<String, Object> descriptor) throws IOException {
+        return inspect(new Request(path.toString(), fields, instrument, time, deep, minute, first, last, descriptor));
     }
 
     /** Recover counts from the immutable footer when a pre-existing publication has no receipt. */
@@ -102,6 +114,12 @@ public class ParquetEvidenceService {
         return statistics(new Request(path.toString(), fields, instrument, time, true, minute, "0001-01-01", "9999-12-31"));
     }
 
+    public Map<String,Object> statistics(Path path, List<String> fields, String instrument, String time,
+                                         boolean minute, Map<String, Object> descriptor) throws IOException {
+        return statistics(new Request(path.toString(), fields, instrument, time, true, minute,
+                "0001-01-01", "9999-12-31", descriptor));
+    }
+
     private Map<String, Object> statistics(Request in) throws IOException {
         try (var reader = ParquetAccess.open(Path.of(in.path()))) {
             var physical = reader.getFileMetaData().getSchema();
@@ -128,7 +146,19 @@ public class ParquetEvidenceService {
     private Coverage coverage(ParquetFileReader reader, MessageType physical, Map<String, Field> arrow,
                               Request in, boolean publishing) throws IOException {
         var counts = new TreeMap<String, Long>();
-        if (in.minute()) {
+        boolean explicitOrder = false;
+        if (ArchiveRowIndex.hasExplicitRowOrder(in.descriptor())) {
+            try {
+                var resolved = ArchiveRowIndex.rowCounts(in.descriptor(), reader.getRecordCount());
+                if (resolved != null) {
+                    counts.putAll(resolved);
+                    explicitOrder = true;
+                }
+            } catch (IllegalArgumentException malformed) {
+                throw new IOException(malformed.getMessage(), malformed);
+            }
+        }
+        if (!explicitOrder && in.minute()) {
             String raw = reader.getFileMetaData().getKeyValueMetaData().get("fqdb.trading_day_row_groups.v1");
             if (raw == null && publishing) throw new IOException("Minute Parquet requires a trading-day row-group index");
             if (raw != null) {
@@ -143,7 +173,7 @@ public class ParquetEvidenceService {
         }
         Type instrument = physical.getType(in.instrument()), time = physical.getType(in.time());
         var projection = new MessageType(physical.getName(),
-                in.minute() && !publishing ? List.of(instrument) : List.of(instrument, time));
+                (in.minute() || explicitOrder) && !publishing ? List.of(instrument) : List.of(instrument, time));
         reader.setRequestedSchema(projection);
         var columns = new ColumnIOFactory().getColumnIO(projection, physical, true);
         var symbolSet = new HashSet<String>();
@@ -161,7 +191,7 @@ public class ParquetEvidenceService {
                     String symbol = present ? row.getValueToString(0, 0) : "";
                     if (!publishing && symbol.isEmpty()) throw new IOException("Parquet contains an empty instrument key");
                     symbolSet.add(symbol);
-                    if (in.minute()) continue;
+                    if (in.minute() || explicitOrder) continue;
                     if (row.getFieldRepetitionCount(1) == 0)
                         throw new IOException("Expected a date or timestamp, found null");
                     var day = stamp == null ? LocalDate.ofEpochDay(row.getInteger(1, 0))

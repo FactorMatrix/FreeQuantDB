@@ -419,7 +419,7 @@ public class WorkbenchQueries {
             for (var day : (List<String>) item.get("days")) days.add(LocalDate.parse(day));
             ready.add(
                     new DescriptorReadService.Package(
-                            proof(root, pack, files == null ? Map.of() : files), days));
+                            proof(root, pack, files == null ? Map.of() : files), days, pack));
         }
         if (!query.partial && !unavailable.isEmpty())
             throw new IllegalArgumentException(

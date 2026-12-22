@@ -91,6 +91,26 @@ public class LocalRangePlan {
         var bounds = ScopeBounds.resolve(args);
         String scope = dataset + "/" + frequency;
         Object stamp = LocalCatalogFiles.stamp(root);
+        var database = LocalFileEvidence.checked(root, ".state/state/index.sqlite3");
+        var schema = (Map<String, Object>) registry.registryDataset(Map.of("path", database.toString(), "id", dataset));
+        String startTimeStr = text(args.get("startTime")), endTimeStr = text(args.get("endTime"));
+        boolean pureTimeQuery = bounds.first() == null && bounds.last() == null
+                && (startTimeStr != null || endTimeStr != null);
+        if (pureTimeQuery) {
+            var indexPreview = catalog.declaration(root, scope);
+            String tz = schema != null ? text(schema.get("timezone"))
+                    : indexPreview != null ? text(indexPreview.get("archive_timezone")) : null;
+            var startOffset = startTimeStr == null ? null : java.time.OffsetDateTime.parse(startTimeStr);
+            var endOffset = endTimeStr == null ? null : java.time.OffsetDateTime.parse(endTimeStr);
+            var zone = tz != null ? java.time.ZoneId.of(tz)
+                    : (startOffset != null ? startOffset.getOffset() : endOffset.getOffset());
+            String startCal = startOffset == null ? null : startOffset.atZoneSameInstant(zone).toLocalDate().toString();
+            String endCal = endOffset == null ? null : endOffset.atZoneSameInstant(zone).toLocalDate().toString();
+            var neighbors = catalog.neighborArchiveDays(root, scope, (String) args.get("primary"), startCal, endCal);
+            String scanFirst = startCal == null ? null : neighbors.getOrDefault("prev", startCal);
+            String scanLast = endCal == null ? null : neighbors.getOrDefault("next", endCal);
+            bounds = new ScopeBounds.Bounds(scanFirst, scanLast);
+        }
         var query = new HashMap<String, Object>();
         query.put("start", bounds.first()); query.put("end", bounds.last());
         var range = catalog.range(root, scope, (String) args.get("primary"), query);
@@ -112,18 +132,17 @@ public class LocalRangePlan {
             ((Map<String, Number>) p.get("daily_rows")).forEach((day, n) -> counts.put(day, n.longValue()));
             packs.add(new RangePlanner.Package(period, text(p.get("info_hash")), ((Number) p.get("size_bytes")).longValue(), counts, sources));
         }
-        var database = LocalFileEvidence.checked(root, ".state/state/index.sqlite3");
-        var schema = (Map<String, Object>) registry.registryDataset(Map.of("path", database.toString(), "id", dataset));
         var contract = contract(schema, frequency, index);
         Set<String> calendar = contract == null ? Set.of() : contract.calendar;
         var provided = index == null ? Map.<String,Object>of() : (Map<String,Object>) index.getOrDefault("provided_range", Map.of());
         String lower = (String) provided.get("start_date"), upper = (String) provided.get("end_date"), latest = (String) range.get(2);
-        var state = inventory.marketInventory(database, dataset, frequency, bounds.first(), bounds.last());
+        final var effectiveBounds = bounds;
+        var state = inventory.marketInventory(database, dataset, frequency, effectiveBounds.first(), effectiveBounds.last());
         var releases = new LinkedHashMap<String,RangePlanner.Release>();
         var published = new HashMap<String,String>();
         for (var row : state.published()) {
             var entry = entry(row);
-            releases.put(entry.info_hash(), release(entry, bounds));
+            releases.put(entry.info_hash(), release(entry, effectiveBounds));
             published.put(entry.period(), entry.info_hash());
         }
         var candidates = new ArrayList<RangeEvidence.Candidate>();
@@ -133,7 +152,7 @@ public class LocalRangePlan {
             String h = e.info_hash();
             var pack = byPeriod.getOrDefault(e.period(), Map.of());
             active.put(h, new Candidate(e, new RangeEvidence.Stamp(number(row.get("size")), number(row.get("mtime_ns")))));
-            releases.computeIfAbsent(h, k -> release(e, bounds));
+            releases.computeIfAbsent(h, k -> release(e, effectiveBounds));
             candidates.add(new RangeEvidence.Candidate(h, e.period(), e.period_kind(), e.sparse(), published.get(e.period()), text(pack.get("info_hash"))));
         }
         var probes = RangeEvidence.probes(new RangeEvidence.Inputs(bounds.first(), bounds.last(), latest, upper, index != null,
@@ -181,7 +200,7 @@ public class LocalRangePlan {
         if (schema == null || !(schema.get("frequencies") instanceof List<?> freqs) || !freqs.contains(frequency)) return null;
         var declared = (Map<String,String>) schema.get("fields");
         String active = text(schema.get("active_frequency"));
-        if (active == null) active = declared.containsKey("trading_date") ? "1d" : "1m";
+        if (active == null) active = freqs.isEmpty() ? frequency : String.valueOf(freqs.get(0));
         var asset = ((String) schema.get("id")).split("/")[1];
         var fields = active.equals(frequency) ? declared : ((Map<String,Map<String,String>>) schema.getOrDefault("frequency_fields", Map.of())).get(frequency);
         var variants = definitions.contractVariants(frequency, asset);
@@ -230,9 +249,12 @@ public class LocalRangePlan {
                 trusted.putAll((Map<String,String>) policy.get("trusted"));
                 aliases.putAll((Map<String,String>) policy.get("aliases"));
                 if (!((List<?>) policy.get("parquet")).isEmpty()) {
+                    var descriptor = Objects.equals(text(published.get("info_hash")), e.info_hash())
+                            && org.freequantdb.modules.catalog.model.ArchiveRowIndex.hasExplicitRowOrder(published)
+                            ? published : null;
                     var result = parquet.groups(new MarketReadService.GroupsRequest(path.toString(), contract.fields, contract.timezone, frequency,
                             e.start_date(), e.end_date(), bounds.first() == null ? e.start_date() : bounds.first(),
-                            bounds.last() == null ? e.end_date() : bounds.last()));
+                            bounds.last() == null ? e.end_date() : bounds.last(), descriptor));
                     if (Boolean.TRUE.equals(result.get("unindexed"))) {
                         unindexed.add(e.period());
                         continue;
