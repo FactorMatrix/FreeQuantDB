@@ -11,7 +11,7 @@
   "kind": "event",
   "provided_range": {
     "start_date": "2005-01-01",
-    "end_date": "2026-12-22"
+    "end_date": "2026-12-23"
   },
   "period_states": {
     "20261206": 0,
