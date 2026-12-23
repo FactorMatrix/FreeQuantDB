@@ -10,15 +10,14 @@
     "stock": "股票"
   },
   "data_type": {
-    "base": "基础行情",
-    "info": "基础信息",
-    "action": "公司行为",
-    "finance": "财务数据"
+    "base": "行情",
+    "info": "信息",
+    "finance": "财务"
   },
   "frequency": {
-    "1d": "日线",
-    "1m": "分钟线",
+    "1d": "日K",
+    "1m": "分钟K",
     "statement": "财务报表",
-    "event": "事件信息"
+    "event": "事件"
   }
 }
