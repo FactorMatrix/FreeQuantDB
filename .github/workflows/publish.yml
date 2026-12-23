@@ -3,8 +3,6 @@ name: Publish wheels and container images
 on:
   push:
     tags: ['v*']
-  release:
-    types: [published]
 
 permissions: {}
 concurrency:
@@ -191,12 +189,17 @@ jobs:
       contents: write
       packages: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: compose.yaml
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: image-*
           merge-multiple: true
           path: images
-      - name: Publish the multi-platform tag and GitHub release
+      - name: Publish the multi-platform tag, release.json and GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -204,12 +207,33 @@ jobs:
           set -euo pipefail
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           version="${GITHUB_REF_NAME#v}"
+          python - <<'PY'
+          import json, os, time
+          from urllib.request import urlopen
+          version = os.environ["GITHUB_REF_NAME"].removeprefix("v")
+          for attempt in range(12):
+              try:
+                  with urlopen(f"https://pypi.org/pypi/fqdb/{version}/json", timeout=20) as resp:
+                      urls = json.load(resp).get("urls", [])
+                  wheels = [u for u in urls if u["filename"].endswith(".whl")]
+                  sdists = [u for u in urls if u["filename"].endswith(".tar.gz")]
+                  if len(wheels) >= 3 and len(sdists) >= 1:
+                      print(f"Verified PyPI fqdb=={version}: {len(wheels)} wheels, {len(sdists)} sdist")
+                      break
+              except Exception as exc:
+                  print(f"Waiting for PyPI index ({attempt + 1}/12): {exc}")
+              time.sleep(10)
+          else:
+              raise SystemExit(f"PyPI fqdb=={version} artifacts were not visible before creating GitHub Release")
+          PY
           tags=(--tag "$image:$version")
           release=()
           if [[ "$version" =~ ^[0-9]+(\.[0-9]+)+$ ]]; then
             tags+=(--tag "$image:latest")
+            prerelease="false"
           else
             release+=(--prerelease --latest=false)
+            prerelease="true"
           fi
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker buildx imagetools create "${tags[@]}" \
@@ -229,6 +253,44 @@ jobs:
               assets+=("$asset" "$asset.sha256")
             done
           fi
+          python - <<'PY' "$version" "$image" "$prerelease"
+          import hashlib, json, sys
+          from datetime import datetime, timezone
+          from pathlib import Path
+          from urllib.request import urlopen
+          version, image, prerelease = sys.argv[1], sys.argv[2], sys.argv[3] == "true"
+          with urlopen(f"https://pypi.org/pypi/fqdb/{version}/json", timeout=20) as resp:
+              pypi_urls = json.load(resp)["urls"]
+          pypi_files = [
+              {"filename": u["filename"], "sha256": u["digests"]["sha256"], "size": u.get("size")}
+              for u in pypi_urls
+          ]
+          tarballs = {}
+          for arch in ("amd64", "arm64"):
+              sha_file = Path(f"fqdb-{version}-linux-{arch}.tar.gz.sha256")
+              if sha_file.is_file():
+                  tarballs[arch] = sha_file.read_text(encoding="utf-8").split()[0]
+          manifest = {
+              "version": version,
+              "tag": f"v{version}",
+              "prerelease": prerelease,
+              "published_at": datetime.now(timezone.utc).isoformat(),
+              "pypi": {"package": "fqdb", "version": version, "files": pypi_files},
+              "docker": {
+                  "image": f"{image}:{version}",
+                  "digests": {
+                      "amd64": Path("images/digest-amd64").read_text(encoding="utf-8").strip(),
+                      "arm64": Path("images/digest-arm64").read_text(encoding="utf-8").strip(),
+                  },
+                  "tarballs_sha256": tarballs,
+              },
+              "compose_sha256": hashlib.sha256(
+                  Path("compose.yaml").read_bytes().replace(b"\r\n", b"\n")
+              ).hexdigest() if Path("compose.yaml").is_file() else None,
+          }
+          Path("release.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+          PY
+          assets+=("release.json")
           if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             ref=$(gh api "repos/$GH_REPO/git/ref/tags/$GITHUB_REF_NAME" --jq '.object | [.type, .sha] | @tsv')
             read -r type object <<< "$ref"

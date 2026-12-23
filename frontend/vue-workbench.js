@@ -10,6 +10,9 @@ export const workbench = shallowReactive({
   connection: "连接服务中",
   online: false,
   runningTasks: 0,
+  updateAvailable: false,
+  latestVersion: null,
+  upgradeState: "idle",
 });
 
 function vnode(node, shell = false) {
@@ -21,8 +24,19 @@ function vnode(node, shell = false) {
     if (node.id === "connection") return h(node.localName, {
       ...props,
       class: [props.class, { online: workbench.online }],
-      title: workbench.connection,
+      title: `${workbench.connection}（点击查看版本与更新）`,
     }, workbench.connection);
+    if (node.id === "upgrade-trigger") {
+      const active = ["starting", "stopping", "verifying", "installing", "restarting", "verifying_health", "rolling_back"].includes(workbench.upgradeState);
+      const visible = active || workbench.updateAvailable;
+      const label = active ? "升级中…" : workbench.latestVersion ? `可更新 v${workbench.latestVersion}` : "可更新";
+      return h(node.localName, {
+        ...props,
+        hidden: !visible,
+        class: [props.class, { active }],
+        title: label,
+      }, label);
+    }
     if (node.id === "nav-task-count") return h(node.localName, {
       ...props, hidden: !workbench.runningTasks,
     }, workbench.runningTasks ? String(workbench.runningTasks) : "");

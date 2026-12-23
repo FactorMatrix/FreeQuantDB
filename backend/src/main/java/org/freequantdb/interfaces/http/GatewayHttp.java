@@ -274,6 +274,11 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
         respond(request,x,new Reply(503,Map.of("error","Service temporarily unavailable")));
     }
 
+    @ExceptionHandler(IllegalStateException.class)
+    void conflict(HttpServletRequest request, HttpServletResponse x, IllegalStateException error) throws IOException {
+        respond(request,x,new Reply(409,Map.of("error",String.valueOf(error.getMessage()))));
+    }
+
     @ExceptionHandler(RuntimeException.class)
     void internalError(HttpServletRequest request, HttpServletResponse x, RuntimeException error) throws IOException {
         error.printStackTrace(System.err);
@@ -363,7 +368,14 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
             } else if (path.startsWith("/static/")) {
                 GatewayContent.file(request, x, path.substring(8), true);
             } else if (path.equals("/api/health")) {
-                respond(request,x,new Reply(200,Map.of("data_dir",dataDir.toString(),"status","running","pid",ProcessHandle.current().pid(),"container",container)));
+                var health = new LinkedHashMap<String,Object>();
+                health.put("data_dir", dataDir.toString());
+                health.put("status", "running");
+                health.put("pid", ProcessHandle.current().pid());
+                health.put("container", container);
+                String version = GatewayHttp.class.getPackage().getImplementationVersion();
+                if (version != null && !version.isBlank()) health.put("version", version);
+                respond(request,x,new Reply(200,health));
             } else if (path.equals("/api/reports")) {
                 var db = LocalFileEvidence.checked(dataDir,".state/state/index.sqlite3");
                 var reports = taskStorage.storageReports(Map.of("path",db.toString()));
@@ -423,6 +435,7 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
                         var map = json.convertValue(opened, OBJECT);
                         String version = GatewayHttp.class.getPackage().getImplementationVersion();
                         if (version != null && !version.isBlank()) map.put("version", version);
+                        map.put("update", workbench.upgradeHint());
                         yield map;
                     }
                     case "gateway_heartbeat" -> {
@@ -433,6 +446,7 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
                         if (hb.browserSeen() != null) map.put("browser_seen", hb.browserSeen());
                         String version = GatewayHttp.class.getPackage().getImplementationVersion();
                         if (version != null && !version.isBlank()) map.put("version", version);
+                        map.put("update", workbench.upgradeHint());
                         yield map;
                     }
                     case "gateway_close" -> leases.close(leaseOwner, sessionId(body),
@@ -448,8 +462,9 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
                     default -> action(name, body);
                 };
                 if ("overview_refresh".equals(name)) calendars.invalidate();
-                boolean stopping = "shutdown".equals(name) ||
-                        ("storage_switch".equals(name) && value instanceof Map<?,?> result && result.get("url") != null);
+                boolean stopping = "shutdown".equals(name)
+                        || ("upgrade_start".equals(name) && value instanceof Map<?,?> result && Boolean.TRUE.equals(result.get("restarting")))
+                        || ("storage_switch".equals(name) && value instanceof Map<?,?> result && result.get("url") != null);
                 if (stopping) admission.stopAccepting();
                 try {
                     respond(request, x, new Reply(200, value));
@@ -544,6 +559,7 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
             case "coverage_downloads" -> new Reply(200, workbench.activity(flag(params, "activity", false)));
             case "browse", "audit" -> new Reply(200, workbench.browse(params));
             case "package" -> new Reply(200, workbench.packageDetails((String) params.get("catalog_path")));
+            case "upgrade" -> new Reply(200, workbench.upgradeStatus());
             default -> new Reply(404, Map.of("detail", "Not Found"));
         };
     }
@@ -587,6 +603,9 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
             case "priority_remove" -> workbench.peer(false, ResidentWorkbench.PeerChange.REMOVE, body);
             case "priority_enable" -> workbench.peer(false, ResidentWorkbench.PeerChange.ENABLE, body);
             case "settings" -> workbench.configure(body);
+            case "upgrade_check" -> workbench.upgradeCheck(true);
+            case "upgrade_settings" -> workbench.upgradeSettings(body);
+            case "upgrade_start" -> workbench.upgradeStart(body, server.getPort());
             case "easytier_network_list" -> workbench.network().networkList(body);
             case "easytier_network_get" -> workbench.network().networkGet(body);
             case "easytier_network_save" -> workbench.network().networkSave(body);

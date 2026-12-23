@@ -6,13 +6,13 @@
     <title>FreeQuantDB · 数据工作台</title>
     <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon.png" />
     <!-- BEGIN generated workbench assets -->
-    <link rel="modulepreload" href="/static/assets/workbench-AILQDY3P.js" />
-    <link rel="modulepreload" href="/static/assets/chunk-7DD63PSK.js" />
-    <link rel="modulepreload" href="/static/assets/chunk-V3WDNGLW.js" />
-    <link rel="modulepreload" href="/static/assets/chunk-YLFJ2F4T.js" />
+    <link rel="modulepreload" href="/static/assets/workbench-X5DRHWCS.js" />
+    <link rel="modulepreload" href="/static/assets/chunk-P2KWGXAU.js" />
+    <link rel="modulepreload" href="/static/assets/chunk-PRHUG3YQ.js" />
+    <link rel="modulepreload" href="/static/assets/chunk-RAIEIUPI.js" />
     <script src="/static/assets/theme-GGKK6HGM.js"></script>
-    <link rel="stylesheet" href="/static/assets/workbench-KD7UARTK.css" />
-    <script type="module" src="/static/assets/workbench-AILQDY3P.js"></script>
+    <link rel="stylesheet" href="/static/assets/workbench-NGJEALHX.css" />
+    <script type="module" src="/static/assets/workbench-X5DRHWCS.js"></script>
     <!-- END generated workbench assets -->
   </head>
   <body>
@@ -38,7 +38,10 @@
           </div>
         </nav>
         <div class="sidebar-bottom">
-          <div id="connection" class="connection-state" role="status">连接服务中</div>
+          <div class="connection-row">
+            <button id="connection" class="connection-state connection-button" type="button" title="查看版本与更新">连接服务中</button>
+            <button id="upgrade-trigger" class="upgrade-badge" type="button" hidden>可更新</button>
+          </div>
           <button id="exit-gateway" class="button button-ghost" type="button">
             <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#exit"></use></svg>彻底关闭
           </button>
@@ -84,6 +87,13 @@
           <button id="confirm-shutdown" class="button button-danger" type="submit">彻底关闭</button>
         </div>
       </form>
+    </dialog>
+    <dialog id="upgrade-dialog" class="shutdown-dialog upgrade-dialog" aria-labelledby="upgrade-title">
+      <div class="drawer-top upgrade-dialog-top">
+        <h2 id="upgrade-title">版本与更新</h2>
+        <button id="close-upgrade" class="icon-button" type="button" aria-label="关闭">×</button>
+      </div>
+      <div id="upgrade-body" class="upgrade-body"></div>
     </dialog>
     <div id="toast" role="status" hidden></div>
     </div>

@@ -8,6 +8,7 @@ import {
 } from "./ui.js";
 import { routes } from "./routes.js";
 import { mountWorkbench, renderContent, renderMarkup, shallowReactive, workbench } from "./vue-workbench.js";
+import { createUpgradeDialog } from "./components/upgrade-dialog.js";
 
 mountWorkbench($("#fqdb-workbench"));
 
@@ -82,10 +83,26 @@ function gatewayEnded(shutdownState) {
 
 let serviceVersion = null;
 
+function applyUpgradeHint(hint) {
+  if (!hint || typeof hint !== "object") return;
+  if (hint.current_version) serviceVersion = hint.current_version;
+  workbench.updateAvailable = Boolean(hint.update_available);
+  workbench.latestVersion = hint.latest_version || null;
+  workbench.upgradeState = hint.progress?.state || hint.state || "idle";
+}
+
+const upgradeDialog = createUpgradeDialog({ onStateChange: applyUpgradeHint, request, toast });
+const connectionButton = $("#connection");
+if (connectionButton) connectionButton.onclick = () => upgradeDialog.open();
+const upgradeTrigger = $("#upgrade-trigger");
+if (upgradeTrigger) upgradeTrigger.onclick = () => upgradeDialog.open();
+
 function updateGateway(session) {
   if (gatewayClosed || sendingShutdown) return;
   if (session.version) serviceVersion = session.version;
+  if (session.update) applyUpgradeHint(session.update);
   if (session.active) setConnection(serviceVersion ? `v${serviceVersion} · 本地服务在线` : "本地服务在线", true);
+  else if (upgradeDialog.isUpgrading()) setConnection("正在升级并重启服务…", false);
   else gatewayEnded();
 }
 
@@ -633,7 +650,7 @@ setInterval(async () => {
       try {
         await heartbeatGateway();
       } catch {
-        if (!gatewayClosed) setConnection("服务连接中断");
+        if (!gatewayClosed) setConnection(upgradeDialog.isUpgrading() ? "正在升级并重启服务…" : "服务连接中断");
         return;
       }
     }
@@ -670,7 +687,7 @@ const gatewayInitialization = run(async () => {
   gatewayConnection.onmessage = (event) => updateGateway(JSON.parse(event.data));
   gatewayConnection.onerror = () => {
     gatewayFallbackAt = 0;
-    if (!gatewayClosed) setConnection("服务连接中断");
+    if (!gatewayClosed) setConnection(upgradeDialog.isUpgrading() ? "正在升级并重启服务…" : "服务连接中断");
   };
   await readSummary();
   await render();

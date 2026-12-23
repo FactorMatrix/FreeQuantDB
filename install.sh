@@ -2,10 +2,51 @@
 set -euo pipefail
 
 main() {
-    if (( $# > 1 )) || [[ ${1:-} == -* ]]; then
-        printf '%s\n' '用法：bash install.sh [安装目录]' >&2
+    install_dir=""
+    requested_version=""
+    check_only=0
+    version="0.2.8"
+    default_version="$version"
+    compose_sha256="1f395b0ca1d3ebb8686298897d76fe61d2621df99e8fd4f7bcd4de94543fdb76"
+
+    while (( $# > 0 )); do
+        case "$1" in
+            --check)
+                check_only=1
+                shift
+                ;;
+            --version)
+                if (( $# < 2 )); then
+                    printf '%s\n' '用法：bash install.sh [--check] [--version X.Y.Z] [安装目录]' >&2
+                    return 2
+                fi
+                requested_version="${2#v}"
+                shift 2
+                ;;
+            --help|-h)
+                printf '%s\n' '用法：bash install.sh [--check] [--version X.Y.Z] [安装目录]'
+                return 0
+                ;;
+            -*)
+                printf '未知参数：%s\n' "$1" >&2
+                return 2
+                ;;
+            *)
+                if [[ -n "$install_dir" ]]; then
+                    printf '%s\n' '用法：bash install.sh [--check] [--version X.Y.Z] [安装目录]' >&2
+                    return 2
+                fi
+                install_dir="$1"
+                shift
+                ;;
+        esac
+    done
+
+    if [[ -n "$requested_version" ]] && ! [[ "$requested_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-]?[a-zA-Z0-9.-]+)?$ ]]; then
+        printf '无效版本号：%s\n' "$requested_version" >&2
         return 2
     fi
+
     if ! docker compose version >/dev/null 2>&1; then
         printf '%s\n' '请先安装 Docker 和 Docker Compose。' >&2
         return 1
@@ -15,15 +56,40 @@ main() {
         return 1
     fi
 
-    install_dir="${1:-${FQDB_INSTALL_DIR:-$HOME/.fqdb}}"
+    install_dir="${install_dir:-${FQDB_INSTALL_DIR:-$HOME/.fqdb}}"
     mkdir -p -- "$install_dir"
     cd -- "$install_dir"
     install_dir="$(pwd -P)"
     source_dir="$install_dir/source"
-    version="0.2.8"
+    version="${requested_version:-$default_version}"
+    api_base="${FQDB_RELEASE_API_BASE:-https://api.github.com/repos/FactorMatrix/FreeQuantDB}"
+    raw_base="${FQDB_RAW_BASE:-https://raw.githubusercontent.com/FactorMatrix/FreeQuantDB}"
+    release_base="${FQDB_RELEASE_DOWNLOAD_BASE:-https://github.com/FactorMatrix/FreeQuantDB/releases/download}"
+
+    verify_sha256() {
+        local expected="$1"
+        local file="$2"
+        if command -v sha256sum >/dev/null; then
+            printf '%s  %s\n' "$expected" "$file" | sha256sum -c -
+        else
+            printf '%s  %s\n' "$expected" "$file" | shasum -a 256 -c -
+        fi
+    }
+
+    if (( check_only )); then
+        latest_json="$(curl -fsSL -H 'Accept: application/vnd.github+json' "$api_base/releases/latest")"
+        latest_tag="$(printf '%s' "$latest_json" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("tag_name",""))')"
+        current_img=""
+        if [[ -f "$source_dir/compose.yaml" ]]; then
+            project_name="${COMPOSE_PROJECT_NAME:-fqdb-docker}"
+            current_img="$(docker compose -p "$project_name" -f "$source_dir/compose.yaml" config --images fqdb 2>/dev/null || true)"
+        fi
+        printf '当前配置：%s\n最新版本：%s\n' "${current_img:-未安装}" "${latest_tag:-未知}"
+        return 0
+    fi
+
     published_image="ghcr.io/factormatrix/freequantdb:$version"
-    compose_sha256="1f395b0ca1d3ebb8686298897d76fe61d2621df99e8fd4f7bcd4de94543fdb76"
-    release_url="https://github.com/FactorMatrix/FreeQuantDB/releases/download/v$version"
+    release_url="$release_base/v$version"
     lock_dir="$install_dir/.install-lock"
     work_dir=""
     if ! mkdir -- "$lock_dir"; then
@@ -39,14 +105,38 @@ main() {
     trap 'exit 130' INT
     trap 'exit 143' TERM
 
-    if [[ ! -e "$source_dir" ]]; then
-        work_dir="$(mktemp -d "$install_dir/.install.XXXXXX")"
-        curl -fsSL "https://raw.githubusercontent.com/FactorMatrix/FreeQuantDB/v$version/compose.yaml" \
-            -o "$work_dir/compose.yaml"
-        if command -v sha256sum >/dev/null; then
-            printf '%s  %s\n' "$compose_sha256" "$work_dir/compose.yaml" | sha256sum -c -
-        else
-            printf '%s  %s\n' "$compose_sha256" "$work_dir/compose.yaml" | shasum -a 256 -c -
+    work_dir="$(mktemp -d "$install_dir/.install.XXXXXX")"
+    is_upgrade=0
+    prev_image=""
+    prev_compose=""
+    project_name="${COMPOSE_PROJECT_NAME:-fqdb-docker}"
+
+    if [[ -f "$source_dir/compose.yaml" ]]; then
+        is_upgrade=1
+        prev_compose="$work_dir/compose.yaml.bak"
+        cp -p -- "$source_dir/compose.yaml" "$prev_compose"
+        prev_cmd=(docker compose -p "$project_name")
+        if [[ -f "$install_dir/.env" ]]; then
+            prev_cmd+=(--env-file "$install_dir/.env")
+        fi
+        prev_cmd+=(-f "$source_dir/compose.yaml" config --images fqdb)
+        prev_image="$("${prev_cmd[@]}" 2>/dev/null || true)"
+    fi
+
+    target_compose_sha=""
+    if [[ "$version" == "$default_version" ]]; then
+        target_compose_sha="$compose_sha256"
+    else
+        # Try reading compose_sha256 from release.json when upgrading to a different version.
+        if curl -fsSL "$release_url/release.json" -o "$work_dir/release.json" 2>/dev/null; then
+            target_compose_sha="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("compose_sha256",""))' "$work_dir/release.json" 2>/dev/null || true)"
+        fi
+    fi
+
+    if [[ ! -f "$source_dir/compose.yaml" ]] || [[ -n "$target_compose_sha" ]]; then
+        curl -fsSL "$raw_base/v$version/compose.yaml" -o "$work_dir/compose.yaml"
+        if [[ -n "$target_compose_sha" ]]; then
+            verify_sha256 "$target_compose_sha" "$work_dir/compose.yaml"
         fi
         mkdir -p -- "$source_dir"
         mv -- "$work_dir/compose.yaml" "$source_dir/compose.yaml"
@@ -56,47 +146,77 @@ main() {
         return 1
     fi
 
-    project_name="${COMPOSE_PROJECT_NAME:-fqdb-docker}"
     compose=(docker compose -p "$project_name")
     if [[ -f "$install_dir/.env" ]]; then
         compose+=(--env-file "$install_dir/.env")
     fi
-    # Respect a custom image in the installation environment or its .env.
-    if [[ ! -f "$install_dir/.env" ]] || ! grep -Eq '^[[:space:]]*(export[[:space:]]+)?FQDB_IMAGE[[:space:]]*=' "$install_dir/.env"; then
+    # Respect a custom image only if not explicitly passed --version.
+    if [[ -n "$requested_version" ]] || [[ ! -f "$install_dir/.env" ]] || ! grep -Eq '^[[:space:]]*(export[[:space:]]+)?FQDB_IMAGE[[:space:]]*=' "$install_dir/.env"; then
         export FQDB_IMAGE="${FQDB_IMAGE:-$published_image}"
+        if [[ -n "$requested_version" ]]; then
+            export FQDB_IMAGE="$published_image"
+        fi
     fi
     compose+=(-f "$source_dir/compose.yaml")
-    if [[ "$("${compose[@]}" config --images fqdb)" == "$published_image" ]]; then
-        if ! docker image inspect "$published_image" >/dev/null 2>&1 && ! docker pull "$published_image"; then
-            case "$(docker info --format '{{.OSType}}/{{.Architecture}}')" in
-                linux/x86_64|linux/amd64) arch=amd64 ;;
-                linux/aarch64|linux/arm64) arch=arm64 ;;
-                *) printf '%s\n' '本版本提供 Linux amd64 和 arm64 镜像。' >&2; return 1 ;;
-            esac
-            if [[ -z "$work_dir" ]]; then
-                work_dir="$(mktemp -d "$install_dir/.install.XXXXXX")"
-            fi
-            archive="fqdb-$version-linux-$arch.tar.gz"
-            curl -fL --retry 2 "$release_url/$archive" -o "$work_dir/$archive"
-            curl -fsSL --retry 2 "$release_url/$archive.sha256" -o "$work_dir/$archive.sha256"
-            (
-                cd "$work_dir"
-                read -r checksum file < "$archive.sha256"
-                [[ "$checksum" =~ ^[a-f0-9]{64}$ && "$file" == "$archive" ]]
-                if command -v sha256sum >/dev/null; then
-                    sha256sum -c "$archive.sha256"
-                else
-                    shasum -a 256 -c "$archive.sha256"
-                fi
-                docker load --input "$archive"
-            )
-            [[ "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$published_image")" == "linux/$arch" ]]
+
+    pull_or_load_image() {
+        local img="$1"
+        if docker image inspect "$img" >/dev/null 2>&1 || docker pull "$img"; then
+            return 0
         fi
-        "${compose[@]}" up -d --pull never --no-build --wait
+        case "$(docker info --format '{{.OSType}}/{{.Architecture}}')" in
+            linux/x86_64|linux/amd64) arch=amd64 ;;
+            linux/aarch64|linux/arm64) arch=arm64 ;;
+            *) printf '%s\n' '本版本提供 Linux amd64 和 arm64 镜像。' >&2; return 1 ;;
+        esac
+        local archive="fqdb-$version-linux-$arch.tar.gz"
+        curl -fL --retry 2 "$release_url/$archive" -o "$work_dir/$archive"
+        curl -fsSL --retry 2 "$release_url/$archive.sha256" -o "$work_dir/$archive.sha256"
+        (
+            cd "$work_dir"
+            read -r checksum file < "$archive.sha256"
+            [[ "$checksum" =~ ^[a-f0-9]{64}$ && "$file" == "$archive" ]]
+            verify_sha256 "$checksum" "$archive"
+            docker load --input "$archive"
+        )
+        [[ "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$img")" == "linux/$arch" ]]
+    }
+
+    rollback_upgrade() {
+        if (( ! is_upgrade )); then
+            return 0
+        fi
+        printf '%s\n' '升级失败，正在尝试回滚至上一版本…' >&2
+        if [[ -n "$prev_compose" && -f "$prev_compose" ]]; then
+            cp -p -- "$prev_compose" "$source_dir/compose.yaml"
+        fi
+        if [[ -n "$prev_image" ]]; then
+            FQDB_IMAGE="$prev_image" "${compose[@]}" up -d --pull never --no-build --wait || true
+        fi
+    }
+
+    target_image="$("${compose[@]}" config --images fqdb)"
+    if [[ "$target_image" == "$published_image" ]]; then
+        if ! pull_or_load_image "$published_image"; then
+            rollback_upgrade
+            return 1
+        fi
+        if ! "${compose[@]}" up -d --pull never --no-build --wait; then
+            rollback_upgrade
+            return 1
+        fi
     else
-        "${compose[@]}" up -d --no-build --wait
+        if ! "${compose[@]}" up -d --no-build --wait; then
+            rollback_upgrade
+            return 1
+        fi
     fi
-    printf 'FreeQuantDB 已启动。请打开下方的管理地址。\n'
+
+    if (( is_upgrade )); then
+        printf 'FreeQuantDB 已升级至 %s。数据、配置和订阅均已保留。\n' "$target_image"
+    else
+        printf 'FreeQuantDB 已启动。请打开下方的管理地址。\n'
+    fi
     "${compose[@]}" exec -T fqdb fqdb gateway --url-only </dev/null
 }
 

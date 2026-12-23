@@ -193,11 +193,12 @@ public final class ResidentService {
                 if (scheduled) {
                     network.restore(engine.settings);
                     engine.authorize(recovery.unfinished(Path.of(root.path())),true);
+                    workbenchServices.upgradeService().onStartup(Path.of(root.path()));
                 }
                 engine.publishSharing();
                 if (scheduled) engine.subscriptions.activate();
                 try (var http = scheduled ? gateway.start(root, new ResidentWorkbench(runtime,root,engine,stop,audits,repairs,workbenchServices), port, container) : null) {
-                    runOwner(root,engine,!scheduled,stop,output);
+                    runOwner(root,engine,!scheduled,stop,output,scheduled ? port : 0, container);
                 }
             }
         } finally {
@@ -209,7 +210,7 @@ public final class ResidentService {
 
     @SuppressWarnings("unchecked")
     private void runOwner(LocalRuntime.Root root, ForegroundTransfer.Engine engine,
-                          boolean manual, CountDownLatch stop, PrintStream output)
+                          boolean manual, CountDownLatch stop, PrintStream output, int webPort, boolean container)
             throws IOException, InterruptedException {
         long started = System.nanoTime(), nextScan = started, nextSchedule = started;
         Map<String,Object> inventory = null;
@@ -226,6 +227,10 @@ public final class ResidentService {
                         engine.authorize(scheduled.resume(),true);
                     }
                     nextSchedule = now + TimeUnit.SECONDS.toNanos(1);
+                    boolean idle;
+                    synchronized (engine) { idle = engine.ids().isEmpty(); }
+                    workbenchServices.upgradeService().tick(
+                            Path.of(root.path()), engine.settings, container, webPort, idle, stop::countDown);
                 }
                 Map<String,Object> scan = null;
                 Map<String,Object> state;

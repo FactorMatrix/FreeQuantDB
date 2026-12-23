@@ -23,5 +23,7 @@
   "sources": [],
   "priority_rules": [],
   "source_adapters": [],
-  "source_checks": {}
+  "source_checks": {},
+  "upgrade_channel": "stable",
+  "auto_upgrade": false
 }

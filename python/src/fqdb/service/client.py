@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import atexit
 import os
+import sys
 from threading import Lock
 import time
 
 import httpx
 
 from ..config import Config
+from ..upgrade.detect import detect_install_mode
 from ..util import FQDBError
 from fqdb.backend.spring import manage, wait_native_job
 
@@ -76,7 +78,10 @@ class Client:
         self.config.check_available()
         options = {key: os.environ[key] for key in (
             "FQDB_USER_CONFIG", "FQDB_DATA_DIR", "FQDB_DEFAULT_CATALOG_SOURCE",
+            "FQDB_UPGRADE_SOCKET", "FQDB_RELEASE_API_BASE", "FQDB_PYPI_BASE", "FQDB_VERSION_OVERRIDE",
         ) if key in os.environ}
+        options["FQDB_PYTHON"] = sys.executable
+        options["FQDB_INSTALL_MODE"] = detect_install_mode()
         if listen is not None:
             options["listen"] = listen
         return wait_native_job("worker.start", {

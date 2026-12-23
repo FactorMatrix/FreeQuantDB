@@ -118,9 +118,12 @@ public final class RootSettings {
                 unknown.stream().map(k -> "'" + k + "'").collect(Collectors.joining(", ", "[", "]")));
         for (String key : POSITIVE) checkInteger(updates, key, 1);
         for (String key : NONNEGATIVE) checkInteger(updates, key, 0);
-        for (String key : List.of("discovery", "provider", "auto_seed", "easytier_public_enabled", "legacy_rotation"))
+        for (String key : List.of("discovery", "provider", "auto_seed", "easytier_public_enabled", "legacy_rotation", "auto_upgrade"))
             if (updates.containsKey(key) && !(updates.get(key) instanceof Boolean))
                 throw new IllegalArgumentException(key + " must be boolean");
+        if (updates.containsKey("upgrade_channel") && !(updates.get("upgrade_channel") instanceof String ch
+                && Set.of("stable", "beta").contains(ch)))
+            throw new IllegalArgumentException("upgrade_channel must be 'stable' or 'beta'");
         if (updates.containsKey("network_profile") && !(updates.get("network_profile") instanceof String profile
                 && Set.of("home", "server").contains(profile)))
             throw new IllegalArgumentException("network_profile must be 'home' or 'server'");

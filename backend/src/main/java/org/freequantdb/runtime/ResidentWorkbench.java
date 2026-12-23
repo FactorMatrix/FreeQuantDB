@@ -21,6 +21,7 @@ import org.freequantdb.infrastructure.torrent.TorrentSessions;
 import org.freequantdb.infrastructure.torrent.TransferWorker;
 
 import org.freequantdb.modules.transfer.dto.ProviderRequest;
+import org.freequantdb.modules.upgrade.service.UpgradeService;
 import org.freequantdb.modules.query.service.MarketAudit;
 import org.freequantdb.modules.query.service.AuditRepair;
 
@@ -56,6 +57,7 @@ public final class ResidentWorkbench {
             TaskStorage taskStorage,
             TorrentSessions torrentSessions,
             TransferWorker transferWorker,
+            UpgradeService upgradeService,
             WorkbenchViews workbenchViews,
             WorkerProcesses workerProcesses) {}
 
@@ -491,6 +493,34 @@ public final class ResidentWorkbench {
 
     public Object configure(Map<String,Object> body) {
         return engine.configure(body);
+    }
+
+    public Map<String,Object> upgradeHint() {
+        return services.upgradeService().cachedHint(Path.of(root.path()), "1".equals(System.getenv("FQDB_CONTAINER")));
+    }
+
+    public Map<String,Object> upgradeStatus() {
+        return services.upgradeService().status(Path.of(root.path()), root.settings(), "1".equals(System.getenv("FQDB_CONTAINER")));
+    }
+
+    public Map<String,Object> upgradeCheck(boolean force) {
+        return services.upgradeService().check(Path.of(root.path()), root.settings(), "1".equals(System.getenv("FQDB_CONTAINER")), force);
+    }
+
+    public Map<String,Object> upgradeSettings(Map<String,Object> body) {
+        var updates = new LinkedHashMap<String, Object>();
+        if (body.containsKey("channel")) updates.put("upgrade_channel", body.get("channel"));
+        if (body.containsKey("auto_upgrade")) updates.put("auto_upgrade", body.get("auto_upgrade"));
+        engine.configure(updates);
+        return upgradeStatus();
+    }
+
+    public Map<String,Object> upgradeStart(Map<String,Object> body, int webPort) {
+        String version = body.get("version") instanceof String s && !s.isBlank() ? s.strip() : null;
+        String channel = body.get("channel") instanceof String s && !s.isBlank() ? s.strip() : null;
+        return services.upgradeService().startUpgrade(
+                Path.of(root.path()), root.settings(), "1".equals(System.getenv("FQDB_CONTAINER")),
+                webPort, version, channel, this::shutdown);
     }
 
     public Object control(TaskCommand command) { return engine.control(command); }

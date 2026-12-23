@@ -182,7 +182,9 @@ public final class WorkerProcesses {
                     org.freequantdb.infrastructure.network.ListenAddress.parse(args.get("listen")).toString());
             else launch.environment().remove("FQDB_INITIAL_LISTEN");
             launch.environment().put("FQDB_WEB_PORT",Integer.toString(port));
-            for (String key : java.util.List.of("FQDB_USER_CONFIG","FQDB_DATA_DIR","FQDB_DEFAULT_CATALOG_SOURCE")) {
+            for (String key : java.util.List.of(
+                    "FQDB_USER_CONFIG","FQDB_DATA_DIR","FQDB_DEFAULT_CATALOG_SOURCE",
+                    "FQDB_PYTHON","FQDB_INSTALL_MODE","FQDB_UPGRADE_SOCKET","FQDB_RELEASE_API_BASE","FQDB_PYPI_BASE","FQDB_VERSION_OVERRIDE")) {
                 if (args.get(key) instanceof String value) launch.environment().put(key,value);
             }
             var process = launch.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(log.toFile())).start();
