@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "groups": {
+    "identity": {
+      "label": "标识与日期"
+    },
+    "weight": {
+      "label": "指数成分权重"
+    }
+  },
+  "fields": {
+    "instrument": {
+      "label": "指数代码",
+      "type": "string",
+      "description": "FQDB 标准指数代码，例如 000016.SH、000300.SH、000905.SH、000852.SH、932000.SH 等任意合法指数代码",
+      "nullable": false,
+      "group": "identity"
+    },
+    "date": {
+      "label": "事件记录日期",
+      "type": "date32",
+      "description": "指数成分证券及权重变化事件记录日期",
+      "nullable": false,
+      "group": "identity"
+    },
+    "events": {
+      "label": "成分权重映射",
+      "type": "string",
+      "logical_type": "json",
+      "description": "成分证券代码到权重的动态 JSON 映射（紧凑 JSON 对象）；不额外嵌套 weight 对象，不混入持仓数量或市值。正数表示权重（0～1 小数），0 表示明确移除成分，null 表示权重未知（不代表非成分），未出现证券继承上一已知状态",
+      "nullable": false,
+      "group": "weight",
+      "keys": {
+        "label": "成分证券代码",
+        "type": "string",
+        "description": "FQDB 标准证券代码（支持任意合法证券代码，不局限于股票或固定指数列表）",
+        "nullable": false
+      },
+      "values": {
+        "label": "成分权重",
+        "type": "number",
+        "description": "该证券在指数中的权重（0～1 小数）；正数表示权重，0 表示明确移除成分，null 表示权重未知（不代表非成分）",
+        "nullable": true
+      }
+    }
+  }
+}

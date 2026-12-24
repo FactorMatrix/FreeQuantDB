@@ -139,7 +139,8 @@
           ],
           "amount_units": [],
           "data_types": [
-            "base"
+            "base",
+            "info"
           ],
           "nullable_fields": [
             "limit_up",
@@ -169,7 +170,8 @@
           ],
           "amount_units": [],
           "data_types": [
-            "base"
+            "base",
+            "info"
           ],
           "nullable_fields": [
             "limit_up",
@@ -204,7 +206,8 @@
             "reported"
           ],
           "data_types": [
-            "base"
+            "base",
+            "info"
           ],
           "nullable_fields": [
             "open",
@@ -253,7 +256,8 @@
           ],
           "amount_units": [],
           "data_types": [
-            "base"
+            "base",
+            "info"
           ],
           "nullable_fields": [],
           "positive_fields": []

@@ -18,6 +18,9 @@
     "1d": "日K",
     "1m": "分钟K",
     "statement": "财务报表",
-    "event": "事件"
+    "event": "事件",
+    "industry": "行业分类",
+    "weight": "权重",
+    "holdings": "持仓"
   }
 }
