@@ -1,0 +1,201 @@
+{
+  "schema_version": 1,
+  "groups": {
+    "identity": {
+      "label": "标识与日期"
+    },
+    "industry": {
+      "label": "行业分类",
+      "groups": {
+        "citics_2019": {
+          "label": "中信2019"
+        },
+        "sws_2021": {
+          "label": "申万2021"
+        },
+        "csi": {
+          "label": "中证"
+        },
+        "hsi": {
+          "label": "恒生"
+        },
+        "gildata": {
+          "label": "聚源"
+        }
+      }
+    }
+  },
+  "fields": {
+    "instrument": {
+      "label": "股票代码",
+      "type": "string",
+      "description": "FQDB 标准股票代码，例如 000001.SZ、600519.SH、920001.BJ",
+      "nullable": false,
+      "group": "identity"
+    },
+    "date": {
+      "label": "事件记录日期",
+      "type": "date32",
+      "description": "行业分类变更事件记录日期",
+      "nullable": false,
+      "group": "identity"
+    },
+    "events": {
+      "label": "行业分类事件",
+      "type": "string",
+      "logical_type": "json",
+      "description": "按行业分类体系分组的行业归属变化内容（紧凑 JSON 对象）；缺失字段表示未发生变化，显式 null 表示状态未知或失效",
+      "nullable": false,
+      "group": "industry",
+      "fields": {
+        "citics_2019": {
+          "label": "中信2019",
+          "type": "object",
+          "description": "中信证券行业分类（2019 版）归属变更",
+          "nullable": true,
+          "group": "industry.citics_2019",
+          "fields": {
+            "level1": {
+              "label": "一级行业代码",
+              "type": "string",
+              "description": "中信2019 一级行业代码（显式 null 表示未知或失效）",
+              "nullable": true
+            },
+            "level2": {
+              "label": "二级行业代码",
+              "type": "string",
+              "description": "中信2019 二级行业代码（显式 null 表示未知或失效）",
+              "nullable": true
+            },
+            "level3": {
+              "label": "三级行业代码",
+              "type": "string",
+              "description": "中信2019 三级行业代码（显式 null 表示未知或失效）",
+              "nullable": true
+            }
+          }
+        },
+        "sws_2021": {
+          "label": "申万2021",
+          "type": "object",
+          "description": "申银万国行业分类（2021 版）归属变更",
+          "nullable": true,
+          "group": "industry.sws_2021",
+          "fields": {
+            "level1": {
+              "label": "一级行业代码",
+              "type": "string",
+              "description": "申万2021 一级行业代码（显式 null 表示未知或失效）",
+              "nullable": true
+            },
+            "level2": {
+              "label": "二级行业代码",
+              "type": "string",
+              "description": "申万2021 二级行业代码（显式 null 表示未知或失效）",
+              "nullable": true
+            },
+            "level3": {
+              "label": "三级行业代码",
+              "type": "string",
+              "description": "申万2021 三级行业代码（显式 null 表示未知或失效）",
+              "nullable": true
+            }
+          }
+        },
+        "csi": {
+          "label": "中证",
+          "type": "object",
+          "description": "中证行业分类归属变更",
+          "nullable": true,
+          "group": "industry.csi",
+          "fields": {
+            "level1": {
+              "label": "一级行业代码",
+              "type": "string",
+              "description": "中证一级行业代码（显式 null 表示未知或失效）",
+              "nullable": true
+            },
+            "level2": {
+              "label": "二级行业代码",
+              "type": "string",
+              "description": "中证二级行业代码（显式 null 表示未知或失效）",
+              "nullable": true
+            },
+            "level3": {
+              "label": "三级行业代码",
+              "type": "string",
+              "description": "中证三级行业代码（显式 null 表示未知或失效）",
+              "nullable": true
+            },
+            "level4": {
+              "label": "四级行业代码",
+              "type": "string",
+              "description": "中证四级行业代码（显式 null 表示未知或失效）",
+              "nullable": true
+            }
+          }
+        },
+        "hsi": {
+          "label": "恒生",
+          "type": "object",
+          "description": "恒生行业分类归属变更",
+          "nullable": true,
+          "group": "industry.hsi",
+          "fields": {
+            "level1": {
+              "label": "一级行业代码",
+              "type": "string",
+              "description": "恒生一级行业代码（显式 null 表示未知或失效）",
+              "nullable": true
+            },
+            "level2": {
+              "label": "二级行业代码",
+              "type": "string",
+              "description": "恒生二级行业代码（显式 null 表示未知或失效）",
+              "nullable": true
+            },
+            "level3": {
+              "label": "三级行业代码",
+              "type": "string",
+              "description": "恒生三级行业代码（显式 null 表示未知或失效）",
+              "nullable": true
+            }
+          }
+        },
+        "gildata": {
+          "label": "聚源",
+          "type": "object",
+          "description": "聚源行业分类归属变更",
+          "nullable": true,
+          "group": "industry.gildata",
+          "fields": {
+            "level1": {
+              "label": "一级行业代码",
+              "type": "string",
+              "description": "聚源一级行业代码（显式 null 表示未知或失效）",
+              "nullable": true
+            },
+            "level2": {
+              "label": "二级行业代码",
+              "type": "string",
+              "description": "聚源二级行业代码（显式 null 表示未知或失效）",
+              "nullable": true
+            },
+            "level3": {
+              "label": "三级行业代码",
+              "type": "string",
+              "description": "聚源三级行业代码（显式 null 表示未知或失效）",
+              "nullable": true
+            },
+            "level4": {
+              "label": "四级行业代码",
+              "type": "string",
+              "description": "聚源四级行业代码（显式 null 表示未知或失效）",
+              "nullable": true
+            }
+          }
+        }
+      }
+    }
+  }
+}
