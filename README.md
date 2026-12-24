@@ -110,7 +110,7 @@ fqdb subscribe cn/stock/base/1d --download
 <tr><td rowspan="2"><code>index</code></td><td rowspan="2"><code>base</code></td><td><a href="catalog/cn/index/base/1d/index.json"><code>cn/index/base</code></a></td><td>1d</td><td nowrap>2005&#8209;01&#8209;04</td><td>开高低收、<br>成交量/额、<br>前收</td><td nowrap>✅</td></tr>
 <tr><td><a href="catalog/cn/index/base/1m/index.json"><code>cn/index/base</code></a></td><td>1min</td><td nowrap>2005&#8209;01&#8209;04</td><td>开高低收、<br>成交量/额</td><td nowrap>✅</td></tr>
 <tr><td rowspan="2"><code>future</code></td><td rowspan="2"><code>base</code></td><td><a href="catalog/cn/future/base/1d/index.json"><code>cn/future/base</code></a></td><td>1d</td><td nowrap>2005&#8209;01&#8209;04</td><td>开高低收、<br>成交量/额、<br>前收、结算价、<br>前结算价、持仓量、<br>涨跌停价</td><td nowrap>✅</td></tr>
-<tr><td><code>cn/future/base</code></td><td>1min</td><td>—</td><td>—</td><td>—</td></tr>
+<tr><td><a href="catalog/cn/future/base/1m/index.json"><code>cn/future/base</code></a></td><td>1min</td><td nowrap>2010&#8209;01&#8209;04</td><td>开高低收、<br>成交量/额、<br>持仓量</td><td nowrap>✅</td></tr>
 </tbody>
 </table>
 
