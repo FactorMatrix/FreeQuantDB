@@ -21,8 +21,11 @@ public class JobStorage {
     private final ObjectMapper mapper;
     public JobStorage(ObjectMapper mapper) { this.mapper = mapper; }
 
+    private static final int INLINE_PAYLOAD_LIMIT = 8192;
+
     public record Pending(String id, String kind) {}
     public record Submission(String id, String kind, String owner, Map<String,Object> payload) {}
+    public record Page(List<Map<String,Object>> jobs, int total, int offset, int limit) {}
 
     public boolean initialize(String path) {
         return SqliteAccess.transaction(path, false, connection -> initialize(connection));
@@ -34,6 +37,7 @@ public class JobStorage {
                     + "id TEXT PRIMARY KEY,kind TEXT,args TEXT,status TEXT,progress REAL,"
                     + "detail TEXT,result TEXT,error TEXT,created_at TEXT,updated_at TEXT)");
             statement.execute("CREATE INDEX IF NOT EXISTS service_jobs_status_created ON service_jobs(status,created_at)");
+            statement.execute("CREATE INDEX IF NOT EXISTS service_jobs_created ON service_jobs(created_at DESC)");
             statement.execute("CREATE TABLE IF NOT EXISTS service_job_owners(owner TEXT NOT NULL,id TEXT NOT NULL,"
                     + "PRIMARY KEY(owner,id))");
         }
@@ -136,6 +140,12 @@ public class JobStorage {
         return SqliteAccess.transaction(path, true, connection -> recent(connection));
     }
 
+    public Page recentPage(String path, int offset, int limit) {
+        int boundedLimit = Math.max(1, Math.min(50, limit));
+        int boundedOffset = Math.max(0, offset);
+        return SqliteAccess.transaction(path, true, connection -> recentPage(connection, boundedOffset, boundedLimit));
+    }
+
     private List<Map<String,Object>> recent(Connection connection) throws SQLException, JsonProcessingException {
         var result = new ArrayList<Map<String, Object>>();
         try (var statement = connection.prepareStatement("SELECT * FROM service_jobs ORDER BY created_at DESC LIMIT 50");
@@ -143,6 +153,59 @@ public class JobStorage {
             while (rows.next()) result.add(record(rows));
         }
         return result;
+    }
+
+    private Page recentPage(Connection connection, int offset, int limit) throws SQLException, JsonProcessingException {
+        int total = 0;
+        try (var count = connection.prepareStatement("SELECT COUNT(*) FROM service_jobs");
+                var rows = count.executeQuery()) {
+            if (rows.next()) total = rows.getInt(1);
+        }
+        int effectiveOffset = total == 0 ? 0 : Math.min(offset, Math.max(0, ((total - 1) / limit) * limit));
+        var result = new ArrayList<Map<String, Object>>();
+        try (var statement = connection.prepareStatement("""
+                SELECT id, kind, status, progress, detail, error, created_at, updated_at,
+                       CASE WHEN length(args) <= ? THEN args ELSE NULL END AS args,
+                       CASE WHEN length(result) <= ? THEN result ELSE NULL END AS result,
+                       COALESCE(length(args), 0) AS args_bytes,
+                       COALESCE(length(result), 0) AS result_bytes
+                FROM service_jobs ORDER BY created_at DESC LIMIT ? OFFSET ?
+                """)) {
+            statement.setInt(1, INLINE_PAYLOAD_LIMIT);
+            statement.setInt(2, INLINE_PAYLOAD_LIMIT);
+            statement.setInt(3, limit);
+            statement.setInt(4, effectiveOffset);
+            try (var rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    var item = new LinkedHashMap<String, Object>();
+                    item.put("id", rows.getString("id"));
+                    item.put("kind", rows.getString("kind"));
+                    item.put("status", rows.getString("status"));
+                    item.put("progress", rows.getObject("progress"));
+                    item.put("detail", rows.getString("detail"));
+                    item.put("error", rows.getString("error"));
+                    item.put("created_at", rows.getString("created_at"));
+                    item.put("updated_at", rows.getString("updated_at"));
+                    String argsRaw = rows.getString("args");
+                    int argsBytes = rows.getInt("args_bytes");
+                    item.put("args", argsRaw == null ? null : mapper.readValue(argsRaw, Object.class));
+                    if (argsRaw == null && argsBytes > INLINE_PAYLOAD_LIMIT) {
+                        item.put("args_omitted", true);
+                        item.put("args_bytes", argsBytes);
+                    }
+                    String resultRaw = rows.getString("result");
+                    int resultBytes = rows.getInt("result_bytes");
+                    if (resultRaw != null && resultRaw.isEmpty()) resultRaw = null;
+                    item.put("result", resultRaw == null ? null : mapper.readValue(resultRaw, Object.class));
+                    if (resultRaw == null && resultBytes > INLINE_PAYLOAD_LIMIT) {
+                        item.put("result_omitted", true);
+                        item.put("result_bytes", resultBytes);
+                    }
+                    result.add(item);
+                }
+            }
+        }
+        return new Page(result, total, effectiveOffset, limit);
     }
 
     boolean update(String path, String id, JobChange change) {

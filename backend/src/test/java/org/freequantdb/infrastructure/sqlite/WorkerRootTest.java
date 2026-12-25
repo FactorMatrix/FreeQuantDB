@@ -33,5 +33,6 @@ class WorkerRootTest {
         Files.move(marker, marker.resolveSibling("previous-marker"));
         Files.writeString(marker, "\"original\"");
         assertThrows(IllegalArgumentException.class, owner::checked);
+        assertThrows(IllegalArgumentException.class, () -> owner.checkedRecently(0));
     }
 }

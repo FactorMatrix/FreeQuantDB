@@ -218,7 +218,7 @@ public final class ResidentService {
         long nextReconcile = started;
         try {
             while (stop.getCount() != 0) {
-                root.path();
+                root.cachedPath();
                 long now = System.nanoTime();
                 if (!manual && now >= nextSchedule) {
                     var scheduled = engine.subscriptions.tick(root.defaultSource());
@@ -230,7 +230,7 @@ public final class ResidentService {
                     boolean idle;
                     synchronized (engine) { idle = engine.ids().isEmpty(); }
                     workbenchServices.upgradeService().tick(
-                            Path.of(root.path()), engine.settings, container, webPort, idle, stop::countDown);
+                            Path.of(root.cachedPath()), engine.settings, container, webPort, idle, stop::countDown);
                 }
                 Map<String,Object> scan = null;
                 Map<String,Object> state;
@@ -266,11 +266,11 @@ public final class ResidentService {
                     if (engine.seeding && inventory != null && !engine.rescan && now >= nextReconcile) {
                         if (manual && !((Map<?,?>)state.get("errors")).isEmpty())
                             throw new IOException("Native provider reported a storage or transfer failure");
-                        Map<String,Object> reconciliation = ((Map<String,Object>) seedInventory.reconcileInventory(root.databaseArgs(Map.of(
-                                "root",root.path(),"session",engine.session(),"snapshot",inventory.get("snapshot"),
+                        Map<String,Object> reconciliation = ((Map<String,Object>) seedInventory.reconcileInventory(root.readDatabaseArgs(Map.of(
+                                "root",root.cachedPath(),"session",engine.session(),"snapshot",inventory.get("snapshot"),
                                 "verifying",List.of(),"authorized",engine.ids(),"blocked",List.of(),"automatic",!manual))));
-                        Map<String,Object> observed = ((Map<String,Object>) seedInventory.inventoryState(root.databaseArgs(Map.of(
-                                "root",root.path(),"session",engine.session(),"snapshot",inventory.get("snapshot"),
+                        Map<String,Object> observed = ((Map<String,Object>) seedInventory.inventoryState(root.readDatabaseArgs(Map.of(
+                                "root",root.cachedPath(),"session",engine.session(),"snapshot",inventory.get("snapshot"),
                                 "enabled",true,"state",Map.of(),"issues",engine.issues))));
                         engine.provision = (Map<String,Object>)observed.get("provision");
                         engine.publishSharing();

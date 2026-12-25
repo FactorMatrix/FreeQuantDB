@@ -1,6 +1,7 @@
 package org.freequantdb.modules.settings.service;
 
 import org.freequantdb.infrastructure.filesystem.FileOperations;
+import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -8,6 +9,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -22,6 +24,7 @@ import org.springframework.stereotype.Service;
 public final class RootSettings {
     private static final List<String> POSITIVE = List.of("max_active", "connections_limit", "peer_timeout", "retry_interval");
     private static final List<String> NONNEGATIVE = List.of("upload_limit", "download_limit", "max_retries", "hot_set_size");
+    private static final long RACY_CLEAN_NANOS = 1_000_000_000L;
     private final Map<String, Object> defaults;
     private final ObjectMapper mapper;
 
@@ -32,21 +35,56 @@ public final class RootSettings {
         }
     }
 
-    private record Cached(byte[] bytes, Map<String, Object> settings) {}
+    private record Cached(List<Number> stamp, byte[] bytes, Map<String, Object> settings, boolean ownedWrite, long checkedAt) {}
     private final Map<Path, Cached> recent = new LinkedHashMap<>(32, 0.75f, true);
 
     public Map<String, Object> readAt(Path file) throws IOException {
+        return readAt(file, 0L);
+    }
+
+    /** Reuse a recently validated settings snapshot on high-frequency read paths (e.g. network mounts). */
+    public Map<String, Object> readAtRecently(Path file, long maxAgeNanos) throws IOException {
+        return readAt(file, Math.max(0L, maxAgeNanos));
+    }
+
+    private Map<String, Object> readAt(Path file, long maxAgeNanos) throws IOException {
+        Path key = file.toAbsolutePath().normalize();
+        long now = System.nanoTime();
+        if (maxAgeNanos > 0) {
+            synchronized (recent) {
+                Cached cached = recent.get(key);
+                if (cached != null && now - cached.checkedAt() < maxAgeNanos) return cached.settings();
+            }
+        }
+        List<Number> stamp = LocalFileEvidence.stamp(key);
+        if (stamp == null) return defaults;
+        synchronized (recent) {
+            Cached cached = recent.get(key);
+            if (cached != null && stamp.equals(cached.stamp()) && (cached.ownedWrite() || racyClean(stamp))) {
+                recent.put(key, new Cached(cached.stamp(), cached.bytes(), cached.settings(), cached.ownedWrite(), now));
+                return cached.settings();
+            }
+        }
         byte[] bytes;
-        try { bytes = Files.readAllBytes(file); }
+        try { bytes = Files.readAllBytes(key); }
         catch (NoSuchFileException missing) { return defaults; }
         synchronized (recent) {
-            Cached cached = recent.get(file);
-            if (cached != null && java.util.Arrays.equals(cached.bytes(), bytes)) return cached.settings();
+            Cached cached = recent.get(key);
+            if (cached != null && java.util.Arrays.equals(cached.bytes(), bytes)) {
+                recent.put(key, new Cached(stamp, cached.bytes(), cached.settings(), false, now));
+                return cached.settings();
+            }
             var merged = settings(decode(bytes), Map.of());
-            recent.put(file, new Cached(bytes, merged));
+            recent.put(key, new Cached(stamp, bytes, merged, false, now));
             if (recent.size() > 32) recent.remove(recent.keySet().iterator().next());
             return merged;
         }
+    }
+
+    private static boolean racyClean(List<Number> stamp) {
+        long mtimeNanos = stamp.get(3).longValue();
+        long nowNanos = Instant.now().getEpochSecond() * 1_000_000_000L + Instant.now().getNano();
+        return nowNanos - mtimeNanos >= RACY_CLEAN_NANOS;
     }
 
     private Map<String, Object> decode(byte[] bytes) throws IOException {
@@ -61,8 +99,17 @@ public final class RootSettings {
     }
 
     public Map<String, Object> writeAt(Path file, Map<String, Object> saved, Map<String, Object> updates) throws IOException {
+        Path key = file.toAbsolutePath().normalize();
         var values = settings(saved, updates);
-        FileOperations.writeAtomic(file, mapper.writeValueAsBytes(values), false);
+        byte[] encoded = mapper.writeValueAsBytes(values);
+        FileOperations.writeAtomic(key, encoded, false);
+        List<Number> stamp = LocalFileEvidence.stamp(key);
+        if (stamp != null) {
+            synchronized (recent) {
+                recent.put(key, new Cached(stamp, encoded, values, true, System.nanoTime()));
+                if (recent.size() > 32) recent.remove(recent.keySet().iterator().next());
+            }
+        }
         return values;
     }
 

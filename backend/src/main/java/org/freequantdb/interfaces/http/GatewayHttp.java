@@ -222,7 +222,12 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
             }
             entered = true;
             if (gate.checkRoot()) {
-                try { guard.checked(); }
+                try {
+                    boolean readOnly = ("GET".equals(request.getMethod()) || "HEAD".equals(request.getMethod()))
+                            && !"/healthz".equals(path);
+                    if (readOnly) guard.checkedRecently(2_000_000_000L);
+                    else guard.checked();
+                }
                 catch (IllegalArgumentException unavailable) {
                     respond(request,x,new Reply(503,Map.of("error",unavailable.getMessage(),"type","DataRootUnavailable")));
                     return;
@@ -511,9 +516,9 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
     }
 
     private Object transferView(String name, Map<String,Object> params, Map<String,Object> context) throws IOException {
-        Path root = guard.checked();
+        Path root = guard.checkedRecently(2_000_000_000L);
         if (name.equals("tasks")) {
-            context.put("path",LocalFileEvidence.checked(root,".state/state/index.sqlite3").toString());
+            context.put("path", root.resolve(".state").resolve("state").resolve("index.sqlite3").toString());
             context.put("filters",params);
             return workbenchViews.tasks(context);
         }
@@ -552,6 +557,7 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
     private Reply console(String name, Map<String,Object> params) throws IOException {
         return switch (name) {
             case "runtime" -> new Reply(200, workbench.runtimeView());
+            case "upload_peers" -> new Reply(200, workbench.uploadPeers());
             case "tasks", "dataset", "instruments", "schema" -> new Reply(200, transferView(name, params, workbench.context()));
             case "summary", "overview_status" -> new Reply(200, workbench.overview("summary".equals(name),
                     flag(params, "activity", false), flag(params, "include_runtime", true),

@@ -12,6 +12,7 @@ public final class WorkerRoot {
     private final Path root;
     private final List<List<Number>> identity;
     private final boolean managed;
+    private volatile long verifiedAt;
 
     public WorkerRoot(Path root) { this(root,true); }
 
@@ -24,6 +25,7 @@ public final class WorkerRoot {
         this.managed = managed;
         this.root = root.toAbsolutePath().normalize();
         this.identity = inspect();
+        this.verifiedAt = System.nanoTime();
     }
 
     public void requireDatabase(Path path) {
@@ -40,7 +42,14 @@ public final class WorkerRoot {
 
     public Path checked() {
         if (!identity.equals(inspect())) throw unavailable("the data directory or its mount has changed");
+        verifiedAt = System.nanoTime();
         return root;
+    }
+
+    /** Reuse a recent mount check on high-frequency read paths so network mounts do not stall every poll. */
+    public Path checkedRecently(long maxAgeNanos) {
+        if (maxAgeNanos > 0 && System.nanoTime() - verifiedAt < maxAgeNanos) return root;
+        return checked();
     }
 
     private List<List<Number>> inspect() {

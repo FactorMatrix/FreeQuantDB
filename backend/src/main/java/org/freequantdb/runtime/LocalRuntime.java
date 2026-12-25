@@ -5,6 +5,7 @@ import org.freequantdb.modules.workbench.service.CatalogSources;
 import org.freequantdb.modules.storage.repository.RegistryStorage;
 import org.freequantdb.infrastructure.sqlite.RootDirectories;
 import org.freequantdb.modules.seeding.service.SeedInventory;
+import org.freequantdb.modules.settings.service.RootSettings;
 import org.freequantdb.modules.storage.service.SnapshotFiles;
 import org.freequantdb.infrastructure.torrent.TorrentSessions;
 import org.freequantdb.infrastructure.torrent.TransferWorker;
@@ -33,6 +34,7 @@ public final class LocalRuntime {
     private final CatalogSources catalogSources;
     private final RegistryStorage registryStorage;
     private final RootDirectories rootDirectories;
+    private final RootSettings rootSettings;
     private final SeedInventory seedInventory;
     private final SnapshotFiles snapshotFiles;
     private final TorrentSessions torrentSessions;
@@ -46,6 +48,7 @@ public final class LocalRuntime {
             CatalogSources catalogSources,
             RegistryStorage registryStorage,
             RootDirectories rootDirectories,
+            RootSettings rootSettings,
             SeedInventory seedInventory,
             SnapshotFiles snapshotFiles,
             TorrentSessions torrentSessions,
@@ -55,6 +58,7 @@ public final class LocalRuntime {
         this.catalogSources = catalogSources;
         this.registryStorage = registryStorage;
         this.rootDirectories = rootDirectories;
+        this.rootSettings = rootSettings;
         this.seedInventory = seedInventory;
         this.snapshotFiles = snapshotFiles;
         this.torrentSessions = torrentSessions;
@@ -125,10 +129,14 @@ public final class LocalRuntime {
             asyncOperations.await(rootDirectories.rootRemember(Map.of("state",state,"registry",registry,"select",true)));
         }
 
+        private static final long READ_CHECK_TTL = 2_000_000_000L;
+
         String database() { guard.checked(); return db; }
         WorkerRoot workerRoot() { return guard; }
 
         public String path() { return guard.checked().toString(); }
+
+        public String cachedPath() { return guard.checkedRecently(READ_CHECK_TTL).toString(); }
 
         public String defaultSource() { return defaultSource; }
 
@@ -149,8 +157,22 @@ public final class LocalRuntime {
             return (Map<String,Object>) data.get("settings");
         }
 
+        public Map<String,Object> readSettings() {
+            Path rootPath = guard.checkedRecently(READ_CHECK_TTL);
+            Path file = rootPath.resolve(".state").resolve("config.json");
+            try { return rootSettings.readAtRecently(file, READ_CHECK_TTL); }
+            catch (IOException error) { throw new IllegalArgumentException("Invalid data root configuration: " + file, error); }
+        }
+
         public Map<String,Object> databaseArgs(Map<String,Object> fields) {
             guard.checked();
+            var args = new HashMap<>(fields);
+            args.put("path", db);
+            return args;
+        }
+
+        public Map<String,Object> readDatabaseArgs(Map<String,Object> fields) {
+            guard.checkedRecently(READ_CHECK_TTL);
             var args = new HashMap<>(fields);
             args.put("path", db);
             return args;

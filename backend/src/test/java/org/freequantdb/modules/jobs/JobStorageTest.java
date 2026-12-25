@@ -34,4 +34,39 @@ class JobStorageTest {
         assertEquals(2, jobs.recent(db).size());
         assertThrows(IllegalArgumentException.class, () -> jobs.get(db,"unknown"));
     }
+
+    @Test
+    void recentPagePaginatesAndOmitsOversizedPayloadsWhileGetReturnsFull(@TempDir Path root) {
+        String db = root.resolve("jobs-page.sqlite3").toString();
+        org.freequantdb.infrastructure.sqlite.SqliteAccess.initialize(db);
+        var jobs = new JobStorage(new ObjectMapper());
+        jobs.initialize(db);
+        jobs.create(db, new JobStorage.Submission("small", "catalog_refresh", "owner", Map.of("k", "v")));
+        jobs.update(db, "small", JobChange.start());
+        jobs.update(db, "small", JobChange.complete("{\"added\":1}"));
+
+        jobs.create(db, new JobStorage.Submission("big", "catalog_refresh", "owner", Map.of("k", "v")));
+        jobs.update(db, "big", JobChange.start());
+        String huge = "{\"data\":\"" + "x".repeat(12_000) + "\"}";
+        jobs.update(db, "big", JobChange.complete(huge));
+
+        var page = jobs.recentPage(db, 0, 1);
+        assertEquals(2, page.total());
+        assertEquals(0, page.offset());
+        assertEquals(1, page.limit());
+        assertEquals(1, page.jobs().size());
+
+        var all = jobs.recentPage(db, 0, 10);
+        var bigRow = all.jobs().stream().filter(r -> "big".equals(r.get("id"))).findFirst().orElseThrow();
+        assertNull(bigRow.get("result"));
+        assertEquals(Boolean.TRUE, bigRow.get("result_omitted"));
+        assertTrue(((Number) bigRow.get("result_bytes")).intValue() > 12_000);
+
+        var smallRow = all.jobs().stream().filter(r -> "small".equals(r.get("id"))).findFirst().orElseThrow();
+        assertNotNull(smallRow.get("result"));
+        assertNull(smallRow.get("result_omitted"));
+
+        var full = jobs.get(db, "big");
+        assertNotNull(full.get("result"));
+    }
 }

@@ -103,17 +103,17 @@ public final class ResidentWorkbench {
 
     public Map<String,Object> settings() {
         var result = new LinkedHashMap<String,Object>();
-        var visible = new LinkedHashMap<>(root.settings());
+        var visible = new LinkedHashMap<>(root.readSettings());
         visible.remove("source_adapters");
         result.put("settings", visible);
         result.put("default_catalog_source",root.defaultSource());
-        result.put("data_dir",root.path());
-        result.put("subscriptions",services.registryStorage().registrySubscriptions(root.databaseArgs(Map.of())));
+        result.put("data_dir",root.cachedPath());
+        result.put("subscriptions",services.registryStorage().registrySubscriptions(root.readDatabaseArgs(Map.of())));
         return result;
     }
 
     public Map<String,Object> activity(boolean failed) {
-        Map<String,Object> result = new HashMap<>(((Map<String,Object>) services.taskStorage().taskActivity(root.databaseArgs(Map.of("include_failed",failed)))));
+        Map<String,Object> result = new HashMap<>(((Map<String,Object>) services.taskStorage().taskActivity(root.readDatabaseArgs(Map.of("include_failed",failed)))));
         var active = new HashSet<>((List<String>)context().get("authorized"));
         result.put("ids",((List<?>)result.get("ids")).stream().filter(active::contains).toList());
         return result;
@@ -140,27 +140,65 @@ public final class ResidentWorkbench {
     }
 
     public Map<String,Object> runtimeView() {
+        return runtimeView(false);
+    }
+
+    public Map<String,Object> runtimeView(boolean includeTransfers) {
         var result = settings();
-        synchronized (engine.binding) {
-            var sharing = engine.sharing();
-            String session = engine.activeSession();
-            List<?> rows = session == null ? List.of() : services.torrentSessions().transfers(session);
-            result.put("transfers",rows);
-            if (session != null) {
-                Map<String,Object> listener = services.torrentSessions().listener(session);
-                result.put("listen_port",listener.get("listen_port"));
-                result.put("listening",listener.get("listening"));
+        var sharing = engine.sharing();
+        String session = engine.activeSession();
+        if (includeTransfers) {
+            synchronized (engine.binding) {
+                sharing = engine.sharing();
+                session = engine.activeSession();
+                List<?> rows = session == null ? List.of() : services.torrentSessions().transfers(session);
+                result.put("transfers",rows);
+                if (session != null) {
+                    Map<String,Object> listener = services.torrentSessions().listener(session);
+                    result.put("listen_port",listener.get("listen_port"));
+                    result.put("listening",listener.get("listening"));
+                }
+                result.put("provider",sharing.enabled());
+                result.put("provider_parent_pid",sharing.parent());
+                result.put("provision",sharing.provision());
+                result.put("provider_issues",sharing.issues());
+                result.putAll(((Map<String,Object>) services.downloadManagement().downloadsRuntimeTotals(Map.of("rows",rows))));
+                result.putAll(session == null
+                        ? ((Map<String,Object>) services.peerPolicy().peersUploadLimit(Map.of("receiving",false,"seed_limit",((Map<?,?>)result.get("settings")).get("upload_limit"))))
+                        : ((Map<String,Object>) services.torrentSessions().sessionUploadPolicy(Map.of("session",session))));
             }
-            result.put("provider",sharing.enabled());
-            result.put("provider_parent_pid",sharing.parent());
-            result.put("provision",sharing.provision());
-            result.put("provider_issues",sharing.issues());
-            result.putAll(((Map<String,Object>) services.downloadManagement().downloadsRuntimeTotals(Map.of("rows",rows))));
-            result.putAll(session == null
-                    ? ((Map<String,Object>) services.peerPolicy().peersUploadLimit(Map.of("receiving",false,"seed_limit",((Map<?,?>)result.get("settings")).get("upload_limit"))))
-                    : ((Map<String,Object>) services.torrentSessions().sessionUploadPolicy(Map.of("session",session))));
+            return result;
         }
+        result.put("provider",sharing.enabled());
+        result.put("provider_parent_pid",sharing.parent());
+        result.put("provision",sharing.provision());
+        result.put("provider_issues",sharing.issues());
+        if (session != null) {
+            try {
+                result.putAll(services.torrentSessions().runtimeSummary(session));
+                return result;
+            } catch (IllegalArgumentException closed) {
+                // Session closed concurrently during a listener rebind; fall through to idle totals.
+            }
+        }
+        result.put("peer_connections", 0);
+        result.put("download_rate", 0L);
+        result.put("upload_rate", 0L);
+        result.putAll(((Map<String,Object>) services.peerPolicy().peersUploadLimit(Map.of(
+                "receiving",false,"seed_limit",((Map<?,?>)result.get("settings")).get("upload_limit")))));
         return result;
+    }
+
+    public Map<String,Object> uploadPeers() {
+        String session = engine.activeSession();
+        if (session == null) {
+            return Map.of("peers", List.of(), "machine_count", 0, "connection_count", 0, "total_upload_rate", 0L);
+        }
+        try {
+            return services.torrentSessions().uploadPeers(session);
+        } catch (IllegalArgumentException closed) {
+            return Map.of("peers", List.of(), "machine_count", 0, "connection_count", 0, "total_upload_rate", 0L);
+        }
     }
 
     public Map<String,Object> startProvider(ProviderRequest request) {
@@ -181,7 +219,7 @@ public final class ResidentWorkbench {
     }
 
     public Object status() {
-        var result = runtimeView();
+        var result = runtimeView(true);
         synchronized (engine) {
             result.put("management", Map.of("priority", engine.peer(false, PeerChange.LIST, Map.of())));
         }
@@ -446,7 +484,10 @@ public final class ResidentWorkbench {
     }
 
     public Object jobs(Map<String,Object> body) {
-        return Map.of("jobs", services.jobScheduler().list(engine.scheduler));
+        int offset = body.get("offset") instanceof Number n ? Math.max(0, n.intValue()) : 0;
+        int limit = body.get("limit") instanceof Number n ? Math.max(1, Math.min(50, n.intValue())) : 50;
+        var page = services.jobScheduler().listPage(engine.scheduler, offset, limit);
+        return Map.of("jobs", page.jobs(), "total", page.total(), "offset", page.offset(), "limit", page.limit());
     }
 
     public Object jobCancel(Map<String,Object> body) {

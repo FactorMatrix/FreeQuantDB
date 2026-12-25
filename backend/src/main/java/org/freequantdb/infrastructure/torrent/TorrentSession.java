@@ -83,7 +83,7 @@ final class TorrentSession implements AutoCloseable {
     private double nextSeedLookup;
     private double checkSeedAt;
     private double nextDownloadLookup;
-    private double resumeSavedAt, downloadSavedAt;
+    private double resumeSavedAt, downloadSavedAt, lastUpdatesPostedAt;
     private Integer loopbackPort;
     private Map<String, TorrentSessions.SeedFile> lastSeedInventory;
     private int nextSeed;
@@ -93,6 +93,25 @@ final class TorrentSession implements AutoCloseable {
     private boolean overlayBindFailed;
     private TorrentSessionPriority priority;
     private boolean closed;
+    private static final int PEER_HANDSHAKE = peer_info.handshake.or_(peer_info.connecting).to_int();
+
+    record RuntimeSummary(long downloadRate, long uploadRate, int peerConnections,
+                          boolean listening, int listenPort,
+                          String uploadLimitMode, int effectiveUploadLimit) {
+        Map<String, Object> toMap() {
+            var out = new LinkedHashMap<String, Object>();
+            out.put("download_rate", downloadRate);
+            out.put("upload_rate", uploadRate);
+            out.put("peer_connections", peerConnections);
+            out.put("listening", listening);
+            out.put("listen_port", listenPort);
+            out.put("upload_limit_mode", uploadLimitMode);
+            out.put("effective_upload_limit", effectiveUploadLimit);
+            return out;
+        }
+    }
+
+    private volatile RuntimeSummary runtimeSummary = new RuntimeSummary(0, 0, 0, false, 0, "seeding", 0);
 
     private record CachedStatus(
             boolean hasMetadata, boolean isSeeding, int numPeers, float progress,
@@ -140,6 +159,7 @@ final class TorrentSession implements AutoCloseable {
     private static final class ActiveTorrent {
         final TorrentHandle handle;
         String scope;
+        String name;
         boolean upload;
         boolean verifying;
         boolean resumeSeed;
@@ -333,6 +353,7 @@ final class TorrentSession implements AutoCloseable {
                     resume.filePriorities(new Priority[]{Priority.FOUR});
                     var active = new ActiveTorrent(addNative(resume));
                     active.scope = scope;
+                    active.name = expectedName != null ? expectedName : TorrentValidation.basename(info.files().filePath(0));
                     active.upload = upload;
                     active.resumeSeed = upload && !recheck;
                     if (hotSeed) {
@@ -605,6 +626,7 @@ final class TorrentSession implements AutoCloseable {
             var bytes = info.bencode();
             int metadataBytes = TorrentSessionFiles.validate(info, bytes, manifest.identity(), manifest.name(), manifest.size());
             long knownSize = info.files().fileSize(0);
+            active.name = TorrentValidation.basename(manifest.name());
             Path save = inside(Path.of(status.swig().getSave_path()));
             inside(save.resolve(manifest.name()));
             var target = inside(root.resolve(".state/history").resolve(manifest.identity())
@@ -706,12 +728,14 @@ final class TorrentSession implements AutoCloseable {
         var policy = PeerPolicy.uploadLimit(Map.of("receiving",!receiving.isEmpty(),"seed_limit",seedLimit));
         int effective = ((Number)policy.get("effective_upload_limit")).intValue();
         if (configured != null && effective != appliedLimit) apply(Map.of("upload_rate_limit",effective),null);
+        refreshRuntimeSummary();
         return policy;
     }
 
     void initialLimit(int limit) {
         seedLimit = limit;
         appliedLimit = limit;
+        refreshRuntimeSummary();
     }
 
     private final Map<String,String> preparations = new HashMap<>();
@@ -963,11 +987,16 @@ final class TorrentSession implements AutoCloseable {
             setMutableAlerts(false);
         }
         requeueIdleWokenSeeds(currentTime);
-        nativeSession.post_torrent_updates(TorrentHandle.QUERY_SAVE_PATH);
-        if (guardCount > 0 || !downloading.isEmpty() || torrents.values().stream().anyMatch(a -> a.verifying)) {
+        boolean activeWork = guardCount > 0 || !downloading.isEmpty() || torrents.values().stream().anyMatch(a -> a.verifying);
+        if (activeWork || currentTime - lastUpdatesPostedAt >= 1.0) {
+            nativeSession.post_torrent_updates(TorrentHandle.QUERY_SAVE_PATH);
+            lastUpdatesPostedAt = currentTime;
+        }
+        if (activeWork) {
             nativeSession.wait_for_alert_ms(5);
             drainAlerts();
         }
+        refreshRuntimeSummary();
         if (currentTime - resumeSavedAt > 30) {
             saveResume(true);
             resumeSavedAt = currentTime;
@@ -1359,6 +1388,80 @@ final class TorrentSession implements AutoCloseable {
                 "scopes_seeded", scopeSeedCounts.size(),
                 "hot_set_size", hotSetSize,
                 "rendezvous_candidates", rendezvousLookup.cachedCandidateCount()));
+    }
+
+    RuntimeSummary runtimeSummarySnapshot() {
+        return runtimeSummary;
+    }
+
+    private void refreshRuntimeSummary() {
+        if (closed) return;
+        long down = 0, up = 0;
+        int peers = 0;
+        for (var status : cachedStatuses.values()) {
+            down += Math.max(0, status.downloadRate());
+            up += Math.max(0, status.uploadRate());
+            peers += Math.max(0, status.numPeers());
+        }
+        var policy = PeerPolicy.uploadLimit(Map.of("receiving", !receiving.isEmpty(), "seed_limit", seedLimit));
+        runtimeSummary = new RuntimeSummary(
+                down, up, peers,
+                nativeSession.is_listening(), nativeSession.listen_port(),
+                (String) policy.get("upload_limit_mode"),
+                ((Number) policy.get("effective_upload_limit")).intValue());
+    }
+
+    /** On-demand inspection of connected upload peers; only touches torrents with active peers. */
+    synchronized Map<String, Object> uploadPeers() {
+        var rows = new ArrayList<Map<String, Object>>();
+        var machines = new LinkedHashSet<String>();
+        long totalUploadRate = 0;
+        var peers = new peer_info_vector();
+        try {
+            for (var entry : torrents.entrySet()) {
+                String id = entry.getKey();
+                var active = entry.getValue();
+                var cached = cachedStatuses.get(id);
+                if (cached == null || cached.numPeers() <= 0 || !active.handle.isValid()) continue;
+                peers.clear();
+                active.handle.swig().get_peer_info(peers);
+                for (var peer : peers) {
+                    if ((peer.getFlags().to_int() & PEER_HANDSHAKE) != 0) continue;
+                    int upRate = Math.max(0, peer.getPayload_up_speed());
+                    int downRate = Math.max(0, peer.getPayload_down_speed());
+                    long uploaded = Math.max(0L, peer.getTotal_upload());
+                    if (!active.upload && upRate == 0 && uploaded == 0) continue;
+                    var remote = new TcpEndpoint(peer.remote_endpoint());
+                    String ip = remote.address().toString();
+                    if (ip.startsWith("::ffff:") && ip.lastIndexOf('.') >= 0) ip = ip.substring(7);
+                    machines.add(ip);
+                    totalUploadRate += upRate;
+                    var item = new LinkedHashMap<String, Object>();
+                    item.put("ip", ip);
+                    item.put("port", remote.port());
+                    item.put("endpoint", ip + ":" + remote.port());
+                    item.put("upload_rate", upRate);
+                    item.put("download_rate", downRate);
+                    item.put("uploaded", uploaded);
+                    item.put("progress", peer.getProgress());
+                    item.put("identity", id);
+                    item.put("scope", active.scope != null ? active.scope : "");
+                    item.put("name", active.name != null ? active.name : "");
+                    rows.add(item);
+                }
+            }
+        } finally {
+            peers.delete();
+        }
+        rows.sort(Comparator.<Map<String, Object>>comparingLong(r -> ((Number) r.get("upload_rate")).longValue()).reversed()
+                .thenComparing(Comparator.<Map<String, Object>>comparingLong(r -> ((Number) r.get("uploaded")).longValue()).reversed())
+                .thenComparing(r -> String.valueOf(r.get("endpoint"))));
+        var result = new LinkedHashMap<String, Object>();
+        result.put("peers", rows);
+        result.put("machine_count", machines.size());
+        result.put("connection_count", rows.size());
+        result.put("total_upload_rate", totalUploadRate);
+        return result;
     }
 
     synchronized List<Map<String, Object>> transferStatus() {

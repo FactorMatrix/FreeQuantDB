@@ -655,7 +655,11 @@ setInterval(async () => {
       }
     }
     if (gatewayClosed || state.busy || document.hidden) return;
-    if (overviewSnapshot || (state.summary && state.page === "overview") || (gatewaySession && !state.summary)) {
+    const needSummaryPoll =
+      (gatewaySession && !state.summary) ||
+      state.page === "overview" ||
+      overviewSnapshot?.state === "refreshing";
+    if (needSummaryPoll) {
       await pollSummary();
     }
     const ctx = current;

@@ -304,6 +304,17 @@ public class TorrentSessions {
         return withSession(id, TorrentSession::transferStatus);
     }
 
+    /** Lock-free summary read from the latest poll snapshot; avoids contending with the session lock. */
+    public Map<String,Object> runtimeSummary(String id) {
+        var session = sessions.get(id);
+        if (session == null) throw new IllegalArgumentException("Unknown BitTorrent session");
+        return session.runtimeSummarySnapshot().toMap();
+    }
+
+    public Map<String,Object> uploadPeers(String id) {
+        return withSession(id, TorrentSession::uploadPeers);
+    }
+
     public Map<String,Object> uploadPolicy(String id, int seedLimit) {
         return withSession(id, session -> session.uploadPolicy(seedLimit));
     }

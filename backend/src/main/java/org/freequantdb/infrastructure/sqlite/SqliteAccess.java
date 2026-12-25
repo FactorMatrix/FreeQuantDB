@@ -94,6 +94,7 @@ public final class SqliteAccess {
         config.setReadOnly(readOnly);
         config.resetOpenMode(SQLiteOpenMode.CREATE);
         config.setBusyTimeout(30_000);
+        config.setSynchronous(SQLiteConfig.SynchronousMode.NORMAL);
         config.setCacheSize(-8192);
         config.setTempStore(SQLiteConfig.TempStore.MEMORY);
         if (!readOnly) config.setTransactionMode(SQLiteConfig.TransactionMode.IMMEDIATE);

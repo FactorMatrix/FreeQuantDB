@@ -355,7 +355,7 @@ public final class ForegroundTransfer {
         }
 
         Map<String,Object> tick() {
-            root.path();
+            root.cachedPath();
             var ids = ids();
             if (session == null && ids.isEmpty()) return Map.of();
             long now = System.nanoTime();

@@ -70,6 +70,10 @@ public class JobScheduler {
 
     public List<Map<String,Object>> list(String owner) { return require(owner).list(); }
 
+    public JobStorage.Page listPage(String owner, int offset, int limit) {
+        return require(owner).listPage(offset, limit);
+    }
+
     public boolean cancel(String owner, String id) {
         return require(owner).set(id, JobChange.cancel());
     }
@@ -91,6 +95,25 @@ public class JobScheduler {
     private static Map<String, Object> map(Object value) {
         if (!(value instanceof Map<?, ?>)) throw new IllegalArgumentException("Invalid job parameters");
         return (Map<String, Object>) value;
+    }
+
+    /** Store a bounded summary in service_jobs instead of megabytes of unchanged catalog entries. */
+    private static Map<String, Object> compactCatalogRefresh(Map<String, Object> full) {
+        if (full == null) return Map.of();
+        var summary = new LinkedHashMap<String, Object>();
+        for (String key : List.of("source", "transport"))
+            if (full.get(key) != null) summary.put(key, full.get(key));
+        for (String key : List.of("added", "updated", "removed", "hidden")) {
+            Object value = full.get(key);
+            if (value instanceof List<?> list) {
+                summary.put(key, list.size() <= 100 ? list : list.size());
+            } else if (value != null) {
+                summary.put(key, value);
+            }
+        }
+        if (full.get("datasets") instanceof List<?> datasets) summary.put("datasets_count", datasets.size());
+        if (full.get("packages") instanceof List<?> packages) summary.put("packages_count", packages.size());
+        return summary;
     }
 
     private final class Scheduler {
@@ -156,7 +179,7 @@ public class JobScheduler {
                         var ids = ((List<?>) payload.get("identities")).stream().map(String.class::cast).toList();
                         yield Map.of("published", verifier.verify(root, database(), ids));
                     }
-                    case catalog_refresh -> refresh.run(root, payload.get("source"), CatalogLocation.defaultSource(), false);
+                    case catalog_refresh -> compactCatalogRefresh(refresh.run(root, payload.get("source"), CatalogLocation.defaultSource(), false));
                     case subscription_check -> subscriptions.run(id, payload);
                 };
                 if (kind != Kind.transfer_prepare) invalidate.run();
@@ -190,6 +213,12 @@ public class JobScheduler {
 
         synchronized List<Map<String,Object>> list() {
             return policy.project(storage.recent(database()), authorized);
+        }
+
+        synchronized JobStorage.Page listPage(int offset, int limit) {
+            root.checkedRecently(2_000_000_000L);
+            var page = storage.recentPage(path, offset, limit);
+            return new JobStorage.Page(policy.project(page.jobs(), authorized), page.total(), page.offset(), page.limit());
         }
 
         synchronized boolean close() {

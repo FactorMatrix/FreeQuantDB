@@ -259,18 +259,54 @@ async function sharingSettings(ctx, panel) {
 
 async function backgroundJobs(ctx, panel) {
   renderMarkup(panel, '<section class="panel"><div class="panel-header"><h2>后台作业</h2></div><div id="jobs-list"></div></section>');
+  const listEl = $("#jobs-list", panel);
   let snapshot;
+
+  function renderJobDetail(row, field, title) {
+    if (row[`${field}_omitted`]) {
+      const size = row[`${field}_bytes`];
+      return `<details class="advanced" data-job-detail="${esc(row.id)}" data-job-field="${field}"><summary>${esc(title)}${size ? `（${esc(bytes(size))}）` : ""}</summary><pre>展开后按需加载…</pre></details>`;
+    }
+    if (field === "result") return row.result ? jsonDetails(row.result, title) : "";
+    return jsonDetails(row.args, title);
+  }
+
+  listEl.addEventListener("toggle", (event) => {
+    const details = event.target;
+    if (!(details instanceof HTMLDetailsElement) || !details.open) return;
+    const id = details.dataset.jobDetail;
+    const field = details.dataset.jobField;
+    if (!id || !field || details.dataset.loaded) return;
+    details.dataset.loaded = "loading";
+    const pre = $("pre", details);
+    pre.textContent = "正在加载详情…";
+    ctx.act("job_status", { id }).then((full) => {
+      if (!ctx.live()) return;
+      details.dataset.loaded = "done";
+      pre.textContent = JSON.stringify(full?.[field] ?? null, null, 2);
+    }).catch((err) => {
+      if (!ctx.live()) return;
+      delete details.dataset.loaded;
+      pre.textContent = `加载失败：${err.message || err}`;
+    });
+  }, true);
+
   async function paint() {
-    const data = await ctx.act("jobs");
-    if (!ctx.live()) return;
     const limit = 10;
-    const offset = Math.min(ctx.state.jobOffset || 0, Math.max(0, Math.ceil(data.jobs.length / limit) - 1) * limit);
-    const page = { total: data.jobs.length, offset, limit };
-    const rows = data.jobs.slice(offset, offset + limit);
+    const requestedOffset = Math.max(0, ctx.state.jobOffset || 0);
+    const data = await ctx.act("jobs", { offset: requestedOffset, limit });
+    if (!ctx.live()) return;
+    const total = Number.isFinite(data.total) ? data.total : data.jobs.length;
+    const offset = Number.isFinite(data.offset)
+      ? data.offset
+      : Math.min(requestedOffset, Math.max(0, Math.ceil(total / limit) - 1) * limit);
+    ctx.state.jobOffset = offset;
+    const page = { total, offset, limit };
+    const rows = Number.isFinite(data.total) ? data.jobs : data.jobs.slice(offset, offset + limit);
     const next = JSON.stringify([page, rows]);
     if (snapshot === next) return;
     snapshot = next;
-    renderMarkup($("#jobs-list", panel), table(
+    renderMarkup(listEl, table(
         [
           {
             title: "类型",
@@ -296,7 +332,7 @@ async function backgroundJobs(ctx, panel) {
           {
             title: "结果 / 原因",
             render: (r) =>
-              `${r.error ? `<span class="bad-text">${esc(r.error)}</span>` : ""}${r.result ? jsonDetails(r.result, "查看结果") : ""}${["queued", "running"].includes(r.status) ? `<button type="button" class="text-link" data-cancel-job="${esc(r.id)}">请求取消</button>` : ""}${jsonDetails(r.args, "范围与参数")}`,
+              `${r.error ? `<span class="bad-text">${esc(r.error)}</span>` : ""}${renderJobDetail(r, "result", "查看结果")}${["queued", "running"].includes(r.status) ? `<button type="button" class="text-link" data-cancel-job="${esc(r.id)}">请求取消</button>` : ""}${renderJobDetail(r, "args", "范围与参数")}`,
           },
         ],
         rows,
