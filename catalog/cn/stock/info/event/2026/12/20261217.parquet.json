@@ -1,13 +1,13 @@
 {
-  "instruments": 4,
-  "rows": 4,
+  "instruments": 8,
+  "rows": 8,
   "end_date": "2026-12-17",
   "start_date": "2026-12-17",
   "data_days": 1,
   "daily_rows": {
-    "2026-12-17": 4
+    "2026-12-17": 8
   },
-  "size_bytes": 2001,
-  "sha256": "387238ed881565f87fe8c1b0bb6c18efae1d84d1d2f17a50bbe9c25f6110db50",
-  "magnet": "magnet:?xt=urn:btih:989dcccf15e2a2d1762a468631a4766262e9f799&dn=20261217.parquet"
+  "size_bytes": 2080,
+  "sha256": "52d11a8bddd924ec1e1d5256681313d36754f517b885d56d6c8a14f0a7741a63",
+  "magnet": "magnet:?xt=urn:btih:c4e4ab3cb84a6b5cb3000865f263ea6448997233&dn=20261217.parquet"
 }

@@ -1,0 +1,13 @@
+{
+  "instruments": 6,
+  "rows": 6,
+  "end_date": "2026-12-24",
+  "start_date": "2026-12-24",
+  "data_days": 1,
+  "daily_rows": {
+    "2026-12-24": 6
+  },
+  "size_bytes": 2213,
+  "sha256": "761de10a2d3988f5eff86ebd66c602e4a4a898be7c8ce5e3b896a42fc203ec22",
+  "magnet": "magnet:?xt=urn:btih:ef545e1092fca9611f0f0e1a690f0494a45537a5&dn=20261224.parquet"
+}

@@ -67,6 +67,7 @@
     "cn/etf/base/1d/2026/12/20261221.parquet.json",
     "cn/etf/base/1d/2026/12/20261222.parquet.json",
     "cn/etf/base/1d/2026/12/20261223.parquet.json",
+    "cn/etf/base/1d/2026/12/20261224.parquet.json",
     "cn/etf/base/1m/2005/2005.parquet.json",
     "cn/etf/base/1m/2006/2006.parquet.json",
     "cn/etf/base/1m/2007/2007.parquet.json",
@@ -163,6 +164,7 @@
     "cn/etf/info/event/2026/12/20261218.parquet.json",
     "cn/etf/info/event/2026/12/20261221.parquet.json",
     "cn/etf/info/event/2026/12/20261222.parquet.json",
+    "cn/etf/info/event/2026/12/20261224.parquet.json",
     "cn/future/base/1d/2005/2005.parquet.json",
     "cn/future/base/1d/2006/2006.parquet.json",
     "cn/future/base/1d/2007/2007.parquet.json",
@@ -212,6 +214,7 @@
     "cn/future/base/1d/2026/12/20261221.parquet.json",
     "cn/future/base/1d/2026/12/20261222.parquet.json",
     "cn/future/base/1d/2026/12/20261223.parquet.json",
+    "cn/future/base/1d/2026/12/20261224.parquet.json",
     "cn/future/base/1m/2010/2010.parquet.json",
     "cn/future/base/1m/2011/2011.parquet.json",
     "cn/future/base/1m/2012/2012.parquet.json",
@@ -346,6 +349,7 @@
     "cn/index/base/1d/2026/12/20261221.parquet.json",
     "cn/index/base/1d/2026/12/20261222.parquet.json",
     "cn/index/base/1d/2026/12/20261223.parquet.json",
+    "cn/index/base/1d/2026/12/20261224.parquet.json",
     "cn/index/base/1m/2005/2005.parquet.json",
     "cn/index/base/1m/2006/2006.parquet.json",
     "cn/index/base/1m/2007/2007.parquet.json",
@@ -444,6 +448,7 @@
     "cn/lof/base/1d/2026/12/20261221.parquet.json",
     "cn/lof/base/1d/2026/12/20261222.parquet.json",
     "cn/lof/base/1d/2026/12/20261223.parquet.json",
+    "cn/lof/base/1d/2026/12/20261224.parquet.json",
     "cn/lof/base/1m/2005/2005.parquet.json",
     "cn/lof/base/1m/2006/2006.parquet.json",
     "cn/lof/base/1m/2007/2007.parquet.json",
@@ -575,6 +580,7 @@
     "cn/stock/base/1d/2026/12/20261221.parquet.json",
     "cn/stock/base/1d/2026/12/20261222.parquet.json",
     "cn/stock/base/1d/2026/12/20261223.parquet.json",
+    "cn/stock/base/1d/2026/12/20261224.parquet.json",
     "cn/stock/base/1m/2005/2005.parquet.json",
     "cn/stock/base/1m/2006/2006.parquet.json",
     "cn/stock/base/1m/2007/2007.parquet.json",
@@ -713,6 +719,7 @@
     "cn/stock/info/event/2026/12/20261217.parquet.json",
     "cn/stock/info/event/2026/12/20261221.parquet.json",
     "cn/stock/info/event/2026/12/20261222.parquet.json",
-    "cn/stock/info/event/2026/12/20261223.parquet.json"
+    "cn/stock/info/event/2026/12/20261223.parquet.json",
+    "cn/stock/info/event/2026/12/20261224.parquet.json"
   ]
 }
