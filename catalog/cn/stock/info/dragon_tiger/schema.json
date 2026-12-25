@@ -1,0 +1,211 @@
+{
+  "schema_version": 1,
+  "groups": {
+    "identity": {
+      "label": "标识与日期"
+    },
+    "dragon_tiger": {
+      "label": "龙虎榜明细"
+    }
+  },
+  "fields": {
+    "instrument": {
+      "label": "股票代码",
+      "type": "string",
+      "description": "FQDB 标准股票代码，例如 000001.SZ、600519.SH、920001.BJ",
+      "nullable": false,
+      "group": "identity"
+    },
+    "date": {
+      "label": "披露日期",
+      "type": "date32",
+      "description": "龙虎榜实际披露日期（非异动统计区间起止日）",
+      "nullable": false,
+      "group": "identity"
+    },
+    "events": {
+      "label": "龙虎榜事件",
+      "type": "string",
+      "logical_type": "json",
+      "description": "按异常交易类型代码（如 U01）分组的龙虎榜上榜汇总及营业部席位明细（紧凑 JSON 对象）；属于离散事件，不继承历史状态、不向前填充",
+      "nullable": false,
+      "group": "dragon_tiger",
+      "keys": {
+        "label": "异常交易类型代码",
+        "type": "string",
+        "description": "异常交易类型代码（例如 U01），对应数组保留该股票当日该类型下的全部上榜原因条目",
+        "nullable": false
+      },
+      "values": {
+        "label": "上榜明细条目列表",
+        "type": "array",
+        "description": "同一股票、同一披露日期、同一异常交易类型下的全部上榜记录列表",
+        "nullable": false,
+        "items": {
+          "type": "object",
+          "fields": {
+            "reason": {
+              "label": "上榜原因",
+              "type": "string",
+              "description": "异动类型名称 / 上榜原因",
+              "nullable": false
+            },
+            "start_date": {
+              "label": "异动开始日期",
+              "type": "string",
+              "description": "异动统计区间开始日期（YYYY-MM-DD）",
+              "nullable": true
+            },
+            "end_date": {
+              "label": "异动结束日期",
+              "type": "string",
+              "description": "异动统计区间结束日期（YYYY-MM-DD）",
+              "nullable": true
+            },
+            "volume": {
+              "label": "成交量",
+              "type": "number",
+              "description": "上榜统计区间成交量（股）",
+              "nullable": true
+            },
+            "amount": {
+              "label": "成交额",
+              "type": "number",
+              "description": "上榜统计区间成交额（元）",
+              "nullable": true
+            },
+            "change_rate": {
+              "label": "涨跌幅",
+              "type": "number",
+              "description": "涨跌幅（小数，缺失时为 null）",
+              "nullable": true
+            },
+            "turnover_rate": {
+              "label": "换手率",
+              "type": "number",
+              "description": "换手率（小数，缺失时为 null）",
+              "nullable": true
+            },
+            "amplitude": {
+              "label": "振幅",
+              "type": "number",
+              "description": "振幅（小数，缺失时为 null）",
+              "nullable": true
+            },
+            "deviation": {
+              "label": "涨跌幅偏离值",
+              "type": "number",
+              "description": "涨跌幅偏离值（小数，缺失时为 null）",
+              "nullable": true
+            },
+            "buy": {
+              "label": "买入席位",
+              "type": "array",
+              "description": "前五大买入营业部/机构席位列表（净买入由 buy_amount - sell_amount 计算，不重复存储）",
+              "nullable": false,
+              "items": {
+                "type": "object",
+                "fields": {
+                  "rank": {
+                    "label": "排名",
+                    "type": "integer",
+                    "description": "席位排名",
+                    "nullable": true
+                  },
+                  "branch_name": {
+                    "label": "营业部名称",
+                    "type": "string",
+                    "description": "营业部或机构专用名称",
+                    "nullable": true
+                  },
+                  "buy_amount": {
+                    "label": "买入金额",
+                    "type": "number",
+                    "description": "买入金额（元）",
+                    "nullable": true
+                  },
+                  "sell_amount": {
+                    "label": "卖出金额",
+                    "type": "number",
+                    "description": "卖出金额（元）",
+                    "nullable": true
+                  }
+                }
+              }
+            },
+            "sell": {
+              "label": "卖出席位",
+              "type": "array",
+              "description": "前五大卖出营业部/机构席位列表（净买入由 buy_amount - sell_amount 计算，不重复存储）",
+              "nullable": false,
+              "items": {
+                "type": "object",
+                "fields": {
+                  "rank": {
+                    "label": "排名",
+                    "type": "integer",
+                    "description": "席位排名",
+                    "nullable": true
+                  },
+                  "branch_name": {
+                    "label": "营业部名称",
+                    "type": "string",
+                    "description": "营业部或机构专用名称",
+                    "nullable": true
+                  },
+                  "buy_amount": {
+                    "label": "买入金额",
+                    "type": "number",
+                    "description": "买入金额（元）",
+                    "nullable": true
+                  },
+                  "sell_amount": {
+                    "label": "卖出金额",
+                    "type": "number",
+                    "description": "卖出金额（元）",
+                    "nullable": true
+                  }
+                }
+              }
+            },
+            "cum": {
+              "label": "严重异动累计席位",
+              "type": "array",
+              "description": "严重异常期间的累计席位明细列表（非买卖方向数据总和）",
+              "nullable": false,
+              "items": {
+                "type": "object",
+                "fields": {
+                  "rank": {
+                    "label": "排名",
+                    "type": "integer",
+                    "description": "席位排名",
+                    "nullable": true
+                  },
+                  "branch_name": {
+                    "label": "营业部名称",
+                    "type": "string",
+                    "description": "营业部或机构专用名称",
+                    "nullable": true
+                  },
+                  "buy_amount": {
+                    "label": "买入金额",
+                    "type": "number",
+                    "description": "买入金额（元）",
+                    "nullable": true
+                  },
+                  "sell_amount": {
+                    "label": "卖出金额",
+                    "type": "number",
+                    "description": "卖出金额（元）",
+                    "nullable": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
