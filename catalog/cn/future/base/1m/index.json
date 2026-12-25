@@ -17,7 +17,7 @@
   "time_column": "datetime",
   "provided_range": {
     "start_date": "2010-01-04",
-    "end_date": "2026-12-23"
+    "end_date": "2026-12-24"
   },
   "period_states": {
     "20261205": 0,
