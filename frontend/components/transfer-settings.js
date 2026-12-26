@@ -1,5 +1,5 @@
 import { renderMarkup } from "../vue-workbench.js";
-import { $, bytes, esc, label, num, rate, reasonText, scopeLabel, table } from "../ui.js";
+import { $, bytes, esc, label, num, pill, rate, reasonText, scopeLabel, table } from "../ui.js";
 
 const BYTES_PER_MB = 1_000_000;
 const provisionStates = {
@@ -89,14 +89,51 @@ export async function mountTransferSettings(ctx, view) {
       <div class="panel-header">
         <div>
           <h2>下载节点看板</h2>
-          <p class="muted" id="provider-peers-summary">按需查看当前正在从本机下载数据的机器、速度与数据包（未展开时不请求后台）。</p>
-        </div>
-        <div class="action-row">
-          <button class="button button-small" type="button" id="provider-peers-refresh" hidden>刷新节点</button>
-          <button class="button button-small" type="button" id="provider-peers-toggle" aria-expanded="false">查看下载节点</button>
+          <p class="muted">按需查询，默认不请求后台。</p>
         </div>
       </div>
-      <div id="provider-peers-body" hidden></div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr>
+            <th scope="col">节点类型</th>
+            <th scope="col">数量</th>
+            <th scope="col">摘要</th>
+            <th scope="col">操作</th>
+          </tr></thead>
+          <tbody>
+            <tr>
+              <td><strong>候选节点</strong><span class="cell-sub">DHT 发现的可供种节点</span></td>
+              <td id="peer-candidates-count">${pill("neutral", "未扫描")}</td>
+              <td id="peer-candidates-meta" class="muted">点击「扫描」触发一次 DHT 查询</td>
+              <td><div class="action-row">
+                <button class="button button-small" type="button" id="peer-candidates-refresh">扫描</button>
+                <button class="button button-small" type="button" id="peer-candidates-toggle" hidden>收起</button>
+              </div></td>
+            </tr>
+            <tr id="peer-sec-candidates" hidden><td colspan="4" id="peer-candidates-body"></td></tr>
+            <tr>
+              <td><strong>来源节点</strong><span class="cell-sub">当前已连接、本机可下载</span></td>
+              <td id="peer-sources-count">${pill("neutral", "未查询")}</td>
+              <td id="peer-sources-meta" class="muted">展开或刷新时读取活跃连接</td>
+              <td><div class="action-row">
+                <button class="button button-small" type="button" id="peer-sources-refresh">刷新</button>
+                <button class="button button-small" type="button" id="peer-sources-toggle" hidden>收起</button>
+              </div></td>
+            </tr>
+            <tr id="peer-sec-sources" hidden><td colspan="4" id="peer-sources-body"></td></tr>
+            <tr>
+              <td><strong>下载机器</strong><span class="cell-sub">当前正从本机拉取数据</span></td>
+              <td id="peer-downloaders-count">${pill("neutral", "未查询")}</td>
+              <td id="peer-downloaders-meta" class="muted">展开或刷新时读取活跃连接</td>
+              <td><div class="action-row">
+                <button class="button button-small" type="button" id="peer-downloaders-refresh">刷新</button>
+                <button class="button button-small" type="button" id="peer-downloaders-toggle" hidden>收起</button>
+              </div></td>
+            </tr>
+            <tr id="peer-sec-downloaders" hidden><td colspan="4" id="peer-downloaders-body"></td></tr>
+          </tbody>
+        </table>
+      </div>
     </section>
     <section class="panel" id="provider-issues" hidden>
       <div class="panel-header"><h2>共享检查</h2><span id="provider-issue-count" class="panel-meta"></span></div>
@@ -114,18 +151,34 @@ export async function mountTransferSettings(ctx, view) {
   const downloadRateEl = $("#metric-download-rate", view);
   const uploadRateEl = $("#metric-upload-rate", view);
   const eligibleEl = $("#metric-eligible", view);
-  const peersToggle = $("#provider-peers-toggle", view);
-  const peersRefresh = $("#provider-peers-refresh", view);
-  const peersSummary = $("#provider-peers-summary", view);
-  const peersBody = $("#provider-peers-body", view);
+  const secCandidates = $("#peer-sec-candidates", view);
+  const secSources = $("#peer-sec-sources", view);
+  const secDownloaders = $("#peer-sec-downloaders", view);
+  const btnCandidates = $("#peer-candidates-refresh", view);
+  const btnSources = $("#peer-sources-refresh", view);
+  const btnDownloaders = $("#peer-downloaders-refresh", view);
+  const toggleCandidates = $("#peer-candidates-toggle", view);
+  const toggleSources = $("#peer-sources-toggle", view);
+  const toggleDownloaders = $("#peer-downloaders-toggle", view);
+  const countCandidates = $("#peer-candidates-count", view);
+  const countSources = $("#peer-sources-count", view);
+  const countDownloaders = $("#peer-downloaders-count", view);
+  const metaCandidates = $("#peer-candidates-meta", view);
+  const metaSources = $("#peer-sources-meta", view);
+  const metaDownloaders = $("#peer-downloaders-meta", view);
+  const bodyCandidates = $("#peer-candidates-body", view);
+  const bodySources = $("#peer-sources-body", view);
+  const bodyDownloaders = $("#peer-downloaders-body", view);
   let enabled = false;
   let toggling = false;
   let editingLimit = false;
-  let peersOpen = false;
   let loadingPeers = false;
+  let scanningPeers = false;
   let lastRules;
   let lastIssues;
-  let lastPeers;
+  let lastSources;
+  let lastDownloaders;
+  let candidatesLoadedOnce = false;
 
   function setText(element, value) {
     if (element.textContent !== value) element.textContent = value;
@@ -217,64 +270,142 @@ export async function mountTransferSettings(ctx, view) {
     }
   }
 
+  function formatAge(seconds) {
+    const n = Math.max(0, Number(seconds) || 0);
+    if (n < 60) return `${n} 秒前`;
+    return `${Math.floor(n / 60)} 分钟前`;
+  }
+
+  function setSectionOpen(row, button, open) {
+    row.hidden = !open;
+    button.hidden = false;
+    setText(button, open ? "收起" : "展开");
+  }
+
   function paintPeers(data) {
-    if (!ctx.live() || !peersOpen) return;
-    const rows = Array.isArray(data?.peers) ? data.peers : [];
-    const summaryText = rows.length
-      ? `当前 ${num(data.machine_count)} 台机器 · ${num(data.connection_count)} 条连接 · 合计上传 ${rate(data.total_upload_rate)}`
-      : "当前暂无正在下载本机数据的节点。";
-    setText(peersSummary, summaryText);
-    const markup = table(
+    if (!ctx.live()) return;
+    const downloadRows = Array.isArray(data?.download_peers) ? data.download_peers : [];
+    const uploadRows = Array.isArray(data?.peers) ? data.peers : [];
+
+    renderMarkup(countSources, pill(downloadRows.length ? "complete" : "neutral", `${num(data?.download_machine_count || 0)} 台`));
+    setText(metaSources, downloadRows.length
+      ? `${num(data.download_connection_count)} 条连接 · 合计下载 ${rate(data.total_download_rate)}`
+      : "当前没有已连接的来源节点");
+    const sourcesMarkup = table(
+      [
+        { title: "来源节点", render: (r) => `<code>${esc(r.endpoint || r.ip)}</code>` },
+        { title: "数据包", render: (r) => esc(peerDataLabel(r, scopes)) },
+        { title: "下载速度", n: true, render: (r) => esc(rate(r.download_rate)) },
+        { title: "已下载", n: true, render: (r) => esc(bytes(r.downloaded)) },
+        { title: "对方进度", n: true, render: (r) => `${Math.floor(Math.min(1, Math.max(0, Number(r.progress) || 0)) * 100)}%` },
+      ],
+      downloadRows,
+      "当前没有已连接的来源节点。",
+    );
+    if (sourcesMarkup !== lastSources) {
+      renderMarkup(bodySources, sourcesMarkup);
+      lastSources = sourcesMarkup;
+    }
+
+    renderMarkup(countDownloaders, pill(uploadRows.length ? "complete" : "neutral", `${num(data?.machine_count || 0)} 台`));
+    setText(metaDownloaders, uploadRows.length
+      ? `${num(data.connection_count)} 条连接 · 合计上传 ${rate(data.total_upload_rate)}`
+      : "当前没有正在从本机下载的机器");
+    const downloadersMarkup = table(
       [
         { title: "下载机器", render: (r) => `<code>${esc(r.endpoint || r.ip)}</code>` },
-        { title: "下载数据", render: (r) => esc(peerDataLabel(r, scopes)) },
+        { title: "数据包", render: (r) => esc(peerDataLabel(r, scopes)) },
         { title: "上传速度", n: true, render: (r) => esc(rate(r.upload_rate)) },
         { title: "已上传", n: true, render: (r) => esc(bytes(r.uploaded)) },
         { title: "对方进度", n: true, render: (r) => `${Math.floor(Math.min(1, Math.max(0, Number(r.progress) || 0)) * 100)}%` },
       ],
-      rows,
-      "当前没有活跃的下载节点。",
+      uploadRows,
+      "当前没有正在从本机下载的机器。",
     );
-    if (markup !== lastPeers) {
-      renderMarkup(peersBody, markup);
-      lastPeers = markup;
+    if (downloadersMarkup !== lastDownloaders) {
+      renderMarkup(bodyDownloaders, downloadersMarkup);
+      lastDownloaders = downloadersMarkup;
     }
   }
 
+  function paintScan(data) {
+    if (!ctx.live()) return;
+    const rows = Array.isArray(data?.candidates) ? data.candidates : [];
+    const dhtNodes = Number(data?.dht_nodes) || 0;
+    const scanned = Number(data?.scopes_scanned) || 0;
+    renderMarkup(countCandidates, pill(rows.length ? "complete" : "neutral", `${num(data?.machine_count || 0)} 台`));
+    setText(metaCandidates, rows.length
+      ? `DHT ${num(dhtNodes)} 节点 · 扫描 ${num(scanned)} 个范围 · ${num(rows.length)} 条记录`
+      : data?.note || `DHT ${num(dhtNodes)} 节点 · 暂未发现候选节点`);
+    const markup = table(
+      [
+        { title: "候选节点（IP:端口）", render: (r) => `<code>${esc(r.endpoint || r.ip)}</code>` },
+        { title: "数据集范围", render: (r) => {
+          const info = r.scope ? scopes.get(r.scope) || { scope: r.scope } : null;
+          return esc(info ? scopeLabel(info) : "—");
+        } },
+        { title: "最近响应", n: true, render: (r) => esc(formatAge(r.age_seconds)) },
+      ],
+      rows,
+      data?.note || "本次扫描未发现提供数据的候选节点。",
+    );
+    renderMarkup(bodyCandidates, markup);
+  }
+
   async function refreshPeers() {
-    if (!peersOpen || loadingPeers) return;
+    if (loadingPeers) return;
     loadingPeers = true;
-    peersRefresh.disabled = true;
+    btnSources.disabled = btnDownloaders.disabled = true;
     try {
       const data = await ctx.api("upload_peers");
       paintPeers(data);
     } finally {
       loadingPeers = false;
-      peersRefresh.disabled = false;
+      btnSources.disabled = btnDownloaders.disabled = false;
+    }
+  }
+
+  async function scanCandidates() {
+    if (scanningPeers) return;
+    scanningPeers = true;
+    btnCandidates.disabled = true;
+    setText(btnCandidates, "扫描中…");
+    if (!candidatesLoadedOnce) {
+      renderMarkup(bodyCandidates, '<div class="empty-state"><strong>正在通过 DHT 扫描候选节点（约 2–3 秒）…</strong></div>');
+    }
+    try {
+      const scopeList = [...scopes.keys()].slice(0, 16);
+      const data = await ctx.act("scan_supply_peers", { scopes: scopeList });
+      candidatesLoadedOnce = true;
+      paintScan(data);
+    } finally {
+      scanningPeers = false;
+      btnCandidates.disabled = false;
+      setText(btnCandidates, "扫描");
     }
   }
 
   async function refresh() {
     const tasks = [ctx.api("runtime").then((current) => paint(current))];
-    if (peersOpen) tasks.push(refreshPeers());
+    if (!secSources.hidden || !secDownloaders.hidden) tasks.push(refreshPeers());
     await Promise.all(tasks);
   }
 
-  peersToggle.onclick = () => {
-    peersOpen = !peersOpen;
-    peersToggle.setAttribute("aria-expanded", String(peersOpen));
-    setText(peersToggle, peersOpen ? "收起下载节点" : "查看下载节点");
-    peersRefresh.hidden = !peersOpen;
-    peersBody.hidden = !peersOpen;
-    if (peersOpen) {
-      lastPeers = undefined;
-      renderMarkup(peersBody, '<div class="empty-state"><strong>正在读取活跃节点…</strong></div>');
-      ctx.run(refreshPeers);
-    } else {
-      setText(peersSummary, "按需查看当前正在从本机下载数据的机器、速度与数据包（未展开时不请求后台）。");
-    }
+  btnCandidates.onclick = () => {
+    setSectionOpen(secCandidates, toggleCandidates, true);
+    ctx.run(scanCandidates);
   };
-  peersRefresh.onclick = () => ctx.run(refreshPeers);
+  btnSources.onclick = () => {
+    setSectionOpen(secSources, toggleSources, true);
+    ctx.run(refreshPeers);
+  };
+  btnDownloaders.onclick = () => {
+    setSectionOpen(secDownloaders, toggleDownloaders, true);
+    ctx.run(refreshPeers);
+  };
+  toggleCandidates.onclick = () => setSectionOpen(secCandidates, toggleCandidates, secCandidates.hidden);
+  toggleSources.onclick = () => setSectionOpen(secSources, toggleSources, secSources.hidden);
+  toggleDownloaders.onclick = () => setSectionOpen(secDownloaders, toggleDownloaders, secDownloaders.hidden);
 
   toggle.onclick = () => ctx.run(async () => {
     const action = enabled ? "provider_stop" : "provider_start";

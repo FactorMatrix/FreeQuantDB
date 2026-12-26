@@ -97,13 +97,51 @@ if (connectionButton) connectionButton.onclick = () => upgradeDialog.open();
 const upgradeTrigger = $("#upgrade-trigger");
 if (upgradeTrigger) upgradeTrigger.onclick = () => upgradeDialog.open();
 
+let reopeningGateway = null;
+
+function attachGatewayStream(sessionId) {
+  gatewayConnection?.close();
+  gatewayFallbackAt = performance.now() + 10000;
+  gatewayConnection = new EventSource("/api/gateway/" + sessionId);
+  gatewayConnection.onopen = () => { gatewayFallbackAt = Infinity; };
+  gatewayConnection.onmessage = (event) => updateGateway(JSON.parse(event.data));
+  gatewayConnection.onerror = () => {
+    gatewayFallbackAt = 0;
+    if (!gatewayClosed) setConnection(upgradeDialog.isUpgrading() ? "正在升级并重启服务…" : "服务连接中断");
+  };
+}
+
+function reopenGatewayLease() {
+  if (reopeningGateway || gatewayClosed || sendingShutdown) return reopeningGateway;
+  reopeningGateway = request("/api/action/gateway_open", {})
+    .then((reopened) => {
+      if (gatewayClosed || sendingShutdown) return;
+      if (reopened?.active && reopened.session_id) {
+        gatewaySession = reopened.session_id;
+        attachGatewayStream(gatewaySession);
+        updateGateway(reopened);
+      } else if (upgradeDialog.isUpgrading()) {
+        setConnection("正在升级并重启服务…", false);
+      } else {
+        gatewayEnded();
+      }
+    })
+    .catch(() => {
+      if (gatewayClosed || sendingShutdown) return;
+      if (upgradeDialog.isUpgrading()) setConnection("正在升级并重启服务…", false);
+      else gatewayEnded();
+    })
+    .finally(() => { reopeningGateway = null; });
+  return reopeningGateway;
+}
+
 function updateGateway(session) {
   if (gatewayClosed || sendingShutdown) return;
   if (session.version) serviceVersion = session.version;
   if (session.update) applyUpgradeHint(session.update);
   if (session.active) setConnection(serviceVersion ? `v${serviceVersion} · 本地服务在线` : "本地服务在线", true);
   else if (upgradeDialog.isUpgrading()) setConnection("正在升级并重启服务…", false);
-  else gatewayEnded();
+  else void reopenGatewayLease();
 }
 
 async function heartbeatGateway() {
@@ -685,14 +723,7 @@ const gatewayInitialization = run(async () => {
     }
   } else await heartbeatGateway();
   if (gatewayClosed) return;
-  gatewayFallbackAt = performance.now() + 10000;
-  gatewayConnection = new EventSource("/api/gateway/" + gatewaySession);
-  gatewayConnection.onopen = () => { gatewayFallbackAt = Infinity; };
-  gatewayConnection.onmessage = (event) => updateGateway(JSON.parse(event.data));
-  gatewayConnection.onerror = () => {
-    gatewayFallbackAt = 0;
-    if (!gatewayClosed) setConnection(upgradeDialog.isUpgrading() ? "正在升级并重启服务…" : "服务连接中断");
-  };
+  attachGatewayStream(gatewaySession);
   await readSummary();
   await render();
   postponeOverviewPoll();

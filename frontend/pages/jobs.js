@@ -1,5 +1,6 @@
 import { renderMarkup } from "../vue-workbench.js";
 import { openPackage } from "../components/packages.js";
+import { mountSubscriptionDialog } from "../components/subscriptions.js";
 import {
   $,
   $$,
@@ -9,6 +10,7 @@ import {
   esc,
   jsonDetails,
   label,
+  num,
   options,
   packageKind,
   packagePeriod,
@@ -358,9 +360,225 @@ async function backgroundJobs(ctx, panel) {
   ctx.poll = paint;
 }
 
+async function subscriptionsTab(ctx, panel) {
+  renderMarkup(panel, `
+    <section class="panel" aria-labelledby="subscriptions-title">
+      <div class="panel-header">
+        <h2 id="subscriptions-title">已订阅</h2>
+        <div class="action-row">
+          <button type="button" class="button button-small" id="subscriptions-refresh">刷新</button>
+          <a class="text-link" href="#/datasets">添加订阅</a>
+        </div>
+      </div>
+      <div class="panel-body action-row" id="subscriptions-batch" hidden>
+        <span class="muted" id="subscriptions-selected-count"></span>
+        <button type="button" class="button button-small" id="sub-batch-enable">批量启用</button>
+        <button type="button" class="button button-small" id="sub-batch-disable">批量停用</button>
+        <button type="button" class="button button-small" id="sub-batch-delete">批量删除</button>
+        <button type="button" class="text-link" id="sub-batch-clear">取消选择</button>
+      </div>
+      <div id="subscriptions-list"></div>
+    </section>
+    <dialog class="drawer" id="jobs-subscription-dialog" aria-labelledby="subscription-title"></dialog>`);
+  const listEl = $("#subscriptions-list", panel);
+  const refreshBtn = $("#subscriptions-refresh", panel);
+  const batchBar = $("#subscriptions-batch", panel);
+  const selectedCount = $("#subscriptions-selected-count", panel);
+  const dialogEl = $("#jobs-subscription-dialog", panel);
+  const scopes = new Map(
+    (ctx.summary?.datasets || []).map((row) => [scopeKey(row), row]),
+  );
+  let subscriptions = [];
+  const selected = new Set();
+  let snapshot;
+
+  const dialog = mountSubscriptionDialog(ctx, dialogEl, () => {
+    snapshot = undefined;
+    return paint();
+  });
+
+  function scheduleText(body) {
+    if (body?.at) return `每天 ${body.at}${body.timezone ? ` (${body.timezone})` : ""}`;
+    const seconds = Number(body?.interval) || 10800;
+    const hours = seconds / 3600;
+    return `每 ${Number.isInteger(hours) ? hours : hours.toFixed(1)} 小时`;
+  }
+
+  function statusPill(body) {
+    if (body?.enabled === false) return pill("paused", "已停用");
+    if (body?.running_job) return pill("running", "检查中");
+    return pill("complete", "已启用");
+  }
+
+  function resultText(row) {
+    const body = row.body || {};
+    const parts = [];
+    if (row.next_run > 0 && body.enabled !== false) parts.push(`下次 ${shortTime(row.next_run * 1000)}`);
+    if (body.last_error) parts.push(body.last_error);
+    else if (body.last_result) {
+      const { added, updated, task_ids } = body.last_result;
+      if (Number.isInteger(added) && Number.isInteger(updated)) {
+        parts.push(added + updated ? `${num(added + updated)} 项更新` : "无更新");
+      }
+      if (task_ids?.length) parts.push(`${num(task_ids.length)} 个任务`);
+    } else if (body.last_check) {
+      parts.push(`上次 ${shortTime(body.last_check)}`);
+    }
+    return parts.join(" · ") || "等待首次检查";
+  }
+
+  function syncBatchBar() {
+    const valid = new Set(subscriptions.map((r) => r.id));
+    for (const id of [...selected]) if (!valid.has(id)) selected.delete(id);
+    batchBar.hidden = selected.size === 0;
+    selectedCount.textContent = `已选 ${num(selected.size)} 项`;
+    const allBox = $("#sub-select-all", listEl);
+    if (allBox) {
+      allBox.checked = subscriptions.length > 0 && selected.size === subscriptions.length;
+      allBox.indeterminate = selected.size > 0 && selected.size < subscriptions.length;
+    }
+  }
+
+  async function paint() {
+    const data = await ctx.api("settings");
+    if (!ctx.live()) return;
+    subscriptions = Array.isArray(data.subscriptions) ? data.subscriptions : [];
+    const currentSource = data.settings?.sources?.[0] ?? data.default_catalog_source;
+    dialog.update(subscriptions, currentSource);
+    const next = JSON.stringify([subscriptions, [...selected].sort()]);
+    if (snapshot === next) return;
+    snapshot = next;
+    renderMarkup(listEl, `<div class="table-scroll"><table>
+      <thead><tr>
+        <th scope="col"><input type="checkbox" id="sub-select-all" aria-label="全选订阅"></th>
+        <th scope="col">订阅范围</th>
+        <th scope="col">状态</th>
+        <th scope="col">检查计划</th>
+        <th scope="col">最近情况</th>
+        <th scope="col">操作</th>
+      </tr></thead>
+      <tbody>${subscriptions.length ? subscriptions.map((r) => {
+        const body = r.body || {};
+        const scopeText = r.id === "catalog" || !body.dataset
+          ? "仅同步目录"
+          : scopeLabel(scopes.get(`${body.dataset}/${body.frequency}`) || body);
+        const disabled = body.enabled === false;
+        return `<tr>
+          <td><input type="checkbox" data-sub-select="${esc(r.id)}" ${selected.has(r.id) ? "checked" : ""} aria-label="选择 ${esc(scopeText)}"></td>
+          <td>${esc(scopeText)}</td>
+          <td>${statusPill(body)}</td>
+          <td>${esc(scheduleText(body))}</td>
+          <td>${esc(resultText(r))}</td>
+          <td><div class="action-row">
+            <button type="button" class="button button-small" data-sub-edit="${esc(r.id)}">编辑</button>
+            <button type="button" class="button button-small" data-sub-toggle="${esc(r.id)}">${disabled ? "启用" : "停用"}</button>
+            <button type="button" class="button button-small" data-sub-delete="${esc(r.id)}">删除</button>
+          </div></td>
+        </tr>`;
+      }).join("") : '<tr><td colspan="6" class="empty-cell">暂无已订阅项目。可在「数据集」页面订阅数据。</td></tr>'}</tbody>
+    </table></div>`);
+    syncBatchBar();
+  }
+
+  async function runBatch(action) {
+    const targets = subscriptions.filter((r) => selected.has(r.id));
+    if (!targets.length) return;
+    if (action === "delete" && !window.confirm(`确定删除选中的 ${targets.length} 条订阅？`)) return;
+    batchBar.inert = true;
+    try {
+      for (const row of targets) {
+        if (action === "delete") await ctx.act("unsubscribe", { id: row.id });
+        else await ctx.act("subscribe", { ...row.body, enabled: action === "enable" });
+      }
+      if (action === "delete") selected.clear();
+      snapshot = undefined;
+      await paint();
+      ctx.toast(action === "delete" ? `已删除 ${targets.length} 条订阅`
+        : action === "enable" ? `已启用 ${targets.length} 条订阅` : `已停用 ${targets.length} 条订阅`);
+    } finally {
+      batchBar.inert = false;
+    }
+  }
+
+  listEl.onchange = (event) => {
+    const target = event.target;
+    if (target.id === "sub-select-all") {
+      selected.clear();
+      if (target.checked) subscriptions.forEach((r) => selected.add(r.id));
+      $$("[data-sub-select]", listEl).forEach((box) => { box.checked = target.checked; });
+      syncBatchBar();
+      return;
+    }
+    const id = target.dataset?.subSelect;
+    if (!id) return;
+    if (target.checked) selected.add(id);
+    else selected.delete(id);
+    syncBatchBar();
+  };
+
+  $("#sub-batch-enable", panel).onclick = () => ctx.run(() => runBatch("enable"));
+  $("#sub-batch-disable", panel).onclick = () => ctx.run(() => runBatch("disable"));
+  $("#sub-batch-delete", panel).onclick = () => ctx.run(() => runBatch("delete"));
+  $("#sub-batch-clear", panel).onclick = () => {
+    selected.clear();
+    $$("[data-sub-select]", listEl).forEach((box) => { box.checked = false; });
+    syncBatchBar();
+  };
+
+  listEl.onclick = (event) => {
+    const btn = event.target.closest("[data-sub-edit], [data-sub-toggle], [data-sub-delete]");
+    if (!btn) return;
+    const id = btn.dataset.subEdit || btn.dataset.subToggle || btn.dataset.subDelete;
+    const row = subscriptions.find((item) => item.id === id);
+    if (!row) return;
+    if (btn.dataset.subEdit) {
+      const body = row.body || {};
+      const selectedScope = row.id === "catalog" || !body.dataset
+        ? null
+        : (scopes.get(`${body.dataset}/${body.frequency}`) || { dataset: body.dataset, frequency: body.frequency });
+      dialog.open(selectedScope, btn);
+      return;
+    }
+    if (btn.dataset.subDelete) {
+      if (!window.confirm("确定删除这条订阅？")) return;
+      btn.disabled = true;
+      ctx.run(async () => {
+        try {
+          await ctx.act("unsubscribe", { id });
+          selected.delete(id);
+          snapshot = undefined;
+          await paint();
+          ctx.toast("订阅已删除");
+        } finally {
+          btn.disabled = false;
+        }
+      });
+      return;
+    }
+    btn.disabled = true;
+    ctx.run(async () => {
+      try {
+        await ctx.act("subscribe", { ...row.body, enabled: row.body?.enabled === false });
+        snapshot = undefined;
+        await paint();
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  };
+  refreshBtn.onclick = () => {
+    snapshot = undefined;
+    ctx.run(paint);
+  };
+
+  await paint();
+  ctx.poll = null;
+}
+
 export async function jobs(ctx) {
   const tabs = [
     { id: null, href: "#/jobs", label: "下载任务", render: downloadQueue },
+    { id: "subscriptions", href: "#/jobs?tab=subscriptions", label: "已订阅", render: subscriptionsTab },
     { id: "background", href: "#/jobs?tab=background", label: "后台作业", render: backgroundJobs },
     { id: "sharing", href: "#/jobs?tab=sharing", label: "共享与限速", render: sharingSettings },
   ];

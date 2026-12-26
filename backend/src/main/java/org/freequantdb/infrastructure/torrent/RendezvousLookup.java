@@ -177,6 +177,48 @@ final class RendezvousLookup {
         return scopes.values().stream().mapToInt(s -> s.candidates.size()).sum();
     }
 
+    void triggerSupplyLookup(String rawScope, SessionHandle session, double now) {
+        registerScope(rawScope);
+        var state = scopes.get(RendezvousKey.normalizeScope(rawScope));
+        if (state == null) return;
+        pruneExpired(state.candidates, now);
+        state.nextSupplyLookupAt = now + EMPTY_LOOKUP_RETRY;
+        session.dhtGetPeers(state.supplyKey);
+    }
+
+    List<String> registeredScopes() {
+        return List.copyOf(scopes.keySet());
+    }
+
+    List<Map<String, Object>> snapshotCandidates(List<String> filterScopes, double now,
+                                                 int selfPort, String selfExternalIp) {
+        var rows = new ArrayList<Map<String, Object>>();
+        var targets = filterScopes == null || filterScopes.isEmpty() ? List.copyOf(scopes.keySet()) : filterScopes;
+        for (String raw : targets) {
+            if (raw == null || raw.isBlank()) continue;
+            var state = scopes.get(RendezvousKey.normalizeScope(raw));
+            if (state == null) continue;
+            pruneExpired(state.candidates, now);
+            for (var c : state.candidates.values()) {
+                if (isSelfEndpoint(c.host, c.port, selfPort, selfExternalIp)) continue;
+                String ip = c.host.startsWith("::ffff:") && c.host.lastIndexOf('.') >= 0
+                        ? c.host.substring(7) : c.host;
+                var item = new LinkedHashMap<String, Object>();
+                item.put("ip", ip);
+                item.put("port", c.port);
+                item.put("endpoint", (ip.contains(":") ? "[" + ip + "]" : ip) + ":" + c.port);
+                item.put("scope", state.scope);
+                item.put("score", c.score);
+                item.put("age_seconds", Math.max(0L, Math.round(now - c.lastSeenAt)));
+                rows.add(item);
+            }
+        }
+        rows.sort(Comparator.<Map<String, Object>>comparingLong(r -> ((Number) r.get("age_seconds")).longValue())
+                .thenComparing(r -> String.valueOf(r.get("scope")))
+                .thenComparing(r -> String.valueOf(r.get("endpoint"))));
+        return rows;
+    }
+
     private static Entry demandEntry(int listenPort, String externalIp, List<String> hashes) {
         var payload = new LinkedHashMap<String, Entry>();
         payload.put("p", new Entry(listenPort));

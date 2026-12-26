@@ -36,10 +36,13 @@ import org.springframework.stereotype.Service;
 public class UpgradeService {
     public static final long CHECK_INTERVAL_SECONDS = 6L * 3600L;
     private static final long TICK_MIN_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(60);
+    private static final long HINT_CACHE_TTL_NANOS = TimeUnit.SECONDS.toNanos(30);
     private static final int LOG_TAIL_BYTES = 8192;
     private static final Set<String> ACTIVE_STATES =
             Set.of("starting", "stopping", "verifying", "installing", "restarting", "verifying_health", "rolling_back");
     private static final TypeReference<Map<String, Object>> OBJECT = new TypeReference<>() {};
+
+    private record HintSnapshot(Path root, boolean container, long createdNanos, Map<String, Object> payload) {}
 
     private final ObjectMapper mapper;
     private final ReleaseFeedClient feed;
@@ -47,6 +50,7 @@ public class UpgradeService {
     private final AsyncOperations jobs;
     private final AtomicBoolean checking = new AtomicBoolean(false);
     private volatile long lastTickNanos;
+    private volatile HintSnapshot hintCache;
 
     public UpgradeService(
             ObjectMapper mapper,
@@ -110,6 +114,24 @@ public class UpgradeService {
     }
 
     public Map<String, Object> cachedHint(Path root, boolean container) {
+        HintSnapshot snap = hintCache;
+        long now = System.nanoTime();
+        if (snap != null
+                && snap.container() == container
+                && snap.root().equals(root)
+                && now - snap.createdNanos() < HINT_CACHE_TTL_NANOS) {
+            return snap.payload();
+        }
+        return refreshHintCache(root, container, now);
+    }
+
+    public boolean isUpgradeActive(Path root, boolean container) {
+        Map<String, Object> hint = refreshHintCache(root, container, System.nanoTime());
+        String state = stringValue(hint.get("state"));
+        return state != null && ACTIVE_STATES.contains(state);
+    }
+
+    private Map<String, Object> refreshHintCache(Path root, boolean container, long nowNanos) {
         String current = currentVersion();
         InstallEnvironment env = environment(container);
         Map<String, Object> cache = readSafe(root, ".state/state/upgrade-cache.json");
@@ -124,7 +146,9 @@ public class UpgradeService {
         out.put("install_mode", env.mode());
         out.put("can_self_upgrade", env.canSelfUpgrade());
         out.put("helper_connected", env.helperConnected());
-        return out;
+        Map<String, Object> immutable = java.util.Collections.unmodifiableMap(out);
+        hintCache = new HintSnapshot(root, container, nowNanos, immutable);
+        return immutable;
     }
 
     public Map<String, Object> status(Path root, Map<String, Object> settings, boolean container) {
@@ -289,9 +313,11 @@ public class UpgradeService {
                 lock.close();
                 lock = null;
                 long pid = ProcessHandle.current().pid();
-                Process spawned = spawnDetachedPipRunner(env.pythonExecutable(), root, pid, webPort, current, target.canonical(), channel, logFile);
-                progress.put("helper_pid", spawned.pid());
+                long helperPid = spawnDetachedPipRunner(
+                        env.pythonExecutable(), root, pid, webPort, current, target.canonical(), channel, logFile);
+                progress.put("helper_pid", helperPid);
                 writeJson(progressFile, progress);
+                hintCache = null;
                 releaseShutdown = requestShutdown != null;
                 if (releaseShutdown) requestShutdown.run();
                 var out = new LinkedHashMap<String, Object>(status(root, effectiveSettings, container));
@@ -381,7 +407,7 @@ public class UpgradeService {
                 null);
     }
 
-    private Process spawnDetachedPipRunner(
+    private long spawnDetachedPipRunner(
             String python,
             Path root,
             long pid,
@@ -391,38 +417,42 @@ public class UpgradeService {
             String channel,
             Path logFile) throws IOException {
         boolean windows = System.getProperty("os.name").toLowerCase(Locale.ROOT).startsWith("windows");
-        List<String> command = new ArrayList<>();
-        if (windows) {
-            command.addAll(List.of(
-                    python, "-m", "fqdb.upgrade.runner",
-                    "--root", root.toString(),
-                    "--pid", Long.toString(pid),
-                    "--port", Integer.toString(port),
-                    "--from-version", fromVersion,
-                    "--target-version", targetVersion,
-                    "--channel", channel));
-        } else {
-            command.addAll(List.of(
-                    python, "-c",
-                    "import os, subprocess, sys; "
-                            + "f = open(sys.argv[1], 'ab'); "
-                            + "subprocess.Popen(sys.argv[2:], stdin=subprocess.DEVNULL, stdout=f, stderr=f, "
-                            + "start_new_session=True, close_fds=True)",
-                    logFile.toString(),
-                    python, "-m", "fqdb.upgrade.runner",
-                    "--root", root.toString(),
-                    "--pid", Long.toString(pid),
-                    "--port", Integer.toString(port),
-                    "--from-version", fromVersion,
-                    "--target-version", targetVersion,
-                    "--channel", channel));
-        }
+        String launcher = "import os, subprocess, sys; "
+                + "f = open(sys.argv[1], 'ab'); "
+                + "kw = {'stdin': subprocess.DEVNULL, 'stdout': f, 'stderr': f, 'close_fds': True}; "
+                + (windows
+                        ? "kw['creationflags'] = getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0) | getattr(subprocess, 'DETACHED_PROCESS', 0); "
+                        : "kw['start_new_session'] = True; ")
+                + "p = subprocess.Popen(sys.argv[2:], **kw); "
+                + "print(p.pid, flush=True)";
+        List<String> command = List.of(
+                python, "-c", launcher,
+                logFile.toString(),
+                python, "-m", "fqdb.upgrade.runner",
+                "--root", root.toString(),
+                "--pid", Long.toString(pid),
+                "--port", Integer.toString(port),
+                "--from-version", fromVersion,
+                "--target-version", targetVersion,
+                "--channel", channel);
         var builder = new ProcessBuilder(command);
         builder.redirectErrorStream(true);
-        if (windows) {
-            builder.redirectOutput(ProcessBuilder.Redirect.appendTo(logFile.toFile()));
+        Process wrapper = builder.start();
+        String output;
+        try (var in = wrapper.getInputStream()) {
+            output = new String(in.readNBytes(4096), StandardCharsets.UTF_8).strip();
         }
-        return builder.start();
+        try {
+            wrapper.waitFor(5, TimeUnit.SECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+        String lastLine = output.lines().reduce((first, second) -> second).orElse("");
+        try {
+            return Long.parseLong(lastLine.strip());
+        } catch (NumberFormatException ignored) {
+            return wrapper.pid();
+        }
     }
 
     private Map<String, Object> readProgress(Path root, InstallEnvironment env) {
@@ -484,6 +514,7 @@ public class UpgradeService {
     private void writeJson(Path file, Map<String, Object> value) throws IOException {
         Files.createDirectories(file.getParent());
         FileOperations.writeAtomic(file, mapper.writerWithDefaultPrettyPrinter().writeValueAsBytes(value), false);
+        hintCache = null;
     }
 
     private void appendLog(Path root, String line) {

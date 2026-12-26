@@ -198,7 +198,8 @@ public final class ResidentService {
                 engine.publishSharing();
                 if (scheduled) engine.subscriptions.activate();
                 try (var http = scheduled ? gateway.start(root, new ResidentWorkbench(runtime,root,engine,stop,audits,repairs,workbenchServices), port, container) : null) {
-                    runOwner(root,engine,!scheduled,stop,output,scheduled ? port : 0, container);
+                    int actualPort = scheduled ? (gateway.boundPort() > 0 ? gateway.boundPort() : port) : 0;
+                    runOwner(root,engine,!scheduled,stop,output,actualPort, container);
                 }
             }
         } finally {

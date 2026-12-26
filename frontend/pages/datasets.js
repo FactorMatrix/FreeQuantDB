@@ -63,9 +63,10 @@ function localRanges(ranges) {
   </details>`;
 }
 
-function datasetRows(rows) {
+function datasetRows(rows, selected) {
   return rows.map((row) => `
     <tr data-scope="${esc(row.scope)}">
+      <td><input type="checkbox" data-dataset-select="${esc(row.scope)}" ${selected.has(row.scope) ? "checked" : ""} aria-label="选择 ${esc(scopeLabel(row))}"></td>
       <td>${row.subscriptionOnly
         ? `<strong class="catalog-dataset-name">${esc(scopeLabel(row))}</strong>`
         : `<button type="button" class="text-link catalog-dataset-name" data-open-dataset="${esc(row.dataset)}" data-frequency="${esc(row.frequency)}">${esc(scopeLabel(row))}</button>`}
@@ -142,9 +143,15 @@ export async function datasets(ctx) {
       <div class="catalog-status-bar" id="dataset-status" role="group" aria-label="状态筛选">
         ${availableStatuses.map(([key, title]) => `<button class="catalog-chip" type="button" data-dataset-status="${key}">${title}<span></span></button>`).join("")}
       </div>
+      <div class="panel-body action-row" id="dataset-batch" hidden>
+        <span class="muted" id="dataset-selected-count"></span>
+        <button type="button" class="button button-small" id="dataset-batch-subscribe">批量订阅</button>
+        <button type="button" class="button button-small" id="dataset-batch-unsubscribe">批量取消订阅</button>
+        <button type="button" class="text-link" id="dataset-batch-clear">取消选择</button>
+      </div>
       <div class="table-scroll" id="dataset-list">
         <table id="dataset-table" aria-label="数据集">
-          <thead><tr>${columns.map(([key, title]) =>
+          <thead><tr><th scope="col"><input type="checkbox" id="dataset-select-all" aria-label="全选当前页数据集"></th>${columns.map(([key, title]) =>
             key ? `<th scope="col" ${key === "bytes" ? 'class="numeric"' : ""}><button type="button" class="sort-button" data-dataset-sort="${key}">${title}<span aria-hidden="true"></span></button></th>`
               : `<th scope="col">${title}</th>`,
           ).join("")}<th scope="col" class="catalog-transfer-cell">操作</th></tr></thead>
@@ -169,6 +176,21 @@ export async function datasets(ctx) {
   const subscription = mountSubscriptionDialog(ctx, subscriptionDialog, refreshSubscriptions);
   let subscriptions = new Map();
   let canDeleteLocal;
+  const selected = new Set();
+  let currentSubset = [];
+  const batchBar = $("#dataset-batch", view);
+  const selectedCount = $("#dataset-selected-count", view);
+
+  function syncBatchBar() {
+    batchBar.hidden = selected.size === 0;
+    selectedCount.textContent = `已选 ${num(selected.size)} 个数据范围`;
+    const allBox = $("#dataset-select-all", view);
+    if (allBox) {
+      const checkedOnPage = currentSubset.filter((r) => selected.has(r.scope)).length;
+      allBox.checked = currentSubset.length > 0 && checkedOnPage === currentSubset.length;
+      allBox.indeterminate = checkedOnPage > 0 && checkedOnPage < currentSubset.length;
+    }
+  }
 
   function paintActions() {
     for (const element of $$("[data-scope]", list)) {
@@ -196,6 +218,67 @@ export async function datasets(ctx) {
   }
 
   readSubscriptions(settings);
+  list.onchange = (event) => {
+    const target = event.target;
+    if (target.id === "dataset-select-all") {
+      currentSubset.forEach((r) => target.checked ? selected.add(r.scope) : selected.delete(r.scope));
+      $$("[data-dataset-select]", list).forEach((box) => { box.checked = target.checked; });
+      syncBatchBar();
+      return;
+    }
+    const scope = target.dataset?.datasetSelect;
+    if (!scope) return;
+    if (target.checked) selected.add(scope);
+    else selected.delete(scope);
+    syncBatchBar();
+  };
+  $("#dataset-batch-clear", view).onclick = () => {
+    selected.clear();
+    $$("[data-dataset-select]", list).forEach((box) => { box.checked = false; });
+    syncBatchBar();
+  };
+  $("#dataset-batch-subscribe", view).onclick = () => {
+    const targets = [...selected].map((s) => byScope.get(s)).filter(Boolean);
+    if (!targets.length) return;
+    batchBar.inert = true;
+    ctx.run(async () => {
+      try {
+        for (const row of targets) {
+          const existing = subscriptions.get(row.scope)?.body;
+          await ctx.act("subscribe", {
+            ...(existing || {}),
+            dataset: row.dataset,
+            frequency: row.frequency,
+            enabled: true,
+            download: existing?.download ?? true,
+            interval: existing?.interval ?? 10800,
+          });
+        }
+        await refreshSubscriptions();
+        ctx.toast(`已订阅 ${targets.length} 个数据范围`);
+      } finally {
+        batchBar.inert = false;
+      }
+    });
+  };
+  $("#dataset-batch-unsubscribe", view).onclick = () => {
+    const ids = [...selected].filter((s) => subscriptions.has(s));
+    if (!ids.length) {
+      ctx.toast("所选数据范围均未订阅");
+      return;
+    }
+    if (!window.confirm(`确定取消订阅选中的 ${ids.length} 个数据范围？`)) return;
+    batchBar.inert = true;
+    ctx.run(async () => {
+      try {
+        for (const id of ids) await ctx.act("unsubscribe", { id });
+        await refreshSubscriptions();
+        ctx.toast(`已取消 ${ids.length} 个订阅`);
+      } finally {
+        batchBar.inert = false;
+      }
+    });
+  };
   list.onclick = (event) => {
     const button = event.target.closest("[data-delete-local], [data-subscribe], [data-download]");
     if (!button || button.disabled || downloadDialog.open || subscriptionDialog.open || deleteDialog.open) return;
@@ -219,9 +302,11 @@ export async function datasets(ctx) {
     filters.offset = Math.min(filters.offset, Math.max(0, Math.ceil(filtered.length / pageSize) - 1) * pageSize);
     const result = { total: filtered.length, offset: filters.offset, limit: pageSize };
     const subset = filtered.slice(filters.offset, filters.offset + pageSize);
+    currentSubset = subset;
     $("#dataset-count", view).textContent = `${num(filtered.length)} 个数据范围`;
-    renderMarkup($("#dataset-table tbody", view), subset.length ? datasetRows(subset)
-      : `<tr><td colspan="${columns.length + 1}" class="empty-cell">${rows.length ? "没有匹配的数据集" : "目录为空。更新磁力链接后可浏览数据集。"}</td></tr>`);
+    renderMarkup($("#dataset-table tbody", view), subset.length ? datasetRows(subset, selected)
+      : `<tr><td colspan="${columns.length + 2}" class="empty-cell">${rows.length ? "没有匹配的数据集" : "目录为空。更新磁力链接后可浏览数据集。"}</td></tr>`);
+    syncBatchBar();
     renderMarkup($("#dataset-pages", view), filtered.length > pageSize ? pager(result, "datasets") : "");
     $("#dataset-status", view).hidden = availableStatuses.length < 3 && !filters.status;
     $$("[data-dataset-status]", view).forEach((button) => {

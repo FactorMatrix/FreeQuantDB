@@ -11,6 +11,61 @@ export const coverageLegend = [
     <i class="coverage-mark is-${mark}" aria-hidden="true"></i>${esc(coverageStatusLabels[status])}
   </span>`).join("");
 const coverageLevels = [["year", "年", "往年"], ["month", "月", "本年"], ["day", "日", "本月"]];
+const PIN_STORAGE_KEY = "fqdb:coverage-pins";
+const PAGE_SIZE_STORAGE_KEY = "fqdb:coverage-page-size";
+const DEFAULT_COVERAGE_PAGE_SIZE = 10;
+const COVERAGE_PAGE_SIZES = [5, 10, 20, 50, 0];
+const PIN_COLORS = [
+  { key: "red", label: "红色", rank: 0 },
+  { key: "amber", label: "橙色", rank: 1 },
+  { key: "blue", label: "蓝色", rank: 2 },
+  { key: "green", label: "绿色", rank: 3 },
+];
+const PIN_COLOR_MAP = new Map(PIN_COLORS.map((item) => [item.key, item]));
+const PIN_ICON_SVG = `<svg class="coverage-pin-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.8 1.7a1 1 0 0 1 1.4 0l3.1 3.1a1 1 0 0 1-.2 1.6l-1.9.9-2.1 2.1.5 2.7a.7.7 0 0 1-1.2.6L6.6 9.9l-3.7 3.7-.8-.8 3.7-3.7-2.8-2.8a.7.7 0 0 1 .6-1.2l2.7.5 2.1-2.1.9-1.9a1 1 0 0 1 .5-.5z"/></svg>`;
+
+function loadCoveragePins() {
+  try {
+    const raw = localStorage.getItem(PIN_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return {};
+    const cleaned = {};
+    for (const [scope, color] of Object.entries(parsed)) {
+      if (PIN_COLOR_MAP.has(color)) cleaned[scope] = color;
+    }
+    return cleaned;
+  } catch {
+    return {};
+  }
+}
+
+function saveCoveragePins(pins) {
+  try {
+    localStorage.setItem(PIN_STORAGE_KEY, JSON.stringify(pins));
+  } catch {
+    /* Ignore storage quota or private-mode failures. */
+  }
+}
+
+function loadCoveragePageSize() {
+  try {
+    const raw = localStorage.getItem(PAGE_SIZE_STORAGE_KEY);
+    if (raw == null) return DEFAULT_COVERAGE_PAGE_SIZE;
+    const parsed = Number(raw);
+    return COVERAGE_PAGE_SIZES.includes(parsed) ? parsed : DEFAULT_COVERAGE_PAGE_SIZE;
+  } catch {
+    return DEFAULT_COVERAGE_PAGE_SIZE;
+  }
+}
+
+function saveCoveragePageSize(limit) {
+  try {
+    localStorage.setItem(PAGE_SIZE_STORAGE_KEY, String(limit));
+  } catch {
+    /* Ignore storage quota or private-mode failures. */
+  }
+}
 const awaitingCoverage = (result) => result.catalog_ready === false || result.verification === "pending";
 const nativeKinds = { year: "年包", month: "月包", day: "日包" };
 const count = (counts) => Object.values(counts).reduce((total, value) => total + value, 0);
@@ -176,14 +231,24 @@ function revisionActions(paths, period, openPackage) {
 export function bindOverviewCoverage(ctx, root) {
   let rows = ctx.summary.datasets;
   const matrix = $("#coverage-matrix-wrap", root);
+  const pagination = $("#coverage-pagination", root);
+  const pinPopover = $("#coverage-pin-popover", root);
   const footer = $(".coverage-matrix-footer", root);
   const view = $("#coverage-view", root);
   const details = $("#coverage-details", root);
   if (!rows.length) {
     renderMarkup(matrix, empty("暂无数据集", "更新磁力链接后可查看数据包覆盖。"));
+    if (pagination) pagination.hidden = true;
     footer.hidden = true;
     return;
   }
+
+  let pins = loadCoveragePins();
+  let pageSize = ctx.state.overviewCoveragePageSize ?? loadCoveragePageSize();
+  ctx.state.overviewCoveragePageSize = pageSize;
+  let pageOffset = ctx.state.overviewCoverageOffset || 0;
+  let openPinScope = null;
+  let openPinTrigger = null;
 
   let byScope = new Map(rows.map((row) => [row.scope, row]));
   const currentYear = Number(ctx.summary.today?.slice(0, 4)) || new Date().getFullYear();
@@ -211,6 +276,143 @@ export function bindOverviewCoverage(ctx, root) {
     }
   });
 
+  function sortRowsByPins(list) {
+    return [...list].sort((a, b) => {
+      const ca = PIN_COLOR_MAP.get(pins[a.scope])?.rank ?? 99;
+      const cb = PIN_COLOR_MAP.get(pins[b.scope])?.rank ?? 99;
+      return ca - cb;
+    });
+  }
+
+  function closePinPopover({ restoreFocus = false } = {}) {
+    if (!pinPopover || pinPopover.hidden) return;
+    pinPopover.hidden = true;
+    if (openPinTrigger?.isConnected) {
+      openPinTrigger.setAttribute("aria-expanded", "false");
+      if (restoreFocus) openPinTrigger.focus({ preventScroll: true });
+    }
+    openPinScope = null;
+    openPinTrigger = null;
+  }
+
+  function openPinMenu(scope, button) {
+    if (!pinPopover) return;
+    if (!pinPopover.hidden && openPinScope === scope) {
+      closePinPopover({ restoreFocus: true });
+      return;
+    }
+    closePinPopover();
+    openPinScope = scope;
+    openPinTrigger = button;
+    button.setAttribute("aria-expanded", "true");
+    const activeColor = pins[scope] || null;
+    const row = byScope.get(scope);
+    const title = row ? scopeLabel(row) : scope;
+    renderMarkup(pinPopover, `
+      <div class="coverage-pin-popover-title">${esc(title)}</div>
+      <div class="coverage-pin-colors" role="group" aria-label="选择图钉颜色置顶">
+        ${PIN_COLORS.map(({ key, label }) => `
+          <button type="button" class="coverage-pin-choice pin-${key}${activeColor === key ? " is-selected" : ""}"
+            data-pin-color="${key}" aria-pressed="${String(activeColor === key)}" title="${label}图钉置顶">
+            ${PIN_ICON_SVG}<span>${label}</span>
+          </button>
+        `).join("")}
+      </div>
+      ${activeColor ? `<button type="button" class="button button-small coverage-unpin-btn" data-pin-clear>取消置顶</button>` : ""}
+    `);
+    pinPopover.hidden = false;
+    const rect = button.getBoundingClientRect();
+    const popRect = pinPopover.getBoundingClientRect();
+    const left = Math.max(8, Math.min(rect.right - popRect.width, window.innerWidth - popRect.width - 8));
+    const below = rect.bottom + 6;
+    const top = below + popRect.height <= window.innerHeight - 8
+      ? below
+      : Math.max(8, rect.top - popRect.height - 6);
+    pinPopover.style.left = `${Math.round(left)}px`;
+    pinPopover.style.top = `${Math.round(top)}px`;
+
+    $$("[data-pin-color]", pinPopover).forEach((choice) => {
+      choice.onclick = (e) => {
+        e.stopPropagation();
+        const chosen = choice.dataset.pinColor;
+        if (pins[scope] === chosen) {
+          delete pins[scope];
+        } else {
+          pins[scope] = chosen;
+          pageOffset = 0;
+          ctx.state.overviewCoverageOffset = 0;
+        }
+        saveCoveragePins(pins);
+        closePinPopover();
+        drawMatrix(ctx.state.overviewCoverageScope);
+      };
+    });
+    const clearBtn = $("[data-pin-clear]", pinPopover);
+    if (clearBtn) {
+      clearBtn.onclick = (e) => {
+        e.stopPropagation();
+        delete pins[scope];
+        saveCoveragePins(pins);
+        closePinPopover();
+        drawMatrix(ctx.state.overviewCoverageScope);
+      };
+    }
+  }
+
+  function renderCoveragePagination(total, pinnedTotal) {
+    if (!pagination) return;
+    if (!total) {
+      pagination.hidden = true;
+      renderMarkup(pagination, "");
+      return;
+    }
+    const effectiveLimit = pageSize > 0 ? pageSize : total;
+    if (pageOffset >= total) {
+      pageOffset = Math.max(0, Math.floor((total - 1) / effectiveLimit) * effectiveLimit);
+      ctx.state.overviewCoverageOffset = pageOffset;
+    }
+    const start = pageOffset + 1;
+    const end = Math.min(total, pageOffset + effectiveLimit);
+    const totalPages = Math.max(1, Math.ceil(total / effectiveLimit));
+    const currentPage = Math.floor(pageOffset / effectiveLimit) + 1;
+    const pinNote = pinnedTotal > 0 ? ` · 已置顶 ${num(pinnedTotal)}` : "";
+    pagination.hidden = false;
+    renderMarkup(pagination, `
+      <span>共 ${num(total)} 个数据集 · ${num(start)}–${num(end)}${pinNote}</span>
+      <div class="coverage-pager-controls">
+        <label class="coverage-limit-select">
+          <span>每页</span>
+          <select id="coverage-page-limit" aria-label="每页显示数据集数量">
+            ${COVERAGE_PAGE_SIZES.map((size) => `<option value="${size}"${size === pageSize ? " selected" : ""}>${size === 0 ? "全部" : `${size} 个`}</option>`).join("")}
+          </select>
+        </label>
+        <span class="coverage-page-count">第 ${num(currentPage)} / ${num(totalPages)} 页</span>
+        <button class="button" type="button" data-coverage-step="prev"${pageOffset === 0 ? " disabled" : ""}>上一页</button>
+        <button class="button" type="button" data-coverage-step="next"${pageOffset + effectiveLimit >= total ? " disabled" : ""}>下一页</button>
+      </div>
+    `);
+    const select = $("#coverage-page-limit", pagination);
+    if (select) {
+      select.onchange = () => {
+        pageSize = Number(select.value);
+        if (!COVERAGE_PAGE_SIZES.includes(pageSize)) pageSize = DEFAULT_COVERAGE_PAGE_SIZE;
+        pageOffset = 0;
+        ctx.state.overviewCoveragePageSize = pageSize;
+        ctx.state.overviewCoverageOffset = 0;
+        saveCoveragePageSize(pageSize);
+        drawMatrix(ctx.state.overviewCoverageScope);
+      };
+    }
+    $$("[data-coverage-step]", pagination).forEach((btn) => {
+      btn.onclick = () => {
+        const step = btn.dataset.coverageStep === "next" ? effectiveLimit : -effectiveLimit;
+        pageOffset = Math.max(0, Math.min(pageOffset + step, Math.max(0, (totalPages - 1) * effectiveLimit)));
+        ctx.state.overviewCoverageOffset = pageOffset;
+        drawMatrix(ctx.state.overviewCoverageScope);
+      };
+    });
+  }
+
   function showCoverageTotal(filteredRows) {
     const published = filteredRows.reduce((sum, row) => sum + row.published, 0);
     const ready = filteredRows.reduce((sum, row) => sum + (row.counts.local || 0), 0);
@@ -218,28 +420,51 @@ export function bindOverviewCoverage(ctx, root) {
       `${num(filteredRows.length)} 个数据范围 · ${num(ready)} / ${num(published)} 个包就绪`;
   }
 
+  function pinButtonMarkup(row) {
+    const color = pins[row.scope] || null;
+    const colorInfo = color ? PIN_COLOR_MAP.get(color) : null;
+    const label = colorInfo
+      ? `${scopeLabel(row)} · 已用${colorInfo.label}图钉置顶（点击更改颜色或取消）`
+      : `置顶 ${scopeLabel(row)}`;
+    return `<button class="coverage-pin-btn${color ? ` is-pinned pin-${color}` : ""}" type="button"
+      data-coverage-pin="${esc(row.scope)}" aria-haspopup="dialog" aria-expanded="false"
+      aria-label="${esc(label)}" title="${esc(label)}">${PIN_ICON_SVG}</button>`;
+  }
+
   function drawMatrix(scope) {
+    closePinPopover();
     rangeObserver.disconnect();
-    const filteredRows = rows.filter((row) => matchesCatalogScope(row, scope));
+    const filteredRows = sortRowsByPins(rows.filter((row) => matchesCatalogScope(row, scope)));
     showCoverageTotal(filteredRows);
     footer.hidden = !filteredRows.length;
     if (!filteredRows.length) {
+      if (pagination) pagination.hidden = true;
       renderMarkup(matrix, rows.length ? empty("没有匹配的数据集") : empty("暂无数据集", "更新磁力链接后可查看数据包覆盖。"));
       return;
     }
+    const pinnedCount = filteredRows.filter((row) => PIN_COLOR_MAP.has(pins[row.scope])).length;
+    renderCoveragePagination(filteredRows.length, pinnedCount);
+    const effectiveLimit = pageSize > 0 ? pageSize : filteredRows.length;
+    const pageRows = filteredRows.slice(pageOffset, pageOffset + effectiveLimit);
     renderMarkup(matrix, `<table class="coverage-matrix" id="coverage-matrix" aria-label="各数据集的年月日覆盖进度">
       <thead><tr><th class="coverage-row-name" scope="col">数据集</th>
       ${coverageLevels.map(([, title, period]) => `<th scope="col">${title}<span class="coverage-period-caption">（${period}）</span></th>`).join("")}</tr></thead>
-      <tbody>${filteredRows.map((row) => `<tr data-coverage-row="${esc(row.scope)}">
+      <tbody>${pageRows.map((row) => {
+        const pinColor = pins[row.scope] || "";
+        return `<tr data-coverage-row="${esc(row.scope)}"${pinColor ? ` data-pin-color="${esc(pinColor)}"` : ""}>
           <th scope="row" class="coverage-row-name">
-            <button class="coverage-row-button" type="button" data-coverage-select="${esc(row.scope)}"
-              aria-haspopup="dialog" aria-controls="coverage-details">
-              <strong>${esc(scopeLabel(row))}</strong>
-              <span class="coverage-row-meta">${esc(row.scope)}</span>
-            </button>
+            <div class="coverage-row-head">
+              <button class="coverage-row-button" type="button" data-coverage-select="${esc(row.scope)}"
+                aria-haspopup="dialog" aria-controls="coverage-details">
+                <strong>${esc(scopeLabel(row))}</strong>
+                <span class="coverage-row-meta">${esc(row.scope)}</span>
+              </button>
+              ${pinButtonMarkup(row)}
+            </div>
           </th>
           ${coverageLevels.map(([level, title]) => timelineCell(row, level, title)).join("")}
-        </tr>`).join("")}</tbody></table>`);
+        </tr>`;
+      }).join("")}</tbody></table>`);
     $$(".coverage-timeline", matrix).forEach((strip) => {
       strip.onscroll = () => syncTimelineRange(strip);
       strip.scrollLeft = strip.scrollWidth;
@@ -264,11 +489,10 @@ export function bindOverviewCoverage(ctx, root) {
       drawMatrix(ctx.state.overviewCoverageScope);
       return;
     }
-    const visible = [];
+    const filteredAll = sortRowsByPins(rows.filter((row) => matchesCatalogScope(row, ctx.state.overviewCoverageScope)));
     for (const tr of $$("[data-coverage-row]", matrix)) {
       const row = byScope.get(tr.dataset.coverageRow);
       if (!row) continue;
-      visible.push(row);
       for (const cell of $$("[data-coverage-level]", tr)) {
         const units = new Map(row.coverage_timeline[cell.dataset.coverageLevel].map((unit) => [unit.period, unit]));
         for (const button of $$("[data-coverage-period]", cell)) {
@@ -282,7 +506,7 @@ export function bindOverviewCoverage(ctx, root) {
         }
       }
     }
-    showCoverageTotal(visible);
+    showCoverageTotal(filteredAll);
   }
 
   function drawDetail(result, focus) {
@@ -544,12 +768,36 @@ export function bindOverviewCoverage(ctx, root) {
   }
 
   matrix.onclick = (event) => {
+    const pinBtn = event.target.closest("[data-coverage-pin]");
+    if (pinBtn) {
+      event.stopPropagation();
+      openPinMenu(pinBtn.dataset.coveragePin, pinBtn);
+      return;
+    }
     const button = event.target.closest("[data-coverage-select], [data-coverage-period], [data-coverage-group]")
       || event.target.closest(".coverage-timeline-group")?.querySelector("[data-coverage-group]");
     if (!button) return;
+    closePinPopover();
     const row = byScope.get(button.closest("[data-coverage-row]").dataset.coverageRow);
     if (row && !details.open) void openDetails(row, button);
   };
+  root.addEventListener("click", (event) => {
+    if (pinPopover && !pinPopover.hidden && !pinPopover.contains(event.target) && !event.target.closest("[data-coverage-pin]")) {
+      closePinPopover();
+    }
+  });
+  document.addEventListener("click", (event) => {
+    if (!root.isConnected) return;
+    if (pinPopover && !pinPopover.hidden && !root.contains(event.target)) {
+      closePinPopover();
+    }
+  });
+  root.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && pinPopover && !pinPopover.hidden) {
+      event.stopPropagation();
+      closePinPopover({ restoreFocus: true });
+    }
+  });
   matrix.onfocusin = (event) => {
     const cell = event.target.closest("[data-coverage-period]");
     if (!cell) return;
@@ -626,6 +874,8 @@ export function bindOverviewCoverage(ctx, root) {
     tree.hidden = !rows.length;
     mountCatalogTree(tree, rows, activeScope, (scope) => {
       ctx.state.overviewCoverageScope = scope;
+      pageOffset = 0;
+      ctx.state.overviewCoverageOffset = 0;
       drawMatrix(scope);
     });
   }

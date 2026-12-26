@@ -12,17 +12,21 @@ import org.freequantdb.security.GatewayLeases;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 
 /** Heartbeats belong to one listener. No worker thread or admission slot is held by an idle tab. */
 final class GatewayEvents implements AutoCloseable {
     private final GatewayLeases leases;
     private final String owner;
     private final ObjectMapper json;
+    private final Supplier<Map<String, Object>> metadata;
     private final Set<Stream> streams = ConcurrentHashMap.newKeySet();
     private final java.util.concurrent.ScheduledExecutorService timer =
             Executors.newSingleThreadScheduledExecutor(r -> {
@@ -33,9 +37,14 @@ final class GatewayEvents implements AutoCloseable {
     private boolean closed;
 
     GatewayEvents(GatewayLeases leases, String owner, ObjectMapper json) {
+        this(leases, owner, json, Map::of);
+    }
+
+    GatewayEvents(GatewayLeases leases, String owner, ObjectMapper json, Supplier<Map<String, Object>> metadata) {
         this.leases = leases;
         this.owner = owner;
         this.json = json;
+        this.metadata = metadata == null ? Map::of : metadata;
         timer.scheduleWithFixedDelay(() -> streams.forEach(Stream::send), 2, 2, TimeUnit.SECONDS);
     }
 
@@ -79,7 +88,17 @@ final class GatewayEvents implements AutoCloseable {
             try {
                 if (!streams.contains(this) || !output.isReady()) return;
                 var state = leases.heartbeat(owner, id, true);
-                output.write(("data: " + json.writeValueAsString(state) + "\n\n").getBytes(StandardCharsets.UTF_8));
+                var payload = new LinkedHashMap<String, Object>();
+                payload.put("session_id", state.id());
+                payload.put("active", state.active());
+                if (state.browserSeen() != null) payload.put("browser_seen", state.browserSeen());
+                if (state.active()) {
+                    try {
+                        Map<String, Object> extra = metadata.get();
+                        if (extra != null && !extra.isEmpty()) payload.putAll(extra);
+                    } catch (RuntimeException ignored) {}
+                }
+                output.write(("data: " + json.writeValueAsString(payload) + "\n\n").getBytes(StandardCharsets.UTF_8));
                 output.flush();
                 if (!state.active()) finish();
             } catch (IOException | RuntimeException disconnected) {

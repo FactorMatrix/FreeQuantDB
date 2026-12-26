@@ -68,4 +68,24 @@ class GatewayLeasesTest {
         assertFalse(leases.valid("tabs", id));
         assertTrue(leases.available("tabs"));
     }
+
+    @Test void upgradeHandoffExportsAndRestoresHashedBrowserSessionsWithoutPlaintext() {
+        leases.bind("old-jvm");
+        var ticket = leases.open("old-jvm").id();
+        var credential = leases.exchange("old-jvm", ticket);
+        assertNotNull(credential);
+        seconds = 100;
+        var exported = leases.exportBrowsers("old-jvm");
+        assertEquals(1, exported.size());
+        assertFalse(exported.containsKey(credential), "Exported map must store SHA-256 digests, never raw cookie");
+
+        leases.release("old-jvm");
+        leases.bind("new-jvm");
+        assertFalse(leases.authenticated("new-jvm", credential));
+        leases.importBrowsers("new-jvm", exported);
+        assertTrue(leases.authenticated("new-jvm", credential));
+
+        seconds = 43201;
+        assertFalse(leases.authenticated("new-jvm", credential));
+    }
 }

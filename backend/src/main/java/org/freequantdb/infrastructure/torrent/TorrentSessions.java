@@ -315,6 +315,10 @@ public class TorrentSessions {
         return withSession(id, TorrentSession::uploadPeers);
     }
 
+    public Map<String,Object> scanSupplyPeers(String id, List<String> scopes) {
+        return withSession(id, session -> session.scanSupplyPeers(scopes));
+    }
+
     public Map<String,Object> uploadPolicy(String id, int seedLimit) {
         return withSession(id, session -> session.uploadPolicy(seedLimit));
     }

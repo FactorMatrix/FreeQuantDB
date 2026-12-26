@@ -161,6 +161,15 @@ class UpgradeRunnerTests(unittest.TestCase):
         )
         self.assertEqual(r2.returncode, 0, r2.stderr)
 
+    def test_host_updater_stdlib_only_and_compose_sha_matches_installer(self):
+        import hashlib
+        repo = Path(__file__).resolve().parents[1]
+        updater_src = (repo / "scripts/fqdb_host_updater.py").read_text(encoding="utf-8")
+        self.assertNotIn("from filelock", updater_src)
+        digest = hashlib.sha256((repo / "compose.yaml").read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+        installer_src = (repo / "install.sh").read_text(encoding="utf-8")
+        self.assertIn(f'compose_sha256="{digest}"', installer_src)
+
 
 if __name__ == "__main__":
     unittest.main()

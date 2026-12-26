@@ -7,7 +7,7 @@ main() {
     check_only=0
     version="0.2.8"
     default_version="$version"
-    compose_sha256="1f395b0ca1d3ebb8686298897d76fe61d2621df99e8fd4f7bcd4de94543fdb76"
+    compose_sha256="ae5bf5899a79ef07cac7ee61b27fb4500252a5d2f9283d3856d004205023d6b0"
 
     while (( $# > 0 )); do
         case "$1" in
@@ -133,17 +133,47 @@ main() {
         fi
     fi
 
-    if [[ ! -f "$source_dir/compose.yaml" ]] || [[ -n "$target_compose_sha" ]]; then
+    compose_updated=0
+    if [[ ! -f "$source_dir/compose.yaml" ]] || [[ -n "$requested_version" && -n "$target_compose_sha" ]]; then
         curl -fsSL "$raw_base/v$version/compose.yaml" -o "$work_dir/compose.yaml"
         if [[ -n "$target_compose_sha" ]]; then
             verify_sha256 "$target_compose_sha" "$work_dir/compose.yaml"
         fi
         mkdir -p -- "$source_dir"
         mv -- "$work_dir/compose.yaml" "$source_dir/compose.yaml"
+        compose_updated=1
     fi
     if [[ ! -f "$source_dir/compose.yaml" ]]; then
         printf '安装目录缺少 Compose 配置。请检查 %s。\n' "$source_dir" >&2
         return 1
+    fi
+
+    if grep -q '/run/fqdb-upgrade' "$source_dir/compose.yaml" 2>/dev/null; then
+        mkdir -p -- "$source_dir/.upgrade"
+        chmod 755 "$source_dir/.upgrade" 2>/dev/null || true
+        if [[ -f "${BASH_SOURCE[0]:-}" ]] && grep -q 'main()' "${BASH_SOURCE[0]}" 2>/dev/null; then
+            cp -p -- "${BASH_SOURCE[0]}" "$source_dir/install.sh" 2>/dev/null || true
+        fi
+        if [[ "${FQDB_DISABLE_HOST_UPDATER:-0}" != "1" ]] && command -v python3 >/dev/null 2>&1; then
+            if [[ ! -f "$source_dir/fqdb_host_updater.py" ]] || (( is_upgrade )); then
+                if curl -fsSL "$raw_base/v$version/scripts/fqdb_host_updater.py" -o "$work_dir/fqdb_host_updater.py" 2>/dev/null \
+                    && grep -q 'class HostUpdater' "$work_dir/fqdb_host_updater.py" 2>/dev/null \
+                    && python3 -m py_compile "$work_dir/fqdb_host_updater.py" >/dev/null 2>&1; then
+                    mv -- "$work_dir/fqdb_host_updater.py" "$source_dir/fqdb_host_updater.py"
+                fi
+            fi
+            if [[ -f "$source_dir/fqdb_host_updater.py" ]]; then
+                script_arg=()
+                if [[ -f "$source_dir/install.sh" ]]; then
+                    script_arg=(--script "$source_dir/install.sh")
+                fi
+                python3 "$source_dir/fqdb_host_updater.py" \
+                    --install-dir "$install_dir" \
+                    --socket "$source_dir/.upgrade/upgrade.sock" \
+                    "${script_arg[@]}" \
+                    --ensure-daemon 2>/dev/null || true
+            fi
+        fi
     fi
 
     compose=(docker compose -p "$project_name")
@@ -170,15 +200,15 @@ main() {
             *) printf '%s\n' '本版本提供 Linux amd64 和 arm64 镜像。' >&2; return 1 ;;
         esac
         local archive="fqdb-$version-linux-$arch.tar.gz"
-        curl -fL --retry 2 "$release_url/$archive" -o "$work_dir/$archive"
-        curl -fsSL --retry 2 "$release_url/$archive.sha256" -o "$work_dir/$archive.sha256"
+        curl -fL --retry 2 "$release_url/$archive" -o "$work_dir/$archive" || return 1
+        curl -fsSL --retry 2 "$release_url/$archive.sha256" -o "$work_dir/$archive.sha256" || return 1
         (
-            cd "$work_dir"
-            read -r checksum file < "$archive.sha256"
-            [[ "$checksum" =~ ^[a-f0-9]{64}$ && "$file" == "$archive" ]]
-            verify_sha256 "$checksum" "$archive"
+            cd "$work_dir" &&
+            read -r checksum file < "$archive.sha256" &&
+            [[ "$checksum" =~ ^[a-f0-9]{64}$ && "$file" == "$archive" ]] &&
+            verify_sha256 "$checksum" "$archive" &&
             docker load --input "$archive"
-        )
+        ) || return 1
         [[ "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$img")" == "linux/$arch" ]]
     }
 
@@ -198,7 +228,9 @@ main() {
     target_image="$("${compose[@]}" config --images fqdb)"
     if [[ "$target_image" == "$published_image" ]]; then
         if ! pull_or_load_image "$published_image"; then
-            rollback_upgrade
+            if (( is_upgrade && compose_updated )) && [[ -n "$prev_compose" && -f "$prev_compose" ]]; then
+                cp -p -- "$prev_compose" "$source_dir/compose.yaml"
+            fi
             return 1
         fi
         if ! "${compose[@]}" up -d --pull never --no-build --wait; then

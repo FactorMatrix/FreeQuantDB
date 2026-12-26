@@ -7,4 +7,8 @@ import java.io.IOException;
 @FunctionalInterface
 public interface WorkbenchListener {
     Closeable start(LocalRuntime.Root root, ResidentWorkbench workbench, int port, boolean container) throws IOException;
+
+    default int boundPort() {
+        return 0;
+    }
 }

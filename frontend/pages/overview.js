@@ -100,9 +100,11 @@ export function overview(ctx) {
         ${datasets.length ? '<aside id="coverage-catalog-tree" aria-label="按数据目录筛选覆盖"></aside>' : ""}
         <div class="coverage-matrix-content">
           <div id="coverage-matrix-wrap" class="coverage-matrix-wrap" role="region" aria-label="各数据集的年月日覆盖" tabindex="0"></div>
+          <div id="coverage-pagination" class="pagination coverage-pagination" hidden></div>
           <div class="coverage-footer coverage-matrix-footer" role="group" aria-label="覆盖状态图例">${coverageLegend}</div>
         </div>
       </div>
+      <div id="coverage-pin-popover" class="coverage-pin-popover" role="dialog" aria-label="图钉置顶与颜色设置" hidden></div>
       <dialog id="coverage-details" class="coverage-details" aria-labelledby="coverage-selected-name">
         <div class="panel-header">
           <h2 id="coverage-selected-name" tabindex="-1"></h2>

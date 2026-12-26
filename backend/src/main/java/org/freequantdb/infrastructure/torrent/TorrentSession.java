@@ -1411,11 +1411,78 @@ final class TorrentSession implements AutoCloseable {
                 ((Number) policy.get("effective_upload_limit")).intValue());
     }
 
-    /** On-demand inspection of connected upload peers; only touches torrents with active peers. */
-    synchronized Map<String, Object> uploadPeers() {
-        var rows = new ArrayList<Map<String, Object>>();
+    /** On-demand DHT/Rendezvous supply lookup; does not start any download. */
+    synchronized Map<String, Object> scanSupplyPeers(List<String> requestedScopes) {
+        var result = new LinkedHashMap<String, Object>();
+        result.put("discovery", discovery);
+        result.put("dht_nodes", sessionStats.metric("dht.dht_nodes"));
+        if (!discovery) {
+            result.put("candidates", List.of());
+            result.put("machine_count", 0);
+            result.put("scopes_scanned", 0);
+            result.put("note", overlay != null ? "组网隔离模式未启用公网 DHT 发现。" : "未开启 DHT 节点发现，无法扫描候选节点。");
+            return result;
+        }
+        var targetScopes = new LinkedHashSet<String>();
+        if (requestedScopes != null) {
+            for (String s : requestedScopes) {
+                if (s != null && !s.isBlank() && targetScopes.size() < 16) targetScopes.add(s.trim());
+            }
+        }
+        if (targetScopes.isEmpty()) {
+            for (String s : scopeSeedCounts.keySet()) {
+                if (targetScopes.size() >= 16) break;
+                targetScopes.add(s);
+            }
+        }
+        if (targetScopes.isEmpty()) {
+            for (String s : rendezvousLookup.registeredScopes()) {
+                if (targetScopes.size() >= 16) break;
+                targetScopes.add(s);
+            }
+        }
+        double started = now();
+        for (String scope : targetScopes) {
+            rendezvousLookup.triggerSupplyLookup(scope, sessionHandle, started);
+        }
+        nativeSession.post_session_stats();
+        lastStatsPostedAt = started;
+        if (!targetScopes.isEmpty()) {
+            double deadline = started + 2.5;
+            while (now() < deadline) {
+                nativeSession.wait_for_alert_ms(100);
+                drainAlerts();
+            }
+        }
+        long dhtNodes = sessionStats.metric("dht.dht_nodes");
+        var candidates = rendezvousLookup.snapshotCandidates(
+                List.copyOf(targetScopes), now(), nativeSession.listen_port(), reachability.externalIp());
         var machines = new LinkedHashSet<String>();
+        for (var row : candidates) machines.add(String.valueOf(row.get("ip")));
+        result.put("candidates", candidates);
+        result.put("machine_count", machines.size());
+        result.put("scopes_scanned", targetScopes.size());
+        result.put("dht_nodes", dhtNodes);
+        if (targetScopes.isEmpty()) {
+            result.put("note", "暂无可扫描的数据集范围。");
+        } else if (dhtNodes == 0) {
+            result.put("note", "DHT 正在启动引导中（当前 DHT 节点数为 0），可稍后再扫一次。");
+        } else if (candidates.isEmpty()) {
+            result.put("note", "本次 DHT 扫描未发现新的在线候选节点。");
+        } else {
+            result.put("note", "");
+        }
+        return result;
+    }
+
+    /** On-demand inspection of connected upload and download peers; only touches torrents with active peers. */
+    synchronized Map<String, Object> uploadPeers() {
+        var uploadRows = new ArrayList<Map<String, Object>>();
+        var downloadRows = new ArrayList<Map<String, Object>>();
+        var uploadMachines = new LinkedHashSet<String>();
+        var downloadMachines = new LinkedHashSet<String>();
         long totalUploadRate = 0;
+        long totalDownloadRate = 0;
         var peers = new peer_info_vector();
         try {
             for (var entry : torrents.entrySet()) {
@@ -1430,37 +1497,69 @@ final class TorrentSession implements AutoCloseable {
                     int upRate = Math.max(0, peer.getPayload_up_speed());
                     int downRate = Math.max(0, peer.getPayload_down_speed());
                     long uploaded = Math.max(0L, peer.getTotal_upload());
-                    if (!active.upload && upRate == 0 && uploaded == 0) continue;
+                    long downloaded = Math.max(0L, peer.getTotal_download());
                     var remote = new TcpEndpoint(peer.remote_endpoint());
                     String ip = remote.address().toString();
                     if (ip.startsWith("::ffff:") && ip.lastIndexOf('.') >= 0) ip = ip.substring(7);
-                    machines.add(ip);
-                    totalUploadRate += upRate;
-                    var item = new LinkedHashMap<String, Object>();
-                    item.put("ip", ip);
-                    item.put("port", remote.port());
-                    item.put("endpoint", ip + ":" + remote.port());
-                    item.put("upload_rate", upRate);
-                    item.put("download_rate", downRate);
-                    item.put("uploaded", uploaded);
-                    item.put("progress", peer.getProgress());
-                    item.put("identity", id);
-                    item.put("scope", active.scope != null ? active.scope : "");
-                    item.put("name", active.name != null ? active.name : "");
-                    rows.add(item);
+                    String endpoint = ip + ":" + remote.port();
+                    String scope = active.scope != null ? active.scope : "";
+                    String name = active.name != null ? active.name : "";
+                    float progress = peer.getProgress();
+
+                    if (active.upload || upRate > 0 || uploaded > 0) {
+                        uploadMachines.add(ip);
+                        totalUploadRate += upRate;
+                        var item = new LinkedHashMap<String, Object>();
+                        item.put("ip", ip);
+                        item.put("port", remote.port());
+                        item.put("endpoint", endpoint);
+                        item.put("upload_rate", upRate);
+                        item.put("download_rate", downRate);
+                        item.put("uploaded", uploaded);
+                        item.put("downloaded", downloaded);
+                        item.put("progress", progress);
+                        item.put("identity", id);
+                        item.put("scope", scope);
+                        item.put("name", name);
+                        uploadRows.add(item);
+                    }
+                    if (!active.upload || downRate > 0 || downloaded > 0) {
+                        downloadMachines.add(ip);
+                        totalDownloadRate += downRate;
+                        var item = new LinkedHashMap<String, Object>();
+                        item.put("ip", ip);
+                        item.put("port", remote.port());
+                        item.put("endpoint", endpoint);
+                        item.put("upload_rate", upRate);
+                        item.put("download_rate", downRate);
+                        item.put("uploaded", uploaded);
+                        item.put("downloaded", downloaded);
+                        item.put("progress", progress);
+                        item.put("identity", id);
+                        item.put("scope", scope);
+                        item.put("name", name);
+                        downloadRows.add(item);
+                    }
                 }
             }
         } finally {
             peers.delete();
         }
-        rows.sort(Comparator.<Map<String, Object>>comparingLong(r -> ((Number) r.get("upload_rate")).longValue()).reversed()
+        uploadRows.sort(Comparator.<Map<String, Object>>comparingLong(r -> ((Number) r.get("upload_rate")).longValue()).reversed()
                 .thenComparing(Comparator.<Map<String, Object>>comparingLong(r -> ((Number) r.get("uploaded")).longValue()).reversed())
                 .thenComparing(r -> String.valueOf(r.get("endpoint"))));
+        downloadRows.sort(Comparator.<Map<String, Object>>comparingLong(r -> ((Number) r.get("download_rate")).longValue()).reversed()
+                .thenComparing(Comparator.<Map<String, Object>>comparingLong(r -> ((Number) r.get("downloaded")).longValue()).reversed())
+                .thenComparing(r -> String.valueOf(r.get("endpoint"))));
         var result = new LinkedHashMap<String, Object>();
-        result.put("peers", rows);
-        result.put("machine_count", machines.size());
-        result.put("connection_count", rows.size());
+        result.put("peers", uploadRows);
+        result.put("machine_count", uploadMachines.size());
+        result.put("connection_count", uploadRows.size());
         result.put("total_upload_rate", totalUploadRate);
+        result.put("download_peers", downloadRows);
+        result.put("download_machine_count", downloadMachines.size());
+        result.put("download_connection_count", downloadRows.size());
+        result.put("total_download_rate", totalDownloadRate);
         return result;
     }
 

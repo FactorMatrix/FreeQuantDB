@@ -206,6 +206,11 @@ export function createUpgradeDialog({ onStateChange, request, toast }) {
         startButton.disabled = true;
         startButton.textContent = "正在启动升级…";
         try {
+          let initialPid = null;
+          try {
+            const pre = await request("/api/health");
+            initialPid = pre?.pid ?? null;
+          } catch { /* best-effort PID capture */ }
           const result = await request("/api/action/upgrade_start", {
             version: data.latest_version,
             channel: data.channel,
@@ -213,7 +218,7 @@ export function createUpgradeDialog({ onStateChange, request, toast }) {
           upgrading = Boolean(result.started);
           onStateChange?.(result);
           renderDialog(result);
-          if (result.started) startPolling(data.latest_version);
+          if (result.started) startPolling(data.latest_version, initialPid);
         } catch (err) {
           toast(err.message || "启动升级失败");
           startButton.disabled = false;
@@ -223,17 +228,19 @@ export function createUpgradeDialog({ onStateChange, request, toast }) {
     }
   }
 
-  function startPolling(targetVersion) {
+  function startPolling(targetVersion, initialPid = null) {
     stopPolling();
+    const expected = targetVersion ? targetVersion.replace(/^v/, "") : null;
     pollTimer = setInterval(async () => {
       try {
         const health = await fetch("/api/health", { cache: "no-store" });
         if (health.ok) {
           const info = await health.json();
-          if (targetVersion && info.version && info.version.replace(/^v/, "") === targetVersion.replace(/^v/, "")) {
+          const actual = info.version ? String(info.version).replace(/^v/, "") : null;
+          if (expected && actual && actual === expected && (initialPid == null || info.pid !== initialPid)) {
             stopPolling();
             upgrading = false;
-            toast(`已升级至 v${info.version}，即将刷新页面`);
+            toast(`已升级至 v${actual}，即将刷新页面`);
             setTimeout(() => location.reload(), 800);
             return;
           }

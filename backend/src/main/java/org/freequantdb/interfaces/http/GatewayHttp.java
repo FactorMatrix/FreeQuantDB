@@ -126,12 +126,89 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
         this.container = container;
         leaseOwner = java.util.UUID.randomUUID().toString();
         leases.bind(leaseOwner);
-        events = new GatewayEvents(leases,leaseOwner,json);
+        restoreUpgradeSessions();
+        events = new GatewayEvents(leases, leaseOwner, json, this::gatewayMetadata);
         admission.open();
         server = WorkbenchServer.start(port, container, this, (request,response,chain) ->
                 authorize((HttpServletRequest)request,(HttpServletResponse)response,chain));
         calendars.warm(dataDir);
         return server.getPort();
+    }
+
+    @Override
+    public synchronized int boundPort() {
+        return server == null ? 0 : server.getPort();
+    }
+
+    private String effectiveVersion() {
+        ResidentWorkbench active = workbench;
+        if (active != null) {
+            try { return active.currentVersion(); }
+            catch (RuntimeException ignored) {}
+        }
+        String impl = GatewayHttp.class.getPackage().getImplementationVersion();
+        return impl != null && !impl.isBlank() ? impl : null;
+    }
+
+    private Map<String, Object> gatewayMetadata() {
+        ResidentWorkbench active = workbench;
+        if (active == null) return Map.of();
+        var meta = new LinkedHashMap<String, Object>();
+        String version = effectiveVersion();
+        if (version != null) meta.put("version", version);
+        meta.put("update", active.upgradeHint());
+        return meta;
+    }
+
+    private void persistUpgradeSessions() {
+        if (leaseOwner == null || guard == null) return;
+        try {
+            Map<String, Long> exported = leases.exportBrowsers(leaseOwner);
+            if (exported.isEmpty()) return;
+            Path file = LocalFileEvidence.checked(guard.checked(), ".state/state/upgrade-sessions.json");
+            Files.createDirectories(file.getParent());
+            byte[] record = json.writeValueAsBytes(Map.of(
+                    "saved_at_ms", System.currentTimeMillis(),
+                    "sessions", exported));
+            Path temp = Files.getFileStore(file.getParent()).supportsFileAttributeView("posix")
+                    ? Files.createTempFile(file.getParent(), ".upgrade-sessions-", ".tmp",
+                            PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
+                    : Files.createTempFile(file.getParent(), ".upgrade-sessions-", ".tmp");
+            try {
+                Files.write(temp, record, java.nio.file.StandardOpenOption.WRITE, java.nio.file.LinkOption.NOFOLLOW_LINKS);
+                Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } finally {
+                Files.deleteIfExists(temp);
+            }
+        } catch (IOException | RuntimeException ignored) {
+            /* Session handoff is best-effort and must never block upgrade or shutdown. */
+        }
+    }
+
+    private void restoreUpgradeSessions() {
+        if (leaseOwner == null || guard == null) return;
+        try {
+            Path file = LocalFileEvidence.checked(guard.checked(), ".state/state/upgrade-sessions.json");
+            if (!Files.isRegularFile(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return;
+            byte[] bytes = Files.readAllBytes(file);
+            Files.deleteIfExists(file);
+            Map<String, Object> doc = json.readValue(bytes, OBJECT);
+            if (doc == null) return;
+            long savedAt = doc.get("saved_at_ms") instanceof Number n ? n.longValue() : 0L;
+            long elapsed = System.currentTimeMillis() - savedAt;
+            if (savedAt <= 0 || elapsed < 0 || elapsed > 20L * 60L * 1000L) return;
+            if (!(doc.get("sessions") instanceof Map<?, ?> rawSessions)) return;
+            var adjusted = new LinkedHashMap<String, Long>();
+            for (var entry : rawSessions.entrySet()) {
+                if (entry.getKey() instanceof String digest && entry.getValue() instanceof Number rem) {
+                    long left = rem.longValue() - elapsed;
+                    if (left > 0) adjusted.put(digest, left);
+                }
+            }
+            if (!adjusted.isEmpty()) leases.importBrowsers(leaseOwner, adjusted);
+        } catch (IOException | RuntimeException ignored) {
+            /* Ignore malformed or inaccessible handoff state. */
+        }
     }
 
     private String publish(long pid) throws IOException {
@@ -178,6 +255,9 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
         if (events != null) {
             admission.stopAccepting();
             events.close();
+            if (workbench != null && workbench.isUpgradeInProgress()) {
+                persistUpgradeSessions();
+            }
             leases.release(leaseOwner);
             admission.drain();
             events = null;
@@ -378,7 +458,7 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
                 health.put("status", "running");
                 health.put("pid", ProcessHandle.current().pid());
                 health.put("container", container);
-                String version = GatewayHttp.class.getPackage().getImplementationVersion();
+                String version = effectiveVersion();
                 if (version != null && !version.isBlank()) health.put("version", version);
                 respond(request,x,new Reply(200,health));
             } else if (path.equals("/api/reports")) {
@@ -438,7 +518,7 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
                     case "gateway_open" -> {
                         var opened = leases.open(leaseOwner, Boolean.TRUE.equals(request.getAttribute("fqdb.owner")));
                         var map = json.convertValue(opened, OBJECT);
-                        String version = GatewayHttp.class.getPackage().getImplementationVersion();
+                        String version = effectiveVersion();
                         if (version != null && !version.isBlank()) map.put("version", version);
                         map.put("update", workbench.upgradeHint());
                         yield map;
@@ -449,7 +529,7 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
                         map.put("session_id", hb.id());
                         map.put("active", hb.active());
                         if (hb.browserSeen() != null) map.put("browser_seen", hb.browserSeen());
-                        String version = GatewayHttp.class.getPackage().getImplementationVersion();
+                        String version = effectiveVersion();
                         if (version != null && !version.isBlank()) map.put("version", version);
                         map.put("update", workbench.upgradeHint());
                         yield map;
@@ -467,6 +547,9 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
                     default -> action(name, body);
                 };
                 if ("overview_refresh".equals(name)) calendars.invalidate();
+                if ("upgrade_start".equals(name) && value instanceof Map<?,?> started && Boolean.TRUE.equals(started.get("started"))) {
+                    persistUpgradeSessions();
+                }
                 boolean stopping = "shutdown".equals(name)
                         || ("upgrade_start".equals(name) && value instanceof Map<?,?> result && Boolean.TRUE.equals(result.get("restarting")))
                         || ("storage_switch".equals(name) && value instanceof Map<?,?> result && result.get("url") != null);
@@ -575,6 +658,7 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
             case "shutdown" -> Map.of("status", "stopping");
             case "overview_refresh" -> workbench.overviewRefresh(body);
             case "transfer_states" -> workbench.transferStates(body);
+            case "scan_supply_peers" -> workbench.scanSupplyPeers(body);
             case "task_history_remove" -> workbench.historyRemove(ResidentWorkbench.taskIds(body).get(0));
             case "task_history_clear" -> workbench.historyClear();
             case "sync" -> workbench.enqueue(ResidentWorkbench.Download.RANGE, body);

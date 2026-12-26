@@ -77,12 +77,20 @@
   --coverage-empty: #c6e7ce;
   --coverage-no-data-dot: #8e8e93;
   --coverage-surface: var(--subtle);
+  --pin-red: #e5484d;
+  --pin-amber: #e59400;
+  --pin-blue: #0088ff;
+  --pin-green: #29a354;
 }
 :root[data-theme="dark"] .overview-coverage {
   --coverage-green: #30d158;
   --coverage-blue: var(--info-fill);
   --coverage-revision: #c7924f;
   --coverage-empty: #436b4f;
+  --pin-red: #ff6369;
+  --pin-amber: #ffb224;
+  --pin-blue: #52a9ff;
+  --pin-green: #3dd68c;
 }
 .coverage-timeline-cell[data-coverage-status="ready"],
 .coverage-period[data-coverage-status="ready"],
@@ -183,15 +191,180 @@
   text-align: left;
   border-inline-end: 1px solid var(--line);
 }
+.coverage-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+}
 .coverage-row-button {
   display: grid;
   gap: 1px;
-  width: 100%;
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
   padding: 3px 0;
   border-radius: 3px;
   background: transparent;
   color: var(--fg);
   text-align: inherit;
+}
+.coverage-pin-btn {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  transition: background 0.12s ease, color 0.12s ease, opacity 0.12s ease;
+}
+.coverage-pin-btn .coverage-pin-icon {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.35;
+  opacity: 0.45;
+}
+.coverage-pin-btn:hover,
+.coverage-pin-btn:focus-visible,
+.coverage-pin-btn[aria-expanded="true"] {
+  background: var(--hover);
+  color: var(--fg);
+}
+.coverage-pin-btn:hover .coverage-pin-icon,
+.coverage-pin-btn:focus-visible .coverage-pin-icon,
+.coverage-pin-btn[aria-expanded="true"] .coverage-pin-icon {
+  opacity: 0.95;
+}
+.coverage-pin-btn.is-pinned .coverage-pin-icon {
+  fill: currentColor;
+  stroke-width: 0.6;
+  opacity: 1;
+}
+.coverage-pin-btn.pin-red, .coverage-pin-choice.pin-red {
+  --pin-tone: var(--pin-red);
+}
+.coverage-pin-btn.pin-amber, .coverage-pin-choice.pin-amber {
+  --pin-tone: var(--pin-amber);
+}
+.coverage-pin-btn.pin-blue, .coverage-pin-choice.pin-blue {
+  --pin-tone: var(--pin-blue);
+}
+.coverage-pin-btn.pin-green, .coverage-pin-choice.pin-green {
+  --pin-tone: var(--pin-green);
+}
+.coverage-pin-btn.is-pinned {
+  color: var(--pin-tone);
+  background: color-mix(in srgb, var(--pin-tone) 14%, transparent);
+}
+.coverage-pin-btn.is-pinned:hover {
+  background: color-mix(in srgb, var(--pin-tone) 22%, transparent);
+}
+.coverage-matrix tbody tr[data-pin-color="red"] .coverage-row-name {
+  box-shadow: inset 3px 0 0 var(--pin-red);
+}
+.coverage-matrix tbody tr[data-pin-color="amber"] .coverage-row-name {
+  box-shadow: inset 3px 0 0 var(--pin-amber);
+}
+.coverage-matrix tbody tr[data-pin-color="blue"] .coverage-row-name {
+  box-shadow: inset 3px 0 0 var(--pin-blue);
+}
+.coverage-matrix tbody tr[data-pin-color="green"] .coverage-row-name {
+  box-shadow: inset 3px 0 0 var(--pin-green);
+}
+.coverage-pin-popover {
+  position: fixed;
+  z-index: 30;
+  display: grid;
+  gap: 8px;
+  min-width: 196px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--raised);
+  box-shadow: var(--overlay-shadow);
+}
+.coverage-pin-popover-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 220px;
+}
+.coverage-pin-colors {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.coverage-pin-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--card);
+  color: var(--fg);
+  font-size: 12px;
+}
+.coverage-pin-choice .coverage-pin-icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  color: var(--pin-tone);
+  fill: var(--pin-tone);
+  stroke: var(--pin-tone);
+  stroke-width: 0.6;
+}
+.coverage-pin-choice:hover {
+  border-color: var(--pin-tone);
+  background: color-mix(in srgb, var(--pin-tone) 10%, var(--card));
+}
+.coverage-pin-choice.is-selected {
+  border-color: var(--pin-tone);
+  background: color-mix(in srgb, var(--pin-tone) 16%, var(--card));
+  font-weight: 600;
+}
+.coverage-unpin-btn {
+  width: 100%;
+  justify-content: center;
+}
+.coverage-pagination {
+  flex-wrap: wrap;
+  border-top: 0;
+  border-bottom: 1px solid var(--line);
+  padding: 9px 14px;
+}
+.coverage-pager-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.coverage-limit-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.coverage-limit-select select {
+  width: auto;
+  min-height: 28px;
+  padding: 3px 8px;
+  font-size: 12px;
+}
+.coverage-page-count {
+  font-size: 11px;
+  color: var(--muted);
+  margin-inline: 2px;
 }
 .coverage-row-button strong {
   white-space: normal;

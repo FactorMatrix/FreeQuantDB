@@ -192,12 +192,40 @@ public final class ResidentWorkbench {
     public Map<String,Object> uploadPeers() {
         String session = engine.activeSession();
         if (session == null) {
-            return Map.of("peers", List.of(), "machine_count", 0, "connection_count", 0, "total_upload_rate", 0L);
+            return Map.of(
+                    "peers", List.of(), "machine_count", 0, "connection_count", 0, "total_upload_rate", 0L,
+                    "download_peers", List.of(), "download_machine_count", 0, "download_connection_count", 0, "total_download_rate", 0L);
         }
         try {
             return services.torrentSessions().uploadPeers(session);
         } catch (IllegalArgumentException closed) {
-            return Map.of("peers", List.of(), "machine_count", 0, "connection_count", 0, "total_upload_rate", 0L);
+            return Map.of(
+                    "peers", List.of(), "machine_count", 0, "connection_count", 0, "total_upload_rate", 0L,
+                    "download_peers", List.of(), "download_machine_count", 0, "download_connection_count", 0, "total_download_rate", 0L);
+        }
+    }
+
+    public Map<String,Object> scanSupplyPeers(Map<String,Object> body) {
+        String session = engine.activeSession();
+        if (session == null) {
+            return Map.of(
+                    "discovery", false, "dht_nodes", 0L, "candidates", List.of(),
+                    "machine_count", 0, "scopes_scanned", 0,
+                    "note", "当前 BT 会话未启动，请先开启共享或发起下载后再扫描。");
+        }
+        List<String> scopes = new ArrayList<>();
+        if (body != null && body.get("scopes") instanceof List<?> raw) {
+            for (Object item : raw) {
+                if (item instanceof String s && !s.isBlank() && scopes.size() < 16) scopes.add(s.trim());
+            }
+        }
+        try {
+            return services.torrentSessions().scanSupplyPeers(session, scopes);
+        } catch (IllegalArgumentException closed) {
+            return Map.of(
+                    "discovery", false, "dht_nodes", 0L, "candidates", List.of(),
+                    "machine_count", 0, "scopes_scanned", 0,
+                    "note", "当前 BT 会话已关闭，请重试。");
         }
     }
 
@@ -536,8 +564,16 @@ public final class ResidentWorkbench {
         return engine.configure(body);
     }
 
+    public String currentVersion() {
+        return services.upgradeService().currentVersion();
+    }
+
+    public boolean isUpgradeInProgress() {
+        return services.upgradeService().isUpgradeActive(Path.of(root.cachedPath()), "1".equals(System.getenv("FQDB_CONTAINER")));
+    }
+
     public Map<String,Object> upgradeHint() {
-        return services.upgradeService().cachedHint(Path.of(root.path()), "1".equals(System.getenv("FQDB_CONTAINER")));
+        return services.upgradeService().cachedHint(Path.of(root.cachedPath()), "1".equals(System.getenv("FQDB_CONTAINER")));
     }
 
     public Map<String,Object> upgradeStatus() {

@@ -4,10 +4,14 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.springframework.stereotype.Service;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -63,18 +67,57 @@ public final class GatewayLeases {
         sessions.values().removeIf(deadline -> now - deadline >= 0);
         if (sessions.size() >= 256) sessions.remove(sessions.keySet().iterator().next());
         String cookie = token(32);
-        sessions.put(cookie, now + SESSION_LIFETIME);
+        sessions.put(sha256Hex(cookie), now + SESSION_LIFETIME);
         return cookie;
     }
 
     public synchronized boolean authenticated(String owner, String cookie) {
         var sessions = browsers.get(owner);
-        if (sessions == null || cookie == null) return false;
-        Long deadline = sessions.get(cookie);
+        if (sessions == null || cookie == null || cookie.isBlank()) return false;
+        String digest = sha256Hex(cookie);
+        Long deadline = sessions.get(digest);
         if (deadline == null) return false;
         if (clock.getAsLong() - deadline < 0) return true;
-        sessions.remove(cookie);
+        sessions.remove(digest);
         return false;
+    }
+
+    /** Exports SHA-256 cookie digests and their remaining lifetime in milliseconds for upgrade handoff. */
+    public synchronized Map<String, Long> exportBrowsers(String owner) {
+        var sessions = browsers.get(owner);
+        if (sessions == null || sessions.isEmpty()) return Map.of();
+        long now = clock.getAsLong();
+        sessions.values().removeIf(deadline -> now - deadline >= 0);
+        var out = new LinkedHashMap<String, Long>();
+        for (var entry : sessions.entrySet()) {
+            long remainingMs = TimeUnit.NANOSECONDS.toMillis(entry.getValue() - now);
+            if (remainingMs > 0) out.put(entry.getKey(), remainingMs);
+        }
+        return out;
+    }
+
+    /** Restores SHA-256 cookie digests across an in-place upgrade restart. */
+    public synchronized void importBrowsers(String owner, Map<String, Long> remainingMillisByDigest) {
+        var sessions = browsers.get(owner);
+        if (sessions == null || remainingMillisByDigest == null || remainingMillisByDigest.isEmpty()) return;
+        long now = clock.getAsLong();
+        long maxMillis = TimeUnit.NANOSECONDS.toMillis(SESSION_LIFETIME);
+        for (var entry : remainingMillisByDigest.entrySet()) {
+            String digest = entry.getKey();
+            Long remaining = entry.getValue();
+            if (digest == null || !digest.matches("^[0-9a-f]{64}$") || remaining == null || remaining <= 0) continue;
+            if (sessions.size() >= 256) sessions.remove(sessions.keySet().iterator().next());
+            sessions.put(digest, now + TimeUnit.MILLISECONDS.toNanos(Math.min(remaining, maxMillis)));
+        }
+    }
+
+    private static String sha256Hex(String value) {
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(hash);
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
     }
 
     public synchronized boolean available(String owner) { return listeners.containsKey(owner); }
