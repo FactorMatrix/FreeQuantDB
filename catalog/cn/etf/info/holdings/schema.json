@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "groups": {
+    "identity": {
+      "label": "标识与日期"
+    },
+    "holdings": {
+      "label": "ETF 实际持仓明细"
+    }
+  },
+  "fields": {
+    "instrument": {
+      "label": "ETF 代码",
+      "type": "string",
+      "description": "FQDB 标准 ETF 代码，例如 510300.SH、159915.SZ",
+      "nullable": false,
+      "group": "identity"
+    },
+    "date": {
+      "label": "披露日期",
+      "type": "date32",
+      "description": "实际披露日期（release_date），避免未来数据泄露",
+      "nullable": false,
+      "group": "identity"
+    },
+    "events": {
+      "label": "持仓数量与市值映射",
+      "type": "string",
+      "logical_type": "json",
+      "description": "成分证券代码到实际持仓数量与市值的动态 JSON 映射（紧凑 JSON 对象）；缺失键继承上一已知状态，季报等部分披露不清零未披露证券",
+      "nullable": false,
+      "group": "holdings",
+      "keys": {
+        "label": "持仓证券代码",
+        "type": "string",
+        "description": "FQDB 标准证券代码（支持股票、债券、基金、期货等资产）",
+        "nullable": false
+      },
+      "values": {
+        "label": "持仓明细",
+        "type": "object",
+        "description": "包含 shares（数量）与 market_value（市值，元）",
+        "nullable": false,
+        "fields": {
+          "shares": {
+            "label": "持仓数量",
+            "type": "number",
+            "description": "持仓数量（股/份/张等原单位；0 表示明确清仓，null 表示未知）",
+            "nullable": true
+          },
+          "market_value": {
+            "label": "持仓市值",
+            "type": "number",
+            "description": "持仓市值（元；0 表示明确清仓，null 表示未知）",
+            "nullable": true
+          }
+        }
+      }
+    }
+  }
+}

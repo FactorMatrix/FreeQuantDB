@@ -1,0 +1,12 @@
+{
+  "schema_version": 6,
+  "name": "cn/lof/info",
+  "kind": "event",
+  "fields": [
+    "instrument",
+    "date",
+    "events"
+  ],
+  "instrument_column": "instrument",
+  "time_column": "date"
+}
