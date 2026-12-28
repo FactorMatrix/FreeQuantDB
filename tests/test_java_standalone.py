@@ -35,7 +35,7 @@ def standalone(root, requests):
 
 def test_standalone_reads_order_and_limits_without_a_worker(data_root):
     setup_store(data_root)
-    query = {"dataset": "cn/stock/base/1d", "start": DAYS[0], "end": DAYS[1]}
+    query = {"scope": "cn/stock/base/1d", "start": DAYS[0], "end": DAYS[1]}
     status, page, invalid, missing = standalone(data_root, [
         ("status", {}), ("load_market_data", query | {"limit": 3}),
         ("load_market_data", query | {"limit": 0}),
@@ -69,7 +69,7 @@ def test_standalone_foreground_download(data_root):
         port = state["listen_port"]
         receiver.config.change_peers("nodes", "set", {"ip": "127.0.0.1", "port": port, "enabled": True, "note": ""})
         assert receiver.endpoint() is None
-        first = {"dataset": "cn/stock/base/1d", "start": DAYS[0], "end": DAYS[0]}
+        first = {"scope": "cn/stock/base/1d", "start": DAYS[0], "end": DAYS[0]}
         output = standalone(receiver.config.root, [
             ("refresh_catalog", {"source": str(mirror(source))}),
             ("download_market_data", first | {"timeout": 35}),
@@ -88,7 +88,7 @@ def test_standalone_foreground_download(data_root):
 
         def cli(command):
             result = subprocess.run(
-                [*_command(), command, first["dataset"], "--start-date", DAYS[1], "--end-date", DAYS[1],
+                [*_command(), command, first["scope"], "--start-date", DAYS[1], "--end-date", DAYS[1],
                  "-d", str(receiver.config.root)], capture_output=True, text=True, timeout=55, env=java_env(source),
             )
             assert result.returncode == 0, result.stderr
@@ -121,7 +121,7 @@ def test_conflicting_batch_rolls_back_inventory_and_queue(data_root):
     from fqdb.util import FQDBError
     store = Store(loopback_config(data_root).root)
     items = [{"action": "verify_or_download", "package": {
-        "dataset": "cn/stock/base", "frequency": "1d", "period": day.replace("-", ""),
+        "scope": "cn/stock/base/1d", "period": day.replace("-", ""),
         "magnet": "magnet:?xt=urn:btih:" + "a" * 40, "size_bytes": 100,
     }} for day in DAYS[:2]]
     with pytest.raises(FQDBError):
