@@ -1,6 +1,7 @@
 package org.freequantdb.modules.query.service;
 
 import org.freequantdb.modules.market.service.MarketCoverage;
+import org.freequantdb.modules.validation.service.InspectionPolicy;
 
 import static org.junit.jupiter.api.Assertions.*;
 

@@ -11,10 +11,10 @@ import org.freequantdb.infrastructure.metainfo.TorrentJobs;
 import org.freequantdb.infrastructure.metainfo.TorrentValidation;
 import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.catalog.model.CatalogManifest;
-import org.freequantdb.modules.workbench.service.CatalogEdits;
+import org.freequantdb.modules.catalog.service.CatalogEdits;
 import org.freequantdb.modules.catalog.service.CatalogTransactions;
 import org.freequantdb.modules.catalog.service.LocalCatalogFiles;
-import org.freequantdb.modules.query.service.ParquetEvidenceService;
+import org.freequantdb.modules.validation.service.ParquetEvidenceService;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;

@@ -1,6 +1,6 @@
 package org.freequantdb.runtime;
 
-import org.freequantdb.infrastructure.torrent.TransferWorker;
+import org.freequantdb.modules.transfer.service.TransferWorker;
 import org.freequantdb.modules.planning.service.CatalogInspection;
 import org.freequantdb.modules.download.repository.TaskStorage;
 import org.freequantdb.modules.catalog.model.TaskView;

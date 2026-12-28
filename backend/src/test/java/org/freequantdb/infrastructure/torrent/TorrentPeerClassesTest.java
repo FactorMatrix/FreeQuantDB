@@ -1,7 +1,6 @@
 package org.freequantdb.infrastructure.torrent;
 
 import org.freequantdb.infrastructure.network.PeerPolicy;
-import org.freequantdb.modules.download.service.TorrentPolicy;
 
 import com.frostwire.jlibtorrent.Address;
 import com.frostwire.jlibtorrent.SettingsPack;

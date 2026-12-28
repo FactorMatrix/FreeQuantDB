@@ -1,15 +1,15 @@
 package org.freequantdb.runtime;
 
 import org.freequantdb.common.jobs.AsyncOperations;
-import org.freequantdb.modules.workbench.service.CatalogEdits;
+import org.freequantdb.modules.catalog.service.CatalogEdits;
 import org.freequantdb.modules.easytier.service.EasyTierIsolatedInstances;
 import org.freequantdb.modules.planning.service.PackagePlans;
 import org.freequantdb.modules.seeding.service.SeedInventory;
 import org.freequantdb.modules.download.repository.TaskStorage;
 import org.freequantdb.infrastructure.torrent.TorrentSessions;
 
-import org.freequantdb.modules.query.service.MarketAudit;
-import org.freequantdb.modules.query.service.AuditRepair;
+import org.freequantdb.modules.maintenance.service.MarketAudit;
+import org.freequantdb.modules.maintenance.service.AuditRepair;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.freequantdb.modules.download.repository.DownloadRecoveryRepository;

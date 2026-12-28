@@ -12,7 +12,7 @@ import org.freequantdb.infrastructure.sqlite.WorkerRoot;
 import org.freequantdb.infrastructure.torrent.LocalTorrentRemoval;
 import org.freequantdb.modules.catalog.model.CatalogManifest;
 import org.freequantdb.modules.storage.model.EntryContract;
-import org.freequantdb.modules.workbench.service.LocalCatalogScan;
+import org.freequantdb.modules.storage.service.LocalCatalogScan;
 import org.freequantdb.modules.download.service.DownloadManagement;
 import org.freequantdb.modules.market.service.MarketDefinitions;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;

@@ -3,10 +3,10 @@ package org.freequantdb.modules.planning.service;
 import org.freequantdb.modules.catalog.service.CatalogPresentation;
 import org.freequantdb.modules.catalog.service.LocalCatalogFiles;
 import org.freequantdb.modules.catalog.service.PackageCatalog;
-import org.freequantdb.modules.workbench.service.LocalCatalogScan;
+import org.freequantdb.modules.storage.service.LocalCatalogScan;
 
 import org.freequantdb.common.jobs.AsyncOperations;
-import org.freequantdb.infrastructure.torrent.TransferWorker;
+import org.freequantdb.modules.transfer.service.TransferWorker;
 import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.catalog.model.CatalogEvidence;
 import org.freequantdb.modules.catalog.model.CatalogManifest;

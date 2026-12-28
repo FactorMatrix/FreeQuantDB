@@ -1,22 +1,13 @@
 package org.freequantdb.modules.query.service;
 
 import org.apache.parquet.example.data.Group;
+import org.freequantdb.infrastructure.parquet.MarketOutput;
 
 import java.io.IOException;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeFormatterBuilder;
 import java.util.*;
-
-interface MarketOutput extends AutoCloseable {
-    void project(List<String> projection);
-
-    void append(Group row) throws IOException;
-
-    void finish() throws IOException;
-
-    void close() throws IOException;
-}
 
 /**
  * Keep just the requested page in memory. Never build an Arrow file or a DataFrame for a browser

@@ -6,11 +6,11 @@ import org.freequantdb.infrastructure.execution.ExecutionRouter;
 import org.freequantdb.infrastructure.filesystem.DesktopFolders;
 import org.freequantdb.infrastructure.sqlite.MountedStorage;
 import org.freequantdb.modules.publication.model.AuthoredPackage;
-import org.freequantdb.modules.workbench.service.CatalogEdits;
+import org.freequantdb.modules.catalog.service.CatalogEdits;
 import org.freequantdb.modules.planning.service.CatalogInspection;
-import org.freequantdb.modules.workbench.service.CatalogMirrorSync;
-import org.freequantdb.modules.workbench.service.CatalogPackageHash;
-import org.freequantdb.modules.workbench.service.CatalogSources;
+import org.freequantdb.modules.catalog.service.CatalogMirrorSync;
+import org.freequantdb.modules.validation.service.CatalogPackageHash;
+import org.freequantdb.modules.catalog.service.CatalogSources;
 import org.freequantdb.modules.download.service.DownloadManagement;
 import org.freequantdb.modules.jobs.JobScheduler;
 import org.freequantdb.modules.maintenance.service.LocalPackageRemoval;
@@ -22,15 +22,15 @@ import org.freequantdb.modules.storage.repository.RegistryStorage;
 import org.freequantdb.modules.storage.service.LocalPackageAdoption;
 import org.freequantdb.modules.download.repository.TaskStorage;
 import org.freequantdb.infrastructure.torrent.TorrentSessions;
-import org.freequantdb.infrastructure.torrent.TransferWorker;
+import org.freequantdb.modules.transfer.service.TransferWorker;
 
 import org.freequantdb.modules.transfer.dto.ProviderRequest;
 import org.freequantdb.modules.upgrade.service.UpgradeService;
-import org.freequantdb.modules.query.service.MarketAudit;
-import org.freequantdb.modules.query.service.AuditRepair;
+import org.freequantdb.modules.maintenance.service.MarketAudit;
+import org.freequantdb.modules.maintenance.service.AuditRepair;
 
 import org.freequantdb.modules.download.dto.TaskCommand;
-import org.freequantdb.modules.query.dto.CheckRequest;
+import org.freequantdb.modules.validation.dto.CheckRequest;
 
 import java.nio.file.Files;
 import java.nio.file.Path;

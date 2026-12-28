@@ -31,6 +31,7 @@ import org.freequantdb.modules.storage.repository.InventoryStorage;
 import org.freequantdb.modules.storage.repository.InventoryVerificationStorage;
 import org.freequantdb.modules.storage.repository.LocalRemovalStorage;
 import org.freequantdb.modules.storage.repository.RegistryStorage;
+import org.freequantdb.modules.validation.service.FileIntegrityValidator;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -95,7 +96,8 @@ class LocalPackageAdoptionTest {
         var removalFiles = new LocalRemovalFiles(new LocalRemovalStorage(json), jobs, json);
         var snapshots = new SnapshotFiles(
                 jobs, inventoryQuery, verificationStorage, invWrite, revisions, removalFiles, json, definitions);
-        adoption = new LocalPackageAdoption(catalog, inventoryQuery, verificationStorage, snapshots);
+        adoption = new LocalPackageAdoption(
+                catalog, inventoryQuery, verificationStorage, snapshots, new FileIntegrityValidator());
 
         var marketRead = new MarketReadService(json, new MinuteDayIndex(json), jobs);
         var verifiedRead = new VerifiedMarketRead(inventoryQuery, marketRead, catalog, json);

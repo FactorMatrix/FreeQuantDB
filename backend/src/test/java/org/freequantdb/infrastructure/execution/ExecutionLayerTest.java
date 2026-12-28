@@ -20,7 +20,7 @@ import java.util.Map;
 import org.freequantdb.infrastructure.metainfo.TorrentJobs;
 import org.freequantdb.infrastructure.sqlite.MountedStorage;
 import org.freequantdb.modules.catalog.service.LocalCatalogFiles;
-import org.freequantdb.modules.workbench.service.LocalCatalogScan;
+import org.freequantdb.modules.storage.service.LocalCatalogScan;
 import org.freequantdb.runtime.DataLocalWorker;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;

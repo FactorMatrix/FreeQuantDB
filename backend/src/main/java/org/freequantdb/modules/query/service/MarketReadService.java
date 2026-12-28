@@ -3,6 +3,9 @@ package org.freequantdb.modules.query.service;
 import java.util.concurrent.CompletableFuture;
 
 import org.freequantdb.modules.catalog.model.ArchiveRowIndex;
+import org.freequantdb.infrastructure.parquet.ArrowMarketOutput;
+import org.freequantdb.infrastructure.parquet.MarketOutput;
+import org.freequantdb.infrastructure.parquet.MarketParquet;
 import org.freequantdb.modules.market.service.MarketCoverage;
 import org.freequantdb.modules.market.service.MinuteDayIndex;
 

@@ -31,7 +31,7 @@ public final class MountedStorage {
                 Character.toString(Integer.parseInt(match.group(1), 8))));
     }
 
-    static void checkConfigured(Path root) throws IOException {
+    public static void checkConfigured(Path root) throws IOException {
         if (!LINUX) return;
         List<String> configured;
         try { configured = Files.readAllLines(FSTAB); } catch (NoSuchFileException absent) { return; }
@@ -60,7 +60,7 @@ public final class MountedStorage {
         throw new IOException("the configured mount " + expected + " is not mounted");
     }
 
-    static Map<String, String> identity(Path root, long device) throws IOException {
+    public static Map<String, String> identity(Path root, long device) throws IOException {
         if (!LINUX) return null;
         long major = ((device >> 8) & 0xfff) | ((device >> 32) & 0xfffff000L);
         long minor = (device & 255) | ((device >> 12) & 0xffffff00L);

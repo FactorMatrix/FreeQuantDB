@@ -10,7 +10,7 @@ import org.freequantdb.infrastructure.metainfo.TorrentValidation;
 import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.catalog.model.ArchiveRowIndex;
 import org.freequantdb.modules.catalog.model.CatalogManifest;
-import org.freequantdb.modules.workbench.service.CatalogEdits;
+import org.freequantdb.modules.catalog.service.CatalogEdits;
 import org.freequantdb.modules.catalog.service.CatalogPresentation;
 import org.freequantdb.modules.catalog.service.CatalogTransactions;
 import org.freequantdb.modules.catalog.service.LocalCatalogFiles;
@@ -18,7 +18,7 @@ import org.freequantdb.modules.download.model.MagnetEntries;
 import org.freequantdb.modules.publication.service.PublicationMirror;
 import org.freequantdb.modules.catalog.service.PublicationPolicy;
 import org.freequantdb.modules.market.service.MarketDefinitions;
-import org.freequantdb.modules.query.service.ParquetEvidenceService;
+import org.freequantdb.modules.validation.service.ParquetEvidenceService;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
 

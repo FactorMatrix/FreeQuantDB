@@ -21,7 +21,8 @@ import org.freequantdb.modules.catalog.model.InventoryRevisions;
 import org.freequantdb.modules.market.service.MarketDefinitions;
 import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
 import org.freequantdb.modules.workbench.service.CalendarEvidence;
-import org.freequantdb.modules.workbench.service.LocalCatalogScan;
+import org.freequantdb.modules.storage.service.LocalCatalogScan;
+import org.freequantdb.modules.storage.service.PackageEvidenceInspector;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -105,7 +106,7 @@ class FlexibleHierarchyCatalogTest {
         // Full LocalCatalogScan groups every package strictly under its owning dataset.
         var jobs = new AsyncOperations();
         var files = new LocalCatalogFiles(json, new CatalogSyncPolicy(), jobs);
-        var evidence = mock(CalendarEvidence.class);
+        var evidence = mock(PackageEvidenceInspector.class);
         when(evidence.inspectPackage(any(), any(), any(), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean()))
                 .thenAnswer(call -> call.getArgument(2));
         var scan = new LocalCatalogScan(files, evidence, new MarketDefinitions(json), jobs,

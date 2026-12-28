@@ -1,14 +1,13 @@
 package org.freequantdb.modules.jobs;
 
 import org.freequantdb.infrastructure.sqlite.WorkerRoot;
-import org.freequantdb.modules.catalog.model.CatalogLocation;
-import org.freequantdb.modules.download.service.TransferStaging;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
-import java.nio.file.Path;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -18,38 +17,51 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Bounded scheduling of Java jobs for a locked data root. */
+/**
+ * Generic bounded job scheduler for a locked data root.
+ *
+ * <p>Decoupled from concrete business modules: job kinds are dispatched exclusively through
+ * registered {@link JobHandler} beans or session-scoped handlers supplied when opening an owner.
+ */
 @Service
 public class JobScheduler {
     private final Map<String, Scheduler> schedulers = new ConcurrentHashMap<>();
     private final JobStorage storage;
     private final JobManagement policy;
     private final ObjectMapper mapper;
-    private final TransferStaging staging;
-    private final PublicationVerifier verifier;
+    private final Map<String, JobHandler> registeredHandlers = new ConcurrentHashMap<>();
 
-    @FunctionalInterface
-    public interface SubscriptionCheck {
-        Map<String,Object> run(String job, Map<String,Object> payload);
+    @Autowired
+    public JobScheduler(JobStorage storage, JobManagement policy, ObjectMapper mapper, List<JobHandler> handlers) {
+        this.storage = storage;
+        this.policy = policy;
+        this.mapper = mapper;
+        if (handlers != null) {
+            for (JobHandler handler : handlers) {
+                registerHandler(handler);
+            }
+        }
     }
 
-    public JobScheduler(JobStorage storage, JobManagement policy, ObjectMapper mapper,
-                        TransferStaging staging, PublicationVerifier verifier) {
-        this.verifier = verifier;
-        this.storage = storage; this.policy = policy; this.mapper = mapper;
-        this.staging = staging;
+    /** Register a job handler dynamically (also useful for isolated module unit tests). */
+    public void registerHandler(JobHandler handler) {
+        if (handler == null || handler.kind() == null || handler.kind().isBlank()) {
+            throw new IllegalArgumentException("Job handler must declare a non-blank kind");
+        }
+        registeredHandlers.put(handler.kind(), handler);
     }
 
-    @FunctionalInterface
-    public interface Refresh {
-        Map<String,Object> run(WorkerRoot root, Object source, String defaultSource, boolean activate) throws java.io.IOException;
+    public boolean supportsKind(String kind) {
+        return kind != null && registeredHandlers.containsKey(kind);
     }
 
-    public void open(String owner, String database, WorkerRoot root, SubscriptionCheck check,
-                     Refresh refresh, Runnable invalidate) {
+    public void open(String owner, String database, WorkerRoot root,
+                     Map<String, JobHandler> sessionHandlers, Runnable invalidate) {
         root.requireDatabase(Path.of(database));
         storage.initialize(database);
-        var session = new Scheduler(database, owner, root, check, refresh, invalidate);
+        var session = new Scheduler(database, owner, root,
+                sessionHandlers == null ? Map.of() : Map.copyOf(sessionHandlers),
+                invalidate == null ? () -> {} : invalidate);
         if (schedulers.putIfAbsent(owner, session) != null)
             throw new IllegalStateException("Job scheduler already open");
     }
@@ -62,13 +74,17 @@ public class JobScheduler {
 
     public void tick(String owner) { require(owner).tick(); }
 
-    public Map<String,Object> submit(String owner, Kind kind, Map<String,Object> payload) {
+    public Map<String, Object> submit(String owner, Kind kind, Map<String, Object> payload) {
+        return submit(owner, kind.name(), payload);
+    }
+
+    public Map<String, Object> submit(String owner, String kind, Map<String, Object> payload) {
         return require(owner).submit(kind, payload);
     }
 
-    public Map<String,Object> get(String owner, String id) { return require(owner).get(id); }
+    public Map<String, Object> get(String owner, String id) { return require(owner).get(id); }
 
-    public List<Map<String,Object>> list(String owner) { return require(owner).list(); }
+    public List<Map<String, Object>> list(String owner) { return require(owner).list(); }
 
     public JobStorage.Page listPage(String owner, int offset, int limit) {
         return require(owner).listPage(offset, limit);
@@ -89,31 +105,13 @@ public class JobScheduler {
         return true;
     }
 
+    /** Well-known built-in persisted job kind names; new kinds need not be added here. */
     public enum Kind { transfer_prepare, catalog_refresh, subscription_check, verify_publication }
 
     @SuppressWarnings("unchecked")
     private static Map<String, Object> map(Object value) {
         if (!(value instanceof Map<?, ?>)) throw new IllegalArgumentException("Invalid job parameters");
         return (Map<String, Object>) value;
-    }
-
-    /** Store a bounded summary in service_jobs instead of megabytes of unchanged catalog entries. */
-    private static Map<String, Object> compactCatalogRefresh(Map<String, Object> full) {
-        if (full == null) return Map.of();
-        var summary = new LinkedHashMap<String, Object>();
-        for (String key : List.of("source", "transport"))
-            if (full.get(key) != null) summary.put(key, full.get(key));
-        for (String key : List.of("added", "updated", "removed", "hidden")) {
-            Object value = full.get(key);
-            if (value instanceof List<?> list) {
-                summary.put(key, list.size() <= 100 ? list : list.size());
-            } else if (value != null) {
-                summary.put(key, value);
-            }
-        }
-        if (full.get("datasets") instanceof List<?> datasets) summary.put("datasets_count", datasets.size());
-        if (full.get("packages") instanceof List<?> packages) summary.put("packages_count", packages.size());
-        return summary;
     }
 
     private final class Scheduler {
@@ -123,21 +121,18 @@ public class JobScheduler {
         private final ExecutorService pool = Executors.newFixedThreadPool(2);
         private final Set<String> authorized = new HashSet<>();
         private final Map<String, String> active = new LinkedHashMap<>();
+        private final Map<String, JobHandler> sessionHandlers;
+        private final Runnable invalidate;
         private boolean closed;
         private boolean forgotten;
 
-        private final SubscriptionCheck subscriptions;
-        private final Refresh refresh;
-        private final Runnable invalidate;
-
-        Scheduler(String path, String owner, WorkerRoot root, SubscriptionCheck subscriptions,
-                  Refresh refresh, Runnable invalidate) {
-            this.refresh = refresh;
-            this.invalidate = invalidate;
+        Scheduler(String path, String owner, WorkerRoot root,
+                  Map<String, JobHandler> sessionHandlers, Runnable invalidate) {
             this.path = path;
             this.owner = owner;
             this.root = root;
-            this.subscriptions = subscriptions;
+            this.sessionHandlers = sessionHandlers;
+            this.invalidate = invalidate;
         }
 
         private String database() {
@@ -145,10 +140,18 @@ public class JobScheduler {
             return path;
         }
 
-        synchronized Map<String,Object> submit(Kind kind, Map<String,Object> payload) {
+        private JobHandler resolveHandler(String kind) {
+            JobHandler handler = sessionHandlers.get(kind);
+            if (handler == null) handler = registeredHandlers.get(kind);
+            if (handler == null) throw new IllegalArgumentException("Unsupported job kind: " + kind);
+            return handler;
+        }
+
+        synchronized Map<String, Object> submit(String kind, Map<String, Object> payload) {
             if (closed) throw new IllegalArgumentException("Service jobs are stopping");
+            resolveHandler(kind);
             String id = java.util.UUID.randomUUID().toString().replace("-", "");
-            storage.create(database(), new JobStorage.Submission(id, kind.name(), owner, payload));
+            storage.create(database(), new JobStorage.Submission(id, kind, owner, payload));
             authorized.add(id);
             tick();
             return Map.of("job_id", id, "status", "queued");
@@ -169,20 +172,10 @@ public class JobScheduler {
                 var row = storage.get(database(), id);
                 if (!"running".equals(row.get("status"))) return;
                 var payload = map(row.get("args"));
-                var kind = Kind.valueOf((String) row.get("kind"));
-                Object result = switch (kind) {
-                    case transfer_prepare -> {
-                        var prepared = staging.prepare(root.checked(), map(payload.get("entry")));
-                        yield Map.of("save_path", prepared.get("save_path"));
-                    }
-                    case verify_publication -> {
-                        var ids = ((List<?>) payload.get("identities")).stream().map(String.class::cast).toList();
-                        yield Map.of("published", verifier.verify(root, database(), ids));
-                    }
-                    case catalog_refresh -> compactCatalogRefresh(refresh.run(root, payload.get("source"), CatalogLocation.defaultSource(), false));
-                    case subscription_check -> subscriptions.run(id, payload);
-                };
-                if (kind != Kind.transfer_prepare) invalidate.run();
+                String kind = (String) row.get("kind");
+                JobHandler handler = resolveHandler(kind);
+                Object result = handler.execute(new JobContext(id, root, database()), payload);
+                if (handler.invalidatesInventory()) invalidate.run();
                 set(id, JobChange.complete(mapper.writeValueAsString(result)));
             } catch (Exception error) {
                 set(id, JobChange.failed(String.valueOf(error.getMessage())));
@@ -206,12 +199,12 @@ public class JobScheduler {
             if (removed) tick();
         }
 
-        synchronized Map<String,Object> get(String id) {
+        synchronized Map<String, Object> get(String id) {
             var row = storage.get(database(), id);
             return authorized.contains(id) ? row : policy.project(List.of(row), Set.of()).get(0);
         }
 
-        synchronized List<Map<String,Object>> list() {
+        synchronized List<Map<String, Object>> list() {
             return policy.project(storage.recent(database()), authorized);
         }
 

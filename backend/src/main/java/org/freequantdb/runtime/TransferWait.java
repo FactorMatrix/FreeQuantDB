@@ -2,7 +2,7 @@ package org.freequantdb.runtime;
 
 import org.freequantdb.modules.download.service.DownloadManagement;
 import org.freequantdb.modules.query.service.ReadPolicy;
-import org.freequantdb.infrastructure.torrent.TransferWorker;
+import org.freequantdb.modules.transfer.service.TransferWorker;
 
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.common.SdkOperation;

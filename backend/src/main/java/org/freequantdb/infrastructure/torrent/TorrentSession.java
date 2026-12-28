@@ -4,8 +4,6 @@ import org.freequantdb.infrastructure.metainfo.MagnetParser;
 import org.freequantdb.infrastructure.metainfo.TorrentValidation;
 
 import org.freequantdb.infrastructure.network.PeerPolicy;
-import org.freequantdb.modules.download.service.TorrentPolicy;
-import org.freequantdb.modules.transfer.service.SeedingManagement;
 
 import com.frostwire.jlibtorrent.AddTorrentParams;
 import com.frostwire.jlibtorrent.Address;
@@ -33,7 +31,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
-final class TorrentSession implements AutoCloseable {
+public final class TorrentSession implements AutoCloseable {
     private static final Logger LOG = Logger.getLogger(TorrentSession.class.getName());
     static final List<String> PUBLIC_TRACKERS = List.of(
             "udp://tracker.opentrackr.org:1337/announce",
@@ -150,8 +148,8 @@ final class TorrentSession implements AutoCloseable {
     }
 
     private record StageMove(Path path, Path sameFileSnapshot, Object fileKey) {}
-    record Manifest(String identity, String name, Long size, String magnet, String scope) {
-        Manifest(String identity, String name, Long size, String magnet) {
+    public record Manifest(String identity, String name, Long size, String magnet, String scope) {
+        public Manifest(String identity, String name, Long size, String magnet) {
             this(identity, name, size, magnet, null);
         }
     }
@@ -380,7 +378,7 @@ final class TorrentSession implements AutoCloseable {
         }
     }
 
-    synchronized void verifySeed(Manifest entry) throws IOException {
+    public synchronized void verifySeed(Manifest entry) throws IOException {
         String id = entry.identity(), name = TorrentValidation.basename(entry.name());
         if (!id.matches("[0-9a-f]{40}")) throw new IllegalArgumentException("Invalid immutable snapshot identity");
         remove(id);
@@ -389,7 +387,7 @@ final class TorrentSession implements AutoCloseable {
         torrent(id).verifying = true;
     }
 
-    synchronized boolean seedVerified(String id) {
+    public synchronized boolean seedVerified(String id) {
         poll();
         var active = torrent(id);
         if (active.error != null) throw new IllegalArgumentException(active.error);
@@ -401,12 +399,12 @@ final class TorrentSession implements AutoCloseable {
         }
     }
 
-    synchronized void finishSeedVerification(String id) {
+    public synchronized void finishSeedVerification(String id) {
         var active = torrents.get(id);
         if (active != null) active.verifying = false;
     }
 
-    synchronized void startDownload(Manifest entry) throws IOException {
+    public synchronized void startDownload(Manifest entry) throws IOException {
         String id = entry.identity(), name = TorrentValidation.basename(entry.name());
         if (!id.matches("[0-9a-f]{40}")) throw new IllegalArgumentException("Invalid immutable snapshot identity");
         remove(id);
@@ -611,7 +609,7 @@ final class TorrentSession implements AutoCloseable {
         }
     }
 
-    synchronized boolean acceptMetadata(Manifest manifest) throws IOException {
+    public synchronized boolean acceptMetadata(Manifest manifest) throws IOException {
         var active = torrent(manifest.identity());
         var status = readStatus(active.handle);
         if (!status.hasMetadata()) {
@@ -717,7 +715,7 @@ final class TorrentSession implements AutoCloseable {
     private int seedLimit;
     private int appliedLimit = -1;
 
-    void receiving(Collection<String> active, int limit) {
+    public void receiving(Collection<String> active, int limit) {
         receiving.clear();
         receiving.addAll(active);
         uploadPolicy(limit);
@@ -741,28 +739,28 @@ final class TorrentSession implements AutoCloseable {
     private final Map<String,String> preparations = new HashMap<>();
     private final Map<String,Long> lastProgress = new HashMap<>();
 
-    String preparation(String id) { return preparations.get(id); }
+    public String preparation(String id) { return preparations.get(id); }
 
-    void preparing(String id, String job) { preparations.put(id,job); }
+    public void preparing(String id, String job) { preparations.put(id,job); }
 
-    void advanced(String id) {
+    public void advanced(String id) {
         preparations.remove(id);
         lastProgress.put(id,System.nanoTime());
     }
 
-    double elapsed(String id, long now) {
+    public double elapsed(String id, long now) {
         return (now - lastProgress.getOrDefault(id,now)) / 1e9;
     }
 
-    void clearAttempt(String id) {
+    public void clearAttempt(String id) {
         preparations.remove(id);
         lastProgress.remove(id);
         if (receiving.remove(id) && receiving.isEmpty()) uploadPolicy(seedLimit);
     }
 
-    enum ResumeMode { SAVE, DISCARD, JOURNAL }
+    public enum ResumeMode { SAVE, DISCARD, JOURNAL }
 
-    synchronized void pause(String identity) {
+    public synchronized void pause(String identity) {
         var active = torrents.get(identity);
         // A removed native handle can lose its identity before the alert is delivered.
         // Capture the checkpoint first, even on a rapid pause/resume between periodic saves.
@@ -777,9 +775,9 @@ final class TorrentSession implements AutoCloseable {
         remove(identity, ResumeMode.SAVE);
     }
 
-    synchronized void remove(String identity) { remove(identity, ResumeMode.SAVE); }
+    public synchronized void remove(String identity) { remove(identity, ResumeMode.SAVE); }
 
-    synchronized void remove(String identity, ResumeMode mode) {
+    public synchronized void remove(String identity, ResumeMode mode) {
         clearAttempt(identity);
         if (mode != ResumeMode.SAVE) {
             resumeRequested.remove(identity);
@@ -806,7 +804,7 @@ final class TorrentSession implements AutoCloseable {
         checkSeedAt = 0;
     }
 
-    synchronized boolean flushed(String identity) {
+    public synchronized boolean flushed(String identity) {
         var active = torrent(identity);
         if (active.flushReady) return true;
         if (active.flushStarted == null) {
@@ -818,7 +816,7 @@ final class TorrentSession implements AutoCloseable {
         return false;
     }
 
-    synchronized void promote(String identity, Path from, Path to) throws IOException {
+    public synchronized void promote(String identity, Path from, Path to) throws IOException {
         var active = torrent(identity);
         Path source = inside(from);
         Path finalPath = inside(to);
@@ -1254,7 +1252,7 @@ final class TorrentSession implements AutoCloseable {
             checkUploadsAt = now + 2;
         }
         var added = new ArrayList<String>();
-        int limit = SeedingManagement.restoreLimit(automatic, wanted.size());
+        int limit = TorrentPolicy.restoreLimit(automatic, wanted.size());
         int attempted = 0;
         while (nextSeed < order.size()) {
             String id = order.get(nextSeed);
@@ -1307,7 +1305,7 @@ final class TorrentSession implements AutoCloseable {
         });
     }
 
-    boolean rootedAt(Path expected) {
+    public boolean rootedAt(Path expected) {
         return root.equals(expected) || configuredRoot.equals(expected);
     }
 
@@ -1617,7 +1615,7 @@ final class TorrentSession implements AutoCloseable {
 
     synchronized Map<String, Object> status(String identity) { return status(torrent(identity).handle); }
 
-    synchronized Map<String, Object> statuses(List<?> requested) {
+    public synchronized Map<String, Object> statuses(List<?> requested) {
         var result = new LinkedHashMap<String, Object>();
         for (Object key : requested == null ? torrents.keySet() : requested) {
             var active = torrents.get(key);
@@ -1628,7 +1626,7 @@ final class TorrentSession implements AutoCloseable {
         return result;
     }
 
-    synchronized Map<String, Map<String, Object>> downloadStatuses(Set<?> verifying) {
+    public synchronized Map<String, Map<String, Object>> downloadStatuses(Set<?> verifying) {
         var result = new LinkedHashMap<String, Map<String, Object>>();
         observe(active -> !active.upload, (row, status) -> {
             if (!verifying.contains(row.getKey())) result.put(row.getKey(), statusView(status));
@@ -1636,21 +1634,21 @@ final class TorrentSession implements AutoCloseable {
         return result;
     }
 
-    Set<String> metadataLookups() {
+    public Set<String> metadataLookups() {
         var ids = new HashSet<String>();
         downloading.forEach((id, accepted) -> { if (!accepted) ids.add(id); });
         return ids;
     }
 
-    boolean pending(String id) { return torrent(id).pending; }
-    boolean valid(String id) {
+    public boolean pending(String id) { return torrent(id).pending; }
+    public boolean valid(String id) {
         var active = torrents.get(id);
         return active != null && active.handle.isValid();
     }
 
-    synchronized Map<String, Object> metadataAudit(String identity) { return Map.copyOf(torrent(identity).audit); }
+    public synchronized Map<String, Object> metadataAudit(String identity) { return Map.copyOf(torrent(identity).audit); }
 
-    synchronized Path completedFile(Manifest manifest) throws IOException {
+    public synchronized Path completedFile(Manifest manifest) throws IOException {
         var active = torrent(manifest.identity());
         var save = inside(Path.of(active.handle.savePath()));
         if (!save.equals(root.resolve(".state/staging").resolve(manifest.identity())))
@@ -1658,7 +1656,7 @@ final class TorrentSession implements AutoCloseable {
         return inside(save.resolve(manifest.name()));
     }
 
-    synchronized long validateCompleted(Manifest manifest) {
+    public synchronized long validateCompleted(Manifest manifest) {
         var active = torrent(manifest.identity());
         if (active.pending || !active.flushReady)
             throw new IllegalArgumentException("Torrent storage is not ready to publish");

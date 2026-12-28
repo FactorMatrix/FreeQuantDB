@@ -2,8 +2,10 @@ package org.freequantdb.runtime;
 
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.modules.workbench.service.CalendarCatalog;
-import org.freequantdb.modules.workbench.service.CatalogSources;
+import org.freequantdb.modules.catalog.service.CatalogSources;
 import org.freequantdb.modules.download.service.DownloadManagement;
+import org.freequantdb.modules.jobs.JobContext;
+import org.freequantdb.modules.jobs.JobHandler;
 import org.freequantdb.modules.jobs.JobScheduler;
 import org.freequantdb.modules.planning.service.PackagePlans;
 import org.freequantdb.modules.planning.service.OverviewSnapshot;
@@ -13,7 +15,7 @@ import org.freequantdb.modules.storage.service.LocalPackageAdoption;
 import org.freequantdb.modules.subscription.service.SubscriptionOwner;
 import org.freequantdb.modules.download.repository.TaskStorage;
 import org.freequantdb.infrastructure.torrent.TorrentSessions;
-import org.freequantdb.infrastructure.torrent.TransferWorker;
+import org.freequantdb.modules.transfer.service.TransferWorker;
 
 import org.freequantdb.modules.transfer.dto.ProviderRequest;
 import org.freequantdb.modules.download.dto.TaskCommand;
@@ -172,8 +174,14 @@ public final class ForegroundTransfer {
             queue.put("owner",scheduler);
             for (String key : List.of("max_active","max_retries","retry_interval")) queue.put(key,settings.get(key));
             subscriptions = subscriptionOwner.open(root.workerRoot(), scheduler);
-            jobScheduler.open(scheduler, root.database(), root.workerRoot(), subscriptions::runScheduled,
-                    sources::refresh, this::inventoryChanged);
+            JobHandler subscriptionHandler = new JobHandler() {
+                @Override public String kind() { return JobScheduler.Kind.subscription_check.name(); }
+                @Override public Object execute(JobContext context, Map<String, Object> payload) {
+                    return subscriptions.runScheduled(context.jobId(), payload);
+                }
+            };
+            jobScheduler.open(scheduler, root.database(), root.workerRoot(),
+                    Map.of(subscriptionHandler.kind(), subscriptionHandler), this::inventoryChanged);
         }
 
         void inventoryChanged() {

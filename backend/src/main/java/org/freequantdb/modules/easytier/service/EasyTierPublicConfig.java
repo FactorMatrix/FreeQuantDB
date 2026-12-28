@@ -5,8 +5,8 @@ import java.util.concurrent.CompletableFuture;
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.infrastructure.network.NetworkProfiles;
 import org.freequantdb.common.SdkOperation;
-import org.freequantdb.modules.workbench.service.CatalogEdits;
-import org.freequantdb.modules.workbench.service.CatalogMirrorSync;
+import org.freequantdb.modules.catalog.service.CatalogEdits;
+import org.freequantdb.modules.catalog.service.CatalogMirrorSync;
 
 import com.fasterxml.jackson.core.StreamReadFeature;
 import com.fasterxml.jackson.databind.DeserializationFeature;

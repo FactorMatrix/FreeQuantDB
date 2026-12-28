@@ -3,7 +3,7 @@ package org.freequantdb.modules.subscription.service;
 import org.freequantdb.infrastructure.sqlite.WorkerRoot;
 import org.freequantdb.modules.jobs.JobScheduler;
 import org.freequantdb.modules.catalog.model.CatalogLocation;
-import org.freequantdb.modules.workbench.service.CatalogSources;
+import org.freequantdb.modules.catalog.service.CatalogSources;
 import org.freequantdb.modules.catalog.service.LocalCatalogFiles;
 import org.freequantdb.modules.download.repository.TaskStorage;
 import org.freequantdb.modules.planning.service.SubscriptionPackages;

@@ -4,7 +4,7 @@ import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.modules.catalog.service.CatalogSelection;
 import org.freequantdb.modules.catalog.service.DatasetSchemaService;
 import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
-import org.freequantdb.modules.workbench.service.LocalCatalogScan;
+import org.freequantdb.modules.storage.service.LocalCatalogScan;
 import org.freequantdb.modules.query.service.SdkAliases;
 import org.freequantdb.modules.query.service.SdkMarket;
 import org.freequantdb.modules.query.dto.SdkRequests;

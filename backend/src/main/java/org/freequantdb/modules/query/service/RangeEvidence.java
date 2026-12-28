@@ -37,11 +37,11 @@ public class RangeEvidence {
             boolean bounded,
             List<Candidate> candidates) {}
 
-    record Child(String day, long slot, boolean sparse, String digest) {}
+    public record Child(String day, long slot, boolean sparse, String digest) {}
 
-    record Archive(String hash, String period, Map<String, String> sources) {}
+    public record Archive(String hash, String period, Map<String, String> sources) {}
 
-    record History(List<Child> children, List<Archive> archives) {}
+    public record History(List<Child> children, List<Archive> archives) {}
 
     record Stamp(Long size, Long mtime) {}
 
@@ -108,7 +108,7 @@ public class RangeEvidence {
         return Map.of("stat", stat, "archives", archives, "spans", spans, "source", source);
     }
 
-    static List<String> current(History input) {
+    public static List<String> current(History input) {
         var latest = new TreeMap<String, Child>();
         for (var child : input.children())
             latest.merge(

@@ -9,7 +9,7 @@ import org.freequantdb.infrastructure.sqlite.WorkerRoot;
 import org.freequantdb.modules.catalog.model.CatalogLocation;
 import org.freequantdb.modules.catalog.model.CatalogManifest;
 import org.freequantdb.modules.catalog.service.CatalogEnrollment;
-import org.freequantdb.modules.workbench.service.CatalogSources;
+import org.freequantdb.modules.catalog.service.CatalogSources;
 import org.freequantdb.modules.catalog.service.CatalogTransactions;
 import org.freequantdb.modules.catalog.service.DatasetManagement;
 import org.freequantdb.modules.catalog.service.LocalCatalogFiles;

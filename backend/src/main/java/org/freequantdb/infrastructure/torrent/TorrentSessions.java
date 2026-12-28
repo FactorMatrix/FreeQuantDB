@@ -2,7 +2,6 @@ package org.freequantdb.infrastructure.torrent;
 
 import org.freequantdb.infrastructure.network.PeerPolicy;
 import org.freequantdb.common.SdkOperation;
-import org.freequantdb.modules.download.service.TorrentPolicy;
 
 import jakarta.annotation.PreDestroy;
 import org.springframework.stereotype.Service;
@@ -41,7 +40,7 @@ public class TorrentSessions {
         });
     }
 
-    <T> T withSession(String id, Function<TorrentSession, T> operation) {
+    public <T> T withSession(String id, Function<TorrentSession, T> operation) {
         var session = sessions.get(id);
         if (session == null) throw new IllegalArgumentException("Unknown BitTorrent session");
         synchronized (session) {

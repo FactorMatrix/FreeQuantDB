@@ -3,6 +3,7 @@ package org.freequantdb.modules.storage.repository;
 import org.freequantdb.infrastructure.sqlite.SqliteAccess;
 import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.catalog.model.InventoryRevisions;
+import org.freequantdb.modules.validation.api.ValidationInventoryLookup;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -19,13 +20,25 @@ import java.util.Set;
 
 /** Read and select package identities within one consistent SQLite snapshot. */
 @Service
-public class InventoryQueryStorage {
+public class InventoryQueryStorage implements ValidationInventoryLookup {
     private final ObjectMapper mapper;
     private final InventoryRevisions revisions;
 
     public InventoryQueryStorage(ObjectMapper mapper, InventoryRevisions revisions) {
         this.mapper = mapper;
         this.revisions = revisions;
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> entriesByHash(Path database, List<String> ids) {
+        if (ids == null || ids.isEmpty()) return Map.of();
+        return (Map<String, Object>) inventoryByHash(Map.of("path", database.toString(), "ids", ids));
+    }
+
+    @Override
+    public Object activeHashForKey(Path database, Object key) {
+        return inventoryActiveHash(Map.of("path", database.toString(), "key", key));
     }
 
     public record LocalPackage(String identity, long size, long modified, String first, String last) { }

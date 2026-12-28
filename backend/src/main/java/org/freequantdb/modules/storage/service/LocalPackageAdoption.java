@@ -1,16 +1,16 @@
 package org.freequantdb.modules.storage.service;
 
-import org.freequantdb.infrastructure.filesystem.FileOperations;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 import org.freequantdb.infrastructure.metainfo.MagnetParser;
-import org.freequantdb.infrastructure.metainfo.TorrentJobs;
-import org.freequantdb.infrastructure.metainfo.TorrentValidation;
 import org.freequantdb.infrastructure.sqlite.SqliteAccess;
 import org.freequantdb.modules.catalog.model.CatalogManifest;
 import org.freequantdb.modules.catalog.service.LocalCatalogFiles;
 import org.freequantdb.modules.storage.model.EntryContract;
 import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
 import org.freequantdb.modules.storage.repository.InventoryVerificationStorage;
+import org.freequantdb.modules.validation.model.ValidationModels.FileVerificationRequest;
+import org.freequantdb.modules.validation.model.ValidationModels.FileVerificationResult;
+import org.freequantdb.modules.validation.service.FileIntegrityValidator;
 
 import org.springframework.stereotype.Service;
 
@@ -20,7 +20,6 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -71,25 +70,27 @@ public class LocalPackageAdoption {
     private final InventoryQueryStorage inventory;
     private final InventoryVerificationStorage verificationStorage;
     private final SnapshotFiles snapshots;
+    private final FileIntegrityValidator validator;
 
     /** Coalesce concurrent adoption attempts for the same (root, descriptorPath) into one check. */
     private final ConcurrentHashMap<String, CompletableFuture<PackageOutcome>> inFlight = new ConcurrentHashMap<>();
 
-    private final AtomicLong fullVerifications = new AtomicLong();
     private final AtomicLong cacheHits = new AtomicLong();
 
     public LocalPackageAdoption(
             LocalCatalogFiles catalog,
             InventoryQueryStorage inventory,
             InventoryVerificationStorage verificationStorage,
-            SnapshotFiles snapshots) {
+            SnapshotFiles snapshots,
+            FileIntegrityValidator validator) {
         this.catalog = catalog;
         this.inventory = inventory;
         this.verificationStorage = verificationStorage;
         this.snapshots = snapshots;
+        this.validator = validator;
     }
 
-    public long fullVerificationCount() { return fullVerifications.get(); }
+    public long fullVerificationCount() { return validator.fullVerificationCount(); }
     public long cacheHitCount() { return cacheHits.get(); }
 
     /**
@@ -337,91 +338,18 @@ public class LocalPackageAdoption {
                     null, null, elapsedMs(startNanos));
         }
 
-        // Size pre-check fails fast without reading the file payload.
-        if (expectedSize > 0 && actualSize != expectedSize) {
-            invalidateIfStale(database, scope, dayKey, activeRecord, actualSize, actualMtime, expectedId);
-            return new PackageOutcome(Status.INVALID, scope, descriptorPath, period, expectedId,
-                    "size_mismatch",
-                    "Expected " + expectedSize + " bytes for " + dataRel + ", observed " + actualSize,
-                    elapsedMs(startNanos));
-        }
-
-        // Cache miss -> perform full cryptographic verification.
-        fullVerifications.incrementAndGet();
-
-        // 1. Verify SHA-256 whenever declared by the catalog descriptor.
-        if (expectedSha256 != null) {
-            FileOperations.DigestedFile digested;
-            try {
-                digested = FileOperations.digestWithStamp(data);
-            } catch (IOException changedOrUnreadable) {
-                return new PackageOutcome(Status.INVALID, scope, descriptorPath, period, expectedId,
-                        "file_changed_during_check", changedOrUnreadable.getMessage(), elapsedMs(startNanos));
-            }
-            if (!before.equals(digested.stamp()) || !before.equals(LocalFileEvidence.stamp(data))) {
-                return new PackageOutcome(Status.INVALID, scope, descriptorPath, period, expectedId,
-                        "file_changed_during_check", "File changed while computing SHA-256: " + dataRel,
-                        elapsedMs(startNanos));
-            }
-            String actualSha256 = HexFormat.of().formatHex(digested.digest());
-            if (!expectedSha256.equals(actualSha256)) {
+        // Delegate all size, SHA-256, BT v1 identity/piece, and TOCTOU verification to FileIntegrityValidator.
+        FileVerificationResult verified = validator.verify(FileVerificationRequest.full(
+                realRoot, data, expectedId, expectedSha256, expectedSize > 0 ? expectedSize : null, hasMagnet));
+        if (!verified.valid()) {
+            if (!"file_changed_during_check".equals(verified.reason())) {
                 invalidateIfStale(database, scope, dayKey, activeRecord, actualSize, actualMtime, expectedId);
-                return new PackageOutcome(Status.INVALID, scope, descriptorPath, period, expectedId,
-                        "sha256_mismatch",
-                        "SHA-256 mismatch for " + dataRel + ": expected " + expectedSha256 + ", got " + actualSha256,
-                        elapsedMs(startNanos));
             }
-        }
-
-        // 2. Verify BT v1 identity and pieces whenever a magnet is declared.
-        if (hasMagnet) {
-            Path metaPath = LocalFileEvidence.checked(
-                    realRoot, ".state/history/" + expectedId + "/" + data.getFileName() + ".btmeta");
-            boolean needCreate = Files.notExists(metaPath, LinkOption.NOFOLLOW_LINKS);
-            if (!needCreate) {
-                try {
-                    TorrentValidation.checkCached(metaPath, expectedId, data.getFileName().toString(), actualSize);
-                } catch (IOException | IllegalArgumentException corruptMeta) {
-                    Files.deleteIfExists(metaPath);
-                    needCreate = true;
-                }
-            }
-            if (needCreate) {
-                var candidate = TorrentJobs.create(data, 256 * 1024, "FreeQuantDB");
-                if (!candidate.identity().equals(expectedId)) {
-                    invalidateIfStale(database, scope, dayKey, activeRecord, actualSize, actualMtime, expectedId);
-                    return new PackageOutcome(Status.INVALID, scope, descriptorPath, period, expectedId,
-                            "bt_identity_mismatch",
-                            "BT info_hash mismatch for " + dataRel + ": expected " + expectedId
-                                    + ", computed " + candidate.identity(),
-                            elapsedMs(startNanos));
-                }
-                if (!before.equals(LocalFileEvidence.stamp(data))) {
-                    return new PackageOutcome(Status.INVALID, scope, descriptorPath, period, expectedId,
-                            "file_changed_during_check", "File changed while verifying BT identity: " + dataRel,
-                            elapsedMs(startNanos));
-                }
-                FileOperations.writeAtomic(metaPath, candidate.bytes(), false);
-            } else {
-                boolean pieceOk = TorrentJobs.verify(data, TorrentValidation.readMetadata(metaPath));
-                if (!pieceOk) {
-                    invalidateIfStale(database, scope, dayKey, activeRecord, actualSize, actualMtime, expectedId);
-                    return new PackageOutcome(Status.INVALID, scope, descriptorPath, period, expectedId,
-                            "bt_piece_mismatch", "BT piece hash verification failed for " + dataRel,
-                            elapsedMs(startNanos));
-                }
-            }
-        }
-
-        // 3. Final TOCTOU check before committing to SQLite active.
-        var after = LocalFileEvidence.stamp(data);
-        if (after == null || !before.equals(after)) {
             return new PackageOutcome(Status.INVALID, scope, descriptorPath, period, expectedId,
-                    "file_changed_during_check", "File changed before adoption commit: " + dataRel,
-                    elapsedMs(startNanos));
+                    verified.reason(), verified.detail(), elapsedMs(startNanos));
         }
 
-        // 4. Build canonical scope-keyed inventory entry and atomically activate.
+        // Build canonical scope-keyed inventory entry and atomically activate.
         Map<String, Object> entry = buildEntry(descriptor);
         if (entry == null) {
             return new PackageOutcome(Status.SKIPPED, scope, descriptorPath, period, expectedId,

@@ -1,14 +1,14 @@
 package org.freequantdb.runtime;
 
 import org.freequantdb.common.jobs.AsyncOperations;
-import org.freequantdb.modules.workbench.service.CatalogSources;
+import org.freequantdb.modules.catalog.service.CatalogSources;
 import org.freequantdb.modules.storage.repository.RegistryStorage;
-import org.freequantdb.infrastructure.sqlite.RootDirectories;
+import org.freequantdb.modules.settings.service.RootDirectories;
 import org.freequantdb.modules.seeding.service.SeedInventory;
 import org.freequantdb.modules.settings.service.RootSettings;
 import org.freequantdb.modules.storage.service.SnapshotFiles;
 import org.freequantdb.infrastructure.torrent.TorrentSessions;
-import org.freequantdb.infrastructure.torrent.TransferWorker;
+import org.freequantdb.modules.transfer.service.TransferWorker;
 
 import org.freequantdb.infrastructure.sqlite.RootFileLock;
 import org.freequantdb.infrastructure.sqlite.WorkerRoot;

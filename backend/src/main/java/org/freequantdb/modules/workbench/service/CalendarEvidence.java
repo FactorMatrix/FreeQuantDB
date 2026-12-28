@@ -9,7 +9,7 @@ import org.freequantdb.infrastructure.torrent.TorrentSessions;
 import org.freequantdb.modules.catalog.service.CatalogPresentation;
 import org.freequantdb.modules.download.repository.TaskStorage;
 import org.freequantdb.modules.download.service.DownloadManagement;
-import org.freequantdb.modules.query.service.ParquetEvidenceService;
+import org.freequantdb.modules.validation.service.ParquetEvidenceService;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
 

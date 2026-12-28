@@ -34,7 +34,7 @@ class SubscriptionOwnerTest {
         var registry = mock(RegistryStorage.class);
         var tasks = mock(TaskStorage.class);
         var selection = mock(SubscriptionPackages.class);
-        var sources = mock(org.freequantdb.modules.workbench.service.CatalogSources.class);
+        var sources = mock(org.freequantdb.modules.catalog.service.CatalogSources.class);
         when(sources.refresh(any(),eq("synthetic"),anyString(),eq(false)))
                 .thenReturn(Map.of("source","synthetic","packages",List.of()));
         var service = new SubscriptionOwner(registry, new SubscriptionManagement(), mock(SubscriptionScheduler.class),
