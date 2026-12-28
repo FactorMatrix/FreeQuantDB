@@ -48,9 +48,9 @@ public final class SqliteAccess {
                     "CREATE TABLE IF NOT EXISTS dataset_patterns(id TEXT PRIMARY KEY, rules TEXT NOT NULL)",
                     "CREATE TABLE IF NOT EXISTS datasets(id TEXT PRIMARY KEY, body TEXT NOT NULL)",
                     "CREATE TABLE IF NOT EXISTS entries(hash TEXT PRIMARY KEY, dataset TEXT, frequency TEXT, "
-                            + "day TEXT, version INTEGER, body TEXT NOT NULL, UNIQUE(dataset,frequency,day,version))",
+                            + "day TEXT, version INTEGER, body TEXT NOT NULL, scope TEXT, UNIQUE(dataset,frequency,day,version))",
                     "CREATE TABLE IF NOT EXISTS active(dataset TEXT,frequency TEXT,day TEXT,hash TEXT,"
-                            + "verified_at TEXT,mtime_ns INTEGER,size INTEGER,PRIMARY KEY(dataset,frequency,day))",
+                            + "verified_at TEXT,mtime_ns INTEGER,size INTEGER,scope TEXT,PRIMARY KEY(dataset,frequency,day))",
                     "CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY,body TEXT NOT NULL,status TEXT,"
                             + "reason TEXT,progress REAL DEFAULT 0,attempts INTEGER DEFAULT 0,"
                             + "updated_at TEXT,next_retry REAL DEFAULT 0,metrics TEXT DEFAULT '{}')",
@@ -68,9 +68,38 @@ public final class SqliteAccess {
                     "CREATE TABLE IF NOT EXISTS subscription_packages(id TEXT PRIMARY KEY,body TEXT NOT NULL)")) {
                 statement.execute(sql);
             }
+            ensureScopeColumns(statement);
             return true;
         } catch (SQLException error) {
             throw new StorageException(error);
+        }
+    }
+
+    /**
+     * Idempotently add and backfill the {@code scope} column on existing v6 databases so
+     * arbitrary-depth datasets coexist cleanly with legacy {@code (dataset, frequency)} rows.
+     */
+    private static void ensureScopeColumns(java.sql.Statement statement) throws SQLException {
+        for (String table : List.of("entries", "active")) {
+            boolean hasScope = false;
+            try (var info = statement.executeQuery("PRAGMA table_info(" + table + ")")) {
+                while (info.next()) {
+                    if ("scope".equals(info.getString("name"))) {
+                        hasScope = true;
+                        break;
+                    }
+                }
+            }
+            if (!hasScope) {
+                statement.execute("ALTER TABLE " + table + " ADD COLUMN scope TEXT");
+            }
+            statement.execute(
+                    "UPDATE " + table + " SET scope = CASE "
+                            + "WHEN frequency IS NULL OR frequency = '' THEN dataset "
+                            + "ELSE dataset || '/' || frequency END "
+                            + "WHERE scope IS NULL OR scope = ''");
+            statement.execute(
+                    "CREATE INDEX IF NOT EXISTS " + table + "_scope ON " + table + "(scope, day)");
         }
     }
 

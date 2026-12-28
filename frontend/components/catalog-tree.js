@@ -1,26 +1,29 @@
 import { h, nextTick, renderContent, shallowReactive } from "../vue-workbench.js";
-import { catalogLevels, categoryLabel } from "../ui.js";
+import { breadcrumbItems, scopeOfRow } from "../ui.js";
 
 let treeId = 0;
 
 export function matchesCatalogScope(row, path) {
-  return !path || row.scope === path || row.scope.startsWith(`${path}/`);
+  const scope = scopeOfRow(row);
+  return !path || scope === path || scope.startsWith(`${path}/`);
 }
 
 export function buildCatalogTree(rows) {
   const roots = new Map();
   for (const row of rows) {
+    const scope = scopeOfRow(row);
+    const items = breadcrumbItems(row, scope);
+    if (!items.length) continue;
     let branch = roots;
-    let path = "";
-    for (const level of catalogLevels) {
-      const part = row[level];
-      const label = categoryLabel(row, level);
-      path = path ? `${path}/${part}` : part;
-      if (!branch.has(part)) {
-        branch.set(part, { label, level, path, children: new Map(), row: level === "frequency" ? row : null });
+    for (let i = 0; i < items.length; i++) {
+      const { path, name, label } = items[i];
+      const isDataset = i === items.length - 1;
+      if (!branch.has(name)) {
+        branch.set(name, { label, name, path, depth: i + 1, children: new Map(), row: isDataset ? row : null });
       }
-      const node = branch.get(part);
-      if (node.label === part) node.label = label;
+      const node = branch.get(name);
+      if (node.label === name && label !== name) node.label = label;
+      if (isDataset) node.row = row;
       branch = node.children;
     }
   }
@@ -37,9 +40,9 @@ export function mountCatalogTree(root, rows, selectedPath, onSelect, { leavesOnl
     expanded: new Set(tree.size === 1 ? tree.keys() : []),
   });
   function index(branch) {
-    for (const { path, children } of branch.values()) {
+    for (const { path, row, children } of branch.values()) {
       ids.set(path, `${prefix}-${ids.size + 1}`);
-      if (!leavesOnly || !children.size) choices.add(path);
+      if (!leavesOnly || row || !children.size) choices.add(path);
       index(children);
     }
   }
@@ -81,15 +84,16 @@ export function mountCatalogTree(root, rows, selectedPath, onSelect, { leavesOnl
   }
 
   function renderBranch(branch) {
-    return [...branch.values()].map(({ label, path, level, children }) => {
+    return [...branch.values()].map(({ label, path, depth, row, children }) => {
       const expandable = children.size > 0;
       const expanded = state.expanded.has(path);
       const id = ids.get(path);
-      return h("li", { key: path, "data-catalog-level": level }, [
+      const selectable = choices.has(path);
+      return h("li", { key: path, "data-catalog-depth": depth, "data-catalog-dataset": row ? "true" : "false" }, [
         h("div", { class: "catalog-filter-item" }, [
           expandable && h("button", {
             type: "button",
-            class: ["catalog-filter-toggle", { "catalog-filter-branch": leavesOnly }],
+            class: ["catalog-filter-toggle", { "catalog-filter-branch": leavesOnly && !row }],
             "data-catalog-toggle": path,
             "aria-label": `${expanded ? "收起" : "展开"} ${label}`,
             "aria-controls": id,
@@ -100,8 +104,8 @@ export function mountCatalogTree(root, rows, selectedPath, onSelect, { leavesOnl
               else next.add(path);
               state.expanded = next;
             },
-          }, leavesOnly ? h("span", label) : null),
-          choices.has(path) && choice(path, label),
+          }, leavesOnly && !row ? h("span", label) : null),
+          selectable && choice(path, label),
         ]),
         expandable && h("ul", { id, "data-catalog-children": path, hidden: !expanded }, renderBranch(children)),
       ]);
@@ -123,25 +127,35 @@ export function mountCatalogTree(root, rows, selectedPath, onSelect, { leavesOnl
 }
 
 export function mountDetailTree(root, rows, selected, onSelect) {
+  const selectedScope = selected.scope || [selected.dataset, selected.frequency].filter(Boolean).join("/");
+  function datasetButton(node) {
+    const scope = scopeOfRow(node.row);
+    const dataset = node.row.dataset || scope;
+    const frequency = node.row.frequency || "";
+    const active = selectedScope === scope || (selected.dataset === dataset && (selected.frequency || "") === frequency);
+    return h("button", {
+      key: `${node.path}:dataset`,
+      type: "button",
+      "data-tree-scope": scope,
+      "data-tree-frequency": frequency,
+      "data-dataset": dataset,
+      "aria-current": active ? "page" : "false",
+      class: { selected: active },
+      onClick: () => onSelect(dataset, frequency, scope),
+    }, node.label);
+  }
   function renderBranch(branch) {
     return [...branch.values()].map((node) => {
-      if (node.row) {
-        const { dataset, frequency } = node.row;
-        const active = selected.dataset === dataset && selected.frequency === frequency;
-        return h("button", {
-          key: node.path,
-          type: "button",
-          "data-tree-frequency": frequency,
-          "data-dataset": dataset,
-          "aria-current": active ? "page" : "false",
-          class: { selected: active },
-          onClick: () => onSelect(dataset, frequency),
-        }, node.label);
+      if (node.row && node.children.size === 0) {
+        return datasetButton(node);
       }
-      const open = selected.dataset === node.path || selected.dataset.startsWith(`${node.path}/`);
-      return h("details", { key: node.path, "data-tree-level": node.level, open }, [
+      const open = selectedScope === node.path || selectedScope.startsWith(`${node.path}/`);
+      return h("details", { key: node.path, "data-tree-depth": node.depth, open }, [
         h("summary", node.label),
-        h("div", { class: "catalog-branches" }, renderBranch(node.children)),
+        h("div", { class: "catalog-branches" }, [
+          node.row ? datasetButton(node) : null,
+          ...renderBranch(node.children),
+        ]),
       ]);
     });
   }

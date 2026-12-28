@@ -1,5 +1,6 @@
 package org.freequantdb.modules.query.service;
 
+import org.freequantdb.modules.catalog.model.CatalogManifest;
 import org.freequantdb.modules.catalog.model.InventoryRevisions;
 import org.freequantdb.modules.catalog.service.DatasetSchemaService;
 import org.freequantdb.modules.query.vo.MarketRegistryView;
@@ -89,11 +90,14 @@ public class WorkbenchQueries {
         Map<String, String> fields;
         Object timezone;
         boolean supported, timeFilter;
+        String scope = (String) index.get("scope");
+        String qDataset = index.get("dataset") instanceof String d && !d.isEmpty() ? d : CatalogManifest.storageDataset(scope, index);
+        String qFreq = index.get("frequency") instanceof String f ? f : CatalogManifest.storageFrequency(scope, index);
         if (contract != null) {
             fields = contract.fields();
             timezone = contract.timezone();
             supported = true;
-            timeFilter = "1m".equals(index.get("frequency"));
+            timeFilter = "1m".equals(qFreq);
             var ids = new HashSet<String>();
             for (var p : packages)
                 if ("available".equals(p.get("local_status"))
@@ -101,8 +105,8 @@ public class WorkbenchQueries {
             symbols =
                     inventory.suggestedSymbols(
                             database,
-                            (String) index.get("dataset"),
-                            (String) index.get("frequency"),
+                            qDataset,
+                            qFreq,
                             ids);
         } else {
             var view = physical(root, index, packages);
@@ -124,9 +128,10 @@ public class WorkbenchQueries {
         schema.put("time_column", declared.time());
         var summary = new LinkedHashMap<>(index);
         summary.putAll(statistics);
-        String scope = index.get("dataset") + "/" + index.get("frequency");
+        String resolvedScope = scope != null && !scope.isEmpty()
+                ? scope : index.get("dataset") + "/" + index.get("frequency");
         var schemaDefinition = schemaService.resolve(
-                Path.of(root).toAbsolutePath().normalize(), scope, declared.fields(), fields);
+                Path.of(root).toAbsolutePath().normalize(), resolvedScope, declared.fields(), fields);
         return Map.of(
                 "schema", schema,
                 "schema_definition", schemaDefinition,
@@ -148,12 +153,14 @@ public class WorkbenchQueries {
     }
 
     private Map<String, List<?>> active(Path db, Map<String, Object> index) {
+        Object scopeArg = index.get("scope") instanceof String s && !s.isEmpty()
+                ? s : List.of(index.get("dataset"), index.get("frequency"));
         return (Map<String, List<?>>)
                 inventory.inventoryActiveFiles(Map.of(
                                 "path",
                                 db.toString(),
                                 "scope",
-                                List.of(index.get("dataset"), index.get("frequency"))));
+                                scopeArg));
     }
 
     private static DescriptorReadService.Evidence proof(
@@ -188,8 +195,11 @@ public class WorkbenchQueries {
         var entries = new HashMap<Object, Map<String, Object>>();
         var children = new TreeMap<String, RangeEvidence.Child>();
         if (eligible.stream().anyMatch(p -> "current".equals(p.get("version_status")))) {
+            var scope = (String) index.get("scope");
             var state =
-                    inventory.instrumentInventory(db,(String)index.get("dataset"),(String)index.get("frequency"));
+                    inventory.instrumentInventory(db,
+                            index.get("dataset") instanceof String d && !d.isEmpty() ? d : CatalogManifest.storageDataset(scope, index),
+                            index.get("frequency") instanceof String f ? f : CatalogManifest.storageFrequency(scope, index));
             for (var row : state.active()) {
                 var body = (Map<String, Object>) row.get("body");
                 files.put(

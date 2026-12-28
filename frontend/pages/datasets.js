@@ -32,10 +32,10 @@ const matchesStatus = (row, key) => row.status === key || row.counts[key] > 0;
 function scopeRows(catalog, subscriptions) {
   const rows = new Map(catalog.map((row) => [row.scope, row]));
   for (const { id, body: { dataset, frequency } } of subscriptions) {
-    if (!dataset || !frequency || rows.has(id)) continue;
-    const [market, asset, data_type] = dataset.split("/");
-    rows.set(id, {
-      dataset, frequency, market, asset, data_type, scope: id, subscriptionOnly: true,
+    const scope = id || [dataset, frequency].filter(Boolean).join("/");
+    if (!scope || rows.has(scope)) continue;
+    rows.set(scope, {
+      dataset: dataset || scope, frequency: frequency || "", scope, subscriptionOnly: true,
       status: "pending", counts: {}, published: 0, local: 0, bytes: 0, local_ranges: [],
     });
   }
@@ -69,7 +69,7 @@ function datasetRows(rows, selected) {
       <td><input type="checkbox" data-dataset-select="${esc(row.scope)}" ${selected.has(row.scope) ? "checked" : ""} aria-label="选择 ${esc(scopeLabel(row))}"></td>
       <td>${row.subscriptionOnly
         ? `<strong class="catalog-dataset-name">${esc(scopeLabel(row))}</strong>`
-        : `<button type="button" class="text-link catalog-dataset-name" data-open-dataset="${esc(row.dataset)}" data-frequency="${esc(row.frequency)}">${esc(scopeLabel(row))}</button>`}
+        : `<button type="button" class="text-link catalog-dataset-name" data-open-dataset="${esc(row.dataset || row.scope)}" data-frequency="${esc(row.frequency || "")}" data-scope="${esc(row.scope)}">${esc(scopeLabel(row))}</button>`}
         <span class="cell-sub catalog-code">${esc(row.scope)}</span></td>
       <td>${pill(row.status, row.status === "no_peers" ? "等待节点" : undefined)}</td>
       <td><div class="catalog-row-coverage">${row.published > 0 ? `<progress max="${row.published}" value="${row.local}" aria-label="本地数据包占目录数据包"></progress>` : ""}<span>${num(row.local)} / ${num(row.published)}</span></div></td>
@@ -103,8 +103,6 @@ export async function datasets(ctx) {
   const filters = (ctx.state.datasetFilters ||= {
     treeScope: "",
     search: "",
-    market: "",
-    asset: "",
     frequency: "",
     status: "",
     sort: "dataset",
@@ -114,16 +112,17 @@ export async function datasets(ctx) {
   const availableStatuses = statuses.filter(([key]) => !key || rows.some((r) => matchesStatus(r, key)));
   const linkedStatus = ctx.routeParams.get("status");
   if (ctx.routeChanged && linkedStatus) {
-    Object.assign(filters, { treeScope: "", search: "", market: "", asset: "", frequency: "", status: linkedStatus, offset: 0 });
+    Object.assign(filters, { treeScope: "", search: "", frequency: "", status: linkedStatus, offset: 0 });
   }
   if (!availableStatuses.some(([key]) => key === filters.status)) filters.status = "";
   const rowsInScope = () => rows.filter((row) => matchesCatalogScope(row, filters.treeScope || ""));
   let scopedRows = rowsInScope();
   if (!scopedRows.length && filters.treeScope) {
-    Object.assign(filters, { treeScope: "", market: "", asset: "", frequency: "", offset: 0 });
+    Object.assign(filters, { treeScope: "", frequency: "", offset: 0 });
     scopedRows = rows;
   }
-  const assets = () => categoryOptions(scopedRows.filter((r) => !filters.market || r.market === filters.market), "asset");
+  const freqChoices = () => categoryOptions(scopedRows.filter((r) => r.frequency), "frequency");
+  const hasFreq = () => freqChoices().length > 0;
   const view = $("#view");
   renderMarkup(view, `
     <div${rows.length ? ' class="catalog-filter-layout"' : ""}>
@@ -131,12 +130,10 @@ export async function datasets(ctx) {
     <section class="panel catalog-list">
       <div class="catalog-toolbar">
         <label class="catalog-search">
-          <input id="dataset-search" type="search" placeholder="搜索名称、市场、资产或频率" value="${esc(filters.search)}" aria-label="搜索数据集" autocomplete="off">
+          <input id="dataset-search" type="search" placeholder="搜索名称或完整路径" value="${esc(filters.search)}" aria-label="搜索数据集" autocomplete="off">
         </label>
-        <div class="catalog-selects" role="group" aria-label="数据范围">
-          <label>市场<select id="market-filter" aria-label="市场筛选">${options(categoryOptions(scopedRows, "market"), filters.market, "全部市场")}</select></label>
-          <label>资产<select id="asset-filter" aria-label="资产筛选">${options(assets(), filters.asset, "全部资产")}</select></label>
-          <label>频率<select id="frequency-filter" aria-label="频率筛选">${options(categoryOptions(scopedRows, "frequency"), filters.frequency, "全部频率")}</select></label>
+        <div class="catalog-selects" role="group" aria-label="数据范围"${hasFreq() ? "" : " hidden"}>
+          <label>频率<select id="frequency-filter" aria-label="频率筛选">${options(freqChoices(), filters.frequency, "全部频率")}</select></label>
         </div>
         <span class="panel-meta" id="dataset-count"></span>
       </div>
@@ -291,8 +288,6 @@ export async function datasets(ctx) {
   function paint() {
     const search = filters.search.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const matching = scopedRows.filter((r) => {
-      if (filters.market && r.market !== filters.market) return false;
-      if (filters.asset && r.asset !== filters.asset) return false;
       if (filters.frequency && r.frequency !== filters.frequency) return false;
       const description = `${scopeLabel(r)} ${r.scope}`.toLowerCase();
       return search.every((term) => description.includes(term));
@@ -333,23 +328,15 @@ export async function datasets(ctx) {
   }
   if (rows.length) {
     mountCatalogTree($("#dataset-tree", view), rows, filters.treeScope || "", (path) => {
-      Object.assign(filters, { treeScope: path, market: "", asset: "", frequency: "", offset: 0 });
+      Object.assign(filters, { treeScope: path, frequency: "", offset: 0 });
       scopedRows = rowsInScope();
-      renderMarkup($("#market-filter", view), options(categoryOptions(scopedRows, "market"), "", "全部市场"));
-      renderMarkup($("#asset-filter", view), options(assets(), "", "全部资产"));
-      renderMarkup($("#frequency-filter", view), options(categoryOptions(scopedRows, "frequency"), "", "全部频率"));
+      const choices = freqChoices();
+      $(".catalog-selects", view).hidden = choices.length === 0;
+      renderMarkup($("#frequency-filter", view), options(choices, "", "全部频率"));
       paint();
     });
   }
   $("#dataset-search", view).oninput = (event) => filter("search", event.target.value);
-  $("#market-filter", view).onchange = (event) => {
-    filters.market = event.target.value;
-    const current = assets();
-    if (!current.some(([asset]) => asset === filters.asset)) filters.asset = "";
-    renderMarkup($("#asset-filter", view), options(current, filters.asset, "全部资产"));
-    filter("market", filters.market);
-  };
-  $("#asset-filter", view).onchange = (event) => filter("asset", event.target.value);
   $("#frequency-filter", view).onchange = (event) => filter("frequency", event.target.value);
   $$("[data-dataset-status]", view).forEach((button) => {
     button.onclick = () => filter("status", button.dataset.datasetStatus);

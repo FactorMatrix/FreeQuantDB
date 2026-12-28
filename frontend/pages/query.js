@@ -45,11 +45,15 @@ function timestampFormatter(timezone) {
 
 export async function query(ctx) {
   const view = $("#view");
+  const requestedScope = ctx.routeParams.get("scope");
   const requestedDataset = ctx.routeParams.get("dataset");
   const requestedFrequency = ctx.routeParams.get("frequency");
   const rows = ctx.summary.datasets;
   const requested = rows.find(
-    (row) => row.dataset === requestedDataset && (!requestedFrequency || row.frequency === requestedFrequency),
+    (row) =>
+      (requestedScope && row.scope === requestedScope) ||
+      (row.scope === requestedDataset) ||
+      (row.dataset === requestedDataset && (!requestedFrequency || (row.frequency || "") === requestedFrequency)),
   );
   const byScope = new Map(rows.map((row) => [row.scope, row]));
   let activeScope = requested?.scope || "";
@@ -70,7 +74,7 @@ export async function query(ctx) {
     if (!row || path === activeScope) return;
     activeScope = path;
     ctx.state.queryTreeFocus = path;
-    ctx.navigate("query", { dataset: row.dataset, frequency: row.frequency });
+    ctx.navigate("query", { dataset: row.dataset || row.scope, frequency: row.frequency || "", scope: row.scope });
   }, { leavesOnly: true });
 
   if (!rows.length || (requestedDataset && !requested)) {
@@ -89,8 +93,8 @@ export async function query(ctx) {
   }
   if (!ctx.live()) return;
   const { dataset, frequency, scope } = data.summary;
-  ctx.setSelection(dataset, frequency);
-  ctx.state.querySelection = { dataset, frequency };
+  ctx.setSelection(dataset || scope, frequency || "", scope);
+  ctx.state.querySelection = { dataset: dataset || scope, frequency: frequency || "", scope };
   activeScope = scope;
   tree.select(scope);
   $("#query-scope", view).textContent = scopeLabel(data.summary);

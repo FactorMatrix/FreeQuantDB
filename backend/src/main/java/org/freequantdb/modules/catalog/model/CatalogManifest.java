@@ -14,21 +14,30 @@ import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.regex.Pattern;
 
-/** Validation of public v6 manifests. Native libtorrent supplies the decoded v1 identity. */
+/** Validation of public v6 manifests with arbitrary-depth scopes and unified flat labels. */
 @Service
 public class CatalogManifest {
     public static final int SCHEMA_VERSION = 6;
+    public static final int MAX_SCOPE_DEPTH = 16;
     private static final Pattern SEGMENT = Pattern.compile("[a-z0-9][a-z0-9_-]{0,63}");
     private static final Pattern PERIOD = Pattern.compile("(?:[0-9]{4}|[0-9]{6}|[0-9]{8})");
     private static final Pattern DATE = Pattern.compile("[0-9]{4}-[0-9]{2}-[0-9]{2}");
     private static final Pattern HEX40 = Pattern.compile("[0-9a-f]{40}");
     private static final Pattern HEX64 = Pattern.compile("[0-9a-f]{64}");
-    private static final Set<String> DIMENSIONS =
-            Set.of("market", "asset", "data_type", "frequency");
+    private static final List<String> LEGACY_LABEL_GROUPS =
+            List.of("market", "asset", "data_type", "frequency");
+    private static final Set<String> LEGACY_LABEL_GROUP_SET = Set.copyOf(LEGACY_LABEL_GROUPS);
     private static final Set<String> DATASET =
             Set.of("schema_version", "name", "fields");
     private static final Set<String> DATASET_OPTIONAL =
-            Set.of("instrument_column", "time_column", "kind", "archive_timezone", "provided_range", "period_states");
+            Set.of(
+                    "instrument_column",
+                    "time_column",
+                    "kind",
+                    "frequency",
+                    "archive_timezone",
+                    "provided_range",
+                    "period_states");
     private static final Set<String> PACKAGE =
             Set.of(
                     "start_date",
@@ -74,8 +83,7 @@ public class CatalogManifest {
 
     @SdkOperation("manifest.labels")
     public Object manifestLabels(Map<String, Object> a) {
-        labels(a.get("payload"));
-        return true;
+        return normalizeLabels(a.get("payload"));
     }
 
     @SdkOperation("manifest.dataset")
@@ -154,32 +162,70 @@ public class CatalogManifest {
         return data;
     }
 
-    public static void validateDataset(String dataset) {
-        var parts = dataset.split("/", -1);
-        require(parts.length == 3 && Arrays.stream(parts).allMatch(s -> matches(SEGMENT, s)),
-                "Dataset scope must be market/asset/data_type/frequency");
+    public static String validateScope(Object raw) {
+        require(raw instanceof String, "Dataset scope must be a relative slash-separated path");
+        String scope = (String) raw;
+        require(!scope.isEmpty() && !scope.startsWith("/") && !scope.endsWith("/"),
+                "Dataset scope must be a canonical relative path without leading or trailing slashes");
+        require(scope.indexOf('\\') < 0 && scope.indexOf(':') < 0,
+                "Dataset scope contains illegal path separators");
+        var parts = scope.split("/", -1);
+        require(parts.length >= 1 && parts.length <= MAX_SCOPE_DEPTH
+                        && Arrays.stream(parts).allMatch(s -> matches(SEGMENT, s)),
+                "Dataset scope must contain 1.." + MAX_SCOPE_DEPTH + " valid path segments");
+        return scope;
     }
 
+    public static void validateDataset(String dataset) {
+        validateScope(dataset);
+    }
+
+    public static String scopeOfPackage(String raw) {
+        require(raw instanceof String && ((String) raw).endsWith(".parquet.json"),
+                "Expected a Parquet package descriptor path");
+        String p = (String) raw;
+        require(!p.startsWith("/") && !p.endsWith("/") && p.indexOf('\\') < 0 && p.indexOf(':') < 0,
+                "Noncanonical Parquet package descriptor path");
+        var parts = p.split("/", -1);
+        String name = parts[parts.length - 1];
+        String period = name.substring(0, name.length() - 13);
+        bounds(period);
+        int archiveSegments = period.length() == 4 ? 2 : 3;
+        require(parts.length > archiveSegments, "Noncanonical Parquet package descriptor path");
+        String scope = String.join("/", Arrays.copyOfRange(parts, 0, parts.length - archiveSegments));
+        validateScope(scope);
+        var loc = location(scope, period);
+        require(loc.path.equals(p), "Noncanonical Parquet package descriptor path");
+        return scope;
+    }
+
+    /**
+     * Resolve dataset identity strictly from the full relative {@code scope}.
+     * Never infers market, asset, data_type, or frequency from path position.
+     */
     public static Map<String, Object> identity(Object raw) {
-        require(raw instanceof String, "Dataset scope must be market/asset/data_type/frequency");
-        String scope = (String) raw;
-        var parts = scope.split("/", -1);
-        require(
-                parts.length == 4 && Arrays.stream(parts).allMatch(s -> matches(SEGMENT, s)),
-                "Dataset scope must be market/asset/data_type/frequency");
-        return Map.of(
-                "scope",
-                scope,
-                "dataset",
-                String.join("/", parts[0], parts[1], parts[2]),
-                "market",
-                parts[0],
-                "asset",
-                parts[1],
-                "data_type",
-                parts[2],
-                "frequency",
-                parts[3]);
+        String scope = validateScope(raw);
+        return Map.of("scope", scope);
+    }
+
+    /**
+     * Derive the legacy (dataset, frequency) storage pair for compatibility with existing
+     * SQLite composite keys and Python SDK calls. When no explicit frequency is supplied,
+     * stores {@code dataset = scope} and {@code frequency = ""}.
+     */
+    public static String storageDataset(String scope, Map<String, ?> index) {
+        if (index != null && index.get("frequency") instanceof String freq && !freq.isEmpty()
+                && scope.endsWith("/" + freq) && scope.length() > freq.length() + 1) {
+            return scope.substring(0, scope.length() - freq.length() - 1);
+        }
+        return scope;
+    }
+
+    public static String storageFrequency(String scope, Map<String, ?> index) {
+        if (index != null && index.get("frequency") instanceof String freq && !freq.isEmpty()) {
+            return freq;
+        }
+        return "";
     }
 
     private static Map<String, Object> cliScope(Object raw, boolean dailyDefault) {
@@ -189,12 +235,18 @@ public class CatalogManifest {
             result.put("frequency", null);
             return result;
         }
-        require(raw instanceof String, "Dataset must be a catalog path such as market/asset/data_type/frequency");
-        String scope = (String) raw;
-        boolean datasetOnly = scope.split("/", -1).length == 3;
-        var qualified = identity(datasetOnly ? scope + "/1d" : scope);
-        result.put("dataset", qualified.get("dataset"));
-        result.put("frequency", datasetOnly && !dailyDefault ? null : qualified.get("frequency"));
+        String scope = validateScope(raw);
+        var parts = scope.split("/", -1);
+        if (parts.length == 4) {
+            result.put("dataset", String.join("/", parts[0], parts[1], parts[2]));
+            result.put("frequency", parts[3]);
+        } else if (parts.length == 3) {
+            result.put("dataset", scope);
+            result.put("frequency", dailyDefault ? "1d" : null);
+        } else {
+            result.put("dataset", scope);
+            result.put("frequency", null);
+        }
         return result;
     }
 
@@ -251,17 +303,21 @@ public class CatalogManifest {
     }
 
     private static Location fromPath(Object raw) {
+        String scope = scopeOfPackage(raw instanceof String s ? s : null);
+        String p = (String) raw;
+        String name = p.substring(p.lastIndexOf('/') + 1);
+        return location(scope, name.substring(0, name.length() - 13));
+    }
+
+    private static Location fromPath(Object raw, Set<String> knownScopes) {
         require(
                 raw instanceof String && ((String) raw).endsWith(".parquet.json"),
                 "Expected a Parquet package descriptor path");
         String p = (String) raw;
-        var parts = p.split("/", -1);
-        var scope = String.join("/", Arrays.copyOfRange(parts, 0, Math.min(parts.length, 4)));
-        identity(scope);
-        String name = parts[parts.length - 1];
-        var loc = location(scope, name.substring(0, name.length() - 13));
-        require(loc.path.equals(p), "Noncanonical Parquet package descriptor path");
-        return loc;
+        String scope = scopeOfPackage(p);
+        require(knownScopes.contains(scope), "Package references an unlisted dataset: " + p);
+        String name = p.substring(p.lastIndexOf('/') + 1);
+        return location(scope, name.substring(0, name.length() - 13));
     }
 
     public static Map<String, Object> datasetIdentity(Object path) {
@@ -269,25 +325,104 @@ public class CatalogManifest {
                 path instanceof String && ((String) path).endsWith("/index.json"),
                 "Expected a dataset index path");
         String p = (String) path;
+        require(!p.equals("/index.json"), "Root catalog index.json is not a dataset descriptor");
         return identity(p.substring(0, p.length() - 11));
     }
 
+    /**
+     * Validate {@code labels.json} and normalize it into a flat dictionary mapping relative paths
+     * or raw node names to display strings.
+     *
+     * <p>Legacy grouped dictionaries ({@code market}, {@code asset}, {@code data_type},
+     * {@code frequency}) are converted cleanly at this read boundary.
+     */
+    public static Map<String, String> normalizeLabels(Object value) {
+        require(value instanceof Map<?, ?>, "Catalog labels must be a JSON object");
+        var input = map(value);
+        var flat = new LinkedHashMap<String, String>();
+        if (input.isEmpty()) return flat;
+        boolean hasString = input.values().stream().anyMatch(String.class::isInstance);
+        boolean hasMap = input.values().stream().anyMatch(Map.class::isInstance);
+        require(!(hasString && hasMap),
+                "Catalog labels must not mix flat strings with grouped dictionaries");
+        if (hasMap) {
+            require(input.keySet().stream().allMatch(LEGACY_LABEL_GROUP_SET::contains),
+                    "Legacy grouped catalog labels must use market, asset, data_type or frequency");
+            for (String group : LEGACY_LABEL_GROUPS) {
+                if (!(input.get(group) instanceof Map<?, ?> entries)) continue;
+                for (var entry : entries.entrySet()) {
+                    require(entry.getKey() instanceof String key && matches(SEGMENT, key)
+                                    && label(entry.getValue()),
+                            "Catalog " + group + " labels must map scope codes to display strings");
+                    flat.putIfAbsent((String) entry.getKey(), (String) entry.getValue());
+                }
+            }
+            return flat;
+        }
+        for (var entry : input.entrySet()) {
+            String key = validateScope(entry.getKey());
+            require(label(entry.getValue()),
+                    "Catalog label for '" + key + "' must be a non-blank display string");
+            flat.put(key, (String) entry.getValue());
+        }
+        return flat;
+    }
+
     public static void labels(Object value) {
-        var input =
-                fields(
-                        value,
-                        Set.of(),
-                        DIMENSIONS,
-                        "Catalog labels must use market, asset, data_type or frequency");
-        for (var e : input.entrySet())
-            require(
-                    e.getValue() instanceof Map<?, ?> m
-                            && m.entrySet().stream()
-                                    .allMatch(
-                                            p ->
-                                                    matches(SEGMENT, p.getKey())
-                                                            && label(p.getValue())),
-                    "Catalog " + e.getKey() + " labels must map scope codes to display strings");
+        normalizeLabels(value);
+    }
+
+    /**
+     * Resolve display names node-by-node for a dataset {@code scope} using a flat label dictionary.
+     * For each node prefix from catalog root:
+     * <ol>
+     *   <li>Full node path match (e.g. {@code cn/index/info/weight})</li>
+     *   <li>Raw segment name match (e.g. {@code weight})</li>
+     *   <li>Omitted (caller falls back to raw segment name)</li>
+     * </ol>
+     */
+    public static Map<String, String> resolvePathLabels(String scope, Map<String, String> flatLabels) {
+        if (flatLabels == null || flatLabels.isEmpty()) return Map.of();
+        String valid = validateScope(scope);
+        var parts = valid.split("/", -1);
+        var resolved = new LinkedHashMap<String, String>();
+        String prefix = "";
+        for (String part : parts) {
+            prefix = prefix.isEmpty() ? part : prefix + "/" + part;
+            String hit = flatLabels.get(prefix);
+            if (hit == null) hit = flatLabels.get(part);
+            if (hit != null) resolved.put(prefix, hit);
+        }
+        return resolved;
+    }
+
+    /**
+     * Normalize stored per-source {@code catalog_labels} from {@code .state/catalog/sync.json}.
+     * Supports both the new prefix-path map and legacy dimension-keyed maps ({@code market}, etc.).
+     */
+    public static Map<String, String> resolveStoredLabels(String scope, Map<?, ?> stored) {
+        if (stored == null || stored.isEmpty()) return Map.of();
+        String valid = validateScope(scope);
+        var parts = valid.split("/", -1);
+        boolean legacy = parts.length == 4
+                && stored.keySet().stream().allMatch(k -> k instanceof String s && LEGACY_LABEL_GROUP_SET.contains(s))
+                && stored.values().stream().allMatch(String.class::isInstance);
+        var resolved = new LinkedHashMap<String, String>();
+        if (legacy) {
+            String prefix = "";
+            for (int i = 0; i < parts.length; i++) {
+                prefix = prefix.isEmpty() ? parts[i] : prefix + "/" + parts[i];
+                Object val = stored.get(LEGACY_LABEL_GROUPS.get(i));
+                if (val instanceof String text && !text.isBlank()) resolved.put(prefix, text);
+            }
+            return resolved;
+        }
+        for (var entry : stored.entrySet()) {
+            if (entry.getKey() instanceof String key && entry.getValue() instanceof String val && !val.isBlank()) {
+                resolved.put(key, val);
+            }
+        }
+        return resolved;
     }
 
     public static Map<String, Object> dataset(Object path, Object payload) {
@@ -325,6 +460,11 @@ public class CatalogManifest {
         if (d.containsKey("kind") && d.get("kind") != null) {
             require(matches(SEGMENT, d.get("kind")),
                     "Dataset kind must be a valid identifier matching [a-z0-9][a-z0-9_-]{0,63}");
+        }
+        if (d.containsKey("frequency") && d.get("frequency") != null) {
+            require(matches(SEGMENT, d.get("frequency")),
+                    "Dataset frequency must be a valid identifier matching [a-z0-9][a-z0-9_-]{0,63}");
+            id.put("frequency", d.get("frequency"));
         }
         if (d.containsKey("archive_timezone") && d.get("archive_timezone") != null) {
             require(d.get("archive_timezone") instanceof String tz && !tz.isBlank(),
@@ -679,14 +819,13 @@ public class CatalogManifest {
                             && new HashSet<>(list).size() == list.size(),
                     "Invalid or duplicate " + key + " paths in catalog index");
         }
-        var scopes = new HashSet<>();
+        var scopes = new HashSet<String>();
         for (Object path : (List<?>) p.get("datasets"))
-            scopes.add(datasetIdentity(path).get("scope"));
-        var byScope = new HashMap<Object, List<Period>>();
+            scopes.add((String) datasetIdentity(path).get("scope"));
+        var byScope = new HashMap<String, List<Period>>();
         for (Object path : (List<?>) p.get("packages")) {
-            var loc = fromPath(path);
-            Object scope = loc.identity.get("scope");
-            require(scopes.contains(scope), "Package references an unlisted dataset: " + path);
+            var loc = fromPath(path, scopes);
+            String scope = (String) loc.identity.get("scope");
             byScope.computeIfAbsent(scope, ignored -> new ArrayList<>()).add(loc.range);
         }
         for (var entry : byScope.entrySet()) {

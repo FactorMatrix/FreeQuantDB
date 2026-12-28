@@ -10,7 +10,7 @@
   "instrument_column": "instrument",
   "time_column": "date",
   "provided_range": {
-    "start_date": "2005-01-01",
+    "start_date": "2005-02-18",
     "end_date": "2026-12-25"
   },
   "period_states": {

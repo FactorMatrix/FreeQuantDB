@@ -67,8 +67,8 @@ class CalendarEvidenceTest {
         ready.put("size_bytes", Math.toIntExact(stat.get(2).longValue()));
         new RegistryStorage(json, new MarketDefinitions(json)).registryInitialize(Map.of("path", database.toString()));
         try (var connection = DriverManager.getConnection("jdbc:sqlite:" + database);
-                var entries = connection.prepareStatement("INSERT INTO entries VALUES(?,?,?,?,?,?)");
-                var active = connection.prepareStatement("INSERT INTO active VALUES(?,?,?,?,?,?,?)");
+                var entries = connection.prepareStatement("INSERT INTO entries(hash,dataset,frequency,day,version,body,scope) VALUES(?,?,?,?,?,?,?)");
+                var active = connection.prepareStatement("INSERT INTO active(dataset,frequency,day,hash,verified_at,mtime_ns,size,scope) VALUES(?,?,?,?,?,?,?,?)");
                 var tasks = connection.prepareStatement("INSERT INTO tasks(id,body,status) VALUES(?,'{}','downloading')")) {
             entries.setString(1, (String) ready.get("info_hash"));
             entries.setString(2, "cn/stock/base");
@@ -76,6 +76,7 @@ class CalendarEvidenceTest {
             entries.setString(4, "2026-12-01");
             entries.setInt(5, 1);
             entries.setString(6, json.writeValueAsString(ready));
+            entries.setString(7, "cn/stock/base/1d");
             entries.executeUpdate();
             active.setString(1, "cn/stock/base");
             active.setString(2, "1d");
@@ -84,6 +85,7 @@ class CalendarEvidenceTest {
             active.setString(5, "2026-12-01T00:00:00Z");
             active.setLong(6, stat.get(3).longValue());
             active.setLong(7, stat.get(2).longValue());
+            active.setString(8, "cn/stock/base/1d");
             active.executeUpdate();
             tasks.setString(1, (String) missing.get("info_hash"));
             tasks.executeUpdate();

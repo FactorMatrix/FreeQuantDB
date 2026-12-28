@@ -48,8 +48,16 @@ public class MarketRegistryView {
     }
 
     public Contract resolve(Path database, Map<String,Object> index, Map<String,Map<String,String>> patternOverrides) {
-        String dataset = (String)index.get("dataset"), frequency = (String)index.get("frequency");
         if ("event".equals(index.get("kind"))) return null;
+        String scope = index.get("scope") instanceof String s ? s : null;
+        String dataset = index.get("dataset") instanceof String d && !d.isEmpty() ? d : null;
+        String frequency = index.get("frequency") instanceof String f && !f.isEmpty() ? f : null;
+        if (dataset == null || frequency == null) {
+            var tuple = definitions.legacyMarketTuple(scope);
+            if (tuple == null) return null;
+            dataset = tuple.market() + "/" + tuple.asset() + "/" + tuple.dataType();
+            frequency = tuple.frequency();
+        }
         var body = registry.dataset(database.toString(), dataset);
         if (body == null || !((List<?>)body.get("frequencies")).contains(frequency)) return null;
         String market = dataset.substring(0, dataset.lastIndexOf('/'));

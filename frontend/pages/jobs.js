@@ -459,9 +459,10 @@ async function subscriptionsTab(ctx, panel) {
       </tr></thead>
       <tbody>${subscriptions.length ? subscriptions.map((r) => {
         const body = r.body || {};
+        const key = body.scope || [body.dataset, body.frequency].filter(Boolean).join("/") || r.id;
         const scopeText = r.id === "catalog" || !body.dataset
           ? "仅同步目录"
-          : scopeLabel(scopes.get(`${body.dataset}/${body.frequency}`) || body);
+          : scopeLabel(scopes.get(key) || { ...body, scope: key });
         const disabled = body.enabled === false;
         return `<tr>
           <td><input type="checkbox" data-sub-select="${esc(r.id)}" ${selected.has(r.id) ? "checked" : ""} aria-label="选择 ${esc(scopeText)}"></td>
@@ -533,9 +534,10 @@ async function subscriptionsTab(ctx, panel) {
     if (!row) return;
     if (btn.dataset.subEdit) {
       const body = row.body || {};
+      const key = body.scope || [body.dataset, body.frequency].filter(Boolean).join("/") || row.id;
       const selectedScope = row.id === "catalog" || !body.dataset
         ? null
-        : (scopes.get(`${body.dataset}/${body.frequency}`) || { dataset: body.dataset, frequency: body.frequency });
+        : (scopes.get(key) || { dataset: body.dataset, frequency: body.frequency || "", scope: key });
       dialog.open(selectedScope, btn);
       return;
     }

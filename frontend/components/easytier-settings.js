@@ -264,7 +264,7 @@ export async function bindEasyTierSettings(ctx, panel, { canJoin, canHost, canIs
         ${native ? '<p class="panel-meta full">从当前数据目录提供已校验的数据包。</p>'
           : '<label>本地磁力目录快照（可选）<input name="catalog" placeholder="/path/to/catalog"></label>'}
         ${joining ? `
-          <label>下载包的目录内相对路径（可选）<input name="package" placeholder="market/asset/data_type/frequency/YYYY/YYYY.parquet.json"></label>
+          <label>下载包的目录内相对路径（可选）<input name="package" placeholder="dataset/path/YYYY/YYYY.parquet.json"></label>
         ` : ""}
         <div class="full action-row">
           <button id="easytier-save" class="button button-primary">${creating ? "保存新网络" : "保存配置"}</button>

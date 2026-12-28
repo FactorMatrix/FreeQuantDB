@@ -183,7 +183,12 @@ public final class CalendarCatalog {
 
     Map<String, Object> read(Path root, Map<String, Object> args, LocalDate today) throws IOException {
         startWatching();
-        String scope = (String) CatalogManifest.identity(args.get("dataset") + "/" + args.get("frequency")).get("scope");
+        String scopeArg = args.get("scope") instanceof String s && !s.isBlank()
+                ? s
+                : (args.get("frequency") instanceof String f && !f.isEmpty()
+                        ? args.get("dataset") + "/" + f
+                        : String.valueOf(args.get("dataset")));
+        String scope = CatalogManifest.validateScope(scopeArg);
         var key = new Key(root, scope, today);
         var window = new Window(number(args, "first_year", 9999, "起始年份"),
                 number(args, "last_year", 9999, "结束年份"), number(args, "year", 9999, "选中年份"),

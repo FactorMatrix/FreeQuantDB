@@ -18,6 +18,8 @@ def quality_contract(dataset):
     """Serialize optional process-local market registry overrides for the Java reader."""
     from ..schema.assets import MARKET_CONTRACTS, dataset_parts
 
+    if not isinstance(dataset, str) or len(dataset.split("/")) != 3:
+        return {}
     market, asset, _ = dataset_parts(dataset)
     if market not in MARKET_CONTRACTS or asset not in MARKET_CONTRACTS[market].assets:
         return {}

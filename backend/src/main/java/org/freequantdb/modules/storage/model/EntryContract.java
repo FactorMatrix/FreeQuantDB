@@ -82,11 +82,10 @@ public class EntryContract {
                             + p.get("dataset")
                             + ": "
                             + p.get("frequency"));
-        String expected =
-                "data/"
-                        + CatalogManifest.filePath(
-                                (String) p.get("dataset") + "/" + p.get("frequency"),
-                                p.get("period"));
+        String pDataset = (String) p.get("dataset");
+        String pFreq = p.get("frequency") instanceof String f ? f : "";
+        String pScope = p.get("scope") instanceof String s && !s.isEmpty() ? s : (pFreq.isEmpty() ? pDataset : pDataset + "/" + pFreq);
+        String expected = "data/" + CatalogManifest.filePath(pScope, p.get("period"));
         require(
                 expected.equals(p.get("file")) && positive(p.get("version")),
                 "Invalid immutable file identity or manifest version");

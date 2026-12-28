@@ -203,18 +203,18 @@ def test_default_catalog_preserves_editable_root_files_and_applies_local_labels(
     (source / "README.md").write_text("Synthetic catalog documentation.\n", encoding="utf-8")
     monkeypatch.setenv("FQDB_DEFAULT_CATALOG_SOURCE", str(source / "index.json"))
     catalog = MagnetCatalog(data_root / "reader")
-    assert catalog.sync()["datasets"][0]["labels"] == {"market": "原始名称"}
+    assert catalog.sync()["datasets"][0]["labels"] == {"cn": "原始名称"}
     for name in ("index.json", "labels.json", "easytier.json", "README.md", DATASET, ANNUAL):
         assert (catalog.directory / name).read_bytes() == (source / name).read_bytes()
 
     write(source, "labels.json", {"market": {"cn": "新发布名称"}})
-    assert catalog.sync()["datasets"][0]["labels"]["market"] == "新发布名称"
+    assert catalog.sync()["datasets"][0]["labels"]["cn"] == "新发布名称"
     assert (catalog.directory / "labels.json").read_bytes() == (source / "labels.json").read_bytes()
 
     write(catalog.directory, "labels.json", {"market": {"cn": "本地修改"}})
     write(catalog.directory, "easytier.json", {"schema_version": 1, "bootstrap": ["tcp://local.example:1234"]})
-    assert catalog.scan(readonly=True)["datasets"][0]["labels"]["market"] == "本地修改"
-    assert catalog.dataset_descriptor(SCOPE)["labels"]["market"] == "本地修改"
+    assert catalog.scan(readonly=True)["datasets"][0]["labels"]["cn"] == "本地修改"
+    assert catalog.dataset_descriptor(SCOPE)["labels"]["cn"] == "本地修改"
     from fqdb.easytier.public import read_public_config
     assert read_public_config(catalog.root / ".state")["bootstrap"] == ["tcp://local.example:1234"]
 
@@ -224,7 +224,7 @@ def test_default_catalog_preserves_editable_root_files_and_applies_local_labels(
     assert json.loads((catalog.directory / "labels.json").read_bytes())["market"]["cn"] == "本地修改"
     assert read_public_config(catalog.root / ".state")["bootstrap"] == ["tcp://local.example:1234"]
     (source / "labels.json").unlink()
-    assert catalog.sync()["datasets"][0]["labels"] == {"market": "本地修改"}
+    assert catalog.sync()["datasets"][0]["labels"] == {"cn": "本地修改"}
 
 
 def test_default_catalog_retires_unmodified_labels_removed_by_source(data_root, monkeypatch):
@@ -235,7 +235,7 @@ def test_default_catalog_retires_unmodified_labels_removed_by_source(data_root, 
     write(source, "labels.json", {"market": {"cn": "已发布的名称"}})
     monkeypatch.setenv("FQDB_DEFAULT_CATALOG_SOURCE", str(source))
     catalog = MagnetCatalog(data_root / "reader")
-    assert catalog.sync()["datasets"][0]["labels"] == {"market": "已发布的名称"}
+    assert catalog.sync()["datasets"][0]["labels"] == {"cn": "已发布的名称"}
 
     (source / "labels.json").unlink()
     refreshed = catalog.sync()
@@ -267,19 +267,19 @@ def test_explicit_root_components_stay_local_when_catalog_sources_sync(data_root
         catalog.import_local(source / "easytier.json")
     write(source, "labels.json", {"market": {"cn": "远端更新"}})
     catalog.sync()
-    assert catalog.dataset_descriptor(SCOPE)["labels"]["market"] == "本地选定"
+    assert catalog.dataset_descriptor(SCOPE)["labels"]["cn"] == "本地选定"
     (source / "labels.json").unlink()
-    assert catalog.sync()["datasets"][0]["labels"] == {"market": "本地选定"}
+    assert catalog.sync()["datasets"][0]["labels"] == {"cn": "本地选定"}
     catalog.sync(mirror)
     assert catalog.package_descriptor(MONTHLY)["rows"] == 2
     assert read_public_config(catalog.root / ".state") == initial
     assert json.loads((catalog.directory / "labels.json").read_bytes()) == {"market": {"cn": "本地选定"}}
-    assert catalog.dataset_descriptor(SCOPE)["labels"] == {"market": "本地选定"}
+    assert catalog.dataset_descriptor(SCOPE)["labels"] == {"cn": "本地选定"}
 
     write(mirror, DATASET, DATASET_BODY | {"name": "SYNTHETIC third-party stock bars"})
     with pytest.raises(FQDBError, match="Catalog source conflict"):
         catalog.sync(mirror)
-    assert catalog.dataset_descriptor(SCOPE)["labels"]["market"] == "本地选定"
+    assert catalog.dataset_descriptor(SCOPE)["labels"]["cn"] == "本地选定"
 
 
 def test_catalog_labels_follow_their_source_and_disappear_when_removed(data_root):
@@ -299,8 +299,8 @@ def test_catalog_labels_follow_their_source_and_disappear_when_removed(data_root
         catalog.sync(address)
         result = catalog.sync(second)
         assert {row["scope"]: row["labels"] for row in result["datasets"]} == {
-            SCOPE: {"market": "甲市场", "asset": "根目录默认品类", "frequency": "每日"},
-            other: {"market": "乙市场"},
+            SCOPE: {"cn": "甲市场", "cn/stock": "根目录默认品类", "cn/stock/base/1d": "每日"},
+            other: {"cn": "乙市场"},
         }
         assert not (catalog.directory / "labels.json").exists()
         assert (catalog.directory / DATASET).read_bytes() == (first / DATASET).read_bytes()
@@ -310,11 +310,11 @@ def test_catalog_labels_follow_their_source_and_disappear_when_removed(data_root
 
         write(first, "labels.json", {"market": {"cn": "甲新名称"}})
         assert catalog.sync(address)["updated"] == []
-        assert catalog.range_descriptors(SCOPE)[0]["labels"] == {"market": "甲新名称"}
+        assert catalog.range_descriptors(SCOPE)[0]["labels"] == {"cn": "甲新名称"}
         (first / "labels.json").unlink()
         assert catalog.sync(address)["updated"] == []
         assert not catalog.dataset_descriptor(SCOPE).get("labels")
-        assert catalog.dataset_descriptor(other)["labels"] == {"market": "乙市场"}
+        assert catalog.dataset_descriptor(other)["labels"] == {"cn": "乙市场"}
         assert (catalog.directory / DATASET).read_bytes() == (first / DATASET).read_bytes()
 
 
@@ -331,17 +331,17 @@ def test_local_directory_import_uses_its_root_labels(data_root, root_index):
     incoming = mirror / "index.json" if root_index else mirror.parent
     imported = catalog.import_local(incoming)
     assert imported["imported"] == sorted([DATASET, ANNUAL])
-    assert catalog.dataset_descriptor(SCOPE)["labels"] == {"data_type": "基础记录"}
+    assert catalog.dataset_descriptor(SCOPE)["labels"] == {"cn/stock/base": "基础记录"}
     assert not (catalog.directory / "labels.json").exists()
     assert (catalog.directory / DATASET).read_bytes() == (mirror / DATASET).read_bytes()
 
     write(catalog.directory, "labels.json", {"data_type": {"base": "本地品类"}})
-    assert catalog.dataset_descriptor(SCOPE)["labels"] == {"data_type": "基础记录"}
+    assert catalog.dataset_descriptor(SCOPE)["labels"] == {"cn/stock/base": "基础记录"}
     (mirror / "labels.json").unlink()
     catalog.import_local(incoming)
     assert not catalog.dataset_descriptor(SCOPE).get("labels")
     catalog.import_local(mirror / DATASET)
-    assert catalog.dataset_descriptor(SCOPE)["labels"] == {"data_type": "本地品类"}
+    assert catalog.dataset_descriptor(SCOPE)["labels"] == {"cn/stock/base": "本地品类"}
 
 
 @pytest.mark.parametrize("invalid", [
@@ -622,7 +622,7 @@ def test_github_catalog_labels_are_available_with_both_transports(data_root, mon
     files = {path: (mirror / path).read_bytes() for path in ("index.json", "labels.json", DATASET, ANNUAL)}
     serve_github_snapshot(monkeypatch, files, raw_unavailable=raw_unavailable)
     result = MagnetCatalog(data_root / "reader").sync(OFFICIAL_SOURCE)
-    assert result["datasets"][0]["labels"] == {"market": "中文市场"}
+    assert result["datasets"][0]["labels"] == {"cn": "中文市场"}
     assert result["packages"][0]["info_hash"] == "a" * 40
 
 
@@ -758,7 +758,7 @@ def test_manifest_rejects_unsafe_paths_and_supports_other_markets(data_root):
     assert not catalog.scan()["datasets"]
     explicit = "us/etf/base/1d"
     catalog.write_publication(explicit, DATASET_BODY, "2005", package)
-    assert catalog.scan()["packages"][0]["market"] == "us"
+    assert catalog.scan()["packages"][0]["scope"] == "us/etf/base/1d"
 
 
 @pytest.mark.parametrize("labels", [None, ["market"], {"unexpected": "label"}, {"market": " "}, {"asset": 2}])
@@ -770,8 +770,8 @@ def test_dataset_descriptor_rejects_invalid_labels(data_root, labels):
 
 def test_publication_preserves_description_and_uses_root_labels(data_root):
     catalog = MagnetCatalog(data_root)
-    labels = {"market": "本地市场", "frequency": "每日记录"}
-    write(catalog.directory, "labels.json", {"market": {"cn": labels["market"]}, "frequency": {"1d": labels["frequency"]}})
+    labels = {"cn": "本地市场", "cn/stock/base/1d": "每日记录"}
+    write(catalog.directory, "labels.json", {"cn": labels["cn"], "1d": labels["cn/stock/base/1d"]})
     catalog.write_dataset(SCOPE, DATASET_BODY | {"name": "示例报价"})
     publication = {key: value for key, value in DATASET_BODY.items() if key != "name"}
     catalog.write_publication(SCOPE, publication, "2005", description(DAY, "a", period="2005"))

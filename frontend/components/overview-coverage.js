@@ -1,5 +1,5 @@
 import { h, renderContent, renderMarkup } from "../vue-workbench.js";
-import { $, $$, catalogLevels, categoryLabel, coverageStatusLabels, empty, esc, num, scopeLabel } from "../ui.js";
+import { $, $$, coverageStatusLabels, empty, esc, num, scopeLabel } from "../ui.js";
 import { matchesCatalogScope, mountCatalogTree } from "./catalog-tree.js";
 
 const revisionLabel = coverageStatusLabels.revision;
@@ -480,7 +480,7 @@ export function bindOverviewCoverage(ctx, root) {
 
   function refreshMatrix(datasets) {
     const treeChanged = rows.length !== datasets.length || datasets.some((row, i) =>
-      row.scope !== rows[i].scope || catalogLevels.some((key) => categoryLabel(row, key) !== categoryLabel(rows[i], key)));
+      row.scope !== rows[i].scope || scopeLabel(row) !== scopeLabel(rows[i]));
     const periodsChanged = treeChanged || datasets.some((row, i) =>
       coverageLevels.some(([level]) => {
         const before = rows[i].coverage_timeline[level];

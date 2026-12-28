@@ -92,18 +92,26 @@ public class InventoryStorage {
         return new Resolution(resolved, plan.get("slot"));
     }
 
+    public static String scopeOfKey(List<?> key) {
+        String dataset = key.get(0) == null ? "" : String.valueOf(key.get(0));
+        String frequency = key.get(1) == null ? "" : String.valueOf(key.get(1));
+        return frequency.isEmpty() ? dataset : dataset + "/" + frequency;
+    }
+
     public Map<String, Object> write(Connection connection, Map<String, Object> incoming)
             throws SQLException, JsonProcessingException {
         var resolution = resolve(connection, incoming);
         var resolved = resolution.entry();
         var key = key(resolved);
+        String scope = resolved.get("scope") instanceof String s && !s.isEmpty() ? s : scopeOfKey(key);
         try (var statement = connection.prepareStatement(
-                "INSERT INTO entries VALUES(?,?,?,?,?,?) ON CONFLICT(hash) DO UPDATE SET "
-                + "version=excluded.version, body=excluded.body")) {
+                "INSERT INTO entries(hash,dataset,frequency,day,version,body,scope) VALUES(?,?,?,?,?,?,?) "
+                + "ON CONFLICT(hash) DO UPDATE SET version=excluded.version, body=excluded.body, scope=excluded.scope")) {
             statement.setObject(1, resolved.get("info_hash"));
             for (int i = 0; i < key.size(); i++) statement.setObject(i + 2, key.get(i));
             statement.setObject(5, resolution.slot());
             statement.setString(6, mapper.writeValueAsString(resolved));
+            statement.setString(7, scope);
             statement.executeUpdate();
         }
         return resolved;

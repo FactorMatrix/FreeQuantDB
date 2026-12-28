@@ -60,12 +60,15 @@ public class InventoryVerificationStorage {
                 if (rows.next() && InventoryRevisions.compare(rows.getLong(1), incoming) > 0) return false;
             }
         }
-        try (var statement = connection.prepareStatement("INSERT INTO active VALUES(?,?,?,?,?,?,?) "
+        String scope = InventoryStorage.scopeOfKey(key);
+        try (var statement = connection.prepareStatement(
+                "INSERT INTO active(dataset,frequency,day,hash,verified_at,mtime_ns,size,scope) VALUES(?,?,?,?,?,?,?,?) "
                 + "ON CONFLICT(dataset,frequency,day) DO UPDATE SET hash=excluded.hash,"
-                + "verified_at=excluded.verified_at,mtime_ns=excluded.mtime_ns,size=excluded.size")) {
+                + "verified_at=excluded.verified_at,mtime_ns=excluded.mtime_ns,size=excluded.size,scope=excluded.scope")) {
             for (int i = 0; i < key.size(); i++) statement.setObject(i + 1, key.get(i));
             statement.setObject(4, id); statement.setString(5, SqliteAccess.now());
-            statement.setObject(6, mtime); statement.setObject(7, size); statement.executeUpdate();
+            statement.setObject(6, mtime); statement.setObject(7, size); statement.setString(8, scope);
+            statement.executeUpdate();
         }
         return true;
     }
@@ -89,10 +92,12 @@ public class InventoryVerificationStorage {
             if (previous != null) {
                 if (!(args.get("mtime_ns") instanceof Number) || !(args.get("size") instanceof Number))
                     throw new IllegalArgumentException("Invalid rollback file evidence");
-                try (var statement = connection.prepareStatement("INSERT INTO active VALUES(?,?,?,?,?,?,?)")) {
+                try (var statement = connection.prepareStatement(
+                        "INSERT INTO active(dataset,frequency,day,hash,verified_at,mtime_ns,size,scope) VALUES(?,?,?,?,?,?,?,?)")) {
                     for (int i = 0; i < 3; i++) statement.setObject(i + 1, key.get(i));
                     statement.setObject(4, previous); statement.setString(5, SqliteAccess.now());
                     statement.setObject(6, args.get("mtime_ns")); statement.setObject(7, args.get("size"));
+                    statement.setString(8, InventoryStorage.scopeOfKey(key));
                     statement.executeUpdate();
                 }
             }

@@ -56,22 +56,28 @@ public class SdkRequests {
     }
 
     public record Alias(String dataset, String frequency) {
-        public String scope() { return dataset + "/" + frequency; }
+        public String scope() { return frequency == null || frequency.isEmpty() ? dataset : dataset + "/" + frequency; }
     }
 
     public static Alias alias(String dataset, String frequency, Collection<?> frequencies) {
         if (frequency == null || frequencies != null && !frequencies.contains(frequency))
             throw new IllegalArgumentException("Alias frequency is not declared by its dataset");
-        CatalogManifest.identity(dataset + "/" + frequency);
+        CatalogManifest.validateScope(frequency.isEmpty() ? dataset : dataset + "/" + frequency);
         return new Alias(dataset, frequency);
     }
 
-    public record Window(String dataset, String frequency, String start, String end) {}
+    public record Window(String dataset, String frequency, String start, String end) {
+        public String scope() { return frequency == null || frequency.isEmpty() ? dataset : dataset + "/" + frequency; }
+    }
 
     public static Window request(String scope, String start, String end) {
-        var identity = CatalogManifest.identity(scope);
+        String valid = CatalogManifest.validateScope(scope);
         QuerySelection.checkBounds(start, end);
-        return new Window((String)identity.get("dataset"), (String)identity.get("frequency"), start, end);
+        String[] parts = valid.split("/", -1);
+        if (parts.length == 4) {
+            return new Window(String.join("/", parts[0], parts[1], parts[2]), parts[3], start, end);
+        }
+        return new Window(valid, "", start, end);
     }
 
     public static String transferError(Map<String,Object> transfer, String scope) {

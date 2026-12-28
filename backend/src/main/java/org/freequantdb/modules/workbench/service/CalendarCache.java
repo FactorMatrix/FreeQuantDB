@@ -114,7 +114,7 @@ final class CalendarCache {
 
     private static boolean valid(Map<String, Object> row, String scope, Map<String, Object> identity) {
         if (row == null || !PUBLISHED.containsAll(row.keySet()) || !"missing".equals(row.get("local_status"))
-                || !row.entrySet().containsAll(identity.entrySet()) || !CatalogPresentation.status(row).equals(row.get("status"))) return false;
+                || !scope.equals(row.get("scope")) || !CatalogPresentation.status(row).equals(row.get("status"))) return false;
         String file = CatalogManifest.filePath(scope, row.get("period"));
         String kind = switch (((String) row.get("period")).length()) {
             case 4 -> "year";

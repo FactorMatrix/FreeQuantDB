@@ -34,7 +34,8 @@ public class InventoryQueryStorage {
         public static CalendarSnapshot empty() { return new CalendarSnapshot(Map.of(), Map.of()); }
     }
 
-    public CalendarSnapshot calendar(Path database, String dataset, String frequency, List<String> identities) {
+    public CalendarSnapshot calendarByScope(Path database, String scope, String dataset, String frequency,
+                                            List<String> identities) {
         return (CalendarSnapshot) SqliteAccess.transaction(database.toString(), true, connection -> {
             var files = new LinkedHashMap<String, LocalPackage>();
             try (var statement = connection.prepareStatement("""
@@ -42,10 +43,11 @@ public class InventoryQueryStorage {
                       coalesce(nullif(json_extract(e.body,'$.start_date'),''),json_extract(e.body,'$.trading_date')),
                       coalesce(nullif(json_extract(e.body,'$.end_date'),''),json_extract(e.body,'$.trading_date'))
                     FROM active a JOIN entries e ON e.hash=a.hash
-                    WHERE a.dataset=? AND a.frequency=?
+                    WHERE a.scope=? OR (a.dataset=? AND a.frequency=?)
                     """)) {
-                statement.setString(1, dataset);
-                statement.setString(2, frequency);
+                statement.setString(1, scope);
+                statement.setString(2, dataset);
+                statement.setString(3, frequency);
                 try (var rows = statement.executeQuery()) {
                     while (rows.next()) {
                         String file = rows.getString(1);
@@ -69,6 +71,11 @@ public class InventoryQueryStorage {
             }
             return new CalendarSnapshot(Map.copyOf(files), Map.copyOf(tasks));
         });
+    }
+
+    public CalendarSnapshot calendar(Path database, String dataset, String frequency, List<String> identities) {
+        String scope = (frequency == null || frequency.isEmpty()) ? dataset : dataset + "/" + frequency;
+        return calendarByScope(database, scope, dataset, frequency == null ? "" : frequency, identities);
     }
 
     /** Return the UI's first page of known symbols without decoding full entry bodies. */
@@ -335,6 +342,17 @@ public class InventoryQueryStorage {
 
     public record ActiveFile(String path, long size, long modified) {}
 
+    public Map<String,ActiveFile> activeEvidenceByScope(java.nio.file.Path database, String scope) {
+        var files = new LinkedHashMap<String,ActiveFile>();
+        var rows = inventoryActiveFiles(Map.of("path", database.toString(), "scope", scope));
+        if (rows instanceof Map<?,?> entries) entries.forEach((path, value) -> {
+            if (value instanceof List<?> row && row.get(0) instanceof String hash
+                    && row.get(1) instanceof Number size && row.get(2) instanceof Number modified)
+                files.put(hash, new ActiveFile((String) path, size.longValue(), modified.longValue()));
+        });
+        return files;
+    }
+
     public Map<String,ActiveFile> activeEvidence(java.nio.file.Path database, String dataset, String frequency) {
         var files = new LinkedHashMap<String,ActiveFile>();
         var rows = inventoryActiveFiles(Map.of("path",database.toString(),"scope",List.of(dataset,frequency)));
@@ -350,13 +368,17 @@ public class InventoryQueryStorage {
         var result = new LinkedHashMap<String, Object>();
         String sql = "SELECT json_extract(e.body, '$.file') AS file,a.hash,a.size,a.mtime_ns "
                 + "FROM active a JOIN entries e ON e.hash=a.hash";
-        boolean scoped = args.get("scope") instanceof List<?>;
-        if (scoped) sql += " WHERE a.dataset=? AND a.frequency=?";
+        boolean hasScope = args.get("scope") instanceof List<?>;
+        boolean hasScopeString = args.get("scope") instanceof String;
+        if (hasScope) sql += " WHERE a.dataset=? AND a.frequency=?";
+        else if (hasScopeString) sql += " WHERE a.scope=?";
         try (var statement = connection.prepareStatement(sql)) {
-            if (scoped) {
+            if (hasScope) {
                 var scope = (List<?>) args.get("scope");
                 if (scope.size() != 2) throw new IllegalArgumentException("Invalid dataset scope");
                 statement.setObject(1, scope.get(0)); statement.setObject(2, scope.get(1));
+            } else if (hasScopeString) {
+                statement.setObject(1, args.get("scope"));
             }
             try (var rows = statement.executeQuery()) {
                 while (rows.next()) {

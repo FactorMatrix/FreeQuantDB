@@ -170,23 +170,54 @@ public class CatalogEdits {
                 return new Inputs(input.getParent(), found);
             }
         }
-        for (int length = 5; length <= 7 && length <= input.getNameCount(); length++) {
+        // Priority 1: match an already-imported dataset scope in the local catalog.
+        // Priority 2: match an explicit catalog root marker (root index.json, labels.json, or "catalog" dir).
+        // Priority 3: legacy 5..7 segment standalone descriptor with a sibling index.json.
+        // Priority 4: any other valid descriptor path (fallback).
+        int maxLen = Math.min(CatalogManifest.MAX_SCOPE_DEPTH + 3, input.getNameCount());
+        Inputs markerMatch = null;
+        Inputs legacyMatch = null;
+        Inputs fallback = null;
+        for (int length = 3; length <= maxLen; length++) {
             String name = input.subpath(input.getNameCount() - length, input.getNameCount()).toString().replace(java.io.File.separatorChar, '/');
             Map<String,Object> desc;
             try { desc = validate(name, bytes); }
             catch (IOException | IllegalArgumentException invalid) { continue; }
             var paths = new LinkedHashMap<String,Path>();
             paths.put(name, input);
+            Path base = input;
+            for (int n = 0; n < length; n++) base = base.getParent();
+            boolean localExists = false;
+            boolean sourceExists = false;
             if (!name.endsWith("/index.json")) {
                 String index = LocalCatalogFiles.indexPath((String)desc.get("scope"));
-                Path base = input;
-                for (int n = 0; n < length; n++) base = base.getParent();
                 Path candidate = LocalFileEvidence.checked(base, index);
-                if (Files.isRegularFile(candidate) && !Files.isRegularFile(LocalFileEvidence.checked(root,"catalog/" + index)))
-                    paths.put(index,candidate);
+                localExists = Files.isRegularFile(LocalFileEvidence.checked(root,"catalog/" + index));
+                sourceExists = Files.isRegularFile(candidate);
+                if (sourceExists && !localExists) paths.put(index, candidate);
+            } else {
+                localExists = Files.isRegularFile(LocalFileEvidence.checked(root,"catalog/" + name));
+                sourceExists = true;
             }
-            return new Inputs(null,paths);
+            if (localExists) return new Inputs(null, paths);
+            if (base != null) {
+                boolean isRootMarker = Files.isRegularFile(base.resolve("labels.json"))
+                        || (base.getFileName() != null && "catalog".equals(base.getFileName().toString()));
+                if (!isRootMarker && Files.isRegularFile(base.resolve("index.json"))) {
+                    try {
+                        isRootMarker = files.decode(bytes(base.resolve("index.json"))).containsKey("datasets");
+                    } catch (IOException | IllegalArgumentException ignored) {}
+                }
+                if (isRootMarker && markerMatch == null) markerMatch = new Inputs(null, paths);
+            }
+            int legacyLen = name.endsWith("/index.json") ? 5
+                    : (name.substring(name.lastIndexOf('/') + 1, name.length() - 13).length() == 4 ? 6 : 7);
+            if (sourceExists && length == legacyLen && legacyMatch == null) legacyMatch = new Inputs(null, paths);
+            if (fallback == null) fallback = new Inputs(null, paths);
         }
+        if (markerMatch != null) return markerMatch;
+        if (legacyMatch != null) return legacyMatch;
+        if (fallback != null) return fallback;
         throw new IllegalArgumentException("Supply the canonical catalog-relative path for this descriptor");
     }
 
@@ -255,7 +286,7 @@ public class CatalogEdits {
         try { previous = files.rawIndex(root, index); }
         catch (NoSuchFileException missing) { previous = Map.of(); }
         var merged = CatalogManifest.map(selection.publicationIndex(Map.of(
-                "dataset", scope.substring(0, scope.lastIndexOf('/')), "previous", previous, "proposal", proposal)));
+                "dataset", scope, "previous", previous, "proposal", proposal)));
         writeDocuments(root, Map.of(index, merged, CatalogManifest.filePath(scope,period) + ".json", document));
     }
 

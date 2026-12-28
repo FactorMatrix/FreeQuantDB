@@ -58,12 +58,15 @@ class Entry:
     complete: bool = False
     as_of: str = ""
     published_version: int | None = None
+    scope: str | None = None
 
     def __post_init__(self):
         if self.format_version != 2:
             raise FQDBError("Unsupported market format version")
         if not self.period:
             object.__setattr__(self, "period", self.trading_date.replace("-", ""))
+        if not self.scope:
+            object.__setattr__(self, "scope", f"{self.dataset}/{self.frequency}" if self.frequency else self.dataset)
 
     @classmethod
     def from_magnet(cls, dataset, frequency, period, magnet, *, source=None, synthetic=None):

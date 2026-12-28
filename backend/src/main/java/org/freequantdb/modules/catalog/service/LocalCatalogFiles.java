@@ -110,11 +110,21 @@ public class LocalCatalogFiles {
     }
 
     public Map<String,Object> queryIndex(Path root,String primary,Map<String,Object> args) throws IOException {
-        if (args.get("dataset") instanceof String dataset && args.get("frequency") instanceof String frequency) {
-            String scope = dataset + "/" + frequency;
-            var row = index(root,indexPath(scope),primary);
+        if (args.get("scope") instanceof String scope && !scope.isBlank()) {
+            var row = index(root, indexPath(scope), primary);
             if (row == null) throw new IllegalArgumentException("数据集目录中没有 " + scope);
             return row;
+        }
+        if (args.get("dataset") instanceof String dataset && !dataset.isBlank()) {
+            Object freqObj = args.get("frequency");
+            if (freqObj instanceof String frequency && !frequency.isBlank()) {
+                String scope = dataset + "/" + frequency;
+                var row = index(root, indexPath(scope), primary);
+                if (row != null) return row;
+                throw new IllegalArgumentException("数据集目录中没有 " + scope);
+            }
+            var direct = index(root, indexPath(dataset), primary);
+            if (direct != null) return direct;
         }
         var all = indexes(root,primary,new ArrayList<>());
         var options = new HashMap<>(args);
@@ -139,14 +149,10 @@ public class LocalCatalogFiles {
         }
     }
 
-    public static String indexPath(String scope) { return CatalogManifest.identity(scope).get("scope") + "/index.json"; }
+    public static String indexPath(String scope) { return CatalogManifest.validateScope(scope) + "/index.json"; }
 
     public static String scopeOf(String path) {
-        if (path == null || !path.endsWith(".parquet.json"))
-            throw new IllegalArgumentException("Expected a Parquet package descriptor path");
-        var parts = path.split("/", 5);
-        if (parts.length != 5) throw new IllegalArgumentException("Invalid catalog package descriptor path");
-        return String.join("/", parts[0], parts[1], parts[2], parts[3]);
+        return CatalogManifest.scopeOfPackage(path);
     }
 
     public Map<String, Object> read(Path root, String name) throws IOException {
@@ -204,9 +210,12 @@ public class LocalCatalogFiles {
         var labels = new HashMap<String, Object>();
         for (var row : rows) {
             String path = (String) row.get("path");
+            String scope = (String) row.get("scope");
             var record = object(synced, path);
-            if (record.get("catalog_labels") instanceof Map<?, ?> seen) labels.put(path, seen);
-            else if (record.containsKey("catalog_labels") || record.get("source") == null || Objects.equals(primary, record.get("source")))
+            if (record.get("catalog_labels") instanceof Map<?, ?> seen) {
+                var normalized = CatalogManifest.resolveStoredLabels(scope, seen);
+                if (!normalized.isEmpty()) labels.put(path, normalized);
+            } else if (record.containsKey("catalog_labels") || record.get("source") == null || Objects.equals(primary, record.get("source")))
                 locals.add(row);
         }
         if (!locals.isEmpty()) {
@@ -285,12 +294,22 @@ public class LocalCatalogFiles {
 
     public static List<String> paths(Path root, String scope, String suffix) throws IOException {
         Path catalog = LocalFileEvidence.checked(root, "catalog");
-        Path base = scope == null ? catalog : LocalFileEvidence.checked(root, "catalog/" + CatalogManifest.identity(scope).get("scope"));
+        String validScope = scope == null ? null : CatalogManifest.validateScope(scope);
+        Path base = validScope == null ? catalog : LocalFileEvidence.checked(root, "catalog/" + validScope);
         if (Files.notExists(base)) return List.of();
         try (var files = Files.walk(base)) {
             return files.filter(p -> suffix.equals("index.json") ? p.getFileName().toString().equals(suffix)
                             : p.getFileName().toString().endsWith(suffix))
-                    .map(p -> catalog.relativize(p).toString().replace(java.io.File.separatorChar, '/')).sorted().toList();
+                    .map(p -> catalog.relativize(p).toString().replace(java.io.File.separatorChar, '/'))
+                    .filter(rel -> {
+                        if (validScope == null || !suffix.equals(".parquet.json")) return true;
+                        try {
+                            return validScope.equals(CatalogManifest.scopeOfPackage(rel));
+                        } catch (IllegalArgumentException invalid) {
+                            return false;
+                        }
+                    })
+                    .sorted().toList();
         }
     }
 

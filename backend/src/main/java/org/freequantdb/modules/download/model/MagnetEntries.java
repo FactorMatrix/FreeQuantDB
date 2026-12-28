@@ -37,14 +37,17 @@ public class MagnetEntries {
         var range = CatalogManifest.bounds(period);
         String start = range.start().toString();
         var row = new LinkedHashMap<String,Object>();
+        String freq = frequency == null ? "" : frequency;
+        String scope = freq.isEmpty() ? dataset : dataset + "/" + freq;
         row.put("dataset", dataset);
-        row.put("frequency", frequency);
+        row.put("frequency", freq);
+        row.put("scope", scope);
         row.put("period", period);
         row.put("period_kind", range.kind());
         row.put("trading_date", start);
         row.put("start_date", start);
         row.put("end_date", range.end().toString());
-        row.put("file", "data/" + CatalogManifest.filePath(dataset + "/" + frequency, period));
+        row.put("file", "data/" + CatalogManifest.filePath(scope, period));
         row.put("magnet", magnet);
         row.put("info_hash", MagnetParser.parse(magnet).identity());
         for (String field : List.of("size","sha256","rows","symbols","timezone","source","license","synthetic","published_at"))

@@ -70,10 +70,17 @@ def _request(store, dataset, start, end):
 def _arguments(store, request, instruments, *, fields=None, factos=None, adjust="none", start_time=None, end_time=None):
     # Caller-supplied Python market registries are extensions to the built-in Java contracts.
     overrides = symbol_overrides()
-    market, asset, kind = request["dataset"].split("/")
     fallback = None
-    if f"{market}/{asset}" in overrides and kind in MARKET_CONTRACTS[market].assets[asset].data_types:
-        fallback = base_dataset(asset, market=market).to_dict()
+    parts = request["dataset"].split("/") if isinstance(request.get("dataset"), str) else []
+    if len(parts) == 3:
+        market, asset, kind = parts
+        if (
+            f"{market}/{asset}" in overrides
+            and market in MARKET_CONTRACTS
+            and asset in MARKET_CONTRACTS[market].assets
+            and kind in MARKET_CONTRACTS[market].assets[asset].data_types
+        ):
+            fallback = base_dataset(asset, market=market).to_dict()
     def timestamp(value):
         return pd.Timestamp(value).isoformat() if value is not None else None
     return {

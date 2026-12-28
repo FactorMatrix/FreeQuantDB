@@ -25,24 +25,45 @@ export const shortTime = (value) =>
   value
     ? new Date(value).toLocaleString("zh-CN", { hour12: false })
     : "暂无记录";
-export const catalogLevels = ["market", "asset", "data_type", "frequency"];
-export const categoryLabel = (row, key) => row.labels?.[key] || row[key] || "—";
-const displaySegments = (row, path) => path.split("/").map(
-  (part, index) => row.labels?.[catalogLevels[index]] || part,
-);
+export const scopeOfRow = (row) =>
+  row?.scope || [row?.dataset, row?.frequency].filter(Boolean).join("/") || "";
+
+export function nodeLabel(row, path, name) {
+  return row?.labels?.[path] || name || "—";
+}
+
+export function breadcrumbItems(row, path = scopeOfRow(row)) {
+  if (!path) return [];
+  const items = [];
+  let prefix = "";
+  for (const part of path.split("/")) {
+    if (!part) continue;
+    prefix = prefix ? `${prefix}/${part}` : part;
+    items.push({ path: prefix, name: part, label: nodeLabel(row, prefix, part) });
+  }
+  return items;
+}
+
+export const categoryLabel = (row, key) =>
+  row?.labels?.[key] || row?.[key] || "—";
+
+const displaySegments = (row, path) =>
+  breadcrumbItems(row, path).map((item) => item.label);
+
 export function scopeLabel(row) {
-  const path = row.scope || [row.dataset, row.frequency].filter(Boolean).join("/");
+  const path = scopeOfRow(row);
   return path ? displaySegments(row, path).join(" / ") : "—";
 }
 export function categoryOptions(rows, key) {
   const choices = new Map();
   for (const row of rows) {
     const value = row[key];
+    if (value == null || value === "") continue;
     if (!choices.has(value) || choices.get(value) === value) {
       choices.set(value, categoryLabel(row, key));
     }
   }
-  return [...choices].sort(([a], [b]) => a.localeCompare(b));
+  return [...choices].sort(([a], [b]) => String(a).localeCompare(String(b)));
 }
 export const packageKind = (entry) =>
   ({ day: "日包", month: "月包", year: "年包" })[entry?.period_kind || "day"] ||
@@ -163,16 +184,27 @@ export function options(values, selected, placeholder = "") {
   );
 }
 export function datasetOptions(rows, selected) {
-  const markets = new Map();
+  const groups = new Map();
+  const groupLabels = new Map();
   for (const row of rows) {
-    const { market, dataset } = row;
-    if (!markets.has(market)) markets.set(market, new Map());
-    markets.get(market).set(dataset, displaySegments(row, dataset).slice(1).join(" / "));
+    const path = scopeOfRow(row);
+    const segments = breadcrumbItems(row, path);
+    if (!segments.length) continue;
+    const rootKey = segments[0].path;
+    const rootLabel = segments[0].label;
+    const value = row.dataset || path;
+    const label = segments.length > 1 ? segments.slice(1).map((s) => s.label).join(" / ") : rootLabel;
+    if (!groups.has(rootKey)) {
+      groups.set(rootKey, new Map());
+      groupLabels.set(rootKey, rootLabel);
+    }
+    groups.get(rootKey).set(value, label);
   }
-  return categoryOptions(rows, "market")
+  return [...groups.keys()]
+    .sort((a, b) => a.localeCompare(b))
     .map(
-      ([market, title]) =>
-        `<optgroup label="${esc(title)}">${options([...markets.get(market)], selected)}</optgroup>`,
+      (key) =>
+        `<optgroup label="${esc(groupLabels.get(key))}">${options([...groups.get(key)], selected)}</optgroup>`,
     )
     .join("");
 }

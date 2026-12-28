@@ -338,15 +338,20 @@ function defaultRange(row) {
   state.start = start;
   state.end = end;
 }
-function setSelection(dataset, frequency) {
-  const row = state.summary?.datasets.find(
-    (r) => r.dataset === dataset && (!frequency || r.frequency === frequency),
+function setSelection(dataset, frequency, scope) {
+  const row = state.summary?.datasets.find((r) =>
+    (scope && r.scope === scope)
+    || (dataset && r.scope === dataset)
+    || ((r.dataset || r.scope) === dataset && (!frequency || (r.frequency || "") === frequency)),
   );
   if (!row) return;
+  const nextDataset = row.dataset || row.scope;
+  const nextFreq = row.frequency || "";
   const changed =
-    row.dataset !== state.selection.dataset ||
-    row.frequency !== state.selection.frequency;
-  state.selection = { dataset: row.dataset, frequency: row.frequency };
+    row.scope !== state.selection.scope ||
+    nextDataset !== state.selection.dataset ||
+    nextFreq !== state.selection.frequency;
+  state.selection = { dataset: nextDataset, frequency: nextFreq, scope: row.scope };
   if (changed) {
     defaultRange(row);
     state.queryIds = null;
@@ -365,17 +370,18 @@ function acceptSummary(data) {
   if (
     !data.datasets.some(
       (r) =>
-        r.dataset === state.selection.dataset &&
-        r.frequency === state.selection.frequency,
+        (state.selection.scope && r.scope === state.selection.scope) ||
+        (r.dataset === state.selection.dataset &&
+          (r.frequency || "") === (state.selection.frequency || "")),
     )
   ) {
     const row =
       data.datasets.find((r) => r.local) ||
       data.datasets.find((r) => r.published) ||
       data.datasets[0];
-    if (row) setSelection(row.dataset, row.frequency);
+    if (row) setSelection(row.dataset || row.scope, row.frequency || "", row.scope);
     else {
-      state.selection = { dataset: "", frequency: "" };
+      state.selection = { dataset: "", frequency: "", scope: "" };
       setRange("", "");
     }
   }

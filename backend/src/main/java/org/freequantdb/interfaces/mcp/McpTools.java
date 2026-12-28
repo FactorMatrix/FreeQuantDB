@@ -109,14 +109,16 @@ final class McpTools {
         }
         Map<String, Object> out = new LinkedHashMap<>();
         base.forEach((k, v) -> out.put(String.valueOf(k), v));
-        // Resolve optional schema.json v1 + state.json v2 when a 4-segment catalog scope is available.
+        // Resolve optional schema.json v1 + state.json v2 when a catalog scope is available.
         String scope = null;
-        if (rawDataset instanceof String s && s.split("/", -1).length == 4) {
+        if (out.get("scope") instanceof String s && !s.isEmpty()) {
+            scope = s;
+        } else if (rawDataset instanceof String s && s.contains("/")) {
             scope = s;
         } else if (out.get("frequencies") instanceof List<?> freqs && !freqs.isEmpty() && id.split("/", -1).length == 3) {
             scope = id + "/" + freqs.get(0);
         }
-        if (scope != null && scope.split("/", -1).length == 4) {
+        if (scope != null && !scope.isBlank()) {
             List<String> fieldNames = out.get("fields") instanceof Map<?, ?> fm
                     ? fm.keySet().stream().map(String::valueOf).toList()
                     : List.of();

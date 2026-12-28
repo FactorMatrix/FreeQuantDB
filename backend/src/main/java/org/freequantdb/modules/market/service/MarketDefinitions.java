@@ -55,14 +55,32 @@ public final class MarketDefinitions {
         return patterns;
     }
 
-    public boolean usesMinuteIndex(Map<String, Object> index) {
-        if (!"1m".equals(index.get("frequency")) || "event".equals(index.get("kind"))) return false;
-        if (!(markets.get(index.get("market")) instanceof Map<?, ?> market)
+    public record MarketTuple(String market, String asset, String dataType, String frequency) {}
+
+    /**
+     * Match a catalog scope strictly against built-in registered market contracts.
+     * Returns {@code null} for all arbitrary or third-party dataset paths.
+     */
+    public MarketTuple legacyMarketTuple(String scope) {
+        if (scope == null) return null;
+        var parts = scope.split("/", -1);
+        if (parts.length != 4) return null;
+        if (!(markets.get(parts[0]) instanceof Map<?, ?> market)
                 || !(market.get("assets") instanceof Map<?, ?> assets)
-                || !(assets.get(index.get("asset")) instanceof Map<?, ?> spec)
-                || !((List<?>) spec.get("frequencies")).contains("1m")
-                || !((List<?>) spec.get("data_types")).contains(index.get("data_type"))) return false;
-        var variants = contractVariants("1m", (String) index.get("asset"));
+                || !(assets.get(parts[1]) instanceof Map<?, ?> spec)) return null;
+        if (!((List<?>) spec.get("data_types")).contains(parts[2])
+                || !((List<?>) spec.get("frequencies")).contains(parts[3])) return null;
+        return new MarketTuple(parts[0], parts[1], parts[2], parts[3]);
+    }
+
+    public boolean usesMinuteIndex(Map<String, Object> index) {
+        if ("event".equals(index.get("kind"))) return false;
+        String scope = index.get("scope") instanceof String s ? s : null;
+        Object declaredFreq = index.get("frequency");
+        MarketTuple tuple = legacyMarketTuple(scope);
+        String freq = declaredFreq instanceof String f && !f.isEmpty() ? f : (tuple == null ? null : tuple.frequency());
+        if (!"1m".equals(freq) || tuple == null) return false;
+        var variants = contractVariants("1m", tuple.asset());
         return variants.stream().anyMatch(shape -> List.copyOf(shape.keySet()).equals(index.get("fields")))
                 && "instrument".equals(index.get("instrument_column")) && "datetime".equals(index.get("time_column"));
     }

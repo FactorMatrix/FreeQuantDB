@@ -50,8 +50,7 @@ def _package_identity(path):
 
 
 def parse_catalog_labels(payload):
-    manage("manifest.labels", {"payload": payload})
-    return payload
+    return manage("manifest.labels", {"payload": payload})
 
 
 def parse_dataset(path, payload):

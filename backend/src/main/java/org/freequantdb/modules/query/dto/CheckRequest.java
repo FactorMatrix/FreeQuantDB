@@ -9,14 +9,21 @@ public record CheckRequest(@NotBlank String dataset, String frequency,
                            @JsonProperty("start_date") String first, @JsonProperty("end_date") String last,
                            Integer year, Integer month, String granularity, boolean deep) {
     public Map<String,Object> options() {
-        String[] parts = dataset.split("/", -1);
-        if (parts.length < 3 || parts.length > 4 || java.util.Arrays.stream(parts).anyMatch(String::isBlank))
-            throw new IllegalArgumentException("Expected a dataset path with optional frequency");
-        if (parts.length == 4 && frequency != null && !frequency.equals(parts[3]))
-            throw new IllegalArgumentException("Conflicting frequencies");
+        String valid = org.freequantdb.modules.catalog.model.CatalogManifest.validateScope(dataset);
+        String[] parts = valid.split("/", -1);
         var result = new LinkedHashMap<String,Object>();
-        result.put("dataset", String.join("/",parts[0],parts[1],parts[2]));
-        result.put("frequency",parts.length == 4 ? parts[3] : frequency);
+        if (parts.length == 4 && frequency != null && !frequency.isBlank() && !frequency.equals(parts[3])) {
+            throw new IllegalArgumentException("Conflicting frequencies");
+        }
+        if (parts.length == 4) {
+            result.put("dataset", String.join("/", parts[0], parts[1], parts[2]));
+            result.put("frequency", parts[3]);
+            result.put("scope", valid);
+        } else {
+            result.put("dataset", valid);
+            result.put("frequency", frequency == null || frequency.isBlank() ? null : frequency);
+            result.put("scope", frequency == null || frequency.isBlank() ? valid : valid + "/" + frequency);
+        }
         result.put("start_date",first);
         result.put("end_date",last);
         result.put("year",year);

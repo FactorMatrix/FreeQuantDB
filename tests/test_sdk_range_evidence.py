@@ -20,8 +20,8 @@ def test_archive_evidence_uses_one_range_query_and_checks_outside_request(data_r
             (feb, -2, MAGNET_ENTRY_VERSION, None),
         ]:
             body = json.dumps({"schema_version": kind, "daily_sources": {day: digest}})
-            connection.execute("INSERT INTO entries VALUES(?,?,?,?,?,?)",
-                               (day + str(slot), *scope, day, slot, body))
+            connection.execute("INSERT INTO entries(hash,dataset,frequency,day,version,body,scope) VALUES(?,?,?,?,?,?,?)",
+                               (day + str(slot), *scope, day, slot, body, f"{scope[0]}/{scope[1]}"))
     archive = {"hash": "year", "period": "2025", "kind": "year", "sparse": False, "latest": "year", "published": "year"}
     month = dict(archive, hash="month", period="202501", kind="month", latest=None, published=None)
     stale = dict(archive, hash="retired", period="202402", latest="new")

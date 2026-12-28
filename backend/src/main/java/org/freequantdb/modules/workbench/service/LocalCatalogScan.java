@@ -136,9 +136,12 @@ public class LocalCatalogScan {
             var datasets = files.label(root, rows, (String) args.get("primary"), args.containsKey("workspace"));
             var groups = new LinkedHashMap<String, List<String>>();
             for (String name : packages) {
-                String[] parts = name.split("/", 5);
-                if (parts.length == 5) groups.computeIfAbsent(String.join("/", parts[0], parts[1], parts[2], parts[3]),
-                        unused -> new ArrayList<>()).add(name);
+                try {
+                    String owner = CatalogManifest.scopeOfPackage(name);
+                    groups.computeIfAbsent(owner, unused -> new ArrayList<>()).add(name);
+                } catch (IllegalArgumentException invalid) {
+                    issues.add(LocalCatalogFiles.issue(name, "package_descriptor", invalid));
+                }
             }
             var changed = new HashSet<>((Collection<?>) args.getOrDefault("changed", List.of()));
             var inspected = new ArrayList<Map<String, Object>>();
@@ -189,7 +192,7 @@ public class LocalCatalogScan {
     private void discover(Path root, String scope, Reads reads, List<String> indexes, List<String> packages,
                           boolean parallel) throws IOException {
         Path catalog = LocalFileEvidence.checked(root, "catalog");
-        Path start = scope == null ? catalog : LocalFileEvidence.checked(catalog, (String) CatalogManifest.identity(scope).get("scope"));
+        Path start = scope == null ? catalog : LocalFileEvidence.checked(catalog, CatalogManifest.validateScope(scope));
         List<Path> pending = List.of(start);
         while (!pending.isEmpty()) {
             var children = new ArrayList<Path>();

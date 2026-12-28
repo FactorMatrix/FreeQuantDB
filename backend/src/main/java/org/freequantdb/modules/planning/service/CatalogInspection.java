@@ -189,7 +189,11 @@ public class CatalogInspection {
         var indexes = objects(result, "datasets");
         if (!indexes.isEmpty() && (args.get("scope") != null || args.get("path") != null)) {
             var index = indexes.get(0);
-            selected.put("scope", List.of(index.get("dataset"), index.get("frequency")));
+            if (index.get("scope") instanceof String scope && !scope.isEmpty()) {
+                selected.put("scope", scope);
+            } else {
+                selected.put("scope", List.of(index.get("dataset"), index.get("frequency")));
+            }
         }
         var active = (Map<String,List<?>>) inventory.inventoryActiveFiles(selected);
         var rows = new ArrayList<Map<String,Object>>(packages.size());

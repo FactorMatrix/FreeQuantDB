@@ -383,7 +383,12 @@ public final class ResidentWorkbench {
     public Object browse(Map<String,Object> params) {
         var args = request();
         args.put("readonly", true);
-        args.put("scope", params.get("dataset") + "/" + params.get("frequency"));
+        String scope = params.get("scope") instanceof String s && !s.isBlank()
+                ? s
+                : (params.get("frequency") instanceof String f && !f.isEmpty()
+                        ? params.get("dataset") + "/" + f
+                        : String.valueOf(params.get("dataset")));
+        args.put("scope", scope);
         var filters = new HashMap<>(params);
         filters.put("start", params.get("start_date"));
         filters.put("end", params.get("end_date"));

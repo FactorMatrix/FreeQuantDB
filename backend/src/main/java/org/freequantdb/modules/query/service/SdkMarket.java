@@ -64,14 +64,18 @@ public final class SdkMarket {
                     (String)row.get("time_column"), (String)row.get("description")));
         }
         for (var index : catalog.indexes(root, null, new ArrayList<>())) {
-            String id = (String)index.get("dataset");
+            String scope = (String) index.get("scope");
+            String id = index.get("dataset") instanceof String d && !d.isEmpty() ? d : scope;
+            String freq = index.get("frequency") instanceof String f ? f : "";
             var previous = rows.get(id);
             var frequencies = new LinkedHashSet<String>();
             if (previous != null) frequencies.addAll(previous.frequencies());
-            if (frequencies.add((String)index.get("frequency")))
-                rows.put(id, new DatasetSummary(id,List.copyOf(frequencies),
-                        previous == null ? (String)index.get("time_column") : previous.time_column(),
-                        previous == null ? (String)index.get("name") : previous.description()));
+            boolean changed = !freq.isEmpty() ? frequencies.add(freq) : previous == null;
+            if (changed) {
+                rows.put(id, new DatasetSummary(id, List.copyOf(frequencies),
+                        previous == null ? (String) index.get("time_column") : previous.time_column(),
+                        previous == null ? (String) index.get("name") : previous.description()));
+            }
         }
         return List.copyOf(rows.values());
     }
@@ -103,11 +107,10 @@ public final class SdkMarket {
         var db = LocalFileEvidence.checked(root, ".state/state/index.sqlite3");
         var body = (Map<String,Object>) registry.registryDataset(Map.of("path", db.toString(), "id", id));
         if (body == null) {
+            var direct = catalog.declaration(root, id);
+            if (direct != null) return direct;
             var parts = id.split("/", -1);
-            if (parts.length == 4) {
-                var index = catalog.declaration(root, id);
-                if (index != null) return index;
-            } else if (parts.length == 3) {
+            if (parts.length == 3) {
                 var index = catalog.queryIndex(root, null, Map.of("dataset", id));
                 if (index != null) return index;
             }
@@ -125,12 +128,13 @@ public final class SdkMarket {
         boolean load = output != Output.PLAN;
         Path root = Path.of((String)args.get("root")).toRealPath();
         String dataset = (String)args.get("dataset"), frequency = (String)args.get("frequency");
+        String scope = (frequency == null || frequency.isEmpty()) ? dataset : dataset + "/" + frequency;
         var db = LocalFileEvidence.checked(root, ".state/state/index.sqlite3");
         boolean auto = Boolean.TRUE.equals(args.get("auto")), partial = Boolean.TRUE.equals(args.get("partial"));
         Map<String,Object> previous = (Map<String,Object>)args.get("transfer");
         boolean recheck = false;
         if (previous != null) {
-            String error = SdkRequests.transferError(previous,dataset + "/" + frequency);
+            String error = SdkRequests.transferError(previous, scope);
             if (error != null) return Map.of("type","data","error",error);
             recheck = !((List<?>)previous.get("task_ids")).isEmpty();
         }
@@ -141,7 +145,7 @@ public final class SdkMarket {
         var overrides = (Map<String,Map<String,String>>)args.getOrDefault("patterns", Map.of());
         MarketRegistryView.Contract contract = null;
         Map<String,Object> criteria = null;
-        var index = catalog.declaration(root, dataset + "/" + frequency);
+        var index = catalog.declaration(root, scope);
         boolean external = index != null && (schema == null || ranges.contract(schema, frequency, index) == null);
         if (external) {
             criteria = new LinkedHashMap<>(args);

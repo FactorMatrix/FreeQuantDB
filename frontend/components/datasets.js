@@ -1,7 +1,7 @@
 import { $$, esc, num, bytes, pill, scopeLabel } from "../ui.js";
 
 const dsLink = (row) =>
-  `<button class="text-link" type="button" data-open-dataset="${esc(row.dataset)}" data-frequency="${esc(row.frequency)}">${esc(scopeLabel(row))}</button><span class="cell-sub catalog-code">${esc(row.scope)}</span>`;
+  `<button class="text-link" type="button" data-open-dataset="${esc(row.dataset || row.scope)}" data-frequency="${esc(row.frequency || "")}" data-scope="${esc(row.scope)}">${esc(scopeLabel(row))}</button><span class="cell-sub catalog-code">${esc(row.scope)}</span>`;
 export const datasetCols = [
   { title: "数据集", render: dsLink },
   { title: "状态", render: (r) => pill(r.status) },
@@ -15,7 +15,10 @@ export const datasetCols = [
 export function bindDatasetLinks(ctx, root = document) {
   $$("[data-open-dataset]", root).forEach(
     (button) => (button.onclick = () => ctx.navigate("detail", {
-      dataset: button.dataset.openDataset, frequency: button.dataset.frequency, tab: "coverage",
+      dataset: button.dataset.openDataset,
+      frequency: button.dataset.frequency || "",
+      scope: button.dataset.scope || button.dataset.openDataset,
+      tab: "coverage",
     })),
   );
 }

@@ -81,8 +81,12 @@ public class PublicationMirror {
             if (name.equals("index.json")) continue;
             var raw = files.read(root, "catalog/" + name);
             var index = CatalogManifest.dataset(name, raw);
-            if (args.get("dataset") instanceof String d && !d.isEmpty() && !d.equals(index.get("dataset"))) continue;
-            if (args.get("frequency") instanceof String f && !f.isEmpty() && !f.equals(index.get("frequency"))) continue;
+            String scope = (String) index.get("scope");
+            if (args.get("dataset") instanceof String d && !d.isEmpty()
+                    && !d.equals(scope) && !d.equals(index.get("dataset"))
+                    && !scope.startsWith(d + "/")) continue;
+            if (args.get("frequency") instanceof String f && !f.isEmpty()
+                    && !f.equals(index.get("frequency")) && !scope.endsWith("/" + f)) continue;
             rawIndexes.put(name, raw);
         }
 
@@ -245,19 +249,21 @@ public class PublicationMirror {
                 "external_publication", false);
     }
 
-    /** Export only label keys referenced by the selected scopes. Never copy unrelated root files. */
-    private Map<String,Map<String,String>> publishedLabels(Path root, List<String> indexes) throws IOException {
-        Map<String,Object> dictionary;
+    /** Export only flat label keys referenced by the selected scopes. Never copy unrelated root files. */
+    private Map<String, String> publishedLabels(Path root, List<String> indexes) throws IOException {
+        Map<String, Object> dictionary;
         try { dictionary = files.read(root, "catalog/labels.json"); }
         catch (NoSuchFileException absent) { return Map.of(); }
-        CatalogManifest.labels(dictionary);
-        var selected = new TreeMap<String,Map<String,String>>();
+        var flat = CatalogManifest.normalizeLabels(dictionary);
+        var selected = new TreeMap<String, String>();
         for (String path : indexes) {
-            var identity = CatalogManifest.identity(path.substring(0, path.length() - "/index.json".length()));
-            for (String level : dictionary.keySet()) {
-                String key = (String)identity.get(level);
-                if (object(dictionary, level).get(key) instanceof String label)
-                    selected.computeIfAbsent(level, ignored -> new TreeMap<>()).put(key, label);
+            String scope = path.substring(0, path.length() - "/index.json".length());
+            var parts = CatalogManifest.validateScope(scope).split("/", -1);
+            String prefix = "";
+            for (String part : parts) {
+                prefix = prefix.isEmpty() ? part : prefix + "/" + part;
+                if (flat.containsKey(prefix)) selected.put(prefix, flat.get(prefix));
+                if (flat.containsKey(part)) selected.put(part, flat.get(part));
             }
         }
         return selected;

@@ -109,7 +109,7 @@ export function mountSubscriptionDialog(ctx, dialog, onChange) {
 
   function open(selectedScope, button) {
     scope = selectedScope;
-    id = scope ? `${scope.dataset}/${scope.frequency}` : "catalog";
+    id = scope ? (scope.scope || [scope.dataset, scope.frequency].filter(Boolean).join("/")) : "catalog";
     trigger = button;
     const body = rows.get(id)?.body ?? {};
     dialog.dataset.scope = id;

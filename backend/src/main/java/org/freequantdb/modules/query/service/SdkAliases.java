@@ -46,8 +46,12 @@ public final class SdkAliases {
             String dataset = (String)args.get("dataset");
             var alias = lookup(root, dataset);
             String scope = alias == null ? dataset : alias.scope();
-            if (scope != null && scope.split("/", -1).length == 3)
-                scope += "/" + defaultFrequency(root, scope);
+            if (scope != null && catalog.declaration(root, scope) == null && scope.split("/", -1).length == 3) {
+                var freqs = catalog.frequencies(root, scope);
+                if (!freqs.isEmpty() || registered(root, scope, "1d")) {
+                    scope += "/" + defaultFrequency(root, scope);
+                }
+            }
             return SdkRequests.request(scope, (String)args.get("start"), (String)args.get("end"));
         } catch (IOException error) { throw new UncheckedIOException(error); }
     }

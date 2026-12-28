@@ -89,7 +89,7 @@ public class LocalRangePlan {
         Path root = Path.of((String) args.get("root")).toRealPath();
         String dataset = (String) args.get("dataset"), frequency = (String) args.get("frequency");
         var bounds = ScopeBounds.resolve(args);
-        String scope = dataset + "/" + frequency;
+        String scope = (frequency == null || frequency.isEmpty()) ? dataset : dataset + "/" + frequency;
         Object stamp = LocalCatalogFiles.stamp(root);
         var database = LocalFileEvidence.checked(root, ".state/state/index.sqlite3");
         var schema = (Map<String, Object>) registry.registryDataset(Map.of("path", database.toString(), "id", dataset));

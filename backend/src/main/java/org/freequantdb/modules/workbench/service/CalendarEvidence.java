@@ -179,8 +179,13 @@ public final class CalendarEvidence {
 
     private List<Map<String, Object>> observeRoot(Path root, Map<String, Object> index,
                                                     List<Map<String, Object>> descriptors) throws IOException {
-        String dataset = (String) index.get("dataset"), frequency = (String) index.get("frequency");
-        String scope = (String) CatalogManifest.identity(dataset + "/" + frequency).get("scope");
+        String scope = index.get("scope") instanceof String s && !s.isEmpty()
+                ? CatalogManifest.validateScope(s)
+                : CatalogManifest.validateScope(index.get("dataset") + "/" + index.get("frequency"));
+        String dataset = index.get("dataset") instanceof String d && !d.isEmpty()
+                ? d : CatalogManifest.storageDataset(scope, index);
+        String frequency = index.get("frequency") instanceof String f
+                ? f : CatalogManifest.storageFrequency(scope, index);
         var contract = contract(index);
         var packages = new ArrayList<Package>(descriptors.size());
         var identities = new LinkedHashSet<String>();
@@ -198,7 +203,7 @@ public final class CalendarEvidence {
         var database = LocalFileEvidence.checked(root, DATABASE);
         var snapshot = Files.notExists(database, LinkOption.NOFOLLOW_LINKS)
                 ? InventoryQueryStorage.CalendarSnapshot.empty()
-                : inventory.calendar(database, dataset, frequency, List.copyOf(identities));
+                : inventory.calendarByScope(database, scope, dataset, frequency, List.copyOf(identities));
         Set<String> attached = torrents.downloads(root, false);
         Set<String> receiving = receiving(root);
         Set<String> authorized = tasks.authorized(database);

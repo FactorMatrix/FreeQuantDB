@@ -24,18 +24,34 @@ public class CatalogSyncPolicy {
 
     @SdkOperation("catalog.resolve")
     public Object catalogResolve(Map<String, Object> a) {
+        Object requestedScope = a.get("scope");
+        Object requestedDataset = a.get("dataset");
+        Object requestedFrequency = a.get("frequency");
         var scopes =
                 CatalogPresentation.objects(a, "indexes").stream()
                         .filter(
                                 i ->
-                                        a.get("dataset") == null
-                                                || a.get("dataset")
-                                                        .equals(i.get("dataset")))
+                                        requestedScope == null
+                                                || requestedScope.equals(i.get("scope")))
                         .filter(
-                                i ->
-                                        a.get("frequency") == null
-                                                || a.get("frequency")
-                                                        .equals(i.get("frequency")))
+                                i -> {
+                                    if (requestedDataset == null) return true;
+                                    String scope = (String) i.get("scope");
+                                    if (requestedDataset.equals(scope)) return true;
+                                    if (requestedDataset.equals(i.get("dataset"))) return true;
+                                    return scope != null
+                                            && requestedFrequency != null
+                                            && scope.equals(requestedDataset + "/" + requestedFrequency);
+                                })
+                        .filter(
+                                i -> {
+                                    if (requestedFrequency == null) return true;
+                                    if (requestedFrequency.equals(i.get("frequency"))) return true;
+                                    String scope = (String) i.get("scope");
+                                    return scope != null
+                                            && requestedDataset != null
+                                            && scope.equals(requestedDataset + "/" + requestedFrequency);
+                                })
                         .toList();
         require(!scopes.isEmpty(), "当前目录没有符合条件的数据集，请指定数据集和频率。");
         require(scopes.size() == 1, "目录有多个匹配的数据集，请选择数据集和频率。");
@@ -82,13 +98,13 @@ public class CatalogSyncPolicy {
     }
 
     public Map<String, Object> labels(List<Map<String,Object>> indexes, Map<String,Object> defaults) {
+        var flat = CatalogManifest.normalizeLabels(defaults);
         var result = new TreeMap<String, Object>();
+        if (flat.isEmpty()) return result;
         for (var index : indexes) {
-            var translated = new TreeMap<String, Object>();
-            for (var level : defaults.keySet()) {
-                var label = object(defaults, level).get(index.get(level));
-                if (label != null) translated.put(level, label);
-            }
+            String scope = (String) index.get("scope");
+            if (scope == null) continue;
+            var translated = CatalogManifest.resolvePathLabels(scope, flat);
             if (!translated.isEmpty()) result.put((String) index.get("path"), translated);
         }
         return result;
@@ -160,9 +176,8 @@ public class CatalogSyncPolicy {
             var current = available.get(p);
             var record = object(records, p);
             if (Boolean.TRUE.equals(record.get("hidden"))) continue;
-            if (!p.endsWith("/index.json")) {
-                var parent =
-                        String.join("/", Arrays.copyOfRange(p.split("/"), 0, 4)) + "/index.json";
+            if (!p.endsWith("/index.json") && p.endsWith(".parquet.json")) {
+                var parent = CatalogManifest.scopeOfPackage(p) + "/index.json";
                 if (Boolean.TRUE.equals(object(records, parent).get("hidden"))) continue;
             }
             if (current != null
