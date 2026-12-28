@@ -184,7 +184,7 @@ public final class TransferCli {
             if (!Set.of("source").containsAll(body.keySet())) throw new IllegalArgumentException("Expected --source");
         } else if (command.equals("subscribe")) {
             if (body.containsKey("background")) throw new IllegalArgumentException("Unexpected subscription option");
-        } else if (!(download || command.equals("plan")) || body.get("dataset")==null || body.containsKey("source")
+        } else if (!(download || command.equals("plan")) || (body.get("scope")==null && body.get("dataset")==null) || body.containsKey("source")
                 || !download && body.containsKey("background")) {
             throw new IllegalArgumentException("Expected plan, download or sync with a dataset, or update");
         }

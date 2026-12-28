@@ -1,6 +1,6 @@
 """FQDB: one package for data, BitTorrent and the local workbench."""
 
-__version__ = "0.2.8"
+__version__ = "0.2.9"
 from fqdb.api import (
     add_source,
     check,

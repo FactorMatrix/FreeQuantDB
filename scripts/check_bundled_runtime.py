@@ -146,7 +146,7 @@ def main():
         assert len(scheduled) == 1 and scheduled[0]["id"] == "queued"
         report_id = manage("storage.report_create", {"path": str(database), "body": {"synthetic": True}})
         assert manage("storage.reports", {"path": str(database)})[0]["id"] == report_id
-        entry = {"dataset": "xx/test/base", "frequency": "1d", "trading_date": "2025-01-02",
+        entry = {"scope": "xx/test/base/1d", "dataset": "xx/test/base", "frequency": "1d", "trading_date": "2025-01-02",
                  "period_kind": "day", "period": "20250102", "schema_version": 2, "version": 1,
                  "info_hash": "e" * 40, "file": "data/synthetic.parquet", "size": None,
                  "magnet": "magnet:?xt=urn:btih:" + "e" * 40}

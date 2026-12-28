@@ -245,7 +245,7 @@ public final class ResidentWorkbench {
     }
 
     private Map<String,Object> providerView(ForegroundTransfer.Engine.ProviderResult result) {
-        var view = runtimeView();
+        var view = runtimeView(true);
         view.put("provider",result.enabled());
         view.put("enabled",result.enabled());
         view.put("provision",result.provision());

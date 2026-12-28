@@ -34,8 +34,8 @@ class UpgradeServiceTest {
             int n = hits.incrementAndGet();
             if (n == 1) {
                 byte[] body = """
-                        {"tag_name":"v0.2.9","prerelease":false,"draft":false,
-                         "published_at":"2026-12-23T00:00:00Z","html_url":"https://example.invalid/v0.2.9",
+                        {"tag_name":"v0.2.10","prerelease":false,"draft":false,
+                         "published_at":"2026-12-28T00:00:00Z","html_url":"https://example.invalid/v0.2.10",
                          "body":"Bug fixes","assets":[]}
                         """.getBytes(StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().add("ETag", "\"etag-1\"");
@@ -59,7 +59,7 @@ class UpgradeServiceTest {
                         var node = mapper.readTree(conn.getInputStream());
                         return new FetchResult(false, conn.getHeaderField("ETag"),
                                 new org.freequantdb.modules.upgrade.dto.UpgradeDtos.ReleaseInfo(
-                                        "0.2.9", node.path("tag_name").asText(), false,
+                                        "0.2.10", node.path("tag_name").asText(), false,
                                         node.path("published_at").asText(), node.path("html_url").asText(),
                                         node.path("body").asText(), null));
                     } finally {
@@ -73,26 +73,26 @@ class UpgradeServiceTest {
             Files.createDirectories(root.resolve(".state/logs"));
 
             var first = service.check(root, Map.of("upgrade_channel", "stable"), false, false);
-            assertEquals("0.2.9", first.get("latest_version"));
+            assertEquals("0.2.10", first.get("latest_version"));
             assertEquals(true, first.get("update_available"));
             assertEquals(1, hits.get());
 
             // Within 6h cache: must NOT hit network again.
             var cached = service.check(root, Map.of("upgrade_channel", "stable"), false, false);
-            assertEquals("0.2.9", cached.get("latest_version"));
+            assertEquals("0.2.10", cached.get("latest_version"));
             assertEquals(1, hits.get());
 
-            // Forced refresh hits network, encounters HTTP 500, and degrades gracefully keeping 0.2.9.
+            // Forced refresh hits network, encounters HTTP 500, and degrades gracefully keeping 0.2.10.
             var degraded = service.check(root, Map.of("upgrade_channel", "stable"), false, true);
             assertEquals(2, hits.get());
-            assertEquals("0.2.9", degraded.get("latest_version"));
+            assertEquals("0.2.10", degraded.get("latest_version"));
             assertNotNull(degraded.get("check_error"));
 
-            // Startup reconciliation: target == current (0.2.8) transitions active upgrade to succeeded.
+            // Startup reconciliation: target == current (0.2.9) transitions active upgrade to succeeded.
             Path progress = root.resolve(".state/state/upgrade.json");
             Files.writeString(progress, mapper.writeValueAsString(Map.of(
                     "state", "restarting",
-                    "from_version", "0.2.7",
+                    "from_version", "0.2.8",
                     "target_version", service.currentVersion(),
                     "started_at", Instant.now().toString())));
             service.onStartup(root);
@@ -102,7 +102,7 @@ class UpgradeServiceTest {
             // Startup reconciliation: dead helper and un-updated version transitions to failed.
             Files.writeString(progress, mapper.writeValueAsString(Map.of(
                     "state", "installing",
-                    "from_version", "0.2.8",
+                    "from_version", "0.2.9",
                     "target_version", "0.9.9",
                     "helper_pid", 9999999,
                     "started_at", Instant.now().toString())));

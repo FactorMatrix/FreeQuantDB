@@ -12,7 +12,7 @@ import org.springframework.stereotype.Service;
 /** Central entry point routing whole batch tasks to either LocalExecutor or SshExecutor. */
 @Service
 public final class ExecutionRouter {
-    public static final String FALLBACK_VERSION = "0.2.8";
+    public static final String FALLBACK_VERSION = "0.2.9";
     private final ObjectMapper mapper;
 
     public ExecutionRouter(ObjectMapper mapper) {

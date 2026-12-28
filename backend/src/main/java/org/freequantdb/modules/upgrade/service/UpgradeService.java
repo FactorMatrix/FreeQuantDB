@@ -71,7 +71,7 @@ public class UpgradeService {
             try { return SemanticVersion.parse(impl).canonical(); }
             catch (IllegalArgumentException ignored) {}
         }
-        return "0.2.8";
+        return "0.2.9";
     }
 
     public InstallEnvironment environment(boolean container) {

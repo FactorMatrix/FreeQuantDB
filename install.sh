@@ -5,7 +5,7 @@ main() {
     install_dir=""
     requested_version=""
     check_only=0
-    version="0.2.8"
+    version="0.2.9"
     default_version="$version"
     compose_sha256="ae5bf5899a79ef07cac7ee61b27fb4500252a5d2f9283d3856d004205023d6b0"
 

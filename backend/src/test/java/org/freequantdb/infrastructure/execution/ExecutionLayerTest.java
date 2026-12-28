@@ -68,7 +68,7 @@ class ExecutionLayerTest {
         assertEquals(Map.of("ok", true), local.execute("ping", Map.of(), Duration.ofSeconds(5)));
 
         var missing = ExecutionConfig.fromSettings(Map.of("execution_mode", "ssh"));
-        var ssh = new SshExecutor(missing, mapper, "0.2.8");
+        var ssh = new SshExecutor(missing, mapper, "0.2.9");
         assertThrows(RemoteExecutionException.class,
                 () -> ssh.execute("catalog.scan", Map.of(), Duration.ofSeconds(5), null));
     }
