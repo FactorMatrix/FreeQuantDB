@@ -119,7 +119,7 @@ export async function query(ctx) {
   const fields = schema.field_order || Object.keys(schema.fields);
   const savedFields = fields.filter((field) => ctx.state.queryFields?.includes(field));
   const chosen = savedFields.length ? savedFields : fields;
-  const key = `${dataset}@${frequency}`;
+  const key = scope;
   const saved = ctx.state.queryRange?.key === key ? ctx.state.queryRange : null;
   const initial = data.summary.latest_local || "";
   const start = ctx.routeParams.get("start") || saved?.start || initial || ctx.scope().start_date || "";
@@ -269,7 +269,7 @@ export async function query(ctx) {
       const url = URL.createObjectURL(await response.blob()),
         a = document.createElement("a");
       a.href = url;
-      a.download = `${(frequency ? `${dataset}-${frequency}` : dataset).replaceAll("/", "-")}.csv`;
+      a.download = `${scope.replaceAll("/", "-")}.csv`;
       a.click();
       URL.revokeObjectURL(url);
     });
