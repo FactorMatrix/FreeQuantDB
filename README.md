@@ -103,21 +103,24 @@ fqdb subscribe cn/stock/base/1d --download
 <tr><td><a href="catalog/cn/stock/base/1m/index.json"><code>cn/stock/base</code></a></td><td>1min</td><td nowrap>2005&#8209;01&#8209;04</td><td>开高低收、<br>成交量/额</td><td nowrap>✅</td></tr>
 <tr><td><code>finance</code></td><td><a href="catalog/cn/stock/finance/statement/index.json"><code>cn/stock/finance/statement</code></a></td><td>1d</td><td nowrap>2005&#8209;01&#8209;01</td><td>资产负债表、<br>利润表、<br>现金流量表</td><td nowrap>✅</td></tr>
 <tr><td rowspan="3"><code>info</code></td><td><a href="catalog/cn/stock/info/event/index.json"><code>cn/stock/info/event</code></a></td><td>1d</td><td nowrap>2005&#8209;01&#8209;01</td><td>上市/退市与发行价、ST 状态切换、停复牌状态切换、拆合股、分红</td><td nowrap>✅</td></tr>
-<tr><td><a href="catalog/cn/stock/info/industry/README.md"><code>cn/stock/info/industry</code></a></td><td>1d</td><td>—</td><td>行业分类（中信2019、申万2021、中证、恒生、聚源）</td><td>—</td></tr>
-<tr><td><a href="catalog/cn/stock/info/dragon_tiger/README.md"><code>cn/stock/info/dragon_tiger</code></a></td><td>1d</td><td>—</td><td>龙虎榜上榜明细及营业部交易明细（草案）</td><td nowrap>待支持</td></tr>
-<tr><td rowspan="4"><code>etf</code></td><td rowspan="2"><code>base</code></td><td><a href="catalog/cn/etf/base/1d/index.json"><code>cn/etf/base</code></a></td><td>1d</td><td nowrap>2005&#8209;02&#8209;23</td><td>开高低收、<br>成交量/额、<br>前收、<br>涨跌停价</td><td nowrap>✅</td></tr>
+<tr><td><a href="catalog/cn/stock/info/industry/index.json"><code>cn/stock/info/industry</code></a></td><td>1d</td><td nowrap>2005&#8209;01&#8209;01</td><td>行业分类（中信2019、申万2021、聚源）</td><td nowrap>✅</td></tr>
+<tr><td><a href="catalog/cn/stock/info/dragon_tiger/index.json"><code>cn/stock/info/dragon_tiger</code></a></td><td>1d</td><td nowrap>2005&#8209;01&#8209;01</td><td>龙虎榜上榜明细及营业部交易明细</td><td nowrap>✅</td></tr>
+<tr><td rowspan="5"><code>etf</code></td><td rowspan="2"><code>base</code></td><td><a href="catalog/cn/etf/base/1d/index.json"><code>cn/etf/base</code></a></td><td>1d</td><td nowrap>2005&#8209;02&#8209;23</td><td>开高低收、<br>成交量/额、<br>前收、<br>涨跌停价</td><td nowrap>✅</td></tr>
 <tr><td><a href="catalog/cn/etf/base/1m/index.json"><code>cn/etf/base</code></a></td><td>1min</td><td nowrap>2005&#8209;02&#8209;23</td><td>开高低收、<br>成交量/额、<br>参考净值（IOPV）</td><td nowrap>✅</td></tr>
-<tr><td rowspan="2"><code>info</code></td><td><a href="catalog/cn/etf/info/weight/README.md"><code>cn/etf/info/weight</code></a></td><td>1d</td><td>—</td><td>ETF 投资组合占比（0～1 小数，占基金净资产）</td><td>—</td></tr>
-<tr><td><a href="catalog/cn/etf/info/holdings/README.md"><code>cn/etf/info/holdings</code></a></td><td>1d</td><td>—</td><td>ETF 实际持仓数量（占位）</td><td>—</td></tr>
-<tr><td rowspan="4"><code>lof</code></td><td rowspan="2"><code>base</code></td><td><a href="catalog/cn/lof/base/1d/index.json"><code>cn/lof/base</code></a></td><td>1d</td><td nowrap>2005&#8209;01&#8209;04</td><td>开高低收、<br>成交量/额、<br>前收、<br>涨跌停价</td><td nowrap>✅</td></tr>
+<tr><td rowspan="3"><code>info</code></td><td><a href="catalog/cn/etf/info/event/index.json"><code>cn/etf/info/event</code></a></td><td>1d</td><td nowrap>2005&#8209;01&#8209;01</td><td>上市/退市、拆合股、分红等事件</td><td nowrap>✅</td></tr>
+<tr><td><a href="catalog/cn/etf/info/weight/index.json"><code>cn/etf/info/weight</code></a></td><td>1d</td><td nowrap>2005&#8209;01&#8209;01</td><td>ETF 投资组合占比（0～1 小数，占基金净资产）</td><td nowrap>✅</td></tr>
+<tr><td><a href="catalog/cn/etf/info/holdings/index.json"><code>cn/etf/info/holdings</code></a></td><td>1d</td><td nowrap>2005&#8209;01&#8209;01</td><td>ETF 实际持仓数量</td><td nowrap>✅</td></tr>
+<tr><td rowspan="5"><code>lof</code></td><td rowspan="2"><code>base</code></td><td><a href="catalog/cn/lof/base/1d/index.json"><code>cn/lof/base</code></a></td><td>1d</td><td nowrap>2005&#8209;01&#8209;04</td><td>开高低收、<br>成交量/额、<br>前收、<br>涨跌停价</td><td nowrap>✅</td></tr>
 <tr><td><a href="catalog/cn/lof/base/1m/index.json"><code>cn/lof/base</code></a></td><td>1min</td><td nowrap>2005&#8209;01&#8209;04</td><td>开高低收、<br>成交量/额</td><td nowrap>✅</td></tr>
-<tr><td rowspan="2"><code>info</code></td><td><a href="catalog/cn/lof/info/weight/README.md"><code>cn/lof/info/weight</code></a></td><td>1d</td><td>—</td><td>LOF 投资组合占比（0～1 小数，占基金净资产）</td><td>—</td></tr>
-<tr><td><a href="catalog/cn/lof/info/holdings/README.md"><code>cn/lof/info/holdings</code></a></td><td>1d</td><td>—</td><td>LOF 实际持仓数量（占位）</td><td>—</td></tr>
+<tr><td rowspan="3"><code>info</code></td><td><a href="catalog/cn/lof/info/event/index.json"><code>cn/lof/info/event</code></a></td><td>1d</td><td nowrap>2005&#8209;01&#8209;01</td><td>上市/退市、拆合股、分红等事件</td><td nowrap>✅</td></tr>
+<tr><td><a href="catalog/cn/lof/info/weight/index.json"><code>cn/lof/info/weight</code></a></td><td>1d</td><td nowrap>2005&#8209;01&#8209;01</td><td>LOF 投资组合占比（0～1 小数，占基金净资产）</td><td nowrap>✅</td></tr>
+<tr><td><a href="catalog/cn/lof/info/holdings/index.json"><code>cn/lof/info/holdings</code></a></td><td>1d</td><td nowrap>2005&#8209;01&#8209;01</td><td>LOF 实际持仓数量</td><td nowrap>✅</td></tr>
 <tr><td rowspan="3"><code>index</code></td><td rowspan="2"><code>base</code></td><td><a href="catalog/cn/index/base/1d/index.json"><code>cn/index/base</code></a></td><td>1d</td><td nowrap>2005&#8209;01&#8209;04</td><td>开高低收、<br>成交量/额、<br>前收</td><td nowrap>✅</td></tr>
 <tr><td><a href="catalog/cn/index/base/1m/index.json"><code>cn/index/base</code></a></td><td>1min</td><td nowrap>2005&#8209;01&#8209;04</td><td>开高低收、<br>成交量/额</td><td nowrap>✅</td></tr>
-<tr><td><code>info</code></td><td><a href="catalog/cn/index/info/weight/README.md"><code>cn/index/info/weight</code></a></td><td>1d</td><td>—</td><td>指数成分证券及权重（0～1 小数，动态证券代码映射）</td><td>—</td></tr>
-<tr><td rowspan="2"><code>future</code></td><td rowspan="2"><code>base</code></td><td><a href="catalog/cn/future/base/1d/index.json"><code>cn/future/base</code></a></td><td>1d</td><td nowrap>2005&#8209;01&#8209;04</td><td>开高低收、<br>成交量/额、<br>前收、结算价、<br>前结算价、持仓量、<br>涨跌停价</td><td nowrap>✅</td></tr>
+<tr><td><code>info</code></td><td><a href="catalog/cn/index/info/weight/index.json"><code>cn/index/info/weight</code></a></td><td>1d</td><td nowrap>2005&#8209;01&#8209;01</td><td>指数成分证券及权重（0～1 小数，动态证券代码映射）</td><td nowrap>✅</td></tr>
+<tr><td rowspan="3"><code>future</code></td><td rowspan="2"><code>base</code></td><td><a href="catalog/cn/future/base/1d/index.json"><code>cn/future/base</code></a></td><td>1d</td><td nowrap>2005&#8209;01&#8209;04</td><td>开高低收、<br>成交量/额、<br>前收、结算价、<br>前结算价、持仓量、<br>涨跌停价</td><td nowrap>✅</td></tr>
 <tr><td><a href="catalog/cn/future/base/1m/index.json"><code>cn/future/base</code></a></td><td>1min</td><td nowrap>2010&#8209;01&#8209;04</td><td>开高低收、<br>成交量/额、<br>持仓量</td><td nowrap>✅</td></tr>
+<tr><td><code>info</code></td><td><a href="catalog/cn/future/info/event/index.json"><code>cn/future/info/event</code></a></td><td>1d</td><td nowrap>2005&#8209;01&#8209;01</td><td>期货合约上市/退市等事件</td><td nowrap>✅</td></tr>
 </tbody>
 </table>
 
