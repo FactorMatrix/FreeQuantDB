@@ -18,8 +18,7 @@ def client():
 
 
 def sync(
-    dataset,
-    frequency=None,
+    scope,
     start_date=None,
     end_date=None,
     *,
@@ -34,8 +33,7 @@ def sync(
     result = connection.call(
         "sync",
         {
-            "dataset": dataset,
-            "frequency": frequency,
+            "scope": scope,
             "start_date": start_date,
             "end_date": end_date,
             "year": year,
@@ -53,19 +51,29 @@ def update(source=None):
     return refresh(source)
 
 
-def get_price(instruments=None, start_date=None, end_date=None, **options):
-    """Read verified local market data through the SDK query contract."""
+def get_price(
+    instruments=None,
+    start_date=None,
+    end_date=None,
+    *,
+    scope="cn/stock/base/1d",
+    adjust_type="none",
+    limit=None,
+    offset=0,
+    **options,
+):
+    """Convenience reader for local market price bars; delegates directly to load(scope, ...)."""
     from .query import load
-    from .schema.assets import DEFAULT_DATASET
 
-    dataset = options.pop("dataset", DEFAULT_DATASET)
-    frequency = options.pop("frequency", "1d")
-    adjust = options.pop("adjust_type", "none")
-    limit, offset = options.pop("limit", None), options.pop("offset", 0)
-    if len(dataset.split("/")) == 3:
-        dataset = f"{dataset}/{frequency}"
-    frame = load(dataset, start_date, end_date, instruments=instruments,
-                 adjust=adjust, auto_download=False, **options)
+    frame = load(
+        scope,
+        start_date,
+        end_date,
+        instruments=instruments,
+        adjust=adjust_type,
+        auto_download=False,
+        **options,
+    )
     return frame.iloc[offset:None if limit is None else offset + limit].reset_index(drop=True)
 
 
@@ -75,8 +83,8 @@ class Report(dict):
         return self["summary"]
 
 
-def check(dataset, frequency=None, **options):
-    return Report(client().call("check", {"dataset": dataset, "frequency": frequency, **options}))
+def check(scope, **options):
+    return Report(client().call("check", {"scope": scope, **options}))
 
 
 def repair(report, dry_run=True, background=False, timeout=300):
@@ -89,13 +97,12 @@ def register_dataset(descriptor):
     return client().call("register", descriptor.to_dict() if hasattr(descriptor, "to_dict") else descriptor)
 
 
-def get_schema(dataset, frequency=None, *, data_dir=None, physical_types=None):
-    """Query the structured schema.json v1 definition for a dataset via the Java backend."""
+def get_schema(scope, *, data_dir=None, physical_types=None):
+    """Query the structured schema.json v1 definition for a dataset scope via the Java backend."""
     import json
     from pathlib import Path
     from .backend.spring import manage
 
-    scope = f"{dataset}/{frequency}" if frequency else dataset
     root = Path(data_dir).expanduser().resolve() if data_dir else client().config.root
     index_path = root / "catalog" / scope / "index.json"
     fields = []
@@ -113,18 +120,15 @@ def add_source(source):
     return client().call("source", {"source": str(source)})
 
 
-def subscribe(dataset=None, frequency=None, *, interval=None, download=False, **options):
-    """Save a catalog check or opt into downloads in the shared background."""
-    return client().call(
-        "subscribe",
-        {
-            "dataset": dataset,
-            "frequency": frequency,
-            **({"interval": interval} if interval is not None else {}),
-            "download": download,
-            **options,
-        },
-    )
+def subscribe(scope=None, *, interval=None, download=False, **options):
+    """Save a catalog check or opt into downloads for a canonical scope in the shared background."""
+    payload = {
+        **({"scope": scope} if scope is not None else {}),
+        **({"interval": interval} if interval is not None else {}),
+        "download": download,
+        **options,
+    }
+    return client().call("subscribe", payload)
 
 
 def datasets():

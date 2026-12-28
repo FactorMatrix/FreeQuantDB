@@ -138,7 +138,8 @@ def exercise(root, report):
             "Synthetic publication did not produce two day packages",
         )
         fields, symbols = ["close", "volume"], ["000100.SZ", "600000.SH"]
-        queried = fqdb.load(schema.id, instruments=symbols, start=days[0], end=days[-1], fields=fields)
+        scope = f"{schema.id}/1d"
+        queried = fqdb.load(scope, instruments=symbols, start=days[0], end=days[-1], fields=fields)
         require(queried.shape == (4, 2), "Installed query returned an unexpected frame")
         require(queried.attrs["synthetic"], "Query lost explicit synthetic provenance")
         require(client.endpoint() is None, "Finite SDK operations started a background service")
@@ -165,7 +166,7 @@ def exercise(root, report):
         imported_owner = client.endpoint()
         require(imported_owner is not None, "Ordinary Python import did not start the background")
         require(fqdb.register_dataset(schema)["id"] == schema.id, "Registration failed")
-        checked = fqdb.check(schema.id, "1d", start_date=days[0], end_date=days[-1], deep=True)
+        checked = fqdb.check(scope, start_date=days[0], end_date=days[-1], deep=True)
         require(checked.summary["file_verified"] == 2, "Deep check did not verify both files")
         require(checked.summary["anomalies"] == 0, "Deep check reported synthetic file anomalies")
         gateway = subprocess.run(

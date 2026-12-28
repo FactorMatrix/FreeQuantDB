@@ -10,7 +10,7 @@ from .upgrade import handle_update
 
 def _scope_args(parser, *, subscription=False):
     dataset = {"nargs": "?"} if subscription else {}
-    parser.add_argument("dataset", help="Catalog path such as cn/stock/base/1d or cn/stock/base/1m", **dataset)
+    parser.add_argument("scope", help="Catalog scope path such as cn/stock/base/1d or cn/stock/base/1m", **dataset)
     parser.add_argument("--start-date")
     parser.add_argument("--end-date")
     if not subscription:

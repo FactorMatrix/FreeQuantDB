@@ -14,14 +14,6 @@ def _format(version, frequencies):
     return manage("schema.version", {"version": version, "frequencies": frequencies})
 
 
-@lru_cache(maxsize=128)
-def _frequency(active, daily, frequencies=(), requested=None):
-    args = {"active": active, "daily": daily}
-    if frequencies or requested is not None:
-        args.update(frequencies=frequencies, requested=requested)
-    return manage("schema.frequency", args)
-
-
 @dataclass
 class Dataset:
     id: str
@@ -44,7 +36,6 @@ class Dataset:
     sessions: dict = field(default_factory=dict)
     format_version: int = 2
     frequency_fields: dict[str, dict[str, str]] = field(default_factory=dict)
-    active_frequency: str = ""
     units_confirmed: bool = False
 
     def __post_init__(self):
@@ -81,22 +72,29 @@ class Dataset:
         return dataset_parts(self.id)[2]
 
     def fields_for(self, frequency):
-        current = _frequency(self.active_frequency, False, tuple(self.frequencies), frequency)
+        if frequency not in self.frequencies:
+            raise ValueError(f"Frequency not declared in dataset: {frequency}")
         from .market import market_fields
 
-        if frequency == current:
+        if frequency in self.frequency_fields:
+            return dict(self.frequency_fields[frequency])
+        if frequency == self._current_frequency():
             return dict(self.fields)
-        return dict(self.frequency_fields.get(frequency) or market_fields(frequency, asset=self.asset))
+        return dict(market_fields(frequency, asset=self.asset))
 
     def _current_frequency(self):
-        return _frequency(self.active_frequency, False, tuple(self.frequencies))
+        if "datetime" in self.primary_key and "1m" in self.frequencies:
+            return "1m"
+        if "trading_date" in self.primary_key and "1d" in self.frequencies:
+            return "1d"
+        return self.frequencies[0]
 
     def for_frequency(self, frequency):
         fields = self.fields_for(frequency)
         from .market import market_primary_key
 
         return replace(
-            self, fields=fields, primary_key=market_primary_key(frequency), active_frequency=frequency,
+            self, fields=fields, primary_key=market_primary_key(frequency),
             frequency_fields=self.frequency_fields | {self._current_frequency(): self.fields},
         )
 
@@ -120,7 +118,4 @@ class Dataset:
                        frequency_fields=self.frequency_fields | {frequency: variant})
 
     def to_dict(self):
-        result = asdict(self)
-        if not self.active_frequency:
-            result.pop("active_frequency")
-        return result
+        return asdict(self)

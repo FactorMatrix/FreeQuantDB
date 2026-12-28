@@ -38,7 +38,7 @@ class Publisher:
                 codec.source(schema, frames)
                 return {}
             if request["action"] == "verify":
-                self.verify_seed(Entry(**request["entry"]))
+                self.verify_seed(Entry.from_dict(request["entry"]))
                 return {}
             raise ValueError("Unknown publication callback")
 

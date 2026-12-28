@@ -281,19 +281,10 @@ public class RegistryStorage implements DatasetRegistryApi {
         return true;
     }
 
-    @SuppressWarnings("unchecked")
     private Map<String, Object> row(java.sql.ResultSet rows) throws SQLException, JsonProcessingException {
         var result = new LinkedHashMap<String, Object>();
-        Object id = rows.getObject("id");
-        Object parsedBody = mapper.readValue(rows.getString("body"), Object.class);
-        if (parsedBody instanceof Map<?, ?> raw && id instanceof String scope && !"catalog".equals(scope)
-                && raw.get("scope") == null) {
-            var migrated = new LinkedHashMap<String, Object>((Map<String, Object>) raw);
-            migrated.put("scope", scope);
-            parsedBody = migrated;
-        }
-        result.put("id", id);
-        result.put("body", parsedBody);
+        result.put("id", rows.getObject("id"));
+        result.put("body", mapper.readValue(rows.getString("body"), Object.class));
         result.put("next_run", rows.getObject("next_run"));
         return result;
     }

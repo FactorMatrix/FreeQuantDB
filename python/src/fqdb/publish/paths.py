@@ -12,11 +12,11 @@ from ..util import _native_file, safe_path
 
 
 def immutable_file(root, entry):
-    return safe_path(Path(root), f".state/history/{entry.info_hash}/{Path(entry.file).name}")
+    return safe_path(Path(root), f".state/history/{entry.storage_id}/{Path(entry.file).name}")
 
 
 def immutable_metadata(root, entry):
-    return safe_path(Path(root), f".state/history/{entry.info_hash}/{Path(entry.file).name}.btmeta")
+    return safe_path(Path(root), f".state/history/{entry.storage_id}/{Path(entry.file).name}.btmeta")
 
 
 def current_hash(root, entry):
@@ -27,7 +27,7 @@ def current_hash(root, entry):
 
 
 def resolve_file(root, entry, *, immutable=False):
-    if immutable or current_hash(root, entry) != entry.info_hash:
+    if immutable or current_hash(root, entry) != entry.storage_id:
         return immutable_file(root, entry)
     # An active file must not fall back to a history copy when damaged/missing.
     return safe_path(Path(root), entry.file)

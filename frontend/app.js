@@ -14,7 +14,7 @@ mountWorkbench($("#fqdb-workbench"));
 
 const state = shallowReactive({
   summary: null,
-  selection: { dataset: "", frequency: "" },
+  selection: { scope: "" },
   start: "",
   end: "",
   page: "overview",
@@ -338,20 +338,12 @@ function defaultRange(row) {
   state.start = start;
   state.end = end;
 }
-function setSelection(dataset, frequency, scope) {
-  const row = state.summary?.datasets.find((r) =>
-    (scope && r.scope === scope)
-    || (dataset && r.scope === dataset)
-    || ((r.dataset || r.scope) === dataset && (!frequency || (r.frequency || "") === frequency)),
-  );
+function setSelection(scopeOrDataset, _unused, explicitScope) {
+  const target = explicitScope || scopeOrDataset;
+  const row = state.summary?.datasets.find((r) => r.scope === target);
   if (!row) return;
-  const nextDataset = row.dataset || row.scope;
-  const nextFreq = row.frequency || "";
-  const changed =
-    row.scope !== state.selection.scope ||
-    nextDataset !== state.selection.dataset ||
-    nextFreq !== state.selection.frequency;
-  state.selection = { dataset: nextDataset, frequency: nextFreq, scope: row.scope };
+  const changed = row.scope !== state.selection.scope;
+  state.selection = { scope: row.scope };
   if (changed) {
     defaultRange(row);
     state.queryIds = null;
@@ -367,21 +359,14 @@ function setRange(start, end) {
 }
 function acceptSummary(data) {
   state.summary = data;
-  if (
-    !data.datasets.some(
-      (r) =>
-        (state.selection.scope && r.scope === state.selection.scope) ||
-        (r.dataset === state.selection.dataset &&
-          (r.frequency || "") === (state.selection.frequency || "")),
-    )
-  ) {
+  if (!data.datasets.some((r) => state.selection.scope && r.scope === state.selection.scope)) {
     const row =
       data.datasets.find((r) => r.local) ||
       data.datasets.find((r) => r.published) ||
       data.datasets[0];
-    if (row) setSelection(row.dataset || row.scope, row.frequency || "", row.scope);
+    if (row) setSelection(row.scope);
     else {
-      state.selection = { dataset: "", frequency: "", scope: "" };
+      state.selection = { scope: "" };
       setRange("", "");
     }
   }
@@ -518,7 +503,7 @@ async function pollSummary() {
   }
 }
 function navigate(page, values = {}) {
-  if (values.scope || values.dataset) setSelection(values.dataset, values.frequency, values.scope);
+  if (values.scope) setSelection(values.scope);
   const query = params({ ...selection(), ...values }).toString();
   const hash = "#/" + page + (query ? "?" + query : "");
   if (location.hash === hash) render();
@@ -551,12 +536,8 @@ async function render() {
   state.lastHash = location.hash;
   if (changedRoute && state.page === "detail")
     state.detailTab = parsed.searchParams.get("tab") === "fields" ? "fields" : "coverage";
-  if (changedRoute && (parsed.searchParams.get("scope") || parsed.searchParams.get("dataset")))
-    setSelection(
-      parsed.searchParams.get("dataset"),
-      parsed.searchParams.get("frequency"),
-      parsed.searchParams.get("scope"),
-    );
+  if (changedRoute && parsed.searchParams.get("scope"))
+    setSelection(parsed.searchParams.get("scope"));
   if (changedRoute && parsed.searchParams.get("year"))
     state.year = parsed.searchParams.get("year");
   if (changedRoute && parsed.searchParams.get("month"))
@@ -639,7 +620,7 @@ async function render() {
       summaryRenderPending = false;
       postponeOverviewPoll();
     }
-    if (!state.selection.dataset && state.page === "detail")
+    if (!state.selection.scope && state.page === "detail")
       renderMarkup(view, empty(
         "本地目录没有数据集",
         "更新磁力链接，或将数据集索引和包说明放入本地 catalog。",

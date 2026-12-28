@@ -29,9 +29,9 @@ class Store:
         if required:
             raise FQDBError(f"Unregistered dataset: {id}")
 
-    def schema(self, dataset):
-        identity = manage("sdk.schema_id", {"root": str(self.root), "dataset": dataset})
-        return wait_native_job("sdk.schema", {"root": str(self.root), "dataset": identity})["value"]
+    def schema(self, scope):
+        identity = manage("sdk.schema_id", {"root": str(self.root), "scope": scope})
+        return wait_native_job("sdk.schema", {"root": str(self.root), "scope": identity})["value"]
 
     def register(self, dataset):
         from fqdb.schema.assets import symbol_overrides
@@ -42,18 +42,18 @@ class Store:
     def register_default(self, dataset):
         return self._storage("registry.register_default", id=dataset.id, body=dataset.to_dict())
 
-    def entries(self, dataset=None, frequency=None, start_date=None, end_date=None, latest=True):
+    def entries(self, scope=None, start_date=None, end_date=None, latest=True):
         from fqdb.catalog.models import Entry
-        rows = self._storage("inventory.entries", dataset=dataset, frequency=frequency,
+        rows = self._storage("inventory.entries", scope=scope,
                              first=start_date, last=end_date, latest=latest)
-        return [Entry(**row) for row in rows]
+        return [Entry.from_dict(row) for row in rows]
 
     def tasks(self):
         return self._storage("storage.task_list")
 
-    def active(self, dataset=None, frequency=None, start_date=None, end_date=None):
+    def active(self, scope=None, start_date=None, end_date=None):
         import json
         from fqdb.catalog.models import Entry
-        rows = self._storage("inventory.active", dataset=dataset, frequency=frequency,
+        rows = self._storage("inventory.active", scope=scope,
                              first=start_date, last=end_date)
-        return [(Entry(**json.loads(row["body"])), row) for row in rows]
+        return [(Entry.from_dict(json.loads(row["body"])), row) for row in rows]

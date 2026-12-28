@@ -1,4 +1,4 @@
-"""Range-based SDK for fetching packages and reading local market data."""
+"""Range-based SDK for fetching packages and reading local datasets by canonical scope."""
 
 from __future__ import annotations
 
@@ -19,8 +19,6 @@ from fqdb.backend.spring import manage, wait_native_job
 from fqdb.config import Config
 from fqdb.catalog.magnet import default_catalog_source
 from fqdb.catalog.remote import source_root
-from fqdb.schema.assets import MARKET_CONTRACTS, symbol_overrides
-from fqdb.schema.registry import base_dataset
 from fqdb.service.client import Client
 from fqdb.util import day
 
@@ -30,8 +28,8 @@ def _store(data_dir=None):
     return Store(config.root, check_available=config.check_available)
 
 
-def register_alias(name, dataset, frequency, *, data_dir=None):
-    value = {"name": name if isinstance(name, str) else None, "dataset": dataset, "frequency": frequency}
+def register_alias(name, scope, *, data_dir=None):
+    value = {"name": name if isinstance(name, str) else None, "scope": scope}
     manage("sdk.aliasName", {"name": value["name"]})
     store = _store(data_dir)
     return manage("sdk.register_alias", value | {"root": str(store.root)})
@@ -41,16 +39,16 @@ def list_datasets(*, data_dir=None):
     return wait_native_job("sdk.datasets", {"root": str(_store(data_dir).root)})["value"]
 
 
-def dataset_schema(dataset, *, data_dir=None):
+def dataset_schema(scope, *, data_dir=None):
     store = _store(data_dir)
-    identity = manage("sdk.schema_id", {"root": str(store.root), "dataset": dataset})
-    return wait_native_job("sdk.schema", {"root": str(store.root), "dataset": identity})["value"]
+    identity = manage("sdk.schema_id", {"root": str(store.root), "scope": scope})
+    return wait_native_job("sdk.schema", {"root": str(store.root), "scope": identity})["value"]
 
 
-def _options(dataset, timeout, *, background=False, auto=True, partial=False):
+def _options(scope, timeout, *, background=False, auto=True, partial=False):
     # Marshal unsupported Python objects and non-finite numbers as JSON-safe input.
     return manage("sdk.options", {
-        "dataset": dataset if isinstance(dataset, str) else None,
+        "dataset": scope if isinstance(scope, str) else None,
         "timeout": None if timeout is None else str(timeout) if type(timeout) in (int, float) else False,
         "background": background if type(background) is bool else None,
         "auto": auto if type(auto) is bool else None,
@@ -58,38 +56,25 @@ def _options(dataset, timeout, *, background=False, auto=True, partial=False):
     })
 
 
-def _request(store, dataset, start, end):
-    name = dataset if isinstance(dataset, str) else None
+def _request(store, scope, start, end):
+    name = scope if isinstance(scope, str) else None
     return manage("sdk.resolve_request", {
-        "root": str(store.root), "dataset": name,
+        "root": str(store.root), "scope": name,
         "start": day(start) if start is not None else None,
         "end": day(end) if end is not None else None,
     })
 
 
 def _arguments(store, request, instruments, *, fields=None, factos=None, adjust="none", start_time=None, end_time=None):
-    # Caller-supplied Python market registries are extensions to the built-in Java contracts.
-    overrides = symbol_overrides()
-    fallback = None
-    parts = request["dataset"].split("/") if isinstance(request.get("dataset"), str) else []
-    if len(parts) == 3:
-        market, asset, kind = parts
-        if (
-            f"{market}/{asset}" in overrides
-            and market in MARKET_CONTRACTS
-            and asset in MARKET_CONTRACTS[market].assets
-            and kind in MARKET_CONTRACTS[market].assets[asset].data_types
-        ):
-            fallback = base_dataset(asset, market=market).to_dict()
     def timestamp(value):
         return pd.Timestamp(value).isoformat() if value is not None else None
     return {
         "root": str(store.root), "primary": source_root(default_catalog_source()),
-        "dataset": request["dataset"], "frequency": request["frequency"],
+        "scope": request["scope"],
         "start_date": request["start"], "end_date": request["end"], "instruments": _wire_names(instruments),
         "fields": _wire_names(fields), "factos": _wire_names(factos),
         "adjust": adjust if isinstance(adjust, str) else None,
-        "startTime": timestamp(start_time), "endTime": timestamp(end_time), "patterns": overrides, "fallback": fallback,
+        "startTime": timestamp(start_time), "endTime": timestamp(end_time),
     }
 
 
@@ -101,15 +86,15 @@ def _fetch(store, request, timeout, *, background=False, require_complete=False)
     })["value"]
 
 
-def download(dataset, start=None, end=None, *, instruments=None, data_dir=None, background=False, timeout=None):
-    """Fetch the published packages needed for an inclusive range (daily by default).
+def download(scope, start=None, end=None, *, instruments=None, data_dir=None, background=False, timeout=None):
+    """Fetch the published packages needed for an inclusive range of a canonical scope.
 
     BT packages contain all instruments for each period. A string or list selects
     valid instrument codes without changing the bytes of the shared packages.
     """
-    _options(dataset, timeout, background=background)
+    _options(scope, timeout, background=background)
     store = _store(data_dir)
-    request = _request(store, dataset, start, end)
+    request = _request(store, scope, start, end)
     result = wait_native_job("sdk.download", _arguments(store, request, instruments) | {"auto": True})
     if result.get("fetch"):
         return _fetch(store, request, timeout, background=background)
@@ -117,19 +102,21 @@ def download(dataset, start=None, end=None, *, instruments=None, data_dir=None, 
 
 
 def load(
-    dataset, start=None, end=None, *, instruments=None, factos=None, fields=None, data_dir=None,
+    scope, start=None, end=None, *, instruments=None, factos=None, fields=None, data_dir=None,
     adjust="none", allow_partial=False, start_time=None, end_time=None, auto_download=True, timeout=None,
 ):
-    """Read catalog or registered market data, fetching missing packages as needed.
+    """Read catalog or registered dataset data by canonical scope, fetching missing packages as needed.
 
-    The path can include its frequency (e.g. cn/stock/base/1m). Omit instruments
-    for all rows, or supply one code or a list. Omit factos for all columns, or
-    pass a field name or list to keep those fields after the instrument and time
-    columns. fields requests an exact projection. auto_download=False reads offline.
+    Supply the full dataset scope (e.g. cn/stock/base/1d, cn/stock/base/1m,
+    cn/stock/info/event, crypto/binance/spot/base/1m) or a registered alias.
+    Omit instruments for all rows, or supply one code or a list. Omit factos
+    for all columns, or pass a field name or list to keep those fields after the
+    instrument and time columns. fields requests an exact projection.
+    auto_download=False reads offline.
     """
-    _options(dataset, timeout, auto=auto_download, partial=allow_partial)
+    _options(scope, timeout, auto=auto_download, partial=allow_partial)
     store = _store(data_dir)
-    request = _request(store, dataset, start, end)
+    request = _request(store, scope, start, end)
     args = _arguments(store, request, instruments, fields=fields, factos=factos, adjust=adjust,
                       start_time=start_time, end_time=end_time)
     staging_dir = store.root / ".state/tmp"

@@ -175,15 +175,14 @@ export function overview(ctx) {
     }
     bindDatasetLinks(ctx, area);
     if (focused && !focused.isConnected) {
-      $$('[data-open-dataset]', area).find(({ dataset }) => dataset.openDataset === focused.dataset.openDataset &&
-        dataset.frequency === focused.dataset.frequency)?.focus({ preventScroll: true });
+      $$('[data-open-dataset]', area).find(({ dataset }) => dataset.openDataset === focused.dataset.openDataset)?.focus({ preventScroll: true });
     }
     displayedDatasets = nextDatasets;
   }
   bindDailyMissing(view, datasets, missingScopes);
   $$("[data-go]", view).forEach((button) => (button.onclick = () => {
     const { go, status } = button.dataset;
-    if (go === "jobs") ctx.navigate(go, { dataset: "", frequency: "", status });
+    if (go === "jobs") ctx.navigate(go, { scope: "", status });
     else ctx.navigate(go);
   }));
   const refreshCoverage = bindOverviewCoverage(ctx, $("#overview-coverage", view));

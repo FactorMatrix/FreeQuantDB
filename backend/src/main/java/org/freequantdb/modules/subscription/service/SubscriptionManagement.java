@@ -65,9 +65,18 @@ public class SubscriptionManagement {
         return Boolean.TRUE.equals(body.getOrDefault("enabled", true));
     }
 
-    private static boolean downloads(Map<String, Object> body) {
+    private static boolean downloads(String id, Map<String, Object> body) {
         return Boolean.TRUE.equals(body.get("download"))
-                && body.get("scope") instanceof String s && !s.isEmpty();
+                && ((body.get("scope") instanceof String s && !s.isEmpty())
+                        || (id != null && !id.isEmpty() && !"catalog".equals(id)));
+    }
+
+    private static Map<String, Object> withScope(String id, Map<String, Object> body) {
+        if (body.get("scope") instanceof String s && !s.isEmpty()) return body;
+        if (id == null || id.isEmpty() || "catalog".equals(id)) return body;
+        var copy = new LinkedHashMap<>(body);
+        copy.put("scope", id);
+        return copy;
     }
 
     Selection select(Map<String, Object> options) {
@@ -111,11 +120,12 @@ public class SubscriptionManagement {
         List<Map<String, Object>> downloads = new ArrayList<>();
         Set<String> jobs = new LinkedHashSet<>();
         for (Map<String, Object> row : rows) {
+            String identity = (String) row.get("id");
             Map<String, Object> body = fields(row.get("body"));
             if (!enabled(body)) continue;
-            if (pending.contains(row.get("id"))) {
-                resumed.add((String)row.get("id"));
-                if (downloads(body)) downloads.add(body);
+            if (pending.contains(identity)) {
+                resumed.add(identity);
+                if (downloads(identity, body)) downloads.add(withScope(identity, body));
             }
             if (body.get("running_job") instanceof String job && !job.isEmpty()) jobs.add(job);
         }
@@ -136,8 +146,8 @@ public class SubscriptionManagement {
             Map<String, Object> body = current(row, generations.get(identity));
             if (body == null) continue;
             int offset = count++;
-            if (download && downloads(body)) {
-                downloads.add(new Download(identity, offset, body));
+            if (download && downloads(identity, body)) {
+                downloads.add(new Download(identity, offset, withScope(identity, body)));
             }
         }
         return new Checks(count, downloads);

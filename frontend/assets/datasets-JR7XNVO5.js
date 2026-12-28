@@ -1,4 +1,4 @@
-import{b as at}from"./chunk-UN3DCJJW.js";import{a as lt}from"./chunk-NNSAEIQS.js";import{a as st,b as ot}from"./chunk-HKMVOGBG.js";import{a as nt}from"./chunk-2EH4WCY6.js";import"./chunk-VYSMIGTA.js";import{C as et,D as B,a as n,b as y,c as p,d as _,e as R,g as U,h as W,j as v,k as X,l as Y,m as H,o as Z,t as x,u as tt}from"./chunk-ZRJ2IIVE.js";var ct=`<div class="dataset-transfer-actions">
+import{b as at}from"./chunk-UN3DCJJW.js";import{a as lt}from"./chunk-NNSAEIQS.js";import{a as st,b as ot}from"./chunk-HKMVOGBG.js";import{a as nt}from"./chunk-3E7WUSHZ.js";import"./chunk-VYSMIGTA.js";import{C as et,D as B,a as n,b as y,c as p,d as _,e as R,g as U,h as W,j as v,k as X,l as Y,m as H,o as Z,t as x,u as tt}from"./chunk-ZRJ2IIVE.js";var ct=`<div class="dataset-transfer-actions">
   <button type="button" class="button" data-delete-local aria-label="\u5220\u9664\u672C\u5730\u6570\u636E" aria-haspopup="dialog"
     aria-controls="delete-local-dialog" hidden>\u5220\u9664</button>
   <button type="button" class="button" data-subscribe aria-haspopup="dialog" aria-controls="subscription-editor">\u8BA2\u9605</button>

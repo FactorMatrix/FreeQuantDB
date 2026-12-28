@@ -19,16 +19,16 @@ def list_sources():
     return Config().read()["sources"]
 
 
-def entries(dataset=None, frequency=None, start_date=None, end_date=None):
+def entries(scope=None, start_date=None, end_date=None):
     from ..util import day
 
     from fqdb.backend.spring import manage
 
     packages = scan()["packages"]
     selected = manage("catalog.entries", {
-        "dataset": dataset or None, "frequency": frequency or None, "first": day(start_date) if start_date else None,
+        "scope": scope or None, "first": day(start_date) if start_date else None,
         "last": day(end_date) if end_date else None,
-        "packages": [{k: p[k] for k in ("dataset", "frequency", "start_date", "end_date")} for p in packages],
+        "packages": [{k: p.get(k) for k in ("scope", "start_date", "end_date")} for p in packages],
     })
     return [packages[i] for i in selected]
 

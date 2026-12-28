@@ -70,12 +70,10 @@ def _publish(client, args):
     from ..publish.publisher import Publisher
 
     publisher = Publisher(Store(client.config.root, check_available=client.config.check_available))
-    scope = args.pop("scope", None) or args["dataset"]
-    if not args.get("frequency"):
-        parts = scope.split("/")
-        if len(parts) == 4:
-            args["dataset"] = "/".join(parts[:3])
-            args["frequency"] = parts[3]
+    scope = args.pop("scope")
+    parent, _, variant = scope.rpartition("/")
+    args["dataset"] = parent or scope
+    args["frequency"] = variant
     args["granularity"] = args["granularity"] or "day"
     aggregate = args.pop("aggregate")
     dates_file = args.pop("trading_dates_file")
@@ -142,7 +140,7 @@ def register(cli):
         "register", "Register a dataset description from a local JSON file", _register_dataset
     ).add_argument("descriptor")
     publish = cli.add("publish", "Validate and publish local data packages", _publish)
-    publish.add_argument("dataset", help="Catalog dataset path such as cn/stock/base/1d or cn/stock/base/1m")
+    publish.add_argument("scope", help="Catalog scope path such as cn/stock/base/1d or cn/stock/base/1m")
     publish.add_argument("input_path", nargs="?")
     publish.add_argument("--version", type=int, default=1)
     publish.add_argument(
