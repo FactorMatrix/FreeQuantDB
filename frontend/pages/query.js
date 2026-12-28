@@ -5,17 +5,18 @@ import { $, $$, esc, empty, num, options, pill, scopeLabel, table, jsonDetails }
 
 async function selectQueryData(ctx) {
   const selection = ctx.selection();
-  if (ctx.routeParams.has("dataset")) return ctx.api("dataset", selection);
+  if (ctx.routeParams.has("scope") || ctx.routeParams.has("dataset")) return ctx.api("dataset", selection);
   const rows = ctx.summary.datasets;
   const previous = ctx.state.querySelection;
-  if (previous && rows.some((row) => row.dataset === previous.dataset && row.frequency === previous.frequency))
+  if (previous && rows.some((row) => (previous.scope && row.scope === previous.scope) || (row.dataset === previous.dataset && (row.frequency || "") === (previous.frequency || ""))))
     return ctx.api("dataset", previous);
 
   // Prefer a dataset with readable records over an empty selection.
   const local = rows.filter((row) => row.local).sort((a, b) => Number(!!b.latest_local) - Number(!!a.latest_local));
   let fallback;
-  for (const { dataset, frequency } of local) {
-    const data = await ctx.api("dataset", { dataset, frequency });
+  for (const row of local) {
+    const req = { dataset: row.dataset || row.scope, frequency: row.frequency || "", scope: row.scope };
+    const data = await ctx.api("dataset", req);
     if (!ctx.live()) return;
     if (data.schema.query_supported && (data.summary.latest_local || data.schema.instrument_optional)) return data;
     if (!fallback || (!fallback.schema.query_supported && data.schema.query_supported)) fallback = data;
@@ -92,9 +93,11 @@ export async function query(ctx) {
     return;
   }
   if (!ctx.live()) return;
-  const { dataset, frequency, scope } = data.summary;
-  ctx.setSelection(dataset || scope, frequency || "", scope);
-  ctx.state.querySelection = { dataset: dataset || scope, frequency: frequency || "", scope };
+  const { scope } = data.summary;
+  const dataset = data.summary.dataset || scope;
+  const frequency = data.summary.frequency || "";
+  ctx.setSelection(dataset, frequency, scope);
+  ctx.state.querySelection = { dataset, frequency, scope };
   activeScope = scope;
   tree.select(scope);
   $("#query-scope", view).textContent = scopeLabel(data.summary);
@@ -184,8 +187,9 @@ export async function query(ctx) {
     updateQueryLink(selection, startDate, endDate);
     return {
       dataset,
-      instruments: ids,
       frequency,
+      scope,
+      instruments: ids,
       start_date: startDate,
       end_date: endDate,
       fields: selectedFields,
@@ -266,7 +270,7 @@ export async function query(ctx) {
       const url = URL.createObjectURL(await response.blob()),
         a = document.createElement("a");
       a.href = url;
-      a.download = `${dataset.replaceAll("/", "-")}-${frequency}.csv`;
+      a.download = `${(frequency ? `${dataset}-${frequency}` : dataset).replaceAll("/", "-")}.csv`;
       a.click();
       URL.revokeObjectURL(url);
     });

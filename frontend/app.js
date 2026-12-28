@@ -518,7 +518,7 @@ async function pollSummary() {
   }
 }
 function navigate(page, values = {}) {
-  if (values.dataset) setSelection(values.dataset, values.frequency);
+  if (values.scope || values.dataset) setSelection(values.dataset, values.frequency, values.scope);
   const query = params({ ...selection(), ...values }).toString();
   const hash = "#/" + page + (query ? "?" + query : "");
   if (location.hash === hash) render();
@@ -551,10 +551,11 @@ async function render() {
   state.lastHash = location.hash;
   if (changedRoute && state.page === "detail")
     state.detailTab = parsed.searchParams.get("tab") === "fields" ? "fields" : "coverage";
-  if (changedRoute && parsed.searchParams.get("dataset"))
+  if (changedRoute && (parsed.searchParams.get("scope") || parsed.searchParams.get("dataset")))
     setSelection(
       parsed.searchParams.get("dataset"),
       parsed.searchParams.get("frequency"),
+      parsed.searchParams.get("scope"),
     );
   if (changedRoute && parsed.searchParams.get("year"))
     state.year = parsed.searchParams.get("year");

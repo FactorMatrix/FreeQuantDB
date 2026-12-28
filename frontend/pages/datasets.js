@@ -69,7 +69,7 @@ function datasetRows(rows, selected) {
       <td><input type="checkbox" data-dataset-select="${esc(row.scope)}" ${selected.has(row.scope) ? "checked" : ""} aria-label="选择 ${esc(scopeLabel(row))}"></td>
       <td>${row.subscriptionOnly
         ? `<strong class="catalog-dataset-name">${esc(scopeLabel(row))}</strong>`
-        : `<button type="button" class="text-link catalog-dataset-name" data-open-dataset="${esc(row.dataset || row.scope)}" data-frequency="${esc(row.frequency || "")}" data-scope="${esc(row.scope)}">${esc(scopeLabel(row))}</button>`}
+        : `<button type="button" class="text-link catalog-dataset-name" data-open-dataset="${esc(row.dataset || row.scope)}" data-frequency="${esc(row.frequency || "")}" data-open-scope="${esc(row.scope)}">${esc(scopeLabel(row))}</button>`}
         <span class="cell-sub catalog-code">${esc(row.scope)}</span></td>
       <td>${pill(row.status, row.status === "no_peers" ? "等待节点" : undefined)}</td>
       <td><div class="catalog-row-coverage">${row.published > 0 ? `<progress max="${row.published}" value="${row.local}" aria-label="本地数据包占目录数据包"></progress>` : ""}<span>${num(row.local)} / ${num(row.published)}</span></div></td>
@@ -190,7 +190,7 @@ export async function datasets(ctx) {
   }
 
   function paintActions() {
-    for (const element of $$("[data-scope]", list)) {
+    for (const element of $$("tr[data-scope]", list)) {
       const scope = element.dataset.scope;
       const plan = subscriptions.get(scope);
       updateSubscribeButton($("[data-subscribe]", element), plan);
@@ -244,8 +244,9 @@ export async function datasets(ctx) {
           const existing = subscriptions.get(row.scope)?.body;
           await ctx.act("subscribe", {
             ...(existing || {}),
-            dataset: row.dataset,
-            frequency: row.frequency,
+            dataset: row.dataset || row.scope,
+            frequency: row.frequency || "",
+            scope: row.scope,
             enabled: true,
             download: existing?.download ?? true,
             interval: existing?.interval ?? 10800,

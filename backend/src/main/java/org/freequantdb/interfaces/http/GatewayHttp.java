@@ -611,9 +611,10 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
         String scope;
         if (params.get("scope") instanceof String rawScope && !rawScope.isBlank()) {
             scope = org.freequantdb.modules.catalog.model.CatalogManifest.validateScope(rawScope);
-        } else if (params.keySet().equals(Set.of("dataset","frequency"))) {
+        } else if (params.get("dataset") instanceof String rawDataset && !rawDataset.isBlank()) {
             String f = java.util.Objects.toString(params.get("frequency"), "");
-            scope = f.isEmpty() ? java.util.Objects.toString(params.get("dataset"), "") : params.get("dataset") + "/" + f;
+            scope = org.freequantdb.modules.catalog.model.CatalogManifest.validateScope(
+                    f.isEmpty() ? rawDataset : rawDataset + "/" + f);
         } else {
             throw new IllegalArgumentException("Expected scope or dataset and frequency");
         }
