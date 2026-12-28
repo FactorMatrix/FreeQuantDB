@@ -13,7 +13,7 @@ import org.freequantdb.modules.catalog.service.ScopeBounds;
 import org.freequantdb.modules.market.service.MarketDefinitions;
 import org.freequantdb.modules.query.vo.MarketRegistryView;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
-import org.freequantdb.modules.storage.repository.RegistryStorage;
+import org.freequantdb.modules.storage.api.DatasetRegistryApi;
 
 import static org.freequantdb.modules.catalog.model.CatalogManifest.require;
 import static org.freequantdb.modules.catalog.service.CatalogPresentation.object;
@@ -41,7 +41,7 @@ public class PublicationWriter {
     private final PublicationRelease release;
     private final PublicationSources sources;
     private final PublicationPolicy policy;
-    private final RegistryStorage registry;
+    private final DatasetRegistryApi registry;
     private final MarketDefinitions definitions;
     private final MarketRegistryView contracts;
     private final AsyncOperations jobs;
@@ -53,7 +53,7 @@ public class PublicationWriter {
             PublicationRelease release,
             PublicationSources sources,
             PublicationPolicy policy,
-            RegistryStorage registry,
+            DatasetRegistryApi registry,
             MarketDefinitions definitions,
             MarketRegistryView contracts,
             AsyncOperations jobs) {

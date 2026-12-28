@@ -7,8 +7,8 @@ import org.freequantdb.modules.storage.service.SnapshotFiles;
 import org.freequantdb.infrastructure.metainfo.TorrentValidation;
 import org.freequantdb.common.SdkOperation;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
-import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
-import org.freequantdb.modules.storage.repository.InventoryStorage;
+import org.freequantdb.modules.storage.api.InventoryReadApi;
+import org.freequantdb.modules.storage.api.InventoryWriteApi;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -30,10 +30,10 @@ import java.util.Set;
 @Service
 public class TransferStaging {
     private final AsyncOperations jobs;
-    private final InventoryQueryStorage inventory;
+    private final InventoryReadApi inventory;
     private final ObjectMapper mapper;
 
-    public TransferStaging(AsyncOperations jobs, InventoryQueryStorage inventory, ObjectMapper mapper) {
+    public TransferStaging(AsyncOperations jobs, InventoryReadApi inventory, ObjectMapper mapper) {
         this.jobs = jobs;
         this.inventory = inventory;
         this.mapper = mapper;
@@ -73,7 +73,7 @@ public class TransferStaging {
         }
         Path database = LocalFileEvidence.checked(root, ".state/state/index.sqlite3");
         Object active = Files.isRegularFile(database)
-                ? inventory.inventoryActiveHash(Map.of("path", database.toString(), "key", InventoryStorage.key(entry)))
+                ? inventory.inventoryActiveHash(Map.of("path", database.toString(), "key", InventoryWriteApi.key(entry)))
                 : null;
         Path source = identity.equals(active) ? SnapshotFiles.visible(root, entry) : immutable;
         boolean copied = Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS) && copyDetached(source, candidate);

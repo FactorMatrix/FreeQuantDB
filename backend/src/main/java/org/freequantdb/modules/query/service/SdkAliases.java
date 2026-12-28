@@ -8,7 +8,7 @@ import org.freequantdb.modules.catalog.service.LocalCatalogFiles;
 import org.freequantdb.modules.query.dto.SdkRequests;
 import org.freequantdb.modules.query.dto.SdkRequests.Alias;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
-import org.freequantdb.modules.storage.repository.RegistryStorage;
+import org.freequantdb.modules.storage.api.DatasetRegistryApi;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -22,10 +22,10 @@ import java.util.*;
 @Service
 public final class SdkAliases {
     private final ObjectMapper json;
-    private final RegistryStorage registry;
+    private final DatasetRegistryApi registry;
     private final LocalCatalogFiles catalog;
 
-    public SdkAliases(ObjectMapper json, RegistryStorage registry, LocalCatalogFiles catalog) {
+    public SdkAliases(ObjectMapper json, DatasetRegistryApi registry, LocalCatalogFiles catalog) {
         this.catalog = catalog;
         this.json = json;
         this.registry = registry;
@@ -61,9 +61,9 @@ public final class SdkAliases {
         } catch (IOException error) { throw new UncheckedIOException(error); }
     }
 
-    private static boolean registered(Path root, String id, String frequency) throws IOException {
+    private boolean registered(Path root, String id, String frequency) throws IOException {
         var db = LocalFileEvidence.checked(root,".state/state/index.sqlite3");
-        return RegistryStorage.declaresFrequency(db.toString(), id, frequency);
+        return registry.isFrequencyDeclared(db.toString(), id, frequency);
     }
 
     private static Path aliasFile(Path root) throws IOException {

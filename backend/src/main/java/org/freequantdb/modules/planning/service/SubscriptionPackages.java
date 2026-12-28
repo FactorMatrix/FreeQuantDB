@@ -8,11 +8,11 @@ import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.catalog.service.CatalogEnrollment;
 import org.freequantdb.modules.download.model.MagnetEntries;
 import org.freequantdb.modules.catalog.service.ScopeBounds;
-import org.freequantdb.modules.download.repository.TaskStorage;
+import org.freequantdb.modules.download.api.DownloadTaskApi;
 import org.freequantdb.modules.download.service.DownloadManagement;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
-import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
-import org.freequantdb.modules.storage.repository.RegistryStorage;
+import org.freequantdb.modules.storage.api.InventoryReadApi;
+import org.freequantdb.modules.storage.api.DatasetRegistryApi;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -29,16 +29,16 @@ import java.util.*;
 public class SubscriptionPackages {
     private final PackagePlans plans;
     private final CatalogEnrollment enrollment;
-    private final RegistryStorage registry;
-    private final InventoryQueryStorage inventory;
-    private final TaskStorage tasks;
+    private final DatasetRegistryApi registry;
+    private final InventoryReadApi inventory;
+    private final DownloadTaskApi tasks;
     private final LocalRangePlan ranges;
     private final MarketReadService parquet;
     private final AsyncOperations jobs;
     private final ObjectMapper mapper;
 
-    public SubscriptionPackages(PackagePlans plans, CatalogEnrollment enrollment, RegistryStorage registry,
-                               InventoryQueryStorage inventory, TaskStorage tasks, LocalRangePlan ranges,
+    public SubscriptionPackages(PackagePlans plans, CatalogEnrollment enrollment, DatasetRegistryApi registry,
+                               InventoryReadApi inventory, DownloadTaskApi tasks, LocalRangePlan ranges,
                                MarketReadService parquet, AsyncOperations jobs, ObjectMapper mapper) {
         this.plans = plans; this.enrollment = enrollment; this.registry = registry; this.inventory = inventory;
         this.tasks = tasks; this.ranges = ranges; this.parquet = parquet; this.jobs = jobs; this.mapper = mapper;

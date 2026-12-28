@@ -7,11 +7,12 @@ import org.freequantdb.modules.catalog.model.CatalogManifest;
 import org.freequantdb.infrastructure.filesystem.FileOperations;
 import org.freequantdb.infrastructure.torrent.TorrentSessions;
 import org.freequantdb.modules.catalog.service.CatalogPresentation;
-import org.freequantdb.modules.download.repository.TaskStorage;
+import org.freequantdb.modules.download.api.DownloadTaskApi;
 import org.freequantdb.modules.download.service.DownloadManagement;
 import org.freequantdb.modules.validation.service.ParquetEvidenceService;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
-import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
+import org.freequantdb.modules.storage.api.InventoryReadApi;
+import org.freequantdb.modules.storage.service.PackageEvidenceInspector;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
@@ -49,23 +50,25 @@ public final class CalendarEvidence {
     private static final List<String> MEASURED_RANGE = List.of("instruments", "data_days", "trading_days", "start_date", "end_date");
 
     private final ObjectMapper json;
-    private final InventoryQueryStorage inventory;
-    private final TaskStorage tasks;
+    private final InventoryReadApi inventory;
+    private final DownloadTaskApi tasks;
     private final TorrentSessions torrents;
     private final ParquetEvidenceService parquet;
+    private final PackageEvidenceInspector inspector;
     private final Map<FooterKey, Footer> footers = new LinkedHashMap<>(256, 0.75f, true) {
         @Override protected boolean removeEldestEntry(Map.Entry<FooterKey, Footer> eldest) {
             return size() > MAX_FOOTERS;
         }
     };
 
-    public CalendarEvidence(ObjectMapper json, InventoryQueryStorage inventory, TaskStorage tasks,
+    public CalendarEvidence(ObjectMapper json, InventoryReadApi inventory, DownloadTaskApi tasks,
                             TorrentSessions torrents, ParquetEvidenceService parquet) {
         this.json = json;
         this.inventory = inventory;
         this.tasks = tasks;
         this.torrents = torrents;
         this.parquet = parquet;
+        this.inspector = new PackageEvidenceInspector(json, parquet);
     }
 
     private record Contract(List<String> fields, String instrument, String time, Object kind) {}
@@ -78,76 +81,17 @@ public final class CalendarEvidence {
         static Observation invalid(String error) { return new Observation("invalid", Map.of(), error, List.of()); }
     }
 
-    /** Inspect the package for a catalog scan. A writable scan also stores verified evidence for later calendar reads. */
+    /** Inspect the package for a catalog scan via storage-owned {@link PackageEvidenceInspector}. */
     public Map<String, Object> inspectPackage(Path root, Map<String, Object> index, Map<String, Object> row,
-                                       boolean deep, boolean minute, boolean readonly, boolean fileStat, boolean absent) {
-        String relative = (String) row.get("file");
-        var expected = new LinkedHashMap<String, Object>();
-        STATS.forEach(k -> { if (row.containsKey(k)) expected.put(k, row.get(k)); });
-        expected.put("fields", index.get("fields"));
-        var facts = new LinkedHashMap<String, Object>();
-        facts.put("expected", expected);
-        facts.put("descriptor", row.get("path"));
-        facts.put("path", relative);
-        facts.put("magnet_error", row.get("magnet_error"));
-        var observed = new LinkedHashMap<String, Object>();
-        facts.put("observed", observed);
-        facts.put("read", "missing");
-        var result = new LinkedHashMap<>(row);
-        for (int attempt = 0; !absent && attempt < (readonly ? 2 : 1); attempt++) {
+                                              boolean deep, boolean minute, boolean readonly, boolean fileStat, boolean absent) {
+        var result = inspector.inspectPackage(root, index, row, deep, minute, readonly, fileStat, absent);
+        if (!readonly && !absent) {
             try {
-                Path file = LocalFileEvidence.readable(root, relative);
-                var stamp = LocalFileEvidence.stamp(file);
-                if (stamp == null) { observed.clear(); break; }
-                observed.put("size_bytes", jsonInteger(stamp.get(2).longValue()));
-                var contract = contract(index);
+                Path file = LocalFileEvidence.readable(root, (String) row.get("file"));
                 Path cache = LocalFileEvidence.checked(root, INSPECTIONS);
-                var previous = deep ? null : savedInspection(cache, relative, contract, stamp);
-                if (previous != null && previous.containsKey("coverage_error")
-                        && CatalogPresentation.object(previous, "observed").keySet().containsAll(Set.of("size_bytes", "fields", "rows"))) {
-                    observed.putAll(CatalogPresentation.object(previous, "observed"));
-                    facts.put("error", previous.get("coverage_error"));
-                } else {
-                    var bounds = CatalogManifest.bounds(row.get("period"));
-                    var value = ArchiveRowIndex.hasExplicitRowOrder(row)
-                            ? parquet.inspect(file, contract.fields(), contract.instrument(), contract.time(), deep,
-                                    deep && minute, bounds.start().toString(), bounds.end().toString(), row)
-                            : parquet.inspect(file, contract.fields(), contract.instrument(), contract.time(), deep,
-                                    deep && minute, bounds.start().toString(), bounds.end().toString());
-                    if (!stamp.equals(LocalFileEvidence.stamp(file))) {
-                        if (readonly && attempt == 0) continue;
-                        throw new IOException("Parquet changed while it was being checked");
-                    }
-                    observed.putAll(CatalogPresentation.object(value, "observed"));
-                    if (observed.get("rows") instanceof Number count) observed.put("rows", jsonInteger(count.longValue()));
-                    for (String key : MEASURED_RANGE)
-                        if (observed.get(key) instanceof Number count) observed.put(key, jsonInteger(count.longValue()));
-                    facts.put("error", value.get("coverage_error"));
-                    if (!readonly) {
-                        var evidence = new LinkedHashMap<>(value);
-                        evidence.put("observed", observed);
-                        evidence.put("fingerprint", fingerprint(contract, stamp));
-                        try {
-                            FileOperations.writeAtomic(cache.resolve(cacheName(relative)), json.writeValueAsBytes(evidence), false);
-                            synchronized (footers) { footers.remove(new FooterKey(file, contract, new Inspections(cache))); }
-                        } catch (IOException ignored) { /* A read-only cache does not invalidate the inspection. */ }
-                    }
-                }
-                facts.put("read", "observed");
-                if (fileStat) result.put("_file_stat", List.of(stamp.get(2), stamp.get(3)));
-                break;
-            } catch (NoSuchFileException | NotDirectoryException missing) {
-                observed.clear();
-                break;
-            } catch (IOException | RuntimeException invalid) {
-                facts.put("read", "invalid");
-                facts.put("error", Objects.toString(invalid.getMessage(), "Invalid Parquet file"));
-                break;
-            }
+                synchronized (footers) { footers.remove(new FooterKey(file, contract(index), new Inspections(cache))); }
+            } catch (IOException ignored) {}
         }
-        result.put("expected", expected);
-        result.put("observed", observed);
-        result.putAll(CatalogEvidence.verify(facts));
         return result;
     }
 
@@ -196,7 +140,7 @@ public final class CalendarEvidence {
 
         var database = LocalFileEvidence.checked(root, DATABASE);
         var snapshot = Files.notExists(database, LinkOption.NOFOLLOW_LINKS)
-                ? InventoryQueryStorage.CalendarSnapshot.empty()
+                ? InventoryReadApi.CalendarSnapshot.empty()
                 : inventory.calendarByScope(database, scope, List.copyOf(identities));
         Set<String> attached = torrents.downloads(root, false);
         Set<String> receiving = receiving(root);
@@ -231,14 +175,7 @@ public final class CalendarEvidence {
     }
 
     public static boolean missingDirectory(Path root, String relative) {
-        try {
-            var directory = LocalFileEvidence.checked(root, relative);
-            return !Files.readAttributes(directory, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).isDirectory();
-        } catch (NoSuchFileException | NotDirectoryException missing) {
-            return true;
-        } catch (IOException | IllegalArgumentException uncertain) {
-            return false;
-        }
+        return PackageEvidenceInspector.missingDirectory(root, relative);
     }
 
     private static Inspections inspectionDirectory(Path root) {
@@ -328,7 +265,7 @@ public final class CalendarEvidence {
     }
 
     private static Map<String, Object> projectedTask(Package item,
-                                                    Map<String, InventoryQueryStorage.LocalTask> stored,
+                                                    Map<String, InventoryReadApi.LocalTask> stored,
                                                     Set<String> attached, Set<String> receiving, Set<String> authorized) {
         if (item.identity() == null) return Map.of();
         var task = stored.get(item.identity());
@@ -345,7 +282,7 @@ public final class CalendarEvidence {
     }
 
     private static Map<String, Object> project(Package item, Observation file, Contract contract,
-                                                InventoryQueryStorage.LocalPackage active, Map<String, Object> task) {
+                                                InventoryReadApi.LocalPackage active, Map<String, Object> task) {
         var descriptor = item.descriptor();
         if ("missing".equals(file.read()) && task.isEmpty() && active == null
                 && "missing".equals(descriptor.get("local_status")) && descriptor.get("status") != null)

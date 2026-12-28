@@ -4,7 +4,7 @@ import org.freequantdb.modules.catalog.model.CatalogManifest;
 import org.freequantdb.modules.catalog.model.InventoryRevisions;
 import org.freequantdb.modules.catalog.service.DatasetSchemaService;
 import org.freequantdb.modules.query.vo.MarketRegistryView;
-import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
+import org.freequantdb.modules.storage.api.InventoryReadApi;
 import org.freequantdb.modules.storage.service.LocalPackageAdoption;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -26,7 +26,7 @@ import java.util.*;
 public class WorkbenchQueries {
     private final ObjectMapper mapper;
     private final MarketRegistryView registry;
-    private final InventoryQueryStorage inventory;
+    private final InventoryReadApi inventory;
     private final QuerySelection selection;
     private final VerifiedMarketRead market;
     private final DescriptorReadService external;
@@ -36,7 +36,7 @@ public class WorkbenchQueries {
     public WorkbenchQueries(
             ObjectMapper mapper,
             MarketRegistryView registry,
-            InventoryQueryStorage inventory,
+            InventoryReadApi inventory,
             QuerySelection selection,
             VerifiedMarketRead market,
             DescriptorReadService external,
@@ -268,7 +268,10 @@ public class WorkbenchQueries {
         var page = (Map<String, BigInteger>) selection.queryPage(args);
         var select = new LinkedHashMap<String, Object>();
         select.put("allowed", declared.fields());
-        select.put("keys", List.of(declared.instrument(), declared.time()));
+        var keys = new ArrayList<String>(2);
+        if (declared.instrument() != null && !declared.instrument().isEmpty()) keys.add(declared.instrument());
+        if (declared.time() != null && !declared.time().isEmpty()) keys.add(declared.time());
+        select.put("keys", keys);
         select.put("frequency", contract != null ? contract.frequency() : index.get("frequency"));
         select.put("instruments", all ? null : args.get("instruments"));
         select.put("fields", args.get("fields"));

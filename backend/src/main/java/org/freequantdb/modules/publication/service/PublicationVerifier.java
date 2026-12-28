@@ -10,7 +10,7 @@ import java.util.Map;
 import org.freequantdb.infrastructure.execution.ExecutionConfig;
 import org.freequantdb.infrastructure.execution.ExecutionRouter;
 import org.freequantdb.infrastructure.sqlite.WorkerRoot;
-import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
+import org.freequantdb.modules.storage.api.InventoryReadApi;
 import org.freequantdb.modules.storage.service.SnapshotFiles;
 import org.freequantdb.modules.validation.model.ValidationModels.FileVerificationRequest;
 import org.freequantdb.modules.validation.service.FileIntegrityValidator;
@@ -19,12 +19,12 @@ import org.springframework.stereotype.Service;
 /** Resolve published identities from inventory and verify via unified {@link FileIntegrityValidator}. */
 @Service
 public final class PublicationVerifier {
-    private final InventoryQueryStorage inventory;
+    private final InventoryReadApi inventory;
     private final ExecutionRouter router;
     private final FileIntegrityValidator validator;
 
     public PublicationVerifier(
-            InventoryQueryStorage inventory,
+            InventoryReadApi inventory,
             ExecutionRouter router,
             FileIntegrityValidator validator) {
         this.inventory = inventory;

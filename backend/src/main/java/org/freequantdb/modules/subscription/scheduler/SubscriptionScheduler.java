@@ -1,7 +1,7 @@
 package org.freequantdb.modules.subscription.scheduler;
 
 import org.freequantdb.modules.jobs.JobScheduler;
-import org.freequantdb.modules.storage.repository.RegistryStorage;
+import org.freequantdb.modules.storage.api.DatasetRegistryApi;
 import org.freequantdb.modules.subscription.service.SubscriptionManagement;
 
 import org.springframework.stereotype.Service;
@@ -15,11 +15,11 @@ import java.util.Set;
 /** Schedule each due mirror once and persist the resulting batch registrations together. */
 @Service
 public class SubscriptionScheduler {
-    private final RegistryStorage registry;
+    private final DatasetRegistryApi registry;
     private final SubscriptionManagement policy;
     private final JobScheduler jobs;
 
-    public SubscriptionScheduler(RegistryStorage registry, SubscriptionManagement policy, JobScheduler jobs) {
+    public SubscriptionScheduler(DatasetRegistryApi registry, SubscriptionManagement policy, JobScheduler jobs) {
         this.registry = registry;
         this.policy = policy;
         this.jobs = jobs;

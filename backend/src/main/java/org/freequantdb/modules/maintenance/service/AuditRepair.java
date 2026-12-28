@@ -1,8 +1,8 @@
 package org.freequantdb.modules.maintenance.service;
 
-import org.freequantdb.modules.download.repository.TaskStorage;
+import org.freequantdb.modules.download.api.DownloadTaskApi;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
-import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
+import org.freequantdb.modules.storage.api.InventoryReadApi;
 import org.freequantdb.modules.download.service.LocalMaintenance;
 import org.freequantdb.modules.validation.service.InspectionPolicy;
 
@@ -18,14 +18,14 @@ import java.util.*;
 public class AuditRepair {
     private final InspectionPolicy policy;
     private final LocalMaintenance maintenance;
-    private final InventoryQueryStorage inventory;
-    private final TaskStorage tasks;
+    private final InventoryReadApi inventory;
+    private final DownloadTaskApi tasks;
 
     public AuditRepair(
             InspectionPolicy policy,
             LocalMaintenance maintenance,
-            InventoryQueryStorage inventory,
-            TaskStorage tasks) {
+            InventoryReadApi inventory,
+            DownloadTaskApi tasks) {
         this.policy = policy;
         this.maintenance = maintenance;
         this.inventory = inventory;

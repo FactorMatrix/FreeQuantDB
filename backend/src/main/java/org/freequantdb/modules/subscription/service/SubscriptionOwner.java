@@ -5,11 +5,11 @@ import org.freequantdb.modules.jobs.JobScheduler;
 import org.freequantdb.modules.catalog.model.CatalogLocation;
 import org.freequantdb.modules.catalog.service.CatalogSources;
 import org.freequantdb.modules.catalog.service.LocalCatalogFiles;
-import org.freequantdb.modules.download.repository.TaskStorage;
+import org.freequantdb.modules.download.api.DownloadTaskApi;
 import org.freequantdb.modules.planning.service.SubscriptionPackages;
 import org.freequantdb.modules.settings.service.RootSettings;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
-import org.freequantdb.modules.storage.repository.RegistryStorage;
+import org.freequantdb.modules.storage.api.DatasetRegistryApi;
 import org.freequantdb.modules.subscription.scheduler.SubscriptionScheduler;
 
 import org.springframework.stereotype.Service;
@@ -23,18 +23,18 @@ import java.util.*;
 @Service
 @SuppressWarnings("unchecked")
 public final class SubscriptionOwner {
-    private final RegistryStorage registry;
+    private final DatasetRegistryApi registry;
     private final SubscriptionManagement policy;
     private final SubscriptionScheduler schedule;
     private final JobScheduler jobs;
     private final RootSettings settings;
     private final SubscriptionPackages packages;
-    private final TaskStorage tasks;
+    private final DownloadTaskApi tasks;
     private final LocalCatalogFiles catalog;
     private final CatalogSources sources;
 
-    public SubscriptionOwner(RegistryStorage registry, SubscriptionManagement policy, SubscriptionScheduler schedule,
-                             JobScheduler jobs, RootSettings settings, SubscriptionPackages packages, TaskStorage tasks,
+    public SubscriptionOwner(DatasetRegistryApi registry, SubscriptionManagement policy, SubscriptionScheduler schedule,
+                             JobScheduler jobs, RootSettings settings, SubscriptionPackages packages, DownloadTaskApi tasks,
                              LocalCatalogFiles catalog, CatalogSources sources) {
         this.sources = sources;
         this.registry = registry; this.policy = policy; this.schedule = schedule; this.jobs = jobs;

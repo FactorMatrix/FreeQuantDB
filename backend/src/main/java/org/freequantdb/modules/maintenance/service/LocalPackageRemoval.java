@@ -16,7 +16,7 @@ import org.freequantdb.modules.storage.service.LocalCatalogScan;
 import org.freequantdb.modules.download.service.DownloadManagement;
 import org.freequantdb.modules.market.service.MarketDefinitions;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
-import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
+import org.freequantdb.modules.storage.api.InventoryReadApi;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
@@ -36,7 +36,7 @@ import java.util.TreeSet;
 /** Rebuild the exact preview fingerprint under the publication lock before a local-only removal. */
 @Service
 public final class LocalPackageRemoval {
-    private final InventoryQueryStorage inventory;
+    private final InventoryReadApi inventory;
     private final LocalCatalogScan catalog;
     private final MarketDefinitions market;
     private final LocalMaintenance policy;
@@ -45,7 +45,7 @@ public final class LocalPackageRemoval {
     private final AsyncOperations jobs;
     private final ObjectMapper mapper;
 
-    LocalPackageRemoval(InventoryQueryStorage inventory, LocalCatalogScan catalog, MarketDefinitions market,
+    LocalPackageRemoval(InventoryReadApi inventory, LocalCatalogScan catalog, MarketDefinitions market,
                         LocalMaintenance policy, LocalRemovalFiles files, LocalTorrentRemoval torrents, AsyncOperations jobs,
                         ObjectMapper mapper) {
         this.inventory = inventory;

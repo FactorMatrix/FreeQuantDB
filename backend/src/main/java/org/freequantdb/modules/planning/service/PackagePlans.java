@@ -15,10 +15,10 @@ import org.freequantdb.modules.catalog.service.DatasetManagement;
 import org.freequantdb.modules.catalog.service.LocalCatalogFiles;
 import org.freequantdb.modules.download.model.MagnetEntries;
 import org.freequantdb.modules.catalog.service.ScopeBounds;
-import org.freequantdb.modules.download.repository.TaskStorage;
+import org.freequantdb.modules.download.api.DownloadTaskApi;
 import org.freequantdb.modules.download.service.DownloadManagement;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
-import org.freequantdb.modules.storage.repository.RegistryStorage;
+import org.freequantdb.modules.storage.api.DatasetRegistryApi;
 
 import org.springframework.stereotype.Service;
 
@@ -34,8 +34,8 @@ public final class PackagePlans {
     private final CatalogEnrollment enrollment;
     private final CatalogSources sources;
     private final DownloadManagement downloads;
-    private final RegistryStorage registry;
-    private final TaskStorage tasks;
+    private final DatasetRegistryApi registry;
+    private final DownloadTaskApi tasks;
     private final LocalRangePlan ranges;
     private final CatalogTransactions transactions;
     private final CatalogInspection inspection;
@@ -43,7 +43,7 @@ public final class PackagePlans {
     private final AsyncOperations jobs;
 
     public PackagePlans(CatalogSources sources, DatasetManagement datasets, CatalogEnrollment enrollment, DownloadManagement downloads,
-                        RegistryStorage registry, TaskStorage tasks, LocalRangePlan ranges,
+                        DatasetRegistryApi registry, DownloadTaskApi tasks, LocalRangePlan ranges,
                         CatalogInspection inspection, CatalogTransactions transactions, LocalCatalogFiles files, AsyncOperations jobs) {
         this.sources = sources;
         this.datasets = datasets;

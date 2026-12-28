@@ -10,7 +10,7 @@ import org.freequantdb.infrastructure.sqlite.WorkerRoot;
 import org.freequantdb.modules.jobs.JobScheduler;
 import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.download.dto.TaskCommand;
-import org.freequantdb.modules.download.repository.TaskStorage;
+import org.freequantdb.modules.download.api.DownloadTaskApi;
 import org.freequantdb.modules.download.service.DownloadManagement;
 
 import org.springframework.stereotype.Service;
@@ -28,14 +28,14 @@ import java.util.Map;
 @Service
 public class TransferWorker {
     private final TorrentSessions sessions;
-    private final TaskStorage storage;
+    private final DownloadTaskApi storage;
 
     private final DownloadManagement downloads;
     private final JobScheduler jobs;
     private final AsyncOperations io;
     private final SnapshotFiles snapshots;
 
-    public TransferWorker(TorrentSessions sessions, TaskStorage storage, DownloadManagement downloads, JobScheduler jobs, AsyncOperations io, SnapshotFiles snapshots) {
+    public TransferWorker(TorrentSessions sessions, DownloadTaskApi storage, DownloadManagement downloads, JobScheduler jobs, AsyncOperations io, SnapshotFiles snapshots) {
         this.sessions = sessions;
         this.storage = storage;
         this.downloads = downloads;

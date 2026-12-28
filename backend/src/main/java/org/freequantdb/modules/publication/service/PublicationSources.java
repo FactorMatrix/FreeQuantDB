@@ -8,7 +8,7 @@ import org.freequantdb.modules.catalog.model.CatalogManifest;
 import org.freequantdb.modules.catalog.service.CatalogPresentation;
 import org.freequantdb.modules.catalog.service.LocalCatalogFiles;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
-import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
+import org.freequantdb.modules.storage.api.InventoryReadApi;
 
 import org.springframework.stereotype.Service;
 
@@ -20,12 +20,12 @@ import java.util.*;
 /** Select and verify the active calendar partitions for one reproducible rollup. */
 @Service
 public class PublicationSources {
-    private final InventoryQueryStorage inventory;
+    private final InventoryReadApi inventory;
     private final PublicationMirror mirror;
     private final LocalCatalogFiles files;
     private final PublicationPolicy policy;
 
-    public PublicationSources(InventoryQueryStorage inventory, PublicationMirror mirror, LocalCatalogFiles files,
+    public PublicationSources(InventoryReadApi inventory, PublicationMirror mirror, LocalCatalogFiles files,
                               PublicationPolicy policy) {
         this.inventory = inventory;
         this.mirror = mirror;

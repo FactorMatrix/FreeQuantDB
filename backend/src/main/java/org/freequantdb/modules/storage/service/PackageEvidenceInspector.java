@@ -175,7 +175,8 @@ public class PackageEvidenceInspector {
     }
 
     public static Number jsonInteger(long value) {
-        return value >= Integer.MIN_VALUE && value <= Integer.MAX_VALUE ? (int) value : value;
+        if (value >= Integer.MIN_VALUE && value <= Integer.MAX_VALUE) return Integer.valueOf((int) value);
+        return Long.valueOf(value);
     }
 
     private static MessageDigest digest() {

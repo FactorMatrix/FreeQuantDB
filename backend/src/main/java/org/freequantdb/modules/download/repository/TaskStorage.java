@@ -5,13 +5,15 @@ import org.freequantdb.modules.download.model.ResumeTransition;
 import org.freequantdb.infrastructure.sqlite.SqliteAccess;
 import org.freequantdb.infrastructure.sqlite.WorkerRoot;
 import org.freequantdb.common.SdkOperation;
+import org.freequantdb.modules.download.api.DownloadTaskApi;
 import org.freequantdb.modules.download.model.MagnetEntries;
 import org.freequantdb.modules.download.service.DownloadManagement;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
-import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
-import org.freequantdb.modules.storage.repository.InventoryStorage;
-import org.freequantdb.modules.storage.repository.RegistryStorage;
+import org.freequantdb.modules.storage.api.DatasetRegistryApi;
+import org.freequantdb.modules.storage.api.InventoryReadApi;
+import org.freequantdb.modules.storage.api.InventoryWriteApi;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -26,20 +28,28 @@ import java.util.Map;
 import java.util.Set;
 /** Read task activity and manage finished history in the existing data-root database. */
 @Service
-public class TaskStorage {
+public class TaskStorage implements DownloadTaskApi {
     private final ObjectMapper mapper;
-    private final InventoryStorage inventory;
+    private final InventoryWriteApi inventory;
+    private final DatasetRegistryApi registry;
     private final DownloadQueueStorage queue;
 
-    public TaskStorage(ObjectMapper mapper, InventoryStorage inventory) {
+    public TaskStorage(ObjectMapper mapper, InventoryWriteApi inventory) {
+        this(mapper, inventory, null);
+    }
+
+    @Autowired
+    public TaskStorage(ObjectMapper mapper, InventoryWriteApi inventory, DatasetRegistryApi registry) {
         this.mapper = mapper;
         this.inventory = inventory;
+        this.registry = registry;
         this.queue = new DownloadQueueStorage(mapper);
     }
 
     /** Validate the complete report and enqueue every authorized repair in a single SQLite transaction. */
+    @Override
     @SuppressWarnings("unchecked")
-    public List<String> enqueueRepair(Path db, List<Map<String,Object>> entries, InventoryQueryStorage queries,
+    public List<String> enqueueRepair(Path db, List<Map<String,Object>> entries, InventoryReadApi queries,
                                       org.freequantdb.modules.download.service.LocalMaintenance maintenance) {
         if (entries.isEmpty()) return List.of();
         return (List<String>)SqliteAccess.transaction(db.toString(),false,connection -> {
@@ -294,8 +304,6 @@ public class TaskStorage {
         return decisions;
     }
 
-    public record TaskPage(List<Map<String,Object>> rows, List<Map<String,Object>> groups,
-                           Map<String,Integer> counts, int total) {}
     private record GroupKey(String dataset, String frequency, String month) {}
     private static final class Totals {
         int count, subscriptions;
@@ -575,7 +583,7 @@ public class TaskStorage {
                 inserted.add(identity);
             }
         }
-        RegistryStorage.packageSelectionPut(connection,subscription,observed,mapper);
+        if (registry != null) registry.putPackageSelection(connection, subscription, observed, mapper);
         return inserted;
     }
 

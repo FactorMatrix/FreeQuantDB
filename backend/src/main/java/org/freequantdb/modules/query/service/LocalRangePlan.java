@@ -12,8 +12,8 @@ import org.freequantdb.modules.catalog.service.LocalCatalogFiles;
 import org.freequantdb.modules.catalog.service.ScopeBounds;
 import org.freequantdb.modules.query.model.MarketContract;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
-import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
-import org.freequantdb.modules.storage.repository.RegistryStorage;
+import org.freequantdb.modules.storage.api.InventoryReadApi;
+import org.freequantdb.modules.storage.api.DatasetRegistryApi;
 import org.freequantdb.modules.storage.service.LocalPackageAdoption;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -32,15 +32,15 @@ import java.util.concurrent.TimeUnit;
 @Service
 public class LocalRangePlan {
     private final LocalCatalogFiles catalog;
-    private final InventoryQueryStorage inventory;
-    private final RegistryStorage registry;
+    private final InventoryReadApi inventory;
+    private final DatasetRegistryApi registry;
     private final MarketDefinitions definitions;
     private final MarketReadService parquet;
     private final AsyncOperations jobs;
     private final ObjectMapper mapper;
     private final LocalPackageAdoption adoption;
 
-    public LocalRangePlan(LocalCatalogFiles catalog, InventoryQueryStorage inventory, RegistryStorage registry,
+    public LocalRangePlan(LocalCatalogFiles catalog, InventoryReadApi inventory, DatasetRegistryApi registry,
                           MarketDefinitions definitions, MarketReadService parquet, AsyncOperations jobs,
                           ObjectMapper mapper, LocalPackageAdoption adoption) {
         this.catalog = catalog;

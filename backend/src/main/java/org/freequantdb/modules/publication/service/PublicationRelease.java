@@ -18,8 +18,8 @@ import org.freequantdb.modules.catalog.service.CatalogTransactions;
 import org.freequantdb.modules.catalog.service.LocalCatalogFiles;
 import org.freequantdb.modules.market.service.MarketDefinitions;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
-import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
-import org.freequantdb.modules.storage.repository.RegistryStorage;
+import org.freequantdb.modules.storage.api.InventoryReadApi;
+import org.freequantdb.modules.storage.api.DatasetRegistryApi;
 
 import org.springframework.stereotype.Service;
 
@@ -38,16 +38,16 @@ public class PublicationRelease {
     private final PublicationReceipts receipts;
     private final PublicationSources sources;
     private final PublicationPolicy policy;
-    private final InventoryQueryStorage inventory;
-    private final RegistryStorage registry;
+    private final InventoryReadApi inventory;
+    private final DatasetRegistryApi registry;
     private final MarketDefinitions market;
     private final TorrentValidation torrents;
     private final SnapshotFiles snapshots;
     private final AsyncOperations jobs;
 
     public PublicationRelease(LocalCatalogFiles files, CatalogTransactions catalog, PublicationReceipts receipts,
-                              PublicationSources sources, PublicationPolicy policy, InventoryQueryStorage inventory,
-                              MarketDefinitions market, TorrentValidation torrents, SnapshotFiles snapshots, RegistryStorage registry, AsyncOperations jobs) {
+                              PublicationSources sources, PublicationPolicy policy, InventoryReadApi inventory,
+                              MarketDefinitions market, TorrentValidation torrents, SnapshotFiles snapshots, DatasetRegistryApi registry, AsyncOperations jobs) {
         this.files = files;
         this.catalog = catalog;
         this.receipts = receipts;

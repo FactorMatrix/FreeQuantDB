@@ -5,7 +5,7 @@ import java.util.concurrent.CompletableFuture;
 import org.freequantdb.modules.publication.model.AuthoredPackage;
 import org.freequantdb.modules.catalog.model.CatalogManifest;
 import org.freequantdb.modules.planning.service.PackagePlans;
-import org.freequantdb.modules.download.repository.TaskStorage;
+import org.freequantdb.modules.download.api.DownloadTaskApi;
 
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.common.SdkOperation;
@@ -32,7 +32,7 @@ public final class TransferCli {
     private final AuthoredPackage authoredPackage;
     private final CatalogManifest catalogManifest;
     private final PackagePlans packagePlans;
-    private final TaskStorage taskStorage;
+    private final DownloadTaskApi taskStorage;
 
     private final ObjectProvider<LocalRuntime> runtime;
     private final ObjectProvider<ForegroundTransfer> transfers;
@@ -47,7 +47,7 @@ public final class TransferCli {
             AuthoredPackage authoredPackage,
             CatalogManifest catalogManifest,
             PackagePlans packagePlans,
-            TaskStorage taskStorage) {
+            DownloadTaskApi taskStorage) {
         this.asyncOperations = asyncOperations;
         this.authoredPackage = authoredPackage;
         this.catalogManifest = catalogManifest;

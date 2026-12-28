@@ -3,6 +3,7 @@ package org.freequantdb.modules.storage.repository;
 import org.freequantdb.infrastructure.sqlite.SqliteAccess;
 import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.market.service.MarketDefinitions;
+import org.freequantdb.modules.storage.api.DatasetRegistryApi;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -20,13 +21,24 @@ import java.util.TreeSet;
 
 /** Data-root dataset and subscription persistence. */
 @Service
-public class RegistryStorage {
+public class RegistryStorage implements DatasetRegistryApi {
     private final ObjectMapper mapper;
     private final MarketDefinitions definitions;
 
     public RegistryStorage(ObjectMapper mapper, MarketDefinitions definitions) {
         this.mapper = mapper;
         this.definitions = definitions;
+    }
+
+    @Override
+    public boolean isFrequencyDeclared(String database, String dataset, Object frequency) {
+        return declaresFrequency(database, dataset, frequency);
+    }
+
+    @Override
+    public Object putPackageSelection(Connection connection, Object id, Object packages, ObjectMapper jsonMapper)
+            throws SQLException, JsonProcessingException {
+        return packageSelectionPut(connection, id, packages, jsonMapper);
     }
 
     /** Custom markets can be registered by the SDK independently of the built-in definitions. */

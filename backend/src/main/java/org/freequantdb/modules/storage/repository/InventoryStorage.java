@@ -1,6 +1,7 @@
 package org.freequantdb.modules.storage.repository;
 
 import org.freequantdb.modules.catalog.model.InventoryRevisions;
+import org.freequantdb.modules.storage.api.InventoryWriteApi;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -16,10 +17,9 @@ import java.util.Map;
 
 /** Register an immutable package identity inside the caller's SQLite transaction. */
 @Repository
-public class InventoryStorage {
+public class InventoryStorage implements InventoryWriteApi {
     private final ObjectMapper mapper;
     private final InventoryRevisions revisions;
-    public record Resolution(Map<String, Object> entry, Object slot) {}
 
     public InventoryStorage(ObjectMapper mapper, InventoryRevisions revisions) {
         this.mapper = mapper;
@@ -27,9 +27,7 @@ public class InventoryStorage {
     }
 
     public static List<Object> key(Map<String, Object> entry) {
-        Object kind = entry.get("period_kind");
-        Object day = "day".equals(kind) ? entry.get("trading_date") : kind + ":" + entry.get("period");
-        return List.of(entry.get("dataset"), entry.get("frequency"), day);
+        return InventoryWriteApi.key(entry);
     }
 
     private static Map<String, Object> evidence(Map<String, Object> entry) {

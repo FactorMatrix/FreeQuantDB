@@ -3,7 +3,7 @@ package org.freequantdb.interfaces.mcp;
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.modules.catalog.service.CatalogSelection;
 import org.freequantdb.modules.catalog.service.DatasetSchemaService;
-import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
+import org.freequantdb.modules.storage.api.InventoryReadApi;
 import org.freequantdb.modules.storage.service.LocalCatalogScan;
 import org.freequantdb.modules.query.service.SdkAliases;
 import org.freequantdb.modules.query.service.SdkMarket;
@@ -26,7 +26,7 @@ final class McpTools {
     private final AsyncOperations asyncOperations;
     private final CatalogSelection catalogSelection;
     private final DatasetSchemaService datasetSchemaService;
-    private final InventoryQueryStorage inventoryQueryStorage;
+    private final InventoryReadApi inventoryQueryStorage;
     private final LocalCatalogScan localCatalogScan;
     private final SdkAliases sdkAliases;
     private final SdkMarket sdkMarket;
@@ -42,7 +42,7 @@ final class McpTools {
             AsyncOperations asyncOperations,
             CatalogSelection catalogSelection,
             DatasetSchemaService datasetSchemaService,
-            InventoryQueryStorage inventoryQueryStorage,
+            InventoryReadApi inventoryQueryStorage,
             LocalCatalogScan localCatalogScan,
             SdkAliases sdkAliases,
             SdkMarket sdkMarket,

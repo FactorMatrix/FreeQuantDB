@@ -2,7 +2,7 @@ package org.freequantdb.runtime;
 
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.modules.catalog.service.CatalogSources;
-import org.freequantdb.modules.storage.repository.RegistryStorage;
+import org.freequantdb.modules.storage.api.DatasetRegistryApi;
 import org.freequantdb.modules.settings.service.RootDirectories;
 import org.freequantdb.modules.seeding.service.SeedInventory;
 import org.freequantdb.modules.settings.service.RootSettings;
@@ -32,7 +32,7 @@ import java.util.*;
 public final class LocalRuntime {
     private final AsyncOperations asyncOperations;
     private final CatalogSources catalogSources;
-    private final RegistryStorage registryStorage;
+    private final DatasetRegistryApi registryStorage;
     private final RootDirectories rootDirectories;
     private final RootSettings rootSettings;
     private final SeedInventory seedInventory;
@@ -46,7 +46,7 @@ public final class LocalRuntime {
     public LocalRuntime(ObjectMapper json,
             AsyncOperations asyncOperations,
             CatalogSources catalogSources,
-            RegistryStorage registryStorage,
+            DatasetRegistryApi registryStorage,
             RootDirectories rootDirectories,
             RootSettings rootSettings,
             SeedInventory seedInventory,

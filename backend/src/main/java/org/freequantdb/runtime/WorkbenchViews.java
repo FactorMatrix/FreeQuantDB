@@ -2,7 +2,7 @@ package org.freequantdb.runtime;
 
 import org.freequantdb.modules.transfer.service.TransferWorker;
 import org.freequantdb.modules.planning.service.CatalogInspection;
-import org.freequantdb.modules.download.repository.TaskStorage;
+import org.freequantdb.modules.download.api.DownloadTaskApi;
 import org.freequantdb.modules.catalog.model.TaskView;
 
 import org.springframework.stereotype.Service;
@@ -17,10 +17,10 @@ import java.util.Set;
 @Service
 public final class WorkbenchViews {
 
-    private final TaskStorage storage;
+    private final DownloadTaskApi storage;
     private final TransferWorker transfers;
 
-    public WorkbenchViews(TaskStorage storage, TransferWorker transfers) {
+    public WorkbenchViews(DownloadTaskApi storage, TransferWorker transfers) {
         this.storage = storage;
         this.transfers = transfers;
     }

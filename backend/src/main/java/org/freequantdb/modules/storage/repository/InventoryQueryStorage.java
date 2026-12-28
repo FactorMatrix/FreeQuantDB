@@ -3,6 +3,7 @@ package org.freequantdb.modules.storage.repository;
 import org.freequantdb.infrastructure.sqlite.SqliteAccess;
 import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.catalog.model.InventoryRevisions;
+import org.freequantdb.modules.storage.api.InventoryReadApi;
 import org.freequantdb.modules.validation.api.ValidationInventoryLookup;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -20,7 +21,7 @@ import java.util.Set;
 
 /** Read and select package identities within one consistent SQLite snapshot. */
 @Service
-public class InventoryQueryStorage implements ValidationInventoryLookup {
+public class InventoryQueryStorage implements InventoryReadApi, ValidationInventoryLookup {
     private final ObjectMapper mapper;
     private final InventoryRevisions revisions;
 
@@ -41,14 +42,8 @@ public class InventoryQueryStorage implements ValidationInventoryLookup {
         return inventoryActiveHash(Map.of("path", database.toString(), "key", key));
     }
 
-    public record LocalPackage(String identity, long size, long modified, String first, String last) { }
-    public record LocalTask(String status, String reason) { }
-    public record ActiveRecord(String hash, String day, long size, long modified, String file, String verification, String sha256) { }
-    public record CalendarSnapshot(Map<String, LocalPackage> files, Map<String, LocalTask> tasks) {
-        public static CalendarSnapshot empty() { return new CalendarSnapshot(Map.of(), Map.of()); }
-    }
-
     /** Fast lookup of active verification evidence for one (scope, day) partition. */
+    @Override
     public ActiveRecord activeForScopeDay(Path database, String scope, String day) {
         return SqliteAccess.transaction(database.toString(), true, connection -> {
             try (var statement = connection.prepareStatement("""
@@ -180,10 +175,7 @@ public class InventoryQueryStorage implements ValidationInventoryLookup {
         });
     }
 
-    /** Query and planning use the same active, published and child revisions even during replacement. */
-    public record MarketInventory(List<Map<String, Object>> published, List<Map<String, Object>> active,
-                                  List<Map<String, Object>> children) {}
-
+    @Override
     @SuppressWarnings("unchecked")
     public MarketInventory marketInventoryByScope(Path database, String scope, String first, String last) {
         return marketInventoryByScope(database, scope, first, last, false, true);
@@ -513,8 +505,7 @@ public class InventoryQueryStorage implements ValidationInventoryLookup {
         return result;
     }
 
-    public record ActiveFile(String path, long size, long modified) {}
-
+    @Override
     public Map<String,ActiveFile> activeEvidenceByScope(java.nio.file.Path database, String scope) {
         var files = new LinkedHashMap<String,ActiveFile>();
         var rows = inventoryActiveFiles(Map.of("path", database.toString(), "scope", scope));

@@ -6,7 +6,7 @@ import org.freequantdb.modules.easytier.service.EasyTierSeedAdmin;
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.modules.planning.service.CatalogInspection;
 import org.freequantdb.modules.planning.service.PackagePlans;
-import org.freequantdb.modules.download.repository.TaskStorage;
+import org.freequantdb.modules.download.api.DownloadTaskApi;
 import org.freequantdb.runtime.WorkerProcesses;
 
 import org.freequantdb.modules.transfer.dto.ProviderRequest;
@@ -59,7 +59,7 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
     private final AsyncOperations asyncOperations;
     private final CatalogInspection catalogInspection;
     private final PackagePlans packagePlans;
-    private final TaskStorage taskStorage;
+    private final DownloadTaskApi taskStorage;
     private final WorkbenchViews workbenchViews;
     private final WorkerProcesses workerProcesses;
 
@@ -99,7 +99,7 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
             AsyncOperations asyncOperations,
             CatalogInspection catalogInspection,
             PackagePlans packagePlans,
-            TaskStorage taskStorage,
+            DownloadTaskApi taskStorage,
             WorkbenchViews workbenchViews,
             WorkerProcesses workerProcesses, EasyTierSeedAdmin seedAdmin) {
         this.seedAdmin = seedAdmin;

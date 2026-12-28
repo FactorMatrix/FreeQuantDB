@@ -18,9 +18,9 @@ import org.freequantdb.modules.market.service.MarketDefinitions;
 import org.freequantdb.modules.planning.service.OverviewSnapshot;
 import org.freequantdb.modules.planning.service.PackagePlans;
 import org.freequantdb.infrastructure.network.PeerPolicy;
-import org.freequantdb.modules.storage.repository.RegistryStorage;
+import org.freequantdb.modules.storage.api.DatasetRegistryApi;
 import org.freequantdb.modules.storage.service.LocalPackageAdoption;
-import org.freequantdb.modules.download.repository.TaskStorage;
+import org.freequantdb.modules.download.api.DownloadTaskApi;
 import org.freequantdb.infrastructure.torrent.TorrentSessions;
 import org.freequantdb.modules.transfer.service.TransferWorker;
 
@@ -59,8 +59,8 @@ public final class ResidentWorkbench {
             OverviewSnapshot overviewSnapshot,
             PackagePlans packagePlans,
             PeerPolicy peerPolicy,
-            RegistryStorage registryStorage,
-            TaskStorage taskStorage,
+            DatasetRegistryApi registryStorage,
+            DownloadTaskApi taskStorage,
             TorrentSessions torrentSessions,
             TransferWorker transferWorker,
             UpgradeService upgradeService,

@@ -3,7 +3,7 @@ package org.freequantdb.modules.query.service;
 import org.freequantdb.modules.catalog.model.ArchiveRowIndex;
 import org.freequantdb.modules.catalog.model.CatalogManifest;
 import org.freequantdb.modules.catalog.service.LocalCatalogFiles;
-import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
+import org.freequantdb.modules.storage.api.InventoryReadApi;
 import org.freequantdb.infrastructure.parquet.ArrowFieldLabels;
 import org.freequantdb.infrastructure.parquet.ParquetAccess;
 import org.freequantdb.infrastructure.parquet.ParquetJson;
@@ -41,10 +41,10 @@ import java.util.concurrent.TimeUnit;
 /** Read independently defined public schemas without relying on a built-in market contract. */
 @Service
 public class DescriptorReadService {
-    private final InventoryQueryStorage inventory;
+    private final InventoryReadApi inventory;
     private final LocalCatalogFiles catalog;
 
-    public DescriptorReadService(InventoryQueryStorage inventory, LocalCatalogFiles catalog) {
+    public DescriptorReadService(InventoryReadApi inventory, LocalCatalogFiles catalog) {
         this.inventory = inventory;
         this.catalog = catalog;
     }
@@ -153,8 +153,11 @@ public class DescriptorReadService {
                 var physical = header.getSchema();
                 if (!physical.getFields().stream().map(Type::getName).toList().equals(descriptor.fields())) continue;
                 var arrow = ParquetAccess.arrowFields(header);
-                if (ParquetAccess.stringKey(physical.getType(descriptor.instrument()), arrow.get(descriptor.instrument()))
-                        && ParquetAccess.timeKey(physical.getType(descriptor.time()), arrow.get(descriptor.time()))) {
+                boolean hasInst = descriptor.instrument() != null && !descriptor.instrument().isEmpty();
+                boolean hasTime = descriptor.time() != null && !descriptor.time().isEmpty();
+                boolean instOk = !hasInst || ParquetAccess.stringKey(physical.getType(descriptor.instrument()), arrow.get(descriptor.instrument()));
+                boolean timeOk = !hasTime || ParquetAccess.timeKey(physical.getType(descriptor.time()), arrow.get(descriptor.time()));
+                if (instOk && timeOk) {
                     var fields = arrow.isEmpty()
                             ? new org.apache.parquet.arrow.schema.SchemaConverter(true).fromParquet(physical).getArrowSchema().getFields()
                             : List.copyOf(arrow.values());
@@ -162,7 +165,7 @@ public class DescriptorReadService {
                     var result = new LinkedHashMap<String,Object>();
                     for (var field : fields) {
                         types.put(field.getName(),ArrowFieldLabels.label(field));
-                        if (field.getName().equals(descriptor.time()) && field.getType() instanceof org.apache.arrow.vector.types.pojo.ArrowType.Timestamp stamp)
+                        if (hasTime && field.getName().equals(descriptor.time()) && field.getType() instanceof org.apache.arrow.vector.types.pojo.ArrowType.Timestamp stamp)
                             result.put("timezone",stamp.getTimezone());
                     }
                     result.put("fields",types);
@@ -176,8 +179,9 @@ public class DescriptorReadService {
     }
 
     Map<String, Object> instruments(Instruments request) throws IOException {
-        var symbols = new TreeSet<String>();
         String instrument = request.descriptor().instrument();
+        if (instrument == null || instrument.isEmpty()) return Map.of("symbols", List.of());
+        var symbols = new TreeSet<String>();
         try (var source = Snapshot.open(request.descriptor(), request.evidence())) {
             if (!request.known().isEmpty()) return Map.of("symbols", request.known());
             var projection = new MessageType(source.schema.getName(), source.schema.getType(instrument));
@@ -209,7 +213,15 @@ public class DescriptorReadService {
         long total = 0;
         long skips = in.offset();
         String instrumentName = in.descriptor().instrument(), timeName = in.descriptor().time();
-        var wanted = new LinkedHashSet<>(List.of(instrumentName, timeName));
+        boolean hasInstrument = instrumentName != null && !instrumentName.isEmpty();
+        boolean hasTime = timeName != null && !timeName.isEmpty();
+        if (!hasInstrument && !in.instruments().isEmpty())
+            throw new IllegalArgumentException("Instrument filters require an instrument column");
+        if (!hasTime && (in.start() != null || in.end() != null))
+            throw new IllegalArgumentException("Time filters require a timestamp column");
+        var wanted = new LinkedHashSet<String>();
+        if (hasInstrument) wanted.add(instrumentName);
+        if (hasTime) wanted.add(timeName);
         wanted.addAll(in.selected());
         var types = new LinkedHashMap<String,String>();
         var symbols = new TreeSet<Binary>(Binary::lexicographicCompare);
@@ -217,19 +229,25 @@ public class DescriptorReadService {
         for (var candidate : in.packages()) {
             try (var source = Snapshot.open(in.descriptor(), candidate.evidence())) {
                 var projection = new MessageType(source.schema.getName(), wanted.stream().map(source.schema::getType).toList());
-                var time = projection.getType(timeName);
-                var timeType = time.getLogicalTypeAnnotation();
-                var timeArrow = source.arrow.get(timeName);
-                boolean timestamps = ParquetJson.timestamp(time);
-                if (!timestamps && (in.start() != null || in.end() != null))
-                    throw new IllegalArgumentException("Time filters require a timestamp column");
-                var stamp = timestamps ? (LogicalTypeAnnotation.TimestampLogicalTypeAnnotation) timeType : null;
-                var zone = stamp == null ? null : ParquetJson.zone(timeArrow, stamp);
+                boolean timestamps = false;
+                LogicalTypeAnnotation.TimestampLogicalTypeAnnotation stamp = null;
+                ZoneId zone = null;
+                if (hasTime) {
+                    var time = projection.getType(timeName);
+                    var timeType = time.getLogicalTypeAnnotation();
+                    var timeArrow = source.arrow.get(timeName);
+                    timestamps = ParquetJson.timestamp(time);
+                    if (!timestamps && (in.start() != null || in.end() != null))
+                        throw new IllegalArgumentException("Time filters require a timestamp column");
+                    stamp = timestamps ? (LogicalTypeAnnotation.TimestampLogicalTypeAnnotation) timeType : null;
+                    zone = stamp == null ? null : ParquetJson.zone(timeArrow, stamp);
+                }
                 Instant first = bound(in.start(), stamp), last = bound(in.end(), stamp);
                 var reader = source.reader;
                 reader.setRequestedSchema(projection);
                 var columns = new ColumnIOFactory().getColumnIO(projection, source.schema, true);
-                int instrument = projection.getFieldIndex(instrumentName), timeColumn = projection.getFieldIndex(timeName);
+                int instrument = hasInstrument ? projection.getFieldIndex(instrumentName) : -1;
+                int timeColumn = hasTime ? projection.getFieldIndex(timeName) : -1;
                 int[] fields = in.selected().stream().mapToInt(projection::getFieldIndex).toArray();
                 var days = new TreeSet<>(candidate.days());
                 var wantedDayStrings = new LinkedHashSet<String>();
@@ -250,10 +268,7 @@ public class DescriptorReadService {
                         slicesByGroup.computeIfAbsent(slice.group(), ignored -> new ArrayList<>()).add(slice);
                     }
                 }
-                boolean staticSingleDay = !explicitOrder && (timeName == null || timeName.isEmpty())
-                        && candidate.rowDescriptor() != null
-                        && ArchiveRowIndex.singlePositiveDay(
-                                candidate.rowDescriptor().get("daily_rows") instanceof Map<?, ?> m ? m : null) != null;
+                boolean staticNoTime = !explicitOrder && !hasTime;
                 if (countAll) for (String name : in.selected()) types.put(name, source.schema.getType(name).toString());
                 for (int group = 0; group < reader.getRowGroups().size(); group++) {
                     if (explicitOrder) {
@@ -262,7 +277,7 @@ public class DescriptorReadService {
                         if (!mayMatch(reader.getRowGroups().get(group), instrumentName, timeName,
                                 symbols, days, stamp, zone, first, last, false)) continue;
                     } else if (!mayMatch(reader.getRowGroups().get(group), instrumentName, timeName,
-                            symbols, days, stamp, zone, first, last, !staticSingleDay)) {
+                            symbols, days, stamp, zone, first, last, !staticNoTime)) {
                         continue;
                     }
                     boolean[] rowMask = null;
@@ -279,21 +294,27 @@ public class DescriptorReadService {
                         for (long i = 0; i < pages.getRowCount(); i++) {
                             var row = records.read();
                             if (rowMask != null && !rowMask[(int) i]) continue;
-                            if (row.getFieldRepetitionCount(instrument) == 0 || row.getFieldRepetitionCount(timeColumn) == 0)
-                                throw new IOException("Parquet contains missing time or instrument keys");
-                            String symbol = row.getString(instrument, 0);
-                            if (symbol.isEmpty()) throw new IOException("Parquet contains missing time or instrument keys");
-                            if (!in.instruments().isEmpty() && !in.instruments().contains(symbol)) continue;
-                            LocalDate day = null;
-                            if (timestamps) {
-                                Instant moment = ParquetJson.instant(row.getLong(timeColumn, 0), stamp.getUnit());
-                                if ((first != null && moment.isBefore(first)) || (last != null && moment.isAfter(last)))
-                                    continue;
-                                if (!explicitOrder && !staticSingleDay) day = moment.atZone(zone).toLocalDate();
-                            } else if (!explicitOrder && !staticSingleDay) {
-                                day = LocalDate.ofEpochDay(row.getInteger(timeColumn, 0));
+                            if (hasInstrument) {
+                                if (row.getFieldRepetitionCount(instrument) == 0)
+                                    throw new IOException("Parquet contains missing time or instrument keys");
+                                String symbol = row.getString(instrument, 0);
+                                if (symbol.isEmpty()) throw new IOException("Parquet contains missing time or instrument keys");
+                                if (!in.instruments().isEmpty() && !in.instruments().contains(symbol)) continue;
                             }
-                            if (!explicitOrder && !staticSingleDay && !candidate.days().contains(day)) continue;
+                            if (hasTime) {
+                                if (row.getFieldRepetitionCount(timeColumn) == 0)
+                                    throw new IOException("Parquet contains missing time or instrument keys");
+                                LocalDate day = null;
+                                if (timestamps) {
+                                    Instant moment = ParquetJson.instant(row.getLong(timeColumn, 0), stamp.getUnit());
+                                    if ((first != null && moment.isBefore(first)) || (last != null && moment.isAfter(last)))
+                                        continue;
+                                    if (!explicitOrder) day = moment.atZone(zone).toLocalDate();
+                                } else if (!explicitOrder) {
+                                    day = LocalDate.ofEpochDay(row.getInteger(timeColumn, 0));
+                                }
+                                if (!explicitOrder && !candidate.days().contains(day)) continue;
+                            }
                             if (skips > 0) {
                                 skips--;
                                 continue;
@@ -345,12 +366,12 @@ public class DescriptorReadService {
             if (path.length != 1) continue;
             var stats = column.getStatistics();
             if (stats == null || !stats.hasNonNullValue() || !stats.isNumNullsSet() || stats.getNumNulls() != 0) continue;
-            if (instrument.equals(path[0]) && !symbols.isEmpty()
+            if (instrument != null && !instrument.isEmpty() && instrument.equals(path[0]) && !symbols.isEmpty()
                     && stats.genericGetMin() instanceof Binary min && stats.genericGetMax() instanceof Binary max) {
                 var candidate = symbols.ceiling(min);
                 if (candidate == null || Binary.lexicographicCompare(candidate, max) > 0) return false;
             }
-            if (!time.equals(path[0])) continue;
+            if (time == null || time.isEmpty() || !time.equals(path[0])) continue;
             if (timestamp == null && filterByArchiveDate && stats.genericGetMin() instanceof Integer min && stats.genericGetMax() instanceof Integer max) {
                 var day = days.ceiling(LocalDate.ofEpochDay(min));
                 if (day == null || day.toEpochDay() > max) return false;
@@ -401,9 +422,11 @@ public class DescriptorReadService {
             if (!schema.getFields().stream().map(Type::getName).toList().equals(descriptor.fields()))
                 throw new IOException("Physical Parquet column order differs from descriptor: " + name);
             arrow = ParquetAccess.arrowFields(reader.getFileMetaData());
-            if (!ParquetAccess.stringKey(schema.getType(descriptor.instrument()), arrow.get(descriptor.instrument())))
+            if (descriptor.instrument() != null && !descriptor.instrument().isEmpty()
+                    && !ParquetAccess.stringKey(schema.getType(descriptor.instrument()), arrow.get(descriptor.instrument())))
                 throw new IOException("Parquet instrument key must be a string");
-            if (!ParquetAccess.timeKey(schema.getType(descriptor.time()), arrow.get(descriptor.time())))
+            if (descriptor.time() != null && !descriptor.time().isEmpty()
+                    && !ParquetAccess.timeKey(schema.getType(descriptor.time()), arrow.get(descriptor.time())))
                 throw new IOException("Parquet time key must be a date or a zoned timestamp");
         }
 

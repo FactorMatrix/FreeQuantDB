@@ -12,8 +12,8 @@ import org.freequantdb.modules.maintenance.model.PackagePlan;
 import org.freequantdb.modules.query.service.RangeEvidence;
 import org.freequantdb.modules.validation.service.PackageInspection;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
-import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
-import org.freequantdb.modules.storage.repository.RegistryStorage;
+import org.freequantdb.modules.storage.api.InventoryReadApi;
+import org.freequantdb.modules.storage.api.DatasetRegistryApi;
 
 import static org.freequantdb.modules.market.service.AuditCoverage.*;
 
@@ -29,8 +29,8 @@ import java.util.*;
 /** A single inventory snapshot serves both the package planner and the local audit. */
 @Service
 public class MaintenancePlan {
-    private final InventoryQueryStorage inventory;
-    private final RegistryStorage registry;
+    private final InventoryReadApi inventory;
+    private final DatasetRegistryApi registry;
     private final CatalogSelection selection;
     private final PackagePlan planner;
     private final PackageInspection inspector;
@@ -38,8 +38,8 @@ public class MaintenancePlan {
     private final AsyncOperations jobs;
 
     public MaintenancePlan(
-            InventoryQueryStorage inventory,
-            RegistryStorage registry,
+            InventoryReadApi inventory,
+            DatasetRegistryApi registry,
             CatalogSelection selection,
             PackagePlan planner,
             PackageInspection inspector,

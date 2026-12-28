@@ -8,10 +8,10 @@ import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.modules.storage.service.SnapshotFiles;
 import org.freequantdb.infrastructure.sqlite.SqliteAccess;
 import org.freequantdb.infrastructure.torrent.TorrentSessions;
-import org.freequantdb.modules.download.repository.TaskStorage;
+import org.freequantdb.modules.download.api.DownloadTaskApi;
 import org.freequantdb.modules.download.service.DownloadManagement;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
-import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
+import org.freequantdb.modules.storage.api.InventoryReadApi;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -38,7 +38,7 @@ import java.util.concurrent.Executors;
 /** Scan a coherent inventory snapshot once to restore the data root's allowed seeds. */
 @Service
 public class SeedInventory {
-    private final InventoryQueryStorage inventory;
+    private final InventoryReadApi inventory;
     private final SeedingManagement policy;
     private final ObjectMapper mapper;
     private final AsyncOperations jobs;
@@ -47,10 +47,10 @@ public class SeedInventory {
     private record Snapshot(Path root, Map<String, TorrentSessions.SeedFile> candidates, List<String> order) {}
     private final Map<String, Snapshot> snapshots = new ConcurrentHashMap<>();
     private final TorrentSessions sessions;
-    private final TaskStorage tasks;
+    private final DownloadTaskApi tasks;
 
-    public SeedInventory(InventoryQueryStorage inventory, SeedingManagement policy, ObjectMapper mapper,
-                         AsyncOperations jobs, TorrentSessions sessions, TaskStorage tasks) {
+    public SeedInventory(InventoryReadApi inventory, SeedingManagement policy, ObjectMapper mapper,
+                         AsyncOperations jobs, TorrentSessions sessions, DownloadTaskApi tasks) {
         this.sessions = sessions;
         this.tasks = tasks;
         this.inventory = inventory;

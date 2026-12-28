@@ -10,7 +10,7 @@ import org.freequantdb.modules.catalog.service.LocalCatalogFiles;
 import org.freequantdb.modules.query.dto.SdkRequests;
 import org.freequantdb.modules.query.vo.MarketRegistryView;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
-import org.freequantdb.modules.storage.repository.RegistryStorage;
+import org.freequantdb.modules.storage.api.DatasetRegistryApi;
 
 import org.springframework.stereotype.Service;
 
@@ -22,7 +22,7 @@ import java.util.*;
 @Service
 @SuppressWarnings("unchecked")
 public final class SdkMarket {
-    private final RegistryStorage registry;
+    private final DatasetRegistryApi registry;
     private final MarketRegistryView contracts;
     private final MarketDefinitions definitions;
     private final LocalCatalogFiles catalog;
@@ -32,7 +32,7 @@ public final class SdkMarket {
     private final QuerySelection selection;
     private final AsyncOperations jobs;
 
-    public SdkMarket(RegistryStorage registry, MarketRegistryView contracts, MarketDefinitions definitions,
+    public SdkMarket(DatasetRegistryApi registry, MarketRegistryView contracts, MarketDefinitions definitions,
                      LocalCatalogFiles catalog, LocalRangePlan ranges, VerifiedMarketRead reader,
                      QuerySelection selection, AsyncOperations jobs, DescriptorReadService descriptors) {
         this.descriptors = descriptors;
@@ -151,7 +151,10 @@ public final class SdkMarket {
             criteria = new LinkedHashMap<>(args);
             criteria.remove("patterns");
             criteria.put("descriptor", true);
-            criteria.put("keys", List.of(index.get("instrument_column"),index.get("time_column")));
+            var keys = new ArrayList<String>(2);
+            if (index.get("instrument_column") instanceof String ic && !ic.isEmpty()) keys.add(ic);
+            if (index.get("time_column") instanceof String tc && !tc.isEmpty()) keys.add(tc);
+            criteria.put("keys", keys);
             criteria.put("allowed", index.get("fields"));
         } else if (schema != null) {
             if (!((List<?>)schema.get("frequencies")).contains(frequency))

@@ -5,7 +5,7 @@ import org.freequantdb.modules.catalog.model.CatalogManifest;
 import org.freequantdb.modules.catalog.model.InventoryRevisions;
 import org.freequantdb.modules.catalog.service.LocalCatalogFiles;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
-import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
+import org.freequantdb.modules.storage.api.InventoryReadApi;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -23,12 +23,12 @@ import java.util.concurrent.TimeUnit;
 /** Read from one inventory snapshot and verify selected immutable files through completion. */
 @Service
 public class VerifiedMarketRead {
-    private final InventoryQueryStorage inventory;
+    private final InventoryReadApi inventory;
     private final MarketReadService parquet;
     private final LocalCatalogFiles catalog;
     private final ObjectMapper mapper;
 
-    public VerifiedMarketRead(InventoryQueryStorage inventory, MarketReadService parquet,
+    public VerifiedMarketRead(InventoryReadApi inventory, MarketReadService parquet,
                               LocalCatalogFiles catalog, ObjectMapper mapper) {
         this.inventory = inventory;
         this.parquet = parquet;

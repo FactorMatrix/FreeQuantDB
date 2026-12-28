@@ -20,7 +20,7 @@ import org.freequantdb.modules.catalog.service.PublicationPolicy;
 import org.freequantdb.modules.market.service.MarketDefinitions;
 import org.freequantdb.modules.validation.service.ParquetEvidenceService;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
-import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
+import org.freequantdb.modules.storage.api.InventoryReadApi;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
@@ -42,13 +42,13 @@ public class AuthoredPackage {
     private final ParquetEvidenceService parquet;
     private final TorrentValidation torrents;
     private final SnapshotFiles snapshots;
-    private final InventoryQueryStorage inventory;
+    private final InventoryReadApi inventory;
     private final ObjectMapper json;
     private final AsyncOperations jobs;
 
     public AuthoredPackage(LocalCatalogFiles catalog, CatalogEdits edits, MarketDefinitions market, PublicationMirror mirrors,
                           PublicationPolicy policy, ParquetEvidenceService parquet, TorrentValidation torrents,
-                          SnapshotFiles snapshots, InventoryQueryStorage inventory, ObjectMapper json, AsyncOperations jobs, CatalogTransactions transactions) {
+                          SnapshotFiles snapshots, InventoryReadApi inventory, ObjectMapper json, AsyncOperations jobs, CatalogTransactions transactions) {
         this.transactions = transactions;
         this.catalog = catalog;
         this.edits = edits;

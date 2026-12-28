@@ -14,8 +14,8 @@ import org.freequantdb.modules.catalog.model.InventoryRevisions;
 import org.freequantdb.modules.catalog.service.LocalCatalogFiles;
 import org.freequantdb.modules.catalog.service.ScopeBounds;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
-import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
-import org.freequantdb.modules.storage.repository.RegistryStorage;
+import org.freequantdb.modules.storage.api.InventoryReadApi;
+import org.freequantdb.modules.storage.api.DatasetRegistryApi;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -32,15 +32,15 @@ import static org.freequantdb.modules.catalog.service.CatalogPresentation.object
 public class PublicationMirror {
     private final ObjectMapper json;
     private final LocalCatalogFiles files;
-    private final InventoryQueryStorage inventory;
-    private final RegistryStorage registry;
+    private final InventoryReadApi inventory;
+    private final DatasetRegistryApi registry;
     private final PublicationPolicy policy;
     private final PublicationExport export;
     private final TorrentValidation torrents;
     private final AsyncOperations jobs;
 
-    public PublicationMirror(ObjectMapper json, LocalCatalogFiles files, InventoryQueryStorage inventory,
-                             RegistryStorage registry, PublicationPolicy policy, PublicationExport export,
+    public PublicationMirror(ObjectMapper json, LocalCatalogFiles files, InventoryReadApi inventory,
+                             DatasetRegistryApi registry, PublicationPolicy policy, PublicationExport export,
                              TorrentValidation torrents, AsyncOperations jobs) {
         this.json = json;
         this.files = files;

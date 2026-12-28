@@ -13,7 +13,7 @@ import org.freequantdb.infrastructure.network.PeerPolicy;
 import org.freequantdb.modules.seeding.service.SeedInventory;
 import org.freequantdb.modules.storage.service.LocalPackageAdoption;
 import org.freequantdb.modules.subscription.service.SubscriptionOwner;
-import org.freequantdb.modules.download.repository.TaskStorage;
+import org.freequantdb.modules.download.api.DownloadTaskApi;
 import org.freequantdb.infrastructure.torrent.TorrentSessions;
 import org.freequantdb.modules.transfer.service.TransferWorker;
 
@@ -42,7 +42,7 @@ public final class ForegroundTransfer {
     private final SeedInventory seedInventory;
     private final LocalPackageAdoption localPackageAdoption;
     private final SubscriptionOwner subscriptionOwner;
-    private final TaskStorage taskStorage;
+    private final DownloadTaskApi taskStorage;
     private final TorrentSessions torrentSessions;
     private final TransferWorker transferWorker;
 
@@ -57,7 +57,7 @@ public final class ForegroundTransfer {
             SeedInventory seedInventory,
             LocalPackageAdoption localPackageAdoption,
             SubscriptionOwner subscriptionOwner,
-            TaskStorage taskStorage,
+            DownloadTaskApi taskStorage,
             TorrentSessions torrentSessions,
             TransferWorker transferWorker) {
         this.asyncOperations = asyncOperations;

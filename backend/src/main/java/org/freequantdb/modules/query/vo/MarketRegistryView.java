@@ -3,7 +3,7 @@ package org.freequantdb.modules.query.vo;
 import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.query.model.MarketContract;
 import org.freequantdb.modules.market.service.MarketDefinitions;
-import org.freequantdb.modules.storage.repository.RegistryStorage;
+import org.freequantdb.modules.storage.api.DatasetRegistryApi;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
@@ -19,11 +19,11 @@ import java.util.*;
 @Service
 @SuppressWarnings("unchecked")
 public class MarketRegistryView {
-    private final RegistryStorage registry;
+    private final DatasetRegistryApi registry;
     private final MarketDefinitions definitions;
     private final ObjectMapper json;
 
-    public MarketRegistryView(RegistryStorage registry, MarketDefinitions definitions, ObjectMapper json) {
+    public MarketRegistryView(DatasetRegistryApi registry, MarketDefinitions definitions, ObjectMapper json) {
         this.registry = registry;
         this.definitions = definitions;
         this.json = json;

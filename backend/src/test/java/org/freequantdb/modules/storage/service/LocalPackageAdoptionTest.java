@@ -405,6 +405,90 @@ class LocalPackageAdoptionTest {
         }
     }
 
+    @Test
+    void datasetsWithoutInstrumentTimeOrFrequencyColumnsAdoptAndQueryCleanly() throws Exception {
+        LocalDate day = LocalDate.of(2026, 12, 24);
+        String period = "20261224";
+
+        // 1. Dataset without instrument_column and without frequency (e.g. macro GDP series)
+        String macroScope = "cn/macro/gdp";
+        Path macroData = root.resolve("data/" + CatalogManifest.filePath(macroScope, period));
+        Files.createDirectories(macroData.getParent());
+        var macroSchema = MessageTypeParser.parseMessageType("""
+                message macro_gdp {
+                  optional int32 date (DATE);
+                  optional double gdp_value;
+                }
+                """);
+        try (var writer = ExampleParquetWriter.builder(new LocalOutputFile(macroData))
+                .withConf(new PlainParquetConfiguration()).withType(macroSchema).build()) {
+            var row = new SimpleGroup(macroSchema);
+            row.add("date", (int) day.toEpochDay());
+            row.add("gdp_value", 126.06);
+            writer.write(row);
+        }
+        Path macroIndexFile = root.resolve("catalog/" + macroScope + "/index.json");
+        Files.createDirectories(macroIndexFile.getParent());
+        Files.writeString(macroIndexFile, json.writeValueAsString(Map.of(
+                "schema_version", 6, "name", "GDP", "time_column", "date", "fields", List.of("date", "gdp_value"))));
+        var macroPkg = writeDescriptor(CatalogManifest.filePath(macroScope, period) + ".json", macroData, day, true);
+        assertEquals(1, adoption.adoptScope(root, macroScope).adopted());
+        var macroIndex = catalog.rawIndex(root, macroScope + "/index.json");
+        var macroPackRow = new LinkedHashMap<>(catalog.packageFile(root, macroPkg.descriptorPath()));
+        macroPackRow.put("local_status", "available");
+        macroPackRow.put("version_status", "current");
+        macroPackRow.put("local_hash", macroPkg.infoHash());
+        macroPackRow.put("info_hash", macroPkg.infoHash());
+        @SuppressWarnings("unchecked")
+        var macroRes = (Map<String, Object>) workbenchQueries.query(
+                root.toString(), db, macroIndex,
+                Map.of("start_date", "2026-12-24", "end_date", "2026-12-24", "limit", 50, "offset", 0),
+                () -> List.of(macroPackRow)).get("value");
+        @SuppressWarnings("unchecked")
+        var macroRecords = (List<Map<String, Object>>) macroRes.get("records");
+        assertEquals(1, macroRecords.size());
+        assertEquals(126.06, ((Number) macroRecords.get(0).get("gdp_value")).doubleValue(), 1e-6);
+
+        // 2. Static dataset without time_column and without instrument_column and without frequency
+        String staticScope = "reference/taxonomy";
+        Path staticData = root.resolve("data/" + CatalogManifest.filePath(staticScope, period));
+        Files.createDirectories(staticData.getParent());
+        var staticSchema = MessageTypeParser.parseMessageType("""
+                message taxonomy {
+                  optional binary code (STRING);
+                  optional binary label (STRING);
+                }
+                """);
+        try (var writer = ExampleParquetWriter.builder(new LocalOutputFile(staticData))
+                .withConf(new PlainParquetConfiguration()).withType(staticSchema).build()) {
+            var row = new SimpleGroup(staticSchema);
+            row.add("code", "SW2021");
+            row.add("label", "Shenwan 2021");
+            writer.write(row);
+        }
+        Path staticIndexFile = root.resolve("catalog/" + staticScope + "/index.json");
+        Files.createDirectories(staticIndexFile.getParent());
+        Files.writeString(staticIndexFile, json.writeValueAsString(Map.of(
+                "schema_version", 6, "name", "Taxonomy", "fields", List.of("code", "label"))));
+        var staticPkg = writeDescriptor(CatalogManifest.filePath(staticScope, period) + ".json", staticData, day, false);
+        assertEquals(1, adoption.adoptScope(root, staticScope).adopted());
+        var staticIndex = catalog.rawIndex(root, staticScope + "/index.json");
+        var staticPackRow = new LinkedHashMap<>(catalog.packageFile(root, staticPkg.descriptorPath()));
+        staticPackRow.put("local_status", "available");
+        staticPackRow.put("version_status", "current");
+        staticPackRow.put("local_hash", staticPkg.infoHash());
+        staticPackRow.put("info_hash", staticPkg.infoHash());
+        @SuppressWarnings("unchecked")
+        var staticRes = (Map<String, Object>) workbenchQueries.query(
+                root.toString(), db, staticIndex,
+                Map.of("start_date", "2026-12-24", "end_date", "2026-12-24", "limit", 50, "offset", 0),
+                () -> List.of(staticPackRow)).get("value");
+        @SuppressWarnings("unchecked")
+        var staticRecords = (List<Map<String, Object>>) staticRes.get("records");
+        assertEquals(1, staticRecords.size());
+        assertEquals("SW2021", staticRecords.get(0).get("code"));
+    }
+
     // ---- helpers ----
 
     private record WrittenPkg(String descriptorPath, Path dataFile, String sha256, String infoHash) {}

@@ -10,10 +10,10 @@ import org.freequantdb.modules.transfer.service.TransferWorker;
 import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.catalog.model.CatalogEvidence;
 import org.freequantdb.modules.catalog.model.CatalogManifest;
-import org.freequantdb.modules.download.repository.TaskStorage;
+import org.freequantdb.modules.download.api.DownloadTaskApi;
 import org.freequantdb.modules.catalog.service.CoverageService;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
-import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
+import org.freequantdb.modules.storage.api.InventoryReadApi;
 import org.freequantdb.modules.storage.service.LocalPackageAdoption;
 
 import java.io.IOException;
@@ -34,9 +34,9 @@ public class CatalogInspection {
     @jakarta.annotation.PreDestroy void stopQueries() { queryWorkers.shutdownNow(); }
 
     private final LocalCatalogScan scanner;
-    private final InventoryQueryStorage inventory;
+    private final InventoryReadApi inventory;
     private final TransferWorker transfers;
-    private final TaskStorage tasks;
+    private final DownloadTaskApi tasks;
     private final AsyncOperations jobs;
     private final CoverageService coverage;
     private final CatalogPresentation presentation;
@@ -44,8 +44,8 @@ public class CatalogInspection {
     private final org.freequantdb.modules.query.service.WorkbenchQueries queries;
     private final LocalPackageAdoption adoption;
 
-    public CatalogInspection(LocalCatalogScan scanner, InventoryQueryStorage inventory, TransferWorker transfers,
-                             TaskStorage tasks, AsyncOperations jobs, CoverageService coverage, CatalogPresentation presentation,
+    public CatalogInspection(LocalCatalogScan scanner, InventoryReadApi inventory, TransferWorker transfers,
+                             DownloadTaskApi tasks, AsyncOperations jobs, CoverageService coverage, CatalogPresentation presentation,
                              LocalCatalogFiles files, org.freequantdb.modules.query.service.WorkbenchQueries queries,
                              LocalPackageAdoption adoption) {
         this.scanner = scanner;

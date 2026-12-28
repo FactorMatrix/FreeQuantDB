@@ -5,14 +5,14 @@ import org.freequantdb.modules.catalog.service.CatalogEdits;
 import org.freequantdb.modules.easytier.service.EasyTierIsolatedInstances;
 import org.freequantdb.modules.planning.service.PackagePlans;
 import org.freequantdb.modules.seeding.service.SeedInventory;
-import org.freequantdb.modules.download.repository.TaskStorage;
+import org.freequantdb.modules.download.api.DownloadTaskApi;
 import org.freequantdb.infrastructure.torrent.TorrentSessions;
 
 import org.freequantdb.modules.maintenance.service.MarketAudit;
 import org.freequantdb.modules.maintenance.service.AuditRepair;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.freequantdb.modules.download.repository.DownloadRecoveryRepository;
+import org.freequantdb.modules.download.api.DownloadRecoveryApi;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -33,7 +33,7 @@ public final class ResidentService {
     private final EasyTierIsolatedInstances easyTierIsolatedInstances;
     private final PackagePlans packagePlans;
     private final SeedInventory seedInventory;
-    private final TaskStorage taskStorage;
+    private final DownloadTaskApi taskStorage;
     private final TorrentSessions torrentSessions;
     private final WorkerProcesses workerProcesses;
     private final ResidentNetwork.Services networkServices;
@@ -46,17 +46,17 @@ public final class ResidentService {
     private final ForegroundTransfer transfers;
 
     private final WorkbenchListener gateway;
-    private final DownloadRecoveryRepository recovery;
+    private final DownloadRecoveryApi recovery;
 
     public ResidentService(WorkbenchListener gateway, LocalRuntime runtime, ObjectMapper json,
-                           ForegroundTransfer transfers, DownloadRecoveryRepository recovery,
+                           ForegroundTransfer transfers, DownloadRecoveryApi recovery,
                            MarketAudit audits, AuditRepair repairs,
             AsyncOperations asyncOperations,
             CatalogEdits catalogEdits,
             EasyTierIsolatedInstances easyTierIsolatedInstances,
             PackagePlans packagePlans,
             SeedInventory seedInventory,
-            TaskStorage taskStorage,
+            DownloadTaskApi taskStorage,
             TorrentSessions torrentSessions,
             WorkerProcesses workerProcesses,
             ResidentNetwork.Services networkServices,

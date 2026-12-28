@@ -4,8 +4,8 @@ import org.freequantdb.modules.market.service.AuditCoverage;
 import org.freequantdb.modules.market.service.MarketDefinitions;
 
 import org.freequantdb.modules.storage.service.SnapshotFiles;
-import org.freequantdb.modules.download.repository.TaskStorage;
-import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
+import org.freequantdb.modules.download.api.DownloadTaskApi;
+import org.freequantdb.modules.storage.api.InventoryReadApi;
 
 import static org.freequantdb.modules.market.service.AuditCoverage.*;
 import static org.freequantdb.modules.maintenance.service.MaintenancePlan.id;
@@ -37,8 +37,8 @@ public class MarketAudit {
     private final SnapshotFiles snapshots;
     private final AuditCoverage coverage;
     private final AuditRepair reports;
-    private final TaskStorage tasks;
-    private final InventoryQueryStorage inventory;
+    private final DownloadTaskApi tasks;
+    private final InventoryReadApi inventory;
     private final ObjectMapper mapper;
     private final LocalCatalogFiles catalogs;
 
@@ -51,8 +51,8 @@ public class MarketAudit {
             SnapshotFiles snapshots,
             AuditCoverage coverage,
             AuditRepair reports,
-            TaskStorage tasks,
-            InventoryQueryStorage inventory,
+            DownloadTaskApi tasks,
+            InventoryReadApi inventory,
             ObjectMapper mapper,
             LocalCatalogFiles catalogs) {
         this.planner = planner;
