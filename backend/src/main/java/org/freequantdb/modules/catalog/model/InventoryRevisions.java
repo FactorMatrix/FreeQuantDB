@@ -126,19 +126,19 @@ public final class InventoryRevisions {
             int index,
             String dataset,
             String frequency,
+            String scope,
             String day,
             long slot,
             String start,
             String end) {}
 
-    private record Key(String dataset, String frequency, String day) {}
+    private record Key(String scope, String day) {}
 
     private static final Comparator<Row> EDITIONS =
             Comparator.comparing(Row::day).thenComparing((a, b) -> compare(a.slot(), b.slot()));
     private static final Comparator<Row> CHRONOLOGICAL =
             Comparator.comparing(Row::start)
-                    .thenComparing(Row::dataset)
-                    .thenComparing(Row::frequency)
+                    .thenComparing(Row::scope)
                     .thenComparing(Row::day);
 
     private static Object selection(Map<String, Object> a) {
@@ -148,11 +148,17 @@ public final class InventoryRevisions {
         var heads = new HashMap<Key, Row>();
         for (int i = 0; i < rows.size(); i++) {
             var r = rows.get(i);
+            String dataset = (String) r.get("dataset");
+            String frequency = (String) r.get("frequency");
+            String scope = r.get("scope") instanceof String s && !s.isBlank()
+                    ? s
+                    : (frequency == null || frequency.isEmpty() ? dataset : dataset + "/" + frequency);
             var item =
                     new Row(
                             i,
-                            (String) r.get("dataset"),
-                            (String) r.get("frequency"),
+                            dataset,
+                            frequency,
+                            scope,
                             (String) r.get("day"),
                             ((Number) r.get("slot")).longValue(),
                             (String) r.get("start"),
@@ -163,7 +169,7 @@ public final class InventoryRevisions {
             if (!latest) selected.add(item);
             else
                 heads.merge(
-                        new Key(item.dataset(), item.frequency(), item.day()),
+                        new Key(item.scope(), item.day()),
                         item,
                         (left, right) -> compare(left.slot(), right.slot()) > 0 ? left : right);
         }

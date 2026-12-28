@@ -43,6 +43,7 @@ public class EntryContract {
 
     public static void validateMagnet(Map<String,Object> entry) {
         require(Integer.valueOf(2).equals(entry.get("schema_version")), "Expected a sparse magnet entry");
+        require(!empty(entry.get("magnet")), "Invalid magnet package metadata");
         validate(entry, true);
     }
 
@@ -118,7 +119,7 @@ public class EntryContract {
                         && start.equals(p.get("start_date"))
                         && end.equals(p.get("end_date")),
                 "Magnet package dates must match its nominal period");
-        for (String key : List.of("sha256", "rows", "symbols"))
+        for (String key : List.of("rows", "symbols"))
             require(p.get(key) == null, "Invalid magnet package metadata");
         for (String key :
                 List.of(
@@ -128,8 +129,10 @@ public class EntryContract {
                         "schema_hash",
                         "complete",
                         "as_of")) require(empty(p.get(key)), "Invalid magnet package metadata");
+        boolean hasMagnet = Boolean.TRUE.equals(p.get("has_magnet"));
+        boolean hasSha = hex(HEX64, p.get("sha256"));
         require(
-                Boolean.TRUE.equals(p.get("has_magnet"))
+                (hasMagnet && p.get("sha256") == null || !hasMagnet && hasSha)
                         && (p.get("size") == null || positive(p.get("size"))),
                 "Invalid magnet package metadata");
     }

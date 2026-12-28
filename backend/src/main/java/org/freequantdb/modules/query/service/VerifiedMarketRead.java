@@ -36,20 +36,20 @@ public class VerifiedMarketRead {
         this.mapper = mapper;
     }
 
-    record Request(String root, String dataset, String frequency, String first, String last,
+    record Request(String root, String scope, String dataset, String frequency, String first, String last,
                    Map<String, String> fields, String timezone, List<String> selected, List<String> symbols,
                    boolean all, boolean partial, Long startTime, Long endTime, Long limit, long offset,
                    String output, List<String> calendar, List<String> publishedDays, Map<String, String> pins,
                    Set<String> contractHashes, String source, boolean synthetic,
                    Map<String, Map<String, Map<String, Object>>> instruments,
                    Map<String, Map<String, Object>> packageDescriptors) {
-        Request(String root, String dataset, String frequency, String first, String last,
+        Request(String root, String scope, String dataset, String frequency, String first, String last,
                 Map<String, String> fields, String timezone, List<String> selected, List<String> symbols,
                 boolean all, boolean partial, Long startTime, Long endTime, Long limit, long offset,
                 String output, List<String> calendar, List<String> publishedDays, Map<String, String> pins,
                 Set<String> contractHashes, String source, boolean synthetic,
                 Map<String, Map<String, Map<String, Object>>> instruments) {
-            this(root, dataset, frequency, first, last, fields, timezone, selected, symbols, all, partial,
+            this(root, scope, dataset, frequency, first, last, fields, timezone, selected, symbols, all, partial,
                     startTime, endTime, limit, offset, output, calendar, publishedDays, pins, contractHashes,
                     source, synthetic, instruments, Map.of());
         }
@@ -101,8 +101,11 @@ public class VerifiedMarketRead {
                     Map.of("selected_sources", Map.of(), "missing", List.of(), "stale", List.of(), "unavailable_packages", List.of()));
         }
         var root = Path.of(in.root).toRealPath();
-        var state = inventory.marketInventory(LocalFileEvidence.checked(root, ".state/state/index.sqlite3"),
-                in.dataset, in.frequency, in.first, in.last);
+        String scope = in.scope != null && !in.scope.isBlank()
+                ? in.scope
+                : (in.frequency == null || in.frequency.isEmpty() ? in.dataset : in.dataset + "/" + in.frequency);
+        var state = inventory.marketInventoryByScope(LocalFileEvidence.checked(root, ".state/state/index.sqlite3"),
+                scope, in.first, in.last);
         var published = state.published().stream().map(e -> mapper.convertValue(e, Entry.class)).toList();
         var latest = new HashMap<String, String>();
         var daily = new HashMap<String, String>();
@@ -249,7 +252,10 @@ public class VerifiedMarketRead {
         Map<String, Object> candidate = in.packageDescriptors == null ? null : in.packageDescriptors.get(e.period);
         if (candidate == null && catalog != null) {
             try {
-                String path = CatalogManifest.filePath(in.dataset + "/" + in.frequency, e.period) + ".json";
+                String scope = in.scope != null && !in.scope.isBlank()
+                        ? in.scope
+                        : (in.frequency == null || in.frequency.isEmpty() ? in.dataset : in.dataset + "/" + in.frequency);
+                String path = CatalogManifest.filePath(scope, e.period) + ".json";
                 candidate = catalog.packageFile(root, path);
             } catch (IOException | IllegalArgumentException missing) {
                 return null;

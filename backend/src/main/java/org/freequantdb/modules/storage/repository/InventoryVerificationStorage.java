@@ -30,15 +30,35 @@ public class InventoryVerificationStorage {
         return SqliteAccess.transaction(args.get("path"), false, connection -> rollback(connection, args));
     }
 
+    /** Remove a stale active pointer when the local file disappeared, changed, or failed verification. */
+    public boolean invalidateActive(java.nio.file.Path database, String scope, String day, String expectedHash) {
+        return Boolean.TRUE.equals(SqliteAccess.transaction(database.toString(), false, connection -> {
+            String sql = expectedHash == null
+                    ? "DELETE FROM active WHERE scope=? AND day=?"
+                    : "DELETE FROM active WHERE scope=? AND day=? AND hash=?";
+            try (var statement = connection.prepareStatement(sql)) {
+                statement.setString(1, scope);
+                statement.setString(2, day);
+                if (expectedHash != null) statement.setString(3, expectedHash);
+                return statement.executeUpdate() > 0;
+            }
+        }));
+    }
+
     private Object record(Connection connection, Map<String, Object> args) throws SQLException {
         Object id = args.get("id"), mtime = args.get("mtime_ns"), size = args.get("size");
         if (!(id instanceof String) || !(mtime instanceof Number) || !(size instanceof Number))
             throw new IllegalArgumentException("Invalid package verification evidence");
-        try (var statement = connection.prepareStatement("INSERT INTO verified_versions VALUES(?,?,?,?) "
+        Object verifiedSha = args.get("verified_sha256") instanceof String s && !s.isBlank() ? s : null;
+        try (var statement = connection.prepareStatement(
+                "INSERT INTO verified_versions(hash,verified_at,mtime_ns,size,sha256) VALUES(?,?,?,?,?) "
                 + "ON CONFLICT(hash) DO UPDATE SET verified_at=excluded.verified_at,"
-                + "mtime_ns=excluded.mtime_ns,size=excluded.size")) {
+                + "mtime_ns=excluded.mtime_ns,size=excluded.size,"
+                + "sha256=COALESCE(excluded.sha256,verified_versions.sha256)")) {
             statement.setObject(1, id); statement.setString(2, SqliteAccess.now());
-            statement.setObject(3, mtime); statement.setObject(4, size); statement.executeUpdate();
+            statement.setObject(3, mtime); statement.setObject(4, size);
+            statement.setObject(5, verifiedSha);
+            statement.executeUpdate();
         }
         boolean bt = "bt".equals(args.get("verification"));
         try (var statement = connection.prepareStatement(bt
@@ -53,19 +73,32 @@ public class InventoryVerificationStorage {
         rank.put("version", args.get("version")); rank.put("sparse", args.get("sparse"));
         rank.put("published_version", args.get("published_version"));
         long incoming = ((Number) revisions.inventoryRank(rank)).longValue();
-        try (var statement = connection.prepareStatement("SELECT e.version FROM active a "
-                + "JOIN entries e ON e.hash=a.hash WHERE a.dataset=? AND a.frequency=? AND a.day=?")) {
-            for (int i = 0; i < key.size(); i++) statement.setObject(i + 1, key.get(i));
-            try (var rows = statement.executeQuery()) {
-                if (rows.next() && InventoryRevisions.compare(rows.getLong(1), incoming) > 0) return false;
+        String scope = args.get("scope") instanceof String s && !s.isBlank() ? s : null;
+        if (scope == null) {
+            try (var statement = connection.prepareStatement("SELECT scope FROM entries WHERE hash=?")) {
+                statement.setObject(1, id);
+                try (var rows = statement.executeQuery()) { if (rows.next()) scope = rows.getString(1); }
             }
         }
-        String scope = null;
-        try (var statement = connection.prepareStatement("SELECT scope FROM entries WHERE hash=?")) {
-            statement.setObject(1, id);
-            try (var rows = statement.executeQuery()) { if (rows.next()) scope = rows.getString(1); }
-        }
         if (scope == null || scope.isBlank()) scope = String.valueOf(key.get(0));
+        try (var statement = connection.prepareStatement("SELECT e.version FROM active a "
+                + "JOIN entries e ON e.hash=a.hash WHERE a.scope=? AND a.day=?")) {
+            statement.setString(1, scope);
+            statement.setObject(2, key.get(2));
+            try (var rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    if (InventoryRevisions.compare(rows.getLong(1), incoming) > 0) return false;
+                }
+            }
+        }
+        try (var cleanup = connection.prepareStatement(
+                "DELETE FROM active WHERE scope=? AND day=? AND NOT (dataset=? AND frequency=?)")) {
+            cleanup.setString(1, scope);
+            cleanup.setObject(2, key.get(2));
+            cleanup.setObject(3, key.get(0));
+            cleanup.setObject(4, key.get(1));
+            cleanup.executeUpdate();
+        }
         try (var statement = connection.prepareStatement(
                 "INSERT INTO active(dataset,frequency,day,hash,verified_at,mtime_ns,size,scope) VALUES(?,?,?,?,?,?,?,?) "
                 + "ON CONFLICT(dataset,frequency,day) DO UPDATE SET hash=excluded.hash,"

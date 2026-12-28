@@ -86,7 +86,7 @@ public final class OverviewSnapshot {
         private final Executor reader;
         private final Build build;
         private Map<String,Object> saved = Map.of(), latest = Map.of();
-        private boolean closed, running;
+        private boolean closed, running, adoptPending;
         private long requested, active, completed, refreshAt;
         private String error;
 
@@ -108,10 +108,16 @@ public final class OverviewSnapshot {
 
         synchronized Map<String,Object> get(Map<String,Object> args, boolean includeSummary, boolean force) {
             latest = args;
-            if (!running && !closed && (force || refreshAt == 0 || System.nanoTime() - refreshAt >= 0)) {
-                requested++;
-                running = true;
-                reader.execute(this::refresh);
+            boolean adopt = Boolean.TRUE.equals(args.get("adopt"));
+            if (adopt) adoptPending = true;
+            if (!closed) {
+                if (!running && (force || refreshAt == 0 || System.nanoTime() - refreshAt >= 0)) {
+                    requested++;
+                    running = true;
+                    reader.execute(this::refresh);
+                } else if (running && adopt && active == requested) {
+                    requested++;
+                }
             }
             var status = new LinkedHashMap<String,Object>();
             status.put("state", running ? "refreshing" : error == null ? "ready" : "failed");
@@ -132,9 +138,17 @@ public final class OverviewSnapshot {
         private void refresh() {
             while (true) {
                 Map<String,Object> args;
+                boolean adopt;
                 synchronized (this) {
                     if (closed) return;
                     active = requested; args = latest;
+                    adopt = adoptPending;
+                    adoptPending = false;
+                }
+                if (adopt) {
+                    var copy = new LinkedHashMap<>(args);
+                    copy.put("adopt", true);
+                    args = copy;
                 }
                 Map<String,Object> next = null;
                 String problem = null;

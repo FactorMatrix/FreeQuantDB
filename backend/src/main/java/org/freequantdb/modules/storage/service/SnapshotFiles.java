@@ -112,15 +112,16 @@ public class SnapshotFiles {
         Path btSource = sourceValue instanceof String value ? Path.of(value) : null;
         Path source = immutable(root, entry), visible = visible(root, entry);
         Path journal = journal(root, journalName(entry));
-        var previous = active(root, InventoryStorage.key(entry));
+        var previous = active(root, entry);
         String verification = (String) args.get("verification");
+        String verifiedSha256 = args.get("verified_sha256") instanceof String s && !s.isBlank() ? s : null;
         if (btSource == null) {
             TorrentValidation.checkCached(metadata(root, entry), identity(entry), visible.getFileName().toString(), entry.get("size"));
             if (!matchesHash(source, entry))
                 throw new IllegalArgumentException("Validated immutable market snapshot is missing or changed");
         }
         if (previous != null && InventoryRevisions.compare(rank(previous), rank(entry)) > 0) {
-            record(root, entry, source, verification, false);
+            record(root, entry, source, verification, false, verifiedSha256);
             return Map.of("active", false);
         }
         if (previous == null && Files.exists(visible, LinkOption.NOFOLLOW_LINKS)) {
@@ -135,9 +136,11 @@ public class SnapshotFiles {
         body.put("bt_transfer", btSource != null);
         FileOperations.writeAtomic(journal, mapper.writeValueAsBytes(body), false);
         try {
-            FileOperations.atomicLink(source, visible, btSource == null);
-            if (!record(root, entry, visible, verification, true)) {
-                restore(root, visible, active(root, InventoryStorage.key(entry)), btSource == null);
+            if (!Files.isRegularFile(visible, LinkOption.NOFOLLOW_LINKS) || !Files.isSameFile(source, visible)) {
+                FileOperations.atomicLink(source, visible, btSource == null);
+            }
+            if (!record(root, entry, visible, verification, true, verifiedSha256)) {
+                restore(root, visible, active(root, entry), btSource == null);
                 Files.delete(journal);
                 return Map.of("active", false);
             }
@@ -160,7 +163,7 @@ public class SnapshotFiles {
     public Map<String,Object> commitPublication(Path root, Map<String,Object> incoming, boolean register, Receipt receipt) throws IOException {
         EntryContract.validate(incoming, definitions, database(root));
         try (var ignored = RootFileLock.acquire(LocalFileEvidence.checked(root, ".state/state/market-publish.lock"))) {
-            var previous = active(root, InventoryStorage.key(incoming));
+            var previous = active(root, incoming);
             var database = database(root);
             String hash = identity(incoming);
             boolean known = entry(queries.inventoryByHash(Map.of("path",database,"ids",List.of(hash)))).containsKey(hash);
@@ -198,8 +201,27 @@ public class SnapshotFiles {
     }
 
     public Map<String, Object> acceptDownload(Path root, Map<String, Object> entry, Path source, long nativeSize) throws IOException {
+        return acceptAdopted(root, entry, source, nativeSize, true, "bt", null);
+    }
+
+    /**
+     * Atomically install and activate any verified local package (from BT download, SMB share,
+     * manual copy, or local generation) under the root publication lock.
+     */
+    public Map<String, Object> acceptAdopted(
+            Path root, Map<String, Object> entry, Path source, long size, boolean hasMagnet,
+            String verification, String verifiedSha256)
+            throws IOException {
         try (var ignored = RootFileLock.acquire(LocalFileEvidence.checked(root, ".state/state/market-publish.lock"))) {
-            return entry(acceptBt(root, entry, Map.of("source", source.toString(), "size", nativeSize)).get("entry"));
+            var args = new LinkedHashMap<String, Object>();
+            args.put("source", source.toString());
+            args.put("size", size);
+            args.put("has_magnet", hasMagnet);
+            args.put("verification", verification);
+            if (verifiedSha256 != null && !verifiedSha256.isBlank()) {
+                args.put("verified_sha256", verifiedSha256);
+            }
+            return entry(acceptVerifiedLocal(root, entry, args).get("entry"));
         }
     }
 
@@ -218,48 +240,68 @@ public class SnapshotFiles {
     }
 
     private Map<String, Object> acceptBt(Path root, Map<String, Object> incoming, Map<String, Object> args) throws IOException {
+        var opts = new LinkedHashMap<>(args);
+        opts.put("has_magnet", true);
+        opts.put("verification", "bt");
+        return acceptVerifiedLocal(root, incoming, opts);
+    }
+
+    private Map<String, Object> acceptVerifiedLocal(Path root, Map<String, Object> incoming, Map<String, Object> args) throws IOException {
         EntryContract.validate(incoming, definitions, database(root));
+        boolean hasMagnet = !Boolean.FALSE.equals(args.get("has_magnet"));
         Path source = Path.of((String) args.get("source")).toAbsolutePath();
         String name = visible(root, incoming).getFileName().toString();
         if (!source.getFileName().toString().equals(name) || !Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS))
-            throw new IllegalArgumentException("Native torrent has not completed the expected local file");
+            throw new IllegalArgumentException("Local package file is missing or does not match expected name");
         var before = LocalFileEvidence.stamp(source);
         Object length = args.get("size");
         if (before == null || !(length instanceof Integer || length instanceof Long)
                 || ((Number) length).longValue() <= 0 || before.get(2).longValue() != ((Number) length).longValue())
-            throw new IllegalArgumentException("Native torrent file size does not match the completed file");
+            throw new IllegalArgumentException("Local package file size does not match verified evidence");
         long size = ((Number) length).longValue();
         Object database = database(root);
         var entry = entry(SqliteAccess.transaction(database, true, connection -> versions.resolve(connection, incoming).entry()));
         if (entry.get("size") instanceof Number expected && expected.longValue() != size)
-            throw new IllegalArgumentException("Native torrent length disagrees with verified metadata");
-        TorrentValidation.checkCached(metadata(root, entry), identity(entry), name, size);
+            throw new IllegalArgumentException("Local package length disagrees with verified metadata");
+        if (hasMagnet) {
+            TorrentValidation.checkCached(metadata(root, entry), identity(entry), name, size);
+        }
         Path saved = immutable(root, entry);
         Object evidence = queries.inventoryVerified(Map.of("path", database, "id", identity(entry)));
-        String method = "bt";
-        if (Files.isRegularFile(saved, LinkOption.NOFOLLOW_LINKS) && evidence instanceof Map<?, ?> verified
+        String method = args.get("verification") instanceof String v && !v.isBlank() ? v : (hasMagnet ? "bt" : "full");
+        if (Files.isRegularFile(saved, LinkOption.NOFOLLOW_LINKS) && Files.isSameFile(source, saved)) {
+            if (evidence instanceof Map<?, ?> verified && "full".equals(verified.get("verification"))) {
+                method = "full";
+            }
+        } else if (Files.isRegularFile(saved, LinkOption.NOFOLLOW_LINKS) && evidence instanceof Map<?, ?> verified
                 && ((Number) verified.get("size")).longValue() == size
                 && stat(saved).entrySet().stream().allMatch(item -> verified.get(item.getKey()) instanceof Number value
                         && value.longValue() == ((Number) item.getValue()).longValue())
                 && Files.mismatch(source, saved) == -1L) {
-            method = (String) verified.get("verification");
+            if ("full".equals(verified.get("verification"))) method = "full";
         } else {
             FileOperations.atomicLink(source, saved, false);
         }
         var after = LocalFileEvidence.stamp(source);
         if (after == null || !before.subList(0, 4).equals(after.subList(0, 4)) || Files.size(saved) != size)
-            throw new IllegalArgumentException("Native torrent payload changed while activating");
+            throw new IllegalArgumentException("Local package payload changed while activating");
         var sized = new LinkedHashMap<>(entry);
         if (sized.get("size") == null)
             sized.put("size", size <= Integer.MAX_VALUE ? (Object) (int) size : Long.valueOf(size));
         var registered = entry(SqliteAccess.transaction(database, false, connection -> versions.write(connection, sized)));
-        activate(root, registered, Map.of("bt_source", source.toString(), "verification", method));
+        var activateArgs = new LinkedHashMap<String, Object>();
+        activateArgs.put("bt_source", source.toString());
+        activateArgs.put("verification", method);
+        if (args.get("verified_sha256") instanceof String sha && !sha.isBlank()) {
+            activateArgs.put("verified_sha256", sha);
+        }
+        activate(root, registered, activateArgs);
         return Map.of("entry", registered);
     }
 
     private Map<String, Object> rollback(Path root, Map<String, Object> entry, Map<String, Object> args) throws IOException {
         var key = InventoryStorage.key(entry);
-        var current = active(root, key);
+        var current = active(root, entry);
         var previous = entry(args.get("previous"));
         String id = identity(entry);
         var update = new LinkedHashMap<String, Object>();
@@ -296,7 +338,7 @@ public class SnapshotFiles {
         Path journal = journal(root, name);
         var body = mapper.readValue(journal.toFile(), new TypeReference<Map<String, Object>>() {});
         var candidate = entry(body.get("new"));
-        var current = active(root, InventoryStorage.key(candidate));
+        var current = active(root, candidate);
         var restore = current != null && identity(current).equals(identity(candidate)) ? candidate : entry(body.get("old"));
         if (restore != null || current == null) {
             boolean verify = !Boolean.TRUE.equals(body.get("bt_transfer"));
@@ -317,17 +359,24 @@ public class SnapshotFiles {
         }
     }
 
-    private boolean record(Path root, Map<String, Object> entry, Path file, String verification, boolean activate) throws IOException {
-        return record(root,entry,stat(file),verification,activate);
+    private boolean record(Path root, Map<String, Object> entry, Path file, String verification, boolean activate, String verifiedSha256) throws IOException {
+        return record(root, entry, stat(file), verification, activate, verifiedSha256);
     }
 
-    private boolean record(Path root,Map<String,Object> entry,Map<String,Object> verified,String verification,boolean activate) throws IOException {
+    private boolean record(Path root, Map<String, Object> entry, Map<String, Object> verified, String verification, boolean activate) throws IOException {
+        return record(root, entry, verified, verification, activate, null);
+    }
+
+    private boolean record(Path root, Map<String, Object> entry, Map<String, Object> verified, String verification, boolean activate, String verifiedSha256) throws IOException {
         var update = new LinkedHashMap<>(verified);
         update.put("id", identity(entry));
         update.put("path", database(root));
         update.put("key", InventoryStorage.key(entry));
+        update.put("scope", CatalogManifest.requireScope(entry));
         update.put("verification", verification);
         update.put("activate", activate);
+        Object sha = verifiedSha256 != null ? verifiedSha256 : entry.get("sha256");
+        if (sha instanceof String s && !s.isBlank()) update.put("verified_sha256", s);
         update.putAll(revision(entry));
         return Boolean.TRUE.equals(inventory.recordVerification(update));
     }
@@ -344,9 +393,10 @@ public class SnapshotFiles {
         return revision;
     }
 
-    private Map<String, Object> active(Path root, List<?> key) throws IOException {
+    private Map<String, Object> active(Path root, Map<String, Object> entry) throws IOException {
+        var key = InventoryStorage.key(entry);
         var rows = (List<?>) queries.inventoryActive(Map.of("path", database(root),
-                "dataset", key.get(0), "frequency", key.get(1), "day", key.get(2)));
+                "scope", CatalogManifest.requireScope(entry), "day", key.get(2)));
         if (rows.isEmpty()) return null;
         String body = (String) ((Map<?, ?>) rows.get(0)).get("body");
         return mapper.readValue(body, new TypeReference<>() {});

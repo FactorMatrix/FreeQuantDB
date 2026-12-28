@@ -197,9 +197,22 @@ public final class ResidentService {
                 }
                 engine.publishSharing();
                 if (scheduled) engine.subscriptions.activate();
+                Thread startupAdoption = new Thread(() -> {
+                    try {
+                        var adopted = workbenchServices.localPackageAdoption()
+                                .adoptAll(Path.of(root.path()), null);
+                        if (adopted.changed()) engine.inventoryChanged();
+                    } catch (Exception error) {
+                        System.err.println("Startup local package adoption failed: " + error.getMessage());
+                    }
+                }, "fqdb-local-adoption");
+                startupAdoption.setDaemon(true);
+                startupAdoption.start();
                 try (var http = scheduled ? gateway.start(root, new ResidentWorkbench(runtime,root,engine,stop,audits,repairs,workbenchServices), port, container) : null) {
                     int actualPort = scheduled ? (gateway.boundPort() > 0 ? gateway.boundPort() : port) : 0;
                     runOwner(root,engine,!scheduled,stop,output,actualPort, container);
+                } finally {
+                    startupAdoption.interrupt();
                 }
             }
         } finally {

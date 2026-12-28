@@ -107,6 +107,18 @@ public final class SqliteAccess {
             statement.execute(
                     "CREATE INDEX IF NOT EXISTS " + table + "_scope ON " + table + "(scope, day)");
         }
+        boolean hasVerifiedSha = false;
+        try (var info = statement.executeQuery("PRAGMA table_info(verified_versions)")) {
+            while (info.next()) {
+                if ("sha256".equals(info.getString("name"))) {
+                    hasVerifiedSha = true;
+                    break;
+                }
+            }
+        }
+        if (!hasVerifiedSha) {
+            statement.execute("ALTER TABLE verified_versions ADD COLUMN sha256 TEXT");
+        }
     }
 
     public static <T> T transaction(Object filename, boolean readOnly, Operation<T> operation) {

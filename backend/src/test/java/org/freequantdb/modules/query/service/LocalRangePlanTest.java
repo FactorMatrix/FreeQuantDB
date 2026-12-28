@@ -21,7 +21,7 @@ class LocalRangePlanTest {
                 return Map.of("groups", Map.of("2025-01-03",List.of(0)));
             }
         };
-        var planner = new LocalRangePlan(null,null,null,null,parquet,null,null);
+        var planner = new LocalRangePlan(null,null,null,null,parquet,null,null,null);
         var active = new LinkedHashMap<String,LocalRangePlan.Candidate>();
         var published = new LinkedHashMap<String,Map<String,Object>>();
         var trusted = new LinkedHashMap<String,String>();

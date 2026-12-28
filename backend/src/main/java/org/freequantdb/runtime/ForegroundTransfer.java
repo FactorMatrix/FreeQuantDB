@@ -9,6 +9,7 @@ import org.freequantdb.modules.planning.service.PackagePlans;
 import org.freequantdb.modules.planning.service.OverviewSnapshot;
 import org.freequantdb.infrastructure.network.PeerPolicy;
 import org.freequantdb.modules.seeding.service.SeedInventory;
+import org.freequantdb.modules.storage.service.LocalPackageAdoption;
 import org.freequantdb.modules.subscription.service.SubscriptionOwner;
 import org.freequantdb.modules.download.repository.TaskStorage;
 import org.freequantdb.infrastructure.torrent.TorrentSessions;
@@ -37,7 +38,7 @@ public final class ForegroundTransfer {
     private final PackagePlans packagePlans;
     private final PeerPolicy peerPolicy;
     private final SeedInventory seedInventory;
-    private final org.freequantdb.modules.seeding.service.ExistingSeeds existingSeeds;
+    private final LocalPackageAdoption localPackageAdoption;
     private final SubscriptionOwner subscriptionOwner;
     private final TaskStorage taskStorage;
     private final TorrentSessions torrentSessions;
@@ -52,7 +53,7 @@ public final class ForegroundTransfer {
             PackagePlans packagePlans,
             PeerPolicy peerPolicy,
             SeedInventory seedInventory,
-            org.freequantdb.modules.seeding.service.ExistingSeeds existingSeeds,
+            LocalPackageAdoption localPackageAdoption,
             SubscriptionOwner subscriptionOwner,
             TaskStorage taskStorage,
             TorrentSessions torrentSessions,
@@ -66,7 +67,7 @@ public final class ForegroundTransfer {
         this.packagePlans = packagePlans;
         this.peerPolicy = peerPolicy;
         this.seedInventory = seedInventory;
-        this.existingSeeds = existingSeeds;
+        this.localPackageAdoption = localPackageAdoption;
         this.subscriptionOwner = subscriptionOwner;
         this.taskStorage = taskStorage;
         this.torrentSessions = torrentSessions;
@@ -235,7 +236,8 @@ public final class ForegroundTransfer {
             var next = new LinkedHashMap<>(settings);
             next.putAll(changes);
             var rejected = request.auto() ? List.<Map<String,Object>>of()
-                    : existingSeeds.inspect(root.workerRoot().checked(), root.database(), next);
+                    : localPackageAdoption.adoptForSeeding(root.workerRoot().checked(),
+                            entry -> SeedingManagement.selected(entry, next));
             var candidate = root.scanSeeds(next);
             try {
                 int eligible = ((Number) candidate.get("eligible")).intValue();

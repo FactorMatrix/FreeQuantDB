@@ -14,6 +14,7 @@ import org.freequantdb.modules.download.repository.TaskStorage;
 import org.freequantdb.modules.catalog.service.CoverageService;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
+import org.freequantdb.modules.storage.service.LocalPackageAdoption;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -41,10 +42,12 @@ public class CatalogInspection {
     private final CatalogPresentation presentation;
     private final LocalCatalogFiles files;
     private final org.freequantdb.modules.query.service.WorkbenchQueries queries;
+    private final LocalPackageAdoption adoption;
 
     public CatalogInspection(LocalCatalogScan scanner, InventoryQueryStorage inventory, TransferWorker transfers,
                              TaskStorage tasks, AsyncOperations jobs, CoverageService coverage, CatalogPresentation presentation,
-                             LocalCatalogFiles files, org.freequantdb.modules.query.service.WorkbenchQueries queries) {
+                             LocalCatalogFiles files, org.freequantdb.modules.query.service.WorkbenchQueries queries,
+                             LocalPackageAdoption adoption) {
         this.scanner = scanner;
         this.inventory = inventory;
         this.transfers = transfers;
@@ -54,6 +57,7 @@ public class CatalogInspection {
         this.presentation = presentation;
         this.files = files;
         this.queries = queries;
+        this.adoption = adoption;
     }
 
     private final Map<String,WorkbenchScopeCache> workspaces = new LinkedHashMap<>(8, .75f, true);
@@ -154,6 +158,9 @@ public class CatalogInspection {
     }
 
     public Map<String,Object> buildOverview(Map<String,Object> args) throws IOException {
+        if (Boolean.TRUE.equals(args.get("adopt")) && adoption != null) {
+            adoption.adoptAll(Path.of((String) args.get("root")), null);
+        }
         var cache = workspace(args);
         long version = cache == null ? 0 : cache.generation();
         var inspected = inspect(args);

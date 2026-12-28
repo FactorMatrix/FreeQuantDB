@@ -5,6 +5,7 @@ import org.freequantdb.modules.catalog.model.InventoryRevisions;
 import org.freequantdb.modules.catalog.service.DatasetSchemaService;
 import org.freequantdb.modules.query.vo.MarketRegistryView;
 import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
+import org.freequantdb.modules.storage.service.LocalPackageAdoption;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -30,6 +31,7 @@ public class WorkbenchQueries {
     private final VerifiedMarketRead market;
     private final DescriptorReadService external;
     private final DatasetSchemaService schemaService;
+    private final LocalPackageAdoption adoption;
 
     public WorkbenchQueries(
             ObjectMapper mapper,
@@ -38,7 +40,8 @@ public class WorkbenchQueries {
             QuerySelection selection,
             VerifiedMarketRead market,
             DescriptorReadService external,
-            DatasetSchemaService schemaService) {
+            DatasetSchemaService schemaService,
+            LocalPackageAdoption adoption) {
         this.mapper = mapper;
         this.registry = registry;
         this.inventory = inventory;
@@ -46,6 +49,7 @@ public class WorkbenchQueries {
         this.market = market;
         this.external = external;
         this.schemaService = schemaService;
+        this.adoption = adoption;
     }
 
     static DescriptorReadService.Descriptor descriptor(Map<String, Object> index) {
@@ -306,6 +310,13 @@ public class WorkbenchQueries {
                         (Map<String, Map<String, String>>)
                                 args.getOrDefault("patternOverrides", Map.of()));
         var criteria = criteria(args, index, contract);
+        String scope = CatalogManifest.requireScope(index);
+        if (adoption != null) {
+            var adopted = adoption.adoptScopeRange(Path.of(root), scope, criteria.first, criteria.last);
+            if (!adopted.failures().isEmpty()) {
+                throw new IllegalArgumentException(LocalPackageAdoption.formatFailures(adopted.failures()));
+            }
+        }
         var read =
                 contract != null
                         ? marketPage(root, index, contract, criteria)
@@ -340,9 +351,11 @@ public class WorkbenchQueries {
                 (Map<String, Map<String, Map<String, Object>>>)
                         body.getOrDefault("instruments", Map.of());
         String frequency = contract.frequency();
+        String scope = CatalogManifest.requireScope(index);
         var request =
                 new VerifiedMarketRead.Request(
                         root,
+                        scope,
                         contract.dataset(),
                         frequency,
                         query.first,

@@ -30,8 +30,76 @@ public class InventoryQueryStorage {
 
     public record LocalPackage(String identity, long size, long modified, String first, String last) { }
     public record LocalTask(String status, String reason) { }
+    public record ActiveRecord(String hash, String day, long size, long modified, String file, String verification, String sha256) { }
     public record CalendarSnapshot(Map<String, LocalPackage> files, Map<String, LocalTask> tasks) {
         public static CalendarSnapshot empty() { return new CalendarSnapshot(Map.of(), Map.of()); }
+    }
+
+    /** Fast lookup of active verification evidence for one (scope, day) partition. */
+    public ActiveRecord activeForScopeDay(Path database, String scope, String day) {
+        return SqliteAccess.transaction(database.toString(), true, connection -> {
+            try (var statement = connection.prepareStatement("""
+                    SELECT a.hash, a.day, a.size, a.mtime_ns, json_extract(e.body, '$.file'),
+                           CASE WHEN b.hash IS NULL THEN 'full' ELSE 'bt' END,
+                           COALESCE(v.sha256, json_extract(e.body, '$.sha256'))
+                    FROM active a
+                    JOIN entries e ON e.hash = a.hash
+                    LEFT JOIN bt_verified_versions b ON b.hash = a.hash
+                    LEFT JOIN verified_versions v ON v.hash = a.hash
+                    WHERE a.scope = ? AND a.day = ?
+                    LIMIT 1
+                    """)) {
+                statement.setString(1, scope);
+                statement.setString(2, day);
+                try (var rows = statement.executeQuery()) {
+                    if (!rows.next()) return null;
+                    if (rows.getObject(3) == null || rows.getObject(4) == null) return null;
+                    return new ActiveRecord(
+                            rows.getString(1),
+                            rows.getString(2),
+                            rows.getLong(3),
+                            rows.getLong(4),
+                            rows.getString(5),
+                            rows.getString(6),
+                            rows.getString(7));
+                }
+            }
+        });
+    }
+
+    /** Batch lookup of all active verification records for one scope, keyed by canonical file path. */
+    public Map<String, ActiveRecord> activeByScope(Path database, String scope) {
+        return SqliteAccess.transaction(database.toString(), true, connection -> {
+            var result = new LinkedHashMap<String, ActiveRecord>();
+            try (var statement = connection.prepareStatement("""
+                    SELECT a.hash, a.day, a.size, a.mtime_ns, json_extract(e.body, '$.file'),
+                           CASE WHEN b.hash IS NULL THEN 'full' ELSE 'bt' END,
+                           COALESCE(v.sha256, json_extract(e.body, '$.sha256'))
+                    FROM active a
+                    JOIN entries e ON e.hash = a.hash
+                    LEFT JOIN bt_verified_versions b ON b.hash = a.hash
+                    LEFT JOIN verified_versions v ON v.hash = a.hash
+                    WHERE a.scope = ?
+                    """)) {
+                statement.setString(1, scope);
+                try (var rows = statement.executeQuery()) {
+                    while (rows.next()) {
+                        String file = rows.getString(5);
+                        if (file != null && rows.getObject(3) != null && rows.getObject(4) != null) {
+                            result.put(file, new ActiveRecord(
+                                    rows.getString(1),
+                                    rows.getString(2),
+                                    rows.getLong(3),
+                                    rows.getLong(4),
+                                    file,
+                                    rows.getString(6),
+                                    rows.getString(7)));
+                        }
+                    }
+                }
+            }
+            return result;
+        });
     }
 
     public CalendarSnapshot calendarByScope(Path database, String scope, List<String> identities) {
@@ -104,6 +172,24 @@ public class InventoryQueryStorage {
                                   List<Map<String, Object>> children) {}
 
     @SuppressWarnings("unchecked")
+    public MarketInventory marketInventoryByScope(Path database, String scope, String first, String last) {
+        return marketInventoryByScope(database, scope, first, last, false, true);
+    }
+
+    @SuppressWarnings("unchecked")
+    public MarketInventory marketInventoryByScope(Path database, String scope, String first, String last,
+                                                  boolean publishedArchives, boolean includePublished) {
+        if (scope == null || scope.isBlank())
+            throw new IllegalArgumentException("Market inventory requires a canonical scope");
+        var args = new LinkedHashMap<String, Object>();
+        args.put("scope", scope);
+        args.put("first", first);
+        args.put("last", last);
+        args.put("latest", true);
+        return queryMarketInventory(database, args, publishedArchives, includePublished);
+    }
+
+    @SuppressWarnings("unchecked")
     public MarketInventory marketInventory(Path database, String dataset, String frequency, String first, String last) {
         return marketInventory(database,dataset,frequency,first,last,false);
     }
@@ -160,12 +246,15 @@ public class InventoryQueryStorage {
                                             boolean publishedArchives,boolean includePublished) {
         if ((dataset == null || dataset.isEmpty()) && (frequency == null || frequency.isEmpty()))
             throw new IllegalArgumentException("Market inventory requires dataset/frequency");
-        var args = new LinkedHashMap<String, Object>();
-        args.put("dataset", dataset);
-        args.put("frequency", frequency);
-        args.put("first", first);
-        args.put("last", last);
-        args.put("latest", true);
+        String scope = (frequency == null || frequency.isEmpty())
+                ? dataset
+                : (dataset == null || dataset.isEmpty() ? frequency : dataset + "/" + frequency);
+        return marketInventoryByScope(database, scope, first, last, publishedArchives, includePublished);
+    }
+
+    @SuppressWarnings("unchecked")
+    private MarketInventory queryMarketInventory(Path database, Map<String, Object> args,
+                                                 boolean publishedArchives, boolean includePublished) {
         return (MarketInventory) SqliteAccess.transaction(database.toString(), true, connection -> {
             var published = includePublished ? (List<Map<String, Object>>) entries(connection, args) : List.<Map<String,Object>>of();
             var active = (List<Map<String, Object>>) active(connection, args);
@@ -245,7 +334,7 @@ public class InventoryQueryStorage {
 
     @SuppressWarnings("unchecked")
     private Object entries(Connection connection, Map<String, Object> args) throws SQLException, JsonProcessingException {
-        var sql = new StringBuilder("SELECT hash,dataset,frequency,day,version AS slot,"
+        var sql = new StringBuilder("SELECT hash,dataset,frequency,scope,day,version AS slot,"
                 + "COALESCE(json_extract(body,'$.start_date'),'') AS start,"
                 + "COALESCE(json_extract(body,'$.end_date'),'') AS end FROM entries WHERE 1=1");
         var values = new ArrayList<Object>();
@@ -279,7 +368,7 @@ public class InventoryQueryStorage {
             try (var result = statement.executeQuery()) {
                 while (result.next()) {
                     var row = new LinkedHashMap<String, Object>();
-                    for (String key : List.of("hash", "dataset", "frequency", "day", "slot", "start", "end"))
+                    for (String key : List.of("hash", "dataset", "frequency", "scope", "day", "slot", "start", "end"))
                         row.put(key, result.getObject(key));
                     rows.add(row);
                 }
@@ -464,6 +553,14 @@ public class InventoryQueryStorage {
     }
 
     private Object activeHash(Connection connection, Map<String, Object> args) throws SQLException {
+        if (args.get("scope") instanceof String scope && !scope.isBlank()
+                && args.get("day") instanceof String day && !day.isBlank()) {
+            try (var statement = connection.prepareStatement("SELECT hash FROM active WHERE scope=? AND day=? LIMIT 1")) {
+                statement.setString(1, scope);
+                statement.setString(2, day);
+                try (var rows = statement.executeQuery()) { return rows.next() ? rows.getString(1) : null; }
+            }
+        }
         if (!(args.get("key") instanceof List<?> key) || key.size() != 3)
             throw new IllegalArgumentException("Invalid package partition");
         try (var statement = connection.prepareStatement("SELECT hash FROM active WHERE dataset=? AND frequency=? AND day=?")) {

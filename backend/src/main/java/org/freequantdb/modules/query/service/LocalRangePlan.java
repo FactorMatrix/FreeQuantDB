@@ -14,6 +14,7 @@ import org.freequantdb.modules.query.model.MarketContract;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
 import org.freequantdb.modules.storage.repository.RegistryStorage;
+import org.freequantdb.modules.storage.service.LocalPackageAdoption;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
@@ -37,9 +38,11 @@ public class LocalRangePlan {
     private final MarketReadService parquet;
     private final AsyncOperations jobs;
     private final ObjectMapper mapper;
+    private final LocalPackageAdoption adoption;
 
     public LocalRangePlan(LocalCatalogFiles catalog, InventoryQueryStorage inventory, RegistryStorage registry,
-                          MarketDefinitions definitions, MarketReadService parquet, AsyncOperations jobs, ObjectMapper mapper) {
+                          MarketDefinitions definitions, MarketReadService parquet, AsyncOperations jobs,
+                          ObjectMapper mapper, LocalPackageAdoption adoption) {
         this.catalog = catalog;
         this.inventory = inventory;
         this.registry = registry;
@@ -47,6 +50,7 @@ public class LocalRangePlan {
         this.parquet = parquet;
         this.jobs = jobs;
         this.mapper = mapper;
+        this.adoption = adoption;
     }
 
     @SdkOperation("query.range_local")
@@ -89,7 +93,10 @@ public class LocalRangePlan {
         Path root = Path.of((String) args.get("root")).toRealPath();
         String dataset = (String) args.get("dataset"), frequency = (String) args.get("frequency");
         var bounds = ScopeBounds.resolve(args);
-        String scope = (frequency == null || frequency.isEmpty()) ? dataset : dataset + "/" + frequency;
+        String explicitScope = CatalogManifest.scopeOf(args);
+        String scope = explicitScope != null
+                ? explicitScope
+                : (frequency == null || frequency.isEmpty() ? dataset : dataset + "/" + frequency);
         Object stamp = LocalCatalogFiles.stamp(root);
         var database = LocalFileEvidence.checked(root, ".state/state/index.sqlite3");
         var schema = (Map<String, Object>) registry.registryDataset(Map.of("path", database.toString(), "id", dataset));
@@ -137,7 +144,10 @@ public class LocalRangePlan {
         var provided = index == null ? Map.<String,Object>of() : (Map<String,Object>) index.getOrDefault("provided_range", Map.of());
         String lower = (String) provided.get("start_date"), upper = (String) provided.get("end_date"), latest = (String) range.get(2);
         final var effectiveBounds = bounds;
-        var state = inventory.marketInventory(database, dataset, frequency, effectiveBounds.first(), effectiveBounds.last());
+        LocalPackageAdoption.BatchResult adopted = adoption == null
+                ? null
+                : adoption.adoptScopeRange(root, scope, effectiveBounds.first(), effectiveBounds.last());
+        var state = inventory.marketInventoryByScope(database, scope, effectiveBounds.first(), effectiveBounds.last());
         var releases = new LinkedHashMap<String,RangePlanner.Release>();
         var published = new HashMap<String,String>();
         for (var row : state.published()) {
@@ -175,7 +185,11 @@ public class LocalRangePlan {
         if (!observed.unindexed.isEmpty()) result.put("unindexed",observed.unindexed);
         var periods = (List<String>) result.remove("periods");
         result.put("missing_packages", periods.stream().map(byPeriod::get).toList());
-        result.put("dataset", dataset); result.put("frequency", frequency); result.put("refresh_source", source);
+        result.put("dataset", dataset); result.put("frequency", frequency); result.put("scope", scope); result.put("refresh_source", source);
+        if (adopted != null && !adopted.failures().isEmpty()) {
+            result.put("adoption_failures", adopted.failures().stream()
+                    .map(f -> LocalPackageAdoption.formatFailures(List.of(f))).toList());
+        }
         return result;
     }
 

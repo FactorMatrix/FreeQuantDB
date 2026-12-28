@@ -19,6 +19,7 @@ import org.freequantdb.modules.planning.service.OverviewSnapshot;
 import org.freequantdb.modules.planning.service.PackagePlans;
 import org.freequantdb.infrastructure.network.PeerPolicy;
 import org.freequantdb.modules.storage.repository.RegistryStorage;
+import org.freequantdb.modules.storage.service.LocalPackageAdoption;
 import org.freequantdb.modules.download.repository.TaskStorage;
 import org.freequantdb.infrastructure.torrent.TorrentSessions;
 import org.freequantdb.infrastructure.torrent.TransferWorker;
@@ -52,6 +53,7 @@ public final class ResidentWorkbench {
             DownloadManagement downloadManagement,
             ExecutionRouter executionRouter,
             JobScheduler jobScheduler,
+            LocalPackageAdoption localPackageAdoption,
             LocalPackageRemoval localPackageRemoval,
             MarketDefinitions marketDefinitions,
             OverviewSnapshot overviewSnapshot,
@@ -453,6 +455,7 @@ public final class ResidentWorkbench {
     public Object overviewRefresh(Map<String,Object> body) {
         var args = request(body);
         args.put("force",true);
+        args.put("adopt",true);
         args.put("history",true);
         args.put("readonly",true);
         args.put("activity",false);

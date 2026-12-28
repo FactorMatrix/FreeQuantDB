@@ -187,6 +187,9 @@ public final class SdkMarket {
             if (!load) throw invalidData;
             return Map.of("type","data","error",Objects.toString(invalidData.getMessage(),"Cannot read local data"));
         }
+        if (load && !auto && plan.get("adoption_failures") instanceof List<?> failures && !failures.isEmpty()) {
+            return Map.of("type", "data", "error", String.valueOf(failures.get(0)));
+        }
         var policy = ReadPolicy.fromPlan(plan,partial,auto && previous == null);
         if (Boolean.TRUE.equals(policy.get("fetch"))) return Map.of("fetch",true,"complete",load && !partial);
         if (!load) return Map.of("value",Map.of("status",policy.get("status"),"task_ids",List.of(),"plan",plan));
@@ -206,16 +209,16 @@ public final class SdkMarket {
                 return Map.of("type","data","error",Objects.toString(invalid.getMessage(),"Catalog query failed"));
             }
         }
-        return read(root, dataset, frequency, contract, args, selected, plan, policy, output == Output.RECORDS);
+        return read(root, scope, dataset, frequency, contract, args, selected, plan, policy, output == Output.RECORDS);
     }
 
-    private Map<String,Object> read(Path root, String dataset, String frequency, MarketRegistryView.Contract contract,
+    private Map<String,Object> read(Path root, String scope, String dataset, String frequency, MarketRegistryView.Contract contract,
                                     Map<String,Object> args, Map<String,Object> selected, Map<String,Object> plan,
                                     Map<String,Object> policy, boolean records) {
         var body = contract.body();
         var calendars = (Map<String,List<String>>)body.getOrDefault("calendars",Map.of());
         var fields = (List<String>)selected.get("fields");
-        var request = new VerifiedMarketRead.Request(root.toString(),dataset,frequency,(String)plan.get("start"),
+        var request = new VerifiedMarketRead.Request(root.toString(),scope,dataset,frequency,(String)plan.get("start"),
                 (String)plan.get("end"),contract.fields(),contract.timezone(),fields,(List<String>)selected.get("instruments"),
                 args.get("instruments")==null,Boolean.TRUE.equals(args.get("partial")),
                 WorkbenchQueries.micros((String)args.get("startTime"),true),WorkbenchQueries.micros((String)args.get("endTime"),false),
