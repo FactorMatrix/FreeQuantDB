@@ -1,5 +1,5 @@
 import { h, renderContent, renderMarkup } from "../vue-workbench.js";
-import { $, $$, coverageStatusLabels, empty, esc, num, scopeLabel } from "../ui.js";
+import { $, $$, coverageStatusLabels, empty, esc, num, scopeLabel, scopeOfRow } from "../ui.js";
 import { matchesCatalogScope, mountCatalogTree } from "./catalog-tree.js";
 
 const revisionLabel = coverageStatusLabels.revision;
@@ -566,7 +566,11 @@ export function bindOverviewCoverage(ctx, root) {
       ctx.state.catalogOffset = 0;
       closeDetails();
       ctx.navigate("detail", {
-        dataset: current.dataset, frequency: current.frequency, year: result.year, month: focus.month ? result.month : "",
+        scope: scopeOfRow(current),
+        dataset: current.dataset || scopeOfRow(current),
+        frequency: current.frequency || "",
+        year: result.year,
+        month: focus.month ? result.month : "",
       });
     };
     function paint() {
@@ -633,7 +637,7 @@ export function bindOverviewCoverage(ctx, root) {
   }
 
   function readCoverage(year, month, request) {
-    const args = { dataset: current.dataset, frequency: current.frequency, ...request.bounds, year, month };
+    const args = { scope: scopeOfRow(current), ...request.bounds, year, month };
     const key = JSON.stringify([args, request.generation]);
     if (!reads.has(key)) reads.set(key, {
       activity: downloadKey(), response: ctx.api("coverage", args).finally(() => reads.delete(key)),

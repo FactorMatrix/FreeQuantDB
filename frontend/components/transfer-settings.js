@@ -1,5 +1,5 @@
 import { renderMarkup } from "../vue-workbench.js";
-import { $, bytes, esc, label, num, pill, rate, scopeLabel, table } from "../ui.js";
+import { $, bytes, esc, label, num, pill, rate, scopeLabel, scopeOfRow, table } from "../ui.js";
 
 const BYTES_PER_MB = 1_000_000;
 const provisionStates = {
@@ -33,7 +33,7 @@ export async function mountTransferSettings(ctx, view) {
   const initial = await ctx.api("runtime");
   if (!ctx.live()) return;
   const scopes = new Map(
-    (ctx.summary?.datasets || []).map((row) => [[row.dataset, row.frequency].filter(Boolean).join("/"), row]),
+    (ctx.summary?.datasets || []).map((row) => [scopeOfRow(row), row]),
   );
   renderMarkup(view, `
     <div class="ops-workspace ops-provision">

@@ -19,6 +19,7 @@ import {
   rate,
   reasonText,
   scopeLabel,
+  scopeOfRow,
   shortTime,
   table,
 } from "../ui.js";
@@ -32,7 +33,7 @@ const filters = [
 ];
 const finishedStates = new Set(["complete", "failed", "cancelled"]);
 const queueLimit = 20;
-const scopeKey = (row) => [row.dataset, row.frequency].filter(Boolean).join("/");
+const scopeKey = (row) => scopeOfRow(row);
 const taskLabel = (state) => ({ waiting_metadata_peers: "等待种子节点", waiting_peers: "等待数据节点" })[state] || label(state);
 
 function taskActions(task) {

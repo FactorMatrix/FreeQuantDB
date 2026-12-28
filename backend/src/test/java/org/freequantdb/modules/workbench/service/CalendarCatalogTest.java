@@ -145,6 +145,23 @@ class CalendarCatalogTest {
         }
     }
 
+    @Test
+    void rejectsMissingScopeAndAcceptsExplicitScope() throws Exception {
+        write("index.json", """
+                {"schema_version":6,"name":"Synthetic","fields":["instrument","trading_date"],
+                 "instrument_column":"instrument","time_column":"trading_date"}
+                """);
+        var calendar = new CalendarCatalog(new ObjectMapper(), new CoverageService(), mock(CalendarEvidence.class));
+        try {
+            assertThrows(IllegalArgumentException.class,
+                    () -> calendar.read(root, Map.of("year", "2026", "month", "02"), TODAY));
+            var result = calendar.read(root, Map.of("scope", "zz/market/sample/1d", "year", "2026", "month", "02"), TODAY);
+            assertEquals("zz/market/sample/1d", result.get("scope"));
+        } finally {
+            calendar.close();
+        }
+    }
+
     private static boolean hasCacheFile(Path directory) throws IOException {
         if (!Files.isDirectory(directory)) return false;
         try (var files = Files.list(directory)) {
