@@ -265,7 +265,7 @@ public class WorkbenchQueries {
         var select = new LinkedHashMap<String, Object>();
         select.put("allowed", declared.fields());
         select.put("keys", List.of(declared.instrument(), declared.time()));
-        select.put("frequency", index.get("frequency"));
+        select.put("frequency", contract != null ? contract.frequency() : index.get("frequency"));
         select.put("instruments", all ? null : args.get("instruments"));
         select.put("fields", args.get("fields"));
         select.put("adjust", args.getOrDefault("adjust_type", "none"));
@@ -274,7 +274,8 @@ public class WorkbenchQueries {
         select.put("descriptor", contract == null);
         if (contract != null) {
             select.put("patterns", contract.patterns());
-            select.put("asset", index.get("asset"));
+            String[] parts = contract.dataset().split("/", -1);
+            select.put("asset", parts.length > 1 ? parts[1] : index.get("asset"));
         }
         var plan = (Map<String, List<String>>) selection.querySelect(select);
         return new Criteria(
@@ -338,11 +339,11 @@ public class WorkbenchQueries {
         var instruments =
                 (Map<String, Map<String, Map<String, Object>>>)
                         body.getOrDefault("instruments", Map.of());
-        String frequency = (String) index.get("frequency");
+        String frequency = contract.frequency();
         var request =
                 new VerifiedMarketRead.Request(
                         root,
-                        (String) index.get("dataset"),
+                        contract.dataset(),
                         frequency,
                         query.first,
                         query.last,

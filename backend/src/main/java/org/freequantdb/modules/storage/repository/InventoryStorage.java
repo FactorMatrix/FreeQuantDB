@@ -34,8 +34,11 @@ public class InventoryStorage {
 
     private static Map<String, Object> evidence(Map<String, Object> entry) {
         var result = new LinkedHashMap<String, Object>();
+        Object kind = entry.get("period_kind");
+        Object day = "day".equals(kind) ? entry.get("trading_date") : kind + ":" + entry.get("period");
+        Object scope = entry.get("scope") instanceof String s && !s.isBlank() ? s : null;
         result.put("id", entry.get("info_hash"));
-        result.put("key", key(entry));
+        result.put("key", scope != null ? List.of(scope, day) : key(entry));
         result.put("file", entry.get("file"));
         result.put("size", entry.get("size"));
         result.put("sparse", ((Number) entry.get("schema_version")).intValue() == 2);
@@ -49,12 +52,22 @@ public class InventoryStorage {
     public Resolution resolve(Connection connection, Map<String, Object> incoming)
             throws SQLException, JsonProcessingException {
         var key = key(incoming);
+        String incomingScope = incoming.get("scope") instanceof String s && !s.isBlank() ? s : null;
         var partition = new ArrayList<Map<String, Object>>();
-        try (var statement = connection.prepareStatement(
-                "SELECT hash AS id,version AS slot,json_extract(body,'$.schema_version') AS schema_version,"
-                + "json_extract(body,'$.version') AS version,json_extract(body,'$.published_version') AS published_version "
-                + "FROM entries WHERE dataset=? AND frequency=? AND day=?")) {
-            for (int i = 0; i < key.size(); i++) statement.setObject(i + 1, key.get(i));
+        String querySql = incomingScope != null
+                ? "SELECT hash AS id,version AS slot,json_extract(body,'$.schema_version') AS schema_version,"
+                  + "json_extract(body,'$.version') AS version,json_extract(body,'$.published_version') AS published_version "
+                  + "FROM entries WHERE scope=? AND day=?"
+                : "SELECT hash AS id,version AS slot,json_extract(body,'$.schema_version') AS schema_version,"
+                  + "json_extract(body,'$.version') AS version,json_extract(body,'$.published_version') AS published_version "
+                  + "FROM entries WHERE dataset=? AND frequency=? AND day=?";
+        try (var statement = connection.prepareStatement(querySql)) {
+            if (incomingScope != null) {
+                statement.setString(1, incomingScope);
+                statement.setObject(2, key.get(2));
+            } else {
+                for (int i = 0; i < key.size(); i++) statement.setObject(i + 1, key.get(i));
+            }
             try (var rows = statement.executeQuery()) {
                 while (rows.next()) {
                     var row = new LinkedHashMap<String, Object>();

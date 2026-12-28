@@ -39,7 +39,7 @@ public class MarketRegistryView {
         return readableHashes((Map<String,Object>)args.get("body"), (String)args.get("frequency"));
     }
 
-    public record Contract(Map<String,Object> body, Map<String,String> fields, Map<String,String> patterns) {
+    public record Contract(String dataset, String frequency, Map<String,Object> body, Map<String,String> fields, Map<String,String> patterns) {
         public String timezone() { return (String)body.get("timezone"); }
     }
 
@@ -102,7 +102,8 @@ public class MarketRegistryView {
             body.put("frequency_fields", per);
             if (frequency.equals(current)) body.put("fields",canonical);
         }
-        return new Contract(body, canonical, patternOverrides.getOrDefault(parts[0]+"/"+asset,definitions.symbolPatterns(parts[0], asset)));
+        return new Contract((String) body.get("id"), frequency, body, canonical,
+                patternOverrides.getOrDefault(parts[0]+"/"+asset,definitions.symbolPatterns(parts[0], asset)));
     }
 
     public Set<String> readableHashes(Map<String,Object> body, String frequency) {

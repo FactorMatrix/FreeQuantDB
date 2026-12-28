@@ -158,6 +158,8 @@ public class InventoryQueryStorage {
     @SuppressWarnings("unchecked")
     private MarketInventory marketInventory(Path database,String dataset,String frequency,String first,String last,
                                             boolean publishedArchives,boolean includePublished) {
+        if ((dataset == null || dataset.isEmpty()) && (frequency == null || frequency.isEmpty()))
+            throw new IllegalArgumentException("Market inventory requires dataset/frequency");
         var args = new LinkedHashMap<String, Object>();
         args.put("dataset", dataset);
         args.put("frequency", frequency);
