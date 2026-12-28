@@ -70,6 +70,12 @@ def _publish(client, args):
     from ..publish.publisher import Publisher
 
     publisher = Publisher(Store(client.config.root, check_available=client.config.check_available))
+    scope = args.pop("scope", None) or args["dataset"]
+    if not args.get("frequency"):
+        parts = scope.split("/")
+        if len(parts) == 4:
+            args["dataset"] = "/".join(parts[:3])
+            args["frequency"] = parts[3]
     args["granularity"] = args["granularity"] or "day"
     aggregate = args.pop("aggregate")
     dates_file = args.pop("trading_dates_file")

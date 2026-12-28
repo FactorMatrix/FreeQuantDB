@@ -75,7 +75,7 @@ def test_current_package_identities_query_and_revision_corruption(data_root):
     path = data_root / revised["file"]
     with path.open("r+b") as f:
         f.write(b"BROKEN")
-    with pytest.raises(MissingDataError, match="unverified|verified|changed"):
+    with pytest.raises(MissingDataError, match="unverified|verified|changed|mismatch"):
         get_price(STOCK[0], DAYS[0], DAYS[0], data_dir=store.root)
     assert (
         inspect_file(data_root, store.entries(schema.id, "1d", DAYS[0], DAYS[0])[0], schema)["file"]

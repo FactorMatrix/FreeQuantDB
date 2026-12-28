@@ -45,6 +45,7 @@ def test_current_manifest_hashes_visible_bytes_without_writing_evidence(publicat
     before = durable_snapshot(owner.config.root)
     assert check(owner, descriptor) == {
         "status": "verified", "method": "sha256", "actual": entry.sha256, "expected": entry.sha256,
+        "execution_location": "local",
     }
     assert store._storage("inventory.verified") == evidence
     assert durable_snapshot(owner.config.root) == before
@@ -53,6 +54,7 @@ def test_current_manifest_hashes_visible_bytes_without_writing_evidence(publicat
     path.write_bytes(b"changed visible bytes")
     assert check(owner, descriptor) == {
         "status": "mismatch", "method": "sha256", "actual": sha256(path), "expected": entry.sha256,
+        "execution_location": "local",
     }
     path.unlink()
     assert check(owner, descriptor) == {"status": "missing", "method": None}
@@ -84,11 +86,11 @@ def test_missing_manifest_uses_only_the_current_original_metadata(publication):
         metadata.write_bytes(torrent_cache_path(root, entry).read_bytes())
         evidence = store._storage("inventory.verified")
         before = durable_snapshot(local)
-        assert check(receiver, descriptor) == {"status": "verified", "method": "bt_pieces"}
+        assert check(receiver, descriptor) == {"status": "verified", "method": "bt_pieces", "execution_location": "local"}
         assert store._storage("inventory.verified") == evidence
         assert durable_snapshot(local) == before
         path.write_bytes(source[:-1] + bytes([source[-1] ^ 1]))
-        assert check(receiver, descriptor) == {"status": "mismatch", "method": "bt_pieces"}
+        assert check(receiver, descriptor) == {"status": "mismatch", "method": "bt_pieces", "execution_location": "local"}
         assert path.read_bytes() == source[:-1] + bytes([source[-1] ^ 1])
         assert store.tasks() == [] and store.active() == [] and "listen_port" not in receiver.get("/api/status")
     finally:

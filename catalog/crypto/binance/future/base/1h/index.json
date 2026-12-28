@@ -16,6 +16,5 @@
   ],
   "instrument_column": "instrument",
   "time_column": "datetime",
-  "frequency": "1h",
   "archive_timezone": "UTC"
 }

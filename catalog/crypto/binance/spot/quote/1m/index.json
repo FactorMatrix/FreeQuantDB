@@ -18,6 +18,5 @@
   "instrument_column": "instrument",
   "time_column": "datetime",
   "kind": "quote",
-  "frequency": "1m",
   "archive_timezone": "UTC"
 }

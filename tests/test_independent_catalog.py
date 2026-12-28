@@ -100,5 +100,5 @@ def test_alias_selects_one_of_two_external_frequency_schemas(data_root):
         fqdb.query.register_alias(frequency, dataset, frequency, data_dir=data_root)
     for alias, column in (("per-sample", "sample_day"), ("hourly", "observation_hour")):
         assert fqdb.query.dataset_schema(alias, data_dir=data_root)["time_column"] == column
-    with pytest.raises(FQDBError, match="Multiple catalog frequencies"):
+    with pytest.raises(FQDBError, match="No market query contract"):
         fqdb.load(dataset, DAY, DAY, data_dir=data_root, auto_download=False)

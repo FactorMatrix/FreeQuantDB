@@ -93,7 +93,7 @@ def test_mcp_market_queries_and_offline_safety(data_root):
         _rpc("tools/call", {"name": "catalog_entries", "arguments": {"dataset": "cn/stock/base"}}, msg_id=13)
     )["result"]["structuredContent"]
     assert entries["total_entries"] >= 1
-    assert entries["entries"][0]["dataset"] == "cn/stock/base"
+    assert entries["entries"][0]["scope"] == "cn/stock/base/1d"
 
     loaded = server.handle_message(
         _rpc(

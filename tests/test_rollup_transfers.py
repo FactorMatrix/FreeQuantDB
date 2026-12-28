@@ -68,8 +68,11 @@ def rollup_pair(data_root):
 
 
 def candidates(receiver, options, refreshed):
+    body = dict(options)
+    if "scope" not in body and body.get("dataset"):
+        body["scope"] = f"{body['dataset']}/{body['frequency']}" if body.get("frequency") else body["dataset"]
     return wait_native_job("subscriptions.packages", {
-        "root": str(receiver.store.root), "body": options, "snapshot": refreshed,
+        "root": str(receiver.store.root), "body": body, "snapshot": refreshed,
     })["entries"]
 
 
@@ -127,6 +130,7 @@ def test_rollup_downloads_original_parent_even_with_all_children(rollup_pair, op
         "expected": parent.sha256,
         "actual": parent.sha256,
         "status": "verified",
+        "execution_location": "local",
     }
     assert receiver.client.call("download_package", {"catalog_path": relative})["status"] == "complete"
     assert candidates(receiver, scope, refreshed) == []

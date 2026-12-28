@@ -31,7 +31,7 @@ def test_authenticated_workbench_task_controls_and_integrity(data_root):
             assert browser.get(receiver.start_gateway(), follow_redirects=True).status_code == 200
             assert browser.get("/api/status").status_code == 200
             assert browser.post("/api/action/shutdown", json={}, headers={"Origin": "https://example.org"}).status_code == 403
-            scope = {"dataset": "cn/stock/base", "frequency": "1d"}
+            scope = {"scope": "cn/stock/base/1d"}
             for page in ("dataset", "browse", "instruments"):
                 result = browser.get("/api/console/" + page, params=scope)
                 assert result.status_code == 200, result.text

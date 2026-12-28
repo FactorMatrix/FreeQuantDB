@@ -12,6 +12,5 @@
   "instrument_column": "instrument",
   "time_column": "datetime",
   "kind": "mark_price",
-  "frequency": "1h",
   "archive_timezone": "UTC"
 }

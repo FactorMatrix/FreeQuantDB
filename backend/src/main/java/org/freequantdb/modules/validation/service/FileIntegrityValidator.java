@@ -155,14 +155,10 @@ public class FileIntegrityValidator {
                 try {
                     TorrentValidation.checkCached(metaPath, expectedId, data.getFileName().toString(), actualSize);
                 } catch (IOException | IllegalArgumentException corruptMeta) {
-                    if (!request.createMissingBtMeta()) {
-                        return FileVerificationResult.fail(
-                                "invalid_torrent_metadata",
-                                "Cached torrent metadata invalid for " + data.getFileName() + ": " + corruptMeta.getMessage(),
-                                "bt_pieces", actualSha256, null, before);
-                    }
-                    Files.deleteIfExists(metaPath);
-                    needCreate = true;
+                    return FileVerificationResult.fail(
+                            "invalid_torrent_metadata",
+                            "Cached torrent metadata invalid for " + data.getFileName() + ": " + corruptMeta.getMessage(),
+                            "bt_pieces", actualSha256, null, before);
                 }
             }
             if (needCreate) {

@@ -148,7 +148,7 @@ def test_real_daemon_shutdown_rejects_stale_endpoint_without_remote_protocol_err
             return value if value is not None else real_endpoint()
 
         monkeypatch.setattr(client, "endpoint", switching_endpoint)
-        plan = client.call("plan", {"dataset": "cn/stock/base", "frequency": "1d"})
+        plan = client.call("plan", {"scope": "cn/stock/base/1d"})
         assert plan["items"] == []
         assert calls[0] == endpoint
     finally:

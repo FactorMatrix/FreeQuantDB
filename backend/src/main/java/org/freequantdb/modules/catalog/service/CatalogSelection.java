@@ -96,9 +96,27 @@ public class CatalogSelection {
         var items = CatalogPresentation.objects(a, "packages");
         for (int i = 0; i < items.size(); i++) {
             var p = items.get(i);
-            if (a.get("dataset") != null && !Objects.equals(a.get("dataset"), p.get("dataset"))
-                    || a.get("frequency") != null
-                            && !Objects.equals(a.get("frequency"), p.get("frequency"))) continue;
+            String pkgScope = p.get("scope") instanceof String s ? s : null;
+            String reqScope = a.get("scope") instanceof String s && !s.isBlank() ? s : null;
+            String reqDataset = a.get("dataset") instanceof String s && !s.isBlank() ? s : null;
+            String reqFreq = a.get("frequency") instanceof String s && !s.isBlank() ? s : null;
+            if (reqScope != null) {
+                if (pkgScope == null || !(pkgScope.equals(reqScope) || pkgScope.startsWith(reqScope + "/")))
+                    continue;
+            } else if (reqDataset != null) {
+                if (pkgScope != null) {
+                    String expected = reqFreq != null ? reqDataset + "/" + reqFreq : reqDataset;
+                    boolean match = reqFreq != null
+                            ? pkgScope.equals(expected)
+                            : pkgScope.equals(reqDataset) || pkgScope.startsWith(reqDataset + "/");
+                    if (!match) continue;
+                } else {
+                    if (!Objects.equals(reqDataset, p.get("dataset"))
+                            || reqFreq != null && !Objects.equals(reqFreq, p.get("frequency"))) continue;
+                }
+            } else if (reqFreq != null && !Objects.equals(reqFreq, p.get("frequency"))) {
+                continue;
+            }
             if (a.get("first") instanceof String first
                     && (!(p.get("end_date") instanceof String end) || end.compareTo(first) < 0))
                 continue;

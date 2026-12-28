@@ -60,13 +60,13 @@ def test_download_cli_passes_path_frequency_and_period_to_the_backend(monkeypatc
         dataset = f"cn/{category}/base"
         application.main(["download", dataset + "/1d", "--year", "2026"])
         action, args = calls[-1]
-        assert (action, args["dataset"], args["frequency"], args["year"]) == ("download", dataset, "1d", 2026)
+        assert (action, args["scope"], args["year"]) == ("download", dataset + "/1d", 2026)
 
     application.main([
         "download", "cn/stock/base/1m", "--start-date", "2026-12-09", "--end-date", "2026-12-09",
     ])
     action, args = calls[-1]
-    assert (action, args["dataset"], args["frequency"]) == ("download", "cn/stock/base", "1m")
+    assert (action, args["scope"]) == ("download", "cn/stock/base/1m")
     assert args["start_date"] == args["end_date"] == "2026-12-09"
 
     with pytest.raises(SystemExit) as rejected:

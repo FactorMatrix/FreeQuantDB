@@ -46,7 +46,7 @@ def test_descriptor_java_page_uses_local_time_and_preserves_projected_value_type
                  "start_time": "2026-11-17T15:01:00Z", "end_time": "2026-11-17T15:03:00Z",
                  "instruments": ["SYNTH-A"], "limit": 1,
                  "fields": ["reported", "integer", "attachments", "amount", "metadata"]}
-        details = client.get("/api/console/dataset", params={"dataset": dataset, "frequency": frequency})
+        details = client.get("/api/console/dataset", params={"scope": scope})
         assert details.status_code == 200, details.text
         assert details.json()["schema"]["fields"] == {name: str(values.type) for name, values in fields.items()}
         first = client.post("/api/query", json=query)
@@ -93,7 +93,7 @@ def test_descriptor_schema_reads_plain_parquet_without_arrow_metadata(data_root)
         catalog = owner.catalog
         catalog.write_dataset(scope, _index(scope, table.column_names, "code", "reported") | {"kind": "event"})
         catalog.write_package(scope, period, _description(size=package.stat().st_size) | {"sha256": sha256(package)})
-        result = client.get("/api/console/dataset", params={"dataset": dataset, "frequency": frequency})
+        result = client.get("/api/console/dataset", params={"scope": scope})
         assert result.status_code == 200, result.text
         schema = result.json()["schema"]
         assert schema["query_supported"] and schema["time_filter_supported"] and schema["timezone"] == "UTC"

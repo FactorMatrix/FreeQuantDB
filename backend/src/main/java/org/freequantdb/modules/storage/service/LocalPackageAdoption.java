@@ -325,7 +325,15 @@ public class LocalPackageAdoption {
 
         String expectedId;
         try {
-            expectedId = hasMagnet ? MagnetParser.parse(magnet).identity() : expectedSha256.substring(0, 40);
+            if (hasMagnet) {
+                expectedId = MagnetParser.parse(magnet).identity();
+            } else if (activeRecord != null
+                    && expectedSha256 != null
+                    && expectedSha256.equalsIgnoreCase(activeRecord.sha256())) {
+                expectedId = activeRecord.hash();
+            } else {
+                expectedId = expectedSha256.substring(0, 40);
+            }
         } catch (IllegalArgumentException badMagnet) {
             return new PackageOutcome(Status.INVALID, scope, descriptorPath, period, null,
                     "invalid_magnet", badMagnet.getMessage(), elapsedMs(startNanos));
@@ -345,8 +353,11 @@ public class LocalPackageAdoption {
             if (!"file_changed_during_check".equals(verified.reason())) {
                 invalidateIfStale(database, scope, dayKey, activeRecord, actualSize, actualMtime, expectedId);
             }
+            String reason = "bt_identity_mismatch".equals(verified.reason()) && expectedSha256 == null
+                    ? "missing_torrent_metadata"
+                    : verified.reason();
             return new PackageOutcome(Status.INVALID, scope, descriptorPath, period, expectedId,
-                    verified.reason(), verified.detail(), elapsedMs(startNanos));
+                    reason, verified.detail(), elapsedMs(startNanos));
         }
 
         // Build canonical scope-keyed inventory entry and atomically activate.
@@ -406,11 +417,10 @@ public class LocalPackageAdoption {
             long actualMtime,
             String expectedId) {
         if (active == null) return;
-        if (!Objects.equals(active.hash(), expectedId)
-                || active.size() != actualSize
-                || active.modified() != actualMtime) {
+        if (active.size() != actualSize || active.modified() != actualMtime) {
+            // The visible file no longer matches the recorded active snapshot.
             verificationStorage.invalidateActive(database, scope, dayKey, active.hash());
-        } else {
+        } else if (Objects.equals(active.hash(), expectedId)) {
             // Even if size/mtime happened to collide, cryptographic verification explicitly failed.
             verificationStorage.invalidateActive(database, scope, dayKey, active.hash());
         }

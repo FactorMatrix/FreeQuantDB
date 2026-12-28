@@ -100,7 +100,9 @@ public class WorkbenchQueries {
             fields = contract.fields();
             timezone = contract.timezone();
             supported = true;
-            timeFilter = "1m".equals(qFreq);
+            String timeCol = declared.time() != null ? declared.time() : "";
+            String timeType = fields.getOrDefault(timeCol, "");
+            timeFilter = timeType.startsWith("timestamp") || timeType.equals("datetime");
             var ids = new HashSet<String>();
             for (var p : packages)
                 if ("available".equals(p.get("local_status"))
@@ -164,7 +166,9 @@ public class WorkbenchQueries {
         if (!"current".equals(pack.get("version_status")))
             return new DescriptorReadService.Evidence(root, file, null, null, null, digest, false);
         if (local == null
-                || !Objects.equals(local.get(0), pack.get("info_hash"))
+                || (pack.get("info_hash") != null
+                        ? !Objects.equals(local.get(0), pack.get("info_hash"))
+                        : !Objects.equals(local.get(0), pack.get("local_hash")))
                 || local.get(1) == null
                 || local.get(2) == null)
             return new DescriptorReadService.Evidence(root, file, null, null, null, digest, true);
@@ -423,6 +427,22 @@ public class WorkbenchQueries {
         Map<String, List<?>> files = null;
         for (var item : chosen) {
             var pack = rows.get(((Number) item.get("position")).intValue());
+            if (!candidate(pack) && pack.get("path") instanceof String descriptorPath && !descriptorPath.isBlank()
+                    && (pack.get("sha256") instanceof String s && !s.isEmpty()
+                        || pack.get("magnet") instanceof String m && !m.isEmpty())) {
+                try {
+                    var outcome = adoption.adoptPackage(Path.of(root), descriptorPath);
+                    if (outcome.status() == LocalPackageAdoption.Status.ADOPTED
+                            || outcome.status() == LocalPackageAdoption.Status.CACHED) {
+                        pack = new LinkedHashMap<>(pack);
+                        pack.put("local_status", "available");
+                        pack.put("version_status", "current");
+                        if (outcome.infoHash() != null) pack.put("local_hash", outcome.infoHash());
+                    }
+                } catch (IOException ignored) {
+                    // Fall through to unavailable reporting below.
+                }
+            }
             if (!candidate(pack)) {
                 unavailable.add((String) pack.get("period"));
                 continue;

@@ -94,7 +94,7 @@ class Entry:
     def validate(self, root):
         contract = None if self.sparse else dataset_contract(self.dataset)
         fields = (
-            "dataset", "frequency", "period", "period_kind", "trading_date", "start_date", "end_date",
+            "scope", "dataset", "frequency", "period", "period_kind", "trading_date", "start_date", "end_date",
             "schema_version", "published_version", "version", "file", "as_of", "complete", "torrent_format",
             "info_hash", "size", "rows", "sha256", "trading_days", "day_groups", "daily_sources", "schema_hash",
         )

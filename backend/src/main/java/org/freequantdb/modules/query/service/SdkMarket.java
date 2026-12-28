@@ -147,17 +147,6 @@ public final class SdkMarket {
         Map<String,Object> criteria = null;
         var index = catalog.declaration(root, scope);
         boolean external = index != null && (schema == null || ranges.contract(schema, frequency, index) == null);
-        if (schema != null && !external && (frequency == null || frequency.isEmpty())) {
-            frequency = (String) definitions.schemaFrequency(Map.of(
-                    "active", schema.get("active_frequency") == null ? "" : schema.get("active_frequency"),
-                    "frequencies", schema.getOrDefault("frequencies", List.of())));
-            scope = dataset + "/" + frequency;
-            args = new LinkedHashMap<>(args);
-            args.put("frequency", frequency);
-            args.put("scope", scope);
-            index = catalog.declaration(root, scope);
-            external = index != null && ranges.contract(schema, frequency, index) == null;
-        }
         if (external) {
             criteria = new LinkedHashMap<>(args);
             criteria.remove("patterns");

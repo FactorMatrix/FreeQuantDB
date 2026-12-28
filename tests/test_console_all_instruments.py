@@ -159,7 +159,7 @@ def test_workbench_reads_current_minute_packages_with_a_customized_legacy_regist
     owner = Resident(config)
     client = _open(owner)
     try:
-        scope = {"dataset": DATASET, "frequency": "1m"}
+        scope = {"scope": f"{DATASET}/1m"}
         dataset = client.get("/api/console/dataset", params=scope)
         assert dataset.status_code == 200, dataset.text
         details = dataset.json()
@@ -191,7 +191,7 @@ def test_workbench_reads_current_minute_packages_with_a_customized_legacy_regist
         assert header == fields and row[0] == SYMBOLS[1] and row[2] == "10.5"
         assert datetime.fromisoformat(row[1]) == expected
 
-        daily = client.get("/api/console/dataset", params={"dataset": DATASET, "frequency": "1d"})
+        daily = client.get("/api/console/dataset", params={"scope": f"{DATASET}/1d"})
         assert daily.status_code == 200, daily.text
         assert daily.json()["schema"]["time_column"] == "trading_date"
         assert daily.json()["schema"]["field_order"] == list(schema.fields_for("1d"))

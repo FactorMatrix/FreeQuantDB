@@ -345,6 +345,7 @@ public class UpgradeService {
             boolean idle,
             Runnable requestShutdown) {
         long now = System.nanoTime();
+        if (settings == null || !Boolean.TRUE.equals(settings.get("auto_upgrade"))) return;
         if (lastTickNanos != 0 && now - lastTickNanos < TICK_MIN_INTERVAL_NANOS) return;
         lastTickNanos = now;
         if (!checking.compareAndSet(false, true)) return;

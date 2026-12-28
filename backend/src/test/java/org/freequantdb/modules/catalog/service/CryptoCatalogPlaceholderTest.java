@@ -73,24 +73,20 @@ class CryptoCatalogPlaceholderTest {
             assertNull(idx.get("period_states"), "Placeholder must not declare period_states: " + scope);
             assertEquals("UTC", idx.get("archive_timezone"));
             assertFalse(Files.exists(repoRoot.resolve("data/" + scope)), "No fake data dir allowed for " + scope);
+            assertNull(idx.get("frequency"));
             if (scope.endsWith("/info/event")) {
                 assertEquals(List.of("instrument", "date", "events"), idx.get("fields"));
                 assertEquals("instrument", idx.get("instrument_column"));
                 assertEquals("date", idx.get("time_column"));
                 assertEquals("event", idx.get("kind"));
-                assertNull(idx.get("frequency"));
             } else if (scope.endsWith("/funding_rate")) {
                 assertEquals(List.of("instrument", "datetime", "funding_rate"), idx.get("fields"));
-                assertNull(idx.get("frequency"));
             } else if (scope.contains("/base/")) {
                 assertEquals(11, ((List<?>) idx.get("fields")).size());
-                assertEquals(scope.endsWith("/1m") ? "1m" : "1h", idx.get("frequency"));
             } else if (scope.contains("/quote/")) {
                 assertEquals(12, ((List<?>) idx.get("fields")).size());
-                assertEquals(scope.endsWith("/1m") ? "1m" : "1h", idx.get("frequency"));
             } else if (scope.contains("/mark_price/")) {
                 assertEquals(List.of("instrument", "datetime", "open", "high", "low", "close"), idx.get("fields"));
-                assertEquals(scope.endsWith("/1m") ? "1m" : "1h", idx.get("frequency"));
             }
         }
 

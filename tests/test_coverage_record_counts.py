@@ -73,7 +73,7 @@ def test_calendar_sums_published_daily_counts_without_reading_parquet_rows(data_
         monkeypatch.setattr(pq.ParquetFile, operation, forbid_count_scan)
     client = _open(owner)
     try:
-        params = {"dataset": INDEX["dataset"], "frequency": "1d", "year": 2025, "month": 2}
+        params = {"scope": scope, "year": 2025, "month": 2}
         body = checked_calendar(client, params)
         assert [m["rows"] for m in body["months"][:4]] == [3, 0, 5, None]
         assert [m["download_status"] for m in body["months"][:4]] == ["ready", None, "ready", None]

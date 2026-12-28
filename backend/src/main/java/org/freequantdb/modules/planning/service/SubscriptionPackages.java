@@ -128,7 +128,8 @@ public class SubscriptionPackages {
                 if (candidate.same(candidate.file)) verified.put(id,candidate);
             } catch (NoSuchFileException missing) { /* A missing local package provides no coverage. */ }
         }
-        var schema = (Map<String,Object>)registry.registryDataset(Map.of("path",db(root),"id",index.get("dataset")));
+        String datasetId = index.get("dataset") instanceof String d && !d.isBlank() ? d : scope;
+        var schema = (Map<String,Object>)registry.registryDataset(Map.of("path",db(root),"id",datasetId));
         var contract = ranges.contract(schema,frequency,index);
         var proof = enrollment.proof(bounds, selected, verified.keySet(), local,
                 previous == null ? Map.of() : previous, contract != null);
