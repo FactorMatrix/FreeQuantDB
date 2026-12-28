@@ -138,73 +138,54 @@ class FlexibleHierarchyCatalogTest {
     }
 
     @Test
-    void resolvesFlatLabelsFullPathOverridesFallbackAndLegacyGroupedFormat() {
-        var flatInput = new LinkedHashMap<String, Object>();
-        flatInput.put("cn", "中国");
-        flatInput.put("stock", "股票");
-        flatInput.put("index", "指数");
-        flatInput.put("etf", "ETF");
-        flatInput.put("lof", "LOF");
-        flatInput.put("info", "信息");
-        flatInput.put("weight", "权重");
-        flatInput.put("industry", "行业分类");
-        flatInput.put("dragon_tiger", "龙虎榜");
-        flatInput.put("cn/index/info/weight", "指数成分权重");
-        flatInput.put("cn/etf/info/weight", "ETF组合权重");
-        flatInput.put("cn/lof/info/weight", "LOF组合权重");
-        flatInput.put("cn/stock/info/industry/sws_2021", "申万行业2021");
+    void resolvesFlatSegmentLabelsConsistentlyAndRejectsLegacyOrPathKeys() throws Exception {
+        Path repoRoot = Path.of("..").toRealPath();
+        var repoLabels = json.readValue(repoRoot.resolve("catalog/labels.json").toFile(), Map.class);
+        var flat = CatalogManifest.normalizeLabels(repoLabels);
 
-        var flat = CatalogManifest.normalizeLabels(flatInput);
-        assertEquals(Map.of(
-                "cn", "中国",
-                "cn/etf", "ETF",
-                "cn/etf/info", "信息",
-                "cn/etf/info/weight", "ETF组合权重"),
-                CatalogManifest.resolvePathLabels("cn/etf/info/weight", flat));
-        assertEquals(Map.of(
-                "cn", "中国",
-                "cn/index", "指数",
-                "cn/index/info", "信息",
-                "cn/index/info/weight", "指数成分权重"),
-                CatalogManifest.resolvePathLabels("cn/index/info/weight", flat));
-        assertEquals(Map.of(
-                "cn", "中国",
-                "cn/stock", "股票",
-                "cn/stock/info", "信息",
-                "cn/stock/info/dragon_tiger", "龙虎榜"),
-                CatalogManifest.resolvePathLabels("cn/stock/info/dragon_tiger", flat));
-        assertEquals(Map.of(
-                "cn", "中国",
-                "cn/stock", "股票",
-                "cn/stock/info", "信息",
-                "cn/stock/info/industry", "行业分类",
-                "cn/stock/info/industry/sws_2021", "申万行业2021"),
-                CatalogManifest.resolvePathLabels("cn/stock/info/industry/sws_2021", flat));
-        // Unmapped node omitted so caller keeps raw name.
-        assertEquals(Map.of(), CatalogManifest.resolvePathLabels("unknown_root/sub_node", flat));
+        // Verify all 8 canonical examples from the unified flat segment mapping spec.
+        Map<String, String> expectedDisplayPaths = new LinkedHashMap<>();
+        expectedDisplayPaths.put("cn/stock/base/1m", "中国 / 股票 / 行情 / 分钟K");
+        expectedDisplayPaths.put("cn/stock/base/1d", "中国 / 股票 / 行情 / 日K");
+        expectedDisplayPaths.put("cn/stock/info/event", "中国 / 股票 / 信息 / 事件");
+        expectedDisplayPaths.put("crypto/binance/spot/base/1m", "数字货币 / 币安 / 现货 / 行情 / 分钟K");
+        expectedDisplayPaths.put("crypto/binance/future/base/1h", "数字货币 / 币安 / 期货 / 行情 / 小时K");
+        expectedDisplayPaths.put("crypto/binance/future/mark_price/1m", "数字货币 / 币安 / 期货 / 标记价格 / 分钟K");
+        expectedDisplayPaths.put("crypto/binance/future/funding_rate", "数字货币 / 币安 / 期货 / 资金费率");
+        expectedDisplayPaths.put("crypto/okx/spot/base/1m", "数字货币 / okx / 现货 / 行情 / 分钟K");
 
-        // Legacy grouped format converted cleanly at read boundary.
-        var legacy = Map.of(
+        for (var entry : expectedDisplayPaths.entrySet()) {
+            String scope = entry.getKey();
+            var resolved = CatalogManifest.resolvePathLabels(scope, flat);
+            String rendered = java.util.Arrays.stream(scope.split("/", -1))
+                    .map(part -> resolved.getOrDefault(part, part))
+                    .collect(java.util.stream.Collectors.joining(" / "));
+            assertEquals(entry.getValue(), rendered, "Mismatch for scope: " + scope);
+        }
+
+        // Exact segment matching only (no substring replacement) and unmapped nodes keep raw name.
+        assertEquals(Map.of(), CatalogManifest.resolvePathLabels("unknown_root/stock_v2/sub_node", flat));
+        // Repeated segment name anywhere in any depth uses the exact same display name.
+        assertEquals(Map.of("cn", "中国", "future", "期货", "1m", "分钟K"),
+                CatalogManifest.resolvePathLabels("cn/a/b/future/c/1m", flat));
+
+        // Legacy grouped dictionaries are rejected.
+        assertThrows(IllegalArgumentException.class, () -> CatalogManifest.normalizeLabels(Map.of(
                 "market", Map.of("cn", "中国"),
-                "asset", Map.of("stock", "股票"),
-                "data_type", Map.of("base", "行情"),
-                "frequency", Map.of("1d", "日K"));
-        var normalizedLegacy = CatalogManifest.normalizeLabels(legacy);
-        assertEquals("日K", normalizedLegacy.get("1d"));
-        assertEquals(Map.of(
-                "cn", "中国",
-                "cn/stock", "股票",
-                "cn/stock/base", "行情",
-                "cn/stock/base/1d", "日K"),
-                CatalogManifest.resolvePathLabels("cn/stock/base/1d", normalizedLegacy));
-
+                "asset", Map.of("stock", "股票"))));
+        // Full-path keys containing '/' are rejected.
+        assertThrows(IllegalArgumentException.class, () -> CatalogManifest.normalizeLabels(Map.of(
+                "crypto/binance/future", "合约")));
         // Mixed flat + grouped rejected.
         assertThrows(IllegalArgumentException.class, () -> CatalogManifest.normalizeLabels(Map.of(
                 "cn", "中国",
                 "market", Map.of("us", "美国"))));
-        // Unknown group rejected.
+        // Blank display value rejected.
         assertThrows(IllegalArgumentException.class, () -> CatalogManifest.normalizeLabels(Map.of(
-                "custom_group", Map.of("cn", "中国"))));
+                "cn", "   ")));
+        // Non-string value rejected.
+        assertThrows(IllegalArgumentException.class, () -> CatalogManifest.normalizeLabels(Map.of(
+                "cn", 123)));
     }
 
     @Test
@@ -224,7 +205,7 @@ class FlexibleHierarchyCatalogTest {
                         "source", "https://source-a.example/catalog/index.json",
                         "digest", "0".repeat(64),
                         "hidden", false,
-                        "catalog_labels", Map.of("source_a", "甲源", "source_a/data", "甲源数据")),
+                        "catalog_labels", Map.of("source_a", "甲源", "data", "甲源数据")),
                 "source_b/data/index.json", Map.of(
                         "source", "https://primary.example/catalog/index.json",
                         "digest", "1".repeat(64),
@@ -233,9 +214,9 @@ class FlexibleHierarchyCatalogTest {
         var rows = files.indexes(root, "https://primary.example/catalog/index.json", new ArrayList<>());
         var byScope = new LinkedHashMap<String, Map<String, Object>>();
         for (var row : rows) byScope.put((String) row.get("scope"), row);
-        assertEquals(Map.of("source_a", "甲源", "source_a/data", "甲源数据"),
+        assertEquals(Map.of("source_a", "甲源", "data", "甲源数据"),
                 byScope.get("source_a/data").get("labels"));
-        assertEquals(Map.of("source_b/data", "本地数据"),
+        assertEquals(Map.of("data", "本地数据"),
                 byScope.get("source_b/data").get("labels"));
     }
 
@@ -310,25 +291,21 @@ class FlexibleHierarchyCatalogTest {
     }
 
     @Test
-    void readsExistingProductionCatalogIfPresent() throws Exception {
-        Path prod = Path.of("/home/quant/colorful-data/FreeQuantDB-production");
-        if (!Files.isRegularFile(prod.resolve("catalog/index.json"))) return;
+    void readsExistingRepoCatalogWithFlatSegmentLabels() throws Exception {
+        Path repoRoot = Path.of("..").toRealPath();
+        if (!Files.isRegularFile(repoRoot.resolve("catalog/index.json"))) return;
         var files = new LocalCatalogFiles(json, new CatalogSyncPolicy(), new AsyncOperations());
-        var rootDoc = files.read(prod, "catalog/index.json");
+        var rootDoc = files.read(repoRoot, "catalog/index.json");
         assertDoesNotThrow(() -> CatalogManifest.root(rootDoc));
         var issues = new ArrayList<Map<String, Object>>();
-        var indexes = files.indexes(prod, "https://raw.githubusercontent.com/FactorMatrix/FreeQuantDB/main/catalog", issues);
+        var indexes = files.indexes(repoRoot, null, issues);
         assertTrue(issues.isEmpty(), "Unexpected issues: " + issues);
-        assertEquals(22, indexes.size());
-        // Verify legacy grouped labels.json normalized into prefix-path labels.
+        assertTrue(indexes.size() >= 35);
         var stockDaily = indexes.stream()
                 .filter(i -> "cn/stock/base/1d".equals(i.get("scope")))
                 .findFirst().orElseThrow();
         @SuppressWarnings("unchecked")
         var labels = (Map<String, String>) stockDaily.get("labels");
-        assertEquals("中国", labels.get("cn"));
-        assertEquals("股票", labels.get("cn/stock"));
-        assertEquals("行情", labels.get("cn/stock/base"));
-        assertEquals("日K", labels.get("cn/stock/base/1d"));
+        assertEquals(Map.of("cn", "中国", "stock", "股票", "base", "行情", "1d", "日K"), labels);
     }
 }

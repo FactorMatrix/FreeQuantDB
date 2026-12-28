@@ -7,6 +7,7 @@ import org.freequantdb.modules.query.service.LocalRangePlan;
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.infrastructure.sqlite.WorkerRoot;
 import org.freequantdb.modules.catalog.model.CatalogLocation;
+import org.freequantdb.modules.catalog.model.CatalogManifest;
 import org.freequantdb.modules.catalog.service.CatalogEnrollment;
 import org.freequantdb.modules.workbench.service.CatalogSources;
 import org.freequantdb.modules.catalog.service.CatalogTransactions;
@@ -174,14 +175,31 @@ public final class PackagePlans {
 
     private Map<String,Object> plan(Context context, Map<String,Object> body) throws IOException {
         Path root = context.guard().checked();
-        var allowed = Set.of("dataset","frequency","start_date","end_date","year","month","granularity","allow_daily_fallback");
+        var allowed = Set.of("scope","dataset","frequency","start_date","end_date","year","month","granularity","allow_daily_fallback");
         if (!allowed.containsAll(body.keySet())) throw new IllegalArgumentException("Unexpected plan parameters");
-        if (body.get("dataset") == null || body.get("frequency") == null) {
+        String scope;
+        if (body.get("scope") instanceof String s && !s.isBlank()) {
+            scope = CatalogManifest.validateScope(s);
+            if (body.get("dataset") == null) body.put("dataset", scope);
+            if (body.get("frequency") == null) body.put("frequency", "");
+        } else if (body.get("dataset") == null || body.get("frequency") == null) {
             var index = files.queryIndex(root,(String)context.args().get("primary"),body);
-            body.put("dataset",index.get("dataset"));
-            body.put("frequency",index.get("frequency"));
+            scope = (String) index.get("scope");
+            String reqDataset = body.get("dataset") instanceof String d && !d.isBlank() ? d : null;
+            if (reqDataset != null && scope.startsWith(reqDataset + "/")) {
+                body.put("dataset", reqDataset);
+                body.put("frequency", scope.substring(reqDataset.length() + 1));
+            } else {
+                body.put("dataset", CatalogManifest.storageDataset(scope, index));
+                body.put("frequency", CatalogManifest.storageFrequency(scope, index));
+            }
+        } else {
+            String ds = (String) body.get("dataset");
+            String fr = (String) body.get("frequency");
+            scope = fr.isEmpty() ? ds : ds + "/" + fr;
         }
-        var scan = context.scan("scope",body.get("dataset") + "/" + body.get("frequency"));
+        body.put("scope", scope);
+        var scan = context.scan("scope", scope);
         return preview(root, context.db(), body, inspection.inspect(scan));
     }
 
@@ -231,7 +249,9 @@ public final class PackagePlans {
             throws IOException {
         var bounds = ScopeBounds.resolve(body);
         String dataset = (String)body.get("dataset"), frequency = (String)body.get("frequency");
-        var candidates = candidates(dataset + "/" + frequency,bounds,snapshot,false);
+        String scope = body.get("scope") instanceof String s && !s.isBlank()
+                ? s : (frequency == null || frequency.isEmpty() ? dataset : dataset + "/" + frequency);
+        var candidates = candidates(scope,bounds,snapshot,false);
         var packages = candidates.packages();
         var selection = periods(body,bounds,packages);
         var selected = new ArrayList<Map<String,Object>>();

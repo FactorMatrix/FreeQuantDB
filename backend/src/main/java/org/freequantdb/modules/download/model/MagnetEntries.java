@@ -26,7 +26,10 @@ public class MagnetEntries {
     }
 
     public static Map<String,Object> fromPackage(Map<String,Object> pack) {
-        var row = entry((String)pack.get("dataset"), (String)pack.get("frequency"),
+        String dataset = pack.get("dataset") instanceof String d && !d.isEmpty()
+                ? d : (String) pack.get("scope");
+        String frequency = pack.get("frequency") instanceof String f ? f : "";
+        var row = entry(dataset, frequency,
                 (String)pack.get("period"), (String)pack.get("magnet"));
         row.put("size",pack.get("size_bytes"));
         EntryContract.validateMagnet(row);

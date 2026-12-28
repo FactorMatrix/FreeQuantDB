@@ -95,7 +95,7 @@ def prepare(root):
         dataset("合成镜像行情", list(market_fields("1d")), "instrument", "trading_date"),
     )
     atomic_json(mirror / "labels.json", {
-        "market": {"cn": "样本市场"}, "asset": {"stock": "样本股票"}, "frequency": {"1d": "样本日频"},
+        "cn": "样本市场", "stock": "样本股票", "1d": "样本日频",
     })
     atomic_json(
         mirror / remote_path,
@@ -859,10 +859,10 @@ def check_catalog_tree(browser, root):
     client_root = root / "SYNTHETIC-catalog-tree"
     loopback_config(client_root)
     atomic_json(client_root / "catalog" / "labels.json", {
-        "market": {"cn": "中国", "xx": "样本境外市场"},
-        "asset": {"etf": "ETF", "stock": "股票"},
-        "data_type": {"base": "基础行情", "nav": "基金净值"},
-        "frequency": {"1d": "日线", "1m": "分钟线"},
+        "cn": "中国", "xx": "样本境外市场",
+        "etf": "ETF", "stock": "股票",
+        "base": "基础行情", "nav": "基金净值",
+        "1d": "日线", "1m": "分钟线",
     })
     scopes = {
         "cn/etf/base/1d": "合成基金日线",

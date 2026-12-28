@@ -24,9 +24,6 @@ public class CatalogManifest {
     private static final Pattern DATE = Pattern.compile("[0-9]{4}-[0-9]{2}-[0-9]{2}");
     private static final Pattern HEX40 = Pattern.compile("[0-9a-f]{40}");
     private static final Pattern HEX64 = Pattern.compile("[0-9a-f]{64}");
-    private static final List<String> LEGACY_LABEL_GROUPS =
-            List.of("market", "asset", "data_type", "frequency");
-    private static final Set<String> LEGACY_LABEL_GROUP_SET = Set.copyOf(LEGACY_LABEL_GROUPS);
     private static final Set<String> DATASET =
             Set.of("schema_version", "name", "fields");
     private static final Set<String> DATASET_OPTIONAL =
@@ -330,37 +327,16 @@ public class CatalogManifest {
     }
 
     /**
-     * Validate {@code labels.json} and normalize it into a flat dictionary mapping relative paths
-     * or raw node names to display strings.
-     *
-     * <p>Legacy grouped dictionaries ({@code market}, {@code asset}, {@code data_type},
-     * {@code frequency}) are converted cleanly at this read boundary.
+     * Validate {@code labels.json} as a flat dictionary mapping single directory segment names
+     * to non-blank display strings.
      */
     public static Map<String, String> normalizeLabels(Object value) {
         require(value instanceof Map<?, ?>, "Catalog labels must be a JSON object");
-        var input = map(value);
         var flat = new LinkedHashMap<String, String>();
-        if (input.isEmpty()) return flat;
-        boolean hasString = input.values().stream().anyMatch(String.class::isInstance);
-        boolean hasMap = input.values().stream().anyMatch(Map.class::isInstance);
-        require(!(hasString && hasMap),
-                "Catalog labels must not mix flat strings with grouped dictionaries");
-        if (hasMap) {
-            require(input.keySet().stream().allMatch(LEGACY_LABEL_GROUP_SET::contains),
-                    "Legacy grouped catalog labels must use market, asset, data_type or frequency");
-            for (String group : LEGACY_LABEL_GROUPS) {
-                if (!(input.get(group) instanceof Map<?, ?> entries)) continue;
-                for (var entry : entries.entrySet()) {
-                    require(entry.getKey() instanceof String key && matches(SEGMENT, key)
-                                    && label(entry.getValue()),
-                            "Catalog " + group + " labels must map scope codes to display strings");
-                    flat.putIfAbsent((String) entry.getKey(), (String) entry.getValue());
-                }
-            }
-            return flat;
-        }
-        for (var entry : input.entrySet()) {
-            String key = validateScope(entry.getKey());
+        for (var entry : ((Map<?, ?>) value).entrySet()) {
+            require(entry.getKey() instanceof String key && matches(SEGMENT, key),
+                    "Catalog label keys must be single directory segment names");
+            String key = (String) entry.getKey();
             require(label(entry.getValue()),
                     "Catalog label for '" + key + "' must be a non-blank display string");
             flat.put(key, (String) entry.getValue());
@@ -373,52 +349,33 @@ public class CatalogManifest {
     }
 
     /**
-     * Resolve display names node-by-node for a dataset {@code scope} using a flat label dictionary.
-     * For each node prefix from catalog root:
-     * <ol>
-     *   <li>Full node path match (e.g. {@code cn/index/info/weight})</li>
-     *   <li>Raw segment name match (e.g. {@code weight})</li>
-     *   <li>Omitted (caller falls back to raw segment name)</li>
-     * </ol>
+     * Resolve display names segment-by-segment for a dataset {@code scope} using a flat
+     * segment-name dictionary. Each directory node is matched independently by exact segment
+     * name; unmatched nodes are omitted so callers retain the raw segment name.
      */
     public static Map<String, String> resolvePathLabels(String scope, Map<String, String> flatLabels) {
         if (flatLabels == null || flatLabels.isEmpty()) return Map.of();
         String valid = validateScope(scope);
-        var parts = valid.split("/", -1);
         var resolved = new LinkedHashMap<String, String>();
-        String prefix = "";
-        for (String part : parts) {
-            prefix = prefix.isEmpty() ? part : prefix + "/" + part;
-            String hit = flatLabels.get(prefix);
-            if (hit == null) hit = flatLabels.get(part);
-            if (hit != null) resolved.put(prefix, hit);
+        for (String part : valid.split("/", -1)) {
+            String hit = flatLabels.get(part);
+            if (hit != null) resolved.put(part, hit);
         }
         return resolved;
     }
 
     /**
      * Normalize stored per-source {@code catalog_labels} from {@code .state/catalog/sync.json}.
-     * Supports both the new prefix-path map and legacy dimension-keyed maps ({@code market}, etc.).
+     * Only flat single-segment display mappings are retained.
      */
-    public static Map<String, String> resolveStoredLabels(String scope, Map<?, ?> stored) {
+    public static Map<String, String> resolveStoredLabels(Map<?, ?> stored) {
         if (stored == null || stored.isEmpty()) return Map.of();
-        String valid = validateScope(scope);
-        var parts = valid.split("/", -1);
-        boolean legacy = parts.length == 4
-                && stored.keySet().stream().allMatch(k -> k instanceof String s && LEGACY_LABEL_GROUP_SET.contains(s))
-                && stored.values().stream().allMatch(String.class::isInstance);
         var resolved = new LinkedHashMap<String, String>();
-        if (legacy) {
-            String prefix = "";
-            for (int i = 0; i < parts.length; i++) {
-                prefix = prefix.isEmpty() ? parts[i] : prefix + "/" + parts[i];
-                Object val = stored.get(LEGACY_LABEL_GROUPS.get(i));
-                if (val instanceof String text && !text.isBlank()) resolved.put(prefix, text);
-            }
-            return resolved;
-        }
         for (var entry : stored.entrySet()) {
-            if (entry.getKey() instanceof String key && entry.getValue() instanceof String val && !val.isBlank()) {
+            if (entry.getKey() instanceof String key
+                    && matches(SEGMENT, key)
+                    && entry.getValue() instanceof String val
+                    && !val.isBlank()) {
                 resolved.put(key, val);
             }
         }

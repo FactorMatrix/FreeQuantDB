@@ -27,7 +27,7 @@ FreeQuantDB/
 │   └── DATA_SHARING_STANDARD.md
 └── catalog/                              # 只公开目录元数据
     ├── index.json                        # 必须：整个目录的发现入口
-    ├── labels.json                       # 可选：四级目录显示名
+    ├── labels.json                       # 可选：全局扁平目录节点显示名
     ├── easytier.json                     # 可选：既有组网配置，独立于数据协议
     ├── README.md                         # 可选：人读说明
     ├── cn/
@@ -588,14 +588,23 @@ is_st 和 is_suspended 是 events 内的布尔子字段，不应移到外层。�
 
 ```json
 {
-  "market": {"cn": "中国", "global": "全球"},
-  "asset": {"stock": "股票", "macro": "宏观"},
-  "data_type": {"base": "基础行情", "finance": "财务", "info": "证券信息", "indicator": "指标"},
-  "frequency": {"1d": "日线", "1m": "分钟", "monthly": "月度", "statement": "财务报表", "event": "按事件"}
+  "cn": "中国",
+  "global": "全球",
+  "stock": "股票",
+  "macro": "宏观",
+  "base": "行情",
+  "finance": "财务",
+  "info": "信息",
+  "indicator": "指标",
+  "1d": "日K",
+  "1m": "分钟K",
+  "monthly": "月度",
+  "statement": "财务报表",
+  "event": "事件"
 }
 ```
 
-可选 labels.json 保留现有四级字典，键值为合法目录标识→显示名；同段未找到时用原标识。实际官方频率词义按对应来源定义，不强制宏观用与行情相同的频率标签（如月度宏观可使用 monthly）。name 为数据集描述名；labels 用于四级导航名称，不决定 scope 或本地路径。easytier.json 沿用组网独立配置，非数据集接入条件。
+可选 labels.json 采用全局扁平单段字典，键值为合法单级目录标识→显示名；按 `/` 拆解路径后逐节点精确匹配，未命中保留原标识，不区分节点深度或所属市场。name 为数据集描述名；labels 仅用于界面展示，不决定 scope 或本地路径。不同来源的 labels.json 相互隔离。easytier.json 沿用组网独立配置，非数据集接入条件。
 
 - 支持从 HTTP(S) 原始 JSON 地址、本地目录、GitHub Raw、合法单份导入接入；root URL 形如 https://raw.githubusercontent.com/OWNER/REPO/COMMIT_OR_BRANCH/catalog/index.json。第三方可只注册一个数据集及必要包描述，完全不依赖官方市场合同、供应商或 labels/schema/state。
 - 刷新必须先抓取有一致版本的根与所有必需文件，校验路径、协议、引用、覆盖、来源冲突，再原子替换本地受管快照；Git 源尽量绑定同一 commit，HTTP 源推荐不可变版本目录配合发布入口切换。不能混用新旧并假称成功；必需文件缺失或超时应保留上次完整快照，报告错误。

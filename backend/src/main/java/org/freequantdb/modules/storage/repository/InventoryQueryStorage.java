@@ -308,11 +308,26 @@ public class InventoryQueryStorage {
                 + "FROM active a JOIN entries e ON e.hash=a.hash "
                 + "LEFT JOIN bt_verified_versions b ON b.hash=a.hash WHERE 1=1");
         var parameters = new ArrayList<Object>();
-        for (String key : List.of("dataset", "frequency", "day")) {
-            if (args.get(key) instanceof String value && !value.isEmpty()) {
-                sql.append(" AND a.").append(key).append("=?");
-                parameters.add(value);
-            }
+        String reqDataset = args.get("dataset") instanceof String d && !d.isEmpty() ? d : null;
+        String reqFreq = args.get("frequency") instanceof String f && !f.isEmpty() ? f : null;
+        if (reqDataset != null && reqFreq != null) {
+            sql.append(" AND ((a.dataset=? AND a.frequency=?) OR a.scope=?)");
+            parameters.add(reqDataset);
+            parameters.add(reqFreq);
+            parameters.add(reqDataset + "/" + reqFreq);
+        } else if (reqDataset != null) {
+            sql.append(" AND (a.dataset=? OR a.scope=? OR a.scope LIKE ?)");
+            parameters.add(reqDataset);
+            parameters.add(reqDataset);
+            parameters.add(reqDataset + "/%");
+        } else if (reqFreq != null) {
+            sql.append(" AND (a.frequency=? OR a.scope LIKE ?)");
+            parameters.add(reqFreq);
+            parameters.add("%/" + reqFreq);
+        }
+        if (args.get("day") instanceof String day && !day.isEmpty()) {
+            sql.append(" AND a.day=?");
+            parameters.add(day);
         }
         if (args.get("first") instanceof String first && !first.isEmpty()) {
             sql.append(" AND COALESCE(json_extract(e.body,'$.end_date'),'') >= ?");
