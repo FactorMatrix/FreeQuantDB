@@ -122,17 +122,13 @@ public final class SubscriptionOwner {
             if (choice.lookupFrequency() != null) {
                 var resolved = catalog.queryIndex(root, primary, Map.of("dataset", choice.lookupFrequency()));
                 var complete = new HashMap<>(choice.body());
-                String scope = (String) resolved.get("scope");
-                Object freq = resolved.get("frequency");
-                if (freq == null && scope != null && scope.startsWith(choice.lookupFrequency() + "/")) {
-                    freq = scope.substring(choice.lookupFrequency().length() + 1);
-                }
-                complete.put("frequency", freq);
+                String resolvedScope = (String) resolved.get("scope");
+                complete.put("scope", resolvedScope);
+                if (resolved.get("frequency") != null) complete.put("frequency", resolved.get("frequency"));
                 choice = policy.select(complete);
-                if (choice.id() == null) throw new IllegalArgumentException("Missing subscription frequency");
             }
             String id = choice.id();
-            if (choice.body().get("source") == null && choice.body().get("dataset") != null) {
+            if (choice.body().get("source") == null && !"catalog".equals(id)) {
                 String owner = catalog.source(guard.checked(), LocalCatalogFiles.indexPath(id));
                 if (owner != null) choice.body().put("source", owner);
             }
@@ -140,13 +136,14 @@ public final class SubscriptionOwner {
             var previous = old == null ? Map.of() : (Map<?,?>)old.get("body");
             var decision = policy.configure(choice, previous, background, System.currentTimeMillis()/1000.0);
             var configured = decision.body();
-            if (configured.get("dataset") instanceof String dataset) {
-                var schema = (Map<?,?>)registry.registryDataset(databaseArgs(Map.of("id",dataset)));
+            if (!"catalog".equals(id) && old == null && !catalog.hasIndex(root, id, primary)) {
+                String dataset = configured.get("dataset") instanceof String d ? d : id;
+                var schema = (Map<?,?>)registry.registryDataset(databaseArgs(Map.of("id", dataset)));
                 var frequency = configured.get("frequency");
                 boolean registered = schema != null && schema.get("frequencies") instanceof List<?> frequencies
                         && frequencies.contains(frequency);
-                if (!registered && old == null && !catalog.hasIndex(root,id,primary))
-                    throw new IllegalArgumentException(schema == null ? "Unregistered dataset: " + dataset
+                if (!registered)
+                    throw new IllegalArgumentException(schema == null ? "Unregistered dataset: " + id
                             : "Frequency not declared in dataset: " + frequency);
             }
             registry.registrySubscriptionPut(databaseArgs(Map.of("id",id,"body",configured,"next_run",decision.nextRun(),

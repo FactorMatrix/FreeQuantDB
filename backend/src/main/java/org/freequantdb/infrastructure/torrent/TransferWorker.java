@@ -315,10 +315,7 @@ public class TransferWorker {
     }
 
     private static TorrentSession.Manifest manifest(String id, Map<?, ?> entry) {
-        String scope = entry.get("scope") instanceof String s && !s.isEmpty() ? s
-                : (entry.get("dataset") instanceof String d
-                        ? (entry.get("frequency") instanceof String f && !f.isEmpty() ? d + "/" + f : d)
-                        : null);
+        String scope = entry.get("scope") instanceof String s && !s.isEmpty() ? s : null;
         return new TorrentSession.Manifest(id, Path.of((String) entry.get("file")).getFileName().toString(),
                 entry.get("size") instanceof Number size ? size.longValue() : null, (String) entry.get("magnet"), scope);
     }

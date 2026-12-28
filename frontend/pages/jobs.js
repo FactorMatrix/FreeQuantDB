@@ -93,8 +93,9 @@ function newTaskRow(identity) {
 
 async function downloadQueue(ctx, panel) {
   const scopes = new Map(ctx.summary.datasets.map((row) => [scopeKey(row), row]));
-  const requested = { dataset: ctx.routeParams.get("dataset"), frequency: ctx.routeParams.get("frequency") };
-  let scope = requested.dataset ? scopeKey(requested) : "";
+  const requestedScope = ctx.routeParams.get("scope");
+  const requested = requestedScope ? { scope: requestedScope } : {};
+  let scope = requestedScope || "";
   if (scope && !scopes.has(scope)) scopes.set(scope, requested);
   const requestedStatus = ctx.routeParams.get("status");
   let filter = filters.some(([key]) => key === requestedStatus) ? requestedStatus : "all";
@@ -139,8 +140,7 @@ async function downloadQueue(ctx, panel) {
     const status = filter === "active" ? { status_group: "active" }
       : filter === "all" ? {} : { status: filter };
     const data = await ctx.api("tasks", {
-      dataset: selected?.dataset,
-      frequency: selected?.frequency,
+      scope: selected ? scopeKey(selected) : undefined,
       ...status,
       offset,
       limit: queueLimit,
@@ -460,8 +460,8 @@ async function subscriptionsTab(ctx, panel) {
       </tr></thead>
       <tbody>${subscriptions.length ? subscriptions.map((r) => {
         const body = r.body || {};
-        const key = body.scope || [body.dataset, body.frequency].filter(Boolean).join("/") || r.id;
-        const scopeText = r.id === "catalog" || !body.dataset
+        const key = body.scope || r.id;
+        const scopeText = r.id === "catalog" || !key
           ? "仅同步目录"
           : scopeLabel(scopes.get(key) || { ...body, scope: key });
         const disabled = body.enabled === false;
@@ -535,10 +535,10 @@ async function subscriptionsTab(ctx, panel) {
     if (!row) return;
     if (btn.dataset.subEdit) {
       const body = row.body || {};
-      const key = body.scope || [body.dataset, body.frequency].filter(Boolean).join("/") || row.id;
-      const selectedScope = row.id === "catalog" || !body.dataset
+      const key = body.scope || row.id;
+      const selectedScope = row.id === "catalog" || !key
         ? null
-        : (scopes.get(key) || { dataset: body.dataset, frequency: body.frequency || "", scope: key });
+        : (scopes.get(key) || { scope: key });
       dialog.open(selectedScope, btn);
       return;
     }

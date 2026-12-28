@@ -51,11 +51,6 @@ public class CatalogManifest {
         return identity(a.get("scope"));
     }
 
-    @SdkOperation("manifest.cli_scope")
-    public Object manifestCliScope(Map<String, Object> a) {
-        return cliScope(a.get("scope"), Boolean.TRUE.equals(a.get("dailyDefault")));
-    }
-
     @SdkOperation("manifest.path")
     public Object manifestPath(Map<String, Object> a) {
         return location(a.get("scope"), a.get("period")).path;
@@ -205,46 +200,18 @@ public class CatalogManifest {
         return Map.of("scope", scope);
     }
 
-    /**
-     * Derive the legacy (dataset, frequency) storage pair for compatibility with existing
-     * SQLite composite keys and Python SDK calls. When no explicit frequency is supplied,
-     * stores {@code dataset = scope} and {@code frequency = ""}.
-     */
-    public static String storageDataset(String scope, Map<String, ?> index) {
-        if (index != null && index.get("frequency") instanceof String freq && !freq.isEmpty()
-                && scope.endsWith("/" + freq) && scope.length() > freq.length() + 1) {
-            return scope.substring(0, scope.length() - freq.length() - 1);
-        }
+    /** Extract the canonical dataset {@code scope} from a descriptor, entry, or request map. */
+    public static String scopeOf(Map<?, ?> data) {
+        if (data == null) return null;
+        if (data.get("scope") instanceof String s && !s.isBlank()) return validateScope(s);
+        return null;
+    }
+
+    /** Require a valid canonical dataset {@code scope} on a descriptor, entry, or request map. */
+    public static String requireScope(Map<?, ?> data) {
+        String scope = scopeOf(data);
+        require(scope != null, "Expected a canonical dataset scope");
         return scope;
-    }
-
-    public static String storageFrequency(String scope, Map<String, ?> index) {
-        if (index != null && index.get("frequency") instanceof String freq && !freq.isEmpty()) {
-            return freq;
-        }
-        return "";
-    }
-
-    private static Map<String, Object> cliScope(Object raw, boolean dailyDefault) {
-        Map<String, Object> result = new LinkedHashMap<>();
-        if (raw == null) {
-            result.put("dataset", null);
-            result.put("frequency", null);
-            return result;
-        }
-        String scope = validateScope(raw);
-        var parts = scope.split("/", -1);
-        if (parts.length == 4) {
-            result.put("dataset", String.join("/", parts[0], parts[1], parts[2]));
-            result.put("frequency", parts[3]);
-        } else if (parts.length == 3) {
-            result.put("dataset", scope);
-            result.put("frequency", dailyDefault ? "1d" : null);
-        } else {
-            result.put("dataset", scope);
-            result.put("frequency", null);
-        }
-        return result;
     }
 
     public static LocalDate date(Object v) {

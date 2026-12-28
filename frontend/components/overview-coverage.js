@@ -567,8 +567,6 @@ export function bindOverviewCoverage(ctx, root) {
       closeDetails();
       ctx.navigate("detail", {
         scope: scopeOfRow(current),
-        dataset: current.dataset || scopeOfRow(current),
-        frequency: current.frequency || "",
         year: result.year,
         month: focus.month ? result.month : "",
       });

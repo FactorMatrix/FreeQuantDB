@@ -5,23 +5,22 @@ import { $, $$, esc, empty, num, options, pill, scopeLabel, table, jsonDetails }
 
 async function selectQueryData(ctx) {
   const selection = ctx.selection();
-  if (ctx.routeParams.has("scope") || ctx.routeParams.has("dataset")) return ctx.api("dataset", selection);
+  if (ctx.routeParams.has("scope")) return ctx.api("dataset", { scope: selection.scope });
   const rows = ctx.summary.datasets;
   const previous = ctx.state.querySelection;
-  if (previous && rows.some((row) => (previous.scope && row.scope === previous.scope) || (row.dataset === previous.dataset && (row.frequency || "") === (previous.frequency || ""))))
-    return ctx.api("dataset", previous);
+  if (previous?.scope && rows.some((row) => row.scope === previous.scope))
+    return ctx.api("dataset", { scope: previous.scope });
 
   // Prefer a dataset with readable records over an empty selection.
   const local = rows.filter((row) => row.local).sort((a, b) => Number(!!b.latest_local) - Number(!!a.latest_local));
   let fallback;
   for (const row of local) {
-    const req = { dataset: row.dataset || row.scope, frequency: row.frequency || "", scope: row.scope };
-    const data = await ctx.api("dataset", req);
+    const data = await ctx.api("dataset", { scope: row.scope });
     if (!ctx.live()) return;
     if (data.schema.query_supported && (data.summary.latest_local || data.schema.instrument_optional)) return data;
     if (!fallback || (!fallback.schema.query_supported && data.schema.query_supported)) fallback = data;
   }
-  return fallback || ctx.api("dataset", selection);
+  return fallback || ctx.api("dataset", { scope: selection.scope });
 }
 
 function updateQueryLink(selection, start, end) {
@@ -75,7 +74,7 @@ export async function query(ctx) {
     if (!row || path === activeScope) return;
     activeScope = path;
     ctx.state.queryTreeFocus = path;
-    ctx.navigate("query", { dataset: row.dataset || row.scope, frequency: row.frequency || "", scope: row.scope });
+    ctx.navigate("query", { scope: row.scope });
   }, { leavesOnly: true });
 
   if (!rows.length || (requestedDataset && !requested)) {

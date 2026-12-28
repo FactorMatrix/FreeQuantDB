@@ -92,18 +92,13 @@ public class InventoryStorage {
         return new Resolution(resolved, plan.get("slot"));
     }
 
-    public static String scopeOfKey(List<?> key) {
-        String dataset = key.get(0) == null ? "" : String.valueOf(key.get(0));
-        String frequency = key.get(1) == null ? "" : String.valueOf(key.get(1));
-        return frequency.isEmpty() ? dataset : dataset + "/" + frequency;
-    }
-
     public Map<String, Object> write(Connection connection, Map<String, Object> incoming)
             throws SQLException, JsonProcessingException {
         var resolution = resolve(connection, incoming);
         var resolved = resolution.entry();
         var key = key(resolved);
-        String scope = resolved.get("scope") instanceof String s && !s.isEmpty() ? s : scopeOfKey(key);
+        if (!(resolved.get("scope") instanceof String scope) || scope.isBlank())
+            throw new IllegalArgumentException("Inventory entry requires a canonical scope");
         try (var statement = connection.prepareStatement(
                 "INSERT INTO entries(hash,dataset,frequency,day,version,body,scope) VALUES(?,?,?,?,?,?,?) "
                 + "ON CONFLICT(hash) DO UPDATE SET version=excluded.version, body=excluded.body, scope=excluded.scope")) {

@@ -39,26 +39,18 @@ public class CatalogSyncPolicy {
                                     String scope = (String) i.get("scope");
                                     if (requestedDataset.equals(scope)) return true;
                                     if (requestedDataset.equals(i.get("dataset"))) return true;
-                                    if (scope == null) return false;
-                                    if (requestedFrequency != null) {
-                                        return scope.equals(requestedDataset + "/" + requestedFrequency);
-                                    }
-                                    return scope.startsWith(requestedDataset + "/");
+                                    return scope != null && scope.startsWith(requestedDataset + "/");
                                 })
                         .filter(
                                 i -> {
                                     if (requestedFrequency == null) return true;
                                     if (requestedFrequency.equals(i.get("frequency"))) return true;
                                     String scope = (String) i.get("scope");
-                                    if (scope == null) return false;
-                                    if (requestedDataset != null) {
-                                        return scope.equals(requestedDataset + "/" + requestedFrequency);
-                                    }
-                                    return scope.endsWith("/" + requestedFrequency);
+                                    return scope != null && scope.endsWith("/" + requestedFrequency);
                                 })
                         .toList();
-        require(!scopes.isEmpty(), "当前目录没有符合条件的数据集，请指定数据集和频率。");
-        require(scopes.size() == 1, "目录有多个匹配的数据集，请选择数据集和频率。");
+        require(!scopes.isEmpty(), "当前目录没有符合条件的数据集，请指定完整的 scope。");
+        require(scopes.size() == 1, "目录有多个匹配的数据集，请选择明确的 scope。");
         return scopes.get(0).get("scope");
     }
 

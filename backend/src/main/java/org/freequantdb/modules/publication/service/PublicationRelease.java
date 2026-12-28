@@ -181,6 +181,7 @@ public class PublicationRelease {
         var e = new LinkedHashMap<String,Object>();
         for (String k : List.of("dataset","frequency","timezone","source","license","synthetic","schema_hash","complete","published_at","period","rows"))
             e.put(k,args.get(k));
+        e.put("scope", scope);
         e.put("trading_date",days.get(0));
         e.put("version",revision.get("version"));
         e.put("file",file);

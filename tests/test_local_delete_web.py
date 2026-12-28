@@ -7,16 +7,17 @@ from test_contracts import setup_store
 
 
 SCOPE = {"dataset": "cn/stock/base", "frequency": "1d"}
+DELETE_SCOPE = {"scope": "cn/stock/base/1d"}
 AUTH = {"Authorization": "Bearer deletion-test"}
 
 
 def preview(client):
-    response = client.post("/api/action/local_delete_preview", json=SCOPE)
+    response = client.post("/api/action/local_delete_preview", json=DELETE_SCOPE)
     response.raise_for_status()
     return {item["period"]: item for item in response.json()["items"]}
 
 
-def delete(client, identity, scope=SCOPE):
+def delete(client, identity, scope=DELETE_SCOPE):
     return client.post("/api/action/local_delete", json=scope | {"ids": [identity]})
 
 

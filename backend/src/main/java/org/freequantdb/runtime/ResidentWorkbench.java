@@ -383,12 +383,7 @@ public final class ResidentWorkbench {
     public Object browse(Map<String,Object> params) {
         var args = request();
         args.put("readonly", true);
-        String scope = params.get("scope") instanceof String s && !s.isBlank()
-                ? s
-                : (params.get("frequency") instanceof String f && !f.isEmpty()
-                        ? params.get("dataset") + "/" + f
-                        : String.valueOf(params.get("dataset")));
-        args.put("scope", scope);
+        args.put("scope", org.freequantdb.modules.catalog.model.CatalogManifest.requireScope(params));
         var filters = new HashMap<>(params);
         filters.put("start", params.get("start_date"));
         filters.put("end", params.get("end_date"));
@@ -530,9 +525,8 @@ public final class ResidentWorkbench {
 
     public Object removeLocal(Map<String,Object> body, boolean preview) {
         var args = request(body);
-        args.put("dataset",body.get("dataset"));
-        args.put("frequency",body.get("frequency"));
-        args.put("ids",body.get("ids"));
+        args.put("scope", body.get("scope"));
+        args.put("ids", body.get("ids"));
         var removal = services.localPackageRemoval();
         if (preview) return services.asyncOperations().await(removal.previewPackages(args));
         synchronized (engine) {

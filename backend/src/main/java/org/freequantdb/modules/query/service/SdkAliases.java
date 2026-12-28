@@ -46,28 +46,8 @@ public final class SdkAliases {
             String dataset = (String)args.get("dataset");
             var alias = lookup(root, dataset);
             String scope = alias == null ? dataset : alias.scope();
-            if (scope != null && catalog.declaration(root, scope) == null && scope.split("/", -1).length == 3) {
-                var freqs = catalog.frequencies(root, scope);
-                if (!freqs.isEmpty() || registered(root, scope, "1d")) {
-                    scope += "/" + defaultFrequency(root, scope);
-                }
-            }
             return SdkRequests.request(scope, (String)args.get("start"), (String)args.get("end"));
         } catch (IOException error) { throw new UncheckedIOException(error); }
-    }
-
-    private String defaultFrequency(Path root, String dataset) throws IOException {
-        var frequencies = catalog.frequencies(root, dataset);
-        if (frequencies.isEmpty() || frequencies.contains("1d") || registered(root, dataset, "1d"))
-            return "1d";
-        if (frequencies.size() != 1)
-            throw new IllegalArgumentException("Multiple catalog frequencies, specify dataset/frequency");
-        return frequencies.get(0);
-    }
-
-    private static boolean registered(Path root, String id, String frequency) throws IOException {
-        var db = LocalFileEvidence.checked(root,".state/state/index.sqlite3");
-        return RegistryStorage.declaresFrequency(db.toString(), id, frequency);
     }
 
     @SdkOperation("sdk.schema_id")
@@ -79,6 +59,11 @@ public final class SdkAliases {
             if (alias == null) return id;
             return registered(root, alias.dataset(), alias.frequency()) ? alias.dataset() : alias.scope();
         } catch (IOException error) { throw new UncheckedIOException(error); }
+    }
+
+    private static boolean registered(Path root, String id, String frequency) throws IOException {
+        var db = LocalFileEvidence.checked(root,".state/state/index.sqlite3");
+        return RegistryStorage.declaresFrequency(db.toString(), id, frequency);
     }
 
     private static Path aliasFile(Path root) throws IOException {

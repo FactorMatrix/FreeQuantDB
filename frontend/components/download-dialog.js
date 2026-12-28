@@ -1,5 +1,5 @@
 import { renderContent, renderMarkup } from "../vue-workbench.js";
-import { $, $$, esc, num, bytes, options, metric, pill, scopeLabel, table, pager, bindPager } from "../ui.js";
+import { $, $$, esc, num, bytes, options, metric, pill, scopeLabel, scopeOfRow, table, pager, bindPager } from "../ui.js";
 import { bindPackages, packageColumns } from "./packages.js";
 
 const modes = [["day", "单日"], ["month", "整月"], ["year", "整年"], ["range", "日期范围"]];
@@ -53,11 +53,12 @@ export function mountDownloadDialog(ctx, dialog, onDownload) {
   dialog.onclose = () => { generation++; if (trigger?.isConnected) trigger.focus(); };
   return (row, preset = {}, opener = null) => {
     trigger = opener;
-    const scope = { dataset: row.dataset, frequency: row.frequency };
+    const rowScope = scopeOfRow(row);
+    const scope = { scope: rowScope };
     let mode = preset.month ? "month" : preset.year ? "year"
       : preset.start_date && preset.start_date === preset.end_date ? "day" : "range";
     const selected = ctx.scope();
-    const same = selected.dataset === row.dataset && selected.frequency === row.frequency;
+    const same = scopeOfRow(selected) === rowScope;
     let end = preset.end_date || (same && selected.end_date) || row.latest_published || row.end_date || "";
     let start = preset.start_date || (same && selected.start_date);
     if (!start && end) {

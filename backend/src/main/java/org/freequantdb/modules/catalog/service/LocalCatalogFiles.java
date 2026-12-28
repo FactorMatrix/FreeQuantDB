@@ -116,15 +116,8 @@ public class LocalCatalogFiles {
             return row;
         }
         if (args.get("dataset") instanceof String dataset && !dataset.isBlank()) {
-            Object freqObj = args.get("frequency");
-            if (freqObj instanceof String frequency && !frequency.isBlank()) {
-                String scope = dataset + "/" + frequency;
-                var row = index(root, indexPath(scope), primary);
-                if (row != null) return row;
-                throw new IllegalArgumentException("数据集目录中没有 " + scope);
-            }
             var direct = index(root, indexPath(dataset), primary);
-            if (direct != null) return direct;
+            if (direct != null && (args.get("frequency") == null || "".equals(args.get("frequency")))) return direct;
         }
         var all = indexes(root,primary,new ArrayList<>());
         var options = new HashMap<>(args);

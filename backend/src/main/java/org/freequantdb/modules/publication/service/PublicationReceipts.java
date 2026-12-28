@@ -78,9 +78,7 @@ public class PublicationReceipts {
 
     void write(Path root, Map<String,Object> args) throws IOException {
         var e = object(args, "entry");
-        String eFreq = e.get("frequency") instanceof String f ? f : "";
-        String scope = e.get("scope") instanceof String s && !s.isEmpty()
-                ? s : (eFreq.isEmpty() ? (String) e.get("dataset") : e.get("dataset") + "/" + eFreq);
+        String scope = CatalogManifest.requireScope(e);
         String period = (String)e.get("period");
         boolean sealed = Boolean.TRUE.equals(args.get("sealed"));
         Path content = SnapshotFiles.immutable(root, e);

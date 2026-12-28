@@ -180,25 +180,14 @@ public final class PackagePlans {
         String scope;
         if (body.get("scope") instanceof String s && !s.isBlank()) {
             scope = CatalogManifest.validateScope(s);
-            if (body.get("dataset") == null) body.put("dataset", scope);
-            if (body.get("frequency") == null) body.put("frequency", "");
-        } else if (body.get("dataset") == null || body.get("frequency") == null) {
-            var index = files.queryIndex(root,(String)context.args().get("primary"),body);
-            scope = (String) index.get("scope");
-            String reqDataset = body.get("dataset") instanceof String d && !d.isBlank() ? d : null;
-            if (reqDataset != null && scope.startsWith(reqDataset + "/")) {
-                body.put("dataset", reqDataset);
-                body.put("frequency", scope.substring(reqDataset.length() + 1));
-            } else {
-                body.put("dataset", CatalogManifest.storageDataset(scope, index));
-                body.put("frequency", CatalogManifest.storageFrequency(scope, index));
-            }
         } else {
-            String ds = (String) body.get("dataset");
-            String fr = (String) body.get("frequency");
-            scope = fr.isEmpty() ? ds : ds + "/" + fr;
+            var index = files.queryIndex(root,(String)context.args().get("primary"),body);
+            scope = CatalogManifest.requireScope(index);
+            if (index.get("frequency") != null && body.get("frequency") == null) body.put("frequency", index.get("frequency"));
         }
         body.put("scope", scope);
+        if (body.get("dataset") == null) body.put("dataset", scope);
+        if (body.get("frequency") == null) body.put("frequency", "");
         var scan = context.scan("scope", scope);
         return preview(root, context.db(), body, inspection.inspect(scan));
     }
@@ -263,6 +252,7 @@ public final class PackagePlans {
         var kinds = new TreeSet<String>();
         packages.forEach(pkg -> kinds.add((String)pkg.get("period_kind")));
         var plan = new LinkedHashMap<String,Object>();
+        plan.put("scope",scope);
         plan.put("dataset",dataset);
         plan.put("frequency",frequency);
         plan.put("start_date",bounds.first());

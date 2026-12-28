@@ -341,6 +341,7 @@ public class TaskStorage {
                         SELECT id,updated_at,progress,
                             CASE WHEN status IN (SELECT value FROM json_each(?))
                                 AND id NOT IN (SELECT value FROM json_each(?)) THEN 'paused' ELSE status END AS state,
+                            json_extract(body,'$.entry.scope') AS scope,
                             json_extract(body,'$.entry.dataset') AS dataset,
                             json_extract(body,'$.entry.frequency') AS frequency,
                             json_extract(body,'$.origin') AS origin,
@@ -351,9 +352,10 @@ public class TaskStorage {
                         FROM tasks WHERE NOT EXISTS (SELECT 1 FROM hidden_task_history h WHERE h.id=tasks.id)
                     ), selected AS (SELECT * FROM visible WHERE 1
                     """;
-            for (String field : List.of("dataset","frequency","status","exact_month","month")) {
+            for (String field : List.of("scope","dataset","frequency","status","exact_month","month")) {
                 if (!(filters.get(field) instanceof String value) || value.isEmpty()) continue;
                 sql += switch (field) {
+                    case "scope" -> " AND (scope=? OR (scope IS NULL AND (CASE WHEN frequency IS NULL OR frequency='' THEN dataset ELSE dataset || '/' || frequency END)=?))";
                     case "dataset" -> " AND dataset=?";
                     case "frequency" -> " AND frequency=?";
                     case "status" -> " AND state=?";
@@ -361,6 +363,7 @@ public class TaskStorage {
                     default -> " AND instr(period,?)=1";
                 };
                 parameters.add(value);
+                if ("scope".equals(field)) parameters.add(value);
             }
             if ("active".equals(filters.get("status_group"))) {
                 sql += " AND state NOT IN (SELECT value FROM json_each(?))";

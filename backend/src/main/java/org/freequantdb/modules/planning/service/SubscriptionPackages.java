@@ -58,11 +58,16 @@ public class SubscriptionPackages {
     }
 
     private static String db(Path root) { return root.resolve(".state/state/index.sqlite3").toString(); }
+    private static String resolveScope(Map<String,Object> body) {
+        return org.freequantdb.modules.catalog.model.CatalogManifest.requireScope(body);
+    }
+
     public List<String> resume(Path root, Map<String,Object> body) {
         var bounds = ScopeBounds.resolve(body);
         var expected = plans.periods(body,bounds,List.of()).expected();
+        String scope = resolveScope(body);
         var rows = (List<Map<String,Object>>)tasks.taskSubscription(Map.of("path",db(root),
-                "id",body.get("dataset") + "/" + body.get("frequency"),"states",DownloadManagement.workStates()));
+                "id",scope,"states",DownloadManagement.workStates()));
         var pending = new ArrayList<CatalogEnrollment.Pending>();
         for (var row : rows) {
             var entry = (Map<?,?>)((Map<?,?>)row.get("body")).get("entry");
@@ -76,7 +81,7 @@ public class SubscriptionPackages {
 
     public Batch select(Path root, Map<String,Object> body, Map<String,Object> snapshot) throws IOException {
         var bounds = ScopeBounds.resolve(body);
-        String scope = body.get("dataset") + "/" + body.get("frequency");
+        String scope = resolveScope(body);
         var candidates = plans.candidates(scope,bounds,snapshot,true);
         var index = candidates.index();
         var packages = candidates.packages();
@@ -105,9 +110,10 @@ public class SubscriptionPackages {
         String last = selected.stream().map(p -> (String)p.get("end_date")).max(String::compareTo).orElseThrow();
         if (bounds.first() != null && bounds.first().compareTo(first) > 0) first = bounds.first();
         if (bounds.last() != null && bounds.last().compareTo(last) < 0) last = bounds.last();
-        String frequency = (String)index.get("frequency");
+        String frequency = index.get("frequency") instanceof String f ? f : "";
+        String scope = org.freequantdb.modules.catalog.model.CatalogManifest.requireScope(index);
         var rows = (List<Map<String,Object>>)inventory.inventoryActive(Map.of("path",db(root),
-                "dataset",index.get("dataset"),"frequency",frequency,"first",first,"last",last));
+                "scope",scope,"first",first,"last",last));
         if (rows.isEmpty()) return selected;
         var local = new LinkedHashMap<String,String>();
         var verified = new LinkedHashMap<String,Verified>();

@@ -90,9 +90,8 @@ public class WorkbenchQueries {
         Map<String, String> fields;
         Object timezone;
         boolean supported, timeFilter;
-        String scope = (String) index.get("scope");
-        String qDataset = index.get("dataset") instanceof String d && !d.isEmpty() ? d : CatalogManifest.storageDataset(scope, index);
-        String qFreq = index.get("frequency") instanceof String f ? f : CatalogManifest.storageFrequency(scope, index);
+        String scope = CatalogManifest.requireScope(index);
+        String qFreq = index.get("frequency") instanceof String f ? f : "";
         if (contract != null) {
             fields = contract.fields();
             timezone = contract.timezone();
@@ -102,12 +101,7 @@ public class WorkbenchQueries {
             for (var p : packages)
                 if ("available".equals(p.get("local_status"))
                         && p.get("info_hash") instanceof String id) ids.add(id);
-            symbols =
-                    inventory.suggestedSymbols(
-                            database,
-                            qDataset,
-                            qFreq,
-                            ids);
+            symbols = inventory.suggestedSymbols(database, scope, ids);
         } else {
             var view = physical(root, index, packages);
             fields = (Map<String, String>) view.getOrDefault("fields", Map.of());
@@ -128,10 +122,8 @@ public class WorkbenchQueries {
         schema.put("time_column", declared.time());
         var summary = new LinkedHashMap<>(index);
         summary.putAll(statistics);
-        String resolvedScope = scope != null && !scope.isEmpty()
-                ? scope : index.get("dataset") + "/" + index.get("frequency");
         var schemaDefinition = schemaService.resolve(
-                Path.of(root).toAbsolutePath().normalize(), resolvedScope, declared.fields(), fields);
+                Path.of(root).toAbsolutePath().normalize(), scope, declared.fields(), fields);
         return Map.of(
                 "schema", schema,
                 "schema_definition", schemaDefinition,
@@ -153,14 +145,12 @@ public class WorkbenchQueries {
     }
 
     private Map<String, List<?>> active(Path db, Map<String, Object> index) {
-        Object scopeArg = index.get("scope") instanceof String s && !s.isEmpty()
-                ? s : List.of(index.get("dataset"), index.get("frequency"));
         return (Map<String, List<?>>)
                 inventory.inventoryActiveFiles(Map.of(
                                 "path",
                                 db.toString(),
                                 "scope",
-                                scopeArg));
+                                CatalogManifest.requireScope(index)));
     }
 
     private static DescriptorReadService.Evidence proof(
@@ -195,11 +185,8 @@ public class WorkbenchQueries {
         var entries = new HashMap<Object, Map<String, Object>>();
         var children = new TreeMap<String, RangeEvidence.Child>();
         if (eligible.stream().anyMatch(p -> "current".equals(p.get("version_status")))) {
-            var scope = (String) index.get("scope");
-            var state =
-                    inventory.instrumentInventory(db,
-                            index.get("dataset") instanceof String d && !d.isEmpty() ? d : CatalogManifest.storageDataset(scope, index),
-                            index.get("frequency") instanceof String f ? f : CatalogManifest.storageFrequency(scope, index));
+            var scope = CatalogManifest.requireScope(index);
+            var state = inventory.instrumentInventoryByScope(db, scope);
             for (var row : state.active()) {
                 var body = (Map<String, Object>) row.get("body");
                 files.put(

@@ -19,6 +19,7 @@ def export_public_catalog(
     store,
     output,
     *,
+    scope=None,
     dataset=None,
     frequency=None,
     period=None,
@@ -30,7 +31,7 @@ def export_public_catalog(
 ):
     """Export verified, visible local publications to one v6 catalog root."""
     return wait_native_job("publication.export_mirror", {
-        "root": str(store.root), "output": str(Path(output).expanduser().resolve()), "dataset": dataset,
-        "frequency": frequency, "period": period or None, "year": year, "month": month, "start_date": start_date,
-        "end_date": end_date, "dry_run": dry_run,
+        "root": str(store.root), "output": str(Path(output).expanduser().resolve()), "scope": scope,
+        "dataset": dataset, "frequency": frequency, "period": period or None, "year": year, "month": month,
+        "start_date": start_date, "end_date": end_date, "dry_run": dry_run,
     })["value"]

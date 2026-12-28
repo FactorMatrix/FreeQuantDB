@@ -168,7 +168,8 @@ public class SeedingManagement {
 
     public static boolean selected(Map<String, Object> entry, Map<?, ?> settings) {
         var scopes = (List<?>) settings.get("provider_scopes");
-        return included(entry.get("dataset") + "/" + entry.get("frequency"), (String) entry.get("start_date"),
+        String scope = entry.get("scope") instanceof String s && !s.isBlank() ? s : null;
+        return scope != null && included(scope, (String) entry.get("start_date"),
                 (String) entry.get("end_date"), scopes, (String) settings.get("provider_start"), (String) settings.get("provider_end"));
     }
 

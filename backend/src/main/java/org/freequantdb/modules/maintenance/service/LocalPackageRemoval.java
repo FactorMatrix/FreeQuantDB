@@ -68,9 +68,7 @@ public final class LocalPackageRemoval {
 
     private CompletableFuture<Map<String,Object>> localPackageRemoval(boolean remove, Map<String, Object> args) {
         if (remove) policy.localValidateIds(Collections.singletonMap("ids", args.get("ids")));
-        var scope = CatalogManifest.identity(args.get("dataset") + "/" + args.get("frequency"));
-        if (!scope.get("dataset").equals(args.get("dataset")) || !scope.get("frequency").equals(args.get("frequency")))
-            throw new IllegalArgumentException("请选择明确的数据集与频率。");
+        String scope = CatalogManifest.requireScope(args);
         return jobs.submit(() -> {
             var guard = new WorkerRoot(Path.of((String) args.get("root")));
             Path root = guard.checked();
@@ -133,23 +131,25 @@ public final class LocalPackageRemoval {
     }
 
     @SuppressWarnings("unchecked")
-    private Map<String, Selection> packages(Path root, Map<String, Object> scope) throws IOException {
-        String dataset = (String) scope.get("dataset"), frequency = (String) scope.get("frequency");
+    private Map<String, Selection> packages(Path root, String scope) throws IOException {
         var groups = new LinkedHashMap<String, Group>();
         var entries = (List<Map<String, Object>>) inventory.inventoryEntries(Map.of(
-                "path", database(root), "latest", false, "dataset", dataset, "frequency", frequency));
+                "path", database(root), "latest", false, "scope", scope));
         for (var entry : entries) {
             try { EntryContract.validate(entry, market, database(root)); }
             catch (IllegalArgumentException invalid) { continue; }
             String path = (String) entry.get("file");
-            var group = groups.computeIfAbsent(path, key -> new Group(path, dataset, frequency, entry));
+            String ds = entry.get("dataset") instanceof String d ? d : scope;
+            String fr = entry.get("frequency") instanceof String f ? f : "";
+            var group = groups.computeIfAbsent(path, key -> new Group(path, ds, fr, entry));
             group.identities.add((String) entry.get("info_hash"));
             group.description = description(entry);
         }
-        var snap = catalog.scan(Map.of("root", root.toString(), "scope", scope.get("scope"), "readonly", true));
+        var snap = catalog.scan(Map.of("root", root.toString(), "scope", scope, "readonly", true));
         for (var body : (List<Map<String, Object>>) snap.get("packages")) {
             String path = (String) body.get("file");
-            var group = groups.computeIfAbsent(path, key -> new Group(path, dataset, frequency, body));
+            String fr = body.get("frequency") instanceof String f ? f : "";
+            var group = groups.computeIfAbsent(path, key -> new Group(path, scope, fr, body));
             if (group.description == null) group.description = description(body);
         }
         var observed = new ArrayList<Selection>();

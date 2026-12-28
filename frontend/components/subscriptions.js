@@ -1,5 +1,5 @@
 import { renderMarkup } from "../vue-workbench.js";
-import { $, num, scopeLabel, shortTime } from "../ui.js";
+import { $, num, scopeLabel, scopeOfRow, shortTime } from "../ui.js";
 
 const SECONDS_PER_HOUR = 3600;
 const DEFAULT_INTERVAL = 3 * SECONDS_PER_HOUR;
@@ -109,7 +109,7 @@ export function mountSubscriptionDialog(ctx, dialog, onChange) {
 
   function open(selectedScope, button) {
     scope = selectedScope;
-    id = scope ? (scope.scope || [scope.dataset, scope.frequency].filter(Boolean).join("/")) : "catalog";
+    id = scope ? scopeOfRow(scope) : "catalog";
     trigger = button;
     const body = rows.get(id)?.body ?? {};
     dialog.dataset.scope = id;
@@ -141,8 +141,7 @@ export function mountSubscriptionDialog(ctx, dialog, onChange) {
       download: Boolean(scope && fields.download.checked),
     };
     if (scope) {
-      args.dataset = scope.dataset;
-      args.frequency = scope.frequency;
+      args.scope = id;
       if (fields.start_date.value) args.start_date = fields.start_date.value;
       if (fields.end_date.value) args.end_date = fields.end_date.value;
     }

@@ -171,8 +171,7 @@ public class SeedInventory {
             if (reason == null) {
                 String file = (String) body.get("file");
                 String magnet = (String) body.get("magnet");
-                String scope = body.get("dataset") instanceof String d && body.get("frequency") instanceof String f
-                        ? d + "/" + f : null;
+                String scope = body.get("scope") instanceof String s && !s.isBlank() ? s : null;
                 ready.put(id, new TorrentSessions.SeedFile(file.substring(file.lastIndexOf('/') + 1),
                         body.get("size") instanceof Number n ? n.longValue() : null, magnet, scope));
             } else {
@@ -192,7 +191,7 @@ public class SeedInventory {
     private static Map<String, Object> selection(String id, Map<String, Object> entry) {
         var result = new LinkedHashMap<String, Object>();
         result.put("id", id);
-        result.put("scope", entry.get("dataset") + "/" + entry.get("frequency"));
+        result.put("scope", entry.get("scope"));
         result.put("first", entry.get("start_date"));
         result.put("last", entry.get("end_date"));
         return result;

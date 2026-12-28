@@ -82,6 +82,8 @@ public class PublicationMirror {
             var raw = files.read(root, "catalog/" + name);
             var index = CatalogManifest.dataset(name, raw);
             String scope = (String) index.get("scope");
+            if (args.get("scope") instanceof String reqScope && !reqScope.isEmpty()
+                    && !reqScope.equals(scope)) continue;
             if (args.get("dataset") instanceof String d && !d.isEmpty()
                     && !d.equals(scope) && !d.equals(index.get("dataset"))
                     && !scope.startsWith(d + "/")) continue;
@@ -94,9 +96,7 @@ public class PublicationMirror {
         var candidates = new ArrayList<Candidate>();
         for (var raw : rows(inventory.inventoryActive(filters))) {
             Map<String,Object> e = json.readValue((String) raw.get("body"), new TypeReference<>() {});
-            String eFreq = e.get("frequency") instanceof String f ? f : "";
-            String scope = e.get("scope") instanceof String s && !s.isEmpty()
-                    ? s : (eFreq.isEmpty() ? (String) e.get("dataset") : e.get("dataset") + "/" + eFreq);
+            String scope = CatalogManifest.requireScope(e);
             String period = (String) e.get("period"), id = (String) e.get("info_hash");
             heads.put(List.of(scope, period), id);
             candidates.add(new Candidate(e, raw, scope, id, period, Integer.valueOf(2).equals(e.get("schema_version"))));

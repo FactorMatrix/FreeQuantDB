@@ -50,7 +50,7 @@ class CalendarEvidenceTest {
             new TorrentSessions(new TorrentPolicy(), new PeerPolicy()), parquet);
     private static final String SCOPE = "cn/stock/base/1d";
     private static final List<String> FIELDS = List.of("instrument", "trading_date");
-    private static final Map<String, Object> INDEX = Map.of("dataset", "cn/stock/base", "frequency", "1d",
+    private static final Map<String, Object> INDEX = Map.of("scope", SCOPE,
             "kind", "market", "fields", FIELDS, "instrument_column", "instrument", "time_column", "trading_date");
 
     @TempDir Path directory;

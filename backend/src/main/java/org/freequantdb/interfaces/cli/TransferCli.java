@@ -156,7 +156,7 @@ public final class TransferCli {
                         arg.equals("--year") || arg.equals("--month") ? Integer.valueOf(value) : value);
             } else throw new IllegalArgumentException("Invalid command option: " + arg);
         }
-        if (scope!=null) body.putAll(((Map<String,Object>) catalogManifest.manifestCliScope(Map.of("scope",scope))));
+        if (scope != null) body.put("scope", org.freequantdb.modules.catalog.model.CatalogManifest.validateScope(scope));
         output.println(mapper.writerWithDefaultPrettyPrinter().writeValueAsString(execute(command,directory,body)));
     }
 

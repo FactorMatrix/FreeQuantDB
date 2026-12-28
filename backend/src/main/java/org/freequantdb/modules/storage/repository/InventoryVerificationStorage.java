@@ -60,7 +60,12 @@ public class InventoryVerificationStorage {
                 if (rows.next() && InventoryRevisions.compare(rows.getLong(1), incoming) > 0) return false;
             }
         }
-        String scope = InventoryStorage.scopeOfKey(key);
+        String scope = null;
+        try (var statement = connection.prepareStatement("SELECT scope FROM entries WHERE hash=?")) {
+            statement.setObject(1, id);
+            try (var rows = statement.executeQuery()) { if (rows.next()) scope = rows.getString(1); }
+        }
+        if (scope == null || scope.isBlank()) scope = String.valueOf(key.get(0));
         try (var statement = connection.prepareStatement(
                 "INSERT INTO active(dataset,frequency,day,hash,verified_at,mtime_ns,size,scope) VALUES(?,?,?,?,?,?,?,?) "
                 + "ON CONFLICT(dataset,frequency,day) DO UPDATE SET hash=excluded.hash,"
@@ -92,12 +97,18 @@ public class InventoryVerificationStorage {
             if (previous != null) {
                 if (!(args.get("mtime_ns") instanceof Number) || !(args.get("size") instanceof Number))
                     throw new IllegalArgumentException("Invalid rollback file evidence");
+                String prevScope = null;
+                try (var lookup = connection.prepareStatement("SELECT scope FROM entries WHERE hash=?")) {
+                    lookup.setObject(1, previous);
+                    try (var rows = lookup.executeQuery()) { if (rows.next()) prevScope = rows.getString(1); }
+                }
+                if (prevScope == null || prevScope.isBlank()) prevScope = String.valueOf(key.get(0));
                 try (var statement = connection.prepareStatement(
                         "INSERT INTO active(dataset,frequency,day,hash,verified_at,mtime_ns,size,scope) VALUES(?,?,?,?,?,?,?,?)")) {
                     for (int i = 0; i < 3; i++) statement.setObject(i + 1, key.get(i));
                     statement.setObject(4, previous); statement.setString(5, SqliteAccess.now());
                     statement.setObject(6, args.get("mtime_ns")); statement.setObject(7, args.get("size"));
-                    statement.setString(8, InventoryStorage.scopeOfKey(key));
+                    statement.setString(8, prevScope);
                     statement.executeUpdate();
                 }
             }

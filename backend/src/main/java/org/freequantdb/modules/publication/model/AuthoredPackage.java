@@ -139,11 +139,8 @@ public class AuthoredPackage {
         String magnet = (String)torrents.torrentMakeMagnet(Map.of("identity", torrent.identity(),
                 "name", content.getFileName().toString(), "trackers", List.of()));
         String scope = LocalCatalogFiles.scopeOf(descriptor);
-        String entryDataset = index.get("dataset") instanceof String d && !d.isEmpty()
-                ? d : CatalogManifest.storageDataset(scope, index);
-        String entryFreq = index.get("frequency") instanceof String f
-                ? f : CatalogManifest.storageFrequency(scope, index);
-        var entry = MagnetEntries.entry(entryDataset, entryFreq, period, magnet);
+        String entryFreq = index.get("frequency") instanceof String f ? f : "";
+        var entry = MagnetEntries.forScope(scope, period, magnet, entryFreq);
         long size = Files.size(content);
         entry.put("size", size);
         var receipt = mirrors.receipt(root, SnapshotFiles.immutable(root, entry), "authored");

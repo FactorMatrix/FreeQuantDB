@@ -35,7 +35,7 @@ def test_publish_standardized_events_and_export_discovery(tmp_path):
         entry = owner_store.active()[0][0]
         assert sha256(owner_store.root / entry.file) == package["sha256"]
         mirror = tmp_path / "mirror"
-        export_public_catalog(owner_store, mirror, dataset="xx/stock/forecast", frequency="1d")
+        export_public_catalog(owner_store, mirror, scope=SCOPE)
         root_index = json.loads((mirror / "index.json").read_text())
         assert root_index["datasets"] == [dataset_path(SCOPE)] and root_index["packages"] == [descriptor]
         assert json.loads((mirror / dataset_path(SCOPE)).read_text()) == index
@@ -130,14 +130,14 @@ def test_catalog_query_accepts_independent_verified_parquet_and_respects_finer_d
             copyfile(source, destination)
         assert reader_store.active() == []
         selection = {"dataset": selected["dataset"]}
-        assert reader.call("plan", selection)["frequency"] == selected["frequency"]
+        assert reader.call("plan", selection)["scope"] == scope
         assert reader.call("subscribe", selection | {"enabled": False})["id"] == scope
 
         endpoint = reader.ensure()
         with httpx.Client(base_url=endpoint["url"], trust_env=False, timeout=20,
                           headers={"Authorization": "Bearer " + endpoint["token"]}) as client:
             assert client.post("/api/action/gateway_open", json={}).status_code == 200
-            schema_response = client.get("/api/console/dataset", params=selected)
+            schema_response = client.get("/api/console/dataset", params={"scope": scope})
             assert schema_response.status_code == 200, schema_response.text
             assert schema_response.json()["summary"]["labels"] == labels
             summary = client.get("/api/console/summary", params={"include_runtime": "false"})
@@ -173,9 +173,9 @@ def test_catalog_query_accepts_independent_verified_parquet_and_respects_finer_d
             assert inferred.status_code == 200 and inferred.json() == page
             MagnetCatalog(reader_store.root).write_dataset(f"{selected['dataset']}/hourly", index)
             ambiguous = client.post("/api/query", json=dates | {"dataset": selected["dataset"]})
-            assert ambiguous.status_code == 400 and "请选择数据集和频率" in ambiguous.json()["error"]
+            assert ambiguous.status_code == 400 and "请选择明确的 scope" in ambiguous.json()["error"]
             for action in ("plan", "subscribe"):
-                with pytest.raises(FQDBError, match="请选择数据集和频率"):
+                with pytest.raises(FQDBError, match="请选择明确的 scope"):
                     reader.call(action, selection)
             inferred = client.post("/api/query", json=dates | {"frequency": selected["frequency"]})
             assert inferred.status_code == 200 and inferred.json() == page

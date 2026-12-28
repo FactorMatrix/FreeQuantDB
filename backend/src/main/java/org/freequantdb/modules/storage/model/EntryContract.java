@@ -82,9 +82,7 @@ public class EntryContract {
                             + p.get("dataset")
                             + ": "
                             + p.get("frequency"));
-        String pDataset = (String) p.get("dataset");
-        String pFreq = p.get("frequency") instanceof String f ? f : "";
-        String pScope = p.get("scope") instanceof String s && !s.isEmpty() ? s : (pFreq.isEmpty() ? pDataset : pDataset + "/" + pFreq);
+        String pScope = CatalogManifest.requireScope(p);
         String expected = "data/" + CatalogManifest.filePath(pScope, p.get("period"));
         require(
                 expected.equals(p.get("file")) && positive(p.get("version")),

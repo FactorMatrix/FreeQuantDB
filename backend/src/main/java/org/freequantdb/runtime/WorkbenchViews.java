@@ -28,7 +28,7 @@ public final class WorkbenchViews {
     @SuppressWarnings("unchecked")
     public Map<String,Object> tasks(Map<String,Object> args) {
         var filter = new HashMap<>((Map<String,Object>)args.get("filters"));
-        if (!Set.of("dataset","frequency","status","month","exact_month","status_group","offset","limit")
+        if (!Set.of("scope","dataset","frequency","status","month","exact_month","status_group","offset","limit")
                 .containsAll(filter.keySet())) throw new IllegalArgumentException("Unexpected task filter");
         long offset = Math.max(0,Long.parseLong(filter.getOrDefault("offset",0).toString().strip()));
         int limit = (int)Math.min(200,Math.max(1,Long.parseLong(filter.getOrDefault("limit",50).toString().strip())));

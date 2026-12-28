@@ -183,15 +183,7 @@ public final class CalendarCatalog {
 
     Map<String, Object> read(Path root, Map<String, Object> args, LocalDate today) throws IOException {
         startWatching();
-        String scopeArg;
-        if (args.get("scope") instanceof String s && !s.isBlank()) {
-            scopeArg = s;
-        } else if (args.get("dataset") instanceof String d && !d.isBlank()) {
-            scopeArg = args.get("frequency") instanceof String f && !f.isEmpty() ? d + "/" + f : d;
-        } else {
-            throw new IllegalArgumentException("Expected scope or dataset and frequency");
-        }
-        String scope = CatalogManifest.validateScope(scopeArg);
+        String scope = CatalogManifest.requireScope(args);
         var key = new Key(root, scope, today);
         var window = new Window(number(args, "first_year", 9999, "起始年份"),
                 number(args, "last_year", 9999, "结束年份"), number(args, "year", 9999, "选中年份"),

@@ -33,8 +33,9 @@ function packageStatusBar(ctx, summary) {
 
 async function distribution(ctx, target, summary) {
   const { year, month, catalogStatus, catalogOffset } = ctx.state;
+  const sel = ctx.selection();
   const browsing = await ctx.api("browse", {
-    ...ctx.selection(), year, month, status: catalogStatus, limit: 30, offset: catalogOffset || 0,
+    scope: sel.scope, year, month, status: catalogStatus, limit: 30, offset: catalogOffset || 0,
   });
   if (!ctx.live()) return;
   renderMarkup(target, `
@@ -359,7 +360,7 @@ function renderSchemaSection(target, ctx, schema, summary, definition) {
 }
 
 export async function detail(ctx) {
-  const data = await ctx.api("dataset", ctx.selection());
+  const data = await ctx.api("dataset", { scope: ctx.selection().scope });
   if (!ctx.live()) return;
   const { schema, schema_definition: schemaDefinition, summary } = data;
   const tab = ctx.state.detailTab || "coverage";
@@ -382,7 +383,7 @@ export async function detail(ctx) {
       <div id="detail-body" class="tab-body"></div>
     </section>
     <dialog id="download-dialog" class="drawer" aria-labelledby="download-title"></dialog>`);
-  $("#detail-query").onclick = () => ctx.navigate("query", ctx.selection());
+  $("#detail-query").onclick = () => ctx.navigate("query", { scope: ctx.selection().scope });
   $$("[data-detail-tab]").forEach((button) =>
     (button.onclick = () => ctx.navigate("detail", { tab: button.dataset.detailTab })),
   );

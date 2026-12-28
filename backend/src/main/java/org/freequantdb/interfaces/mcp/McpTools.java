@@ -113,10 +113,8 @@ final class McpTools {
         String scope = null;
         if (out.get("scope") instanceof String s && !s.isEmpty()) {
             scope = s;
-        } else if (rawDataset instanceof String s && s.contains("/")) {
+        } else if (rawDataset instanceof String s && !s.isBlank()) {
             scope = s;
-        } else if (out.get("frequencies") instanceof List<?> freqs && !freqs.isEmpty() && id.split("/", -1).length == 3) {
-            scope = id + "/" + freqs.get(0);
         }
         if (scope != null && !scope.isBlank()) {
             List<String> fieldNames = out.get("fields") instanceof Map<?, ?> fm

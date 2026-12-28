@@ -382,10 +382,7 @@ public class SnapshotFiles {
 
     private static String canonicalName(Map<String, Object> entry) {
         String file = (String) entry.get("file");
-        String dataset = (String) entry.get("dataset");
-        String freq = entry.get("frequency") instanceof String f ? f : "";
-        String scope = entry.get("scope") instanceof String s && !s.isEmpty()
-                ? s : (freq.isEmpty() ? dataset : dataset + "/" + freq);
+        String scope = CatalogManifest.requireScope(entry);
         String canonical = "data/" + CatalogManifest.filePath(scope, entry.get("period"));
         if (!canonical.equals(file))
             throw new IllegalArgumentException("Invalid snapshot path");

@@ -34,8 +34,7 @@ public class InventoryQueryStorage {
         public static CalendarSnapshot empty() { return new CalendarSnapshot(Map.of(), Map.of()); }
     }
 
-    public CalendarSnapshot calendarByScope(Path database, String scope, String dataset, String frequency,
-                                            List<String> identities) {
+    public CalendarSnapshot calendarByScope(Path database, String scope, List<String> identities) {
         return (CalendarSnapshot) SqliteAccess.transaction(database.toString(), true, connection -> {
             var files = new LinkedHashMap<String, LocalPackage>();
             try (var statement = connection.prepareStatement("""
@@ -43,11 +42,9 @@ public class InventoryQueryStorage {
                       coalesce(nullif(json_extract(e.body,'$.start_date'),''),json_extract(e.body,'$.trading_date')),
                       coalesce(nullif(json_extract(e.body,'$.end_date'),''),json_extract(e.body,'$.trading_date'))
                     FROM active a JOIN entries e ON e.hash=a.hash
-                    WHERE a.scope=? OR (a.dataset=? AND a.frequency=?)
+                    WHERE a.scope=?
                     """)) {
                 statement.setString(1, scope);
-                statement.setString(2, dataset);
-                statement.setString(3, frequency);
                 try (var rows = statement.executeQuery()) {
                     while (rows.next()) {
                         String file = rows.getString(1);
@@ -75,26 +72,26 @@ public class InventoryQueryStorage {
 
     public CalendarSnapshot calendar(Path database, String dataset, String frequency, List<String> identities) {
         String scope = (frequency == null || frequency.isEmpty()) ? dataset : dataset + "/" + frequency;
-        return calendarByScope(database, scope, dataset, frequency == null ? "" : frequency, identities);
+        return calendarByScope(database, scope, identities);
     }
 
-    /** Return the UI's first page of known symbols without decoding full entry bodies. */
+    /** Return the UI's first page of known symbols for a canonical {@code scope}. */
     @SuppressWarnings("unchecked")
-    public List<String> suggestedSymbols(Path db, String dataset, String frequency, Set<String> ids) {
+    public List<String> suggestedSymbols(Path db, String scope, Set<String> ids) {
         if (ids.isEmpty()) return List.of();
         return (List<String>) SqliteAccess.transaction(db.toString(),true,connection -> {
             try (var sql = connection.prepareStatement("""
                     SELECT DISTINCT symbol.value FROM json_each(?) AS requested
                     CROSS JOIN entries AS e ON e.hash=requested.value
                     CROSS JOIN json_each(e.body,'$.symbols') AS symbol
-                    WHERE e.dataset=? AND e.frequency=? AND symbol.type='text'
+                    WHERE e.scope=? AND symbol.type='text'
                       AND NOT EXISTS (
                         SELECT 1 FROM entries AS newer
-                        WHERE newer.dataset=e.dataset AND newer.frequency=e.frequency AND newer.day=e.day
+                        WHERE newer.scope=e.scope AND newer.day=e.day
                           AND (abs(newer.version)>abs(e.version) OR newer.version=-e.version AND newer.version<0))
                     ORDER BY symbol.value LIMIT 100
                     """)) {
-                sql.setString(1,mapper.writeValueAsString(ids)); sql.setString(2,dataset); sql.setString(3,frequency);
+                sql.setString(1,mapper.writeValueAsString(ids)); sql.setString(2,scope);
                 var symbols = new ArrayList<String>();
                 try (var rows=sql.executeQuery()) { while (rows.next()) symbols.add(rows.getString(1)); }
                 return symbols;
@@ -114,6 +111,44 @@ public class InventoryQueryStorage {
     @SuppressWarnings("unchecked")
     public MarketInventory marketInventory(Path database,String dataset,String frequency,String first,String last,boolean publishedArchives) {
         return marketInventory(database,dataset,frequency,first,last,publishedArchives,true);
+    }
+
+    public MarketInventory instrumentInventoryByScope(Path database, String scope) {
+        var args = new LinkedHashMap<String, Object>();
+        args.put("scope", scope);
+        args.put("latest", true);
+        return (MarketInventory) SqliteAccess.transaction(database.toString(), true, connection -> {
+            var active = (List<Map<String, Object>>) active(connection, args);
+            var ranges = new java.util.TreeMap<String, String>();
+            var archives = new ArrayList<Map<String, Object>>();
+            for (var item : active) {
+                var body = mapper.readValue((String) item.get("body"), new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
+                item.put("body", body);
+                archives.add(body);
+            }
+            for (var body : archives) {
+                boolean sparse = body.get("schema_version") instanceof Number version && version.intValue() == 2;
+                if (InventoryRevisions.needsChildDigests((String) body.get("period_kind"), sparse)) {
+                    var bounds = org.freequantdb.modules.catalog.model.CatalogManifest.bounds((String) body.get("period"));
+                    ranges.merge(bounds.start().toString(), bounds.end().toString(), (a, b) -> a.compareTo(b) > 0 ? a : b);
+                }
+            }
+            var spans = new ArrayList<List<String>>();
+            for (var range : ranges.entrySet()) {
+                if (!spans.isEmpty()) {
+                    var previous = spans.get(spans.size() - 1);
+                    if (range.getKey().compareTo(previous.get(1)) <= 0) {
+                        if (range.getValue().compareTo(previous.get(1)) > 0) previous.set(1, range.getValue());
+                        continue;
+                    }
+                }
+                spans.add(new ArrayList<>(List.of(range.getKey(), range.getValue())));
+            }
+            args.put("spans", spans);
+            var children = spans.isEmpty() ? List.<Map<String, Object>>of()
+                    : (List<Map<String, Object>>) dayFacts(connection, args);
+            return new MarketInventory(List.of(), active, children);
+        });
     }
 
     public MarketInventory instrumentInventory(Path database,String dataset,String frequency) {
@@ -212,11 +247,20 @@ public class InventoryQueryStorage {
                 + "COALESCE(json_extract(body,'$.start_date'),'') AS start,"
                 + "COALESCE(json_extract(body,'$.end_date'),'') AS end FROM entries WHERE 1=1");
         var values = new ArrayList<Object>();
-        for (String column : List.of("dataset", "frequency", "day")) {
-            if (args.get(column) != null && !args.get(column).equals("")) {
-                sql.append(" AND ").append(column).append("=?");
-                values.add(args.get(column));
+        if (args.get("scope") instanceof String scope && !scope.isEmpty()) {
+            sql.append(" AND scope=?");
+            values.add(scope);
+        } else {
+            for (String column : List.of("dataset", "frequency")) {
+                if (args.get(column) != null && !args.get(column).equals("")) {
+                    sql.append(" AND ").append(column).append("=?");
+                    values.add(args.get(column));
+                }
             }
+        }
+        if (args.get("day") != null && !args.get("day").equals("")) {
+            sql.append(" AND day=?");
+            values.add(args.get("day"));
         }
         // Calendar coverage can span a year. Filter by the actual package interval, never its slot.
         if (args.get("first") instanceof String first) {
@@ -263,14 +307,21 @@ public class InventoryQueryStorage {
     }
 
     private Object dayFacts(Connection connection, Map<String, Object> args) throws SQLException, JsonProcessingException {
+        boolean byScope = args.get("scope") instanceof String s && !s.isEmpty();
         var result = new ArrayList<Map<String, Object>>();
+        String filter = byScope ? "e.scope=?" : "e.dataset=? AND e.frequency=?";
         try (var statement = connection.prepareStatement("SELECT e.day,e.version AS slot,"
                 + "json_extract(e.body,'$.schema_version') AS schema_version,"
                 + "json_extract(e.body,'$.daily_sources.\"' || e.day || '\"') AS digest "
-                + "FROM json_each(?) AS span CROSS JOIN entries AS e WHERE e.dataset=? AND e.frequency=? "
+                + "FROM json_each(?) AS span CROSS JOIN entries AS e WHERE " + filter + " "
                 + "AND e.day BETWEEN json_extract(span.value,'$[0]') AND json_extract(span.value,'$[1]')")) {
             statement.setString(1, mapper.writeValueAsString(args.get("spans")));
-            statement.setObject(2, args.get("dataset")); statement.setObject(3, args.get("frequency"));
+            if (byScope) {
+                statement.setObject(2, args.get("scope"));
+            } else {
+                statement.setObject(2, args.get("dataset"));
+                statement.setObject(3, args.get("frequency"));
+            }
             try (var rows = statement.executeQuery()) {
                 while (rows.next()) {
                     var row = new LinkedHashMap<String, Object>();
@@ -308,22 +359,25 @@ public class InventoryQueryStorage {
                 + "FROM active a JOIN entries e ON e.hash=a.hash "
                 + "LEFT JOIN bt_verified_versions b ON b.hash=a.hash WHERE 1=1");
         var parameters = new ArrayList<Object>();
-        String reqDataset = args.get("dataset") instanceof String d && !d.isEmpty() ? d : null;
-        String reqFreq = args.get("frequency") instanceof String f && !f.isEmpty() ? f : null;
-        if (reqDataset != null && reqFreq != null) {
-            sql.append(" AND ((a.dataset=? AND a.frequency=?) OR a.scope=?)");
-            parameters.add(reqDataset);
-            parameters.add(reqFreq);
-            parameters.add(reqDataset + "/" + reqFreq);
-        } else if (reqDataset != null) {
-            sql.append(" AND (a.dataset=? OR a.scope=? OR a.scope LIKE ?)");
-            parameters.add(reqDataset);
-            parameters.add(reqDataset);
-            parameters.add(reqDataset + "/%");
-        } else if (reqFreq != null) {
-            sql.append(" AND (a.frequency=? OR a.scope LIKE ?)");
-            parameters.add(reqFreq);
-            parameters.add("%/" + reqFreq);
+        if (args.get("scope") instanceof String scope && !scope.isEmpty()) {
+            sql.append(" AND a.scope=?");
+            parameters.add(scope);
+        } else {
+            String reqDataset = args.get("dataset") instanceof String d && !d.isEmpty() ? d : null;
+            String reqFreq = args.get("frequency") instanceof String f && !f.isEmpty() ? f : null;
+            if (reqDataset != null && reqFreq != null) {
+                sql.append(" AND a.dataset=? AND a.frequency=?");
+                parameters.add(reqDataset);
+                parameters.add(reqFreq);
+            } else if (reqDataset != null) {
+                sql.append(" AND (a.scope=? OR a.scope LIKE ?)");
+                parameters.add(reqDataset);
+                parameters.add(reqDataset + "/%");
+            } else if (reqFreq != null) {
+                sql.append(" AND (a.frequency=? OR a.scope LIKE ?)");
+                parameters.add(reqFreq);
+                parameters.add("%/" + reqFreq);
+            }
         }
         if (args.get("day") instanceof String day && !day.isEmpty()) {
             sql.append(" AND a.day=?");

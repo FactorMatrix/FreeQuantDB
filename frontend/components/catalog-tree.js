@@ -127,21 +127,17 @@ export function mountCatalogTree(root, rows, selectedPath, onSelect, { leavesOnl
 }
 
 export function mountDetailTree(root, rows, selected, onSelect) {
-  const selectedScope = selected.scope || [selected.dataset, selected.frequency].filter(Boolean).join("/");
+  const selectedScope = scopeOfRow(selected);
   function datasetButton(node) {
     const scope = scopeOfRow(node.row);
-    const dataset = node.row.dataset || scope;
-    const frequency = node.row.frequency || "";
-    const active = selectedScope === scope || (selected.dataset === dataset && (selected.frequency || "") === frequency);
+    const active = selectedScope === scope;
     return h("button", {
       key: `${node.path}:dataset`,
       type: "button",
       "data-tree-scope": scope,
-      "data-tree-frequency": frequency,
-      "data-dataset": dataset,
       "aria-current": active ? "page" : "false",
       class: { selected: active },
-      onClick: () => onSelect(dataset, frequency, scope),
+      onClick: () => onSelect(scope, "", scope),
     }, node.label);
   }
   function renderBranch(branch) {

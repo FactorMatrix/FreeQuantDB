@@ -1,5 +1,5 @@
 import { renderContent, renderMarkup } from "../vue-workbench.js";
-import { $, $$, bytes, esc, num, packageKind, packagePeriod, scopeLabel } from "../ui.js";
+import { $, $$, bytes, esc, num, packageKind, packagePeriod, scopeLabel, scopeOfRow } from "../ui.js";
 
 const packageLabel = (item) => `${packagePeriod(item)} ${packageKind(item)}`;
 
@@ -9,7 +9,7 @@ export function mountDeleteLocalDialog(ctx, dialog, onDelete) {
 
   return (row, opener) => {
     trigger = opener;
-    const scope = { dataset: row.dataset, frequency: row.frequency };
+    const scope = { scope: scopeOfRow(row) };
     const automatic = row.subscription?.body.enabled !== false && row.subscription?.body.download;
     renderMarkup(dialog, `
       <div class="drawer-top">

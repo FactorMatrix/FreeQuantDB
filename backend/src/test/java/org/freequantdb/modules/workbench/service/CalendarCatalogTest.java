@@ -31,7 +31,7 @@ class CalendarCatalogTest {
     private static final LocalDate TODAY = LocalDate.of(2026, 2, 4);
     private static final String HASH = "a".repeat(40);
     private static final Map<String, Object> WINDOW = Map.of(
-            "dataset", "zz/market/sample", "frequency", "1d", "year", "2026", "month", "02");
+            "scope", "zz/market/sample/1d", "year", "2026", "month", "02");
 
     @Test
     void publishedDatesRenderWhileEvidenceIsHeldAndDeletingAJsonDropsTheDate() throws Exception {
@@ -116,7 +116,7 @@ class CalendarCatalogTest {
                 """.formatted(date, date, date, HASH));
         Files.writeString(root.resolve("catalog/index.json"),
                 "{\"schema_version\":6,\"datasets\":[\"zz/market/sample/1d/index.json\"],\"packages\":[]}");
-        var window = Map.<String, Object>of("dataset", "zz/market/sample", "frequency", "1d",
+        var window = Map.<String, Object>of("scope", "zz/market/sample/1d",
                 "year", period.substring(0, 4), "month", period.substring(4, 6));
         var json = new ObjectMapper();
 
@@ -151,12 +151,16 @@ class CalendarCatalogTest {
                 {"schema_version":6,"name":"Synthetic","fields":["instrument","trading_date"],
                  "instrument_column":"instrument","time_column":"trading_date"}
                 """);
-        var calendar = new CalendarCatalog(new ObjectMapper(), new CoverageService(), mock(CalendarEvidence.class));
+        var evidence = mock(CalendarEvidence.class);
+        when(evidence.receiving(any())).thenReturn(Set.of());
+        when(evidence.observe(any(), anyMap(), anyList())).thenAnswer(call -> call.getArgument(2));
+        var calendar = new CalendarCatalog(new ObjectMapper(), new CoverageService(), evidence);
         try {
             assertThrows(IllegalArgumentException.class,
                     () -> calendar.read(root, Map.of("year", "2026", "month", "02"), TODAY));
             var result = calendar.read(root, Map.of("scope", "zz/market/sample/1d", "year", "2026", "month", "02"), TODAY);
             assertEquals("zz/market/sample/1d", result.get("scope"));
+            waitFor(calendar, r -> Boolean.TRUE.equals(r.get("catalog_ready")));
         } finally {
             calendar.close();
         }
