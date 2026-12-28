@@ -537,7 +537,6 @@ class LocalPackageAdoptionTest {
         indexPayload.put("schema_version", 6);
         indexPayload.put("name", scope);
         indexPayload.put("kind", "market");
-        indexPayload.put("frequency", "1d");
         indexPayload.put("instrument_column", "instrument");
         indexPayload.put("time_column", "trading_date");
         indexPayload.put("fields", List.of("instrument", "trading_date", "open", "high", "low", "close",

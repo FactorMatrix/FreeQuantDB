@@ -35,7 +35,6 @@ class FlexibleHierarchyCatalogTest {
         doc.put("name", name);
         doc.put("fields", List.of("id", "value"));
         if (kind != null) doc.put("kind", kind);
-        if (frequency != null) doc.put("frequency", frequency);
         return doc;
     }
 

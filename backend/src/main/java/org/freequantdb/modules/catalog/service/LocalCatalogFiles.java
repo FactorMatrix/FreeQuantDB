@@ -117,7 +117,7 @@ public class LocalCatalogFiles {
         }
         if (args.get("dataset") instanceof String dataset && !dataset.isBlank()) {
             var direct = index(root, indexPath(dataset), primary);
-            if (direct != null && (args.get("frequency") == null || "".equals(args.get("frequency")))) return direct;
+            if (direct != null) return direct;
         }
         var all = indexes(root,primary,new ArrayList<>());
         var options = new HashMap<>(args);

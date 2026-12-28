@@ -31,7 +31,6 @@ public class CatalogManifest {
                     "instrument_column",
                     "time_column",
                     "kind",
-                    "frequency",
                     "archive_timezone",
                     "provided_range",
                     "period_states");
@@ -384,11 +383,6 @@ public class CatalogManifest {
         if (d.containsKey("kind") && d.get("kind") != null) {
             require(matches(SEGMENT, d.get("kind")),
                     "Dataset kind must be a valid identifier matching [a-z0-9][a-z0-9_-]{0,63}");
-        }
-        if (d.containsKey("frequency") && d.get("frequency") != null) {
-            require(matches(SEGMENT, d.get("frequency")),
-                    "Dataset frequency must be a valid identifier matching [a-z0-9][a-z0-9_-]{0,63}");
-            id.put("frequency", d.get("frequency"));
         }
         if (d.containsKey("archive_timezone") && d.get("archive_timezone") != null) {
             require(d.get("archive_timezone") instanceof String tz && !tz.isBlank(),

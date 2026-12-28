@@ -25,8 +25,7 @@ public class CatalogSyncPolicy {
     @SdkOperation("catalog.resolve")
     public Object catalogResolve(Map<String, Object> a) {
         Object requestedScope = a.get("scope");
-        Object requestedDataset = a.get("dataset");
-        Object requestedFrequency = a.get("frequency");
+        Object requestedPrefix = a.get("dataset");
         var scopes =
                 CatalogPresentation.objects(a, "indexes").stream()
                         .filter(
@@ -35,18 +34,11 @@ public class CatalogSyncPolicy {
                                                 || requestedScope.equals(i.get("scope")))
                         .filter(
                                 i -> {
-                                    if (requestedDataset == null) return true;
+                                    if (requestedPrefix == null) return true;
                                     String scope = (String) i.get("scope");
-                                    if (requestedDataset.equals(scope)) return true;
-                                    if (requestedDataset.equals(i.get("dataset"))) return true;
-                                    return scope != null && scope.startsWith(requestedDataset + "/");
-                                })
-                        .filter(
-                                i -> {
-                                    if (requestedFrequency == null) return true;
-                                    if (requestedFrequency.equals(i.get("frequency"))) return true;
-                                    String scope = (String) i.get("scope");
-                                    return scope != null && scope.endsWith("/" + requestedFrequency);
+                                    return requestedPrefix.equals(scope)
+                                            || requestedPrefix.equals(i.get("dataset"))
+                                            || (scope != null && scope.startsWith(requestedPrefix + "/"));
                                 })
                         .toList();
         require(!scopes.isEmpty(), "当前目录没有符合条件的数据集，请指定完整的 scope。");

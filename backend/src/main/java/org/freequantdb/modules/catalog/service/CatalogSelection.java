@@ -23,9 +23,6 @@ public class CatalogSelection {
     }
 
     public Object indexBounds(Map<String, Object> a) {
-        require(
-                ((List<?>) a.get("frequencies")).contains(a.get("frequency")),
-                "Unsupported frequency: " + a.get("frequency"));
         var dates = new HashMap<>(a);
         if (a.get("year") != null) {
             dates.remove("start_date");
@@ -98,24 +95,13 @@ public class CatalogSelection {
             var p = items.get(i);
             String pkgScope = p.get("scope") instanceof String s ? s : null;
             String reqScope = a.get("scope") instanceof String s && !s.isBlank() ? s : null;
-            String reqDataset = a.get("dataset") instanceof String s && !s.isBlank() ? s : null;
-            String reqFreq = a.get("frequency") instanceof String s && !s.isBlank() ? s : null;
+            String reqPrefix = a.get("dataset") instanceof String s && !s.isBlank() ? s : null;
             if (reqScope != null) {
                 if (pkgScope == null || !(pkgScope.equals(reqScope) || pkgScope.startsWith(reqScope + "/")))
                     continue;
-            } else if (reqDataset != null) {
-                if (pkgScope != null) {
-                    String expected = reqFreq != null ? reqDataset + "/" + reqFreq : reqDataset;
-                    boolean match = reqFreq != null
-                            ? pkgScope.equals(expected)
-                            : pkgScope.equals(reqDataset) || pkgScope.startsWith(reqDataset + "/");
-                    if (!match) continue;
-                } else {
-                    if (!Objects.equals(reqDataset, p.get("dataset"))
-                            || reqFreq != null && !Objects.equals(reqFreq, p.get("frequency"))) continue;
-                }
-            } else if (reqFreq != null && !Objects.equals(reqFreq, p.get("frequency"))) {
-                continue;
+            } else if (reqPrefix != null) {
+                if (pkgScope == null || !(pkgScope.equals(reqPrefix) || pkgScope.startsWith(reqPrefix + "/")))
+                    continue;
             }
             if (a.get("first") instanceof String first
                     && (!(p.get("end_date") instanceof String end) || end.compareTo(first) < 0))
