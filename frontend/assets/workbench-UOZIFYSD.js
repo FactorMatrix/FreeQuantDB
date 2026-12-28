@@ -44,12 +44,14 @@ import{a as Ye,b as Pt}from"./chunk-P2KWGXAU.js";import{a as Qe,b as ia}from"./c
       <tbody>${u.map(h=>{let k=m[h.scope]||"";return`<tr data-coverage-row="${S(h.scope)}"${k?` data-pin-color="${S(k)}"`:""}>
           <th scope="row" class="coverage-row-name">
             <div class="coverage-row-head">
-              <button class="coverage-row-button" type="button" data-coverage-select="${S(h.scope)}"
-                aria-haspopup="dialog" aria-controls="coverage-details">
-                <strong>${S(ie(h))}</strong>
-                <span class="coverage-row-meta">${S(h.scope)}</span>
-              </button>
-              ${qa(h)}
+              <div class="coverage-row-top">
+                <button class="coverage-row-button" type="button" data-coverage-select="${S(h.scope)}"
+                  aria-haspopup="dialog" aria-controls="coverage-details">
+                  <strong>${S(ie(h))}</strong>
+                </button>
+                ${qa(h)}
+              </div>
+              <span class="coverage-row-meta">${S(h.scope)}</span>
             </div>
           </th>
           ${Et.map(([M,b])=>Ka(h,M,b)).join("")}

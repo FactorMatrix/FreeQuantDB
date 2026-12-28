@@ -457,12 +457,14 @@ export function bindOverviewCoverage(ctx, root) {
         return `<tr data-coverage-row="${esc(row.scope)}"${pinColor ? ` data-pin-color="${esc(pinColor)}"` : ""}>
           <th scope="row" class="coverage-row-name">
             <div class="coverage-row-head">
-              <button class="coverage-row-button" type="button" data-coverage-select="${esc(row.scope)}"
-                aria-haspopup="dialog" aria-controls="coverage-details">
-                <strong>${esc(scopeLabel(row))}</strong>
-                <span class="coverage-row-meta">${esc(row.scope)}</span>
-              </button>
-              ${pinButtonMarkup(row)}
+              <div class="coverage-row-top">
+                <button class="coverage-row-button" type="button" data-coverage-select="${esc(row.scope)}"
+                  aria-haspopup="dialog" aria-controls="coverage-details">
+                  <strong>${esc(scopeLabel(row))}</strong>
+                </button>
+                ${pinButtonMarkup(row)}
+              </div>
+              <span class="coverage-row-meta">${esc(row.scope)}</span>
             </div>
           </th>
           ${coverageLevels.map(([level, title]) => timelineCell(row, level, title)).join("")}

@@ -192,32 +192,42 @@
   border-inline-end: 1px solid var(--line);
 }
 .coverage-row-head {
+  display: grid;
+  gap: 1px;
+  width: 100%;
+}
+.coverage-row-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  width: 100%;
+  gap: 4px;
+  flex-wrap: nowrap;
+  min-width: 0;
 }
 .coverage-row-button {
-  display: grid;
-  gap: 1px;
+  display: flex;
+  align-items: center;
   flex: 1 1 auto;
   min-width: 0;
-  width: auto;
-  padding: 3px 0;
+  padding: 2px 0;
   border-radius: 3px;
   background: transparent;
   color: var(--fg);
   text-align: inherit;
 }
+.coverage-row-button strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .coverage-pin-btn {
   flex: none;
   display: inline-grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
+  width: 22px;
+  height: 22px;
   padding: 0;
-  border-radius: 5px;
+  border-radius: 4px;
   background: transparent;
   color: var(--muted);
   transition: background 0.12s ease, color 0.12s ease, opacity 0.12s ease;
