@@ -67,7 +67,8 @@ def test_load_fetches_only_uncached_dates_and_requested_frequency(data_root, mon
         assert set(several.datetime.dt.date.astype(str)) == set(dates[1:]) and len(several) == 4
         assert {t["id"] for t in reader_store.tasks()} == {entries["1m"][d] for d in dates[1:]}
 
-        daily = fqdb.download(schema.id, start=dates[-1], instruments=instruments[0], timeout=30)
+        daily_scope = schema.id + "/1d"
+        daily = fqdb.download(daily_scope, start=dates[-1], instruments=instruments[0], timeout=30)
         assert daily["status"] == "complete" and daily["task_ids"] == [entries["1d"][dates[-1]]]
         shutdown(source)
         shutdown(reader)
@@ -81,9 +82,9 @@ def test_load_fetches_only_uncached_dates_and_requested_frequency(data_root, mon
         all_minutes = fqdb.load(minute, start=dates[1], end=dates[-1])
         assert len(all_minutes) == 6 and set(all_minutes.instrument) == set(instruments)
         assert all_minutes.columns.tolist() == list(schema.fields_for("1m"))
-        all_daily = fqdb.load(schema.id, start=dates[-1], end=dates[-1])
+        all_daily = fqdb.load(daily_scope, start=dates[-1], end=dates[-1])
         assert len(all_daily) == 3 and set(all_daily.instrument) == set(instruments)
-        offline_latest = fqdb.load(schema.id, start=dates[-1], auto_download=False)
+        offline_latest = fqdb.load(daily_scope, start=dates[-1], auto_download=False)
         assert offline_latest.equals(all_daily)
         assert "trading_date" in all_daily and reader.endpoint() is None
         assert {t["id"] for t in reader_store.tasks()} == {
@@ -158,7 +159,7 @@ def test_load_propagates_unsuccessful_transfers(data_root, monkeypatch, status):
 
     monkeypatch.setattr(Client, "call", transfer)
     with pytest.raises(MissingDataError, match=f"Download {status}.*synthetic-task"):
-        fqdb.load("cn/stock/base", start="2026-01-04", end="2026-01-04", data_dir=data_root, timeout=0)
+        fqdb.load("cn/stock/base/1d", start="2026-01-04", end="2026-01-04", data_dir=data_root, timeout=0)
 
 
 @pytest.mark.parametrize(("operation", "option"), [
@@ -170,7 +171,7 @@ def test_load_propagates_unsuccessful_transfers(data_root, monkeypatch, status):
 def test_invalid_sdk_options_fail_before_opening_root(monkeypatch, operation, option):
     monkeypatch.setattr("fqdb.query._store", lambda *a: pytest.fail("opened a data root for invalid input"))
     with pytest.raises(ValueError, match="boolean|nonnegative"):
-        operation("cn/stock/base", **option)
+        operation("cn/stock/base/1d", **option)
 
 
 def test_background_download_returns_without_polling(data_root, monkeypatch):
@@ -181,5 +182,5 @@ def test_background_download_returns_without_polling(data_root, monkeypatch):
         return submitted
 
     monkeypatch.setattr(Client, "call", transfer)
-    assert fqdb.download("cn/stock/base", start="2026-01-04", end="2026-01-04",
+    assert fqdb.download("cn/stock/base/1d", start="2026-01-04", end="2026-01-04",
                          data_dir=data_root, background=True, timeout=0) == submitted

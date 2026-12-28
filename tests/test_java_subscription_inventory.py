@@ -12,7 +12,7 @@ from fqdb.util import FQDBError
 
 
 def entry(identity="a", day="20250102", *, sparse=True):
-    item = Entry.from_magnet("cn/stock/base", "1d", day, "magnet:?xt=urn:btih:" + identity * 40)
+    item = Entry.from_magnet("cn/stock/base/1d", day, "magnet:?xt=urn:btih:" + identity * 40)
     return item if sparse else replace(item, schema_version=1, size=100, sha256="b" * 64, rows=5)
 
 

@@ -92,7 +92,7 @@ def test_six_formats_independent_day_month_year_bt_and_offline_queries(data_root
             receiver.call("peers_add", {"ip": "127.0.0.1", "port": source_port})
         daily_ids = []
         for scope in scopes:
-            selected = {k: scope[k] for k in ("dataset", "frequency")}
+            selected = {"scope": f"{scope['dataset']}/{scope['frequency']}"}
             planned = daily_receiver.call(
                 "plan", selected | {"start_date": days[0], "end_date": days[0], "granularity": "day"}
             )
@@ -109,7 +109,7 @@ def test_six_formats_independent_day_month_year_bt_and_offline_queries(data_root
             expected = originals[(scope["dataset"], scope["frequency"])]["day"]
             assert sha256(daily_receiver.config.root / expected["file"]) == expected["sha256"]
         period_ids = []
-        future_scope = {"dataset": "cn/future/base", "frequency": "1m"}
+        future_scope = {"scope": "cn/future/base/1m"}
         for kind, extra in (("month", {"year": 2026, "month": 11}), ("year", {"year": 2026})):
             export_public_catalog(Store(source.config.root), snapshot, period="202611" if kind == "month" else "2026")
             period_receiver.call("source", {"source": str(snapshot)})

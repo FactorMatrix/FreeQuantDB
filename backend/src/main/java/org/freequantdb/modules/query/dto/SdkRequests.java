@@ -46,7 +46,7 @@ public class SdkRequests {
                         "timeout must be a nonnegative number of seconds or None");
         }
         return Map.of(
-                "lookupAlias", a.get("dataset") instanceof String name && !name.contains("/"));
+                "lookupAlias", a.get("scope") instanceof String name && !name.contains("/"));
     }
 
     public static String aliasName(Object value) {

@@ -65,7 +65,7 @@ def test_dataset_queries_are_offline_and_share_selected_root(data_root):
     setup_store(data_root)
     fqdb.init(data_root)
     assert Config().root == data_root
-    fqdb.query.register_alias("SYNTHETIC_bars", "cn/stock/base", "1d")
+    fqdb.query.register_alias("SYNTHETIC_bars", "cn/stock/base/1d")
     aliased = fqdb.query.load(
         "SYNTHETIC_bars",
         instruments=["000100.SZ"],
@@ -73,18 +73,18 @@ def test_dataset_queries_are_offline_and_share_selected_root(data_root):
         end="2026-11-13",
         fields=["close"],
     )
-    full = fqdb.query.load("cn/stock/base", instruments="000100.SZ", fields=["close"])
+    full = fqdb.query.load("cn/stock/base/1d", instruments="000100.SZ", fields=["close"])
     prices = fqdb.get_price("000100.SZ", "2026-11-12", "2026-11-13", fields=["close"])
     pd.testing.assert_frame_equal(aliased, prices)
     pd.testing.assert_frame_equal(full, prices)
-    assert fqdb.query.list_datasets() == ["cn/stock/base"]
+    assert "cn/stock/base/1d" in fqdb.query.list_datasets()
     assert fqdb.query.dataset_schema("SYNTHETIC_bars")["synthetic"]
     with pytest.raises(TypeError, match="frequency"):
         fqdb.load("SYNTHETIC_bars", frequency="1m")
     with pytest.raises(FQDBError, match="Unavailable"):
-        fqdb.load("cn/stock/base", instruments="000100.SZ", fields=["unavailable"])
+        fqdb.load("cn/stock/base/1d", instruments="000100.SZ", fields=["unavailable"])
     with pytest.raises(FQDBError, match="no local records"):
-        fqdb.load("cn/stock/base", instruments="999999.SZ")
+        fqdb.load("cn/stock/base/1d", instruments="999999.SZ")
     assert not (data_root / ".state/state/service.json").exists()
 
 

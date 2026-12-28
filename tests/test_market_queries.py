@@ -87,14 +87,14 @@ def test_conflicting_period_versions_do_not_silently_merge(data_root):
         schema.id, "1d", market_frame(days=days, correction=1), granularity="year", period="2026"
     )
     with pytest.raises(MissingDataError, match="Conflicting"):
-        load(schema.id, data_dir=data_root, start=days[0], end=days[0])
+        load(f"{schema.id}/1d", data_dir=data_root, start=days[0], end=days[0])
 
 
 def test_corrupt_unverified_or_invalid_index_has_explicit_failure(data_root):
     days = ["2026-11-13"]
     store, schema = market_store(data_root, "future", "1m", days)
-    entry = Entry(
-        **Publisher(store).publish(
+    entry = Entry.from_dict(
+        Publisher(store).publish(
             schema.id,
             "1m",
             market_frame("future", "1m", days, night=True),
@@ -107,13 +107,13 @@ def test_corrupt_unverified_or_invalid_index_has_explicit_failure(data_root):
         original = conn.execute("SELECT body FROM entries WHERE hash=?", (entry.info_hash,)).fetchone()[0]
         conn.execute("UPDATE entries SET body=json_set(body, '$.day_groups', json('{}')) WHERE hash=?", (entry.info_hash,))
     with pytest.raises(MissingDataError, match="row-group"):
-        get_price(entry.symbols, days[0], days[0], dataset=schema.id, frequency="1m", data_dir=store.root)
+        get_price(entry.symbols, days[0], days[0], scope=f"{schema.id}/1m", data_dir=store.root)
     with database_connection(store) as conn:
         conn.execute("UPDATE entries SET body=? WHERE hash=?", (original, entry.info_hash))
     path = data_root / entry.file
     path.unlink()
     with pytest.raises(MissingDataError, match="Missing verified local packages"):
-        get_price(entry.symbols, days[0], days[0], dataset=schema.id, frequency="1m", data_dir=store.root)
+        get_price(entry.symbols, days[0], days[0], scope=f"{schema.id}/1m", data_dir=store.root)
 
 
 def test_separate_day_files_with_conflicting_minute_keys_fail_even_paged(data_root):
@@ -132,8 +132,7 @@ def test_separate_day_files_with_conflicting_minute_keys_fail_even_paged(data_ro
             get_price(
                 data_dir=store.root,
                 instruments=["RB2701.SHFE"],
-                dataset=schema.id,
-                frequency="1m",
+                scope=f"{schema.id}/1m",
                 start_date=days[0],
                 end_date=days[1],
                 fields=["close"],

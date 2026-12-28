@@ -56,8 +56,7 @@ def test_obsolete_descriptor_and_package_are_rejected(data_root):
         Dataset(**(descriptor | {"format_version": 1}))
     with pytest.raises(FQDBError):
         Entry(
-            dataset="cn/stock/base",
-            frequency="1d",
+            scope="cn/stock/base/1d",
             trading_date="2026-11-13",
             version=1,
             file="data/cn/stock/base/1d/2026/11/2026-11-13.v1.parquet",

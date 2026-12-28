@@ -32,7 +32,7 @@ def local_daily_without_registration(root):
     )
     identity, metadata = create_metadata(data, piece_size=16 * 1024)
     magnet = f"magnet:?xt=urn:btih:{identity}"
-    entry = Entry.from_magnet(schema.id, "1d", "20261117", magnet)
+    entry = Entry.from_magnet(f"{schema.id}/1d", "20261117", magnet)
     torrent = torrent_cache_path(root, entry)
     torrent.parent.mkdir(parents=True, exist_ok=True)
     torrent.write_bytes(metadata)

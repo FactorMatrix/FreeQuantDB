@@ -72,7 +72,7 @@ def test_export_declarations_without_fake_packages_and_reject_conflicting_rows(t
 def test_catalog_query_accepts_independent_verified_parquet_and_respects_finer_dates(tmp_path):
     scope = "synthetic/bond-like/observations/observed"
     index_path = dataset_path(scope)
-    selected = {"dataset": "synthetic/bond-like/observations", "frequency": "observed"}
+    selected = {"scope": scope}
     labels = {"synthetic": "合成市场", "bond-like": "样例品类", "observations": "定期观测", "observed": "分钟观测"}
     dictionary = labels.copy()
     index = {
@@ -129,9 +129,8 @@ def test_catalog_query_accepts_independent_verified_parquet_and_respects_finer_d
             destination.parent.mkdir(parents=True, exist_ok=True)
             copyfile(source, destination)
         assert reader_store.active() == []
-        selection = {"dataset": selected["dataset"]}
-        assert reader.call("plan", selection)["scope"] == scope
-        assert reader.call("subscribe", selection | {"enabled": False})["id"] == scope
+        assert reader.call("plan", selected)["scope"] == scope
+        assert reader.call("subscribe", selected | {"enabled": False})["id"] == scope
 
         endpoint = reader.ensure()
         with httpx.Client(base_url=endpoint["url"], trust_env=False, timeout=20,
@@ -169,16 +168,13 @@ def test_catalog_query_accepts_independent_verified_parquet_and_respects_finer_d
             assert csv.status_code == 200 and "9007199254740993" in csv.text
             assert csv.headers["content-disposition"] == 'attachment; filename="data.csv"'
             dates = {"start_date": "2025-03-04", "end_date": "2025-03-07", "limit": 1}
-            inferred = client.post("/api/query", json=dates)
-            assert inferred.status_code == 200 and inferred.json() == page
-            MagnetCatalog(reader_store.root).write_dataset(f"{selected['dataset']}/hourly", index)
-            ambiguous = client.post("/api/query", json=dates | {"dataset": selected["dataset"]})
-            assert ambiguous.status_code == 400 and "请选择明确的 scope" in ambiguous.json()["error"]
-            for action in ("plan", "subscribe"):
-                with pytest.raises(FQDBError, match="请选择明确的 scope"):
-                    reader.call(action, selection)
-            inferred = client.post("/api/query", json=dates | {"frequency": selected["frequency"]})
-            assert inferred.status_code == 200 and inferred.json() == page
+            missing_scope = client.post("/api/query", json=dates)
+            assert missing_scope.status_code == 400
+            prefix = scope.rsplit("/", 1)[0]
+            incomplete = client.post("/api/query", json=dates | {"scope": prefix})
+            assert incomplete.status_code == 400
+            with pytest.raises(FQDBError):
+                reader.call("subscribe", {"scope": prefix, "enabled": False})
             relative, _, body = copies[1]
             atomic_json(reader_store.root / "catalog" / relative, body | {"sha256": "0" * 64})
             rejected = client.post("/api/query", json=args)

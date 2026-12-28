@@ -47,10 +47,10 @@ def paused_mirror(directory):
             server.shutdown()
             thread.join()
 
-def range_plan(store, dataset, frequency, start=None, end=None):
+def range_plan(store, scope, start=None, end=None):
     """Inspect Java's pre-enrollment plan without creating tasks."""
     plan = wait_native_job("query.range_local", {
-        "root": str(store.root), "dataset": dataset, "frequency": frequency,
+        "root": str(store.root), "scope": scope,
         "start_date": start, "end_date": end, "primary": source_root(default_catalog_source()),
     })
     return plan

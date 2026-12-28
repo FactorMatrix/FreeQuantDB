@@ -75,10 +75,8 @@ public class EntryContract {
 
     public static void validate(Map<String, Object> entry, MarketDefinitions definitions, String database) {
         String scope = CatalogManifest.requireScope(entry);
-        String dataset = (String) entry.get("dataset");
-        Object frequency = entry.get("frequency");
         validate(entry, Integer.valueOf(2).equals(entry.get("schema_version"))
-                || (dataset != null && frequency != null && definitions.supports(dataset, frequency))
+                || definitions.supportsScope(scope)
                 || RegistryStorage.hasRegisteredScope(database, scope));
     }
 
@@ -107,10 +105,7 @@ public class EntryContract {
         if (!sparse)
             require(
                     Boolean.TRUE.equals(p.get("supported")),
-                    "Unsupported market package frequency for "
-                            + p.get("dataset")
-                            + ": "
-                            + p.get("frequency"));
+                    "Unsupported package scope: " + p.get("scope"));
         String pScope = CatalogManifest.requireScope(p);
         String expected = "data/" + CatalogManifest.filePath(pScope, p.get("period"));
         require(

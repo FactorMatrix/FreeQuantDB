@@ -3,7 +3,7 @@ from fqdb.backend.repositories.metadata import Store
 
 
 def synthetic_entry(day):
-    return Entry.from_magnet("venue/stock/quotes", "daily", f"202612{day:02d}", f"magnet:?xt=urn:btih:{day:040x}")
+    return Entry.from_magnet("venue/stock/quotes/daily", f"202612{day:02d}", f"magnet:?xt=urn:btih:{day:040x}")
 
 
 def visible_ids(store):

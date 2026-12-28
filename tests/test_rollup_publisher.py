@@ -58,7 +58,7 @@ def test_year_prefers_sealed_month_then_uses_updated_days_after_correction(data_
     }
     assert updated.info_hash != first_year.info_hash and updated.daily_sources == {
         entry.trading_date: entry.daily_sources[entry.trading_date]
-        for entry in store.entries(dataset, "1d")
+        for entry in store.entries(f"{dataset}/1d")
         if entry.period_kind == "day"
     }
 
@@ -126,7 +126,7 @@ def test_completed_archives_with_a_newly_published_day_revert_to_current_daily_i
     schema.calendars["1d"] = [bounds[0], initial, new, bounds[1]]
     store.register(schema)
     pub.publish(dataset, "1d", market_frame(days=[new]))
-    children = store._storage("inventory.day_facts", dataset=dataset, frequency="1d", spans=[[initial, new]])
+    children = store._storage("inventory.day_facts", scope=f"{dataset}/1d", spans=[[initial, new]])
     assert len(children) == 2
     for archive in (month, annual):
         assert manage("inventory.stale", {"kind": archive.period_kind, "sparse": archive.sparse,

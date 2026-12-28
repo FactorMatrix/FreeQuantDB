@@ -24,12 +24,12 @@ def test_unbounded_publication_reports_undeclared_dates_and_open_start_after_lat
         for d, identity in [(first, "a"), (last, "b")]:
             catalog.write_package(SCOPE, d.replace("-", ""), description(d, identity))
         for start, end in [(None, None), (gap, last), (gap, gap), (None, gap)]:
-            plan = range_plan(owner.store, DATASET, FREQUENCY, start, end)
+            plan = range_plan(owner.store, SCOPE, start, end)
             assert plan["unavailable_days"] == [gap]
-        strict = owner.client.call("sdk_download", {"dataset": DATASET, "frequency": FREQUENCY, "require_complete": True})
+        strict = owner.client.call("sdk_download", {"scope": SCOPE, "require_complete": True})
         assert strict["status"] == "partial" and strict["task_ids"] == []
 
-        future = range_plan(owner.store, DATASET, FREQUENCY, after)
+        future = range_plan(owner.store, SCOPE, after)
         assert (future["start"], future["end"], future["unavailable_days"]) == (after, after, [after])
         assert plan_status(future) == "no_data" and future["missing_packages"] == []
     finally:
@@ -48,7 +48,7 @@ def test_plans_only_positive_days_and_distinguishes_empty_unknown_and_unavailabl
         })
         owner.catalog.write_package(SCOPE, "20260101", p)
         owner.catalog.write_package(SCOPE, "20260104", description(fourth))
-        plan = range_plan(owner.store, DATASET, FREQUENCY)
+        plan = range_plan(owner.store, SCOPE)
         assert (plan["start"], plan["end"]) == (first, fourth)
         assert plan["unavailable_days"] == [third, fourth]
         assert plan["data_days"] == [first, fourth]
@@ -56,12 +56,11 @@ def test_plans_only_positive_days_and_distinguishes_empty_unknown_and_unavailabl
         assert [p["period"] for p in plan["missing_packages"]] == ["20260101"]
         assert plan_status(plan) == "partial"
 
-        empty = range_plan(owner.store, DATASET, FREQUENCY, second, second)
+        empty = range_plan(owner.store, SCOPE, second, second)
         assert empty["empty"] and empty["missing_packages"] == [] and plan_status(empty) == "empty"
-        unknown = range_plan(owner.store, DATASET, FREQUENCY, third, third)
+        unknown = range_plan(owner.store, SCOPE, third, third)
         assert unknown["unavailable_days"] == [third] and plan_status(unknown) == "no_data"
-        strict = owner.client.call("sdk_download", {"dataset": DATASET, "frequency": FREQUENCY,
-                                                 "require_complete": True})
+        strict = owner.client.call("sdk_download", {"scope": SCOPE, "require_complete": True})
         assert strict["task_ids"] == [] and owner.store.tasks() == []
         assert strict["status"] == "partial"
     finally:
@@ -72,23 +71,23 @@ def test_revision_and_lost_immutable_copy_reenter_the_queue(data_root):
     store, schema, _ = setup_store(data_root)
     owner = Resident(loopback_config(data_root))
     try:
-        entries = {e.trading_date: e for e in store.entries(schema.id, FREQUENCY)}
+        entries = {e.trading_date: e for e in store.entries(SCOPE)}
         day = DAYS[0]
         old = entries[day]
-        assert range_plan(store, schema.id, FREQUENCY, day, day)["missing_packages"] == []
+        assert range_plan(store, SCOPE, day, day)["missing_packages"] == []
         catalog = owner.catalog
         body = json.loads((catalog.directory / package_path(SCOPE, old.period)).read_bytes())
         catalog.write_package(SCOPE, old.period, {k: v for k, v in body.items() if k != "magnet"})
-        available = range_plan(store, schema.id, FREQUENCY, day, day)
+        available = range_plan(store, SCOPE, day, day)
         assert available["source_hashes"] == {day: old.info_hash} and plan_status(available) == "complete"
         catalog.write_package(SCOPE, old.period, body)
         immutable_file(store.root, old).unlink()
-        missing = range_plan(store, schema.id, FREQUENCY, day, day)["missing_packages"]
+        missing = range_plan(store, SCOPE, day, day)["missing_packages"]
         assert [p["info_hash"] for p in missing] == [old.info_hash]
 
         revised_day = DAYS[1]
         owner.catalog.write_package(SCOPE, revised_day.replace("-", ""), description(revised_day, "b"))
-        plan = range_plan(store, schema.id, FREQUENCY, revised_day, revised_day)
+        plan = range_plan(store, SCOPE, revised_day, revised_day)
         assert [p["info_hash"] for p in plan["missing_packages"]] == ["b" * 40]
         assert plan["source_hashes"] == {revised_day: "b" * 40}
     finally:
@@ -106,16 +105,16 @@ def test_explicit_newer_dates_refresh_the_original_mirror_once(data_root, with_b
         try:
             install_mirror(source, packages, dataset=index)
             owner.client.call("update", {"source": url})
-            assert not range_plan(owner.store, DATASET, FREQUENCY, first)["needs_catalog"]
+            assert not range_plan(owner.store, SCOPE, first)["needs_catalog"]
             calls.clear()
-            plan = range_plan(owner.store, DATASET, FREQUENCY, following, following)
+            plan = range_plan(owner.store, SCOPE, following, following)
             assert plan["needs_catalog"]
             # A new declaration of zero needs only the updated JSON, with no data task.
             updated = index | {"period_states": {following.replace("-", ""): 0}}
             if with_bounds:
                 updated["provided_range"] = {"start_date": first, "end_date": following}
             install_mirror(source, packages, dataset=updated)
-            result = owner.client.call("sdk_download", {"dataset": DATASET, "frequency": FREQUENCY,
+            result = owner.client.call("sdk_download", {"scope": SCOPE,
                                                      "start": following, "end": following, "require_complete": True})
             assert result["task_ids"] == [] and result["status"] == "empty"
             assert sum(path == "/index.json" for path, _ in calls) == 1
@@ -125,9 +124,9 @@ def test_explicit_newer_dates_refresh_the_original_mirror_once(data_root, with_b
             if with_bounds:
                 updated["provided_range"]["end_date"] = latest
             install_mirror(source, packages, dataset=updated)
-            cached = range_plan(owner.store, DATASET, FREQUENCY, following)
+            cached = range_plan(owner.store, SCOPE, following)
             assert cached["end"] == following and cached["needs_latest"] and not cached["needs_catalog"]
-            refreshed = owner.client.call("sdk_download", {"dataset": DATASET, "frequency": FREQUENCY, "start": following})
+            refreshed = owner.client.call("sdk_download", {"scope": SCOPE, "start": following})
             assert refreshed["plan"]["end"] == latest and not refreshed["plan"]["needs_latest"]
             assert refreshed["status"] == "empty" and not refreshed["task_ids"] and sum(path == "/index.json" for path, _ in calls) == 2
         finally:
@@ -139,7 +138,7 @@ def test_sdk_body_cannot_override_owner_or_catalog(data_root, key):
     owner = Resident(loopback_config(data_root))
     try:
         with pytest.raises(ValueError, match="Unexpected download parameters"):
-            owner.client.call("sdk_download", {"dataset": DATASET, "frequency": FREQUENCY, key: True})
+            owner.client.call("sdk_download", {"scope": SCOPE, key: True})
         assert not owner.store.tasks()
     finally:
         owner.close()

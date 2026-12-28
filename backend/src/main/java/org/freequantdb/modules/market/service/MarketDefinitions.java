@@ -44,6 +44,13 @@ public final class MarketDefinitions {
                 && ((List<?>) spec.get("frequencies")).contains(frequency);
     }
 
+    public boolean supportsScope(String scope) {
+        if (scope == null) return false;
+        int slash = scope.lastIndexOf('/');
+        return slash > 0 && slash < scope.length() - 1
+                && supports(scope.substring(0, slash), scope.substring(slash + 1));
+    }
+
     @SuppressWarnings("unchecked")
     public Map<String,String> symbolPatterns(String market, String asset) {
         if (!(markets.get(market) instanceof Map<?,?> geo) || !(geo.get("assets") instanceof Map<?,?> assets)
@@ -102,7 +109,21 @@ public final class MarketDefinitions {
     }
 
     public Map<String,Object> qualityRequest(Path path,Map<String,Object> entry,Map<String,Object> schema,List<String> plugins,Map<String,Object> contract) {
-        String dataset = (String)entry.get("dataset"), frequency = (String)entry.get("frequency");
+        String scope = entry.get("scope") instanceof String s && !s.isBlank() ? s : null;
+        String dataset = schema.get("id") instanceof String id && !id.isBlank()
+                ? id : (String) entry.get("dataset");
+        String frequency = entry.get("frequency") instanceof String f && !f.isBlank() ? f : null;
+        if (frequency == null && scope != null) {
+            if (dataset != null && scope.startsWith(dataset + "/")) {
+                frequency = scope.substring(dataset.length() + 1);
+            } else {
+                int slash = scope.lastIndexOf('/');
+                if (slash > 0 && slash < scope.length() - 1) {
+                    if (dataset == null) dataset = scope.substring(0, slash);
+                    frequency = scope.substring(slash + 1);
+                }
+            }
+        }
         String first = (String)entry.get("start_date"), last = (String)entry.get("end_date");
         boolean sparse=Integer.valueOf(2).equals(entry.get("schema_version"));
         var fields = fieldsFor(schema,dataset,frequency);

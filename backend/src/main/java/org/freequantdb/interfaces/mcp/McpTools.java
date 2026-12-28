@@ -101,9 +101,9 @@ final class McpTools {
     }
 
     private Object datasetSchema(Root root, Map<String, Object> args) {
-        Object rawDataset = args.get("dataset");
-        String id = ((String) sdkAliases.schemaId(Map.of("root", root.path(), "dataset", rawDataset)));
-        Object raw = asyncOperations.await(sdkMarket.sdkSchema(Map.of("root", root.path(), "dataset", id))).get("value");
+        Object rawScope = args.get("scope");
+        String id = ((String) sdkAliases.schemaId(Map.of("root", root.path(), "scope", rawScope)));
+        Object raw = asyncOperations.await(sdkMarket.sdkSchema(Map.of("root", root.path(), "scope", id))).get("value");
         if (!(raw instanceof Map<?, ?> base)) {
             return raw;
         }
@@ -113,7 +113,7 @@ final class McpTools {
         String scope = null;
         if (out.get("scope") instanceof String s && !s.isEmpty()) {
             scope = s;
-        } else if (rawDataset instanceof String s && !s.isBlank()) {
+        } else if (rawScope instanceof String s && !s.isBlank()) {
             scope = s;
         }
         if (scope != null && !scope.isBlank()) {
@@ -153,7 +153,7 @@ final class McpTools {
         var packages = (List<?>) scan.get("packages");
         var criteria = new HashMap<String,Object>();
         criteria.put("packages",packages);
-        criteria.put("scope", args.getOrDefault("scope", args.get("dataset")));
+        criteria.put("scope", args.get("scope"));
         criteria.put("first",day(args.get("start_date")));
         criteria.put("last",day(args.get("end_date")));
         List<Integer> selected = ((List<Integer>) catalogSelection.catalogEntries(criteria));
@@ -170,10 +170,9 @@ final class McpTools {
     }
 
     private Object market(Root root, Map<String,Object> args, boolean load) throws IOException, InterruptedException {
-        String dataset = args.get("scope") instanceof String s && !s.isBlank() ? s : (String) args.get("dataset");
+        String scope = (String) args.get("scope");
         var options = new HashMap<String,Object>();
-        options.put("dataset", dataset);
-        options.put("scope", dataset);
+        options.put("scope", scope);
         options.put("auto", !load || Boolean.TRUE.equals(args.get("auto_download")));
         options.put("partial",args.getOrDefault("allow_partial",false));
         options.put("background",args.getOrDefault("background",false));
@@ -226,7 +225,7 @@ final class McpTools {
         if (!load) return result.get("value");
         var records = (List<?>)result.get("records");
         long total = ((Number) result.get("total_rows")).longValue();
-        return Map.of("dataset",dataset,"columns",result.get("projection"),"dtypes",result.get("dtypes"),
+        return Map.of("scope",request.scope(),"columns",result.get("projection"),"dtypes",result.get("dtypes"),
                 "total_rows",total,"returned_rows",records.size(),"truncated",total > records.size(),"rows",records);
     }
 }

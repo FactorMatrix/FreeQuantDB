@@ -42,7 +42,7 @@ def test_descriptor_java_page_uses_local_time_and_preserves_projected_value_type
         catalog.write_dataset(scope, _index(scope, list(fields), "code", "reported") | {"kind": "event"})
         catalog.write_package(scope, period, _description(size=package.stat().st_size, rows=3) |
                               {"sha256": sha256(package), "instruments": 2})
-        query = {"dataset": dataset, "frequency": frequency, "start_date": date, "end_date": date,
+        query = {"scope": scope, "start_date": date, "end_date": date,
                  "start_time": "2026-11-17T15:01:00Z", "end_time": "2026-11-17T15:03:00Z",
                  "instruments": ["SYNTH-A"], "limit": 1,
                  "fields": ["reported", "integer", "attachments", "amount", "metadata"]}

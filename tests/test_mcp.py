@@ -67,18 +67,18 @@ def test_mcp_market_queries_and_offline_safety(data_root):
     body = status["result"]["structuredContent"]
     assert body["service_running"] is False
     assert body["data_dir"] == str(data_root)
-    assert "cn/stock/base" in body["datasets"]
+    assert "cn/stock/base/1d" in body["datasets"]
     assert Client(data_root).endpoint() is None
 
     datasets = server.handle_message(
         _rpc("tools/call", {"name": "list_datasets", "arguments": {}}, msg_id=11)
     )["result"]["structuredContent"]
-    assert any(item["id"] == "cn/stock/base" and "1d" in item["frequencies"] for item in datasets["datasets"])
+    assert any(item["id"] == "cn/stock/base/1d" for item in datasets["datasets"])
 
     schema = server.handle_message(
-        _rpc("tools/call", {"name": "dataset_schema", "arguments": {"dataset": "cn/stock/base"}}, msg_id=12)
+        _rpc("tools/call", {"name": "dataset_schema", "arguments": {"scope": "cn/stock/base/1d"}}, msg_id=12)
     )["result"]["structuredContent"]
-    assert schema["id"] == "cn/stock/base" and "close" in schema["fields"]
+    assert schema["scope"] == "cn/stock/base/1d" and "close" in schema["fields"]
 
     # Populate local catalog/ from a synthetic mirror without touching BT network.
     source_dir = mirror(data_root)
@@ -90,7 +90,7 @@ def test_mcp_market_queries_and_offline_safety(data_root):
             target.write_bytes(item.read_bytes())
 
     entries = server.handle_message(
-        _rpc("tools/call", {"name": "catalog_entries", "arguments": {"dataset": "cn/stock/base"}}, msg_id=13)
+        _rpc("tools/call", {"name": "catalog_entries", "arguments": {"scope": "cn/stock/base"}}, msg_id=13)
     )["result"]["structuredContent"]
     assert entries["total_entries"] >= 1
     assert entries["entries"][0]["scope"] == "cn/stock/base/1d"
@@ -101,7 +101,7 @@ def test_mcp_market_queries_and_offline_safety(data_root):
             {
                 "name": "load_market_data",
                 "arguments": {
-                    "dataset": "cn/stock/base/1d",
+                    "scope": "cn/stock/base/1d",
                     "start": DAYS[0],
                     "end": DAYS[1],
                     "instruments": STOCK[0],
@@ -114,6 +114,7 @@ def test_mcp_market_queries_and_offline_safety(data_root):
     )["result"]
     assert loaded["isError"] is False
     data = loaded["structuredContent"]
+    assert data["scope"] == "cn/stock/base/1d"
     assert data["returned_rows"] == 1
     assert data["total_rows"] >= 1
     assert "close" in data["columns"]
@@ -125,7 +126,7 @@ def test_mcp_market_queries_and_offline_safety(data_root):
     missing = server.handle_message(
         _rpc(
             "tools/call",
-            {"name": "load_market_data", "arguments": {"dataset": "cn/stock/base/1d", "start": "1990-01-02", "end": "1990-01-03"}},
+            {"name": "load_market_data", "arguments": {"scope": "cn/stock/base/1d", "start": "1990-01-02", "end": "1990-01-03"}},
             msg_id=15,
         )
     )["result"]

@@ -42,8 +42,8 @@ def test_resident_autosync_updates_without_browser_and_seeds_original_and_revise
     origin = Client(publisher.root)
     receiver = Client(loopback_config(data_root / "SYNTHETIC-receiver").root)
     receiver.config.update(seed_old_versions=True)
-    requested = publisher.entries(schema.id, "1d", DAYS[1], DAYS[1])[0]
-    unrelated = publisher.entries(schema.id, "1d", DAYS[0], DAYS[0])[0]
+    requested = publisher.entries(f"{schema.id}/1d", DAYS[1], DAYS[1])[0]
+    unrelated = publisher.entries(f"{schema.id}/1d", DAYS[0], DAYS[0])[0]
     catalog = data_root / "SYNTHETIC-mirror"
     export_public_catalog(publisher, catalog, period=unrelated.period)
     receiver.call("source", {"source": str(catalog)})
@@ -53,7 +53,7 @@ def test_resident_autosync_updates_without_browser_and_seeds_original_and_revise
         setting = cli(
             receiver,
             "subscribe",
-            schema.id,
+            f"{schema.id}/1d",
             "--interval",
             "10",
             "--download",

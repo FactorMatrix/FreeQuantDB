@@ -38,11 +38,11 @@ fqdb mcp -d /path/to/data-root
 
 Key MCP tools:
 - `status` — inspect local root, service state, and dataset/entry counts without starting a worker
-- `list_datasets` — list registered dataset IDs and frequencies
-- `dataset_schema` — inspect fields, types, time columns, and frequencies for a dataset
-- `catalog_entries` — query local catalog package ranges (`dataset`, `frequency`, `start_date`, `end_date`)
-- `load_market_data` — query market rows (`auto_download=False` default, bounded `limit`)
-- `download_market_data` — fetch missing published packages for an inclusive date range
+- `list_datasets` — list available canonical dataset scopes
+- `dataset_schema` — inspect fields, types, and catalog contract metadata for a canonical `scope`
+- `catalog_entries` — query local catalog package ranges (`scope`, `start_date`, `end_date`)
+- `load_market_data` — query dataset rows by canonical `scope` (`auto_download=False` default, bounded `limit`)
+- `download_market_data` — fetch missing published packages for a canonical `scope` and inclusive date range
 - `refresh_catalog` — sync catalog descriptors from configured source
 
 ### Python SDK
@@ -60,12 +60,13 @@ df = fqdb.load(
     auto_download=False,
 )
 
-# Inspect datasets and schema
+# Inspect datasets and schema by canonical scope
 names = fqdb.list_datasets()
-schema = fqdb.dataset_schema("cn/stock/base")
+schema = fqdb.get_schema("cn/stock/base/1d")
 
-# Explicit range download
+# Explicit range download & subscription
 fqdb.download("cn/stock/base/1d", start="2026-01-01", end="2026-12-11")
+fqdb.subscribe("cn/stock/base/1d")
 ```
 
 ### CLI Commands

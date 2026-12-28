@@ -227,8 +227,7 @@ def test_import_alone_runs_scheduled_subscriptions_and_seeds_original_magnet_aft
         receiver.call(
             "subscribe",
             {
-                "dataset": schema.id,
-                "frequency": "1d",
+                "scope": f"{schema.id}/1d",
                 "download": True,
                 "interval": 10,
                 "start_date": DAYS[1],

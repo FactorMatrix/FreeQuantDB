@@ -59,7 +59,7 @@ df = fqdb.load("cn/stock/base/1m", start="2005-01-04", end="2026-12-09",
 print(df.head())
 
 # 下载日线数据
-fqdb.download("cn/stock/base", start="2005-01-04", end="2026-12-09")
+fqdb.download("cn/stock/base/1d", start="2005-01-04", end="2026-12-09")
 ```
 
 ### （三）Docker 部署

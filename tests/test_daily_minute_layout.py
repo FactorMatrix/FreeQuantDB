@@ -63,8 +63,8 @@ def test_all_market_assets_exact_types_and_day_month_year(data_root, asset, dail
             assert period_entry.day_groups == {day: [index] for index, day in enumerate(days)}
         assert validate_parquet(data_root / period_entry.file, period_entry, schema) == len(physical)
     assert set(month.daily_sources) == set(days)
-    assert len(store.entries(schema.id, frequency, "2026-11-17", "2026-11-17")) == 3
-    monthly = plan(store, schema.id, frequency, year=2026, month=11)
+    assert len(store.entries(f"{schema.id}/{frequency}", "2026-11-17", "2026-11-17")) == 3
+    monthly = plan(store, f"{schema.id}/{frequency}", year=2026, month=11)
     assert [item["entry"]["info_hash"] for item in monthly["items"]] == [month.info_hash]
     assert monthly["fallback_required"] is False
     if frequency == "1m" and asset == "future":
@@ -83,9 +83,9 @@ def test_period_requires_explicit_daily_fallback_and_export_preserves_periods(da
     schema = market_schema(days=["2026-11-13"])
     store.register(schema)
     Publisher(store).publish(schema.id, "1d", market_frame(days=["2026-11-13"]))
-    result = plan(store, schema.id, "1d", year=2026, month=11, granularity="month")
+    result = plan(store, f"{schema.id}/1d", year=2026, month=11, granularity="month")
     assert result["fallback_required"] and result["items"] == []
-    expanded = plan(store, schema.id, "1d", year=2026, month=11, allow_daily_fallback=True)
+    expanded = plan(store, f"{schema.id}/1d", year=2026, month=11, allow_daily_fallback=True)
     assert expanded["daily_fallback_selected"] and len(expanded["items"]) == 1
     Publisher(store).aggregate(schema.id, "1d", "year", "2026")
     target = data_root / "local-catalog-review"

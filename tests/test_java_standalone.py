@@ -175,7 +175,7 @@ def test_java_service_downloads_saved_subscription_without_python(data_root):
         selection = cli("subscribe", scope, "--source", catalog, "--download",
                         "--start-date", DAYS[0], "--end-date", DAYS[0])
         assert selection["id"] == scope and selection["download"]
-        first = store.entries(schema.id, "1d", DAYS[0], DAYS[0])[0]
+        first = store.entries(f"{schema.id}/1d", DAYS[0], DAYS[0])[0]
         idle = cli("status")
         assert not idle["service_running"] and not idle["data_root_in_use"]
         assert cli("tasks")["tasks"] == []
@@ -192,7 +192,7 @@ def test_java_service_downloads_saved_subscription_without_python(data_root):
             wait_for(delivered, timeout=45)
         assert any(task["status"] == "complete" for task in cli("tasks")["tasks"])
         assert not cli("status")["data_root_in_use"]
-        assert not (root / store.entries(schema.id, "1d", DAYS[1], DAYS[1])[0].file).exists()
+        assert not (root / store.entries(f"{schema.id}/1d", DAYS[1], DAYS[1])[0].file).exists()
         assert cli("plan", scope, "--start-date", DAYS[0], "--end-date", DAYS[0])["items"][0]["action"] == "ready"
 
 

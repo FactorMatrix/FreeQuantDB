@@ -22,7 +22,7 @@ def descriptor(root, entry):
 
 def is_stale(store, archive):
     bounds = period_bounds(archive.period_kind, archive.period)
-    current = store.entries(archive.dataset, archive.frequency, *bounds)
+    current = store.entries(archive.scope, *bounds)
     children = [{"kind": entry.period_kind, "day": entry.trading_date, "sparse": entry.sparse,
                  "digest": entry.daily_sources.get(entry.trading_date)} for entry in current]
     return manage("inventory.stale", {"kind": archive.period_kind, "sparse": archive.sparse,
@@ -80,7 +80,7 @@ def test_failed_native_verification_keeps_old_visible_bytes_and_catalog(data_roo
         )
     assert (data_root / first.file).read_bytes() == before
     assert descriptor(data_root, first).read_bytes() == catalog
-    assert store.active(schema.id, "1d")[0][0].info_hash == first.info_hash
+    assert store.active(f"{schema.id}/1d")[0][0].info_hash == first.info_hash
 
 
 def test_later_daily_publication_invalidates_previous_partial_period(data_root):
@@ -139,8 +139,8 @@ def test_catalog_failure_restores_old_query_and_package_description(data_root):
             records.write_bytes(previous)
     assert (data_root / first.file).read_bytes() == original
     assert descriptor(data_root, first).read_bytes() == original_description
-    assert [e.info_hash for e in store.entries(schema.id)] == [first.info_hash]
-    assert store.active(schema.id, "1d")[0][0].info_hash == first.info_hash
+    assert [e.info_hash for e in store.entries(f"{schema.id}/1d")] == [first.info_hash]
+    assert store.active(f"{schema.id}/1d")[0][0].info_hash == first.info_hash
 
 
 def test_pending_atomic_switch_recovers_old_bytes_after_interruption(data_root):
@@ -173,7 +173,7 @@ def test_pending_atomic_switch_recovers_old_bytes_after_interruption(data_root):
     finally:
         client.call("shutdown")
     assert (data_root / first.file).read_bytes() == immutable_file(data_root, first).read_bytes()
-    assert recovered.active(schema.id, "1d")[0][0].info_hash == first.info_hash
+    assert recovered.active(f"{schema.id}/1d")[0][0].info_hash == first.info_hash
     assert not journal_path(data_root, second).exists()
 
 

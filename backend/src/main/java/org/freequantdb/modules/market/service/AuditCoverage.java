@@ -139,7 +139,8 @@ public class AuditCoverage {
         var result = new HashMap<String, Map<String, Long>>();
         try (var reader = ParquetAccess.open(file)) {
             boolean sparse = Integer.valueOf(2).equals(entry.get("schema_version"));
-            boolean dailyColumn = sparse && "1d".equals(entry.get("frequency"));
+            boolean dailyColumn = sparse && ("1d".equals(entry.get("frequency"))
+                    || (entry.get("scope") instanceof String s && s.endsWith("/1d")));
             var dayByGroup = new HashMap<Integer, String>();
             var slicesByGroup = new HashMap<Integer, List<Map.Entry<String, ArchiveRowIndex.GroupSlice>>>();
             var epochs = new TreeMap<Integer, Map<String, Long>>();

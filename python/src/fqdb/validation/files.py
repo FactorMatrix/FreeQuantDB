@@ -35,7 +35,7 @@ def quality_contract(dataset):
 def _request(path, entry, schema):
     return manage("file_quality.request", {
         "path": str(path), "schema": schema.to_dict(), "entry": entry.to_dict(), "plugins": list(RULES),
-        "contract": quality_contract(entry.dataset),
+        "contract": quality_contract(schema.id),
     })
 
 

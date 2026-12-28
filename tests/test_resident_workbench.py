@@ -120,9 +120,9 @@ def test_java_local_audit_and_repair_preview(data_root):
         assert not (output / "index.json").exists()
         fqdb.catalog.export(output)
         assert len(json.loads((output / "index.json").read_text())["packages"]) == 2
-        assert len(fqdb.check(schema.id, deep=False)["files"]) == 2
-        scope = {"dataset": schema.id + "/1d", "deep": True}
-        report = fqdb.check(**scope)
+        assert len(fqdb.check(schema.id + "/1d", deep=False)["files"]) == 2
+        scope = {"scope": schema.id + "/1d", "deep": True}
+        report = fqdb.check(scope["scope"], deep=True)
         assert len(report["files"]) == 2
         assert all(row["file"] == "verified" and row["quality"] == "verified" for row in report["files"]), report
         assert not client.call("repair", {"report": report})["items"]

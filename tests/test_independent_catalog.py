@@ -60,17 +60,16 @@ def test_independent_subscription_revision_read_and_relay(data_root, monkeypatch
             assert MagnetCatalog(root).dataset_descriptor(SCOPE)["labels"]["sensors"] == "传感器"
             with pytest.raises(MissingDataError):
                 fqdb.load(SCOPE, DAY, DAY, data_dir=root, auto_download=False)
-            reader.call("subscribe", {"dataset": SCOPE.rsplit("/", 1)[0], "frequency": "per-sample",
+            reader.call("subscribe", {"scope": SCOPE,
                                       "download": True, "start_date": DAY, "end_date": DAY, "interval": 10})
             assert subscription(reader)["body"]["source"] == url.removesuffix("/index.json")
             wait_for(lambda: share_ready(reader, first["info_hash"]), timeout=45)
             assert sha256(local) == first["package"]["sha256"]
             assert fqdb.load(SCOPE, DAY, "2025-03-04", data_dir=root, auto_download=False)["humidity"].tolist() == [10, 32]
-            dataset = SCOPE.rsplit("/", 1)[0]
-            assert dataset in fqdb.query.list_datasets(data_dir=root)
+            assert SCOPE in fqdb.query.list_datasets(data_dir=root)
             assert fqdb.query.dataset_schema(SCOPE, data_dir=root)["time_column"] == "sample_day"
-            assert fqdb.download(dataset, DAY, DAY, data_dir=root)["status"] == "complete"
-            fqdb.query.register_alias("humidity", dataset, "per-sample", data_dir=root)
+            assert fqdb.download(SCOPE, DAY, DAY, data_dir=root)["status"] == "complete"
+            fqdb.query.register_alias("humidity", SCOPE, data_dir=root)
             assert fqdb.load("humidity", DAY, DAY, data_dir=root, auto_download=False)["sensor"].tolist() == ["A", "B"]
             updated, _ = publish(12)
             assert updated["info_hash"] != first["info_hash"]
@@ -92,13 +91,14 @@ def test_independent_subscription_revision_read_and_relay(data_root, monkeypatch
 def test_alias_selects_one_of_two_external_frequency_schemas(data_root):
     catalog = MagnetCatalog(data_root)
     dataset = "lab/sensors/humidity"
-    for frequency, time_column in (("per-sample", "sample_day"), ("hourly", "observation_hour")):
-        catalog.write_dataset(f"{dataset}/{frequency}", {
+    for variant, time_column in (("per-sample", "sample_day"), ("hourly", "observation_hour")):
+        scope = f"{dataset}/{variant}"
+        catalog.write_dataset(scope, {
             "schema_version": 6, "name": "Synthetic measurements", "fields": ["sensor", time_column, "humidity"],
             "instrument_column": "sensor", "time_column": time_column,
         })
-        fqdb.query.register_alias(frequency, dataset, frequency, data_dir=data_root)
+        fqdb.query.register_alias(variant, scope, data_dir=data_root)
     for alias, column in (("per-sample", "sample_day"), ("hourly", "observation_hour")):
         assert fqdb.query.dataset_schema(alias, data_dir=data_root)["time_column"] == column
-    with pytest.raises(FQDBError, match="No market query contract"):
+    with pytest.raises(FQDBError, match="No dataset contract|No market query contract"):
         fqdb.load(dataset, DAY, DAY, data_dir=data_root, auto_download=False)

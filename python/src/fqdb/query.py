@@ -48,7 +48,7 @@ def dataset_schema(scope, *, data_dir=None):
 def _options(scope, timeout, *, background=False, auto=True, partial=False):
     # Marshal unsupported Python objects and non-finite numbers as JSON-safe input.
     return manage("sdk.options", {
-        "dataset": scope if isinstance(scope, str) else None,
+        "scope": scope if isinstance(scope, str) else None,
         "timeout": None if timeout is None else str(timeout) if type(timeout) in (int, float) else False,
         "background": background if type(background) is bool else None,
         "auto": auto if type(auto) is bool else None,

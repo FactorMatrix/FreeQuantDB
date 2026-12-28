@@ -15,7 +15,7 @@
   },
   {
     "name": "list_datasets",
-    "description": "List registered datasets and supported frequencies in the local FreeQuantDB root.",
+    "description": "List available canonical dataset scopes in the local FreeQuantDB root.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -29,13 +29,13 @@
   },
   {
     "name": "dataset_schema",
-    "description": "Inspect fields, column types, time column, and frequencies for a dataset.",
+    "description": "Inspect fields, column types, and catalog contract metadata for a canonical dataset scope.",
     "inputSchema": {
       "type": "object",
       "properties": {
-        "dataset": {
+        "scope": {
           "type": "string",
-          "description": "Dataset id or scoped path, e.g. cn/stock/base or cn/etf/base/1m."
+          "description": "Canonical dataset scope or alias, e.g. cn/stock/base/1d or cn/etf/base/1m."
         },
         "data_dir": {
           "type": "string",
@@ -43,24 +43,20 @@
         }
       },
       "required": [
-        "dataset"
+        "scope"
       ],
       "additionalProperties": false
     }
   },
   {
     "name": "catalog_entries",
-    "description": "Browse local catalog package entries filtered by dataset, frequency, or date range without starting a worker.",
+    "description": "Browse local catalog package entries filtered by canonical scope (or scope prefix) and date range without starting a worker.",
     "inputSchema": {
       "type": "object",
       "properties": {
-        "dataset": {
+        "scope": {
           "type": "string",
-          "description": "Optional dataset id filter, e.g. cn/stock/base."
-        },
-        "frequency": {
-          "type": "string",
-          "description": "Optional frequency filter, e.g. 1d, 1m."
+          "description": "Optional canonical scope or prefix filter, e.g. cn/stock/base/1d or cn/stock/base."
         },
         "start_date": {
           "type": "string",
@@ -86,13 +82,13 @@
   },
   {
     "name": "load_market_data",
-    "description": "Load quantitative market data via FreeQuantDB Java query engine. Defaults to auto_download=false (offline-first).",
+    "description": "Load dataset rows via FreeQuantDB Java query engine by canonical scope. Defaults to auto_download=false (offline-first).",
     "inputSchema": {
       "type": "object",
       "properties": {
-        "dataset": {
+        "scope": {
           "type": "string",
-          "description": "Dataset path with optional frequency, e.g. cn/etf/base/1m."
+          "description": "Canonical dataset scope or alias, e.g. cn/etf/base/1m."
         },
         "start": {
           "type": "string",
@@ -173,20 +169,20 @@
         }
       },
       "required": [
-        "dataset"
+        "scope"
       ],
       "additionalProperties": false
     }
   },
   {
     "name": "download_market_data",
-    "description": "Explicitly download published packages covering a date range via the FreeQuantDB worker.",
+    "description": "Explicitly download published packages covering a date range for a canonical scope via the FreeQuantDB worker.",
     "inputSchema": {
       "type": "object",
       "properties": {
-        "dataset": {
+        "scope": {
           "type": "string",
-          "description": "Dataset path with optional frequency, e.g. cn/stock/base/1d."
+          "description": "Canonical dataset scope or alias, e.g. cn/stock/base/1d."
         },
         "start": {
           "type": "string",
@@ -224,7 +220,7 @@
         }
       },
       "required": [
-        "dataset"
+        "scope"
       ],
       "additionalProperties": false
     }

@@ -20,7 +20,7 @@ def publication(data_root):
     owner = Client(data_root)
     owner.config.update(auto_seed=False)
     owner.ensure()
-    descriptor = package_path(entry.dataset + "/" + entry.frequency, entry.period)
+    descriptor = package_path(entry.scope, entry.period)
     try:
         yield owner, entry, descriptor
     finally:

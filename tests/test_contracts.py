@@ -78,7 +78,7 @@ def test_current_package_identities_query_and_revision_corruption(data_root):
     with pytest.raises(MissingDataError, match="unverified|verified|changed|mismatch"):
         get_price(STOCK[0], DAYS[0], DAYS[0], data_dir=store.root)
     assert (
-        inspect_file(data_root, store.entries(schema.id, "1d", DAYS[0], DAYS[0])[0], schema)["file"]
+        inspect_file(data_root, store.entries(f"{schema.id}/1d", DAYS[0], DAYS[0])[0], schema)["file"]
         == "damaged"
     )
 
@@ -144,7 +144,7 @@ def test_future_night_partition_offline_price_query(data_root):
     night = sample_frame("future", [DAYS[1]], frequency="1m", night=True)
     result = Publisher(store).publish(schema.id, "1m", night)
     assert result["entries"][0]["trading_date"] == DAYS[1]
-    prices = get_price(FUTURE[0], DAYS[1], DAYS[1], dataset=schema.id, frequency="1m", data_dir=store.root)
+    prices = get_price(FUTURE[0], DAYS[1], DAYS[1], scope=f"{schema.id}/1m", data_dir=store.root)
     assert prices.columns.tolist() == list(schema.fields_for("1m")) and len(prices) == 1
     assert str(prices.datetime.iloc[0].date()) == DAYS[0]
 

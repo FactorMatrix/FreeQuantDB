@@ -70,8 +70,7 @@ def test_gateway_download_seeds_original_magnet_after_exit_and_restart(data_root
                 b.call(
                     "sync",
                     {
-                        "dataset": entry.dataset,
-                        "frequency": entry.frequency,
+                        "scope": entry.scope,
                         "start_date": entry.trading_date,
                         "end_date": entry.trading_date,
                     },

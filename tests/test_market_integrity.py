@@ -75,8 +75,7 @@ def test_local_catalog_plan_retains_requested_granularity_and_explicit_daily_fal
     try:
         preview = owner.call("plan",
             {
-                "dataset": schema.id,
-                "frequency": "1m",
+                "scope": f"{schema.id}/1m",
                 "start_date": days[0],
                 "end_date": days[1],
                 "granularity": "month",
@@ -155,7 +154,7 @@ def test_java_quality_keeps_exact_nullable_digest_and_python_check_callback(data
     calls.clear()
     client = Client(data_root)
     try:
-        audit = client.call("check", {"dataset": schema.id, "frequency": "1d", "deep": True})
+        audit = client.call("check", {"scope": f"{schema.id}/1d", "deep": True})
         assert audit["files"][0]["file"] == "verified"
         assert not calls
     finally:
@@ -168,7 +167,7 @@ def test_repair_rejects_whole_batch_with_untrusted_second_entry(data_root):
     for entry in store.entries():
         (data_root / entry.file).unlink()
     try:
-        report = client.call("check", {"dataset": schema.id, "frequency": "1m"})
+        report = client.call("check", {"scope": f"{schema.id}/1m"})
         assert len(report["files"]) == 2
         report["files"][1]["entry"]["magnet"] = "SYNTHETIC-untrusted"
         with pytest.raises(FQDBError, match="Repair entry is not trusted"):

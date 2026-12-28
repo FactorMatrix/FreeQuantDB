@@ -19,7 +19,7 @@ from test_sharing_standard import event_file, event_index
 
 
 DATASET, FREQUENCY = SCOPE.rsplit("/", 1)
-SUBSCRIPTION = {"dataset": DATASET, "frequency": FREQUENCY, "download": True}
+SUBSCRIPTION = {"scope": SCOPE, "download": True}
 
 
 @pytest.mark.parametrize("sparse", [False, True])
@@ -37,7 +37,7 @@ def test_retired_archive_proves_actual_local_dates_only_for_native_columns(data_
         payload = torrent_cache_path(producer.store.root, annual).read_bytes()
         path = immutable_file(producer.store.root, annual)
         if sparse:
-            entry = Entry.from_magnet(DATASET, FREQUENCY, annual.period, annual.magnet)
+            entry = Entry.from_magnet(SCOPE, annual.period, annual.magnet)
             metadata = torrent_cache_path(receiver.store.root, entry)
             metadata.parent.mkdir(parents=True, exist_ok=True)
             metadata.write_bytes(payload)
@@ -67,14 +67,14 @@ def test_catalog_only_subscription_queues_new_packages_and_can_stop_after_delist
     mirror = data_root / "SYNTHETIC-events"
     dataset, frequency = "xx/stock/forecast", "events"
     scope = f"{dataset}/{frequency}"
-    options = {"dataset": dataset, "frequency": frequency, "download": True, "source": str(mirror)}
+    options = {"scope": scope, "download": True, "source": str(mirror)}
     try:
         author.catalog.write_dataset(scope, event_index())
         export_public_catalog(author.store, mirror)
         reader.client.call("source", {"source": str(mirror)})
         assert reader.store.dataset(dataset, required=False) is None
         with pytest.raises(FQDBError, match="Unregistered dataset"):
-            reader.client.call("subscribe", options | {"frequency": "missing"})
+            reader.client.call("subscribe", options | {"scope": f"{dataset}/missing"})
         assert reader.client.call("subscribe", options)["id"] == scope
         day = "20250303"
         path = package_path(scope, day)

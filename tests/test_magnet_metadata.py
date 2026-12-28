@@ -35,7 +35,7 @@ def _native_fixture(path, filename, *, size=256 * 1024):
     metadata = directory / "synthetic-metadata.btmeta"
     metadata.write_bytes(payload)
     magnet = "magnet:?xt=urn:btih:" + identity
-    entry = replace(Entry.from_magnet(DATASET, "1d", PERIOD, magnet), size=size)
+    entry = replace(Entry.from_magnet(SCOPE, PERIOD, magnet), size=size)
     return config, entry, source, metadata
 
 

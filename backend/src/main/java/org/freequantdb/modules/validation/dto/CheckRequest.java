@@ -1,12 +1,11 @@
 package org.freequantdb.modules.validation.dto;
 
-import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.constraints.NotBlank;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-public record CheckRequest(@NotBlank @JsonAlias("dataset") String scope,
+public record CheckRequest(@NotBlank String scope,
                            @JsonProperty("start_date") String first, @JsonProperty("end_date") String last,
                            Integer year, Integer month, String granularity, boolean deep) {
     public Map<String,Object> options() {

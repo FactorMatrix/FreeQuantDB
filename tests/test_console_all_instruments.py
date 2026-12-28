@@ -40,7 +40,8 @@ def query_client(data_root):
 
 
 def request(client, **query):
-    response = client.post("/api/query", json={"dataset": DATASET, "frequency": "1d"} | query)
+    payload = {"scope": f"{DATASET}/1d"} | query
+    response = client.post("/api/query", json=payload)
     assert response.status_code == 200, response.text
     return response
 
@@ -65,7 +66,7 @@ def test_blank_instrument_request_reads_only_the_projected_page(query_client, mo
         direct = native_request("workbench.query", {
             "root": str(owner.store.root), "readonly": True, "authorized": [],
             "primary": magnet.source_root(magnet.default_catalog_source()),
-            "query": {"dataset": DATASET, "frequency": "1d", "offset": 0, "export": False} | options,
+            "query": {"scope": f"{DATASET}/1d", "offset": 0, "export": False} | options,
         })
         assert direct["value"] == page
         assert (direct["projection"], direct["rowsRead"], direct["groupsRead"]) == (fields, 2, 1)
@@ -98,7 +99,7 @@ def test_blank_minute_request_applies_timezone_bounds_across_pages_and_csv(query
         DATASET, "1m", market_frame(frequency="1m", days=days, symbols=SYMBOLS, n=3),
     )
     options = {
-        "frequency": "1m", "start_date": day, "end_date": day, "instruments": None,
+        "scope": f"{DATASET}/1m", "start_date": day, "end_date": day, "instruments": None,
         "fields": ["close", "instrument"], "limit": 1,
         "start_time": "2026-11-13T01:31:00.000000001Z", "end_time": "2026-11-13T03:32:00+02:00",
     }
@@ -113,7 +114,7 @@ def test_blank_minute_request_applies_timezone_bounds_across_pages_and_csv(query
     direct = magnet.wait_native_job("workbench.query", {
         "root": str(owner.store.root), "readonly": True, "authorized": [],
         "primary": magnet.source_root(magnet.default_catalog_source()),
-        "query": options | {"dataset": DATASET, "offset": 1, "export": True},
+        "query": options | {"offset": 1, "export": True},
     })
     assert direct["value"] == export.text
     assert list(csv.reader(StringIO(export.text))) == [["close", "instrument"], ["10.501", SYMBOLS[1]]]
@@ -133,13 +134,13 @@ def _prepare_legacy_stock_reader(data_root):
     }
     for frequency, frame in payloads.items():
         result = Publisher(producer).publish(DATASET, frequency, frame, granularity="month", period="202611")
-        source = Entry(**result["entries"][0])
+        source = Entry.from_dict(result["entries"][0])
         incoming = receiver.root / ".state/staging" / frequency / Path(source.file).name
         incoming.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(producer.root / source.file, incoming)
         identity, metadata = create_metadata(incoming)
         assert identity == source.info_hash
-        entry = Entry.from_magnet(DATASET, frequency, "202611", "magnet:?xt=urn:btih:" + identity)
+        entry = Entry.from_magnet(f"{DATASET}/{frequency}", "202611", "magnet:?xt=urn:btih:" + identity)
         atomic_bytes(torrent_cache_path(receiver.root, entry), metadata)
         assert accept_fixture(receiver, entry, incoming).sparse
     MagnetCatalog(receiver.root).import_local(producer.root / "catalog")
@@ -173,7 +174,7 @@ def test_workbench_reads_current_minute_packages_with_a_customized_legacy_regist
         assert instruments.json()["symbols"] == SYMBOLS
 
         fields = ["instrument", "datetime", "close"]
-        options = {"frequency": "1m", "start_date": day, "end_date": day, "fields": fields, "limit": 1}
+        options = {"scope": f"{DATASET}/1m", "start_date": day, "end_date": day, "fields": fields, "limit": 1}
         first = request(client, **options, instruments=[]).json()
         assert first["next_offset"] == 1
         last = request(client, **options, instruments=[], offset=first["next_offset"]).json()
@@ -218,7 +219,7 @@ def test_blank_sparse_daily_request_filters_mixed_groups_before_applying_offset(
     pq.write_table(table, source, row_group_size=3)
     identity, native = create_metadata(source)
     magnet = "magnet:?xt=urn:btih:" + identity
-    entry = Entry.from_magnet(DATASET, "1d", period, magnet)
+    entry = Entry.from_magnet(f"{DATASET}/1d", period, magnet)
     atomic_bytes(torrent_cache_path(owner.store.root, entry), native)
     accept_fixture(owner.store, entry, source)
     catalog = owner.catalog
@@ -255,7 +256,7 @@ def test_workbench_keeps_a_registered_external_market_symbol_contract(query_clie
     day = "2026-11-13"
     frame = market_frame(days=[day], symbols=SYMBOLS).assign(instrument=["ALFA.XNYS", "BETA.XNYS"])
     Publisher(owner.store).publish(registered.id, "1d", frame)
-    options = {"dataset": registered.id, "start_date": day, "end_date": day, "fields": ["instrument"]}
+    options = {"scope": f"{registered.id}/1d", "start_date": day, "end_date": day, "fields": ["instrument"]}
     assert request(client, **options, instruments="ALFA.XNYS").json()["records"] == [{"instrument": "ALFA.XNYS"}]
-    rejected = client.post("/api/query", json=options | {"frequency": "1d", "instruments": "12345.XNYS"})
+    rejected = client.post("/api/query", json=options | {"instruments": "12345.XNYS"})
     assert rejected.status_code == 400 and "instrument" in rejected.text

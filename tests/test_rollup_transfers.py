@@ -81,7 +81,7 @@ def install_children(source, receiver, entries):
         metadata = torrent_cache_path(receiver.store.root, entry)
         metadata.parent.mkdir(parents=True, exist_ok=True)
         metadata.write_bytes(torrent_cache_path(source.store.root, entry).read_bytes())
-        sparse = Entry.from_magnet(entry.dataset, entry.frequency, entry.period, entry.magnet)
+        sparse = Entry.from_magnet(entry.scope, entry.period, entry.magnet)
         accept_fixture(receiver.store, sparse, immutable_file(source.store.root, entry))
 
 
@@ -105,7 +105,7 @@ def connect_source(source, receiver):
 def test_rollup_downloads_original_parent_even_with_all_children(rollup_pair, operation):
     source, receiver, children, parent, relative, refreshed = rollup_pair
     install_children(source, receiver, children)
-    scope = {"dataset": parent.dataset, "frequency": parent.frequency}
+    scope = {"scope": parent.scope}
     if operation == "package":
         result = receiver.client.call("download_package", {"catalog_path": relative})
     elif operation == "sync":
@@ -226,7 +226,7 @@ def test_cancel_archive_preserves_partial_and_prevents_activation(rollup_pair):
 
 def test_plan_reports_only_explicit_period_states(rollup_pair):
     _, receiver, _, parent, _, _ = rollup_pair
-    scope = {"dataset": parent.dataset, "frequency": parent.frequency}
+    scope = {"scope": parent.scope}
     plan = receiver.client.call("plan", scope | {"start_date": "2026-11-16", "end_date": "2026-11-18"})
     assert plan["provided_range"] == {"start_date": "2026-01-01", "end_date": "2026-11-20"}
     assert plan["period_states"] == {"2026-11-16": "empty"}
@@ -246,7 +246,7 @@ def test_declared_empty_day_within_an_archive_creates_no_transfer(data_root):
     from test_magnet_catalog import DATASET_BODY, SCOPE, description
 
     receiver = Resident(loopback_config(data_root / "SYNTHETIC-receiver"))
-    scope = {"dataset": "cn/stock/base", "frequency": "1d"}
+    scope = {"scope": "cn/stock/base/1d"}
     path = package_path(SCOPE, "202611")
     package = description("2026-11-12", "a", period="202611", data_days=2,
                           daily_rows={"2026-11-12": 1, "2026-11-14": 0, "2026-11-16": 1})

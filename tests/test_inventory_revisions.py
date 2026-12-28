@@ -15,7 +15,7 @@ from test_contracts import setup_store
 
 def magnet(source, identity):
     return Entry.from_magnet(
-        source.dataset, source.frequency, source.period, f"magnet:?xt=urn:btih:{identity}"
+        source.scope, source.period, f"magnet:?xt=urn:btih:{identity}"
     )
 
 

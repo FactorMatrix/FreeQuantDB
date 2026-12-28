@@ -94,7 +94,10 @@ public class PublicationRelease {
         var guard = WorkerRoot.forNativeSession(root);
         var entry = new LinkedHashMap<>(object(args,"entry"));
         String database = LocalFileEvidence.checked(root,".state/state/index.sqlite3").toString();
-        String dataset = (String)entry.get("dataset"), frequency = (String)entry.get("frequency");
+        String scope = CatalogManifest.requireScope(entry);
+        int slash = scope.lastIndexOf('/');
+        String parent = slash > 0 ? scope.substring(0, slash) : scope;
+        String variant = slash > 0 && slash < scope.length() - 1 ? scope.substring(slash + 1) : "";
         EntryContract.validate(entry,market,database);
         Path source = Path.of((String)args.get("source"));
         String name = SnapshotFiles.immutable(root,entry).getFileName().toString();
@@ -105,14 +108,19 @@ public class PublicationRelease {
         var info = TorrentValidation.checkedMetadata(metadata,(String)entry.get("info_hash"),name,entry.get("size"),true);
         entry.put("magnet",torrents.torrentMakeMagnet(Map.of("identity",entry.get("info_hash"),"name",name,"trackers",info.get("trackers"))));
         entry.put("torrent","");
-        var schema = CatalogManifest.map(registry.registryDataset(Map.of("path",database,"id",dataset)));
-        if (schema == null || schema.isEmpty()) throw new IllegalArgumentException("Unregistered dataset: " + dataset);
+        var schema = CatalogManifest.map(registry.registryDataset(Map.of("path",database,"id",scope)));
+        String schemaId = scope;
+        if (schema == null || schema.isEmpty()) {
+            schema = CatalogManifest.map(registry.registryDataset(Map.of("path",database,"id",parent)));
+            schemaId = parent;
+        }
+        if (schema == null || schema.isEmpty()) throw new IllegalArgumentException("Unregistered dataset scope: " + scope);
         var request = new LinkedHashMap<String,Object>();
         request.put("action","register"); request.put("entry",entry);
-        request.put("fields",List.copyOf(market.fieldsFor(schema,dataset,frequency).keySet()));
-        request.put("keys",List.of("instrument","1d".equals(frequency) ? "trading_date" : "datetime"));
+        request.put("fields",List.copyOf(market.fieldsFor(schema,schemaId,variant).keySet()));
+        request.put("keys",List.of("instrument","1d".equals(variant) ? "trading_date" : "datetime"));
         request.put("timezone",schema.get("timezone"));
-        request.put("calendar",object(schema,"calendars").getOrDefault(frequency,List.of()));
+        request.put("calendar",object(schema,"calendars").getOrDefault(variant,List.of()));
 
         Path staging = LocalFileEvidence.checked(root,".state/staging");
         Files.createDirectories(staging);
@@ -152,7 +160,7 @@ public class PublicationRelease {
         facts.put("days",days);
         Object asOf = policy.publicationConfirm(facts);
         String day = "day".equals(kind) ? days.get(0) : kind + ":" + period;
-        var query = Map.<String,Object>of("path",db.toString(),"dataset",dataset,"frequency",frequency,"day",day,"latest",false);
+        var query = Map.<String,Object>of("path",db.toString(),"scope",scope,"day",day,"latest",false);
         var previous = (List<?>)inventory.inventoryEntries(query);
         var current = previous.isEmpty() ? Map.<String,Object>of() : CatalogManifest.map(previous.get(previous.size()-1));
         String digest = hash(source);
@@ -179,9 +187,9 @@ public class PublicationRelease {
         }
         String id = content.identity();
         var e = new LinkedHashMap<String,Object>();
-        for (String k : List.of("dataset","frequency","timezone","source","license","synthetic","schema_hash","complete","published_at","period","rows"))
-            e.put(k,args.get(k));
         e.put("scope", scope);
+        for (String k : List.of("timezone","source","license","synthetic","schema_hash","complete","published_at","period","rows"))
+            e.put(k,args.get(k));
         e.put("trading_date",days.get(0));
         e.put("version",revision.get("version"));
         e.put("file",file);

@@ -136,12 +136,12 @@ def test_native_magnets_keep_unambiguous_v1_identity_and_tracker_options():
 
 def test_catalog_transport_accepts_new_market_scope_without_producer_schema(data_root):
     producer, schema, days = _producer(data_root / "synthetic-origin")
-    original = Entry(**Publisher(producer).publish(schema.id, "1d", market_frame(days=days))["entries"][0])
+    original = Entry.from_dict(Publisher(producer).publish(schema.id, "1d", market_frame(days=days))["entries"][0])
     receiver = Store(Config(data_root / "synthetic-generic-transport").ensure().root)
-    descriptor = Entry.from_magnet("synthetic-market/fx/quote", "5m", original.period, original.magnet)
+    descriptor = Entry.from_magnet("synthetic-market/fx/quote/5m", original.period, original.magnet)
     assert descriptor.file == "data/synthetic-market/fx/quote/5m/2026/11/20261113.parquet"
     assert descriptor.timezone is None
-    custom = Entry.from_magnet("cn/fx/quote", "5m", original.period, original.magnet)
+    custom = Entry.from_magnet("cn/fx/quote/5m", original.period, original.magnet)
     assert custom.timezone is None
 
     from fqdb.service.client import Client

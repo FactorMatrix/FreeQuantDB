@@ -76,7 +76,7 @@ def register(cli):
         help="run: foreground; start: keep providing until stop; status/priority: inspect or configure",
     )
     provision.add_argument(
-        "--dataset", action="append", help="Optional dataset/frequency scope such as cn/stock/base/1d"
+        "--dataset", action="append", help="Optional canonical dataset scope such as cn/stock/base/1d"
     )
     provision.add_argument(
         "--upload-limit",
