@@ -126,12 +126,17 @@ fqdb subscribe cn/stock/base/1d --download
 
 ### （二）币安 `binance`
 
-| 产品 | 类型 | 数据集 | 频率 | 起始日&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | 包含字段 |
-| --- | --- | --- | --- | --- | --- |
-| `spot` | — | — | — | — | — |
-| `future` | — | — | — | — | — |
-| `option` | — | — | — | — | — |
-| `contract` | — | — | — | — | — |
+| 产品 | 类型 | 数据集 | 频率 | 起始日 | 包含字段 | 备注 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `spot` | `base` | `crypto/binance/spot/base` | 1m、1h | — | 开高低收、成交量/额、成交笔数、主动买入量/额 | — |
+| `spot` | `quote` | `crypto/binance/spot/quote` | 1m、1h | — | 买卖一价开高低收、买卖报价数量 | — |
+| `spot` | `info` | `crypto/binance/spot/info/event` | 事件 | — | 上下市、交易单位、手续费、交易限制 | — |
+| `future` | `base` | `crypto/binance/future/base` | 1m、1h | — | 开高低收、成交量/额、成交笔数、主动买入量/额 | — |
+| `future` | `quote` | `crypto/binance/future/quote` | 1m、1h | — | 买卖一价开高低收、买卖报价数量 | — |
+| `future` | `mark_price` | `crypto/binance/future/mark_price` | 1m、1h | — | 标记价格开高低收 | — |
+| `future` | `funding_rate` | `crypto/binance/future/funding_rate` | 不定频 | — | 资金费率 | — |
+| `future` | `info` | `crypto/binance/future/info/event` | 事件 | — | 合约类型、合约乘数、保证金、杠杆、手续费、交易限制、到期日 | — |
+| `option` | — | — | — | — | — | — |
 
 ### （三）美国市场 `us`
 
