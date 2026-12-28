@@ -25,8 +25,7 @@ export const shortTime = (value) =>
   value
     ? new Date(value).toLocaleString("zh-CN", { hour12: false })
     : "暂无记录";
-export const scopeOfRow = (row) =>
-  row?.scope || [row?.dataset, row?.frequency].filter(Boolean).join("/") || "";
+export const scopeOfRow = (row) => row?.scope || row?.dataset || "";
 
 export function nodeLabel(row, name) {
   return row?.labels?.[name] || name || "—";

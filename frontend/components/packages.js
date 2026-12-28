@@ -183,7 +183,7 @@ export async function openPackage(ctx, path, { coverage = false } = {}) {
       dialog.close();
       const start = observed.start_date || data.start_date;
       const end = observed.end_date || data.end_date;
-      ctx.navigate("query", { dataset: data.dataset, frequency: data.frequency, start, end });
+      ctx.navigate("query", { scope: data.scope || data.dataset, start, end });
     };
   } catch (error) {
     if (dialog.open && activePath === path)

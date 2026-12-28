@@ -88,7 +88,7 @@ public final class SdkAliases {
         var guard = new WorkerRoot(root);
         var db = LocalFileEvidence.checked(root, ".state/state/index.sqlite3");
         var schema = (Map<String,Object>) registry.registryDataset(Map.of("path", db.toString(), "id", args.get("dataset")));
-        var frequencies = new LinkedHashSet<>(catalog.frequencies(root,(String)args.get("dataset")));
+        var frequencies = new LinkedHashSet<>(catalog.childScopes(root,(String)args.get("dataset")));
         if (schema != null && schema.get("frequencies") instanceof List<?> declared)
             declared.forEach(f -> frequencies.add((String)f));
         if (frequencies.isEmpty()) throw new IllegalArgumentException("Unregistered dataset: " + args.get("dataset"));

@@ -93,14 +93,14 @@ public class LocalCatalogFiles {
         });
     }
 
-    /** Resolve a publisher-defined frequency only when the dataset has one unambiguous declaration. */
-    public List<String> frequencies(Path root, String dataset) throws IOException {
-        CatalogManifest.validateDataset(dataset);
-        var base = LocalFileEvidence.checked(root,"catalog/" + dataset);
+    /** List direct child scope segments containing an index.json under the given catalog prefix. */
+    public List<String> childScopes(Path root, String prefix) throws IOException {
+        CatalogManifest.validateScope(prefix);
+        var base = LocalFileEvidence.checked(root, "catalog/" + prefix);
         if (Files.notExists(base)) return List.of();
         try (var entries = Files.list(base)) {
             return entries.filter(entry -> Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)
-                            && Files.isRegularFile(entry.resolve("index.json"),LinkOption.NOFOLLOW_LINKS))
+                            && Files.isRegularFile(entry.resolve("index.json"), LinkOption.NOFOLLOW_LINKS))
                     .map(entry -> entry.getFileName().toString()).sorted().toList();
         }
     }
