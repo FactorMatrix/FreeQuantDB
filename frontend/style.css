@@ -1420,6 +1420,22 @@ dialog::backdrop {
   margin-top: 4px;
   justify-content: flex-end;
 }
+.execution-settings {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.execution-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.execution-result {
+  margin-top: 12px;
+}
 .drawer-top {
   position: sticky;
   top: 0;

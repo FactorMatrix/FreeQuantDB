@@ -41,6 +41,10 @@ public class CoreApplication {
                 .logStartupInfo(false).run(args);
              var input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8))) {
             var mapper = context.getBean(ObjectMapper.class);
+            if (args.length >= 1 && args[0].equals("worker")) {
+                context.getBean(org.freequantdb.runtime.DataLocalWorker.class).run(args, input, responses);
+                return;
+            }
             if (args.length == 2 && args[0].equals("overlay-worker")) {
                 context.getBean(org.freequantdb.runtime.ResidentService.class).overlay(args[1],input,responses);
                 return;

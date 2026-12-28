@@ -1,7 +1,10 @@
 package org.freequantdb.runtime;
 
 import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.infrastructure.execution.ExecutionConfig;
+import org.freequantdb.infrastructure.execution.ExecutionRouter;
 import org.freequantdb.infrastructure.filesystem.DesktopFolders;
+import org.freequantdb.infrastructure.sqlite.MountedStorage;
 import org.freequantdb.modules.publication.model.AuthoredPackage;
 import org.freequantdb.modules.workbench.service.CatalogEdits;
 import org.freequantdb.modules.planning.service.CatalogInspection;
@@ -47,6 +50,7 @@ public final class ResidentWorkbench {
             CatalogPackageHash catalogPackageHash,
             CatalogSources catalogSources,
             DownloadManagement downloadManagement,
+            ExecutionRouter executionRouter,
             JobScheduler jobScheduler,
             LocalPackageRemoval localPackageRemoval,
             MarketDefinitions marketDefinitions,
@@ -98,6 +102,7 @@ public final class ResidentWorkbench {
         args.put("primary",root.primary());
         args.put("default_source",root.defaultSource());
         args.put("scheduler",engine.scheduler);
+        args.put("execution_config", services.executionRouter().config(root.readSettings()));
         return args;
     }
 
@@ -314,15 +319,58 @@ public final class ResidentWorkbench {
 
     public Object layout(boolean local) {
         var paths = new LinkedHashMap<String,Object>();
+        Path rootPath = Path.of(root.path());
         for (String name : List.of("data","catalog","state","staging","imports","logs")) {
             Path path = Path.of(root.path(),Set.of("data","catalog").contains(name) ? "" : ".state",name);
             paths.put(name,Map.of("path",path.toString(),"exists",Files.isDirectory(path)));
         }
-        return Map.of("data_dir",root.path(),"paths",paths,"layout","current","format_version",2,
-                "storage_can_switch", local && System.getenv("FQDB_DATA_DIR") == null,
-                "default_data_dir", LocalRuntime.defaultDirectory(),
-                "desktop_choose", local && DesktopFolders.available(),
-                "desktop_open", local && DesktopFolders.canOpen());
+        var mount = MountedStorage.inspect(rootPath).toMap();
+        var exec = services.executionRouter().config(root.readSettings());
+        var result = new LinkedHashMap<String, Object>();
+        result.put("data_dir", root.path());
+        result.put("paths", paths);
+        result.put("layout", "current");
+        result.put("format_version", 2);
+        result.put("storage_can_switch", local && System.getenv("FQDB_DATA_DIR") == null);
+        result.put("default_data_dir", LocalRuntime.defaultDirectory());
+        result.put("desktop_choose", local && DesktopFolders.available());
+        result.put("desktop_open", local && DesktopFolders.canOpen());
+        result.put("mount", mount);
+        result.put("execution", exec.toPublicMap());
+        result.put("worker_version", services.executionRouter().currentVersion());
+        return result;
+    }
+
+    public Object executionTest(Map<String, Object> body) {
+        var merged = new LinkedHashMap<>(root.readSettings());
+        if (body != null) {
+            for (String key : List.of("execution_mode", "ssh_host", "ssh_port", "ssh_user", "ssh_key_path",
+                    "ssh_use_agent", "remote_root", "worker_path", "worker_java_path", "io_concurrency")) {
+                if (body.containsKey(key)) merged.put(key, body.get(key));
+            }
+        }
+        var exec = services.executionRouter().config(merged);
+        return services.executionRouter().probe(exec, Path.of(root.path()));
+    }
+
+    public Object executionInstallWorker(Map<String, Object> body) {
+        var merged = new LinkedHashMap<>(root.readSettings());
+        if (body != null) {
+            for (String key : List.of("execution_mode", "ssh_host", "ssh_port", "ssh_user", "ssh_key_path",
+                    "ssh_use_agent", "remote_root", "worker_path", "worker_java_path", "io_concurrency")) {
+                if (body.containsKey(key)) merged.put(key, body.get(key));
+            }
+        }
+        var exec = services.executionRouter().config(merged);
+        Path jar = ExecutionRouter.currentJarPath();
+        if (jar == null) {
+            throw new IllegalArgumentException("无法定位当前运行的 fqdb-core.jar，请手动上传 Worker JAR。");
+        }
+        try {
+            return services.executionRouter().installWorker(exec, jar);
+        } catch (java.io.IOException error) {
+            throw new IllegalStateException("安装远程 Worker 失败：" + error.getMessage(), error);
+        }
     }
 
     public Object packageDetails(String path) {

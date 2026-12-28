@@ -147,14 +147,33 @@ public class FileOperations {
         }
     }
 
+    public record DigestedFile(byte[] digest, long bytesRead, java.util.List<Number> stamp) {}
+
     public static byte[] digest(Path path) throws IOException {
+        return digestWithStamp(path).digest();
+    }
+
+    /** Compute SHA-256 and detect concurrent file modification during the read. */
+    public static DigestedFile digestWithStamp(Path path) throws IOException {
         final MessageDigest digest;
         try { digest = MessageDigest.getInstance("SHA-256"); }
         catch (NoSuchAlgorithmException error) { throw new IllegalStateException(error); }
+        var before = LocalFileEvidence.stamp(path);
+        long size = before != null ? before.get(2).longValue() : Files.size(path);
+        long total = 0;
         try (var input = Files.newInputStream(path)) {
-            byte[] buffer = new byte[(int)Math.max(1, Math.min(65536, Files.size(path)))];
-            for (int n; (n = input.read(buffer)) != -1;) if (n > 0) digest.update(buffer, 0, n);
+            byte[] buffer = new byte[(int) Math.max(1, Math.min(262_144, size))];
+            for (int n; (n = input.read(buffer)) != -1;) {
+                if (n > 0) {
+                    digest.update(buffer, 0, n);
+                    total += n;
+                }
+            }
         }
-        return digest.digest();
+        var after = LocalFileEvidence.stamp(path);
+        if (before != null && !before.equals(after)) {
+            throw new IOException("File changed while computing digest: " + path.getFileName());
+        }
+        return new DigestedFile(digest.digest(), total, before == null ? java.util.List.of() : before);
     }
 }

@@ -192,32 +192,42 @@
   border-inline-end: 1px solid var(--line);
 }
 .coverage-row-head {
+  display: grid;
+  gap: 1px;
+  width: 100%;
+}
+.coverage-row-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  width: 100%;
+  gap: 4px;
+  flex-wrap: nowrap;
+  min-width: 0;
 }
 .coverage-row-button {
-  display: grid;
-  gap: 1px;
+  display: flex;
+  align-items: center;
   flex: 1 1 auto;
   min-width: 0;
-  width: auto;
-  padding: 3px 0;
+  padding: 2px 0;
   border-radius: 3px;
   background: transparent;
   color: var(--fg);
   text-align: inherit;
 }
+.coverage-row-button strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .coverage-pin-btn {
   flex: none;
   display: inline-grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
+  width: 22px;
+  height: 22px;
   padding: 0;
-  border-radius: 5px;
+  border-radius: 4px;
   background: transparent;
   color: var(--muted);
   transition: background 0.12s ease, color 0.12s ease, opacity 0.12s ease;
@@ -280,43 +290,30 @@
 .coverage-pin-popover {
   position: fixed;
   z-index: 30;
-  display: grid;
-  gap: 8px;
-  min-width: 196px;
-  padding: 10px;
+  padding: 5px 6px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 999px;
   background: var(--raised);
   box-shadow: var(--overlay-shadow);
 }
-.coverage-pin-popover-title {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 220px;
-}
 .coverage-pin-colors {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 .coverage-pin-choice {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 8px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  background: var(--card);
-  color: var(--fg);
-  font-size: 12px;
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
 }
 .coverage-pin-choice .coverage-pin-icon {
-  width: 13px;
-  height: 13px;
+  width: 14px;
+  height: 14px;
   flex: none;
   color: var(--pin-tone);
   fill: var(--pin-tone);
@@ -325,16 +322,12 @@
 }
 .coverage-pin-choice:hover {
   border-color: var(--pin-tone);
-  background: color-mix(in srgb, var(--pin-tone) 10%, var(--card));
+  background: color-mix(in srgb, var(--pin-tone) 14%, transparent);
+  transform: scale(1.08);
 }
 .coverage-pin-choice.is-selected {
   border-color: var(--pin-tone);
-  background: color-mix(in srgb, var(--pin-tone) 16%, var(--card));
-  font-weight: 600;
-}
-.coverage-unpin-btn {
-  width: 100%;
-  justify-content: center;
+  background: color-mix(in srgb, var(--pin-tone) 20%, transparent);
 }
 .coverage-pagination {
   flex-wrap: wrap;

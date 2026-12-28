@@ -138,13 +138,18 @@ public final class GatewayLeases {
     }
 
     public synchronized Ticket open(String owner, boolean redeemable) {
+        return open(owner, redeemable, 30L);
+    }
+
+    public synchronized Ticket open(String owner, boolean redeemable, long ttlSeconds) {
         var sessions = listeners.get(owner);
         if (sessions == null) throw new IllegalStateException("Gateway is not running");
+        long clampedTtl = TimeUnit.SECONDS.toNanos(Math.max(30L, Math.min(3600L, ttlSeconds)));
         long now = clock.getAsLong();
         sessions.values().removeIf(lease -> now - lease.deadline >= 0);
         String id = token(24);
         var lease = new Lease();
-        lease.deadline = now + TTL;
+        lease.deadline = now + clampedTtl;
         lease.redeemUntil = lease.deadline;
         lease.claimed = !redeemable;
         sessions.put(id, lease);

@@ -88,4 +88,16 @@ class GatewayLeasesTest {
         seconds = 43201;
         assertFalse(leases.authenticated("new-jvm", credential));
     }
+
+    @Test void optionalTicketTtlSupportsOneHourAndClampsBounds() {
+        leases.bind("ttl");
+        var oneHour = leases.open("ttl", true, 3600).id();
+        var clamped = leases.open("ttl", true, 99999).id();
+        seconds = 3599;
+        assertTrue(leases.valid("ttl", oneHour));
+        assertTrue(leases.valid("ttl", clamped));
+        seconds = 3600;
+        assertFalse(leases.valid("ttl", oneHour));
+        assertFalse(leases.valid("ttl", clamped));
+    }
 }

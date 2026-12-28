@@ -43,7 +43,7 @@ class LocalCatalogScanTest {
         var evidence = mock(CalendarEvidence.class);
         when(evidence.inspectPackage(any(), any(), any(), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean()))
                 .thenAnswer(call -> call.getArgument(2));
-        var scan = spy(new LocalCatalogScan(files, evidence, new MarketDefinitions(json), jobs, new CatalogTransactions(json)));
+        var scan = spy(new LocalCatalogScan(files, evidence, new MarketDefinitions(json), jobs, new CatalogTransactions(json), null));
         var started = new CountDownLatch(1);
         var resume = new CountDownLatch(1);
         Path catalog = root.resolve("catalog");
@@ -82,7 +82,7 @@ class LocalCatalogScanTest {
                     Files.writeString(root.resolve(".state/catalog/transaction.json"), "{}");
                     return call.getArgument(2);
                 });
-        var scan = new LocalCatalogScan(files, evidence, new MarketDefinitions(json), jobs, new CatalogTransactions(json));
+        var scan = new LocalCatalogScan(files, evidence, new MarketDefinitions(json), jobs, new CatalogTransactions(json), null);
         try {
             assertTrue(assertThrows(IllegalArgumentException.class, () -> scan.scan(
                     Map.of("root", root.toString(), "readonly", true))).getMessage().contains("正在更新"));

@@ -6,6 +6,8 @@ import org.freequantdb.modules.catalog.service.LocalCatalogFiles;
 
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.common.SdkOperation;
+import org.freequantdb.infrastructure.execution.ExecutionConfig;
+import org.freequantdb.infrastructure.execution.ExecutionRouter;
 import org.freequantdb.modules.catalog.model.CatalogManifest;
 import org.freequantdb.modules.market.service.MarketDefinitions;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
@@ -16,6 +18,7 @@ import org.springframework.stereotype.Service;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.*;
+import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.Function;
@@ -28,16 +31,19 @@ public class LocalCatalogScan {
     private final CalendarEvidence evidence;
     private final MarketDefinitions market;
     private final AsyncOperations jobs;
+    private final ExecutionRouter router;
     private final ExecutorService scanners = Executors.newFixedThreadPool(2);
     private final ExecutorService readers = Executors.newFixedThreadPool(6);
     private final Map<ScanKey, Reads> overlapping = new HashMap<>();
 
-    public LocalCatalogScan(LocalCatalogFiles files, CalendarEvidence evidence, MarketDefinitions market, AsyncOperations jobs, CatalogTransactions transactions) {
+    public LocalCatalogScan(LocalCatalogFiles files, CalendarEvidence evidence, MarketDefinitions market,
+                            AsyncOperations jobs, CatalogTransactions transactions, ExecutionRouter router) {
         this.transactions = transactions;
         this.files = files;
         this.evidence = evidence;
         this.market = market;
         this.jobs = jobs;
+        this.router = router;
     }
 
     record ScanKey(Path root, Object stamp, boolean fileStat) {}
@@ -71,20 +77,40 @@ public class LocalCatalogScan {
     }
 
     public Map<String, Object> scan(Map<String,Object> args) throws IOException {
-        if (Boolean.TRUE.equals(args.get("readonly"))) return scanUnderLock(args);
+        if (Boolean.TRUE.equals(args.get("readonly"))) {
+            if (args.get("execution_config") instanceof ExecutionConfig exec && exec.isSsh()) {
+                Path root = Path.of((String) args.get("root")).toAbsolutePath().normalize();
+                var payload = new LinkedHashMap<String, Object>(args);
+                payload.remove("execution_config");
+                payload.remove("root");
+                String rootId = ExecutionRouter.readRootId(root);
+                if (rootId != null) payload.put("expected_root_id", rootId);
+                return router.executeRemote(exec, "catalog.scan", payload, Duration.ofMinutes(15), null);
+            }
+            return scanUnderLock(args);
+        }
         Path root = Path.of((String)args.get("root")).toAbsolutePath().normalize();
         try (var ignored = transactions.lock(root)) { return scanUnderLock(args); }
+    }
+
+    /** Executed inside the remote lightweight worker with bounded local disk concurrency. */
+    public Map<String, Object> scanReadOnlyLocal(Map<String, Object> args, int ioConcurrency) throws IOException {
+        var effective = new LinkedHashMap<String, Object>(args);
+        effective.put("readonly", true);
+        effective.put("_io_concurrency", Math.max(1, Math.min(8, ioConcurrency)));
+        return scanUnderLock(effective);
     }
 
     Map<String, Object> scanUnderLock(Map<String, Object> args) throws IOException {
         Path root = Path.of((String) args.get("root")).toAbsolutePath().normalize();
         boolean readonly = Boolean.TRUE.equals(args.get("readonly")), deep = Boolean.TRUE.equals(args.get("deep"));
+        int ioConcurrency = args.get("_io_concurrency") instanceof Number n ? Math.max(1, Math.min(8, n.intValue())) : 6;
         String path = (String) args.get("path");
         String scope = path == null ? (String) args.get("scope") : LocalCatalogFiles.scopeOf(path);
         boolean fileStat = Boolean.TRUE.equals(args.get("include_file_stat"));
         Object before = readonly ? LocalCatalogFiles.stamp(root) : null;
         var key = new ScanKey(root, before, fileStat);
-        boolean share = readonly && !deep && path == null;
+        boolean share = readonly && !deep && path == null && ioConcurrency > 1;
         Reads reads;
         synchronized (overlapping) {
             reads = share ? overlapping.computeIfAbsent(key, unused -> new Reads()) : new Reads();

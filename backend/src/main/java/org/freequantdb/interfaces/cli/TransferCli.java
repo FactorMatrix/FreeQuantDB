@@ -102,12 +102,28 @@ public final class TransferCli {
                     fqdb mcp [-d DIRECTORY]""");
             return;
         }
-        if (args.equals(List.of("gateway","--url-only")) || args.equals(List.of("gateway"))) {
-            var root = runtime.getObject().open(directory,null);
-            var endpoint = root.endpoint();
-            Map<String,Object> ticket = root.exchange(endpoint,"/api/action/gateway_open",Map.of());
-            output.println(endpoint.get("url") + "/?session=" + ticket.get("session_id"));
-            return;
+        if (args.get(0).equals("gateway")) {
+            long ttlSeconds = 30L;
+            boolean valid = true;
+            for (int i = 1; i < args.size(); i++) {
+                String arg = args.get(i);
+                if ("--url-only".equals(arg)) continue;
+                if ("--ttl".equals(arg) && i + 1 < args.size()) {
+                    try { ttlSeconds = Long.parseLong(args.get(++i)); }
+                    catch (NumberFormatException bad) { valid = false; }
+                    continue;
+                }
+                valid = false;
+            }
+            if (valid) {
+                var root = runtime.getObject().open(directory,null);
+                var endpoint = root.endpoint();
+                Map<String,Object> payload = ttlSeconds > 30L
+                        ? Map.of("ttl_seconds", Math.min(3600L, ttlSeconds)) : Map.of();
+                Map<String,Object> ticket = root.exchange(endpoint,"/api/action/gateway_open", payload);
+                output.println(endpoint.get("url") + "/?session=" + ticket.get("session_id"));
+                return;
+            }
         }
         String command = args.remove(0);
         var body = new LinkedHashMap<String,Object>();

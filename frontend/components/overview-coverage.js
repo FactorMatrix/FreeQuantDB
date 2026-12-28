@@ -249,6 +249,7 @@ export function bindOverviewCoverage(ctx, root) {
   let pageOffset = ctx.state.overviewCoverageOffset || 0;
   let openPinScope = null;
   let openPinTrigger = null;
+  let pinCloseTimer = null;
 
   let byScope = new Map(rows.map((row) => [row.scope, row]));
   const currentYear = Number(ctx.summary.today?.slice(0, 4)) || new Date().getFullYear();
@@ -284,7 +285,23 @@ export function bindOverviewCoverage(ctx, root) {
     });
   }
 
+  function cancelPinClose() {
+    if (pinCloseTimer) {
+      clearTimeout(pinCloseTimer);
+      pinCloseTimer = null;
+    }
+  }
+
+  function schedulePinClose() {
+    cancelPinClose();
+    pinCloseTimer = setTimeout(() => {
+      pinCloseTimer = null;
+      closePinPopover();
+    }, 180);
+  }
+
   function closePinPopover({ restoreFocus = false } = {}) {
+    cancelPinClose();
     if (!pinPopover || pinPopover.hidden) return;
     pinPopover.hidden = true;
     if (openPinTrigger?.isConnected) {
@@ -297,37 +314,33 @@ export function bindOverviewCoverage(ctx, root) {
 
   function openPinMenu(scope, button) {
     if (!pinPopover) return;
-    if (!pinPopover.hidden && openPinScope === scope) {
-      closePinPopover({ restoreFocus: true });
-      return;
-    }
+    cancelPinClose();
+    if (!pinPopover.hidden && openPinScope === scope) return;
     closePinPopover();
     openPinScope = scope;
     openPinTrigger = button;
     button.setAttribute("aria-expanded", "true");
     const activeColor = pins[scope] || null;
-    const row = byScope.get(scope);
-    const title = row ? scopeLabel(row) : scope;
     renderMarkup(pinPopover, `
-      <div class="coverage-pin-popover-title">${esc(title)}</div>
       <div class="coverage-pin-colors" role="group" aria-label="选择图钉颜色置顶">
         ${PIN_COLORS.map(({ key, label }) => `
           <button type="button" class="coverage-pin-choice pin-${key}${activeColor === key ? " is-selected" : ""}"
-            data-pin-color="${key}" aria-pressed="${String(activeColor === key)}" title="${label}图钉置顶">
-            ${PIN_ICON_SVG}<span>${label}</span>
+            data-pin-color="${key}" aria-pressed="${String(activeColor === key)}"
+            aria-label="${activeColor === key ? `取消${label}置顶` : `${label}置顶`}"
+            title="${activeColor === key ? `点击取消${label}置顶` : `${label}置顶`}">
+            ${PIN_ICON_SVG}
           </button>
         `).join("")}
       </div>
-      ${activeColor ? `<button type="button" class="button button-small coverage-unpin-btn" data-pin-clear>取消置顶</button>` : ""}
     `);
     pinPopover.hidden = false;
     const rect = button.getBoundingClientRect();
     const popRect = pinPopover.getBoundingClientRect();
-    const left = Math.max(8, Math.min(rect.right - popRect.width, window.innerWidth - popRect.width - 8));
-    const below = rect.bottom + 6;
+    const left = Math.max(8, Math.min(rect.right - popRect.width / 2, window.innerWidth - popRect.width - 8));
+    const below = rect.bottom + 4;
     const top = below + popRect.height <= window.innerHeight - 8
       ? below
-      : Math.max(8, rect.top - popRect.height - 6);
+      : Math.max(8, rect.top - popRect.height - 4);
     pinPopover.style.left = `${Math.round(left)}px`;
     pinPopover.style.top = `${Math.round(top)}px`;
 
@@ -347,16 +360,6 @@ export function bindOverviewCoverage(ctx, root) {
         drawMatrix(ctx.state.overviewCoverageScope);
       };
     });
-    const clearBtn = $("[data-pin-clear]", pinPopover);
-    if (clearBtn) {
-      clearBtn.onclick = (e) => {
-        e.stopPropagation();
-        delete pins[scope];
-        saveCoveragePins(pins);
-        closePinPopover();
-        drawMatrix(ctx.state.overviewCoverageScope);
-      };
-    }
   }
 
   function renderCoveragePagination(total, pinnedTotal) {
@@ -454,12 +457,14 @@ export function bindOverviewCoverage(ctx, root) {
         return `<tr data-coverage-row="${esc(row.scope)}"${pinColor ? ` data-pin-color="${esc(pinColor)}"` : ""}>
           <th scope="row" class="coverage-row-name">
             <div class="coverage-row-head">
-              <button class="coverage-row-button" type="button" data-coverage-select="${esc(row.scope)}"
-                aria-haspopup="dialog" aria-controls="coverage-details">
-                <strong>${esc(scopeLabel(row))}</strong>
-                <span class="coverage-row-meta">${esc(row.scope)}</span>
-              </button>
-              ${pinButtonMarkup(row)}
+              <div class="coverage-row-top">
+                <button class="coverage-row-button" type="button" data-coverage-select="${esc(row.scope)}"
+                  aria-haspopup="dialog" aria-controls="coverage-details">
+                  <strong>${esc(scopeLabel(row))}</strong>
+                </button>
+                ${pinButtonMarkup(row)}
+              </div>
+              <span class="coverage-row-meta">${esc(row.scope)}</span>
             </div>
           </th>
           ${coverageLevels.map(([level, title]) => timelineCell(row, level, title)).join("")}
@@ -767,11 +772,40 @@ export function bindOverviewCoverage(ctx, root) {
     (trigger?.isConnected ? trigger : matrix).focus({ preventScroll: true });
   }
 
+  matrix.addEventListener("pointerover", (event) => {
+    const pinBtn = event.target.closest("[data-coverage-pin]");
+    if (pinBtn) openPinMenu(pinBtn.dataset.coveragePin, pinBtn);
+  });
+  matrix.addEventListener("pointerout", (event) => {
+    const pinBtn = event.target.closest("[data-coverage-pin]");
+    if (!pinBtn) return;
+    const related = event.relatedTarget;
+    if (related && (pinBtn.contains(related) || pinPopover?.contains(related))) return;
+    schedulePinClose();
+  });
+  if (pinPopover) {
+    pinPopover.addEventListener("pointerenter", cancelPinClose);
+    pinPopover.addEventListener("pointerleave", (event) => {
+      const related = event.relatedTarget;
+      if (related && openPinTrigger?.contains(related)) return;
+      schedulePinClose();
+    });
+  }
   matrix.onclick = (event) => {
     const pinBtn = event.target.closest("[data-coverage-pin]");
     if (pinBtn) {
       event.stopPropagation();
-      openPinMenu(pinBtn.dataset.coveragePin, pinBtn);
+      const scope = pinBtn.dataset.coveragePin;
+      if (pins[scope]) {
+        delete pins[scope];
+        saveCoveragePins(pins);
+        closePinPopover();
+        drawMatrix(ctx.state.overviewCoverageScope);
+      } else if (!pinPopover.hidden && openPinScope === scope) {
+        closePinPopover({ restoreFocus: true });
+      } else {
+        openPinMenu(scope, pinBtn);
+      }
       return;
     }
     const button = event.target.closest("[data-coverage-select], [data-coverage-period], [data-coverage-group]")

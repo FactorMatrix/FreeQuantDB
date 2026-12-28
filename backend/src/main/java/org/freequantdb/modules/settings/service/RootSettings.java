@@ -165,9 +165,29 @@ public final class RootSettings {
                 unknown.stream().map(k -> "'" + k + "'").collect(Collectors.joining(", ", "[", "]")));
         for (String key : POSITIVE) checkInteger(updates, key, 1);
         for (String key : NONNEGATIVE) checkInteger(updates, key, 0);
-        for (String key : List.of("discovery", "provider", "auto_seed", "easytier_public_enabled", "legacy_rotation", "auto_upgrade"))
+        for (String key : List.of("discovery", "provider", "auto_seed", "easytier_public_enabled", "legacy_rotation", "auto_upgrade", "ssh_use_agent"))
             if (updates.containsKey(key) && !(updates.get(key) instanceof Boolean))
                 throw new IllegalArgumentException(key + " must be boolean");
+        if (updates.containsKey("execution_mode") && !(updates.get("execution_mode") instanceof String em
+                && Set.of("local", "ssh").contains(em)))
+            throw new IllegalArgumentException("execution_mode must be 'local' or 'ssh'");
+        if (updates.containsKey("ssh_port")) {
+            checkInteger(updates, "ssh_port", 1);
+            if (((Number) updates.get("ssh_port")).intValue() > 65535)
+                throw new IllegalArgumentException("ssh_port must be 1..65535");
+        }
+        if (updates.containsKey("io_concurrency")) {
+            checkInteger(updates, "io_concurrency", 1);
+            if (((Number) updates.get("io_concurrency")).intValue() > 8)
+                throw new IllegalArgumentException("io_concurrency must be 1..8");
+        }
+        for (String key : List.of("ssh_host", "ssh_user", "ssh_key_path", "remote_root", "worker_path", "worker_java_path")) {
+            if (updates.containsKey(key)) {
+                if (!(updates.get(key) instanceof String s) || s.length() > 512
+                        || s.codePoints().anyMatch(Character::isISOControl))
+                    throw new IllegalArgumentException(key + " must be a string without control characters (<= 512 chars)");
+            }
+        }
         if (updates.containsKey("upgrade_channel") && !(updates.get("upgrade_channel") instanceof String ch
                 && Set.of("stable", "beta").contains(ch)))
             throw new IllegalArgumentException("upgrade_channel must be 'stable' or 'beta'");
