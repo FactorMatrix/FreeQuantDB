@@ -1,6 +1,7 @@
 package org.freequantdb.modules.query.vo;
 
 import org.freequantdb.common.SdkOperation;
+import org.freequantdb.modules.catalog.model.CatalogManifest;
 import org.freequantdb.modules.query.model.MarketContract;
 import org.freequantdb.modules.market.service.MarketDefinitions;
 import org.freequantdb.modules.storage.api.DatasetRegistryApi;
@@ -49,23 +50,30 @@ public class MarketRegistryView {
 
     public Contract resolve(Path database, Map<String,Object> index, Map<String,Map<String,String>> patternOverrides) {
         if ("event".equals(index.get("kind"))) return null;
-        String scope = index.get("scope") instanceof String s ? s : null;
-        String dataset = index.get("dataset") instanceof String d && !d.isEmpty() ? d : null;
-        String frequency = index.get("frequency") instanceof String f && !f.isEmpty() ? f : null;
-        if (dataset == null || frequency == null) {
-            var tuple = definitions.legacyMarketTuple(scope);
-            if (tuple == null) return null;
-            dataset = tuple.market() + "/" + tuple.asset() + "/" + tuple.dataType();
-            frequency = tuple.frequency();
+        String scope = CatalogManifest.scopeOf(index);
+        if (scope == null || scope.isBlank()) return null;
+        String db = database.toString();
+        Map<String, Object> body = registry.dataset(db, scope);
+        String dataset = scope;
+        String leaf = null;
+        if (body == null) {
+            int slash = scope.lastIndexOf('/');
+            if (slash <= 0 || slash >= scope.length() - 1) return null;
+            dataset = scope.substring(0, slash);
+            leaf = scope.substring(slash + 1);
+            body = registry.dataset(db, dataset);
         }
-        var body = registry.dataset(database.toString(), dataset);
-        if (body == null || !((List<?>)body.get("frequencies")).contains(frequency)) return null;
-        String market = dataset.substring(0, dataset.lastIndexOf('/'));
+        if (body == null) return null;
+        if (!(body.get("frequencies") instanceof List<?> freqs)) return null;
+        String variantKey = leaf != null ? leaf : (freqs.size() == 1 ? String.valueOf(freqs.get(0)) : null);
+        if (variantKey == null || !freqs.contains(variantKey)) return null;
+        int marketSlash = dataset.lastIndexOf('/');
+        String market = marketSlash > 0 ? dataset.substring(0, marketSlash) : dataset;
         if (!patternOverrides.containsKey(market)) {
-            var local = registry.patterns(database.toString(), dataset);
+            var local = registry.patterns(db, dataset);
             if (local != null) patternOverrides = Map.of(market, local);
         }
-        return contract(body, frequency, index, patternOverrides, false);
+        return contract(body, variantKey, index, patternOverrides, false);
     }
 
     public Contract forSdk(Map<String,Object> body, String frequency, Map<String,Object> index, Map<String,Map<String,String>> overrides) {
@@ -75,18 +83,20 @@ public class MarketRegistryView {
     private Contract contract(Map<String,Object> body, String frequency, Map<String,Object> index,
                               Map<String,Map<String,String>> patternOverrides, boolean sdk) {
         String[] parts = ((String)body.get("id")).split("/");
-        String asset = parts[1];
+        String asset = parts.length > 1 ? parts[1] : parts[0];
         var primary = (Map<String,String>)body.get("fields");
-        var freqs = (List<?>)body.getOrDefault("frequencies", List.of());
-        String current = (String)body.get("active_frequency");
-        if (current == null || current.isEmpty()) current = freqs.isEmpty() ? frequency : String.valueOf(freqs.get(0));
         var perFrequency = (Map<String,Map<String,String>>)body.getOrDefault("frequency_fields", Map.of());
-        var fields = frequency.equals(current) ? primary : perFrequency.getOrDefault(frequency, definitions.columns(frequency, asset, false));
+        var fields = perFrequency.get(frequency);
+        if (fields == null || fields.isEmpty()) {
+            fields = "1d".equals(frequency) && primary != null && !primary.isEmpty()
+                    ? primary
+                    : definitions.columns(frequency, asset, false);
+        }
         var variants = definitions.contractVariants(frequency, asset);
         // JSON object order in the persisted schema is immaterial; contract order is canonical.
         var currentFields = fields;
         var canonical = variants.stream().filter(currentFields::equals).findFirst().orElseThrow(
-                () -> new IllegalArgumentException("Invalid frequency-specific market contract: " + frequency));
+                () -> new IllegalArgumentException("Invalid market contract variant: " + frequency));
         var expected = List.of("instrument", "1d".equals(frequency) ? "trading_date" : "datetime");
         var published = index == null ? List.copyOf(canonical.keySet()) : (List<String>)index.get("fields");
         var keys = index == null ? expected : List.of((String)index.get("instrument_column"), (String)index.get("time_column"));
@@ -100,10 +110,11 @@ public class MarketRegistryView {
             var per = new LinkedHashMap<>(perFrequency);
             per.put(frequency, canonical);
             body.put("frequency_fields", per);
-            if (frequency.equals(current)) body.put("fields",canonical);
+            if ("1d".equals(frequency) || primary == null || primary.equals(currentFields)) body.put("fields", canonical);
         }
+        String patternKey = parts.length > 1 ? parts[0] + "/" + asset : parts[0];
         return new Contract((String) body.get("id"), frequency, body, canonical,
-                patternOverrides.getOrDefault(parts[0]+"/"+asset,definitions.symbolPatterns(parts[0], asset)));
+                patternOverrides.getOrDefault(patternKey, definitions.symbolPatterns(parts[0], asset)));
     }
 
     public Set<String> readableHashes(Map<String,Object> body, String frequency) {

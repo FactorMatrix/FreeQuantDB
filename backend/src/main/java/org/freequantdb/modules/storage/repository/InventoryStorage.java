@@ -2,6 +2,7 @@ package org.freequantdb.modules.storage.repository;
 
 import org.freequantdb.modules.catalog.model.InventoryRevisions;
 import org.freequantdb.modules.storage.api.InventoryWriteApi;
+import org.freequantdb.modules.storage.model.EntryContract;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -32,7 +33,7 @@ public class InventoryStorage implements InventoryWriteApi {
 
     private static Map<String, Object> evidence(Map<String, Object> entry) {
         var result = new LinkedHashMap<String, Object>();
-        result.put("id", entry.get("info_hash"));
+        result.put("id", EntryContract.storageId(entry));
         result.put("key", key(entry));
         result.put("file", entry.get("file"));
         result.put("size", entry.get("size"));
@@ -68,7 +69,7 @@ public class InventoryStorage implements InventoryWriteApi {
         }
         Map<String, Object> prior = null;
         try (var statement = connection.prepareStatement("SELECT body FROM entries WHERE hash=?")) {
-            statement.setObject(1, incoming.get("info_hash"));
+            statement.setObject(1, EntryContract.storageId(incoming));
             try (var rows = statement.executeQuery()) {
                 if (rows.next()) prior = mapper.readValue(rows.getString(1), new TypeReference<>() {});
             }
@@ -100,7 +101,7 @@ public class InventoryStorage implements InventoryWriteApi {
                 "INSERT INTO entries(hash,scope,day,version,body) VALUES(?,?,?,?,?) "
                 + "ON CONFLICT(hash) DO UPDATE SET scope=excluded.scope, day=excluded.day, "
                 + "version=excluded.version, body=excluded.body")) {
-            statement.setObject(1, resolved.get("info_hash"));
+            statement.setObject(1, EntryContract.storageId(resolved));
             statement.setObject(2, key.get(0));
             statement.setObject(3, key.get(1));
             statement.setObject(4, resolution.slot());

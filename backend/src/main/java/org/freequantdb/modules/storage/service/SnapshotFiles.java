@@ -135,8 +135,10 @@ public class SnapshotFiles {
         body.put("new", entry);
         body.put("bt_transfer", btSource != null);
         FileOperations.writeAtomic(journal, mapper.writeValueAsBytes(body), false);
+        boolean skipVisibleRelink = btSource != null && Files.isRegularFile(visible, LinkOption.NOFOLLOW_LINKS)
+                && Files.isSameFile(visible, btSource) && Files.mismatch(source, visible) == -1L;
         try {
-            if (!Files.isRegularFile(visible, LinkOption.NOFOLLOW_LINKS) || !Files.isSameFile(source, visible)) {
+            if (!skipVisibleRelink && (!Files.isRegularFile(visible, LinkOption.NOFOLLOW_LINKS) || !Files.isSameFile(source, visible))) {
                 FileOperations.atomicLink(source, visible, btSource == null);
             }
             if (!record(root, entry, visible, verification, true, verifiedSha256)) {
@@ -440,9 +442,10 @@ public class SnapshotFiles {
     }
 
     private static String identity(Map<String, Object> entry) {
-        if (!(entry.get("info_hash") instanceof String hash) || !hash.matches("[a-f0-9]{40}"))
+        String id = EntryContract.storageId(entry);
+        if (!EntryContract.isValidStorageIdentity(id))
             throw new IllegalArgumentException("Invalid immutable snapshot identity");
-        return hash;
+        return id;
     }
 
     private static Path journal(Path root, String name) throws IOException {

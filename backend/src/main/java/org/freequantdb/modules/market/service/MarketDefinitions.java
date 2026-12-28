@@ -55,32 +55,29 @@ public final class MarketDefinitions {
         return patterns;
     }
 
-    public record MarketTuple(String market, String asset, String dataType, String frequency) {}
-
     /**
-     * Match a catalog scope strictly against built-in registered market contracts.
-     * Returns {@code null} for all arbitrary or third-party dataset paths.
+     * Returns the built-in market asset name when {@code scope} matches a built-in minute-bar
+     * market contract, or {@code null} for all other scopes (including arbitrary third-party
+     * datasets whose path happens to end with {@code /1m}).
      */
-    public MarketTuple legacyMarketTuple(String scope) {
+    private String builtinMinuteAsset(String scope) {
         if (scope == null) return null;
         var parts = scope.split("/", -1);
-        if (parts.length != 4) return null;
+        if (parts.length != 4 || !"1m".equals(parts[3])) return null;
         if (!(markets.get(parts[0]) instanceof Map<?, ?> market)
                 || !(market.get("assets") instanceof Map<?, ?> assets)
                 || !(assets.get(parts[1]) instanceof Map<?, ?> spec)) return null;
         if (!((List<?>) spec.get("data_types")).contains(parts[2])
-                || !((List<?>) spec.get("frequencies")).contains(parts[3])) return null;
-        return new MarketTuple(parts[0], parts[1], parts[2], parts[3]);
+                || !((List<?>) spec.get("frequencies")).contains("1m")) return null;
+        return parts[1];
     }
 
     public boolean usesMinuteIndex(Map<String, Object> index) {
         if ("event".equals(index.get("kind"))) return false;
         String scope = index.get("scope") instanceof String s ? s : null;
-        Object declaredFreq = index.get("frequency");
-        MarketTuple tuple = legacyMarketTuple(scope);
-        String freq = declaredFreq instanceof String f && !f.isEmpty() ? f : (tuple == null ? null : tuple.frequency());
-        if (!"1m".equals(freq) || tuple == null) return false;
-        var variants = contractVariants("1m", tuple.asset());
+        String asset = builtinMinuteAsset(scope);
+        if (asset == null) return false;
+        var variants = contractVariants("1m", asset);
         return variants.stream().anyMatch(shape -> List.copyOf(shape.keySet()).equals(index.get("fields")))
                 && "instrument".equals(index.get("instrument_column")) && "datetime".equals(index.get("time_column"));
     }
@@ -91,15 +88,17 @@ public final class MarketDefinitions {
     }
 
     public Map<String,Object> fieldsFor(Map<String,Object> schema,String dataset,String frequency) {
-        var current = AuditCoverage.map(schema.get("fields"));
-        var selected = new java.util.HashMap<String,Object>();
-        selected.put("active",schema.get("active_frequency"));
-        selected.put("frequencies",schema.get("frequencies"));
-        selected.put("requested",frequency);
-        var fields = frequency.equals(schemaFrequency(selected)) ? current
-                : AuditCoverage.map(AuditCoverage.map(schema.get("frequency_fields")).get(frequency));
-        if (fields.isEmpty()) fields = new java.util.LinkedHashMap<>(columns(frequency,dataset.split("/")[1],false));
-        return fields;
+        var perFreq = AuditCoverage.map(schema.get("frequency_fields"));
+        var resolved = AuditCoverage.map(perFreq.get(frequency));
+        if (resolved.isEmpty() && ("1d".equals(frequency) || perFreq.isEmpty())) {
+            resolved = AuditCoverage.map(schema.get("fields"));
+        }
+        if (resolved.isEmpty()) {
+            String[] parts = dataset.split("/", -1);
+            String asset = parts.length > 1 ? parts[1] : dataset;
+            resolved = new java.util.LinkedHashMap<>(columns(frequency, asset, false));
+        }
+        return resolved;
     }
 
     public Map<String,Object> qualityRequest(Path path,Map<String,Object> entry,Map<String,Object> schema,List<String> plugins,Map<String,Object> contract) {
@@ -183,25 +182,6 @@ public final class MarketDefinitions {
                 items.stream().anyMatch(item -> !(item instanceof String s) || !FREQUENCY.matcher(s).matches()))
             throw new IllegalArgumentException("Invalid frequency");
         return true;
-    }
-
-    @SdkOperation("schema.frequency")
-    public Object schemaFrequency(Map<String, Object> args) {
-        String active = (String) args.get("active");
-        String frequency;
-        if (active != null && !active.isEmpty()) {
-            frequency = active;
-        } else if (args.get("frequencies") instanceof List<?> list && !list.isEmpty() && list.get(0) instanceof String first) {
-            frequency = first;
-        } else if (args.get("requested") instanceof String req && !req.isEmpty()) {
-            frequency = req;
-        } else {
-            throw new IllegalArgumentException("Dataset schema must declare active_frequency or frequencies");
-        }
-        if (args.containsKey("requested") && args.get("requested") != null
-                && !((List<?>) args.get("frequencies")).contains(args.get("requested")))
-            throw new IllegalArgumentException("Frequency not declared in dataset: " + args.get("requested"));
-        return frequency;
     }
 
     public Object schemaMinuteView(Map<String, Object> args) {

@@ -81,11 +81,10 @@ public final class ForegroundTransfer {
             throws IOException, InterruptedException {
         try (var lock = root.lock()) {
             var body = new HashMap<String,Object>();
-            body.put("dataset",options.get("dataset"));
-            body.put("frequency",options.get("frequency"));
-            body.put("start",options.get("start_date"));
-            body.put("end",options.get("end_date"));
-            body.put("require_complete",strict);
+            body.put("scope", options.get("scope"));
+            body.put("start", options.get("start_date"));
+            body.put("end", options.get("end_date"));
+            body.put("require_complete", strict);
             var result = new LinkedHashMap<>((Map<String,Object>)asyncOperations.await(packagePlans.sdkEnqueue(Map.of(
                     "root",root.path(),"default_source",root.defaultSource(),"body",body))).get("value"));
             var ids = (List<String>)result.get("task_ids");

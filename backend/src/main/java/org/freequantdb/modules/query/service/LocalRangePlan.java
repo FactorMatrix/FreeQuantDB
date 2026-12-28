@@ -14,7 +14,6 @@ import org.freequantdb.modules.query.model.MarketContract;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 import org.freequantdb.modules.storage.api.InventoryReadApi;
 import org.freequantdb.modules.storage.api.DatasetRegistryApi;
-import org.freequantdb.modules.storage.service.LocalPackageAdoption;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
@@ -38,11 +37,10 @@ public class LocalRangePlan {
     private final MarketReadService parquet;
     private final AsyncOperations jobs;
     private final ObjectMapper mapper;
-    private final LocalPackageAdoption adoption;
 
     public LocalRangePlan(LocalCatalogFiles catalog, InventoryReadApi inventory, DatasetRegistryApi registry,
                           MarketDefinitions definitions, MarketReadService parquet, AsyncOperations jobs,
-                          ObjectMapper mapper, LocalPackageAdoption adoption) {
+                          ObjectMapper mapper) {
         this.catalog = catalog;
         this.inventory = inventory;
         this.registry = registry;
@@ -50,7 +48,6 @@ public class LocalRangePlan {
         this.parquet = parquet;
         this.jobs = jobs;
         this.mapper = mapper;
-        this.adoption = adoption;
     }
 
     @SdkOperation("query.range_local")
@@ -91,15 +88,26 @@ public class LocalRangePlan {
     @SuppressWarnings("unchecked")
     Map<String, Object> plan(Map<String, Object> args) throws IOException {
         Path root = Path.of((String) args.get("root")).toRealPath();
-        String dataset = (String) args.get("dataset"), frequency = (String) args.get("frequency");
         var bounds = ScopeBounds.resolve(args);
-        String explicitScope = CatalogManifest.scopeOf(args);
-        String scope = explicitScope != null
-                ? explicitScope
-                : (frequency == null || frequency.isEmpty() ? dataset : dataset + "/" + frequency);
+        String scope = CatalogManifest.requireScope(args);
         Object stamp = LocalCatalogFiles.stamp(root);
         var database = LocalFileEvidence.checked(root, ".state/state/index.sqlite3");
-        var schema = (Map<String, Object>) registry.registryDataset(Map.of("path", database.toString(), "id", dataset));
+        String marketVariant = null;
+        var schema = (Map<String, Object>) registry.registryDataset(Map.of("path", database.toString(), "id", scope));
+        if (schema == null) {
+            int slash = scope.lastIndexOf('/');
+            if (slash > 0 && slash < scope.length() - 1) {
+                String parent = scope.substring(0, slash);
+                String leaf = scope.substring(slash + 1);
+                var candidate = (Map<String, Object>) registry.registryDataset(Map.of("path", database.toString(), "id", parent));
+                if (candidate != null && candidate.get("frequencies") instanceof List<?> freqs && freqs.contains(leaf)) {
+                    schema = candidate;
+                    marketVariant = leaf;
+                }
+            }
+        } else if (schema.get("frequencies") instanceof List<?> freqs && freqs.size() == 1) {
+            marketVariant = String.valueOf(freqs.get(0));
+        }
         String startTimeStr = text(args.get("startTime")), endTimeStr = text(args.get("endTime"));
         boolean pureTimeQuery = bounds.first() == null && bounds.last() == null
                 && (startTimeStr != null || endTimeStr != null);
@@ -139,27 +147,27 @@ public class LocalRangePlan {
             ((Map<String, Number>) p.get("daily_rows")).forEach((day, n) -> counts.put(day, n.longValue()));
             packs.add(new RangePlanner.Package(period, text(p.get("info_hash")), ((Number) p.get("size_bytes")).longValue(), counts, sources));
         }
-        var contract = contract(schema, frequency, index);
+        var contract = marketVariant == null ? null : contract(schema, marketVariant, index);
         Set<String> calendar = contract == null ? Set.of() : contract.calendar;
         var provided = index == null ? Map.<String,Object>of() : (Map<String,Object>) index.getOrDefault("provided_range", Map.of());
         String lower = (String) provided.get("start_date"), upper = (String) provided.get("end_date"), latest = (String) range.get(2);
         final var effectiveBounds = bounds;
-        LocalPackageAdoption.BatchResult adopted = adoption == null
-                ? null
-                : adoption.adoptScopeRange(root, scope, effectiveBounds.first(), effectiveBounds.last());
         var state = inventory.marketInventoryByScope(database, scope, effectiveBounds.first(), effectiveBounds.last());
         var releases = new LinkedHashMap<String,RangePlanner.Release>();
         var published = new HashMap<String,String>();
         for (var row : state.published()) {
             var entry = entry(row);
-            releases.put(entry.info_hash(), release(entry, effectiveBounds));
-            published.put(entry.period(), entry.info_hash());
+            String id = entry.storageId();
+            if (id == null) continue;
+            releases.put(id, release(entry, effectiveBounds));
+            published.put(entry.period(), id);
         }
         var candidates = new ArrayList<RangeEvidence.Candidate>();
         var active = new LinkedHashMap<String,Candidate>();
         for (var row : state.active()) {
             var e = entry(row.get("body"));
-            String h = e.info_hash();
+            String h = e.storageId();
+            if (h == null) continue;
             var pack = byPeriod.getOrDefault(e.period(), Map.of());
             active.put(h, new Candidate(e, new RangeEvidence.Stamp(number(row.get("size")), number(row.get("mtime_ns")))));
             releases.computeIfAbsent(h, k -> release(e, effectiveBounds));
@@ -176,7 +184,7 @@ public class LocalRangePlan {
             var children = state.children().stream().map(c -> mapper.convertValue(c, RangeEvidence.Child.class)).toList();
             files.addAll(RangeEvidence.current(new RangeEvidence.History(children, archives)));
         }
-        var observed = observe(root, frequency, contract, bounds, files, active, byPeriod);
+        var observed = observe(root, marketVariant, contract, bounds, files, active, byPeriod);
         var source = Boolean.TRUE.equals(probes.get("source")) ? catalog.source(root, LocalCatalogFiles.indexPath(scope)) : null;
         if (!Objects.equals(stamp, LocalCatalogFiles.stamp(root))) throw new IllegalArgumentException("磁力目录正在更新，请稍后刷新。");
         Set<String> empty = index == null ? Set.of() : CatalogManifest.emptyDays((Map<String,Object>) index.getOrDefault("period_states", Map.of()), bounds.first(), bounds.last());
@@ -185,11 +193,7 @@ public class LocalRangePlan {
         if (!observed.unindexed.isEmpty()) result.put("unindexed",observed.unindexed);
         var periods = (List<String>) result.remove("periods");
         result.put("missing_packages", periods.stream().map(byPeriod::get).toList());
-        result.put("dataset", dataset); result.put("frequency", frequency); result.put("scope", scope); result.put("refresh_source", source);
-        if (adopted != null && !adopted.failures().isEmpty()) {
-            result.put("adoption_failures", adopted.failures().stream()
-                    .map(f -> LocalPackageAdoption.formatFailures(List.of(f))).toList());
-        }
+        result.put("scope", scope); result.put("refresh_source", source);
         return result;
     }
 
@@ -202,7 +206,7 @@ public class LocalRangePlan {
         var digests = new LinkedHashMap<String,String>();
         for (var d : e.trading_days()) if (within(d, bounds)) days.add(d);
         e.daily_sources().forEach((d, h) -> { if (within(d, bounds)) digests.put(d, h); });
-        return new RangePlanner.Release(e.info_hash(), e.period(), days, digests);
+        return new RangePlanner.Release(e.storageId(), e.period(), days, digests);
     }
 
     private static boolean within(String day, ScopeBounds.Bounds limits) {
@@ -211,12 +215,15 @@ public class LocalRangePlan {
 
     public @SuppressWarnings("unchecked")
     Contract contract(Map<String,Object> schema, String frequency, Map<String,Object> index) {
-        if (schema == null || !(schema.get("frequencies") instanceof List<?> freqs) || !freqs.contains(frequency)) return null;
+        if (schema == null || frequency == null || !(schema.get("frequencies") instanceof List<?> freqs) || !freqs.contains(frequency)) return null;
         var declared = (Map<String,String>) schema.get("fields");
-        String active = text(schema.get("active_frequency"));
-        if (active == null) active = freqs.isEmpty() ? frequency : String.valueOf(freqs.get(0));
-        var asset = ((String) schema.get("id")).split("/")[1];
-        var fields = active.equals(frequency) ? declared : ((Map<String,Map<String,String>>) schema.getOrDefault("frequency_fields", Map.of())).get(frequency);
+        String[] parts = ((String) schema.get("id")).split("/", -1);
+        String asset = parts.length > 1 ? parts[1] : parts[0];
+        var perFreq = (Map<String,Map<String,String>>) schema.getOrDefault("frequency_fields", Map.of());
+        var fields = perFreq.get(frequency);
+        if (fields == null || fields.isEmpty()) {
+            fields = "1d".equals(frequency) && declared != null && !declared.isEmpty() ? declared : null;
+        }
         var variants = definitions.contractVariants(frequency, asset);
         if (fields == null) fields = variants.get(0);
         for (var variant : variants) {

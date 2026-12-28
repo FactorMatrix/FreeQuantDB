@@ -153,8 +153,7 @@ final class McpTools {
         var packages = (List<?>) scan.get("packages");
         var criteria = new HashMap<String,Object>();
         criteria.put("packages",packages);
-        criteria.put("dataset",args.get("dataset"));
-        criteria.put("frequency",args.get("frequency"));
+        criteria.put("scope", args.getOrDefault("scope", args.get("dataset")));
         criteria.put("first",day(args.get("start_date")));
         criteria.put("last",day(args.get("end_date")));
         List<Integer> selected = ((List<Integer>) catalogSelection.catalogEntries(criteria));
@@ -171,9 +170,10 @@ final class McpTools {
     }
 
     private Object market(Root root, Map<String,Object> args, boolean load) throws IOException, InterruptedException {
-        String dataset = (String)args.get("dataset");
+        String dataset = args.get("scope") instanceof String s && !s.isBlank() ? s : (String) args.get("dataset");
         var options = new HashMap<String,Object>();
         options.put("dataset", dataset);
+        options.put("scope", dataset);
         options.put("auto", !load || Boolean.TRUE.equals(args.get("auto_download")));
         options.put("partial",args.getOrDefault("allow_partial",false));
         options.put("background",args.getOrDefault("background",false));
@@ -186,8 +186,7 @@ final class McpTools {
         options.put("start",day(args.get("start")));
         options.put("end",day(args.get("end")));
         var request = sdkAliases.resolveRequest(options);
-        options.put("dataset", request.dataset());
-        options.put("frequency", request.frequency());
+        options.put("scope", request.scope());
         options.put("start_date", request.start());
         options.put("end_date", request.end());
         options.put("primary",root.primary());
@@ -212,8 +211,7 @@ final class McpTools {
                 transfer = foreground.download(root,options,strict,timeout);
             } else {
                 var payload = new LinkedHashMap<String,Object>();
-                payload.put("dataset", request.dataset());
-                payload.put("frequency", request.frequency());
+                payload.put("scope", request.scope());
                 payload.put("start", request.start());
                 payload.put("end", request.end());
                 payload.put("require_complete",strict);

@@ -66,7 +66,7 @@ public class FileIntegrityValidator {
             }
         }
         try {
-            FileVerificationResult result = verifyOnce(realRoot, request);
+            FileVerificationResult result = verifyOnce(realRoot, request, false);
             mine.complete(result);
             return result;
         } catch (Throwable error) {
@@ -79,7 +79,14 @@ public class FileIntegrityValidator {
         }
     }
 
-    private FileVerificationResult verifyOnce(Path realRoot, FileVerificationRequest request) throws IOException {
+    private static boolean ctimeOnlyChange(List<Number> before, List<Number> after) {
+        return before != null && after != null && before.size() >= 4 && after.size() >= 4
+                && before.subList(0, 4).equals(after.subList(0, 4))
+                && !before.equals(after);
+    }
+
+    private FileVerificationResult verifyOnce(Path realRoot, FileVerificationRequest request, boolean retried)
+            throws IOException {
         Path data = request.dataFile();
         List<Number> before = LocalFileEvidence.stamp(data);
         if (before == null) {
@@ -126,7 +133,11 @@ public class FileIntegrityValidator {
                 return FileVerificationResult.fail(
                         "file_changed_during_check", changedOrUnreadable.getMessage(), "sha256", null, null, before);
             }
-            if (!before.equals(digested.stamp()) || !before.equals(LocalFileEvidence.stamp(data))) {
+            List<Number> afterSha = LocalFileEvidence.stamp(data);
+            if (!before.equals(digested.stamp()) || !before.equals(afterSha)) {
+                if (!retried && (ctimeOnlyChange(before, digested.stamp()) || ctimeOnlyChange(before, afterSha))) {
+                    return verifyOnce(realRoot, request, true);
+                }
                 return FileVerificationResult.fail(
                         "file_changed_during_check",
                         "File changed while computing SHA-256: " + data.getFileName(),
@@ -177,7 +188,11 @@ public class FileIntegrityValidator {
                                     + ": expected " + expectedId + ", computed " + verifiedInfoHash,
                             "bt_pieces", actualSha256, verifiedInfoHash, before);
                 }
-                if (!before.equals(LocalFileEvidence.stamp(data))) {
+                List<Number> afterBt = LocalFileEvidence.stamp(data);
+                if (!before.equals(afterBt)) {
+                    if (!retried && ctimeOnlyChange(before, afterBt)) {
+                        return verifyOnce(realRoot, request, true);
+                    }
                     return FileVerificationResult.fail(
                             "file_changed_during_check",
                             "File changed while verifying BT identity: " + data.getFileName(),
@@ -199,6 +214,9 @@ public class FileIntegrityValidator {
 
         List<Number> after = LocalFileEvidence.stamp(data);
         if (after == null || !before.equals(after)) {
+            if (!retried && ctimeOnlyChange(before, after)) {
+                return verifyOnce(realRoot, request, true);
+            }
             return FileVerificationResult.fail(
                     "file_changed_during_check",
                     "File changed before verification completed: " + data.getFileName(),

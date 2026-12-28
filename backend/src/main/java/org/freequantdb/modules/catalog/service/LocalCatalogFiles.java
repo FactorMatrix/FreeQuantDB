@@ -137,20 +137,13 @@ public class LocalCatalogFiles {
     }
 
     public Map<String,Object> queryIndex(Path root,String primary,Map<String,Object> args) throws IOException {
-        if (args.get("scope") instanceof String scope && !scope.isBlank()) {
-            var row = index(root, indexPath(scope), primary);
-            if (row == null) throw new IllegalArgumentException("数据集目录中没有 " + scope);
-            return row;
+        String scope = CatalogManifest.scopeOf(args);
+        if (scope == null || scope.isBlank()) {
+            throw new IllegalArgumentException("请指定完整的数据集 scope。");
         }
-        if (args.get("dataset") instanceof String dataset && !dataset.isBlank()) {
-            var direct = index(root, indexPath(dataset), primary);
-            if (direct != null) return direct;
-        }
-        var all = indexes(root,primary,new ArrayList<>());
-        var options = new HashMap<>(args);
-        options.put("indexes",all);
-        var selected = policy.catalogResolve(options);
-        return all.stream().filter(row -> selected.equals(row.get("scope"))).findFirst().orElseThrow();
+        var row = index(root, indexPath(scope), primary);
+        if (row == null) throw new IllegalArgumentException("数据集目录中没有 " + scope);
+        return row;
     }
 
     private record Stamp(Object identity, Object modified, Object changed) {}

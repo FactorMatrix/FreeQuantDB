@@ -98,22 +98,6 @@ class ArchiveRowIndexTest {
     }
 
     @Test
-    void frequencyResolutionDoesNotInspectTradingDateColumn() {
-        var defs = assertDoesNotThrow(() ->
-                new org.freequantdb.modules.market.service.MarketDefinitions(
-                        new com.fasterxml.jackson.databind.ObjectMapper()));
-        assertEquals("1m", defs.schemaFrequency(Map.of(
-                "active", "",
-                "frequencies", List.of("1m", "1d"),
-                "daily", true, // intentionally contradictory legacy hint must be ignored
-                "requested", "1m")));
-        assertEquals("1m", defs.schemaFrequency(Map.of(
-                "active", "1m",
-                "frequencies", List.of("1d", "1m"),
-                "requested", "1m")));
-    }
-
-    @Test
     void returnsNullWhenNeitherRunsNorOrderDeclared() {
         assertNull(ArchiveRowIndex.resolveRowSpans(Map.of("daily_rows", Map.of("2026-12-21", 10)), 10));
         assertEquals("2026-12-21", ArchiveRowIndex.singlePositiveDay(Map.of("2026-12-20", 0, "2026-12-21", 5)));

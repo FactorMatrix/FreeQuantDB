@@ -89,11 +89,7 @@ public class MarketAudit {
 
     public Map<String,Object> check(Path root, String primary, CheckRequest scope) throws IOException {
         var args = scope.options();
-        if (args.get("frequency") == null) {
-            var index = catalogs.queryIndex(root,primary,args);
-            args.put("frequency",index.get("frequency"));
-        }
-        args.put("root",root.toString());
+        args.put("root", root.toString());
         var state = planner.snapshot(args);
         var published = new HashMap<String, Map<String, Object>>();
         var byHash = new HashMap<String, Map<String, Object>>();
@@ -232,8 +228,7 @@ public class MarketAudit {
         state.guard().checked();
         var filters = new LinkedHashMap<String, Object>();
         filters.put("path", state.database().toString());
-        filters.put("dataset", state.dataset());
-        filters.put("frequency", state.frequency());
+        filters.put("scope", state.scope());
         filters.put("first", state.bounds().first());
         filters.put("last", state.bounds().last());
         var local = new ArrayList<Map<String, Object>>();
@@ -242,7 +237,7 @@ public class MarketAudit {
         var request = new HashMap<String, Object>();
         request.put("root", state.root().toString());
         request.put("schema", state.schema());
-        request.put("frequency", state.frequency());
+        request.put("frequency", state.marketVariant());
         request.put("start", state.bounds().first());
         request.put("end", state.bounds().last());
         request.put("published", state.published());
@@ -250,8 +245,7 @@ public class MarketAudit {
         request.put("observed", audit.observations);
         request.put("deep", audit.deep);
         var report = new LinkedHashMap<String, Object>();
-        report.put("dataset", state.dataset());
-        report.put("frequency", state.frequency());
+        report.put("scope", state.scope());
         report.put("start_date", state.bounds().first());
         report.put("end_date", state.bounds().last());
         report.put("deep", audit.deep);

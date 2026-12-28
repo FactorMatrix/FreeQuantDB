@@ -119,14 +119,6 @@ public final class SubscriptionOwner {
 
         private Map<String,Object> save(Map<String,Object> body, String primary) throws IOException {
             var choice = policy.select(body);
-            if (choice.lookupFrequency() != null) {
-                var resolved = catalog.queryIndex(root, primary, Map.of("dataset", choice.lookupFrequency()));
-                var complete = new HashMap<>(choice.body());
-                String resolvedScope = (String) resolved.get("scope");
-                complete.put("scope", resolvedScope);
-                if (resolved.get("frequency") != null) complete.put("frequency", resolved.get("frequency"));
-                choice = policy.select(complete);
-            }
             String id = choice.id();
             if (choice.body().get("source") == null && !"catalog".equals(id)) {
                 String owner = catalog.source(guard.checked(), LocalCatalogFiles.indexPath(id));
@@ -136,15 +128,10 @@ public final class SubscriptionOwner {
             var previous = old == null ? Map.of() : (Map<?,?>)old.get("body");
             var decision = policy.configure(choice, previous, background, System.currentTimeMillis()/1000.0);
             var configured = decision.body();
-            if (!"catalog".equals(id) && old == null && !catalog.hasIndex(root, id, primary)) {
-                String dataset = configured.get("dataset") instanceof String d ? d : id;
-                var schema = (Map<?,?>)registry.registryDataset(databaseArgs(Map.of("id", dataset)));
-                var frequency = configured.get("frequency");
-                boolean registered = schema != null && schema.get("frequencies") instanceof List<?> frequencies
-                        && frequencies.contains(frequency);
-                if (!registered)
-                    throw new IllegalArgumentException(schema == null ? "Unregistered dataset: " + id
-                            : "Frequency not declared in dataset: " + frequency);
+            if (!"catalog".equals(id) && old == null
+                    && !catalog.hasIndex(root, id, primary)
+                    && !registry.hasScope(db, id)) {
+                throw new IllegalArgumentException("Unregistered dataset scope: " + id);
             }
             registry.registrySubscriptionPut(databaseArgs(Map.of("id",id,"body",configured,"next_run",decision.nextRun(),
                     "reset_selection", decision.resetSelection())));

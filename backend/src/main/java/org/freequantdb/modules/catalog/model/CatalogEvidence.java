@@ -123,6 +123,8 @@ public final class CatalogEvidence {
                                 current,
                                 null));
             }
+        } else if (local != null && current == null && Boolean.TRUE.equals(p.get("same_file")) && "available".equals(status)) {
+            version = "current";
         }
         result.put("local_status", status);
         result.put("version_status", version);

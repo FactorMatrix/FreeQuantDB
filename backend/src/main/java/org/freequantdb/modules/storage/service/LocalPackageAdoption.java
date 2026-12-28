@@ -49,6 +49,7 @@ public class LocalPackageAdoption {
             String descriptorPath,
             String period,
             String infoHash,
+            String localHash,
             String reason,
             String detail,
             long durationMs) {
@@ -184,7 +185,7 @@ public class LocalPackageAdoption {
                     descriptor = catalog.visiblePackage(realRoot, descriptorPath);
                 } catch (IOException | IllegalArgumentException e) {
                     failures.add(new PackageOutcome(Status.INVALID, safeScope(descriptorPath), descriptorPath,
-                            periodFromDescriptorPath(descriptorPath), null, "data_invalid", e.getMessage(), 0));
+                            periodFromDescriptorPath(descriptorPath), null, null, "data_invalid", e.getMessage(), 0));
                     continue;
                 }
                 if (descriptor == null) {
@@ -278,12 +279,12 @@ public class LocalPackageAdoption {
             descriptor = catalog.visiblePackage(realRoot, descriptorPath);
         } catch (IOException | IllegalArgumentException e) {
             return new PackageOutcome(Status.INVALID, safeScope(descriptorPath), descriptorPath,
-                    periodFromDescriptorPath(descriptorPath), null, "descriptor_invalid", e.getMessage(),
+                    periodFromDescriptorPath(descriptorPath), null, null, "descriptor_invalid", e.getMessage(),
                     elapsedMs(startNanos));
         }
         if (descriptor == null) {
             return new PackageOutcome(Status.SKIPPED, safeScope(descriptorPath), descriptorPath,
-                    periodFromDescriptorPath(descriptorPath), null, "descriptor_missing", null,
+                    periodFromDescriptorPath(descriptorPath), null, null, "descriptor_missing", null,
                     elapsedMs(startNanos));
         }
 
@@ -305,7 +306,7 @@ public class LocalPackageAdoption {
             if (activeRecord != null) {
                 verificationStorage.invalidateActive(database, scope, dayKey, activeRecord.hash());
             }
-            return new PackageOutcome(Status.MISSING, scope, descriptorPath, period, null,
+            return new PackageOutcome(Status.MISSING, scope, descriptorPath, period, null, null,
                     "local_missing", null, elapsedMs(startNanos));
         }
         long actualSize = before.get(2).longValue();
@@ -318,7 +319,7 @@ public class LocalPackageAdoption {
                 : null;
         boolean hasMagnet = magnet != null;
         if (!hasMagnet && expectedSha256 == null) {
-            return new PackageOutcome(Status.SKIPPED, scope, descriptorPath, period, null,
+            return new PackageOutcome(Status.SKIPPED, scope, descriptorPath, period, null, null,
                     "no_verification_digest", "Descriptor provides neither magnet nor sha256",
                     elapsedMs(startNanos));
         }
@@ -332,23 +333,24 @@ public class LocalPackageAdoption {
                     && expectedSha256.equalsIgnoreCase(activeRecord.sha256())) {
                 expectedId = activeRecord.hash();
             } else {
-                expectedId = expectedSha256.substring(0, 40);
+                expectedId = EntryContract.contentIdentity(expectedSha256);
             }
         } catch (IllegalArgumentException badMagnet) {
-            return new PackageOutcome(Status.INVALID, scope, descriptorPath, period, null,
+            return new PackageOutcome(Status.INVALID, scope, descriptorPath, period, null, null,
                     "invalid_magnet", badMagnet.getMessage(), elapsedMs(startNanos));
         }
+        String btInfoHash = EntryContract.isBtInfoHash(expectedId) ? expectedId : null;
 
         // Fast-path cache check: 0 payload bytes read when SQLite active + expected SHA-256 + immutable snapshot + btmeta match.
         if (isCacheValid(realRoot, data, activeRecord, expectedId, expectedSha256, expectedSize, actualSize, actualMtime, hasMagnet)) {
             cacheHits.incrementAndGet();
-            return new PackageOutcome(Status.CACHED, scope, descriptorPath, period, expectedId,
+            return new PackageOutcome(Status.CACHED, scope, descriptorPath, period, btInfoHash, expectedId,
                     null, null, elapsedMs(startNanos));
         }
 
         // Delegate all size, SHA-256, BT v1 identity/piece, and TOCTOU verification to FileIntegrityValidator.
         FileVerificationResult verified = validator.verify(FileVerificationRequest.full(
-                realRoot, data, expectedId, expectedSha256, expectedSize > 0 ? expectedSize : null, hasMagnet));
+                realRoot, data, btInfoHash, expectedSha256, expectedSize > 0 ? expectedSize : null, hasMagnet));
         if (!verified.valid()) {
             if (!"file_changed_during_check".equals(verified.reason())) {
                 invalidateIfStale(database, scope, dayKey, activeRecord, actualSize, actualMtime, expectedId);
@@ -356,14 +358,14 @@ public class LocalPackageAdoption {
             String reason = "bt_identity_mismatch".equals(verified.reason()) && expectedSha256 == null
                     ? "missing_torrent_metadata"
                     : verified.reason();
-            return new PackageOutcome(Status.INVALID, scope, descriptorPath, period, expectedId,
+            return new PackageOutcome(Status.INVALID, scope, descriptorPath, period, btInfoHash, expectedId,
                     reason, verified.detail(), elapsedMs(startNanos));
         }
 
         // Build canonical scope-keyed inventory entry and atomically activate.
-        Map<String, Object> entry = buildEntry(descriptor);
+        Map<String, Object> entry = buildEntry(descriptor, expectedId);
         if (entry == null) {
-            return new PackageOutcome(Status.SKIPPED, scope, descriptorPath, period, expectedId,
+            return new PackageOutcome(Status.SKIPPED, scope, descriptorPath, period, btInfoHash, expectedId,
                     "no_verification_digest", null, elapsedMs(startNanos));
         }
         // If an older active row pointed to a different hash and the catalog descriptor moved to expectedId,
@@ -373,7 +375,7 @@ public class LocalPackageAdoption {
         }
         String verificationMethod = expectedSha256 != null ? "full" : "bt";
         snapshots.acceptAdopted(realRoot, entry, data, actualSize, hasMagnet, verificationMethod, expectedSha256);
-        return new PackageOutcome(Status.ADOPTED, scope, descriptorPath, period, expectedId,
+        return new PackageOutcome(Status.ADOPTED, scope, descriptorPath, period, btInfoHash, expectedId,
                 null, null, elapsedMs(startNanos));
     }
 
@@ -432,20 +434,24 @@ public class LocalPackageAdoption {
      * market-specific assumptions or BitTorrent module dependencies.
      */
     public static Map<String, Object> buildEntry(Map<String, Object> descriptor) {
+        return buildEntry(descriptor, null);
+    }
+
+    public static Map<String, Object> buildEntry(Map<String, Object> descriptor, String resolvedId) {
         String scope = CatalogManifest.requireScope(descriptor);
         String period = (String) descriptor.get("period");
-        String freq = descriptor.get("frequency") instanceof String f ? f : "";
         String magnet = descriptor.get("magnet") instanceof String m && !m.isBlank() ? m : null;
         String sha256 = descriptor.get("sha256") instanceof String s && !s.isBlank()
                 ? s.toLowerCase(Locale.ROOT)
                 : null;
         if (magnet == null && sha256 == null) return null;
-        String infoHash = magnet != null ? MagnetParser.parse(magnet).identity() : sha256.substring(0, 40);
+        String storageId = resolvedId != null && !resolvedId.isBlank()
+                ? resolvedId
+                : (magnet != null ? MagnetParser.parse(magnet).identity() : EntryContract.contentIdentity(sha256));
+        boolean isBt = EntryContract.isBtInfoHash(storageId);
         var range = CatalogManifest.bounds(period);
         String start = range.start().toString();
         var row = new LinkedHashMap<String, Object>();
-        row.put("dataset", scope);
-        row.put("frequency", freq);
         row.put("scope", scope);
         row.put("period", period);
         row.put("period_kind", range.kind());
@@ -454,7 +460,8 @@ public class LocalPackageAdoption {
         row.put("end_date", range.end().toString());
         row.put("file", "data/" + CatalogManifest.filePath(scope, period));
         row.put("magnet", magnet);
-        row.put("info_hash", infoHash);
+        row.put("info_hash", isBt ? storageId : null);
+        if (!isBt) row.put("local_hash", storageId);
         row.put("size", descriptor.get("size_bytes"));
         row.put("sha256", magnet != null ? null : sha256);
         for (String field : List.of("rows", "symbols", "timezone", "source", "license", "synthetic", "published_at"))
@@ -462,7 +469,7 @@ public class LocalPackageAdoption {
         row.put("schema_version", 2);
         row.put("format_version", 2);
         row.put("version", 1);
-        row.put("torrent_format", "v1");
+        row.put("torrent_format", isBt ? "v1" : null);
         row.put("trading_days", List.of());
         row.put("daily_sources", Map.of());
         row.put("day_groups", Map.of());

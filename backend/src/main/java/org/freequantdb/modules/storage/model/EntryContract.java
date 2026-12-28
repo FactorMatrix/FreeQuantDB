@@ -20,6 +20,32 @@ import java.util.regex.Pattern;
 public class EntryContract {
     private static final Pattern HEX64 = Pattern.compile("[0-9a-f]{64}");
     private static final Pattern HEX40 = Pattern.compile("[0-9a-f]{40}");
+    private static final Pattern CONTENT_ID = Pattern.compile("sha256-[0-9a-f]{64}");
+
+    public static String contentIdentity(String sha256) {
+        if (!hex(HEX64, sha256)) throw new IllegalArgumentException("Invalid SHA-256 digest for content identity");
+        return "sha256-" + sha256;
+    }
+
+    public static boolean isBtInfoHash(Object raw) {
+        return hex(HEX40, raw);
+    }
+
+    public static boolean isContentIdentity(Object raw) {
+        return hex(CONTENT_ID, raw);
+    }
+
+    public static boolean isValidStorageIdentity(Object raw) {
+        return isBtInfoHash(raw) || isContentIdentity(raw);
+    }
+
+    /** Return the canonical storage key: real BT info_hash when present, else explicit local_hash. */
+    public static String storageId(Map<String, Object> entry) {
+        if (entry == null) return null;
+        if (entry.get("info_hash") instanceof String hash && !hash.isBlank()) return hash;
+        if (entry.get("local_hash") instanceof String local && !local.isBlank()) return local;
+        return null;
+    }
 
     private static boolean integer(Object o) {
         return o instanceof Integer || o instanceof Long || o instanceof java.math.BigInteger;
@@ -48,10 +74,12 @@ public class EntryContract {
     }
 
     public static void validate(Map<String, Object> entry, MarketDefinitions definitions, String database) {
-        String dataset = (String)entry.get("dataset");
+        String scope = CatalogManifest.requireScope(entry);
+        String dataset = (String) entry.get("dataset");
         Object frequency = entry.get("frequency");
-        validate(entry, Integer.valueOf(2).equals(entry.get("schema_version")) || definitions.supports(dataset,frequency)
-                || RegistryStorage.declaresFrequency(database,dataset,frequency));
+        validate(entry, Integer.valueOf(2).equals(entry.get("schema_version"))
+                || (dataset != null && frequency != null && definitions.supports(dataset, frequency))
+                || RegistryStorage.hasRegisteredScope(database, scope));
     }
 
     private static void validate(Map<String,Object> entry, boolean supported) {
@@ -105,9 +133,19 @@ public class EntryContract {
                                                 >= 0
                                         && !asDate.isAfter(range.end())),
                 "Invalid market package completion metadata");
-        require(
-                "v1".equals(p.get("torrent_format")) && hex(HEX40, p.get("info_hash")),
-                "Unsupported torrent format/hash");
+        boolean hasMagnet = Boolean.TRUE.equals(p.get("has_magnet"));
+        if (!sparse || hasMagnet) {
+            require(
+                    "v1".equals(p.get("torrent_format")) && hex(HEX40, p.get("info_hash")),
+                    "Unsupported torrent format/hash");
+        } else {
+            boolean preservedBt = "v1".equals(p.get("torrent_format")) && hex(HEX40, p.get("info_hash"));
+            boolean contentOnly = p.get("info_hash") == null
+                    && p.get("torrent_format") == null
+                    && hex(HEX64, p.get("sha256"))
+                    && contentIdentity((String) p.get("sha256")).equals(p.get("local_hash"));
+            require(preservedBt || contentOnly, "Unsupported local package identity");
+        }
         return true;
     }
 

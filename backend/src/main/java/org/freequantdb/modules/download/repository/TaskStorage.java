@@ -304,7 +304,7 @@ public class TaskStorage implements DownloadTaskApi {
         return decisions;
     }
 
-    private record GroupKey(String dataset, String frequency, String month) {}
+    private record GroupKey(String scope, String month) {}
     private static final class Totals {
         int count, subscriptions;
         long size, weight;
@@ -326,8 +326,7 @@ public class TaskStorage implements DownloadTaskApi {
 
         Map<String,Object> report(GroupKey key) {
             var result = new LinkedHashMap<String,Object>();
-            result.put("dataset",key.dataset());
-            result.put("frequency",key.frequency());
+            result.put("scope",key.scope());
             result.put("month",key.month());
             result.put("total",count);
             result.put("subscription_tasks",subscriptions);
@@ -349,9 +348,10 @@ public class TaskStorage implements DownloadTaskApi {
                         SELECT id,updated_at,progress,
                             CASE WHEN status IN (SELECT value FROM json_each(?))
                                 AND id NOT IN (SELECT value FROM json_each(?)) THEN 'paused' ELSE status END AS state,
-                            json_extract(body,'$.entry.scope') AS scope,
-                            json_extract(body,'$.entry.dataset') AS dataset,
-                            json_extract(body,'$.entry.frequency') AS frequency,
+                            COALESCE(NULLIF(json_extract(body,'$.entry.scope'),''),
+                                CASE WHEN json_extract(body,'$.entry.frequency') IS NULL OR json_extract(body,'$.entry.frequency')=''
+                                     THEN json_extract(body,'$.entry.dataset')
+                                     ELSE json_extract(body,'$.entry.dataset') || '/' || json_extract(body,'$.entry.frequency') END) AS scope,
                             json_extract(body,'$.origin') AS origin,
                             coalesce(json_extract(body,'$.entry.size'),json_extract(metrics,'$.native_size')) AS bytes,
                             CASE WHEN json_extract(body,'$.entry.period_kind')='year'
@@ -360,18 +360,16 @@ public class TaskStorage implements DownloadTaskApi {
                         FROM tasks WHERE NOT EXISTS (SELECT 1 FROM hidden_task_history h WHERE h.id=tasks.id)
                     ), selected AS (SELECT * FROM visible WHERE 1
                     """;
-            for (String field : List.of("scope","dataset","frequency","status","exact_month","month")) {
+            for (String field : List.of("scope","status","exact_month","month")) {
                 if (!(filters.get(field) instanceof String value) || value.isEmpty()) continue;
                 sql += switch (field) {
-                    case "scope" -> " AND (scope=? OR (scope IS NULL AND (CASE WHEN frequency IS NULL OR frequency='' THEN dataset ELSE dataset || '/' || frequency END)=?))";
-                    case "dataset" -> " AND dataset=?";
-                    case "frequency" -> " AND frequency=?";
+                    case "scope" -> " AND (scope=? OR scope LIKE ?)";
                     case "status" -> " AND state=?";
                     case "exact_month" -> " AND period=?";
                     default -> " AND instr(period,?)=1";
                 };
                 parameters.add(value);
-                if ("scope".equals(field)) parameters.add(value);
+                if ("scope".equals(field)) parameters.add(value + "/%");
             }
             if ("active".equals(filters.get("status_group"))) {
                 sql += " AND state NOT IN (SELECT value FROM json_each(?))";
@@ -386,16 +384,16 @@ public class TaskStorage implements DownloadTaskApi {
                     , ranked AS (
                         SELECT *, row_number() OVER (ORDER BY updated_at DESC,id) AS position FROM selected
                     )
-                    SELECT dataset, frequency, period, state, count(*) AS amount,
+                    SELECT scope, period, state, count(*) AS amount,
                            sum(origin='subscription') AS subscriptions, count(bytes) AS sized,
                            sum(bytes) AS bytes_total, sum(max(1,bytes)) AS weight,
                            sum(progress) AS fractions, sum(progress * max(1,bytes)) AS weighted
-                    FROM ranked GROUP BY dataset, frequency, period, state ORDER BY min(position)
+                    FROM ranked GROUP BY scope, period, state ORDER BY min(position)
                     """)) {
                 for (int i=0; i<parameters.size(); i++) query.setObject(i+1,parameters.get(i));
                 try (var rows = query.executeQuery()) {
                     while (rows.next()) {
-                        var key = new GroupKey(rows.getString("dataset"), rows.getString("frequency"), rows.getString("period"));
+                        var key = new GroupKey(rows.getString("scope"), rows.getString("period"));
                         groups.computeIfAbsent(key, ignored -> new Totals()).add(rows);
                         int amount = rows.getInt("amount");
                         counts.merge(rows.getString("state"),amount,Integer::sum);
@@ -616,32 +614,32 @@ public class TaskStorage implements DownloadTaskApi {
         return true;
     }
 
-    /** Cancel stale unfinished tasks for the same (dataset, frequency, period) once a newer info_hash completes. */
+    /** Cancel stale unfinished tasks for the same (scope, period) once a newer info_hash completes. */
     private static void cancelSuperseded(Connection connection, String completedId, String now) throws SQLException {
-        String dataset = null, frequency = null, period = null;
+        String scopeExpr = "COALESCE(NULLIF(json_extract(body,'$.entry.scope'),''), "
+                + "CASE WHEN json_extract(body,'$.entry.frequency') IS NULL OR json_extract(body,'$.entry.frequency')='' "
+                + "THEN json_extract(body,'$.entry.dataset') "
+                + "ELSE json_extract(body,'$.entry.dataset') || '/' || json_extract(body,'$.entry.frequency') END)";
+        String scope = null, period = null;
         try (var select = connection.prepareStatement(
-                "SELECT json_extract(body,'$.entry.dataset'), json_extract(body,'$.entry.frequency'), "
-                        + "json_extract(body,'$.entry.period') FROM tasks WHERE id=?")) {
+                "SELECT " + scopeExpr + ", json_extract(body,'$.entry.period') FROM tasks WHERE id=?")) {
             select.setString(1, completedId);
             try (var row = select.executeQuery()) {
                 if (!row.next()) return;
-                dataset = row.getString(1);
-                frequency = row.getString(2);
-                period = row.getString(3);
+                scope = row.getString(1);
+                period = row.getString(2);
             }
         }
-        if (dataset == null || frequency == null || period == null) return;
+        if (scope == null || period == null) return;
         try (var cancel = connection.prepareStatement(
                 "UPDATE tasks SET status='cancelled', reason='superseded', next_retry=NULL, updated_at=? "
                         + "WHERE id<>? AND status IN ('queued','retry_wait','waiting_metadata_peers','waiting_peers') "
-                        + "AND json_extract(body,'$.entry.dataset')=? "
-                        + "AND json_extract(body,'$.entry.frequency')=? "
+                        + "AND " + scopeExpr + "=? "
                         + "AND json_extract(body,'$.entry.period')=?")) {
             cancel.setString(1, now);
             cancel.setString(2, completedId);
-            cancel.setString(3, dataset);
-            cancel.setString(4, frequency);
-            cancel.setString(5, period);
+            cancel.setString(3, scope);
+            cancel.setString(4, period);
             cancel.executeUpdate();
         }
     }

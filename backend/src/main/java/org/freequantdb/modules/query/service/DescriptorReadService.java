@@ -436,7 +436,8 @@ public class DescriptorReadService {
                 throw new IOException("Catalog Parquet paths must be canonical: " + evidence.file());
             Path path = visible;
             if (evidence.identity() != null) {
-                if (!evidence.identity().matches("[0-9a-f]{40}")) throw new IOException("Invalid local package identity");
+                if (!evidence.identity().matches("[0-9a-f]{40}|sha256-[0-9a-f]{64}"))
+                    throw new IOException("Invalid local package identity");
                 path = root.resolve(".state").resolve("history").resolve(evidence.identity()).resolve(visible.getFileName())
                         .toRealPath();
                 if (!path.startsWith(root)) throw new IOException("Parquet history path escapes the data root");

@@ -134,7 +134,7 @@ public final class PackagePlans {
 
     private Map<String,Object> enqueueRange(WorkerRoot guard, String db, Map<String,Object> args) throws IOException {
         var body = (Map<String,Object>) args.get("body");
-        if (!Set.of("dataset","frequency","start","end","require_complete").containsAll(body.keySet()))
+        if (!Set.of("scope","start","end","require_complete").containsAll(body.keySet()))
             throw new IllegalArgumentException("Unexpected download parameters");
         var request = new HashMap<>(body);
         String source = (String)args.getOrDefault("default_source", CatalogLocation.defaultSource());
@@ -175,19 +175,10 @@ public final class PackagePlans {
 
     private Map<String,Object> plan(Context context, Map<String,Object> body) throws IOException {
         Path root = context.guard().checked();
-        var allowed = Set.of("scope","dataset","frequency","start_date","end_date","year","month","granularity","allow_daily_fallback");
+        var allowed = Set.of("scope","start_date","end_date","year","month","granularity","allow_daily_fallback");
         if (!allowed.containsAll(body.keySet())) throw new IllegalArgumentException("Unexpected plan parameters");
-        String scope;
-        if (body.get("scope") instanceof String s && !s.isBlank()) {
-            scope = CatalogManifest.validateScope(s);
-        } else {
-            var index = files.queryIndex(root,(String)context.args().get("primary"),body);
-            scope = CatalogManifest.requireScope(index);
-            if (index.get("frequency") != null && body.get("frequency") == null) body.put("frequency", index.get("frequency"));
-        }
+        String scope = CatalogManifest.requireScope(body);
         body.put("scope", scope);
-        if (body.get("dataset") == null) body.put("dataset", scope);
-        if (body.get("frequency") == null) body.put("frequency", "");
         var scan = context.scan("scope", scope);
         return preview(root, context.db(), body, inspection.inspect(scan));
     }
@@ -237,9 +228,7 @@ public final class PackagePlans {
     private Map<String,Object> preview(Path root, String db, Map<String,Object> body, Map<String,Object> snapshot)
             throws IOException {
         var bounds = ScopeBounds.resolve(body);
-        String dataset = (String)body.get("dataset"), frequency = (String)body.get("frequency");
-        String scope = body.get("scope") instanceof String s && !s.isBlank()
-                ? s : (frequency == null || frequency.isEmpty() ? dataset : dataset + "/" + frequency);
+        String scope = CatalogManifest.requireScope(body);
         var candidates = candidates(scope,bounds,snapshot,false);
         var packages = candidates.packages();
         var selection = periods(body,bounds,packages);
@@ -247,14 +236,27 @@ public final class PackagePlans {
         for (int i : selection.positions()) selected.add(packages.get(i));
         var items = items(root, db, selected);
         var index = candidates.index();
-        var schema = (Map<String,Object>)registry.registryDataset(Map.of("path",db,"id",dataset));
-        var contract = index.isEmpty() ? null : ranges.contract(schema,frequency,index);
+        String marketVariant = null;
+        var schema = (Map<String,Object>)registry.registryDataset(Map.of("path",db,"id",scope));
+        if (schema == null) {
+            int slash = scope.lastIndexOf('/');
+            if (slash > 0 && slash < scope.length() - 1) {
+                String parent = scope.substring(0, slash);
+                String leaf = scope.substring(slash + 1);
+                var parentSchema = (Map<String,Object>)registry.registryDataset(Map.of("path",db,"id",parent));
+                if (parentSchema != null && parentSchema.get("frequencies") instanceof List<?> freqs && freqs.contains(leaf)) {
+                    schema = parentSchema;
+                    marketVariant = leaf;
+                }
+            }
+        } else if (schema.get("frequencies") instanceof List<?> freqs && freqs.size() == 1) {
+            marketVariant = String.valueOf(freqs.get(0));
+        }
+        var contract = index.isEmpty() || marketVariant == null ? null : ranges.contract(schema, marketVariant, index);
         var kinds = new TreeSet<String>();
         packages.forEach(pkg -> kinds.add((String)pkg.get("period_kind")));
         var plan = new LinkedHashMap<String,Object>();
         plan.put("scope",scope);
-        plan.put("dataset",dataset);
-        plan.put("frequency",frequency);
         plan.put("start_date",bounds.first());
         plan.put("end_date",bounds.last());
         plan.put("items",items);

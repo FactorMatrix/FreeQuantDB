@@ -70,8 +70,8 @@ public class MaintenancePlan {
             WorkerRoot guard,
             Path root,
             Path database,
-            String dataset,
-            String frequency,
+            String scope,
+            String marketVariant,
             ScopeBounds.Bounds bounds,
             Map<String, Object> schema,
             List<Map<String, Object>> published,
@@ -82,16 +82,26 @@ public class MaintenancePlan {
         Path root = Path.of((String) args.get("root")).toRealPath();
         WorkerRoot guard = WorkerRoot.forNativeSession(root);
         Path database = LocalFileEvidence.checked(root, ".state/state/index.sqlite3");
-        String dataset = (String) args.get("dataset"), frequency = (String) args.get("frequency");
-        var schema =
-                map(
-                        registry.registryDataset(Map.of("id", dataset, "path", database.toString())));
-        if (schema.isEmpty())
-            throw new IllegalArgumentException("Unregistered dataset: " + dataset);
-        var range = new LinkedHashMap<>(args);
-        range.put("frequencies", schema.get("frequencies"));
-        var bounds = (ScopeBounds.Bounds) selection.indexBounds(range);
         String scope = org.freequantdb.modules.catalog.model.CatalogManifest.requireScope(args);
+        String marketVariant = null;
+        var schema = map(registry.registryDataset(Map.of("id", scope, "path", database.toString())));
+        if (schema.isEmpty()) {
+            int slash = scope.lastIndexOf('/');
+            if (slash > 0 && slash < scope.length() - 1) {
+                String parent = scope.substring(0, slash);
+                String leaf = scope.substring(slash + 1);
+                var candidate = map(registry.registryDataset(Map.of("id", parent, "path", database.toString())));
+                if (!candidate.isEmpty() && candidate.get("frequencies") instanceof List<?> freqs && freqs.contains(leaf)) {
+                    schema = candidate;
+                    marketVariant = leaf;
+                }
+            }
+        } else if (schema.get("frequencies") instanceof List<?> freqs && freqs.size() == 1) {
+            marketVariant = String.valueOf(freqs.get(0));
+        }
+        if (schema.isEmpty())
+            throw new IllegalArgumentException("Unregistered dataset scope: " + scope);
+        var bounds = (ScopeBounds.Bounds) selection.indexBounds(args);
         var snapshot =
                 inventory.marketInventoryByScope(
                         database, scope, bounds.first(), bounds.last(), true, true);
@@ -125,8 +135,8 @@ public class MaintenancePlan {
                 guard,
                 guard.checked(),
                 database,
-                dataset,
-                frequency,
+                scope,
+                marketVariant,
                 bounds,
                 schema,
                 snapshot.published(),
@@ -178,7 +188,7 @@ public class MaintenancePlan {
         range.put("end", s.bounds.last());
         range.put("year", args.get("year") != null);
         range.put("month", args.get("month") != null);
-        range.put("calendar", map(s.schema.get("calendars")).getOrDefault(s.frequency, List.of()));
+        range.put("calendar", s.marketVariant == null ? List.of() : map(s.schema.get("calendars")).getOrDefault(s.marketVariant, List.of()));
         range.put("granularity", args.get("granularity"));
         range.put("fallback", args.getOrDefault("allow_daily_fallback", false));
         var scoped = new LinkedHashMap<>(map(planner.queryPackagerange(range)));
@@ -236,8 +246,7 @@ public class MaintenancePlan {
             if (stale.contains(index)) stalePackages.add(entries.get(index));
         }
         planned.put("stale_packages", stalePackages);
-        planned.put("dataset", s.dataset);
-        planned.put("frequency", s.frequency);
+        planned.put("scope", s.scope);
         planned.put("start_date", s.bounds.first());
         planned.put("end_date", s.bounds.last());
         planned.putAll(scoped);

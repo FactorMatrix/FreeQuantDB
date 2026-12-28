@@ -13,7 +13,7 @@ import java.util.Map;
  * External modules must depend on this interface instead of {@code modules.storage.repository}.
  */
 public interface DatasetRegistryApi {
-    boolean isFrequencyDeclared(String database, String dataset, Object frequency);
+    boolean hasScope(String database, String scope);
     void installDefaults(String path);
     Map<String, String> patterns(String database, String id);
     Map<String, Object> dataset(String database, String id);

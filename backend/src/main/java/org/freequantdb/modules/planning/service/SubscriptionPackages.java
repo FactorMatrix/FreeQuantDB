@@ -110,7 +110,6 @@ public class SubscriptionPackages {
         String last = selected.stream().map(p -> (String)p.get("end_date")).max(String::compareTo).orElseThrow();
         if (bounds.first() != null && bounds.first().compareTo(first) > 0) first = bounds.first();
         if (bounds.last() != null && bounds.last().compareTo(last) < 0) last = bounds.last();
-        String frequency = index.get("frequency") instanceof String f ? f : "";
         String scope = org.freequantdb.modules.catalog.model.CatalogManifest.requireScope(index);
         var rows = (List<Map<String,Object>>)inventory.inventoryActive(Map.of("path",db(root),
                 "scope",scope,"first",first,"last",last));
@@ -119,7 +118,8 @@ public class SubscriptionPackages {
         var verified = new LinkedHashMap<String,Verified>();
         for (var row : rows) {
             var entry = mapper.readValue((String)row.get("body"),new TypeReference<Map<String,Object>>() {});
-            String file = (String)entry.get("file"), id = (String)entry.get("info_hash");
+            String file = (String)entry.get("file");
+            String id = entry.get("info_hash") instanceof String h && !h.isBlank() ? h : (String)entry.get("local_hash");
             local.put(file,id);
             if (!(row.get("size") instanceof Number length) || !(row.get("mtime_ns") instanceof Number modified)
                     || entry.get("size") instanceof Number declared && declared.longValue() != length.longValue()) continue;
@@ -128,9 +128,23 @@ public class SubscriptionPackages {
                 if (candidate.same(candidate.file)) verified.put(id,candidate);
             } catch (NoSuchFileException missing) { /* A missing local package provides no coverage. */ }
         }
-        String datasetId = index.get("dataset") instanceof String d && !d.isBlank() ? d : scope;
-        var schema = (Map<String,Object>)registry.registryDataset(Map.of("path",db(root),"id",datasetId));
-        var contract = ranges.contract(schema,frequency,index);
+        String marketVariant = null;
+        var schema = (Map<String,Object>)registry.registryDataset(Map.of("path",db(root),"id",scope));
+        if (schema == null) {
+            int slash = scope.lastIndexOf('/');
+            if (slash > 0 && slash < scope.length() - 1) {
+                String parent = scope.substring(0, slash);
+                String leaf = scope.substring(slash + 1);
+                var parentSchema = (Map<String,Object>)registry.registryDataset(Map.of("path",db(root),"id",parent));
+                if (parentSchema != null && parentSchema.get("frequencies") instanceof List<?> freqs && freqs.contains(leaf)) {
+                    schema = parentSchema;
+                    marketVariant = leaf;
+                }
+            }
+        } else if (schema.get("frequencies") instanceof List<?> freqs && freqs.size() == 1) {
+            marketVariant = String.valueOf(freqs.get(0));
+        }
+        var contract = marketVariant == null ? null : ranges.contract(schema, marketVariant, index);
         var proof = enrollment.proof(bounds, selected, verified.keySet(), local,
                 previous == null ? Map.of() : previous, contract != null);
         var wanted = proof.wanted();
@@ -143,9 +157,10 @@ public class SubscriptionPackages {
                 String found = wanted.ceiling(start);
                 if (found == null || found.compareTo(end) > 0) continue;
                 try {
-                    var history = LocalFileEvidence.readable(root,".state/history/" + entry.get("info_hash") + "/" + Path.of((String)entry.get("file")).getFileName());
+                    String storageId = entry.get("info_hash") instanceof String h && !h.isBlank() ? h : (String)entry.get("local_hash");
+                    var history = LocalFileEvidence.readable(root,".state/history/" + storageId + "/" + Path.of((String)entry.get("file")).getFileName());
                     if (!candidate.same(history) || !candidate.same(candidate.file)) continue;
-                    var evidence = parquet.groups(new MarketReadService.GroupsRequest(history.toString(),contract.fields(),contract.timezone(),frequency,start,end,start,end));
+                    var evidence = parquet.groups(new MarketReadService.GroupsRequest(history.toString(),contract.fields(),contract.timezone(),marketVariant,start,end,start,end));
                     if (evidence.get("groups") instanceof Map<?,?> dates && candidate.same(history) && candidate.same(candidate.file))
                         covered.addAll((Set<String>)dates.keySet());
                 } catch (IOException | IllegalArgumentException unavailable) { /* Unreadable files cannot prove coverage. */ }

@@ -36,7 +36,7 @@ class TaskPageTest {
             }
             return true;
         });
-        var page = tasks.page(path, List.of("id2"), Map.of("month","2025","frequency","custom"), 1, 1);
+        var page = tasks.page(path, List.of("id2"), Map.of("month","2025","scope","synthetic/custom"), 1, 1);
         assertEquals(3, page.total());
         assertEquals("id2",page.rows().get(0).get("id"));
         assertEquals(Map.of("paused",1,"queued",1,"complete",1),page.counts());
@@ -45,7 +45,7 @@ class TaskPageTest {
         assertEquals(1, paused.total());
         assertEquals("id3",paused.rows().get(0).get("id"));
         assertEquals(2,tasks.page(path,List.of(),Map.of("status_group","active"),9,1).total());
-        assertEquals(0,tasks.page(path,List.of(),Map.of("dataset","unknown"),0,1).total());
+        assertEquals(0,tasks.page(path,List.of(),Map.of("scope","unknown"),0,1).total());
 
         // Two completed rows in one SQL group. A missing size falls back to mean progress.
         SqliteAccess.transaction(path,false, db -> {

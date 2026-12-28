@@ -31,8 +31,8 @@ public class RegistryStorage implements DatasetRegistryApi {
     }
 
     @Override
-    public boolean isFrequencyDeclared(String database, String dataset, Object frequency) {
-        return declaresFrequency(database, dataset, frequency);
+    public boolean hasScope(String database, String scope) {
+        return hasRegisteredScope(database, scope);
     }
 
     @Override
@@ -41,14 +41,30 @@ public class RegistryStorage implements DatasetRegistryApi {
         return packageSelectionPut(connection, id, packages, jsonMapper);
     }
 
-    /** Custom markets can be registered by the SDK independently of the built-in definitions. */
-    public static boolean declaresFrequency(String database, String dataset, Object frequency) {
-        return Boolean.TRUE.equals(SqliteAccess.transaction(database,true,connection -> {
-            try (var statement = connection.prepareStatement(
+    /**
+     * Check whether {@code scope} is registered in SQLite either directly by full scope ID or
+     * via a parent market contract declaring the trailing segment.
+     */
+    public static boolean hasRegisteredScope(String database, String scope) {
+        if (scope == null || scope.isBlank()) return false;
+        return Boolean.TRUE.equals(SqliteAccess.transaction(database, true, connection -> {
+            try (var direct = connection.prepareStatement("SELECT 1 FROM datasets WHERE id=? LIMIT 1")) {
+                direct.setString(1, scope);
+                try (var rows = direct.executeQuery()) {
+                    if (rows.next()) return true;
+                }
+            }
+            int slash = scope.lastIndexOf('/');
+            if (slash <= 0 || slash >= scope.length() - 1) return false;
+            String parent = scope.substring(0, slash);
+            String leaf = scope.substring(slash + 1);
+            try (var nested = connection.prepareStatement(
                     "SELECT 1 FROM datasets d, json_each(d.body,'$.frequencies') f WHERE d.id=? AND f.value=? LIMIT 1")) {
-                statement.setString(1,dataset);
-                statement.setObject(2,frequency);
-                try (var rows = statement.executeQuery()) { return rows.next(); }
+                nested.setString(1, parent);
+                nested.setString(2, leaf);
+                try (var rows = nested.executeQuery()) {
+                    return rows.next();
+                }
             }
         }));
     }
@@ -265,10 +281,19 @@ public class RegistryStorage implements DatasetRegistryApi {
         return true;
     }
 
+    @SuppressWarnings("unchecked")
     private Map<String, Object> row(java.sql.ResultSet rows) throws SQLException, JsonProcessingException {
         var result = new LinkedHashMap<String, Object>();
-        result.put("id", rows.getObject("id"));
-        result.put("body", mapper.readValue(rows.getString("body"), Object.class));
+        Object id = rows.getObject("id");
+        Object parsedBody = mapper.readValue(rows.getString("body"), Object.class);
+        if (parsedBody instanceof Map<?, ?> raw && id instanceof String scope && !"catalog".equals(scope)
+                && raw.get("scope") == null) {
+            var migrated = new LinkedHashMap<String, Object>((Map<String, Object>) raw);
+            migrated.put("scope", scope);
+            parsedBody = migrated;
+        }
+        result.put("id", id);
+        result.put("body", parsedBody);
         result.put("next_run", rows.getObject("next_run"));
         return result;
     }

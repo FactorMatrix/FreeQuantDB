@@ -91,7 +91,7 @@ class ScopeIdentityRegressionTest {
         // Verify missing scope is strictly rejected everywhere in generic layers.
         assertThrows(IllegalArgumentException.class,
                 () -> CatalogManifest.requireScope(Map.of("dataset", "cn/etf/base", "frequency", "1d")));
-        var missingScopeEntry = new LinkedHashMap<>(MagnetEntries.forScope("cn/etf/base/1d", "20261201", "magnet:?xt=urn:btih:" + "a".repeat(40), "1d"));
+        var missingScopeEntry = new LinkedHashMap<>(MagnetEntries.forScope("cn/etf/base/1d", "20261201", "magnet:?xt=urn:btih:" + "a".repeat(40)));
         missingScopeEntry.remove("scope");
         assertThrows(IllegalArgumentException.class, () -> EntryContract.validateMagnet(missingScopeEntry));
         assertThrows(IllegalArgumentException.class, () -> SnapshotFiles.immutable(dir, missingScopeEntry));

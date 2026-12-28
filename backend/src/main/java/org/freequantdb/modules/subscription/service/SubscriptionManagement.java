@@ -24,18 +24,18 @@ import org.springframework.stereotype.Service;
 public class SubscriptionManagement {
     private static final int DEFAULT_INTERVAL = 3 * 60 * 60;
     private static final List<String> SELECTION = List.of(
-            "dataset", "frequency", "source", "download", "start_date", "end_date",
+            "scope", "source", "download", "start_date", "end_date",
             "year", "month", "granularity", "allow_daily_fallback");
     private static final List<String> OUTCOME = List.of("last_check", "last_result", "last_error");
     private static final Set<String> SCHEDULE = Set.of("interval", "at", "timezone", "enabled");
     private static final List<String> SCOPED = List.of(
-            "dataset", "frequency", "start_date", "end_date", "year", "month", "granularity", "allow_daily_fallback");
+            "scope", "start_date", "end_date", "year", "month", "granularity", "allow_daily_fallback");
     private static final Set<String> GRANULARITIES = Set.of("auto", "day", "month", "year");
     private static final Set<String> TIMEZONES = ZoneId.getAvailableZoneIds();
     private static final Pattern LOCAL_TIME = Pattern.compile(
             "T?([0-9]{2})(?:(:?)([0-9]{2})(?:\\2([0-9]{2}))?)?(?:[.,]([0-9]+))?");
 
-    record Selection(String id, String lookupFrequency, Map<String,Object> body) {}
+    record Selection(String id, Map<String,Object> body) {}
     record Configuration(Map<String,Object> body, double nextRun, boolean resetSelection, boolean resume) {}
     record Download(String id, int offset, Map<String,Object> body) {}
     record Checks(int count, List<Download> downloads) {}
@@ -67,56 +67,43 @@ public class SubscriptionManagement {
 
     private static boolean downloads(Map<String, Object> body) {
         return Boolean.TRUE.equals(body.get("download"))
-                && ((body.get("scope") instanceof String s && !s.isEmpty())
-                        || (body.get("dataset") instanceof String name && !name.isEmpty()));
+                && body.get("scope") instanceof String s && !s.isEmpty();
     }
 
     Selection select(Map<String, Object> options) {
+        if (options.get("frequency") != null && !"".equals(options.get("frequency"))) {
+            throw new IllegalArgumentException("Subscriptions use canonical scope instead of frequency");
+        }
         Map<String, Object> body = new LinkedHashMap<>();
         options.forEach((key, value) -> {
-            if ("scope".equals(key) || SELECTION.contains(key) || SCHEDULE.contains(key)) body.put(key, value);
+            if (SELECTION.contains(key) || SCHEDULE.contains(key)) body.put(key, value);
         });
         if (!body.containsKey("enabled")) body.put("enabled", true);
         if (!body.containsKey("download")) body.put("download", false);
         if (!(body.get("enabled") instanceof Boolean) || !(body.get("download") instanceof Boolean)) {
             throw new IllegalArgumentException("Subscription enabled and download settings must be boolean");
         }
-        if (body.get("scope") instanceof String rawScope && !rawScope.isBlank()) {
-            String valid = org.freequantdb.modules.catalog.model.CatalogManifest.validateScope(rawScope);
-            body.put("scope", valid);
-            ScopeBounds.resolve(body);
-            Object granularity = body.get("granularity");
-            if ((granularity != null && !GRANULARITIES.contains(granularity))
-                    || !(body.getOrDefault("allow_daily_fallback", false) instanceof Boolean)) {
-                throw new IllegalArgumentException("Invalid download granularity or daily fallback option");
-            }
-            return new Selection(valid, null, body);
+        Object rawScope = body.get("scope");
+        if (rawScope == null && options.get("dataset") != null) {
+            rawScope = options.get("dataset");
         }
-        Object dataset = body.get("dataset");
-        if (dataset != null && !(dataset instanceof String)) {
+        if (rawScope != null && !(rawScope instanceof String)) {
             throw new IllegalArgumentException("A subscription requires a dataset scope");
         }
-        if (dataset == null || "".equals(dataset)) {
+        if (rawScope == null || ((String) rawScope).isBlank()) {
             SCOPED.forEach(body::remove);
             body.put("download", false);
-            return new Selection("catalog", null, body);
+            return new Selection("catalog", body);
         }
-        Object frequency = body.get("frequency");
-        if (frequency == null) {
-            return new Selection(null, (String) dataset, body);
-        }
-        if (!(frequency instanceof String name) || name.isBlank() || name.contains("/"))
-            throw new IllegalArgumentException("Invalid subscription frequency");
+        String valid = org.freequantdb.modules.catalog.model.CatalogManifest.validateScope((String) rawScope);
+        body.put("scope", valid);
         ScopeBounds.resolve(body);
         Object granularity = body.get("granularity");
         if ((granularity != null && !GRANULARITIES.contains(granularity))
                 || !(body.getOrDefault("allow_daily_fallback", false) instanceof Boolean)) {
             throw new IllegalArgumentException("Invalid download granularity or daily fallback option");
         }
-        String valid = org.freequantdb.modules.catalog.model.CatalogManifest.validateScope(
-                name.isEmpty() ? dataset : dataset + "/" + name);
-        body.put("scope", valid);
-        return new Selection(valid, null, body);
+        return new Selection(valid, body);
     }
 
     public Inputs inputs(List<Map<String,Object>> rows, Set<String> pending) {

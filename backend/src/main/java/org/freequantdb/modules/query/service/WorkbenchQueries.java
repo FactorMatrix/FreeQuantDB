@@ -95,7 +95,6 @@ public class WorkbenchQueries {
         Object timezone;
         boolean supported, timeFilter;
         String scope = CatalogManifest.requireScope(index);
-        String qFreq = index.get("frequency") instanceof String f ? f : "";
         if (contract != null) {
             fields = contract.fields();
             timezone = contract.timezone();
@@ -276,7 +275,9 @@ public class WorkbenchQueries {
         if (declared.instrument() != null && !declared.instrument().isEmpty()) keys.add(declared.instrument());
         if (declared.time() != null && !declared.time().isEmpty()) keys.add(declared.time());
         select.put("keys", keys);
-        select.put("frequency", contract != null ? contract.frequency() : index.get("frequency"));
+        if (contract != null) {
+            select.put("frequency", contract.frequency());
+        }
         select.put("instruments", all ? null : args.get("instruments"));
         select.put("fields", args.get("fields"));
         select.put("adjust", args.getOrDefault("adjust_type", "none"));
@@ -437,7 +438,8 @@ public class WorkbenchQueries {
                         pack = new LinkedHashMap<>(pack);
                         pack.put("local_status", "available");
                         pack.put("version_status", "current");
-                        if (outcome.infoHash() != null) pack.put("local_hash", outcome.infoHash());
+                        if (outcome.localHash() != null) pack.put("local_hash", outcome.localHash());
+                        if (outcome.infoHash() != null) pack.put("info_hash", outcome.infoHash());
                     }
                 } catch (IOException ignored) {
                     // Fall through to unavailable reporting below.

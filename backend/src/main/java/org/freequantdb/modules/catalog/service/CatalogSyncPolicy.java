@@ -24,25 +24,13 @@ public class CatalogSyncPolicy {
 
     @SdkOperation("catalog.resolve")
     public Object catalogResolve(Map<String, Object> a) {
-        Object requestedScope = a.get("scope");
-        Object requestedPrefix = a.get("dataset");
+        String requestedScope = CatalogManifest.scopeOf(a);
+        require(requestedScope != null && !requestedScope.isBlank(), "当前目录没有符合条件的数据集，请指定完整的 scope。");
         var scopes =
                 CatalogPresentation.objects(a, "indexes").stream()
-                        .filter(
-                                i ->
-                                        requestedScope == null
-                                                || requestedScope.equals(i.get("scope")))
-                        .filter(
-                                i -> {
-                                    if (requestedPrefix == null) return true;
-                                    String scope = (String) i.get("scope");
-                                    return requestedPrefix.equals(scope)
-                                            || requestedPrefix.equals(i.get("dataset"))
-                                            || (scope != null && scope.startsWith(requestedPrefix + "/"));
-                                })
+                        .filter(i -> requestedScope.equals(i.get("scope")))
                         .toList();
         require(!scopes.isEmpty(), "当前目录没有符合条件的数据集，请指定完整的 scope。");
-        require(scopes.size() == 1, "目录有多个匹配的数据集，请选择明确的 scope。");
         return scopes.get(0).get("scope");
     }
 

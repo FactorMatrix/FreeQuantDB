@@ -58,7 +58,7 @@ public class CatalogSelection {
         var current = new LinkedHashMap<String, Object>();
         current.put("name", a.get("dataset"));
         for (String k :
-                List.of("name", "kind", "frequency", "period_states", "provided_range"))
+                List.of("name", "kind", "period_states", "provided_range"))
             if (original.containsKey(k)) current.put(k, original.get(k));
         current.putAll(CatalogPresentation.object(a, "proposal"));
         return current;

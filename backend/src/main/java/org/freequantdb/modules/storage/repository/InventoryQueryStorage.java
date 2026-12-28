@@ -315,13 +315,9 @@ public class InventoryQueryStorage implements InventoryReadApi, ValidationInvent
         var values = new ArrayList<Object>();
         String reqScope = args.get("scope") instanceof String s && !s.isEmpty() ? s : null;
         String reqPrefix = args.get("dataset") instanceof String d && !d.isEmpty() ? d : null;
-        String reqFreq = args.get("frequency") instanceof String f && !f.isEmpty() ? f : null;
         if (reqScope != null) {
             sql.append(" AND scope=?");
             values.add(reqScope);
-        } else if (reqPrefix != null && reqFreq != null) {
-            sql.append(" AND scope=?");
-            values.add(reqPrefix + "/" + reqFreq);
         } else if (reqPrefix != null) {
             sql.append(" AND (scope=? OR scope LIKE ?)");
             values.add(reqPrefix);
@@ -426,17 +422,10 @@ public class InventoryQueryStorage implements InventoryReadApi, ValidationInvent
         if (args.get("scope") instanceof String scope && !scope.isEmpty()) {
             sql.append(" AND a.scope=?");
             parameters.add(scope);
-        } else {
-            String reqDataset = args.get("dataset") instanceof String d && !d.isEmpty() ? d : null;
-            String reqFreq = args.get("frequency") instanceof String f && !f.isEmpty() ? f : null;
-            if (reqDataset != null && reqFreq != null) {
-                sql.append(" AND a.scope=?");
-                parameters.add(reqDataset + "/" + reqFreq);
-            } else if (reqDataset != null) {
-                sql.append(" AND (a.scope=? OR a.scope LIKE ?)");
-                parameters.add(reqDataset);
-                parameters.add(reqDataset + "/%");
-            }
+        } else if (args.get("dataset") instanceof String reqDataset && !reqDataset.isEmpty()) {
+            sql.append(" AND (a.scope=? OR a.scope LIKE ?)");
+            parameters.add(reqDataset);
+            parameters.add(reqDataset + "/%");
         }
         if (args.get("day") instanceof String day && !day.isEmpty()) {
             sql.append(" AND a.day=?");

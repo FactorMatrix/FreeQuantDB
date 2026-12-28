@@ -43,9 +43,10 @@ public final class SdkAliases {
     public SdkRequests.Window resolveRequest(Map<String,Object> args) {
         try {
             Path root = Path.of((String)args.get("root")).toRealPath();
-            String dataset = (String)args.get("dataset");
-            var alias = lookup(root, dataset);
-            String scope = alias == null ? dataset : alias.scope();
+            String raw = args.get("scope") instanceof String s && !s.isBlank()
+                    ? s : (String) args.get("dataset");
+            var alias = lookup(root, raw);
+            String scope = alias == null ? raw : alias.scope();
             return SdkRequests.request(scope, (String)args.get("start"), (String)args.get("end"));
         } catch (IOException error) { throw new UncheckedIOException(error); }
     }
@@ -54,16 +55,11 @@ public final class SdkAliases {
     public String schemaId(Map<String,Object> args) {
         try {
             Path root = Path.of((String)args.get("root")).toRealPath();
-            String id = (String)args.get("dataset");
+            String id = args.get("scope") instanceof String s && !s.isBlank()
+                    ? s : (String) args.get("dataset");
             var alias = lookup(root, id);
-            if (alias == null) return id;
-            return registered(root, alias.dataset(), alias.frequency()) ? alias.dataset() : alias.scope();
+            return alias == null ? id : alias.scope();
         } catch (IOException error) { throw new UncheckedIOException(error); }
-    }
-
-    private boolean registered(Path root, String id, String frequency) throws IOException {
-        var db = LocalFileEvidence.checked(root,".state/state/index.sqlite3");
-        return registry.isFrequencyDeclared(db.toString(), id, frequency);
     }
 
     private static Path aliasFile(Path root) throws IOException {
@@ -82,27 +78,17 @@ public final class SdkAliases {
         }
     }
 
-    @SuppressWarnings("unchecked")
     private Alias register(Path root, Path file, Map<String,Object> args) throws IOException {
         String name = SdkRequests.aliasName(args.get("name"));
         var guard = new WorkerRoot(root);
         var db = LocalFileEvidence.checked(root, ".state/state/index.sqlite3");
-        String rawDataset = (String) args.get("dataset");
-        String rawFreq = args.get("frequency") instanceof String f ? f : "";
-        String targetScope = args.get("scope") instanceof String s && !s.isBlank()
-                ? s : (rawFreq.isEmpty() ? rawDataset : rawDataset + "/" + rawFreq);
-        var validScope = org.freequantdb.modules.catalog.model.CatalogManifest.validateScope(targetScope);
-        boolean existsInCatalog = catalog.descendantScopes(root, validScope).contains(validScope);
-        var schema = (Map<String,Object>) registry.registryDataset(Map.of("path", db.toString(), "id", rawDataset != null ? rawDataset : validScope));
-        boolean existsInRegistry = schema != null
-                && (rawFreq.isEmpty()
-                    || (schema.get("frequencies") instanceof List<?> declared && declared.contains(rawFreq)));
+        String validScope = org.freequantdb.modules.catalog.model.CatalogManifest.requireScope(args);
+        boolean existsInCatalog = catalog.hasIndex(root, validScope, null);
+        boolean existsInRegistry = registry.hasScope(db.toString(), validScope);
         if (!existsInCatalog && !existsInRegistry) {
-            throw new IllegalArgumentException(schema == null
-                    ? "Unregistered dataset: " + validScope
-                    : "Alias target scope is not declared by its dataset: " + validScope);
+            throw new IllegalArgumentException("Unregistered dataset scope: " + validScope);
         }
-        var target = new Alias(rawDataset != null && !rawDataset.isBlank() ? rawDataset : validScope, rawFreq);
+        var target = new Alias(validScope);
         try (var ignored = RootFileLock.acquire(LocalFileEvidence.checked(root, ".state/state/query-aliases.json.lock"))) {
             guard.checked();
             var aliases = read(file);
