@@ -1,5 +1,5 @@
 import { renderMarkup } from "../vue-workbench.js";
-import { $, bytes, esc, label, num, pill, rate, reasonText, scopeLabel, table } from "../ui.js";
+import { $, bytes, esc, label, num, pill, rate, scopeLabel, table } from "../ui.js";
 
 const BYTES_PER_MB = 1_000_000;
 const provisionStates = {
@@ -13,21 +13,6 @@ const provisionStates = {
   invalid_data: "本地文件异常",
   pending_metadata: "缺少种子元数据",
 };
-const issueLabels = {
-  missing_torrent_metadata: "缺少种子元数据",
-  invalid_torrent_metadata: "种子元数据校验未通过",
-  file_changed_during_check: "文件在校验期间发生变化",
-  catalog_invalid: "本地清单校验未通过",
-  data_invalid: "分片或文件校验未通过",
-  active_download: "同一数据包正在下载",
-};
-
-function issueLabel(issue) {
-  if (issue.reason === "published_but_local_missing") {
-    return issue.entry?.magnet ? label("missing") : "暂无本地文件";
-  }
-  return issueLabels[issue.reason] || reasonText(issue.reason)[0];
-}
 
 const mb = (value) => (Number(value) || 0) / BYTES_PER_MB;
 
@@ -134,10 +119,6 @@ export async function mountTransferSettings(ctx, view) {
           </tbody>
         </table>
       </div>
-    </section>
-    <section class="panel" id="provider-issues" hidden>
-      <div class="panel-header"><h2>共享检查</h2><span id="provider-issue-count" class="panel-meta"></span></div>
-      <div id="provider-issue-list"></div>
     </section>`);
 
   const toggle = $("#provider-toggle", view);
@@ -146,8 +127,6 @@ export async function mountTransferSettings(ctx, view) {
   const downloadInput = limitForm.elements.download_limit;
   const priorityForm = $("#provider-priority", view);
   const rules = $("#provider-rules", view);
-  const issuePanel = $("#provider-issues", view);
-  const issueList = $("#provider-issue-list", issuePanel);
   const downloadRateEl = $("#metric-download-rate", view);
   const uploadRateEl = $("#metric-upload-rate", view);
   const eligibleEl = $("#metric-eligible", view);
@@ -175,7 +154,6 @@ export async function mountTransferSettings(ctx, view) {
   let loadingPeers = false;
   let scanningPeers = false;
   let lastRules;
-  let lastIssues;
   let lastSources;
   let lastDownloaders;
   let candidatesLoadedOnce = false;
@@ -242,32 +220,6 @@ export async function mountTransferSettings(ctx, view) {
       ? "下载期间，IP 优先效果可能不明显。"
       : uploadLimit === 0 ? "设置上传总限速后，优先级参与带宽分配。" : "";
     setText($("#priority-note", view), priorityNote + "规则变更在节点重连后生效。");
-
-    const issues = [
-      ...(Array.isArray(provision?.issues) ? provision.issues : []),
-      ...(Array.isArray(current.provider_issues) ? current.provider_issues : []),
-    ];
-    const uniqueIssues = [...new Map(issues.map((issue) => [
-      `${issue.entry?.info_hash || issue.file || ""}/${issue.reason}`,
-      issue,
-    ])).values()];
-    issuePanel.hidden = uniqueIssues.length === 0;
-    setText($("#provider-issue-count", issuePanel), uniqueIssues.length > 50
-      ? `共 ${num(uniqueIssues.length)} 项，显示前 50 项`
-      : "");
-    const issuesContent = uniqueIssues.length
-      ? table(
-          [
-            { title: "文件", render: (r) => esc(r.entry?.file || r.file || "本地数据包") },
-            { title: "状态", render: (r) => esc(issueLabel(r)) },
-          ],
-          uniqueIssues.slice(0, 50),
-        )
-      : "";
-    if (issuesContent !== lastIssues) {
-      renderMarkup(issueList, issuesContent);
-      lastIssues = issuesContent;
-    }
   }
 
   function formatAge(seconds) {
