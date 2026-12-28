@@ -28,7 +28,7 @@ class CatalogPackageHashTest {
                 Files.move(replacement, payload, StandardCopyOption.REPLACE_EXISTING);
                 return row;
             });
-            var hashes = new CatalogPackageHash(catalog, null, null);
+            var hashes = new CatalogPackageHash(catalog, null, null, null);
             var failure = assertThrows(IllegalArgumentException.class, () -> hashes.verify(root, descriptor));
             assertTrue(failure.getMessage().contains("重新校验"));
         }

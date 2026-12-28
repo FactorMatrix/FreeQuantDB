@@ -25,5 +25,15 @@
   "source_adapters": [],
   "source_checks": {},
   "upgrade_channel": "stable",
-  "auto_upgrade": false
+  "auto_upgrade": false,
+  "execution_mode": "local",
+  "ssh_host": "",
+  "ssh_port": 22,
+  "ssh_user": "",
+  "ssh_key_path": "",
+  "ssh_use_agent": true,
+  "remote_root": "",
+  "worker_path": "",
+  "worker_java_path": "",
+  "io_concurrency": 1
 }

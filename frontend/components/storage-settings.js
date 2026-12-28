@@ -30,6 +30,41 @@ export function bindStorageSettings(ctx, panel) {
       </div>
       <div class="full" id="layout-result"></div>
     </form>
+    <div id="smb-detect-banner" class="callout" role="status" hidden></div>
+    <section class="execution-settings" id="execution-settings" aria-labelledby="execution-heading">
+      <div class="execution-header">
+        <h3 id="execution-heading">数据侧执行（SMB / SSH 加速）</h3>
+        <span class="panel-meta" id="execution-location-meta"></span>
+      </div>
+      <p class="panel-note">针对 SMB / CIFS 远程挂载目录，可将整批目录扫描、SHA-256、BT 分片校验、磁力生成等任务下发到数据服务器本地执行；默认保持本地执行。远程执行失败时将明确报错，不会静默回退到 SMB 全量读取。</p>
+      <form id="execution-form" class="form-grid">
+        <label>执行模式
+          <select name="execution_mode">
+            <option value="local">本地执行（默认）</option>
+            <option value="ssh">SSH 数据侧执行</option>
+          </select>
+        </label>
+        <label>硬盘并发限制（1–8）
+          <input name="io_concurrency" type="number" min="1" max="8" value="1">
+        </label>
+        <div class="full form-grid" id="execution-ssh-fields" hidden>
+          <label>SSH 主机<input name="ssh_host" placeholder="例如 100.109.63.80" spellcheck="false" autocomplete="off"></label>
+          <label>SSH 端口<input name="ssh_port" type="number" min="1" max="65535" value="22"></label>
+          <label>SSH 用户名<input name="ssh_user" placeholder="例如 quant" spellcheck="false" autocomplete="off"></label>
+          <label>SSH 私钥路径（可选）<input name="ssh_key_path" placeholder="留空则使用 SSH Agent 或默认密钥" spellcheck="false" autocomplete="off"></label>
+          <label class="full check"><input name="ssh_use_agent" type="checkbox" checked>允许使用 SSH Agent</label>
+          <label class="full">远程数据根目录（数据服务器本地真实路径）<input name="remote_root" placeholder="例如 /home/quant/colorful-data/FreeQuantDB-production" spellcheck="false" autocomplete="off"></label>
+          <label>远程 Worker JAR 路径<input name="worker_path" placeholder="例如 /home/quant/.local/opt/fqdb/fqdb-core.jar" spellcheck="false" autocomplete="off"></label>
+          <label>远程 Java 路径（可选）<input name="worker_java_path" placeholder="留空则使用 PATH 中的 java" spellcheck="false" autocomplete="off"></label>
+        </div>
+        <div class="action-row full">
+          <button class="button button-primary" type="submit" id="execution-save">保存执行配置</button>
+          <button class="button" type="button" id="execution-test">测试连接与路径</button>
+          <button class="button" type="button" id="execution-install">安装 / 更新远程 Worker</button>
+        </div>
+      </form>
+      <div id="execution-result" class="execution-result" role="status" hidden></div>
+    </section>
     <dialog class="drawer" id="storage-browser" aria-labelledby="storage-browser-title">
       <div class="drawer-top"><h2 id="storage-browser-title"></h2><button class="button" type="button" id="storage-close">关闭</button></div>
       <div class="panel-body">
@@ -188,6 +223,97 @@ export function bindStorageSettings(ctx, panel) {
     if (ctx.live() && !editButton.hidden) editButton.focus();
   };
 
+  const execForm = $("#execution-form", panel);
+  const execFields = $("#execution-ssh-fields", panel);
+  const execLocation = $("#execution-location-meta", panel);
+  const execResult = $("#execution-result", panel);
+  const execTestBtn = $("#execution-test", panel);
+  const execInstallBtn = $("#execution-install", panel);
+  const smbBanner = $("#smb-detect-banner", panel);
+
+  function syncExecFields() {
+    const isSsh = execForm.elements.execution_mode.value === "ssh";
+    execFields.hidden = !isSsh;
+    execTestBtn.hidden = !isSsh;
+    execInstallBtn.hidden = !isSsh;
+  }
+
+  function readExecPayload() {
+    const el = execForm.elements;
+    return {
+      execution_mode: el.execution_mode.value,
+      ssh_host: el.ssh_host.value.trim(),
+      ssh_port: Number(el.ssh_port.value || 22),
+      ssh_user: el.ssh_user.value.trim(),
+      ssh_key_path: el.ssh_key_path.value.trim(),
+      ssh_use_agent: Boolean(el.ssh_use_agent.checked),
+      remote_root: el.remote_root.value.trim(),
+      worker_path: el.worker_path.value.trim(),
+      worker_java_path: el.worker_java_path.value.trim(),
+      io_concurrency: Number(el.io_concurrency.value || 1),
+    };
+  }
+
+  function showExecStatus(markup, isError = false) {
+    execResult.hidden = false;
+    execResult.className = isError ? "callout error-callout execution-result" : "callout execution-result";
+    renderMarkup(execResult, markup);
+  }
+
+  execForm.elements.execution_mode.onchange = syncExecFields;
+  execForm.onsubmit = (event) => {
+    event.preventDefault();
+    ctx.run(async () => {
+      const payload = readExecPayload();
+      await ctx.act("settings", payload);
+      execLocation.textContent = payload.execution_mode === "ssh"
+        ? `当前：ssh:${payload.ssh_user ? payload.ssh_user + "@" : ""}${payload.ssh_host}`
+        : "当前：本地执行";
+      ctx.toast("执行配置已保存。");
+      await load();
+    });
+  };
+  execTestBtn.onclick = () => {
+    execTestBtn.disabled = true;
+    ctx.run(async () => {
+      try {
+        showExecStatus("正在测试 SSH 连接、远程路径、数据根身份与 Worker 版本…");
+        const r = await ctx.act("execution_test", readExecPayload());
+        const items = [
+          ["SSH 连接", r.ssh_ok ? "正常" : "失败"],
+          ["远程路径", r.remote_root_exists ? `存在（${esc(r.remote_root)}）` : "不存在"],
+          ["数据根身份", r.root_id_matches ? "一致" : `不一致（本地 ${esc(r.local_root_id || "无")} / 远程 ${esc(r.remote_root_id || "无")}）`],
+          ["远程 Java", r.java_version ? esc(r.java_version) : "未找到"],
+          ["Worker JAR", r.worker_jar_exists ? "已存在" : "未安装"],
+          ["Worker 版本", r.worker_version ? `v${esc(r.worker_version)}${r.version_matches ? "（匹配）" : `（期望 v${esc(r.expected_version)}）`}` : "未检测"],
+        ];
+        if (r.worker_error) items.push(["Worker 错误", esc(r.worker_error)]);
+        showExecStatus(table([
+          { title: "检查项", render: (x) => esc(x[0]) },
+          { title: "结果", render: (x) => x[1] },
+        ], items), !r.ready);
+      } catch (err) {
+        showExecStatus(esc(err.message || "测试失败"), true);
+      } finally {
+        execTestBtn.disabled = false;
+      }
+    });
+  };
+  execInstallBtn.onclick = () => {
+    execInstallBtn.disabled = true;
+    ctx.run(async () => {
+      try {
+        showExecStatus("正在上传并校验远程 Worker JAR…");
+        const r = await ctx.act("execution_install_worker", readExecPayload());
+        showExecStatus(`远程 Worker 已安装：<code>${esc(r.worker_path)}</code> · v${esc(r.version)} · SHA-256 <code>${esc(String(r.sha256 || "").slice(0, 16))}…</code>`);
+      } catch (err) {
+        showExecStatus(esc(err.message || "安装失败"), true);
+      } finally {
+        execInstallBtn.disabled = false;
+      }
+    });
+  };
+
   async function load() {
     if (ctx.state.storagePending) await ctx.state.storagePending;
     const result = await ctx.api("layout");
@@ -199,6 +325,32 @@ export function bindStorageSettings(ctx, panel) {
     updateControls();
     hint.textContent = !info.storage_can_switch ? "当前工作台只能查看目录信息。"
       : "选择文件夹或输入网关主机上的绝对路径。";
+    const mount = info.mount || {};
+    const exec = info.execution || {};
+    if (mount.smb && exec.execution_mode !== "ssh") {
+      smbBanner.hidden = false;
+      smbBanner.textContent = `检测到当前数据目录位于 SMB/CIFS 网络挂载（${mount.filesystem} @ ${mount.location}）。建议在下方配置 SSH 数据侧执行，以显著加速目录扫描、校验与磁力生成（系统不会自动连接远程主机）。`;
+    } else if (mount.network && exec.execution_mode !== "ssh") {
+      smbBanner.hidden = false;
+      smbBanner.textContent = `检测到当前数据目录位于网络文件系统（${mount.filesystem} @ ${mount.location}），可按需配置 SSH 数据侧执行。`;
+    } else {
+      smbBanner.hidden = true;
+    }
+    const el = execForm.elements;
+    el.execution_mode.value = exec.execution_mode === "ssh" ? "ssh" : "local";
+    el.ssh_host.value = exec.ssh_host || "";
+    el.ssh_port.value = exec.ssh_port || 22;
+    el.ssh_user.value = exec.ssh_user || "";
+    el.ssh_key_path.value = exec.ssh_key_path || "";
+    el.ssh_use_agent.checked = exec.ssh_use_agent !== false;
+    el.remote_root.value = exec.remote_root || "";
+    el.worker_path.value = exec.worker_path || "";
+    el.worker_java_path.value = exec.worker_java_path || "";
+    el.io_concurrency.value = exec.io_concurrency || 1;
+    execLocation.textContent = exec.execution_mode === "ssh"
+      ? `当前：${exec.location} · 本地版本 v${info.worker_version || "—"}`
+      : `当前：本地执行 · v${info.worker_version || "—"}`;
+    syncExecFields();
     renderMarkup($("#layout-result", panel), table([
       { title: "用途", render: (r) => esc(pathLabels[r.name] || r.name) },
       { title: "目录", render: (r) => `<code>${esc(r.path)}</code>` },

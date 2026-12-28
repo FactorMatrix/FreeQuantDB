@@ -516,7 +516,10 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
                     throw new IllegalArgumentException("校验本地数据无需额外参数。");
                 Object value = switch (name) {
                     case "gateway_open" -> {
-                        var opened = leases.open(leaseOwner, Boolean.TRUE.equals(request.getAttribute("fqdb.owner")));
+                        boolean isOwner = Boolean.TRUE.equals(request.getAttribute("fqdb.owner"));
+                        long ttlSeconds = isOwner && body.get("ttl_seconds") instanceof Number n
+                                ? Math.max(30L, Math.min(3600L, n.longValue())) : 30L;
+                        var opened = leases.open(leaseOwner, isOwner, ttlSeconds);
                         var map = json.convertValue(opened, OBJECT);
                         String version = effectiveVersion();
                         if (version != null && !version.isBlank()) map.put("version", version);
@@ -693,6 +696,8 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
             case "priority_remove" -> workbench.peer(false, ResidentWorkbench.PeerChange.REMOVE, body);
             case "priority_enable" -> workbench.peer(false, ResidentWorkbench.PeerChange.ENABLE, body);
             case "settings" -> workbench.configure(body);
+            case "execution_test" -> workbench.executionTest(body);
+            case "execution_install_worker" -> workbench.executionInstallWorker(body);
             case "upgrade_check" -> workbench.upgradeCheck(true);
             case "upgrade_settings" -> workbench.upgradeSettings(body);
             case "upgrade_start" -> workbench.upgradeStart(body, server.getPort());
