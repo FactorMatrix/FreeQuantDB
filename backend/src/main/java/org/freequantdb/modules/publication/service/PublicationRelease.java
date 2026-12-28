@@ -164,7 +164,7 @@ public class PublicationRelease {
                 "requested",args.get("requested"),"current",current.getOrDefault("version",0))));
         var counts = new TreeMap<String,Long>();
         object(args,"counts").forEach((date,raw) -> counts.put(date,CatalogManifest.map(raw).values().stream().mapToLong(n -> ((Number)n).longValue()).sum()));
-        var key = List.of(dataset, frequency, day);
+        var key = List.of(scope, day);
         var active = (String)inventory.inventoryActiveHash(Map.of("path",db.toString(),"key",key));
         boolean reuse = Boolean.TRUE.equals(revision.get("reuse"));
         var content = reuse && args.get("rollup") == null ? null : TorrentJobs.create(source,262144,(String)args.get("creator"));
@@ -211,7 +211,7 @@ public class PublicationRelease {
 
     private boolean proven(Path root, Path db, Map<String,Object> entry) throws IOException {
         var file = (String)entry.get("file");
-        var active = inventory.calendar(db,(String)entry.get("dataset"),(String)entry.get("frequency"),List.of()).files().get(file);
+        var active = inventory.calendarByScope(db, CatalogManifest.requireScope(entry), List.of()).files().get(file);
         Path visible = LocalFileEvidence.checked(root,file), snapshot = SnapshotFiles.immutable(root,entry);
         var stamp = LocalFileEvidence.stamp(visible);
         return active != null && stamp != null && stamp.get(2).longValue() == active.size() && stamp.get(3).longValue() == active.modified()

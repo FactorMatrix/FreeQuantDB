@@ -160,7 +160,7 @@ def test_pending_atomic_switch_recovers_old_bytes_after_interruption(data_root):
     with database_connection(store) as c:
         stat = immutable_file(data_root, first).stat()
         c.execute(
-            "UPDATE active SET hash=?,mtime_ns=?,size=? WHERE dataset=? AND frequency=? AND day=?",
+            "UPDATE active SET hash=?,mtime_ns=?,size=? WHERE scope=? AND day=?",
             (first.info_hash, stat.st_mtime_ns, stat.st_size, *first.key),
         )
     atomic_link(immutable_file(data_root, second), data_root / second.file)

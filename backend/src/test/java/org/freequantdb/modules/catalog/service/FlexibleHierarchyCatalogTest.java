@@ -289,11 +289,36 @@ class FlexibleHierarchyCatalogTest {
         var globalActive = inventory.activeEvidenceByScope(db, "global");
         assertTrue(globalActive.containsKey("b".repeat(40)));
         try (var conn = DriverManager.getConnection("jdbc:sqlite:" + db);
-             var stmt = conn.createStatement();
-             var rs = stmt.executeQuery("SELECT json_extract(body,'$.scope') FROM entries WHERE hash='" + "a".repeat(40) + "'")) {
-            assertTrue(rs.next());
-            assertEquals("cn/stock/base/1d", rs.getString(1));
+             var stmt = conn.createStatement()) {
+            try (var rs = stmt.executeQuery("SELECT json_extract(body,'$.scope') FROM entries WHERE hash='" + "a".repeat(40) + "'")) {
+                assertTrue(rs.next());
+                assertEquals("cn/stock/base/1d", rs.getString(1));
+            }
+            for (String table : List.of("entries", "active")) {
+                var cols = new java.util.HashSet<String>();
+                try (var info = stmt.executeQuery("PRAGMA table_info(" + table + ")")) {
+                    while (info.next()) cols.add(info.getString("name"));
+                }
+                assertTrue(cols.contains("scope"), table + " must contain scope");
+                assertFalse(cols.contains("dataset"), table + " must not retain legacy dataset column");
+                assertFalse(cols.contains("frequency"), table + " must not retain legacy frequency column");
+            }
         }
+    }
+
+    @Test
+    void descendantScopesRecursivelyDiscoversArbitraryDepthDatasets() throws Exception {
+        Path repoRoot = Path.of("..").toRealPath();
+        if (!Files.isRegularFile(repoRoot.resolve("catalog/index.json"))) return;
+        var files = new LocalCatalogFiles(json, new CatalogSyncPolicy(), new AsyncOperations());
+        var cryptoScopes = files.descendantScopes(repoRoot, "crypto");
+        assertEquals(13, cryptoScopes.size());
+        assertTrue(cryptoScopes.contains("crypto/binance/spot/base/1m"));
+        assertTrue(cryptoScopes.contains("crypto/binance/future/funding_rate"));
+        assertTrue(cryptoScopes.contains("crypto/binance/future/info/event"));
+        var cnStock = files.descendantScopes(repoRoot, "cn/stock");
+        assertTrue(cnStock.contains("cn/stock/base/1d"));
+        assertTrue(cnStock.contains("cn/stock/info/event"));
     }
 
     @Test

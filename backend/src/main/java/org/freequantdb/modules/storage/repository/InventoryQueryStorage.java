@@ -146,11 +146,6 @@ public class InventoryQueryStorage implements InventoryReadApi, ValidationInvent
         });
     }
 
-    public CalendarSnapshot calendar(Path database, String dataset, String frequency, List<String> identities) {
-        String scope = (frequency == null || frequency.isEmpty()) ? dataset : dataset + "/" + frequency;
-        return calendarByScope(database, scope, identities);
-    }
-
     /** Return the UI's first page of known symbols for a canonical {@code scope}. */
     @SuppressWarnings("unchecked")
     public List<String> suggestedSymbols(Path db, String scope, Set<String> ids) {
@@ -194,16 +189,6 @@ public class InventoryQueryStorage implements InventoryReadApi, ValidationInvent
         return queryMarketInventory(database, args, publishedArchives, includePublished);
     }
 
-    @SuppressWarnings("unchecked")
-    public MarketInventory marketInventory(Path database, String dataset, String frequency, String first, String last) {
-        return marketInventory(database,dataset,frequency,first,last,false);
-    }
-
-    @SuppressWarnings("unchecked")
-    public MarketInventory marketInventory(Path database,String dataset,String frequency,String first,String last,boolean publishedArchives) {
-        return marketInventory(database,dataset,frequency,first,last,publishedArchives,true);
-    }
-
     public MarketInventory instrumentInventoryByScope(Path database, String scope) {
         var args = new LinkedHashMap<String, Object>();
         args.put("scope", scope);
@@ -240,21 +225,6 @@ public class InventoryQueryStorage implements InventoryReadApi, ValidationInvent
                     : (List<Map<String, Object>>) dayFacts(connection, args);
             return new MarketInventory(List.of(), active, children);
         });
-    }
-
-    public MarketInventory instrumentInventory(Path database,String dataset,String frequency) {
-        return marketInventory(database,dataset,frequency,null,null,false,false);
-    }
-
-    @SuppressWarnings("unchecked")
-    private MarketInventory marketInventory(Path database,String dataset,String frequency,String first,String last,
-                                            boolean publishedArchives,boolean includePublished) {
-        if ((dataset == null || dataset.isEmpty()) && (frequency == null || frequency.isEmpty()))
-            throw new IllegalArgumentException("Market inventory requires dataset/frequency");
-        String scope = (frequency == null || frequency.isEmpty())
-                ? dataset
-                : (dataset == null || dataset.isEmpty() ? frequency : dataset + "/" + frequency);
-        return marketInventoryByScope(database, scope, first, last, publishedArchives, includePublished);
     }
 
     @SuppressWarnings("unchecked")
@@ -339,20 +309,23 @@ public class InventoryQueryStorage implements InventoryReadApi, ValidationInvent
 
     @SuppressWarnings("unchecked")
     private Object entries(Connection connection, Map<String, Object> args) throws SQLException, JsonProcessingException {
-        var sql = new StringBuilder("SELECT hash,dataset,frequency,scope,day,version AS slot,"
+        var sql = new StringBuilder("SELECT hash,scope,day,version AS slot,"
                 + "COALESCE(json_extract(body,'$.start_date'),'') AS start,"
                 + "COALESCE(json_extract(body,'$.end_date'),'') AS end FROM entries WHERE 1=1");
         var values = new ArrayList<Object>();
-        if (args.get("scope") instanceof String scope && !scope.isEmpty()) {
+        String reqScope = args.get("scope") instanceof String s && !s.isEmpty() ? s : null;
+        String reqPrefix = args.get("dataset") instanceof String d && !d.isEmpty() ? d : null;
+        String reqFreq = args.get("frequency") instanceof String f && !f.isEmpty() ? f : null;
+        if (reqScope != null) {
             sql.append(" AND scope=?");
-            values.add(scope);
-        } else {
-            for (String column : List.of("dataset", "frequency")) {
-                if (args.get(column) != null && !args.get(column).equals("")) {
-                    sql.append(" AND ").append(column).append("=?");
-                    values.add(args.get(column));
-                }
-            }
+            values.add(reqScope);
+        } else if (reqPrefix != null && reqFreq != null) {
+            sql.append(" AND scope=?");
+            values.add(reqPrefix + "/" + reqFreq);
+        } else if (reqPrefix != null) {
+            sql.append(" AND (scope=? OR scope LIKE ?)");
+            values.add(reqPrefix);
+            values.add(reqPrefix + "/%");
         }
         if (args.get("day") != null && !args.get("day").equals("")) {
             sql.append(" AND day=?");
@@ -373,7 +346,7 @@ public class InventoryQueryStorage implements InventoryReadApi, ValidationInvent
             try (var result = statement.executeQuery()) {
                 while (result.next()) {
                     var row = new LinkedHashMap<String, Object>();
-                    for (String key : List.of("hash", "dataset", "frequency", "scope", "day", "slot", "start", "end"))
+                    for (String key : List.of("hash", "scope", "day", "slot", "start", "end"))
                         row.put(key, result.getObject(key));
                     rows.add(row);
                 }
@@ -403,21 +376,16 @@ public class InventoryQueryStorage implements InventoryReadApi, ValidationInvent
     }
 
     private Object dayFacts(Connection connection, Map<String, Object> args) throws SQLException, JsonProcessingException {
-        boolean byScope = args.get("scope") instanceof String s && !s.isEmpty();
+        String scope = args.get("scope") instanceof String s && !s.isEmpty() ? s : null;
+        if (scope == null) throw new IllegalArgumentException("dayFacts requires a canonical scope");
         var result = new ArrayList<Map<String, Object>>();
-        String filter = byScope ? "e.scope=?" : "e.dataset=? AND e.frequency=?";
         try (var statement = connection.prepareStatement("SELECT e.day,e.version AS slot,"
                 + "json_extract(e.body,'$.schema_version') AS schema_version,"
                 + "json_extract(e.body,'$.daily_sources.\"' || e.day || '\"') AS digest "
-                + "FROM json_each(?) AS span CROSS JOIN entries AS e WHERE " + filter + " "
+                + "FROM json_each(?) AS span CROSS JOIN entries AS e WHERE e.scope=? "
                 + "AND e.day BETWEEN json_extract(span.value,'$[0]') AND json_extract(span.value,'$[1]')")) {
             statement.setString(1, mapper.writeValueAsString(args.get("spans")));
-            if (byScope) {
-                statement.setObject(2, args.get("scope"));
-            } else {
-                statement.setObject(2, args.get("dataset"));
-                statement.setObject(3, args.get("frequency"));
-            }
+            statement.setString(2, scope);
             try (var rows = statement.executeQuery()) {
                 while (rows.next()) {
                     var row = new LinkedHashMap<String, Object>();
@@ -462,17 +430,12 @@ public class InventoryQueryStorage implements InventoryReadApi, ValidationInvent
             String reqDataset = args.get("dataset") instanceof String d && !d.isEmpty() ? d : null;
             String reqFreq = args.get("frequency") instanceof String f && !f.isEmpty() ? f : null;
             if (reqDataset != null && reqFreq != null) {
-                sql.append(" AND a.dataset=? AND a.frequency=?");
-                parameters.add(reqDataset);
-                parameters.add(reqFreq);
+                sql.append(" AND a.scope=?");
+                parameters.add(reqDataset + "/" + reqFreq);
             } else if (reqDataset != null) {
                 sql.append(" AND (a.scope=? OR a.scope LIKE ?)");
                 parameters.add(reqDataset);
                 parameters.add(reqDataset + "/%");
-            } else if (reqFreq != null) {
-                sql.append(" AND (a.frequency=? OR a.scope LIKE ?)");
-                parameters.add(reqFreq);
-                parameters.add("%/" + reqFreq);
             }
         }
         if (args.get("day") instanceof String day && !day.isEmpty()) {
@@ -517,33 +480,14 @@ public class InventoryQueryStorage implements InventoryReadApi, ValidationInvent
         return files;
     }
 
-    public Map<String,ActiveFile> activeEvidence(java.nio.file.Path database, String dataset, String frequency) {
-        var files = new LinkedHashMap<String,ActiveFile>();
-        var rows = inventoryActiveFiles(Map.of("path",database.toString(),"scope",List.of(dataset,frequency)));
-        if (rows instanceof Map<?,?> entries) entries.forEach((path, value) -> {
-            if (value instanceof List<?> row && row.get(0) instanceof String hash
-                    && row.get(1) instanceof Number size && row.get(2) instanceof Number modified)
-                files.put(hash, new ActiveFile((String)path, size.longValue(), modified.longValue()));
-        });
-        return files;
-    }
-
     private Object activeFiles(Connection connection, Map<String, Object> args) throws SQLException {
         var result = new LinkedHashMap<String, Object>();
         String sql = "SELECT json_extract(e.body, '$.file') AS file,a.hash,a.size,a.mtime_ns "
                 + "FROM active a JOIN entries e ON e.hash=a.hash";
-        boolean hasScope = args.get("scope") instanceof List<?>;
-        boolean hasScopeString = args.get("scope") instanceof String;
-        if (hasScope) sql += " WHERE a.dataset=? AND a.frequency=?";
-        else if (hasScopeString) sql += " WHERE a.scope=?";
+        boolean hasScopeString = args.get("scope") instanceof String s && !s.isBlank();
+        if (hasScopeString) sql += " WHERE a.scope=?";
         try (var statement = connection.prepareStatement(sql)) {
-            if (hasScope) {
-                var scope = (List<?>) args.get("scope");
-                if (scope.size() != 2) throw new IllegalArgumentException("Invalid dataset scope");
-                statement.setObject(1, scope.get(0)); statement.setObject(2, scope.get(1));
-            } else if (hasScopeString) {
-                statement.setObject(1, args.get("scope"));
-            }
+            if (hasScopeString) statement.setObject(1, args.get("scope"));
             try (var rows = statement.executeQuery()) {
                 while (rows.next()) {
                     var evidence = new ArrayList<Object>();
@@ -557,18 +501,21 @@ public class InventoryQueryStorage implements InventoryReadApi, ValidationInvent
     }
 
     private Object activeHash(Connection connection, Map<String, Object> args) throws SQLException {
-        if (args.get("scope") instanceof String scope && !scope.isBlank()
-                && args.get("day") instanceof String day && !day.isBlank()) {
-            try (var statement = connection.prepareStatement("SELECT hash FROM active WHERE scope=? AND day=? LIMIT 1")) {
-                statement.setString(1, scope);
-                statement.setString(2, day);
-                try (var rows = statement.executeQuery()) { return rows.next() ? rows.getString(1) : null; }
-            }
-        }
-        if (!(args.get("key") instanceof List<?> key) || key.size() != 3)
+        String scope;
+        Object day;
+        if (args.get("scope") instanceof String s && !s.isBlank()
+                && args.get("day") instanceof String d && !d.isBlank()) {
+            scope = s;
+            day = d;
+        } else if (args.get("key") instanceof List<?> key && key.size() == 2) {
+            scope = String.valueOf(key.get(0));
+            day = key.get(1);
+        } else {
             throw new IllegalArgumentException("Invalid package partition");
-        try (var statement = connection.prepareStatement("SELECT hash FROM active WHERE dataset=? AND frequency=? AND day=?")) {
-            for (int i = 0; i < 3; i++) statement.setObject(i + 1, key.get(i));
+        }
+        try (var statement = connection.prepareStatement("SELECT hash FROM active WHERE scope=? AND day=? LIMIT 1")) {
+            statement.setString(1, scope);
+            statement.setObject(2, day);
             try (var rows = statement.executeQuery()) { return rows.next() ? rows.getString(1) : null; }
         }
     }

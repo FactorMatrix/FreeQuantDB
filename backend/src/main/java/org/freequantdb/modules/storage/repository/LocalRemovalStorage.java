@@ -54,11 +54,12 @@ public class LocalRemovalStorage {
         if (!(args.get("keys") instanceof java.util.List<?>) || !(args.get("identities") instanceof java.util.List<?>))
             throw new IllegalArgumentException("Invalid removal packages");
         String identities = mapper.writeValueAsString(args.get("identities"));
-        try (var statement = connection.prepareStatement("DELETE FROM active WHERE dataset=? AND frequency=? AND day=?")) {
+        try (var statement = connection.prepareStatement("DELETE FROM active WHERE scope=? AND day=?")) {
             for (Object value : (java.util.List<?>) args.get("keys")) {
-                if (!(value instanceof java.util.List<?> key) || key.size() != 3)
+                if (!(value instanceof java.util.List<?> key) || key.size() != 2)
                     throw new IllegalArgumentException("Invalid package partition");
-                for (int i = 0; i < 3; i++) statement.setObject(i + 1, key.get(i));
+                statement.setObject(1, key.get(0));
+                statement.setObject(2, key.get(1));
                 statement.addBatch();
             }
             statement.executeBatch();

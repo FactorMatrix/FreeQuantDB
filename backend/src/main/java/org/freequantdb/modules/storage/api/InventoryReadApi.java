@@ -27,20 +27,14 @@ public interface InventoryReadApi {
     ActiveRecord activeForScopeDay(Path database, String scope, String day);
     Map<String, ActiveRecord> activeByScope(Path database, String scope);
     CalendarSnapshot calendarByScope(Path database, String scope, List<String> identities);
-    CalendarSnapshot calendar(Path database, String dataset, String frequency, List<String> identities);
     List<String> suggestedSymbols(Path db, String scope, Set<String> ids);
 
     MarketInventory marketInventoryByScope(Path database, String scope, String first, String last);
     MarketInventory marketInventoryByScope(Path database, String scope, String first, String last,
                                            boolean publishedArchives, boolean includePublished);
-    MarketInventory marketInventory(Path database, String dataset, String frequency, String first, String last);
-    MarketInventory marketInventory(Path database, String dataset, String frequency, String first, String last,
-                                    boolean publishedArchives);
     MarketInventory instrumentInventoryByScope(Path database, String scope);
-    MarketInventory instrumentInventory(Path database, String dataset, String frequency);
 
     Map<String, ActiveFile> activeEvidenceByScope(Path database, String scope);
-    Map<String, ActiveFile> activeEvidence(Path database, String dataset, String frequency);
 
     Object inventoryEntries(Map<String, Object> args);
     Object inventoryByHash(Map<String, Object> args);

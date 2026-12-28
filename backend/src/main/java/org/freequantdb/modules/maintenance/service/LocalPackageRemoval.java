@@ -89,11 +89,11 @@ public final class LocalPackageRemoval {
         final List<String> key;
         final Set<String> identities = new TreeSet<>();
         Map<String, Object> description;
-        Group(String path, String dataset, String frequency, Map<String, Object> descriptor) {
+        Group(String path, String scope, Map<String, Object> descriptor) {
             this.path = path;
             String period = (String) descriptor.get("period");
             var range = CatalogManifest.bounds(period);
-            this.key = List.of(dataset, frequency, range.kind().equals("day") ? range.start().toString() : range.kind() + ":" + period);
+            this.key = List.of(scope, range.kind().equals("day") ? range.start().toString() : range.kind() + ":" + period);
         }
 
         Selection observe(Path root, LocalMaintenance policy) throws IOException {
@@ -139,17 +139,15 @@ public final class LocalPackageRemoval {
             try { EntryContract.validate(entry, market, database(root)); }
             catch (IllegalArgumentException invalid) { continue; }
             String path = (String) entry.get("file");
-            String ds = entry.get("dataset") instanceof String d ? d : scope;
-            String fr = entry.get("frequency") instanceof String f ? f : "";
-            var group = groups.computeIfAbsent(path, key -> new Group(path, ds, fr, entry));
+            String entryScope = CatalogManifest.requireScope(entry);
+            var group = groups.computeIfAbsent(path, key -> new Group(path, entryScope, entry));
             group.identities.add((String) entry.get("info_hash"));
             group.description = description(entry);
         }
         var snap = catalog.scan(Map.of("root", root.toString(), "scope", scope, "readonly", true));
         for (var body : (List<Map<String, Object>>) snap.get("packages")) {
             String path = (String) body.get("file");
-            String fr = body.get("frequency") instanceof String f ? f : "";
-            var group = groups.computeIfAbsent(path, key -> new Group(path, scope, fr, body));
+            var group = groups.computeIfAbsent(path, key -> new Group(path, scope, body));
             if (group.description == null) group.description = description(body);
         }
         var observed = new ArrayList<Selection>();

@@ -91,9 +91,10 @@ public class MaintenancePlan {
         var range = new LinkedHashMap<>(args);
         range.put("frequencies", schema.get("frequencies"));
         var bounds = (ScopeBounds.Bounds) selection.indexBounds(range);
+        String scope = org.freequantdb.modules.catalog.model.CatalogManifest.requireScope(args);
         var snapshot =
-                inventory.marketInventory(
-                        database, dataset, frequency, bounds.first(), bounds.last(), true);
+                inventory.marketInventoryByScope(
+                        database, scope, bounds.first(), bounds.last(), true, true);
         var active = new LinkedHashMap<String, Map<String, Object>>();
         var byId = new LinkedHashMap<String, Map<String, Object>>();
         for (var entry : snapshot.published()) byId.put(id(entry), entry);

@@ -124,8 +124,6 @@ public final class InventoryRevisions {
 
     private record Row(
             int index,
-            String dataset,
-            String frequency,
             String scope,
             String day,
             long slot,
@@ -148,16 +146,10 @@ public final class InventoryRevisions {
         var heads = new HashMap<Key, Row>();
         for (int i = 0; i < rows.size(); i++) {
             var r = rows.get(i);
-            String dataset = (String) r.get("dataset");
-            String frequency = (String) r.get("frequency");
-            String scope = r.get("scope") instanceof String s && !s.isBlank()
-                    ? s
-                    : (frequency == null || frequency.isEmpty() ? dataset : dataset + "/" + frequency);
+            String scope = CatalogManifest.requireScope(r);
             var item =
                     new Row(
                             i,
-                            dataset,
-                            frequency,
                             scope,
                             (String) r.get("day"),
                             ((Number) r.get("slot")).longValue(),

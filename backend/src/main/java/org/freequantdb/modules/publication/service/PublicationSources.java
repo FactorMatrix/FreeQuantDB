@@ -51,10 +51,11 @@ public class PublicationSources {
 
     Map<String,Object> plan(Path root, Path database, Map<String,Map<String,Object>> entries,
                                     Map<String,Object> args) throws IOException {
-        String dataset = (String)args.get("dataset"), frequency = (String)args.get("frequency");
-        var active = inventory.calendar(database, dataset, frequency, List.of()).files();
+        String scope = args.get("scope") instanceof String s && !s.isBlank()
+                ? s : CatalogManifest.validateScope(args.get("dataset") + "/" + args.get("frequency"));
+        var active = inventory.calendarByScope(database, scope, List.of()).files();
         var context = new HashMap<>(args);
-        try { context.put("index", files.rawIndex(root, LocalCatalogFiles.indexPath(dataset + "/" + frequency))); }
+        try { context.put("index", files.rawIndex(root, LocalCatalogFiles.indexPath(scope))); }
         catch (NoSuchFileException absent) { context.put("index", Map.of()); }
         var facts = new ArrayList<Map<String,Object>>();
         entries.forEach((id, entry) -> facts.add(Map.of("id", id, "period", entry.get("period"),

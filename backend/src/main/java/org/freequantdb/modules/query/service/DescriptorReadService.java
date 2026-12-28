@@ -85,10 +85,8 @@ public class DescriptorReadService {
                 gaps.add(day);
             } else days.computeIfAbsent(hash, key -> new TreeSet<>()).add(day);
         }
-        String activeScope = index.get("scope") instanceof String s && !s.isEmpty() ? s : null;
-        var active = activeScope != null
-                ? inventory.activeEvidenceByScope(database, activeScope)
-                : inventory.activeEvidence(database, (String) index.get("dataset"), (String) index.get("frequency"));
+        String activeScope = org.freequantdb.modules.catalog.model.CatalogManifest.requireScope(index);
+        var active = inventory.activeEvidenceByScope(database, activeScope);
         var fields = (List<String>)selected.get("fields");
         var symbols = Set.copyOf((List<String>)selected.get("instruments"));
         String start = (String)args.get("startTime"), end = (String)args.get("endTime");

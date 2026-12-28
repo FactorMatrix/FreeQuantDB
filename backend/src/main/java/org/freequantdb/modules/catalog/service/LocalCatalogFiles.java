@@ -93,15 +93,42 @@ public class LocalCatalogFiles {
         });
     }
 
-    /** List direct child scope segments containing an index.json under the given catalog prefix. */
-    public List<String> childScopes(Path root, String prefix) throws IOException {
-        CatalogManifest.validateScope(prefix);
-        var base = LocalFileEvidence.checked(root, "catalog/" + prefix);
-        if (Files.notExists(base)) return List.of();
-        try (var entries = Files.list(base)) {
-            return entries.filter(entry -> Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)
-                            && Files.isRegularFile(entry.resolve("index.json"), LinkOption.NOFOLLOW_LINKS))
-                    .map(entry -> entry.getFileName().toString()).sorted().toList();
+    /**
+     * Recursively discover all dataset scopes (relative paths containing an {@code index.json})
+     * at or beneath {@code prefix}, respecting {@link CatalogManifest#MAX_SCOPE_DEPTH} and
+     * never following symbolic links.
+     */
+    public List<String> descendantScopes(Path root, String prefix) throws IOException {
+        String baseScope = CatalogManifest.validateScope(prefix);
+        Path base = LocalFileEvidence.checked(root, "catalog/" + baseScope);
+        if (!Files.isDirectory(base, LinkOption.NOFOLLOW_LINKS)) return List.of();
+        var found = new ArrayList<String>();
+        int startDepth = baseScope.split("/", -1).length;
+        collectScopes(root, base, baseScope, startDepth, found);
+        Collections.sort(found);
+        return List.copyOf(found);
+    }
+
+    private void collectScopes(Path root, Path dir, String currentScope, int depth, List<String> out) throws IOException {
+        Path idx = dir.resolve("index.json");
+        if (Files.isRegularFile(idx, LinkOption.NOFOLLOW_LINKS)) {
+            out.add(currentScope);
+        }
+        if (depth >= CatalogManifest.MAX_SCOPE_DEPTH) return;
+        try (var stream = Files.list(dir)) {
+            for (Path entry : stream.toList()) {
+                if (!Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)) continue;
+                String name = entry.getFileName().toString();
+                if (name.matches("[0-9]{4}")) continue; // archive year partition directory
+                String nextScope = currentScope + "/" + name;
+                try {
+                    CatalogManifest.validateScope(nextScope);
+                } catch (IllegalArgumentException ignored) {
+                    continue;
+                }
+                LocalFileEvidence.checked(root, "catalog/" + nextScope);
+                collectScopes(root, entry, nextScope, depth + 1, out);
+            }
         }
     }
 

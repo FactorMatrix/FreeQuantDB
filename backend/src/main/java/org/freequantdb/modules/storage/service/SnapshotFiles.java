@@ -396,7 +396,7 @@ public class SnapshotFiles {
     private Map<String, Object> active(Path root, Map<String, Object> entry) throws IOException {
         var key = InventoryStorage.key(entry);
         var rows = (List<?>) queries.inventoryActive(Map.of("path", database(root),
-                "scope", CatalogManifest.requireScope(entry), "day", key.get(2)));
+                "scope", key.get(0), "day", key.get(1)));
         if (rows.isEmpty()) return null;
         String body = (String) ((Map<?, ?>) rows.get(0)).get("body");
         return mapper.readValue(body, new TypeReference<>() {});

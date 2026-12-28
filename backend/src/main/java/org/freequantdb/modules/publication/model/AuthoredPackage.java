@@ -172,8 +172,7 @@ public class AuthoredPackage {
             throw new IllegalArgumentException("Parquet changed while preparing its descriptor");
         String id = (String)entry.get("info_hash");
         long size = ((Number)entry.get("size")).longValue();
-        var key = List.of(entry.get("dataset"), entry.get("frequency"),
-                "day".equals(entry.get("period_kind")) ? entry.get("trading_date") : entry.get("period_kind") + ":" + period);
+        var key = org.freequantdb.modules.storage.api.InventoryWriteApi.key(entry);
         var selection = Map.<String,Object>of("path", LocalFileEvidence.checked(root,".state/state/index.sqlite3").toString(), "key", key);
         if (Files.exists(LocalFileEvidence.checked(root,(String)entry.get("file"))) && inventory.inventoryActiveHash(selection) == null)
             throw new IllegalArgumentException("The canonical destination already contains an unregistered file");

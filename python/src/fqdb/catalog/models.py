@@ -127,7 +127,7 @@ class Entry:
     @property
     def key(self):
         partition = f"{self.period_kind}:{self.period}" if self.period_kind != "day" else self.trading_date
-        return self.dataset, self.frequency, partition
+        return self.scope, partition
 
     @property
     def days(self):
