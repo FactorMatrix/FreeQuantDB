@@ -50,14 +50,14 @@ def test_independent_subscription_revision_read_and_relay(data_root, monkeypatch
             "fields": ["sensor", "sample_day", "humidity"], "instrument_column": "sensor",
             "time_column": "sample_day", "period_states": {"20250304": 0},
         })
-        atomic_json(author.config.root / "catalog/labels.json", {"asset": {"sensors": "传感器"}})
+        atomic_json(author.config.root / "catalog/labels.json", {"sensors": "传感器"})
         first, port = publish(10)
         with http_mirror(public) as (url, requests):
             reader.call("source", {"source": url})
             reader.call("source", {"source": str(other)})
             reader.call("peers_add", {"ip": "127.0.0.1", "port": port})
             root = reader.config.root
-            assert MagnetCatalog(root).dataset_descriptor(SCOPE)["labels"]["asset"] == "传感器"
+            assert MagnetCatalog(root).dataset_descriptor(SCOPE)["labels"]["sensors"] == "传感器"
             with pytest.raises(MissingDataError):
                 fqdb.load(SCOPE, DAY, DAY, data_dir=root, auto_download=False)
             reader.call("subscribe", {"dataset": SCOPE.rsplit("/", 1)[0], "frequency": "per-sample",

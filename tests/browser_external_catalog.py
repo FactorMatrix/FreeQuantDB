@@ -76,13 +76,12 @@ def author_catalog(sender, root):
     }))
     mirror = root / "public-catalog"
     atomic_json(sender.config.root / "catalog" / "labels.json", {
-        "market": {"synthetic": EVENT_LABELS["market"], "unrelated": "not selected"},
-        "asset": {"research": EVENT_LABELS["asset"]},
-        "data_type": {
-            "disclosure": EVENT_LABELS["data_type"],
-            "spread-observation": MARKET_TYPE_LABEL,
-        },
-        "frequency": {"per-event": EVENT_LABELS["frequency"]},
+        "synthetic": EVENT_LABELS["market"],
+        "unrelated": "not selected",
+        "research": EVENT_LABELS["asset"],
+        "disclosure": EVENT_LABELS["data_type"],
+        "spread-observation": MARKET_TYPE_LABEL,
+        "per-event": EVENT_LABELS["frequency"],
     })
     export_public_catalog(sender.config, mirror)
     assert "unrelated" not in (mirror / "labels.json").read_text(encoding="utf-8")

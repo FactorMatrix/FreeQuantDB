@@ -122,7 +122,12 @@ public final class SubscriptionOwner {
             if (choice.lookupFrequency() != null) {
                 var resolved = catalog.queryIndex(root, primary, Map.of("dataset", choice.lookupFrequency()));
                 var complete = new HashMap<>(choice.body());
-                complete.put("frequency", resolved.get("frequency"));
+                String scope = (String) resolved.get("scope");
+                Object freq = resolved.get("frequency");
+                if (freq == null && scope != null && scope.startsWith(choice.lookupFrequency() + "/")) {
+                    freq = scope.substring(choice.lookupFrequency().length() + 1);
+                }
+                complete.put("frequency", freq);
                 choice = policy.select(complete);
                 if (choice.id() == null) throw new IllegalArgumentException("Missing subscription frequency");
             }

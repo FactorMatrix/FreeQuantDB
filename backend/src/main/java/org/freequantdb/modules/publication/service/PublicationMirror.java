@@ -94,7 +94,9 @@ public class PublicationMirror {
         var candidates = new ArrayList<Candidate>();
         for (var raw : rows(inventory.inventoryActive(filters))) {
             Map<String,Object> e = json.readValue((String) raw.get("body"), new TypeReference<>() {});
-            String scope = e.get("dataset") + "/" + e.get("frequency");
+            String eFreq = e.get("frequency") instanceof String f ? f : "";
+            String scope = e.get("scope") instanceof String s && !s.isEmpty()
+                    ? s : (eFreq.isEmpty() ? (String) e.get("dataset") : e.get("dataset") + "/" + eFreq);
             String period = (String) e.get("period"), id = (String) e.get("info_hash");
             heads.put(List.of(scope, period), id);
             candidates.add(new Candidate(e, raw, scope, id, period, Integer.valueOf(2).equals(e.get("schema_version"))));
@@ -249,7 +251,7 @@ public class PublicationMirror {
                 "external_publication", false);
     }
 
-    /** Export only flat label keys referenced by the selected scopes. Never copy unrelated root files. */
+    /** Export only flat segment label keys referenced by the selected scopes. Never copy unrelated root files. */
     private Map<String, String> publishedLabels(Path root, List<String> indexes) throws IOException {
         Map<String, Object> dictionary;
         try { dictionary = files.read(root, "catalog/labels.json"); }
@@ -258,11 +260,7 @@ public class PublicationMirror {
         var selected = new TreeMap<String, String>();
         for (String path : indexes) {
             String scope = path.substring(0, path.length() - "/index.json".length());
-            var parts = CatalogManifest.validateScope(scope).split("/", -1);
-            String prefix = "";
-            for (String part : parts) {
-                prefix = prefix.isEmpty() ? part : prefix + "/" + part;
-                if (flat.containsKey(prefix)) selected.put(prefix, flat.get(prefix));
+            for (String part : CatalogManifest.validateScope(scope).split("/", -1)) {
                 if (flat.containsKey(part)) selected.put(part, flat.get(part));
             }
         }

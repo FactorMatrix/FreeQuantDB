@@ -94,34 +94,39 @@ class CryptoCatalogPlaceholderTest {
             }
         }
 
-        // Verify exact Chinese label isolation (cn future stays "期货", crypto future becomes "合约").
+        // Verify unified flat segment Chinese labels (same segment always maps identically).
         @SuppressWarnings("unchecked")
         var cnFutureLabels = (Map<String, String>) byScope.get("cn/future/base/1d").get("labels");
-        assertEquals("中国", cnFutureLabels.get("cn"));
-        assertEquals("期货", cnFutureLabels.get("cn/future"));
-        assertEquals("行情", cnFutureLabels.get("cn/future/base"));
-        assertEquals("日K", cnFutureLabels.get("cn/future/base/1d"));
+        assertEquals(Map.of("cn", "中国", "future", "期货", "base", "行情", "1d", "日K"), cnFutureLabels);
 
         @SuppressWarnings("unchecked")
         var cnStock1mLabels = (Map<String, String>) byScope.get("cn/stock/base/1m").get("labels");
-        assertEquals("分钟K", cnStock1mLabels.get("cn/stock/base/1m"));
+        assertEquals(Map.of("cn", "中国", "stock", "股票", "base", "行情", "1m", "分钟K"), cnStock1mLabels);
 
         @SuppressWarnings("unchecked")
         var cryptoSpot1m = (Map<String, String>) byScope.get("crypto/binance/spot/base/1m").get("labels");
-        assertEquals("数字货币", cryptoSpot1m.get("crypto"));
-        assertEquals("币安", cryptoSpot1m.get("crypto/binance"));
-        assertEquals("现货", cryptoSpot1m.get("crypto/binance/spot"));
-        assertEquals("基础行情", cryptoSpot1m.get("crypto/binance/spot/base"));
-        assertEquals("1分钟", cryptoSpot1m.get("crypto/binance/spot/base/1m"));
+        assertEquals(Map.of(
+                "crypto", "数字货币",
+                "binance", "币安",
+                "spot", "现货",
+                "base", "行情",
+                "1m", "分钟K"), cryptoSpot1m);
 
         @SuppressWarnings("unchecked")
         var cryptoFuture1h = (Map<String, String>) byScope.get("crypto/binance/future/mark_price/1h").get("labels");
-        assertEquals("合约", cryptoFuture1h.get("crypto/binance/future"));
-        assertEquals("标记价格", cryptoFuture1h.get("crypto/binance/future/mark_price"));
-        assertEquals("1小时", cryptoFuture1h.get("crypto/binance/future/mark_price/1h"));
+        assertEquals(Map.of(
+                "crypto", "数字货币",
+                "binance", "币安",
+                "future", "期货",
+                "mark_price", "标记价格",
+                "1h", "小时K"), cryptoFuture1h);
 
         @SuppressWarnings("unchecked")
         var cryptoFunding = (Map<String, String>) byScope.get("crypto/binance/future/funding_rate").get("labels");
-        assertEquals("资金费率", cryptoFunding.get("crypto/binance/future/funding_rate"));
+        assertEquals(Map.of(
+                "crypto", "数字货币",
+                "binance", "币安",
+                "future", "期货",
+                "funding_rate", "资金费率"), cryptoFunding);
     }
 }

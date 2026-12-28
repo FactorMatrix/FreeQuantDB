@@ -28,8 +28,8 @@ export const shortTime = (value) =>
 export const scopeOfRow = (row) =>
   row?.scope || [row?.dataset, row?.frequency].filter(Boolean).join("/") || "";
 
-export function nodeLabel(row, path, name) {
-  return row?.labels?.[path] || name || "—";
+export function nodeLabel(row, name) {
+  return row?.labels?.[name] || name || "—";
 }
 
 export function breadcrumbItems(row, path = scopeOfRow(row)) {
@@ -39,13 +39,15 @@ export function breadcrumbItems(row, path = scopeOfRow(row)) {
   for (const part of path.split("/")) {
     if (!part) continue;
     prefix = prefix ? `${prefix}/${part}` : part;
-    items.push({ path: prefix, name: part, label: nodeLabel(row, prefix, part) });
+    items.push({ path: prefix, name: part, label: nodeLabel(row, part) });
   }
   return items;
 }
 
-export const categoryLabel = (row, key) =>
-  row?.labels?.[key] || row?.[key] || "—";
+export const categoryLabel = (row, key) => {
+  const value = row?.[key];
+  return row?.labels?.[value] || value || "—";
+};
 
 const displaySegments = (row, path) =>
   breadcrumbItems(row, path).map((item) => item.label);

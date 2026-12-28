@@ -73,13 +73,8 @@ def test_catalog_query_accepts_independent_verified_parquet_and_respects_finer_d
     scope = "synthetic/bond-like/observations/observed"
     index_path = dataset_path(scope)
     selected = {"dataset": "synthetic/bond-like/observations", "frequency": "observed"}
-    labels = {"market": "合成市场", "asset": "样例品类", "data_type": "定期观测", "frequency": "分钟观测"}
-    dictionary = {
-        "market": {"synthetic": labels["market"]},
-        "asset": {"bond-like": labels["asset"]},
-        "data_type": {"observations": labels["data_type"]},
-        "frequency": {"observed": labels["frequency"]},
-    }
+    labels = {"synthetic": "合成市场", "bond-like": "样例品类", "observations": "定期观测", "observed": "分钟观测"}
+    dictionary = labels.copy()
     index = {
         "schema_version": SCHEMA_VERSION,
         "name": "SYNTHETIC catalogue quotes",

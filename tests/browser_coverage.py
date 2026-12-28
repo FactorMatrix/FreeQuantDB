@@ -118,7 +118,7 @@ def prepare_periods(root):
         {"2024": ["2024-04-15", "2024-10-21"], "20260318": ["2026-03-18"], "20261103": ["2026-11-03"]},
         kind="event",
     )
-    atomic_json(config.root / "catalog" / "labels.json", {"frequency": {"events": "事件更新"}})
+    atomic_json(config.root / "catalog" / "labels.json", {"events": "事件更新"})
     calendar_scope = "xx/market/calendar/daily"
     today = date.today()
     current_month = today.strftime("%Y%m")
