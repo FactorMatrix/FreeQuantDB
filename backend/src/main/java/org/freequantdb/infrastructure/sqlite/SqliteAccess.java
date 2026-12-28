@@ -98,6 +98,12 @@ public final class SqliteAccess {
                             + "WHEN frequency IS NULL OR frequency = '' THEN dataset "
                             + "ELSE dataset || '/' || frequency END "
                             + "WHERE scope IS NULL OR scope = ''");
+            if ("entries".equals(table)) {
+                statement.execute(
+                        "UPDATE entries SET body = json_set(body, '$.scope', scope) "
+                                + "WHERE scope IS NOT NULL AND scope != '' "
+                                + "AND (json_extract(body, '$.scope') IS NULL OR json_extract(body, '$.scope') = '')");
+            }
             statement.execute(
                     "CREATE INDEX IF NOT EXISTS " + table + "_scope ON " + table + "(scope, day)");
         }

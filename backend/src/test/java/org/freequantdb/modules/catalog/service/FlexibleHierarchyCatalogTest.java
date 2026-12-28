@@ -288,6 +288,12 @@ class FlexibleHierarchyCatalogTest {
         assertTrue(legacyActive.containsKey("a".repeat(40)));
         var globalActive = inventory.activeEvidenceByScope(db, "global");
         assertTrue(globalActive.containsKey("b".repeat(40)));
+        try (var conn = DriverManager.getConnection("jdbc:sqlite:" + db);
+             var stmt = conn.createStatement();
+             var rs = stmt.executeQuery("SELECT json_extract(body,'$.scope') FROM entries WHERE hash='" + "a".repeat(40) + "'")) {
+            assertTrue(rs.next());
+            assertEquals("cn/stock/base/1d", rs.getString(1));
+        }
     }
 
     @Test
