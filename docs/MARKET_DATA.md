@@ -118,6 +118,32 @@ catalog/cn/stock/action/dividend/by-event/2025/2025.parquet.json
 
 确认某日没有新增事件时，不必生成空 Parquet；可沿用共享标准的无增量声明。未确认、未发布或不提供的日期不能误记为无增量。具体分包日期所依据的时间列由对应数据集定义。
 
+## 数字货币市场占位说明（`crypto`）
+
+`catalog/crypto/binance/` 定义了 13 个对标 QuantConnect LEAN 1m/1h 回测的数据集占位（现货 5 个、合约 8 个），当前**不包含真实数据、磁力链接、覆盖日期或 `period_states`**，统一使用 `UTC` 时区，不进行股票式复权。
+
+### 目录与 LEAN 模型对照
+
+| FQDB 数据集 | LEAN 类型 / 模型 | 回测用途 |
+| --- | --- | --- |
+| `crypto/binance/{spot,future}/base/{1m,1h}` | `TradeBar` | 成交行情（前 7 列对应基础 OHLCV+成交额，保留原始成交笔数与主动买入量/额） |
+| `crypto/binance/{spot,future}/quote/{1m,1h}` | `QuoteBar` | 买卖报价（`bid_size`/`ask_size` 对应 LEAN `LastBidSize`/`LastAskSize`，即周期末笔最优挂单量，非累计成交量） |
+| `base` + `quote` | `FillModel` | 订单撮合（买入参考 Ask、卖出参考 Bid） |
+| `crypto/binance/future/mark_price/{1m,1h}` | 扩展风险估值数据 | 标记盈亏、保证金风控与强平判断（不直接作为普通订单成交价） |
+| `crypto/binance/future/funding_rate` | `MarginInterestRate` / `BinanceFutureMarginInterestRateModel` | 按实际历史结算时间记录实际资金费率（不强制固定 8 小时，不填充插值） |
+| `crypto/binance/{spot,future}/info/event` | `SymbolProperties` / `FeeModel` / `BuyingPowerModel` / `MarketHours` / `Security` | 统一事件化记录标的基础属性、交易限制、保证金与杠杆规则、公共费率及生命周期事件（复用 `schema_version=6` 的 `instrument`/`date`/`events` 协议） |
+
+### 已知协议与数据源边界记录
+
+1. **时间戳语义（开始 vs 结束）**：Binance 官方 `klines`/`markPriceKlines` 含 `open_time` 与 `close_time`；后续数据落库时须在配套说明中固化 `datetime` 为 K 线结束时间（与 LEAN bar-end 语义一致）或显式偏移规则，严禁回测提前读取未收盘 K 线。
+2. **`info/event` 日内规则变更精度**：当前 v6 事件协议使用 `time_column: "date"`（日期级），无法直接表达日内精确到秒/分钟的规则调整、临时停复牌或杠杆/费率切换；本轮不擅自修改公共事件协议，记录为后续协议演进议题。
+3. **`funding_rate` 结算价格对齐**：`funding_rate` 仅记录 `(instrument, datetime, funding_rate)`；若资金费用精确计算需要结算瞬间（整点毫秒级）标记价格，而 `mark_price` 仅聚合至 1m/1h，可能存在对齐误差；本轮不擅自新增结算价字段或数据集。
+4. **Binance 历史公开数据限制（`data.binance.vision`）**：
+   - `klines`、`markPriceKlines`、`fundingRate` 在 `data.binance.vision` 提供较完整的历史月包/日包（U 本位 `um`、币本位 `cm`、现货 `spot`）。
+   - `bookTicker` 现货历史档位在部分时期已停止维护或覆盖不全，合约仅覆盖部分历史周期；缺少真实历史报价时严禁使用 `TradeBar` 伪造 `QuoteBar`、人为构造固定价差或用成交量替代挂单量。
+   - `exchangeInfo` 仅返回当前规则，不提供完整历史规则快照，后续历史构建不得用当前规则伪造历史 `info/event`。
+5. **成交量/额单位区分**：现货、U 本位、币本位合约的 `volume`、`amount`、`taker_buy_volume`、`taker_buy_amount` 计价币种不同（base coin / quote coin / contract count），禁止混用。
+
 ### 后续实现边界
 
 当前内置数据集标识只支持 `市场/资产/数据类型` 三段。实现本规划时，需要扩展多级数据集的标识与目录解析，并适配数据集索引、订阅下载、事件查询和管理网页；状态查询还需要能查找所需日期之前的最近记录。

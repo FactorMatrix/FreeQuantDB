@@ -336,11 +336,13 @@ export function bindOverviewCoverage(ctx, root) {
     pinPopover.hidden = false;
     const rect = button.getBoundingClientRect();
     const popRect = pinPopover.getBoundingClientRect();
-    const left = Math.max(8, Math.min(rect.right - popRect.width / 2, window.innerWidth - popRect.width - 8));
-    const below = rect.bottom + 4;
-    const top = below + popRect.height <= window.innerHeight - 8
-      ? below
-      : Math.max(8, rect.top - popRect.height - 4);
+    const gap = 6;
+    const right = rect.right + gap;
+    const left = right + popRect.width <= window.innerWidth - 8
+      ? right
+      : Math.max(8, rect.left - popRect.width - gap);
+    const centeredTop = rect.top + (rect.height - popRect.height) / 2;
+    const top = Math.max(8, Math.min(centeredTop, window.innerHeight - popRect.height - 8));
     pinPopover.style.left = `${Math.round(left)}px`;
     pinPopover.style.top = `${Math.round(top)}px`;
 

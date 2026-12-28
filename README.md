@@ -124,14 +124,32 @@ fqdb subscribe cn/stock/base/1d --download
 </tbody>
 </table>
 
-### （二）币安 `binance`
+### （二）数字货币市场 `crypto` — 币安 `binance`（占位）
 
-| 产品 | 类型 | 数据集 | 频率 | 起始日&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | 包含字段 |
-| --- | --- | --- | --- | --- | --- |
-| `spot` | — | — | — | — | — |
-| `future` | — | — | — | — | — |
-| `option` | — | — | — | — | — |
-| `contract` | — | — | — | — | — |
+本阶段仅完成目录占位、字段规范与中文名称映射，**暂未发布真实数据**（`⏳ 占位`），所有时间统一使用 UTC。
+
+<table>
+<thead>
+<tr><th>市场</th><th>类型</th><th>数据集</th><th>频率</th><th nowrap>起始日</th><th>包含字段</th><th nowrap>备注</th></tr>
+</thead>
+<tbody>
+<tr><td rowspan="5"><code>spot</code><br>现货</td><td rowspan="2"><code>base</code></td><td><a href="catalog/crypto/binance/spot/base/1m/index.json"><code>crypto/binance/spot/base/1m</code></a></td><td>1m</td><td nowrap>—</td><td>开高低收、成交量/额、成交笔数、主动买入量/额</td><td nowrap>⏳ 占位</td></tr>
+<tr><td><a href="catalog/crypto/binance/spot/base/1h/index.json"><code>crypto/binance/spot/base/1h</code></a></td><td>1h</td><td nowrap>—</td><td>开高低收、成交量/额、成交笔数、主动买入量/额</td><td nowrap>⏳ 占位</td></tr>
+<tr><td rowspan="2"><code>quote</code></td><td><a href="catalog/crypto/binance/spot/quote/1m/index.json"><code>crypto/binance/spot/quote/1m</code></a></td><td>1m</td><td nowrap>—</td><td>买一/卖一开高低收、买一/卖一报价数量</td><td nowrap>⏳ 占位</td></tr>
+<tr><td><a href="catalog/crypto/binance/spot/quote/1h/index.json"><code>crypto/binance/spot/quote/1h</code></a></td><td>1h</td><td nowrap>—</td><td>买一/卖一开高低收、买一/卖一报价数量</td><td nowrap>⏳ 占位</td></tr>
+<tr><td><code>info</code></td><td><a href="catalog/crypto/binance/spot/info/event/index.json"><code>crypto/binance/spot/info/event</code></a></td><td>事件</td><td nowrap>—</td><td><code>instrument</code>、<code>date</code>、<code>events</code>（标的属性、交易限制、费率、生命周期）</td><td nowrap>⏳ 占位</td></tr>
+<tr><td rowspan="8"><code>future</code><br>合约</td><td rowspan="2"><code>base</code></td><td><a href="catalog/crypto/binance/future/base/1m/index.json"><code>crypto/binance/future/base/1m</code></a></td><td>1m</td><td nowrap>—</td><td>开高低收、成交量/额、成交笔数、主动买入量/额</td><td nowrap>⏳ 占位</td></tr>
+<tr><td><a href="catalog/crypto/binance/future/base/1h/index.json"><code>crypto/binance/future/base/1h</code></a></td><td>1h</td><td nowrap>—</td><td>开高低收、成交量/额、成交笔数、主动买入量/额</td><td nowrap>⏳ 占位</td></tr>
+<tr><td rowspan="2"><code>quote</code></td><td><a href="catalog/crypto/binance/future/quote/1m/index.json"><code>crypto/binance/future/quote/1m</code></a></td><td>1m</td><td nowrap>—</td><td>买一/卖一开高低收、买一/卖一报价数量</td><td nowrap>⏳ 占位</td></tr>
+<tr><td><a href="catalog/crypto/binance/future/quote/1h/index.json"><code>crypto/binance/future/quote/1h</code></a></td><td>1h</td><td nowrap>—</td><td>买一/卖一开高低收、买一/卖一报价数量</td><td nowrap>⏳ 占位</td></tr>
+<tr><td rowspan="2"><code>mark_price</code></td><td><a href="catalog/crypto/binance/future/mark_price/1m/index.json"><code>crypto/binance/future/mark_price/1m</code></a></td><td>1m</td><td nowrap>—</td><td>开高低收（标记价格）</td><td nowrap>⏳ 占位</td></tr>
+<tr><td><a href="catalog/crypto/binance/future/mark_price/1h/index.json"><code>crypto/binance/future/mark_price/1h</code></a></td><td>1h</td><td nowrap>—</td><td>开高低收（标记价格）</td><td nowrap>⏳ 占位</td></tr>
+<tr><td><code>funding_rate</code></td><td><a href="catalog/crypto/binance/future/funding_rate/index.json"><code>crypto/binance/future/funding_rate</code></a></td><td>结算时间</td><td nowrap>—</td><td>实际结算时间、实际资金费率</td><td nowrap>⏳ 占位</td></tr>
+<tr><td><code>info</code></td><td><a href="catalog/crypto/binance/future/info/event/index.json"><code>crypto/binance/future/info/event</code></a></td><td>事件</td><td nowrap>—</td><td><code>instrument</code>、<code>date</code>、<code>events</code>（合约属性、交易限制、保证金/杠杆、费率、生命周期）</td><td nowrap>⏳ 占位</td></tr>
+</tbody>
+</table>
+
+> 注：`future` 统一包含 U 本位、币本位、永续和交割合约；通过唯一标的编码与 `info/event` 属性区分。详见 [数字货币数据规范与 LEAN 对照](docs/MARKET_DATA.md#数字货币市场占位说明crypto)。
 
 ### （三）美国市场 `us`
 

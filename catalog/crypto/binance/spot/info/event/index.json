@@ -1,0 +1,13 @@
+{
+  "schema_version": 6,
+  "name": "币安现货标的属性与交易规则事件",
+  "fields": [
+    "instrument",
+    "date",
+    "events"
+  ],
+  "instrument_column": "instrument",
+  "time_column": "date",
+  "kind": "event",
+  "archive_timezone": "UTC"
+}

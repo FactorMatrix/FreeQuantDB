@@ -1,0 +1,23 @@
+{
+  "schema_version": 6,
+  "name": "币安现货 1分钟买卖报价",
+  "fields": [
+    "instrument",
+    "datetime",
+    "bid_open",
+    "bid_high",
+    "bid_low",
+    "bid_close",
+    "bid_size",
+    "ask_open",
+    "ask_high",
+    "ask_low",
+    "ask_close",
+    "ask_size"
+  ],
+  "instrument_column": "instrument",
+  "time_column": "datetime",
+  "kind": "quote",
+  "frequency": "1m",
+  "archive_timezone": "UTC"
+}

@@ -1,0 +1,13 @@
+{
+  "schema_version": 6,
+  "name": "币安合约资金费率",
+  "fields": [
+    "instrument",
+    "datetime",
+    "funding_rate"
+  ],
+  "instrument_column": "instrument",
+  "time_column": "datetime",
+  "kind": "funding_rate",
+  "archive_timezone": "UTC"
+}

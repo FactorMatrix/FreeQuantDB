@@ -1,0 +1,21 @@
+{
+  "schema_version": 6,
+  "name": "币安合约 1小时基础行情",
+  "fields": [
+    "instrument",
+    "datetime",
+    "open",
+    "high",
+    "low",
+    "close",
+    "volume",
+    "amount",
+    "trade_count",
+    "taker_buy_volume",
+    "taker_buy_amount"
+  ],
+  "instrument_column": "instrument",
+  "time_column": "datetime",
+  "frequency": "1h",
+  "archive_timezone": "UTC"
+}

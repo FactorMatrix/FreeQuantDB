@@ -22,7 +22,20 @@
     "cn/stock/finance/statement/index.json",
     "cn/stock/info/dragon_tiger/index.json",
     "cn/stock/info/event/index.json",
-    "cn/stock/info/industry/index.json"
+    "cn/stock/info/industry/index.json",
+    "crypto/binance/future/base/1h/index.json",
+    "crypto/binance/future/base/1m/index.json",
+    "crypto/binance/future/funding_rate/index.json",
+    "crypto/binance/future/info/event/index.json",
+    "crypto/binance/future/mark_price/1h/index.json",
+    "crypto/binance/future/mark_price/1m/index.json",
+    "crypto/binance/future/quote/1h/index.json",
+    "crypto/binance/future/quote/1m/index.json",
+    "crypto/binance/spot/base/1h/index.json",
+    "crypto/binance/spot/base/1m/index.json",
+    "crypto/binance/spot/info/event/index.json",
+    "crypto/binance/spot/quote/1h/index.json",
+    "crypto/binance/spot/quote/1m/index.json"
   ],
   "packages": [
     "cn/etf/base/1d/2005/2005.parquet.json",

@@ -1,0 +1,17 @@
+{
+  "schema_version": 6,
+  "name": "币安合约 1小时标记价格",
+  "fields": [
+    "instrument",
+    "datetime",
+    "open",
+    "high",
+    "low",
+    "close"
+  ],
+  "instrument_column": "instrument",
+  "time_column": "datetime",
+  "kind": "mark_price",
+  "frequency": "1h",
+  "archive_timezone": "UTC"
+}
