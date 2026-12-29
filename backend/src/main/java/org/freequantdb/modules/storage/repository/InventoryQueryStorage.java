@@ -314,14 +314,9 @@ public class InventoryQueryStorage implements InventoryReadApi, ValidationInvent
                 + "COALESCE(json_extract(body,'$.end_date'),'') AS end FROM entries WHERE 1=1");
         var values = new ArrayList<Object>();
         String reqScope = args.get("scope") instanceof String s && !s.isEmpty() ? s : null;
-        String reqPrefix = args.get("dataset") instanceof String d && !d.isEmpty() ? d : null;
         if (reqScope != null) {
             sql.append(" AND scope=?");
             values.add(reqScope);
-        } else if (reqPrefix != null) {
-            sql.append(" AND (scope=? OR scope LIKE ?)");
-            values.add(reqPrefix);
-            values.add(reqPrefix + "/%");
         }
         if (args.get("day") != null && !args.get("day").equals("")) {
             sql.append(" AND day=?");
@@ -422,10 +417,6 @@ public class InventoryQueryStorage implements InventoryReadApi, ValidationInvent
         if (args.get("scope") instanceof String scope && !scope.isEmpty()) {
             sql.append(" AND a.scope=?");
             parameters.add(scope);
-        } else if (args.get("dataset") instanceof String reqDataset && !reqDataset.isEmpty()) {
-            sql.append(" AND (a.scope=? OR a.scope LIKE ?)");
-            parameters.add(reqDataset);
-            parameters.add(reqDataset + "/%");
         }
         if (args.get("day") instanceof String day && !day.isEmpty()) {
             sql.append(" AND a.day=?");

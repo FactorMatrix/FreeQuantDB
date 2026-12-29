@@ -469,18 +469,12 @@ public final class ResidentWorkbench {
     }
 
     public Object register(Map<String,Object> body) {
+        if (body.get("frequencies") instanceof List<?> && body.get("market_contract") == null) {
+            throw new IllegalArgumentException("Register each dataset per canonical scope without legacy frequencies");
+        }
         String rawScope = body.get("scope") instanceof String s && !s.isBlank()
                 ? s : (body.get("id") instanceof String id && !id.isBlank() ? id : null);
         String scope = org.freequantdb.modules.catalog.model.CatalogManifest.validateScope(rawScope);
-        if (body.get("frequencies") instanceof List<?> freqs && !freqs.isEmpty() && body.get("market_contract") == null) {
-            var expanded = services.marketDefinitions().expandLegacyParent(scope, body);
-            Object last = null;
-            for (var entry : expanded.entrySet()) {
-                services.registryStorage().registryRegister(root.databaseArgs(Map.of("id", entry.getKey(), "body", entry.getValue())));
-                last = services.registryStorage().registryDataset(root.databaseArgs(Map.of("id", entry.getKey())));
-            }
-            return Map.of("id", scope, "scopes", List.copyOf(expanded.keySet()), "registered", last);
-        }
         Object rawFields = body.get("fields");
         Collection<?> fieldNames;
         if (rawFields instanceof Map<?, ?> map && !map.isEmpty()) fieldNames = map.keySet();

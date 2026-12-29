@@ -76,17 +76,18 @@ public class PublicationMirror {
         filters.put("first", bounds.first());
         filters.put("last", bounds.last());
         filters.put("path", LocalFileEvidence.checked(root, ".state/state/index.sqlite3").toString());
+        String reqScope = args.get("scope") instanceof String s && !s.isEmpty() ? s : null;
         var rawIndexes = new TreeMap<String,Object>();
         for (String name : LocalCatalogFiles.paths(root, null, "index.json")) {
             if (name.equals("index.json")) continue;
             var raw = files.read(root, "catalog/" + name);
             var index = CatalogManifest.dataset(name, raw);
             String scope = (String) index.get("scope");
-            if (args.get("scope") instanceof String reqScope && !reqScope.isEmpty()
-                    && !reqScope.equals(scope) && !scope.startsWith(reqScope + "/")) continue;
-            if (args.get("dataset") instanceof String d && !d.isEmpty()
-                    && !d.equals(scope) && !scope.startsWith(d + "/")) continue;
+            if (reqScope != null && !reqScope.equals(scope) && !scope.startsWith(reqScope + "/")) continue;
             rawIndexes.put(name, raw);
+        }
+        if (reqScope != null && !(rawIndexes.size() == 1 && rawIndexes.containsKey(LocalCatalogFiles.indexPath(reqScope)))) {
+            filters.remove("scope");
         }
 
         Map<List<String>,String> heads = new HashMap<>();

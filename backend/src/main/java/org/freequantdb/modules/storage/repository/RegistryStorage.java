@@ -59,8 +59,6 @@ public class RegistryStorage implements DatasetRegistryApi {
 
     public void installDefaults(String path) {
         SqliteAccess.transaction(path, false, connection -> {
-            migrateLegacyDatasets(connection);
-            migrateLegacySubscriptions(connection);
             for (var schema : definitions.defaults()) {
                 register(connection, schema.get("id"), schema, true);
             }
@@ -74,10 +72,7 @@ public class RegistryStorage implements DatasetRegistryApi {
                 query.setString(1, id);
                 try (var rows = query.executeQuery()) {
                     if (!rows.next()) return null;
-                var value = mapper.readTree(rows.getString(1));
-                // Early SDK clients encoded an empty observation as [].
-                if (value.isArray() && value.isEmpty()) return Map.of();
-                return mapper.convertValue(value, new TypeReference<Map<String,String>>() {});
+                    return mapper.readValue(rows.getString(1), new TypeReference<Map<String,String>>() {});
                 }
             }
         });
@@ -89,13 +84,7 @@ public class RegistryStorage implements DatasetRegistryApi {
 
     @SdkOperation("registry.initialize")
     public Object registryInitialize(Map<String, Object> args) {
-        Object ok = SqliteAccess.initialize(args.get("path"));
-        SqliteAccess.transaction(args.get("path"), false, connection -> {
-            migrateLegacyDatasets(connection);
-            migrateLegacySubscriptions(connection);
-            return null;
-        });
-        return ok;
+        return SqliteAccess.initialize(args.get("path"));
     }
 
     @SdkOperation("registry.dataset")
@@ -172,156 +161,6 @@ public class RegistryStorage implements DatasetRegistryApi {
                 connection -> subscriptionSchedule(connection, (java.util.List<?>) args.get("rows")));
     }
 
-    /**
-     * Atomically migrate legacy parent dataset rows (with a {@code frequencies} array) in
-     * {@code datasets} into independent canonical per-scope rows, preserving all historical
-     * contract hashes, calendars, instruments, sessions, and custom {@code dataset_patterns}.
-     */
-    private void migrateLegacyDatasets(Connection connection) throws SQLException, JsonProcessingException {
-        var all = new LinkedHashMap<String, Map<String, Object>>();
-        try (var stmt = connection.createStatement();
-             var rows = stmt.executeQuery("SELECT id, body FROM datasets ORDER BY id")) {
-            while (rows.next()) {
-                all.put(rows.getString(1), parse(rows.getString(2)));
-            }
-        }
-        var legacy = new LinkedHashMap<String, Map<String, Object>>();
-        for (var entry : all.entrySet()) {
-            var body = entry.getValue();
-            if (!entry.getKey().equals(body.get("scope"))
-                    && body.get("frequencies") instanceof List<?> freqs && !freqs.isEmpty()
-                    && body.get("market_contract") == null) {
-                legacy.put(entry.getKey(), body);
-            }
-        }
-        if (legacy.isEmpty()) return;
-
-        int existingNonLegacy = all.size() - legacy.size();
-        var toInsert = new LinkedHashMap<String, Map<String, Object>>();
-        var patternMigrations = new LinkedHashMap<String, List<String>>();
-        for (var entry : legacy.entrySet()) {
-            String parentId = entry.getKey();
-            var expanded = definitions.expandLegacyParent(parentId, entry.getValue());
-            var targets = new ArrayList<String>(expanded.size());
-            for (var child : expanded.entrySet()) {
-                String scope = child.getKey();
-                if (all.containsKey(scope) && !legacy.containsKey(scope)) {
-                    throw new IllegalArgumentException("Legacy datasets migration conflict: canonical scope "
-                            + scope + " already exists alongside legacy parent " + parentId);
-                }
-                if (toInsert.containsKey(scope)) {
-                    throw new IllegalArgumentException("Legacy datasets migration conflict: duplicate target scope " + scope);
-                }
-                toInsert.put(scope, child.getValue());
-                targets.add(scope);
-            }
-            patternMigrations.put(parentId, targets);
-        }
-
-        for (var entry : toInsert.entrySet()) {
-            try (var insert = connection.prepareStatement("INSERT INTO datasets(id, body) VALUES(?, ?)")) {
-                insert.setString(1, entry.getKey());
-                insert.setString(2, mapper.writeValueAsString(entry.getValue()));
-                insert.executeUpdate();
-            }
-        }
-        for (var migration : patternMigrations.entrySet()) {
-            String parentId = migration.getKey();
-            String rules = null;
-            try (var q = connection.prepareStatement("SELECT rules FROM dataset_patterns WHERE id=?")) {
-                q.setString(1, parentId);
-                try (var rs = q.executeQuery()) {
-                    if (rs.next()) rules = rs.getString(1);
-                }
-            }
-            if (rules != null) {
-                for (String scope : migration.getValue()) {
-                    try (var ins = connection.prepareStatement(
-                            "INSERT OR IGNORE INTO dataset_patterns(id, rules) VALUES(?, ?)")) {
-                        ins.setString(1, scope);
-                        ins.setString(2, rules);
-                        ins.executeUpdate();
-                    }
-                }
-                try (var del = connection.prepareStatement("DELETE FROM dataset_patterns WHERE id=?")) {
-                    del.setString(1, parentId);
-                    del.executeUpdate();
-                }
-            }
-            try (var del = connection.prepareStatement("DELETE FROM datasets WHERE id=?")) {
-                del.setString(1, parentId);
-                del.executeUpdate();
-            }
-        }
-
-        int afterCount;
-        try (var stmt = connection.createStatement();
-             var rs = stmt.executeQuery("SELECT COUNT(*) FROM datasets")) {
-            afterCount = rs.next() ? rs.getInt(1) : 0;
-        }
-        if (afterCount != existingNonLegacy + toInsert.size()) {
-            throw new IllegalArgumentException("Legacy datasets migration count mismatch: expected="
-                    + (existingNonLegacy + toInsert.size()) + ", actual=" + afterCount);
-        }
-    }
-
-
-    /**
-     * Upgrade persisted v0.2.7/v0.2.8 subscription JSON once, at the storage boundary.
-     * Historical subscriptions store dataset/frequency but not scope, although their IDs
-     * are already canonical full scopes. Preserve IDs, next_run, generation, running_job,
-     * subscription_packages, result history and all other settings unchanged.
-     */
-    private void migrateLegacySubscriptions(Connection connection) throws SQLException, JsonProcessingException {
-        var updates = new LinkedHashMap<String,String>();
-        try (var query = connection.createStatement();
-             var rows = query.executeQuery("SELECT id, body FROM subscriptions ORDER BY id")) {
-            while (rows.next()) {
-                String id = rows.getString("id");
-                String original = rows.getString("body");
-                if (original == null) continue;
-                var body = parse(original);
-                boolean changed = false;
-                if (!"catalog".equals(id)) {
-                    CatalogManifest.validateScope(id);
-                    if (body.get("scope") instanceof String declared && !declared.isBlank() && !id.equals(declared))
-                        throw new IllegalArgumentException("Legacy subscription migration conflict: ID " + id
-                                + " differs from stored scope " + declared);
-                    if (body.get("dataset") instanceof String dataset && !dataset.isBlank()) {
-                        Object bar = body.get("frequency");
-                        String legacy = bar instanceof String frequency && !frequency.isBlank()
-                                ? dataset + "/" + frequency : dataset;
-                        if (!id.equals(legacy))
-                            throw new IllegalArgumentException("Legacy subscription migration conflict: ID " + id
-                                    + " differs from legacy dataset " + legacy);
-                    } else if (body.get("frequency") instanceof String frequency && !frequency.isBlank()) {
-                        throw new IllegalArgumentException("Legacy subscription migration lacks dataset: " + id);
-                    }
-                    if (!id.equals(body.get("scope"))) {
-                        body.put("scope", id);
-                        changed = true;
-                    }
-                }
-                if (body.containsKey("dataset")) { body.remove("dataset"); changed = true; }
-                if (body.containsKey("frequency")) { body.remove("frequency"); changed = true; }
-                if (changed) updates.put(id, mapper.writeValueAsString(body));
-            }
-        }
-        if (updates.isEmpty()) return;
-        try (var update = connection.prepareStatement("UPDATE subscriptions SET body=? WHERE id=?")) {
-            for (var entry : updates.entrySet()) {
-                update.setString(1, entry.getValue());
-                update.setString(2, entry.getKey());
-                if (update.executeUpdate() != 1)
-                    throw new IllegalArgumentException("Legacy subscription migration lost row " + entry.getKey());
-            }
-        }
-    }
-
-    private Map<String, Object> schemaView(Map<String, Object> body) {
-        return body;
-    }
-
     private Map<String, Object> parse(String json) throws JsonProcessingException {
         return mapper.readValue(json, new TypeReference<>() {});
     }
@@ -329,7 +168,7 @@ public class RegistryStorage implements DatasetRegistryApi {
     private Map<String,Object> dataset(Connection connection, Object id) throws SQLException, JsonProcessingException {
         try (var statement = connection.prepareStatement("SELECT body FROM datasets WHERE id=?")) {
             statement.setObject(1, id);
-            try (var rows = statement.executeQuery()) { return rows.next() ? schemaView(parse(rows.getString(1))) : null; }
+            try (var rows = statement.executeQuery()) { return rows.next() ? parse(rows.getString(1)) : null; }
         }
     }
 
@@ -337,7 +176,7 @@ public class RegistryStorage implements DatasetRegistryApi {
         var result = new ArrayList<Map<String, Object>>();
         try (var statement = connection.prepareStatement("SELECT body FROM datasets ORDER BY id");
                 var rows = statement.executeQuery()) {
-            while (rows.next()) result.add(schemaView(parse(rows.getString(1))));
+            while (rows.next()) result.add(parse(rows.getString(1)));
         }
         return result;
     }
@@ -368,6 +207,9 @@ public class RegistryStorage implements DatasetRegistryApi {
 
     private Object register(Connection connection, Object id, Map<String,Object> body, boolean defaults)
             throws SQLException, JsonProcessingException {
+        if (body.get("frequencies") instanceof List<?> && body.get("market_contract") == null) {
+            throw new IllegalArgumentException("Datasets must be registered per canonical scope without legacy frequencies");
+        }
         String encoded = mapper.writeValueAsString(body);
         if (!defaults) {
             try (var statement = connection.prepareStatement(
@@ -423,7 +265,23 @@ public class RegistryStorage implements DatasetRegistryApi {
         return result;
     }
 
+    private static void requireCanonicalSubscription(Object id, Object rawBody) {
+        if (!(rawBody instanceof Map<?, ?> body)) {
+            throw new IllegalArgumentException("Subscription payload must be an object");
+        }
+        if (body.containsKey("dataset") || body.containsKey("frequency")) {
+            throw new IllegalArgumentException("Subscriptions must use canonical scope without legacy dataset/frequency fields");
+        }
+        if (!"catalog".equals(id)) {
+            if (!(body.get("scope") instanceof String scope) || scope.isBlank() || !scope.equals(id)) {
+                throw new IllegalArgumentException("Subscription requires canonical scope matching id: " + id);
+            }
+            CatalogManifest.validateScope(scope);
+        }
+    }
+
     private Object subscriptionPut(Connection connection, Map<String, Object> args) throws SQLException, JsonProcessingException {
+        requireCanonicalSubscription(args.get("id"), args.get("body"));
         try (var statement = connection.prepareStatement("INSERT INTO subscriptions VALUES(?,?,?) ON CONFLICT(id) "
                 + "DO UPDATE SET body=excluded.body,next_run=excluded.next_run")) {
             statement.setObject(1, args.get("id"));
@@ -436,6 +294,7 @@ public class RegistryStorage implements DatasetRegistryApi {
     }
 
     private Object subscriptionUpdate(Connection connection, Map<String, Object> args) throws SQLException, JsonProcessingException {
+        requireCanonicalSubscription(args.get("id"), args.get("body"));
         try (var statement = connection.prepareStatement("UPDATE subscriptions SET body=?,next_run=? WHERE id=?")) {
             statement.setString(1, mapper.writeValueAsString(args.get("body")));
             statement.setObject(2, args.get("due")); statement.setObject(3, args.get("id")); statement.executeUpdate();
@@ -476,10 +335,7 @@ public class RegistryStorage implements DatasetRegistryApi {
             statement.setObject(1, id);
             try (var rows = statement.executeQuery()) {
                 if (!rows.next()) return null;
-                var value = mapper.readTree(rows.getString(1));
-                // Early SDK clients encoded an empty observation as [].
-                if (value.isArray() && value.isEmpty()) return Map.of();
-                return mapper.convertValue(value, new TypeReference<Map<String,String>>() {});
+                return mapper.readValue(rows.getString(1), new TypeReference<Map<String,String>>() {});
             }
         }
     }

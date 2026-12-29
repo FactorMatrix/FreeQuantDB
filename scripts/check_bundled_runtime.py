@@ -117,8 +117,8 @@ def main():
                     updated_at TEXT, next_retry REAL DEFAULT 0, metrics TEXT DEFAULT '{}');
                 CREATE TABLE hidden_task_history(id TEXT PRIMARY KEY);
                 CREATE TABLE reports(id INTEGER PRIMARY KEY, created_at TEXT, body TEXT);
-                CREATE TABLE entries(hash TEXT PRIMARY KEY, dataset TEXT, frequency TEXT, day TEXT,
-                    version INTEGER, body TEXT NOT NULL, UNIQUE(dataset, frequency, day, version));
+                CREATE TABLE entries(hash TEXT PRIMARY KEY, scope TEXT NOT NULL, day TEXT NOT NULL,
+                    version INTEGER NOT NULL, body TEXT NOT NULL, UNIQUE(scope, day, version));
                 CREATE TABLE datasets(id TEXT PRIMARY KEY, body TEXT NOT NULL);
                 CREATE TABLE subscriptions(id TEXT PRIMARY KEY, body TEXT, next_run REAL DEFAULT 0);
                 CREATE TABLE subscription_packages(id TEXT PRIMARY KEY, body TEXT NOT NULL);
@@ -157,9 +157,12 @@ def main():
         schema = {"scope": "synthetic", "fields": {"instrument": "str", "date": "date"}, "primary_key": ["instrument", "date"]}
         manage("registry.register", {"path": str(database), "id": "synthetic", "body": schema})
         assert manage("registry.dataset", {"path": str(database), "id": "synthetic"}) == schema
-        manage("registry.subscription_put", {"path": str(database), "id": "synthetic", "body": {"enabled": True},
+        manage("registry.subscription_put", {"path": str(database), "id": "synthetic",
+                                              "body": {"scope": "synthetic", "enabled": True},
                                               "next_run": 1, "reset_selection": False})
-        assert manage("registry.subscription", {"path": str(database), "id": "synthetic"})["body"] == {"enabled": True}
+        assert manage("registry.subscription", {"path": str(database), "id": "synthetic"})["body"] == {
+            "scope": "synthetic", "enabled": True,
+        }
         initialized = Path(directory) / "新目录" / "state.sqlite3"
         assert manage("registry.initialize", {"path": str(initialized)}) is True
         assert manage("registry.datasets", {"path": str(initialized)}) == []

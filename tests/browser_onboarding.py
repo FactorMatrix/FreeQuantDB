@@ -174,9 +174,9 @@ def check_daily_schedule(page, client, evidence):
 
     # A second frequency on the same dataset preserves all of its original CLI options.
     schema = market_schema(days=["2025-03-03"])
-    client.call("register", schema.to_dict())
+    client.call("register", schema.to_scope_dicts()[minute_id])
     saved = {
-        "dataset": schema.id, "frequency": "1m", "download": False, "enabled": False,
+        "scope": minute_id, "download": False, "enabled": False,
         "year": 2025, "month": 3, "granularity": "month", "allow_daily_fallback": True,
         "source": mirror, "interval": 7200, "start_date": "2025-03-01",
     }

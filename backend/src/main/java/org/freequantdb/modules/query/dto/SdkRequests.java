@@ -57,15 +57,8 @@ public class SdkRequests {
 
     public record Alias(String scope) {
         @com.fasterxml.jackson.annotation.JsonCreator
-        public static Alias fromJson(
-                @com.fasterxml.jackson.annotation.JsonProperty("scope") String scope,
-                @com.fasterxml.jackson.annotation.JsonProperty("dataset") String dataset,
-                @com.fasterxml.jackson.annotation.JsonProperty("frequency") String frequency) {
+        public static Alias fromJson(@com.fasterxml.jackson.annotation.JsonProperty("scope") String scope) {
             if (scope != null && !scope.isBlank()) return new Alias(CatalogManifest.validateScope(scope));
-            if (dataset != null && !dataset.isBlank()) {
-                String combined = (frequency == null || frequency.isBlank()) ? dataset : dataset + "/" + frequency;
-                return new Alias(CatalogManifest.validateScope(combined));
-            }
             throw new IllegalArgumentException("Alias requires a valid scope");
         }
     }

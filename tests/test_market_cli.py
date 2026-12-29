@@ -80,8 +80,9 @@ def test_cli_market_minute_publish_sidecar_period_fallback_check_and_offline_sdk
     days = ["2026-11-13", "2026-11-17"]
     symbols = ["RB2701.SHFE", "I2701.DCE"]
     schema = market_schema("future", days=days, symbols=symbols)
+    minute = f"{schema.id}/1m"
     descriptor = data_root / "SYNTHETIC-market-schema.json"
-    descriptor.write_text(json.dumps(schema.to_dict()))
+    descriptor.write_text(json.dumps(schema.to_scope_dicts()[minute]))
     data = market_frame("future", "1m", days=days, symbols=symbols, night=True)
     source = data_root / "SYNTHETIC-minute.parquet"
     pq.write_table(
@@ -93,10 +94,9 @@ def test_cli_market_minute_publish_sidecar_period_fallback_check_and_offline_sdk
     )
     proof = data_root / "SYNTHETIC-source-trading-days.json"
     proof.write_text(json.dumps(data.attrs["trading_dates"]))
-    minute = f"{schema.id}/1m"
     try:
         assert cli(root, "init")["data_dir"] == str(root)
-        assert cli(root, "register", descriptor)["id"] == "cn/future/base"
+        assert cli(root, "register", descriptor)["scope"] == minute
         failure = cli(root, "publish", minute, source, expected=1)
         assert "trading" in failure.lower()
         assert not Store(root).entries(schema.id)

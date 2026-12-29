@@ -218,71 +218,117 @@ def test_third_party_dataset_full_lifecycle_register_publish_bt_download_verify_
             con_client.call("shutdown")
 
 
-def test_legacy_sqlite_migration_preserves_data_and_rolls_back_conflicts(data_root):
+def test_legacy_sqlite_rebuilds_cleanly_while_preserving_raw_data_adoption_and_seeding(data_root):
     import json
-    from fqdb.schema.digest import contract_hash
+    import pandas as pd
+    from fqdb.publish.paths import immutable_metadata
+    from fqdb.publish.publisher import Publisher
     from fqdb.schema.registry import base_dataset
+    from fqdb.service.client import Client
+    from gateway_helpers import wait_for
 
-    # 1. Clean migration of legacy entries + active + legacy parent datasets row
-    root = data_root / "SYNTHETIC-legacy-db"
+    # 1. Publish a real local package with Parquet, v6 catalog descriptor, .btmeta, and a .fastresume file in .state/state.
+    root = loopback_config(data_root / "SYNTHETIC-legacy-rebuild").root
+    store = Store(root)
+    scope = "custom/metrics/daily"
+    store.register({
+        "scope": scope,
+        "name": "Custom Metrics",
+        "fields": {"code": "string", "val": "float64"},
+        "instrument_column": "code",
+        "time_column": None,
+    })
+    frame = pd.DataFrame({"code": ["X1", "X2"], "val": [1.5, 2.5]})
+    published = Publisher(store).publish(scope, frame, granularity="year", period="2026")
+    entry_dict = published["entries"][0]
+    entry_obj = Entry.from_dict(entry_dict)
+    info_hash = entry_dict["info_hash"]
+    parquet_path = root / entry_dict["file"]
+    catalog_path = root / "catalog" / (entry_dict["file"].removeprefix("data/") + ".json")
+    btmeta_path = immutable_metadata(root, entry_obj)
+    fastresume_path = root / ".state/state" / f"{'f' * 40}.fastresume"
+    fastresume_path.write_bytes(b"synthetic-fastresume-marker")
+
+    parquet_bytes = parquet_path.read_bytes()
+    catalog_bytes = catalog_path.read_bytes()
+    btmeta_bytes = btmeta_path.read_bytes()
+    fastresume_bytes = fastresume_path.read_bytes()
+
+    # 2. Replace index.sqlite3 with an incompatible legacy v0.2.7/v0.2.8 SQLite database.
     db = root / ".state/state/index.sqlite3"
-    db.parent.mkdir(parents=True, exist_ok=True)
-    h1, h2 = "a" * 40, "b" * 40
+    for suffix in ("", "-wal", "-shm"):
+        p = db.parent / (db.name + suffix)
+        if p.exists():
+            p.unlink()
     legacy_stock = base_dataset("stock")
-    legacy_hash = contract_hash(legacy_stock)
     with sqlite3.connect(db) as conn:
         conn.executescript(f"""
             CREATE TABLE datasets(id TEXT PRIMARY KEY, body TEXT NOT NULL);
-            CREATE TABLE dataset_patterns(id TEXT PRIMARY KEY, rules TEXT NOT NULL);
             CREATE TABLE entries(hash TEXT PRIMARY KEY, dataset TEXT, frequency TEXT, day TEXT,
                 version INTEGER, body TEXT NOT NULL, UNIQUE(dataset, frequency, day, version));
             CREATE TABLE active(dataset TEXT, frequency TEXT, day TEXT, hash TEXT,
                 verified_at TEXT, mtime_ns INTEGER, size INTEGER, PRIMARY KEY(dataset, frequency, day));
-            INSERT INTO entries VALUES('{h1}', 'cn/stock/base', '1d', '2025-01-02', 1,
-                '{{"dataset":"cn/stock/base","frequency":"1d","trading_date":"2025-01-02","period":"20250102","period_kind":"day","start_date":"2025-01-02","end_date":"2025-01-02","version":1,"file":"data/cn/stock/base/1d/2025/01/20250102.parquet","size":123,"sha256":null,"info_hash":"{h1}","magnet":"magnet:?xt=urn:btih:{h1}","timezone":null,"source":null,"license":null,"synthetic":null,"published_at":null,"schema_version":2,"format_version":2}}');
-            INSERT INTO active VALUES('cn/stock/base', '1d', '2025-01-02', '{h1}', '2025-01-02T00:00:00Z', 100, 123);
-            INSERT INTO entries VALUES('{h2}', 'global', '', '2025-01-02', 1,
-                '{{"dataset":"global","frequency":"","trading_date":"2025-01-02","period":"20250102","period_kind":"day","start_date":"2025-01-02","end_date":"2025-01-02","version":1,"file":"data/global/2025/01/20250102.parquet","size":456,"sha256":null,"info_hash":"{h2}","magnet":"magnet:?xt=urn:btih:{h2}","timezone":null,"source":null,"license":null,"synthetic":null,"published_at":null,"schema_version":2,"format_version":2}}');
-            INSERT INTO active VALUES('global', '', '2025-01-02', '{h2}', '2025-01-02T00:00:00Z', 200, 456);
+            CREATE TABLE subscriptions(id TEXT PRIMARY KEY, body TEXT, next_run REAL DEFAULT 0);
+            CREATE TABLE tasks(id TEXT PRIMARY KEY, body TEXT NOT NULL, status TEXT);
+            INSERT INTO entries VALUES('{info_hash}', 'cn/stock/base', '1d', '2025-01-02', 1,
+                '{{"dataset":"cn/stock/base","frequency":"1d","info_hash":"{info_hash}"}}');
+            INSERT INTO active VALUES('cn/stock/base', '1d', '2025-01-02', '{info_hash}', '2025-01-02T00:00:00Z', 100, 123);
+            INSERT INTO subscriptions VALUES('cn/stock/base/1d', '{{"dataset":"cn/stock/base","frequency":"1d","download":true}}', 10);
+            INSERT INTO tasks VALUES('{info_hash}', '{{"kind":"day","entry":{{"dataset":"cn/stock/base","frequency":"1d"}}}}', 'queued');
         """)
         conn.execute("INSERT INTO datasets VALUES(?, ?)", (legacy_stock.id, json.dumps(legacy_stock.to_dict())))
-        conn.execute("INSERT INTO dataset_patterns VALUES(?, ?)", (legacy_stock.id, json.dumps({"SZ": "^[0-9]{6}\\.SZ$"})))
-    store = Store(root)
-    # Re-opening is strictly idempotent
-    store = Store(root)
+
+    # 3. Re-opening backs up legacy DB and rebuilds a clean v2 index without touching raw files or BT metadata.
+    rebuilt = Store(root)
+    backups = list(db.parent.glob("index.sqlite3.legacy-*.bak"))
+    assert len(backups) == 1
     with sqlite3.connect(db) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
         entry_cols = {row[1] for row in conn.execute("PRAGMA table_info(entries)")}
         active_cols = {row[1] for row in conn.execute("PRAGMA table_info(active)")}
-        dataset_ids = {row[0] for row in conn.execute("SELECT id FROM datasets")}
-        pattern_ids = {row[0] for row in conn.execute("SELECT id FROM dataset_patterns")}
     assert "scope" in entry_cols and "dataset" not in entry_cols and "frequency" not in entry_cols
     assert "scope" in active_cols and "dataset" not in active_cols and "frequency" not in active_cols
-    assert dataset_ids == {"cn/stock/base/1d", "cn/stock/base/1m"}
-    assert pattern_ids == {"cn/stock/base/1d", "cn/stock/base/1m"}
-    migrated_daily = store._storage("registry.dataset", id="cn/stock/base/1d")
-    assert legacy_hash in migrated_daily["legacy_schema_hashes"]
-    assert [e.info_hash for e in store.entries("cn/stock/base/1d")] == [h1]
-    assert [e.info_hash for e in store.entries("global")] == [h2]
-    assert store.active("cn/stock/base/1d")[0][0].magnet == f"magnet:?xt=urn:btih:{h1}"
-    assert store.active("global")[0][0].magnet == f"magnet:?xt=urn:btih:{h2}"
+    assert parquet_path.read_bytes() == parquet_bytes
+    assert catalog_path.read_bytes() == catalog_bytes
+    assert btmeta_path.read_bytes() == btmeta_bytes
+    assert fastresume_path.read_bytes() == fastresume_bytes
 
-    # 2. Conflicting normalized scopes in legacy entries MUST fail explicitly & roll back without losing rows
-    conflict_root = data_root / "SYNTHETIC-conflict-db"
-    conflict_db = conflict_root / ".state/state/index.sqlite3"
-    conflict_db.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(conflict_db) as conn:
-        conn.executescript(f"""
-            CREATE TABLE entries(hash TEXT PRIMARY KEY, dataset TEXT, frequency TEXT, day TEXT,
-                version INTEGER, body TEXT NOT NULL, UNIQUE(dataset, frequency, day, version));
-            CREATE TABLE active(dataset TEXT, frequency TEXT, day TEXT, hash TEXT,
-                verified_at TEXT, mtime_ns INTEGER, size INTEGER, PRIMARY KEY(dataset, frequency, day));
-            INSERT INTO entries VALUES('{h1}', 'cn/stock/base', '1d', '2025-01-02', 1, '{{"magnet":"m1"}}');
-            INSERT INTO entries VALUES('{h2}', 'cn/stock/base/1d', '', '2025-01-02', 1, '{{"magnet":"m2"}}');
-        """)
-    with pytest.raises(FQDBError, match="conflict"):
-        Store(conflict_root)
-    with sqlite3.connect(conflict_db) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM entries").fetchone()[0] == 2
+    # 4. Existing local data is automatically re-indexed, verified, readable via fqdb.load, and resumes BT seeding!
+    loaded = fqdb.load(scope, data_dir=root, auto_download=False)
+    assert loaded.to_dict("records") == [{"code": "X1", "val": 1.5}, {"code": "X2", "val": 2.5}]
+    assert [e.info_hash for e, _ in rebuilt.active(scope)] == [info_hash]
+
+    client = Client(root)
+    try:
+        client.ensure()
+        wait_for(lambda: any(t["id"] == info_hash for t in client.get("/api/status")["transfers"]), timeout=20)
+        status = client.get("/api/status")
+        assert status["provider"] is True
+        assert status["settings"]["auto_seed"] is True
+        assert status["settings"]["upload_limit"] == 0
+        # Legacy parent frequencies registration and legacy dataset/frequency subscriptions are explicitly rejected.
+        with pytest.raises(FQDBError):
+            client.call("register", {"id": "custom/legacy", "frequencies": ["1d", "1m"], "fields": {"a": "string"}})
+        with pytest.raises(FQDBError):
+            client.call("subscribe", {"dataset": scope, "download": True})
+    finally:
+        if client.endpoint():
+            client.call("shutdown")
+
+    # 5. Entry.from_dict rejects legacy dataset/frequency fields cleanly.
+    with pytest.raises(FQDBError, match="canonical scope"):
+        Entry.from_dict({**entry_dict, "dataset": "custom/metrics", "frequency": "daily"})
+
+    # 6. Newer SQLite schema versions (> 2) fail explicitly without moving or rebuilding the DB.
+    future_root = data_root / "SYNTHETIC-future-db"
+    future_db = future_root / ".state/state/index.sqlite3"
+    future_db.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(future_db) as conn:
+        conn.execute("PRAGMA user_version = 99")
+        conn.execute("CREATE TABLE future_only(id INTEGER PRIMARY KEY)")
+    with pytest.raises(FQDBError, match="Unsupported index.sqlite3 schema version 99"):
+        Store(future_root)
+    assert list(future_db.parent.glob("index.sqlite3.legacy-*.bak")) == []
 
 
 def test_java_cli_help_uses_canonical_scope_without_dataset_frequency_syntax():

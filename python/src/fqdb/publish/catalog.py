@@ -10,14 +10,11 @@ def write_publication(store, entry, *, rollup=None, sealed=False, day_counts=Non
     schema = store.schema(entry.scope)
     fields = list(schema["fields"]) if isinstance(schema.get("fields"), (dict, list)) else []
     keys = schema.get("primary_key") or [schema.get("instrument_column"), schema.get("time_column")]
-    calendar = schema.get("calendar")
-    if calendar is None and isinstance(schema.get("calendars"), dict):
-        is_daily = "trading_date" in fields
-        calendar = schema["calendars"].get("1d" if is_daily else "1m", ())
+    calendar = schema.get("calendar") or ()
     wait_native_job("publication.write_receipts", {
         "root": str(store.root), "entry": entry.to_dict(), "rollup": rollup, "sealed": sealed, "counts": day_counts,
         "fields": fields, "keys": list(keys), "timezone": schema.get("timezone"),
-        "calendar": list(calendar or ()),
+        "calendar": list(calendar),
     })
 
 

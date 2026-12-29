@@ -70,8 +70,6 @@ class CommandLine:
                     except KeyboardInterrupt:
                         return
                 return
-            if isinstance(args.get("dataset"), str):
-                args["scope"] = manage("manifest.scope", {"scope": args["dataset"]})["scope"]
             selection = manage("worker.cli", {
                 "command": command, "operation": args.get("operation"), "stop": args.get("stop", False),
                 "root": root.data_dir is not None, "automatic": autostart_enabled(),

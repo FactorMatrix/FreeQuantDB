@@ -165,7 +165,7 @@ def exercise(root, report):
         require(not starter.stdout and not starter.stderr, "Python import printed service output")
         imported_owner = client.endpoint()
         require(imported_owner is not None, "Ordinary Python import did not start the background")
-        require(fqdb.register_dataset(schema)["id"] == schema.id, "Registration failed")
+        require(scope in fqdb.register_dataset(schema), "Registration failed")
         checked = fqdb.check(scope, start_date=days[0], end_date=days[-1], deep=True)
         require(checked.summary["file_verified"] == 2, "Deep check did not verify both files")
         require(checked.summary["anomalies"] == 0, "Deep check reported synthetic file anomalies")

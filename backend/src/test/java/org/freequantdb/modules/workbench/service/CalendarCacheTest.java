@@ -37,7 +37,7 @@ class CalendarCacheTest {
 
         try (var directory = Files.list(root.resolve(".state/cache/calendars"))) {
             var snapshot = directory.findFirst().orElseThrow();
-            Files.writeString(snapshot, Files.readString(snapshot).replace("\"version\":1", "\"version\":2"));
+            Files.writeString(snapshot, Files.readString(snapshot).replace("\"version\":2", "\"version\":3"));
         }
         assertNull(cache.read(root, SCOPE, "before"));
     }

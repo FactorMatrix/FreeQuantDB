@@ -348,10 +348,7 @@ public class TaskStorage implements DownloadTaskApi {
                         SELECT id,updated_at,progress,
                             CASE WHEN status IN (SELECT value FROM json_each(?))
                                 AND id NOT IN (SELECT value FROM json_each(?)) THEN 'paused' ELSE status END AS state,
-                            COALESCE(NULLIF(json_extract(body,'$.entry.scope'),''),
-                                CASE WHEN json_extract(body,'$.entry.frequency') IS NULL OR json_extract(body,'$.entry.frequency')=''
-                                     THEN json_extract(body,'$.entry.dataset')
-                                     ELSE json_extract(body,'$.entry.dataset') || '/' || json_extract(body,'$.entry.frequency') END) AS scope,
+                            json_extract(body,'$.entry.scope') AS scope,
                             json_extract(body,'$.origin') AS origin,
                             coalesce(json_extract(body,'$.entry.size'),json_extract(metrics,'$.native_size')) AS bytes,
                             CASE WHEN json_extract(body,'$.entry.period_kind')='year'
@@ -616,13 +613,9 @@ public class TaskStorage implements DownloadTaskApi {
 
     /** Cancel stale unfinished tasks for the same (scope, period) once a newer info_hash completes. */
     private static void cancelSuperseded(Connection connection, String completedId, String now) throws SQLException {
-        String scopeExpr = "COALESCE(NULLIF(json_extract(body,'$.entry.scope'),''), "
-                + "CASE WHEN json_extract(body,'$.entry.frequency') IS NULL OR json_extract(body,'$.entry.frequency')='' "
-                + "THEN json_extract(body,'$.entry.dataset') "
-                + "ELSE json_extract(body,'$.entry.dataset') || '/' || json_extract(body,'$.entry.frequency') END)";
         String scope = null, period = null;
         try (var select = connection.prepareStatement(
-                "SELECT " + scopeExpr + ", json_extract(body,'$.entry.period') FROM tasks WHERE id=?")) {
+                "SELECT json_extract(body,'$.entry.scope'), json_extract(body,'$.entry.period') FROM tasks WHERE id=?")) {
             select.setString(1, completedId);
             try (var row = select.executeQuery()) {
                 if (!row.next()) return;
@@ -634,7 +627,7 @@ public class TaskStorage implements DownloadTaskApi {
         try (var cancel = connection.prepareStatement(
                 "UPDATE tasks SET status='cancelled', reason='superseded', next_retry=NULL, updated_at=? "
                         + "WHERE id<>? AND status IN ('queued','retry_wait','waiting_metadata_peers','waiting_peers') "
-                        + "AND " + scopeExpr + "=? "
+                        + "AND json_extract(body,'$.entry.scope')=? "
                         + "AND json_extract(body,'$.entry.period')=?")) {
             cancel.setString(1, now);
             cancel.setString(2, completedId);

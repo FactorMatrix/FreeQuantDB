@@ -1,8 +1,6 @@
-from database_helpers import database_connection
 import csv
 from datetime import datetime
 from io import StringIO
-import json
 from pathlib import Path
 import shutil
 
@@ -120,13 +118,13 @@ def test_blank_minute_request_applies_timezone_bounds_across_pages_and_csv(query
     assert list(csv.reader(StringIO(export.text))) == [["close", "instrument"], ["10.501", SYMBOLS[1]]]
 
 
-def _prepare_legacy_stock_reader(data_root):
+def _prepare_customized_stock_reader(data_root):
     days = ["2026-11-13", "2026-11-17"]
     daily_fields = market_fields("1d", price_limits=True)
     schema = market_schema(days=days, symbols=SYMBOLS).with_catalog_fields("1d", list(daily_fields))
     producer = Store(loopback_config(data_root / "SYNTHETIC-producer").root)
     producer.register(schema)
-    config = loopback_config(data_root / "SYNTHETIC-legacy-reader")
+    config = loopback_config(data_root / "SYNTHETIC-customized-reader")
     receiver = Store(config.root)
     payloads = {
         "1d": market_frame(days=days, symbols=SYMBOLS).assign(limit_up=11.0, limit_down=9.0),
@@ -144,19 +142,12 @@ def _prepare_legacy_stock_reader(data_root):
         atomic_bytes(torrent_cache_path(receiver.root, entry), metadata)
         assert accept_fixture(receiver, entry, incoming).sparse
     MagnetCatalog(receiver.root).import_local(producer.root / "catalog")
-
-    # The receiver already has current packages and a customized legacy registry before startup.
-    old_body = schema.to_dict()
-    old_body["frequency_fields"]["1m"] = {
-        "trading_time" if key == "datetime" else key: value for key, value in schema.fields_for("1m").items()
-    }
-    with database_connection(receiver) as database:
-        database.execute("INSERT INTO datasets VALUES (?, ?)", (DATASET, json.dumps(old_body)))
+    receiver.register(schema)
     return config, schema, days[-1]
 
 
-def test_workbench_reads_current_minute_packages_with_a_customized_legacy_registry(data_root):
-    config, schema, day = _prepare_legacy_stock_reader(data_root)
+def test_workbench_reads_current_minute_and_daily_packages_with_customized_registry(data_root):
+    config, schema, day = _prepare_customized_stock_reader(data_root)
     owner = Resident(config)
     client = _open(owner)
     try:

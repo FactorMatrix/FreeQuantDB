@@ -114,7 +114,8 @@ def test_java_local_audit_and_repair_preview(data_root):
     client = Client(data_root)
     try:
         fqdb.init(data_root)
-        assert fqdb.register_dataset(schema)["id"] == schema.id
+        registered = fqdb.register_dataset(schema)
+        assert set(registered) == {f"{schema.id}/1d", f"{schema.id}/1m"}
         output = data_root.parent / "SYNTHETIC-public"
         fqdb.catalog.export(output, dry_run=True)
         assert not (output / "index.json").exists()

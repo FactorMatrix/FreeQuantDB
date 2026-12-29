@@ -44,9 +44,20 @@ public class InventoryStorage implements InventoryWriteApi {
         return result;
     }
 
+    private static void requireCanonicalEntry(Map<String, Object> entry) {
+        if (entry == null || !(entry.get("scope") instanceof String scope) || scope.isBlank()) {
+            throw new IllegalArgumentException("Inventory entry requires a canonical scope");
+        }
+        if (entry.containsKey("dataset") || entry.containsKey("frequency")) {
+            throw new IllegalArgumentException(
+                    "Inventory entry must use canonical scope without legacy dataset/frequency fields");
+        }
+    }
+
     @SuppressWarnings("unchecked")
     public Resolution resolve(Connection connection, Map<String, Object> incoming)
             throws SQLException, JsonProcessingException {
+        requireCanonicalEntry(incoming);
         var key = key(incoming);
         var partition = new ArrayList<Map<String, Object>>();
         String querySql = "SELECT hash AS id,version AS slot,json_extract(body,'$.schema_version') AS schema_version,"
@@ -96,6 +107,7 @@ public class InventoryStorage implements InventoryWriteApi {
             throws SQLException, JsonProcessingException {
         var resolution = resolve(connection, incoming);
         var resolved = resolution.entry();
+        requireCanonicalEntry(resolved);
         var key = key(resolved);
         try (var statement = connection.prepareStatement(
                 "INSERT INTO entries(hash,scope,day,version,body) VALUES(?,?,?,?,?) "

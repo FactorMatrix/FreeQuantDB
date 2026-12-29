@@ -65,23 +65,15 @@ public class SubscriptionManagement {
         return Boolean.TRUE.equals(body.getOrDefault("enabled", true));
     }
 
-    private static boolean downloads(String id, Map<String, Object> body) {
+    private static boolean downloads(Map<String, Object> body) {
         return Boolean.TRUE.equals(body.get("download"))
-                && ((body.get("scope") instanceof String s && !s.isEmpty())
-                        || (id != null && !id.isEmpty() && !"catalog".equals(id)));
-    }
-
-    private static Map<String, Object> withScope(String id, Map<String, Object> body) {
-        if (body.get("scope") instanceof String s && !s.isEmpty()) return body;
-        if (id == null || id.isEmpty() || "catalog".equals(id)) return body;
-        var copy = new LinkedHashMap<>(body);
-        copy.put("scope", id);
-        return copy;
+                && body.get("scope") instanceof String s && !s.isEmpty();
     }
 
     Selection select(Map<String, Object> options) {
-        if (options.get("frequency") != null && !"".equals(options.get("frequency"))) {
-            throw new IllegalArgumentException("Subscriptions use canonical scope instead of frequency");
+        if ((options.get("frequency") != null && !"".equals(options.get("frequency")))
+                || (options.get("dataset") != null && !"".equals(options.get("dataset")))) {
+            throw new IllegalArgumentException("Subscriptions use canonical scope instead of dataset/frequency");
         }
         Map<String, Object> body = new LinkedHashMap<>();
         options.forEach((key, value) -> {
@@ -93,9 +85,6 @@ public class SubscriptionManagement {
             throw new IllegalArgumentException("Subscription enabled and download settings must be boolean");
         }
         Object rawScope = body.get("scope");
-        if (rawScope == null && options.get("dataset") != null) {
-            rawScope = options.get("dataset");
-        }
         if (rawScope != null && !(rawScope instanceof String)) {
             throw new IllegalArgumentException("A subscription requires a dataset scope");
         }
@@ -125,7 +114,7 @@ public class SubscriptionManagement {
             if (!enabled(body)) continue;
             if (pending.contains(identity)) {
                 resumed.add(identity);
-                if (downloads(identity, body)) downloads.add(withScope(identity, body));
+                if (downloads(body)) downloads.add(body);
             }
             if (body.get("running_job") instanceof String job && !job.isEmpty()) jobs.add(job);
         }
@@ -146,8 +135,8 @@ public class SubscriptionManagement {
             Map<String, Object> body = current(row, generations.get(identity));
             if (body == null) continue;
             int offset = count++;
-            if (download && downloads(identity, body)) {
-                downloads.add(new Download(identity, offset, withScope(identity, body)));
+            if (download && downloads(body)) {
+                downloads.add(new Download(identity, offset, body));
             }
         }
         return new Checks(count, downloads);

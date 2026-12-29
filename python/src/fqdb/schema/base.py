@@ -159,37 +159,30 @@ class Dataset:
     def from_registry(cls, raw, *, daily=None):
         data = dict(raw)
         mc = data.get("market_contract")
-        if isinstance(mc, dict):
-            bar = mc.get("bar") or ("1d" if daily else "1m")
-            parent_id = f"{mc['market']}/{mc['asset']}/base"
-            fields = dict(data["fields"])
-            calendar = data.get("calendar") or []
-            return cls(
-                id=parent_id,
-                frequencies=[bar],
-                fields=fields,
-                primary_key=list(data.get("primary_key") or (["instrument", "trading_date"] if bar == "1d" else ["instrument", "datetime"])),
-                timezone=data["timezone"],
-                source=data["source"],
-                license=data["license"],
-                synthetic=bool(data.get("synthetic")),
-                units=dict(data.get("units") or {}),
-                timestamp_meaning=data.get("timestamp_meaning", "bar end"),
-                trading_date_rule=data.get("trading_date_rule", "explicit source trading_date; never inferred from trading_time"),
-                rules=list(data.get("rules") or []),
-                rule_version=data.get("rule_version", "1"),
-                calendars={bar: list(calendar)} if calendar else {},
-                instruments=dict(data.get("instruments") or {}),
-                sessions=dict(data.get("sessions") or {}),
-                format_version=int(data.get("format_version", 2)),
-                frequency_fields={bar: fields},
-                units_confirmed=bool(data.get("units_confirmed", False)),
-            )
-        known = {f for f in cls.__dataclass_fields__}
-        filtered = {k: v for k, v in data.items() if k in known}
-        schema = cls(**filtered)
-        if daily is not None:
-            bar = "1d" if daily else "1m"
-            if bar in schema.frequencies:
-                return schema.for_frequency(bar)
-        return schema
+        if not isinstance(mc, dict):
+            raise ValueError("Registered market schema requires canonical market_contract metadata")
+        bar = mc.get("bar") or ("1d" if daily else "1m")
+        parent_id = f"{mc['market']}/{mc['asset']}/base"
+        fields = dict(data["fields"])
+        calendar = data.get("calendar") or []
+        return cls(
+            id=parent_id,
+            frequencies=[bar],
+            fields=fields,
+            primary_key=list(data.get("primary_key") or (["instrument", "trading_date"] if bar == "1d" else ["instrument", "datetime"])),
+            timezone=data["timezone"],
+            source=data["source"],
+            license=data["license"],
+            synthetic=bool(data.get("synthetic")),
+            units=dict(data.get("units") or {}),
+            timestamp_meaning=data.get("timestamp_meaning", "bar end"),
+            trading_date_rule=data.get("trading_date_rule", "explicit source trading_date; never inferred from trading_time"),
+            rules=list(data.get("rules") or []),
+            rule_version=data.get("rule_version", "1"),
+            calendars={bar: list(calendar)} if calendar else {},
+            instruments=dict(data.get("instruments") or {}),
+            sessions=dict(data.get("sessions") or {}),
+            format_version=int(data.get("format_version", 2)),
+            frequency_fields={bar: fields},
+            units_confirmed=bool(data.get("units_confirmed", False)),
+        )

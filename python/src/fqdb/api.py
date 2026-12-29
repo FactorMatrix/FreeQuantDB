@@ -101,7 +101,9 @@ def repair(report, dry_run=True, background=False, timeout=300):
 
 
 def register_dataset(descriptor):
-    return client().call("register", descriptor.to_dict() if hasattr(descriptor, "to_dict") else descriptor)
+    if hasattr(descriptor, "to_scope_dicts"):
+        return {scope: client().call("register", body) for scope, body in descriptor.to_scope_dicts().items()}
+    return client().call("register", descriptor)
 
 
 def get_schema(scope, *, data_dir=None, physical_types=None):

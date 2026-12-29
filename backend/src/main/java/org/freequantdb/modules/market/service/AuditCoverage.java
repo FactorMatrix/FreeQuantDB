@@ -82,7 +82,7 @@ public class AuditCoverage {
                 try {
                     Path path =
                             LocalFileEvidence.readable(Path.of(base), (String) entry.get("file"));
-                    counts.putAll(count(path, entry, days));
+                    counts.putAll(count(path, entry, days, frequency));
                 } catch (IOException | RuntimeException unavailable) {
                     /* Keep unobserved counts pending for this file. */
                 }
@@ -138,12 +138,11 @@ public class AuditCoverage {
     }
 
     private Map<String, Map<String, Long>> count(
-            Path file, Map<String, Object> entry, Set<String> days) throws IOException {
+            Path file, Map<String, Object> entry, Set<String> days, String frequency) throws IOException {
         var result = new HashMap<String, Map<String, Long>>();
         try (var reader = ParquetAccess.open(file)) {
             boolean sparse = Integer.valueOf(2).equals(entry.get("schema_version"));
-            boolean dailyColumn = sparse && ("1d".equals(entry.get("frequency"))
-                    || (entry.get("scope") instanceof String s && s.endsWith("/1d")));
+            boolean dailyColumn = sparse && "1d".equals(frequency);
             var dayByGroup = new HashMap<Integer, String>();
             var slicesByGroup = new HashMap<Integer, List<Map.Entry<String, ArchiveRowIndex.GroupSlice>>>();
             var epochs = new TreeMap<Integer, Map<String, Long>>();

@@ -95,12 +95,8 @@ public class CatalogSelection {
             var p = items.get(i);
             String pkgScope = p.get("scope") instanceof String s ? s : null;
             String reqScope = a.get("scope") instanceof String s && !s.isBlank() ? s : null;
-            String reqPrefix = a.get("dataset") instanceof String s && !s.isBlank() ? s : null;
             if (reqScope != null) {
                 if (pkgScope == null || !(pkgScope.equals(reqScope) || pkgScope.startsWith(reqScope + "/")))
-                    continue;
-            } else if (reqPrefix != null) {
-                if (pkgScope == null || !(pkgScope.equals(reqPrefix) || pkgScope.startsWith(reqPrefix + "/")))
                     continue;
             }
             if (a.get("first") instanceof String first

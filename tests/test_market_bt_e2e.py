@@ -50,7 +50,8 @@ def test_six_formats_independent_day_month_year_bt_and_offline_queries(data_root
             ("future", "RB2701.SHFE"),
         ):
             schema = market_schema(asset, days=days, symbols=[target])
-            source.call("register", schema.to_dict())
+            for body in schema.to_scope_dicts().values():
+                source.call("register", body)
             for frequency in ("1d", "1m"):
                 scope = {"dataset": schema.id, "frequency": frequency}
                 scopes.append(scope | {"instrument": target, "asset": asset})

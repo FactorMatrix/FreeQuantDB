@@ -25,7 +25,7 @@ class Store:
     def dataset(self, scope, required=True):
         row = self._storage("registry.dataset", id=scope)
         if row:
-            if row.get("market_contract") or row.get("frequencies"):
+            if row.get("market_contract"):
                 return Dataset.from_registry(row)
             return row
         if required:

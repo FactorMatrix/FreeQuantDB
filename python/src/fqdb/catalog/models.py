@@ -67,12 +67,12 @@ class Entry:
 
     @classmethod
     def from_dict(cls, raw):
-        """Construct an Entry from stored JSON, migrating legacy dataset/frequency fields at the read boundary."""
+        """Construct an Entry strictly from canonical scope-based JSON."""
         data = dict(raw)
+        if "dataset" in data or "frequency" in data:
+            raise FQDBError("Entry JSON must use canonical scope without legacy dataset/frequency fields")
         if not data.get("scope"):
-            ds = data.get("dataset") or ""
-            freq = data.get("frequency") or ""
-            data["scope"] = f"{ds}/{freq}" if (ds and freq) else ds
+            raise FQDBError("Entry requires a canonical scope")
         allowed = {f.name for f in dataclass_fields(cls)}
         filtered = {k: v for k, v in data.items() if k in allowed}
         return cls(**filtered)

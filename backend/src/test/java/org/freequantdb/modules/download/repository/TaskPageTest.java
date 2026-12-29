@@ -23,7 +23,7 @@ class TaskPageTest {
                 for (int i = 1; i <= 4; i++) {
                     stmt.setString(1,"id" + i);
                     stmt.setString(2,json.writeValueAsString(Map.of("origin","subscription",
-                            "entry", Map.of("dataset","synthetic","frequency","custom","size",i,
+                            "entry", Map.of("scope","synthetic/custom","size",i,
                                     "trading_date","2025-12-01"))));
                     stmt.setString(3,i == 1 ? "complete" : "queued");
                     stmt.setDouble(4,i == 1 ? 1 : 0);

@@ -46,12 +46,10 @@ def fetch(
     fields = raw.get("fields") or {}
     daily = "trading_date" in fields
     schema = Dataset.from_registry(raw, daily=daily)
-    calendar = raw.get("calendar")
-    if calendar is None and isinstance(raw.get("calendars"), dict):
-        calendar = raw["calendars"].get("1d" if daily else "1m", ())
+    calendar = raw.get("calendar") or ()
     plan = manage("source.request", {
         "scope": scope, "supported": True,
-        "calendar": [*(calendar or ())], "version": version,
+        "calendar": [*calendar], "version": version,
         "start_date": day(start_date), "end_date": day(end_date), "dry_run": dry_run,
         "symbols": [symbols] if isinstance(symbols, str) else symbols or [],
         "real": provider.real_network, "authorized": authorize_real,

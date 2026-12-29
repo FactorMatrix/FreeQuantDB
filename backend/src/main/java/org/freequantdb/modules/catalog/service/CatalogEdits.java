@@ -167,11 +167,11 @@ public class CatalogEdits {
         }
         // Priority 1: match an already-imported dataset scope in the local catalog.
         // Priority 2: match an explicit catalog root marker (root index.json, labels.json, or "catalog" dir).
-        // Priority 3: legacy 5..7 segment standalone descriptor with a sibling index.json.
+        // Priority 3: match an already-present local data file under data/ for any arbitrary scope depth.
         // Priority 4: any other valid descriptor path (fallback).
         int maxLen = Math.min(CatalogManifest.MAX_SCOPE_DEPTH + 3, input.getNameCount());
         Inputs markerMatch = null;
-        Inputs legacyMatch = null;
+        Inputs dataMatch = null;
         Inputs fallback = null;
         for (int length = 3; length <= maxLen; length++) {
             String name = input.subpath(input.getNameCount() - length, input.getNameCount()).toString().replace(java.io.File.separatorChar, '/');
@@ -183,16 +183,17 @@ public class CatalogEdits {
             Path base = input;
             for (int n = 0; n < length; n++) base = base.getParent();
             boolean localExists = false;
-            boolean sourceExists = false;
+            boolean localDataExists = false;
             if (!name.endsWith("/index.json")) {
                 String index = LocalCatalogFiles.indexPath((String)desc.get("scope"));
                 Path candidate = LocalFileEvidence.checked(base, index);
                 localExists = Files.isRegularFile(LocalFileEvidence.checked(root,"catalog/" + index));
-                sourceExists = Files.isRegularFile(candidate);
-                if (sourceExists && !localExists) paths.put(index, candidate);
+                if (Files.isRegularFile(candidate) && !localExists) paths.put(index, candidate);
+                if (desc.get("file") instanceof String dataRel) {
+                    localDataExists = Files.isRegularFile(LocalFileEvidence.checked(root, dataRel));
+                }
             } else {
                 localExists = Files.isRegularFile(LocalFileEvidence.checked(root,"catalog/" + name));
-                sourceExists = true;
             }
             if (localExists) return new Inputs(null, paths);
             if (base != null) {
@@ -205,13 +206,11 @@ public class CatalogEdits {
                 }
                 if (isRootMarker && markerMatch == null) markerMatch = new Inputs(null, paths);
             }
-            int legacyLen = name.endsWith("/index.json") ? 5
-                    : (name.substring(name.lastIndexOf('/') + 1, name.length() - 13).length() == 4 ? 6 : 7);
-            if (sourceExists && length == legacyLen && legacyMatch == null) legacyMatch = new Inputs(null, paths);
+            if (localDataExists && dataMatch == null) dataMatch = new Inputs(null, paths);
             if (fallback == null) fallback = new Inputs(null, paths);
         }
         if (markerMatch != null) return markerMatch;
-        if (legacyMatch != null) return legacyMatch;
+        if (dataMatch != null) return dataMatch;
         if (fallback != null) return fallback;
         throw new IllegalArgumentException("Supply the canonical catalog-relative path for this descriptor");
     }
