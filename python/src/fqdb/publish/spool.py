@@ -82,6 +82,13 @@ class ArrowCodec:
                 self.close_writer()
                 if not pq.read_schema(self.path).remove_metadata().equals(self.physical):
                     raise FQDBError("Written Parquet does not match the exact market contract")
+            elif action == "progress":
+                if self.progress:
+                    self.progress(
+                        request.get("number", 0),
+                        request.get("total"),
+                        f"validated {request.get('period', '')}".strip(),
+                    )
             elif action == "abort":
                 self.close_writer()
             elif extension:

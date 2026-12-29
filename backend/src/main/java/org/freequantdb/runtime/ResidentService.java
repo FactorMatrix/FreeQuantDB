@@ -199,9 +199,19 @@ public final class ResidentService {
                 if (scheduled) engine.subscriptions.activate();
                 Thread startupAdoption = new Thread(() -> {
                     try {
+                        Path rootPath = Path.of(root.path());
                         var adopted = workbenchServices.localPackageAdoption()
-                                .adoptAll(Path.of(root.path()), null);
-                        if (adopted.changed()) {
+                                .adoptAll(rootPath, null);
+                        var execConfig = workbenchServices.executionRouter().config(root.readSettings());
+                        var aggregated = workbenchServices.localArchiveAggregator()
+                                .aggregateAll(rootPath, execConfig);
+                        boolean cleaned = false;
+                        for (var aggItem : aggregated.aggregated()) {
+                            var cleanup = workbenchServices.redundantArchiveCleanup()
+                                    .cleanupCoveredChildren(rootPath, engine.activeSession(), aggItem.entry());
+                            if (cleanup.cleaned()) cleaned = true;
+                        }
+                        if (adopted.changed() || aggregated.changed() || cleaned) {
                             synchronized (engine) {
                                 engine.rescan = true;
                             }
@@ -244,6 +254,10 @@ public final class ResidentService {
                     synchronized (engine) {
                         engine.authorize(scheduled.queued(),false);
                         engine.authorize(scheduled.resume(),true);
+                        if (scheduled.rescan()) {
+                            engine.rescan = true;
+                            engine.inventoryChanged();
+                        }
                     }
                     nextSchedule = now + TimeUnit.SECONDS.toNanos(1);
                     boolean idle;

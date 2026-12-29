@@ -32,6 +32,10 @@ public class CoreApplication {
             System.exit(EasyTierCrashReaper.run(args));
             return;
         }
+        if (args.length > 0 && args[0].equals("concatenate")) {
+            runStandaloneConcatenate(args);
+            return;
+        }
         var responses = System.out;
         System.setOut(System.err);
         try (var context = new SpringApplicationBuilder(CoreApplication.class)
@@ -133,5 +137,27 @@ public class CoreApplication {
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    /** Zero-Spring standalone lossless Parquet RowGroup concatenator for CLI and fqdb-data-support. */
+    private static void runStandaloneConcatenate(String[] args) throws IOException {
+        if (args.length < 3) {
+            System.err.println("Usage: fqdb concatenate OUTPUT_PARQUET INPUT_PARQUET [INPUT_PARQUET ...]");
+            System.exit(2);
+            return;
+        }
+        var output = java.nio.file.Path.of(args[1]).toAbsolutePath().normalize();
+        var inputs = new java.util.ArrayList<java.nio.file.Path>(args.length - 2);
+        for (int i = 2; i < args.length; i++) {
+            inputs.add(java.nio.file.Path.of(args[i]).toAbsolutePath().normalize());
+        }
+        var result = org.freequantdb.infrastructure.parquet.ParquetConcatenator.concatenate(inputs, output);
+        var payload = new java.util.LinkedHashMap<String, Object>();
+        payload.put("output", output.toString());
+        payload.put("rows", result.rows());
+        payload.put("row_groups", result.rowGroups());
+        payload.put("size_bytes", result.sizeBytes());
+        payload.put("sha256", result.sha256());
+        System.out.println(new ObjectMapper().writerWithDefaultPrettyPrinter().writeValueAsString(payload));
     }
 }

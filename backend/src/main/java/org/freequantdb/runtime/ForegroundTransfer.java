@@ -172,7 +172,7 @@ public final class ForegroundTransfer {
             queue.put("scheduler",scheduler);
             queue.put("owner",scheduler);
             for (String key : List.of("max_active","max_retries","retry_interval")) queue.put(key,settings.get(key));
-            subscriptions = subscriptionOwner.open(root.workerRoot(), scheduler);
+            subscriptions = subscriptionOwner.open(root.workerRoot(), scheduler, this::activeSession);
             JobHandler subscriptionHandler = new JobHandler() {
                 @Override public String kind() { return JobScheduler.Kind.subscription_check.name(); }
                 @Override public Object execute(JobContext context, Map<String, Object> payload) {

@@ -85,7 +85,7 @@ public final class OverviewSnapshot {
         private final ObjectMapper json;
         private final Executor reader;
         private final Build build;
-        private Map<String,Object> saved = Map.of(), latest = Map.of();
+        private Map<String,Object> saved = Map.of(), latest = Map.of(), adoptCallbacks = Map.of();
         private boolean closed, running, adoptPending;
         private long requested, active, completed, refreshAt;
         private String error;
@@ -109,7 +109,14 @@ public final class OverviewSnapshot {
         synchronized Map<String,Object> get(Map<String,Object> args, boolean includeSummary, boolean force) {
             latest = args;
             boolean adopt = Boolean.TRUE.equals(args.get("adopt"));
-            if (adopt) adoptPending = true;
+            if (adopt) {
+                adoptPending = true;
+                var callbacks = new HashMap<String, Object>();
+                for (String key : List.of("_session_supplier", "_on_inventory_mutated", "_on_authorize")) {
+                    if (args.containsKey(key)) callbacks.put(key, args.get(key));
+                }
+                adoptCallbacks = callbacks;
+            }
             if (!closed) {
                 if (!running && (force || refreshAt == 0 || System.nanoTime() - refreshAt >= 0)) {
                     requested++;
@@ -139,15 +146,19 @@ public final class OverviewSnapshot {
             while (true) {
                 Map<String,Object> args;
                 boolean adopt;
+                Map<String,Object> callbacks;
                 synchronized (this) {
                     if (closed) return;
                     active = requested; args = latest;
                     adopt = adoptPending;
                     adoptPending = false;
+                    callbacks = adopt ? adoptCallbacks : Map.of();
+                    if (adopt) adoptCallbacks = Map.of();
                 }
                 if (adopt) {
                     var copy = new LinkedHashMap<>(args);
                     copy.put("adopt", true);
+                    copy.putAll(callbacks);
                     args = copy;
                 }
                 Map<String,Object> next = null;

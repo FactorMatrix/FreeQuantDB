@@ -120,7 +120,8 @@ public final class SdkMarket {
         if (previous != null) {
             String error = SdkRequests.transferError(previous, scope);
             if (error != null) return Map.of("type","data","error",error);
-            recheck = !((List<?>)previous.get("task_ids")).isEmpty();
+            boolean aggregated = previous.get("aggregated_count") instanceof Number n && n.intValue() > 0;
+            recheck = !((List<?>)previous.get("task_ids")).isEmpty() || aggregated;
         }
 
         var schema = (Map<String,Object>)registry.registryDataset(Map.of("path",db.toString(),"id",scope));

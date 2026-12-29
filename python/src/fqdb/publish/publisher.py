@@ -49,6 +49,25 @@ def _write_generic_parquet(frame, fields, path):
     pq.write_table(table, path, compression="zstd")
 
 
+def concatenate_parquet(inputs, output):
+    """Losslessly concatenate ordered Parquet files using the shared Java RowGroup engine."""
+    paths = [str(Path(item).expanduser().resolve()) for item in inputs]
+    if not paths:
+        raise FQDBError("concatenate_parquet requires at least one input Parquet file")
+    target = str(Path(output).expanduser().resolve())
+    return wait_native_job("storage.concatenate", {"inputs": paths, "output": target})["value"]
+
+
+def aggregate_local(root, *, scope=None, path=None):
+    """Run local archive aggregation for one package, scope, or entire data root via Java backend."""
+    payload = {"root": str(Path(root).expanduser().resolve())}
+    if scope:
+        payload["scope"] = scope
+    if path:
+        payload["path"] = path
+    return wait_native_job("storage.aggregate", payload)["value"]
+
+
 class Publisher:
     def __init__(self, store, *, verify_seed=None):
         self.store = store
@@ -73,7 +92,71 @@ class Publisher:
 
     def aggregate(self, scope, granularity, period, *, progress=None, complete=False, as_of=None):
         manage("manifest.scope", {"scope": scope})
+        generic_doc, row, existing = _generic_index(self.store, scope)
+        if generic_doc is not None:
+            return self._aggregate_generic(
+                scope, generic_doc, row, existing, granularity, period,
+                progress=progress, complete=complete, as_of=as_of,
+            )
         return self._run(scope, granularity, period, progress, complete, as_of, 1, True, None)
+
+    def _aggregate_generic(self, scope, index_doc, row, existing, granularity, period,
+                           *, progress=None, complete=False, as_of=None):
+        if granularity not in ("month", "year"):
+            raise FQDBError("Aggregation requires month or year granularity")
+        if complete or as_of is not None:
+            raise FQDBError("Generic dataset aggregation does not support market completion flags (complete/as_of)")
+        period_str = str(period or "")
+        expected_len = 6 if granularity == "month" else 4
+        if len(period_str) != expected_len or not period_str.isdigit():
+            raise FQDBError(f"Expected {expected_len}-digit period for {granularity} aggregation: {period_str!r}")
+        if existing is None:
+            MagnetCatalog(self.store.root).write_dataset(scope, index_doc)
+        year = period_str[:4]
+        base_dir = (
+            self.store.root / "data" / scope / year / period_str[4:6]
+            if granularity == "month"
+            else self.store.root / "data" / scope / year
+        )
+        if not base_dir.is_dir():
+            raise FQDBError(f"No local child packages found for {scope}/{period_str}")
+        found = {}
+        for candidate in sorted(base_dir.rglob("*.parquet")):
+            stem = candidate.stem
+            if granularity == "month":
+                if len(stem) == 8 and stem.startswith(period_str) and stem.isdigit():
+                    found[stem] = candidate
+            else:
+                if len(stem) in (6, 8) and stem.startswith(period_str) and stem.isdigit():
+                    found[stem] = candidate
+        if granularity == "month":
+            inputs = [found[k] for k in sorted(found)]
+        else:
+            months = {k: v for k, v in found.items() if len(k) == 6}
+            days = {k: v for k, v in found.items() if len(k) == 8}
+            covered_months = set(months)
+            selected = dict(months)
+            for day_key, day_path in days.items():
+                if day_key[:6] not in covered_months:
+                    selected[day_key] = day_path
+            inputs = [selected[k] for k in sorted(selected)]
+        if not inputs:
+            raise FQDBError(f"No local child packages found for {scope}/{period_str}")
+        staging = self.store.root / ".state/staging"
+        staging.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(prefix="generic-aggregate-", dir=staging) as tmp:
+            target = Path(tmp) / f"{period_str}.parquet"
+            concatenate_parquet(inputs, target)
+            res = describe_public_package(self.store, package_path(scope, period_str), target)
+            if self.verify_seed is not None:
+                self.verify_seed(Entry.from_dict(res["entry"]))
+            if progress is not None:
+                progress(1, 1, f"aggregated {period_str}")
+        return {
+            "entries": [res["entry"]],
+            "synthetic": bool((row or {}).get("synthetic", False)),
+            "external_publication": False,
+        }
 
     def _publish_generic(self, scope, index_doc, row, existing, input_path, granularity, period,
                          *, version=1, progress=None, trading_dates=None, complete=False, as_of=None):

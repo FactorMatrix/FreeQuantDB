@@ -19,9 +19,11 @@ import org.freequantdb.modules.planning.service.OverviewSnapshot;
 import org.freequantdb.modules.planning.service.PackagePlans;
 import org.freequantdb.infrastructure.network.PeerPolicy;
 import org.freequantdb.modules.storage.api.DatasetRegistryApi;
+import org.freequantdb.modules.storage.service.LocalArchiveAggregator;
 import org.freequantdb.modules.storage.service.LocalPackageAdoption;
 import org.freequantdb.modules.download.api.DownloadTaskApi;
 import org.freequantdb.infrastructure.torrent.TorrentSessions;
+import org.freequantdb.modules.transfer.service.RedundantArchiveCleanup;
 import org.freequantdb.modules.transfer.service.TransferWorker;
 
 import org.freequantdb.modules.transfer.dto.ProviderRequest;
@@ -53,12 +55,14 @@ public final class ResidentWorkbench {
             DownloadManagement downloadManagement,
             ExecutionRouter executionRouter,
             JobScheduler jobScheduler,
+            LocalArchiveAggregator localArchiveAggregator,
             LocalPackageAdoption localPackageAdoption,
             LocalPackageRemoval localPackageRemoval,
             MarketDefinitions marketDefinitions,
             OverviewSnapshot overviewSnapshot,
             PackagePlans packagePlans,
             PeerPolicy peerPolicy,
+            RedundantArchiveCleanup redundantArchiveCleanup,
             DatasetRegistryApi registryStorage,
             DownloadTaskApi taskStorage,
             TorrentSessions torrentSessions,
@@ -426,6 +430,10 @@ public final class ResidentWorkbench {
             };
             var result = (Map<String,Object>) services.asyncOperations().await(job).get("value");
             engine.authorize((List<String>) result.get("task_ids"), true);
+            if (result.get("aggregated_count") instanceof Number n && n.intValue() > 0) {
+                engine.rescan = true;
+                engine.inventoryChanged();
+            }
             return result;
         }
     }
@@ -459,6 +467,20 @@ public final class ResidentWorkbench {
         args.put("history",true);
         args.put("readonly",true);
         args.put("activity",false);
+        args.put("_session_supplier", (java.util.function.Supplier<String>) engine::activeSession);
+        args.put("_on_inventory_mutated", (Runnable) () -> {
+            synchronized (engine) {
+                engine.rescan = true;
+            }
+            engine.inventoryChanged();
+        });
+        args.put("_on_authorize", (java.util.function.Consumer<List<String>>) ids -> {
+            if (ids != null && !ids.isEmpty()) {
+                synchronized (engine) {
+                    engine.authorize(ids, true);
+                }
+            }
+        });
         return services.overviewSnapshot().overviewStatus(args);
     }
 

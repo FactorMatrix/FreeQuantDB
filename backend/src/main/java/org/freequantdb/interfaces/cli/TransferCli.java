@@ -6,6 +6,9 @@ import org.freequantdb.modules.publication.model.AuthoredPackage;
 import org.freequantdb.modules.catalog.model.CatalogManifest;
 import org.freequantdb.modules.planning.service.PackagePlans;
 import org.freequantdb.modules.download.api.DownloadTaskApi;
+import org.freequantdb.modules.storage.service.LocalArchiveAggregator;
+import org.freequantdb.modules.storage.service.LocalPackageAdoption;
+import org.freequantdb.modules.transfer.service.RedundantArchiveCleanup;
 
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.common.SdkOperation;
@@ -33,6 +36,9 @@ public final class TransferCli {
     private final CatalogManifest catalogManifest;
     private final PackagePlans packagePlans;
     private final DownloadTaskApi taskStorage;
+    private final LocalPackageAdoption localPackageAdoption;
+    private final LocalArchiveAggregator localArchiveAggregator;
+    private final RedundantArchiveCleanup redundantArchiveCleanup;
 
     private final ObjectProvider<LocalRuntime> runtime;
     private final ObjectProvider<ForegroundTransfer> transfers;
@@ -47,12 +53,18 @@ public final class TransferCli {
             AuthoredPackage authoredPackage,
             CatalogManifest catalogManifest,
             PackagePlans packagePlans,
-            DownloadTaskApi taskStorage) {
+            DownloadTaskApi taskStorage,
+            LocalPackageAdoption localPackageAdoption,
+            LocalArchiveAggregator localArchiveAggregator,
+            RedundantArchiveCleanup redundantArchiveCleanup) {
         this.asyncOperations = asyncOperations;
         this.authoredPackage = authoredPackage;
         this.catalogManifest = catalogManifest;
         this.packagePlans = packagePlans;
         this.taskStorage = taskStorage;
+        this.localPackageAdoption = localPackageAdoption;
+        this.localArchiveAggregator = localArchiveAggregator;
+        this.redundantArchiveCleanup = redundantArchiveCleanup;
         this.runtime = runtime;
         this.transfers = transfers;
         this.waits = waits;
@@ -94,6 +106,8 @@ public final class TransferCli {
                          [--granularity auto|day|month|year] [--daily-fallback] [--background]
                     fqdb [-d DIRECTORY] catalog refresh [--source SOURCE]
                     fqdb [-d DIRECTORY] catalog describe DESCRIPTOR --input-file PARQUET
+                    fqdb [-d DIRECTORY] aggregate [SCOPE]
+                    fqdb concatenate OUTPUT_PARQUET INPUT_PARQUET [INPUT_PARQUET ...]
                     fqdb [-d DIRECTORY] status|tasks
                     fqdb [-d DIRECTORY] settings [--upload-limit BYTES] [--download-limit BYTES]
                          [--discovery on|off] [--listen IP:PORT]
@@ -215,6 +229,8 @@ public final class TransferCli {
             if (!body.isEmpty()) throw new IllegalArgumentException("This command takes no options");
         } else if (command.equals("catalog_refresh")) {
             if (!Set.of("source").containsAll(body.keySet())) throw new IllegalArgumentException("Expected --source");
+        } else if (command.equals("aggregate")) {
+            if (!Set.of("scope").containsAll(body.keySet())) throw new IllegalArgumentException("Expected aggregate [SCOPE]");
         } else if (command.equals("subscribe")) {
             if (body.containsKey("background")) throw new IllegalArgumentException("Unexpected subscription option");
         } else if (!(download || command.equals("plan")) || body.get("scope")==null || body.containsKey("source")
@@ -238,6 +254,28 @@ public final class TransferCli {
             status.put("provider",inUse ? null : false);
             status.put("provider_configured",root.settings().get("auto_seed"));
             return status;
+        }
+        if (command.equals("aggregate")) {
+            if (endpoint != null && body.isEmpty()) {
+                return root.exchange(endpoint, "/api/action/overview_refresh", Map.of());
+            }
+            try (var lock = root.lock()) {
+                var rootPath = java.nio.file.Path.of(root.path());
+                String targetScope = body.get("scope") instanceof String s && !s.isBlank() ? s : null;
+                if (targetScope != null) localPackageAdoption.adoptScope(rootPath, targetScope);
+                else localPackageAdoption.adoptAll(rootPath, null);
+                var agg = targetScope != null
+                        ? localArchiveAggregator.aggregateScope(rootPath, targetScope, null)
+                        : localArchiveAggregator.aggregateAll(rootPath, null);
+                int cleaned = 0;
+                for (var parentEntry : agg.activeParentEntries()) {
+                    var res = redundantArchiveCleanup.cleanupCoveredChildren(rootPath, null, parentEntry);
+                    cleaned += res.removedTracked() + res.removedOrphans();
+                }
+                var summary = new LinkedHashMap<>(agg.toSummaryMap());
+                summary.put("cleaned_children", cleaned);
+                return summary;
+            }
         }
         if (endpoint!=null) {
             String action = download ? "sync" : command;

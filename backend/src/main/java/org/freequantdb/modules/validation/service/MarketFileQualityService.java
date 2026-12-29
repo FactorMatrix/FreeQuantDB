@@ -183,7 +183,7 @@ public class MarketFileQualityService {
             columns = List.copyOf(in.fields().keySet());
             patterns = MarketDayQuality.patterns(in.spec());
             file = MarketParquet.open(path, in.fields(), in.timezone());
-            bounds = sparseDaily || in.sparse() ? null : new Bounds[file.groups()];
+            bounds = sparseDaily || in.sparse() || !daily ? null : new Bounds[file.groups()];
             try {
                 if (sparseDaily) indexed = null;
                 else {
@@ -266,7 +266,7 @@ public class MarketFileQualityService {
                     for (long i = 0; i < scan.size(); i++) {
                         var row = row(scan.next());
                         var key = row.key();
-                        if (in.sparse() && !daily) {
+                        if (!daily) {
                             var prior = previousTimes.put(key.symbol(), key.time());
                             if (prior != null && prior >= key.time())
                                 throw new IOException("Duplicate or conflicting trading-day primary keys in minute Parquet");

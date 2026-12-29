@@ -20,6 +20,7 @@ import org.freequantdb.infrastructure.filesystem.FileOperations;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 import org.freequantdb.infrastructure.metainfo.TorrentJobs;
 import org.freequantdb.infrastructure.metainfo.TorrentValidation;
+import org.freequantdb.infrastructure.parquet.ParquetConcatenator;
 import org.freequantdb.infrastructure.sqlite.MountedStorage;
 import org.freequantdb.modules.catalog.service.LocalCatalogFiles;
 import org.freequantdb.modules.storage.service.LocalCatalogScan;
@@ -99,6 +100,7 @@ public final class DataLocalWorker {
                 case "torrent.create_batch" -> handleCreateTorrents(root, payload, output);
                 case "publication.verify_batch" -> handleVerifyPublications(root, payload, output);
                 case "file.digest_batch" -> handleDigestBatch(root, payload, output);
+                case "storage.concatenate" -> handleConcatenate(root, payload, output);
                 default -> throw new IllegalArgumentException("Unsupported worker operation: " + operation);
             };
             emit(output, Map.of("type", "result", "data", result));
@@ -356,6 +358,38 @@ public final class DataLocalWorker {
                 "bytes_read", totalBytes,
                 "elapsed_ms", elapsedMs,
                 "throughput_bps", (totalBytes * 1000L) / elapsedMs);
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> handleConcatenate(Path root, Map<String, Object> payload, PrintStream output)
+            throws IOException {
+        verifyRootId(root, payload.get("expected_root_id") instanceof String s ? s.strip() : "");
+        if (!(payload.get("inputs") instanceof List<?> rawInputs) || rawInputs.isEmpty()
+                || !(payload.get("output") instanceof String relOutput) || relOutput.isBlank()) {
+            throw new IllegalArgumentException("storage.concatenate requires relative inputs and output");
+        }
+        List<Path> inputs = new ArrayList<>(rawInputs.size());
+        for (Object item : rawInputs) {
+            if (!(item instanceof String rel) || rel.isBlank()) {
+                throw new IllegalArgumentException("Invalid relative input path");
+            }
+            inputs.add(LocalFileEvidence.readable(root, rel));
+        }
+        Path target = LocalFileEvidence.checked(root, relOutput);
+        if (!target.startsWith(LocalFileEvidence.checked(root, ".state/staging"))) {
+            throw new IllegalArgumentException("Remote concatenation output must stay under .state/staging");
+        }
+        long startNanos = System.nanoTime();
+        emitProgress(output, "storage.concatenate", 0, inputs.size(), 0, relOutput);
+        var result = ParquetConcatenator.concatenate(inputs, target);
+        long elapsedMs = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
+        emitProgress(output, "storage.concatenate", inputs.size(), inputs.size(), result.sizeBytes(), relOutput);
+        return Map.of(
+                "rows", result.rows(),
+                "row_groups", result.rowGroups(),
+                "size_bytes", result.sizeBytes(),
+                "sha256", result.sha256(),
+                "elapsed_ms", elapsedMs);
     }
 
     private static void verifyRootId(Path root, String expectedRootId) {

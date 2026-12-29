@@ -12,8 +12,15 @@ import org.freequantdb.modules.catalog.model.CatalogManifest;
 import org.freequantdb.modules.catalog.service.ScopeBounds;
 import org.freequantdb.modules.market.service.MarketDefinitions;
 import org.freequantdb.modules.query.vo.MarketRegistryView;
+import org.apache.parquet.example.data.simple.convert.GroupRecordConverter;
+import org.apache.parquet.io.ColumnIOFactory;
+import org.apache.parquet.schema.MessageType;
+import org.freequantdb.infrastructure.filesystem.FileOperations;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
+import org.freequantdb.infrastructure.parquet.ParquetAccess;
+import org.freequantdb.infrastructure.parquet.ParquetConcatenator;
 import org.freequantdb.modules.storage.api.DatasetRegistryApi;
+import org.freequantdb.modules.storage.service.SnapshotFiles;
 
 import static org.freequantdb.modules.catalog.model.CatalogManifest.require;
 import static org.freequantdb.modules.catalog.service.CatalogPresentation.object;
@@ -231,7 +238,8 @@ public class PublicationWriter {
                             options.get("sources"));
             var input = new HashMap<>(base);
             input.putAll(selection);
-            var plan = sources.plan(root, database, sources.entries(database, selection), input);
+            var sourceEntries = sources.entries(database, selection);
+            var plan = sources.plan(root, database, sourceEntries, input);
             base.put("expected", plan.get("digests"));
             base.put("heads", List.copyOf((Collection<?>) plan.get("heads")));
             base.put("selection", selection);
@@ -248,7 +256,9 @@ public class PublicationWriter {
                                 CatalogManifest.ROLLUP_PIECE_SIZE,
                                 "inputs",
                                 plan.get("inputs")));
-            source.put("inputs", plan.get("inputs"));
+            return runAggregate(
+                    root, guard, scope, requestedPeriod, schema, base, codec, sourceEntries,
+                    (List<Map<String, Object>>) plan.get("inputs"), complete, args);
         }
         codec.request("source", source);
         var entries = new ArrayList<>();
@@ -313,6 +323,195 @@ public class PublicationWriter {
                 schema.get("synthetic"),
                 "external_publication",
                 false);
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> runAggregate(
+            Path root,
+            WorkerRoot guard,
+            String scope,
+            String requestedPeriod,
+            Map<String, Object> schema,
+            Map<String, Object> base,
+            Codec codec,
+            Map<String, Map<String, Object>> sourceEntries,
+            List<Map<String, Object>> planInputs,
+            boolean complete,
+            Map<String, Object> args) throws IOException {
+        CatalogManifest.bounds(requestedPeriod);
+        require(planInputs != null && !planInputs.isEmpty(), "No market records to publish");
+        var staging = LocalFileEvidence.checked(root, ".state/staging");
+        Files.createDirectories(staging);
+        Path work = Files.createTempDirectory(staging, "market-aggregate-");
+        try {
+            var inputPaths = new ArrayList<Path>(planInputs.size());
+            var digests = new LinkedHashMap<String, Object>();
+            var groups = new LinkedHashMap<String, List<Integer>>();
+            Map<String, Map<String, Long>> counts = new LinkedHashMap<>();
+            var symbols = new TreeSet<String>();
+            int rgOffset = 0;
+
+            for (int idx = 0; idx < planInputs.size(); idx++) {
+                var item = planInputs.get(idx);
+                String hash = (String) item.get("info_hash");
+                String expectedSha = (String) item.get("sha256");
+                String childPeriod = (String) item.get("period");
+                var entry = sourceEntries.get(hash);
+                require(entry != null, "Missing verified source entry for aggregation: " + childPeriod);
+                Path file = resolveVerifiedInput(root, entry, expectedSha);
+                var footer = ParquetAccess.footer(file);
+                int childRgs = footer.getBlocks().size();
+
+                var childDigests = object(entry, "daily_sources");
+                digests.putAll(childDigests);
+                if (entry.get("symbols") instanceof List<?> syms) {
+                    for (Object sym : syms) if (sym instanceof String s) symbols.add(s);
+                }
+                var childGroups = object(entry, "day_groups");
+                if (!childGroups.isEmpty()) {
+                    for (var gEntry : childGroups.entrySet()) {
+                        String day = gEntry.getKey();
+                        var shifted = new ArrayList<Integer>();
+                        long dayRows = 0L;
+                        for (Object rawRg : (List<?>) gEntry.getValue()) {
+                            int localRg = ((Number) rawRg).intValue();
+                            shifted.add(localRg + rgOffset);
+                            dayRows += footer.getBlocks().get(localRg).getRowCount();
+                        }
+                        groups.put(day, shifted);
+                        counts.put(day, Map.of("_total", dayRows));
+                    }
+                } else {
+                    var minuteRows = ParquetConcatenator.minuteIndexDayRows(footer);
+                    if (minuteRows != null && !minuteRows.isEmpty()) {
+                        int running = rgOffset;
+                        var childDays = new ArrayList<>(minuteRows.keySet());
+                        for (String day : childDays) {
+                            groups.put(day, List.of(running++));
+                            counts.put(day, Map.of("_total", minuteRows.get(day)));
+                        }
+                    } else {
+                        String day = (String) entry.get("trading_date");
+                        var shifted = new ArrayList<Integer>(childRgs);
+                        long dayRows = 0L;
+                        for (int r = 0; r < childRgs; r++) {
+                            shifted.add(rgOffset + r);
+                            dayRows += footer.getBlocks().get(r).getRowCount();
+                        }
+                        groups.put(day, shifted);
+                        counts.put(day, Map.of("_total", dayRows));
+                    }
+                }
+                rgOffset += childRgs;
+                inputPaths.add(file);
+                codec.request("progress", Map.of(
+                        "number", idx + 1, "total", planInputs.size(), "period", childPeriod));
+            }
+
+            Path target = work.resolve(
+                    Path.of(CatalogManifest.filePath(scope, requestedPeriod)).getFileName());
+            var concat = ParquetConcatenator.concatenate(inputPaths, target);
+            require(concat.rowGroups() == rgOffset, "Concatenated row-group count mismatch");
+            if (complete) {
+                String instrumentCol = schema.get("instrument_column") instanceof String ic && !ic.isBlank()
+                        ? ic : "instrument";
+                counts = instrumentCountsByDay(target, groups, instrumentCol);
+            }
+
+            var request = new LinkedHashMap<>(base);
+            request.put("digests", digests);
+            request.put("groups", groups);
+            request.put("counts", counts);
+            request.put("rows", concat.rows());
+            request.put("symbols", List.copyOf(symbols));
+
+            var evidence = new HashMap<String, Object>();
+            if (complete) {
+                var instruments = object(schema, "instruments");
+                for (String day : groups.keySet()) {
+                    if (instruments.containsKey(day)) evidence.put(day, instruments.get(day));
+                }
+            }
+            request.put("instruments", evidence);
+            request.put("path", target.toString());
+            request.put("period", requestedPeriod);
+            request.put("published_at", Instant.now().toString());
+            guard.checked();
+            Object publishedEntry;
+            try (var ignored =
+                    RootFileLock.acquire(
+                            LocalFileEvidence.checked(root, ".state/state/publication.lock"), 60)) {
+                var prepared = release.prepare(root, request);
+                var entry = object(prepared, "entry");
+                if (Boolean.TRUE.equals(prepared.get("staged"))
+                        && Boolean.TRUE.equals(args.get("verify_seed")))
+                    codec.request("verify", Map.of("entry", entry));
+                request.putAll(prepared);
+                publishedEntry = release.finish(guard.checked(), request).get("value");
+            }
+            return Map.of(
+                    "entries",
+                    List.of(publishedEntry),
+                    "synthetic",
+                    schema.get("synthetic"),
+                    "external_publication",
+                    false);
+        } finally {
+            if (guard.available()) removeWork(work);
+        }
+    }
+
+    private static Path resolveVerifiedInput(Path root, Map<String, Object> entry, String expectedSha)
+            throws IOException {
+        for (Path candidate : List.of(SnapshotFiles.immutable(root, entry), SnapshotFiles.visible(root, entry))) {
+            if (!Files.isRegularFile(candidate, LinkOption.NOFOLLOW_LINKS)) continue;
+            var before = LocalFileEvidence.stamp(candidate);
+            if (before == null) continue;
+            String actual = HexFormat.of().formatHex(FileOperations.digest(candidate));
+            var after = LocalFileEvidence.stamp(candidate);
+            if (expectedSha.equals(actual) && before.equals(after)) {
+                return candidate;
+            }
+        }
+        throw new IllegalArgumentException("Matching local rollup input is unavailable: " + entry.get("period"));
+    }
+
+    private static Map<String, Map<String, Long>> instrumentCountsByDay(
+            Path file, Map<String, List<Integer>> groups, String instrumentColumn) throws IOException {
+        var result = new LinkedHashMap<String, Map<String, Long>>();
+        try (var reader = ParquetAccess.open(file)) {
+            MessageType physical = reader.getFileMetaData().getSchema();
+            if (!physical.containsField(instrumentColumn)) {
+                var blocks = reader.getRowGroups();
+                for (var entry : groups.entrySet()) {
+                    long total = 0L;
+                    for (int rg : entry.getValue()) total += blocks.get(rg).getRowCount();
+                    result.put(entry.getKey(), Map.of("_total", total));
+                }
+                return result;
+            }
+            var projection = new MessageType(physical.getName(), List.of(physical.getType(instrumentColumn)));
+            reader.setRequestedSchema(projection);
+            var columns = new ColumnIOFactory().getColumnIO(projection, physical, true);
+            for (var entry : groups.entrySet()) {
+                var perSymbol = new LinkedHashMap<String, Long>();
+                for (int rg : entry.getValue()) {
+                    var block = reader.getRowGroups().get(rg);
+                    if (block.getRowCount() == 0) continue;
+                    try (var pages = reader.readRowGroup(rg)) {
+                        var records = columns.getRecordReader(pages, new GroupRecordConverter(projection));
+                        for (long i = 0; i < pages.getRowCount(); i++) {
+                            var row = records.read();
+                            if (row.getFieldRepetitionCount(0) != 0) {
+                                perSymbol.merge(row.getValueToString(0, 0), 1L, Long::sum);
+                            }
+                        }
+                    }
+                }
+                result.put(entry.getKey(), perSymbol);
+            }
+        }
+        return result;
     }
 
     private static void removeWork(Path work) throws IOException {

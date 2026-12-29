@@ -6,6 +6,10 @@ import org.freequantdb.modules.catalog.service.PackageCatalog;
 import org.freequantdb.modules.storage.service.LocalCatalogScan;
 
 import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.infrastructure.execution.ExecutionConfig;
+import org.freequantdb.infrastructure.sqlite.WorkerRoot;
+import org.freequantdb.modules.download.service.DownloadManagement;
+import org.freequantdb.modules.transfer.service.RedundantArchiveCleanup;
 import org.freequantdb.modules.transfer.service.TransferWorker;
 import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.catalog.model.CatalogEvidence;
@@ -14,6 +18,7 @@ import org.freequantdb.modules.download.api.DownloadTaskApi;
 import org.freequantdb.modules.catalog.service.CoverageService;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 import org.freequantdb.modules.storage.api.InventoryReadApi;
+import org.freequantdb.modules.storage.service.LocalArchiveAggregator;
 import org.freequantdb.modules.storage.service.LocalPackageAdoption;
 
 import java.io.IOException;
@@ -43,11 +48,14 @@ public class CatalogInspection {
     private final LocalCatalogFiles files;
     private final org.freequantdb.modules.query.service.WorkbenchQueries queries;
     private final LocalPackageAdoption adoption;
+    private final LocalArchiveAggregator aggregator;
+    private final RedundantArchiveCleanup redundantCleanup;
 
     public CatalogInspection(LocalCatalogScan scanner, InventoryReadApi inventory, TransferWorker transfers,
                              DownloadTaskApi tasks, AsyncOperations jobs, CoverageService coverage, CatalogPresentation presentation,
                              LocalCatalogFiles files, org.freequantdb.modules.query.service.WorkbenchQueries queries,
-                             LocalPackageAdoption adoption) {
+                             LocalPackageAdoption adoption, LocalArchiveAggregator aggregator,
+                             RedundantArchiveCleanup redundantCleanup) {
         this.scanner = scanner;
         this.inventory = inventory;
         this.transfers = transfers;
@@ -58,6 +66,8 @@ public class CatalogInspection {
         this.files = files;
         this.queries = queries;
         this.adoption = adoption;
+        this.aggregator = aggregator;
+        this.redundantCleanup = redundantCleanup;
     }
 
     private final Map<String,WorkbenchScopeCache> workspaces = new LinkedHashMap<>(8, .75f, true);
@@ -157,20 +167,99 @@ public class CatalogInspection {
         return cache == null ? load.read() : cache.read(name,load);
     }
 
+    @SuppressWarnings("unchecked")
     public Map<String,Object> buildOverview(Map<String,Object> args) throws IOException {
+        Map<String, Object> aggregationSummary = null;
         if (Boolean.TRUE.equals(args.get("adopt")) && adoption != null) {
-            adoption.adoptAll(Path.of((String) args.get("root")), null);
+            Path rootPath = Path.of((String) args.get("root"));
+            var adopted = adoption.adoptAll(rootPath, null);
+            boolean mutated = adopted.changed();
+            int cleanedChildren = 0;
+            List<String> fallbackTaskIds = List.of();
+            if (aggregator != null) {
+                ExecutionConfig exec = args.get("execution_config") instanceof ExecutionConfig cfg ? cfg : null;
+                var agg = aggregator.aggregateAll(rootPath, exec);
+                if (agg.changed()) mutated = true;
+                String sessionId = resolveSessionId(args);
+                if (redundantCleanup != null) {
+                    for (var parentEntry : agg.activeParentEntries()) {
+                        var cleanup = redundantCleanup.cleanupCoveredChildren(rootPath, sessionId, parentEntry);
+                        if (cleanup.cleaned()) {
+                            cleanedChildren += cleanup.removedTracked() + cleanup.removedOrphans();
+                            mutated = true;
+                        }
+                    }
+                }
+                List<Map<String, Object>> fallback = agg.fallbackDescriptors();
+                if (!fallback.isEmpty()) {
+                    fallbackTaskIds = enqueueNonDuplicateFallbacks(rootPath, fallback);
+                    if (!fallbackTaskIds.isEmpty()) {
+                        if (args.get("_on_authorize") instanceof java.util.function.Consumer<?> consumer) {
+                            ((java.util.function.Consumer<List<String>>) consumer).accept(fallbackTaskIds);
+                        }
+                        mutated = true;
+                    }
+                }
+                var summaryMap = new LinkedHashMap<>(agg.toSummaryMap());
+                summaryMap.put("cleaned_children", cleanedChildren);
+                summaryMap.put("fallback_task_ids", fallbackTaskIds);
+                aggregationSummary = summaryMap;
+            }
+            if (mutated && args.get("_on_inventory_mutated") instanceof Runnable callback) {
+                callback.run();
+            }
         }
         var cache = workspace(args);
         long version = cache == null ? 0 : cache.generation();
         var inspected = inspect(args);
         project(inspected, args);
-        return summary(inspected, args, cache, version);
+        var result = summary(inspected, args, cache, version);
+        if (aggregationSummary != null) {
+            result.put("aggregation", aggregationSummary);
+        }
+        return result;
+    }
+
+    private static String resolveSessionId(Map<String, Object> args) {
+        if (args.get("_session_supplier") instanceof java.util.function.Supplier<?> supplier) {
+            Object live = supplier.get();
+            if (live instanceof String s && !s.isBlank()) return s;
+        }
+        return args.get("session") instanceof String s && !s.isBlank() ? s : null;
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<String> enqueueNonDuplicateFallbacks(Path rootPath, List<Map<String, Object>> fallback)
+            throws IOException {
+        Path realRoot = rootPath.toRealPath();
+        String db = LocalFileEvidence.checked(realRoot, ".state/state/index.sqlite3").toString();
+        var busyStates = new HashSet<String>(DownloadManagement.workStates());
+        busyStates.add("validating");
+        busyStates.add("moving");
+        var activeIds = new HashSet<String>();
+        for (var task : (List<Map<String, Object>>) tasks.taskList(Map.of("path", db))) {
+            if (busyStates.contains(task.get("status")) && task.get("id") instanceof String id) {
+                activeIds.add(id);
+            }
+        }
+        var fresh = new ArrayList<Map<String, Object>>();
+        for (var pkg : fallback) {
+            String id = pkg.get("info_hash") instanceof String s ? s : null;
+            if (id != null && !activeIds.contains(id)) {
+                fresh.add(pkg);
+                activeIds.add(id);
+            }
+        }
+        if (fresh.isEmpty()) return List.of();
+        return tasks.enqueuePackages(new WorkerRoot(realRoot), db, fresh, false);
     }
 
     @SuppressWarnings("unchecked")
     public Map<String,Object> inspect(Map<String,Object> args) throws IOException {
         var options = new HashMap<>(args);
+        options.remove("_session_supplier");
+        options.remove("_on_inventory_mutated");
+        options.remove("_on_authorize");
         options.put("include_file_stat", true);
         var result = new LinkedHashMap<>(scanner.scan(options));
         var packages = objects(result, "packages");

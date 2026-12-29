@@ -52,15 +52,22 @@ def test_all_market_assets_exact_types_and_day_month_year(data_root, asset, dail
     from fqdb.validation.files import validate_parquet
 
     for period_entry in (month, year):
-        physical = pq.read_table(data_root / period_entry.file).to_pandas()
-        order = (
-            ["trading_date", "instrument"]
-            if frequency == "1d"
-            else schema.for_frequency(frequency).primary_key
-        )
-        assert physical.equals(physical.sort_values(order).reset_index(drop=True))
+        parquet = pq.ParquetFile(data_root / period_entry.file)
+        physical = parquet.read().to_pandas()
         if frequency == "1d":
+            assert physical.equals(physical.sort_values(["trading_date", "instrument"]).reset_index(drop=True))
             assert period_entry.day_groups == {day: [index] for index, day in enumerate(days)}
+        else:
+            assert list(period_entry.day_groups) == sorted(days)
+            expected_group = 0
+            pk = schema.for_frequency(frequency).primary_key
+            for day in sorted(days):
+                groups = period_entry.day_groups[day]
+                assert groups == list(range(expected_group, expected_group + len(groups)))
+                expected_group += len(groups)
+                day_frame = parquet.read_row_groups(groups).to_pandas()
+                assert day_frame.equals(day_frame.sort_values(pk).reset_index(drop=True))
+            assert expected_group == parquet.num_row_groups
         assert validate_parquet(data_root / period_entry.file, period_entry, schema) == len(physical)
     assert set(month.daily_sources) == set(days)
     assert len(store.entries(f"{schema.id}/{frequency}", "2026-11-17", "2026-11-17")) == 3

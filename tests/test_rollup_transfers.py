@@ -1,4 +1,4 @@
-"""Synthetic consumers preserve child packages and receive the original parent over loopback."""
+"""Local lossless archive aggregation, BT fallback on mismatch, seeding handoff, and automatic child cleanup."""
 
 import json
 from pathlib import Path
@@ -24,7 +24,7 @@ from fqdb.publish.publisher import Publisher
 from workbench_http import Resident, accept_fixture
 from fqdb.backend.spring import wait_native_job
 from fqdb.util import sha256
-from gateway_helpers import loopback_config
+from gateway_helpers import loopback_config, wait_for
 from test_contracts import DAYS, sample_frame, sample_schema
 from test_magnet_catalog import install_mirror
 
@@ -102,24 +102,27 @@ def connect_source(source, receiver):
 
 
 @pytest.mark.parametrize("operation", ["package", "sync", "subscribe"])
-def test_rollup_downloads_original_parent_even_with_all_children(rollup_pair, operation):
+def test_rollup_aggregates_locally_with_zero_download_and_cleans_children(rollup_pair, operation):
     source, receiver, children, parent, relative, refreshed = rollup_pair
     install_children(source, receiver, children)
     scope = {"scope": parent.scope}
+    # Do NOT connect source: aggregation must succeed completely offline with 0 bytes downloaded.
     if operation == "package":
         result = receiver.client.call("download_package", {"catalog_path": relative})
+        assert result["task_ids"] == []
+        assert result["status"] == "complete"
+        assert result["aggregated_count"] == 1
     elif operation == "sync":
         result = receiver.client.call("sync", scope)
+        assert result["task_ids"] == []
+        assert result["status"] == "complete"
+        assert result["aggregated_count"] == 1
     else:
         options = scope | {"start_date": DAYS[0], "end_date": DAYS[1]}
         assert [entry["info_hash"] for entry in candidates(receiver, options, refreshed)] == [parent.info_hash]
         receiver.client.call("subscribe", options | {"download": True, "source": refreshed["source"]})
-        from gateway_helpers import wait_for
-        result = {"task_ids": wait_for(lambda: [t["id"] for t in receiver.store.tasks()])}
-    assert result["task_ids"] == [parent.info_hash]
-    connect_source(source, receiver)
-    task = wait_task(receiver, parent.info_hash)
-    assert task["metrics"]["downloaded"] > 0
+        wait_for(lambda: any(e.info_hash == parent.info_hash for e, _ in receiver.store.active()), timeout=15)
+        assert receiver.store.tasks() == []
     file = immutable_file(receiver.store.root, parent)
     assert sha256(file) == parent.sha256
     metadata = torrent_cache_path(receiver.store.root, parent).read_bytes()
@@ -135,36 +138,57 @@ def test_rollup_downloads_original_parent_even_with_all_children(rollup_pair, op
     assert receiver.client.call("download_package", {"catalog_path": relative})["status"] == "complete"
     assert candidates(receiver, scope, refreshed) == []
     assert [p["info_hash"] for p in receiver.catalog.scan()["packages"]] == [parent.info_hash]
+    # Redundant covered children must be automatically cleaned up after parent activation.
+    active_ids = {e.info_hash for e, _ in receiver.store.active()}
+    assert active_ids == {parent.info_hash}
+    for child in children:
+        assert not (receiver.store.root / child.file).exists()
+        assert not immutable_file(receiver.store.root, child).exists()
 
 
-@pytest.mark.parametrize("failure", ["missing_child", "wrong_child_hash"])
+@pytest.mark.parametrize("failure", ["missing_child", "mismatched_parent_hash"])
 def test_unusable_inputs_fall_back_to_original_loopback_swarm(rollup_pair, failure):
     source, receiver, children, parent, relative, refreshed = rollup_pair
     if failure == "missing_child":
         install_children(source, receiver, children[:1])
     else:
-        install_children(source, receiver, children)
-        mirror = Path(refreshed["source"])
-        path = mirror / relative
-        document = json.loads(path.read_bytes())
-        document["rollup"]["inputs"][0]["sha256"] = "a" * 64
-        path.write_text(json.dumps(document))
-        receiver.client.call("source", {"source": str(mirror)})
-    seed = source.client.call("provider_start", {})
-    receiver.client.call("peers_add", {"ip": "127.0.0.1", "port": seed["listen_port"]})
-    receiver.client.call("download_package", {"catalog_path": relative})
+        # Publish a divergent version of day 0 on a separate temp store so local children cover
+        # every trading day with valid Parquets, but concatenating them produces a different sha256
+        # than the official parent archive.
+        alt = Resident(loopback_config(receiver.store.root.parent / "SYNTHETIC-alt"))
+        try:
+            schema = sample_schema()
+            alt.store.register(schema)
+            alt_frame = sample_frame()
+            for col in ("open", "high", "low", "close"):
+                alt_frame[col] = alt_frame[col] + 1.0
+            alt_children = [Entry(**e) for e in Publisher(alt.store).publish(f"{schema.id}/1d", alt_frame)["entries"]]
+            install_children(alt, receiver, [alt_children[0]])
+            install_children(source, receiver, children[1:])
+        finally:
+            alt.close()
+    connect_source(source, receiver)
+    result = receiver.client.call("download_package", {"catalog_path": relative})
+    assert result["task_ids"] == [parent.info_hash]
     task = wait_task(receiver, parent.info_hash)
     assert not task["metrics"].get("reconstructed")
     assert task["metrics"]["downloaded"] > 0
     assert sha256(immutable_file(receiver.store.root, parent)) == parent.sha256
+    # Once the official parent completes and activates, strictly covered children are auto-cleaned.
+    active_ids = {e.info_hash for e, _ in receiver.store.active()}
+    assert active_ids == {parent.info_hash}
+    for child in children:
+        assert not (receiver.store.root / child.file).exists()
 
 
-def test_downloaded_parent_can_seed_its_original_swarm(rollup_pair):
+def test_aggregated_parent_can_seed_its_original_swarm(rollup_pair):
     source, receiver, children, parent, relative, refreshed = rollup_pair
     install_children(source, receiver, children)
-    connect_source(source, receiver)
-    receiver.client.call("download_package", {"catalog_path": relative})
-    assert wait_task(receiver, parent.info_hash)["metrics"]["downloaded"] > 0
+    # Aggregate locally with 0 bytes downloaded from source.
+    result = receiver.client.call("download_package", {"catalog_path": relative})
+    assert result["task_ids"] == []
+    assert result["status"] == "complete"
+    assert sha256(immutable_file(receiver.store.root, parent)) == parent.sha256
     seed = receiver.client.call("provider_start", {})
     following = Resident(loopback_config(receiver.store.root.parent / "SYNTHETIC-following"))
     try:
@@ -177,7 +201,7 @@ def test_downloaded_parent_can_seed_its_original_swarm(rollup_pair):
         following.close()
 
 
-def test_exported_year_preserves_local_months(data_root):
+def test_exported_year_aggregates_from_local_months_and_cleans_children(data_root):
     source = Resident(loopback_config(data_root / "SYNTHETIC-author"))
     receiver = Resident(loopback_config(data_root / "SYNTHETIC-downloader"))
     try:
@@ -199,12 +223,13 @@ def test_exported_year_preserves_local_months(data_root):
         assert json.loads((mirror / "index.json").read_bytes())["packages"] == [relative]
         refreshed = receiver.client.call("source", {"source": str(mirror)})
         assert [p["info_hash"] for p in refreshed["packages"]] == [annual.info_hash]
-        connect_source(source, receiver)
-        receiver.client.call("download_package", {"catalog_path": relative})
-        task = wait_task(receiver, annual.info_hash)
-        assert task["metrics"]["downloaded"] > 0
+        # Aggregate year locally from local months without connecting source (0 bytes downloaded).
+        result = receiver.client.call("download_package", {"catalog_path": relative})
+        assert result["task_ids"] == []
+        assert result["status"] == "complete"
         assert sha256(immutable_file(receiver.store.root, annual)) == annual.sha256
-        assert all((receiver.store.root / child.file).is_file() for child in months)
+        assert all(not (receiver.store.root / child.file).exists() for child in months)
+        assert {e.info_hash for e, _ in receiver.store.active()} == {annual.info_hash}
     finally:
         receiver.close()
         source.close()
@@ -212,7 +237,8 @@ def test_exported_year_preserves_local_months(data_root):
 
 def test_cancel_archive_preserves_partial_and_prevents_activation(rollup_pair):
     source, receiver, children, parent, relative, _ = rollup_pair
-    install_children(source, receiver, children)
+    # Install only one child so local aggregation cannot satisfy the full parent and a BT task is queued.
+    install_children(source, receiver, children[:1])
     partial = runtime_path(receiver.store.root, "staging") / parent.info_hash / Path(parent.file).name
     partial.parent.mkdir(parents=True)
     partial.write_bytes(b"synthetic partial")
@@ -222,6 +248,8 @@ def test_cancel_archive_preserves_partial_and_prevents_activation(rollup_pair):
     assert receiver.store._storage("storage.task_get", id=parent.info_hash)["status"] == "cancelled"
     assert all(e.info_hash != parent.info_hash for e, _ in receiver.store.active())
     assert partial.read_bytes() == b"synthetic partial"
+    # Existing child must never be deleted when parent failed/cancelled.
+    assert (receiver.store.root / children[0].file).is_file()
 
 
 def test_plan_reports_only_explicit_period_states(rollup_pair):
