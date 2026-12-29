@@ -187,7 +187,8 @@ public class LocalPackageAdoption {
         long startNanos = System.nanoTime();
         Path realRoot = root.toRealPath();
         Path database = ensureDatabase(realRoot);
-        List<String> descriptors = LocalCatalogFiles.paths(realRoot, null, ".parquet.json");
+        List<String> descriptors = new ArrayList<>(LocalCatalogFiles.paths(realRoot, null, ".parquet.json"));
+        descriptors.sort(LocalPackageAdoption::compareAdoptionOrder);
         @SuppressWarnings("unchecked")
         var activeFiles = (Map<String, List<?>>) inventory.inventoryActiveFiles(Map.of("path", database.toString()));
         int adopted = 0, cached = 0, missing = 0, skipped = 0, invalidated = 0;
@@ -543,6 +544,38 @@ public class LocalPackageAdoption {
             SqliteAccess.initialize(database.toString());
         }
         return database;
+    }
+
+    /**
+     * Order verification from smallest/freshest to largest historical archives:
+     * day packages (newest first) -> other packages -> month packages (newest first) -> year packages (newest first).
+     */
+    static int compareAdoptionOrder(String a, String b) {
+        String pa = periodFromDescriptorPath(a);
+        String pb = periodFromDescriptorPath(b);
+        int ra = adoptionPriority(pa);
+        int rb = adoptionPriority(pb);
+        if (ra != rb) return Integer.compare(ra, rb);
+        if (ra == 0 || ra == 2 || ra == 3) {
+            int byPeriodDesc = pb.compareTo(pa);
+            if (byPeriodDesc != 0) return byPeriodDesc;
+        }
+        return a.compareTo(b);
+    }
+
+    private static int adoptionPriority(String period) {
+        if (period.length() == 8 && isAllDigits(period)) return 0; // day
+        if (period.length() == 6 && isAllDigits(period)) return 2; // month
+        if (period.length() == 4 && isAllDigits(period)) return 3; // year
+        return 1; // other (static/custom)
+    }
+
+    private static boolean isAllDigits(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c < '0' || c > '9') return false;
+        }
+        return !text.isEmpty();
     }
 
     private static String periodFromDescriptorPath(String descriptorPath) {

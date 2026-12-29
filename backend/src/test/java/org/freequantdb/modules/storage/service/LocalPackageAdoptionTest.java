@@ -611,6 +611,31 @@ class LocalPackageAdoptionTest {
         return new WrittenPkg(descriptorPath, dataFile, sha256, infoHash, infoHash != null ? infoHash : "sha256-" + sha256);
     }
 
+    @Test
+    void adoptionOrderChecksDaysThenOtherThenMonthsThenYears() {
+        var paths = new ArrayList<>(List.of(
+                "cn/index/base/1m/2014/2014.parquet.json",
+                "cn/stock/base/1d/2026/01/202601.parquet.json",
+                "cn/stock/base/1d/2026/12/20261227.parquet.json",
+                "cn/custom/meta/snapshot.parquet.json",
+                "cn/stock/base/1d/2025/2025.parquet.json",
+                "cn/stock/base/1m/2026/12/20261228.parquet.json",
+                "cn/etf/base/1d/2026/11/202611.parquet.json",
+                "cn/etf/base/1d/2026/12/20261228.parquet.json"
+        ));
+        paths.sort(LocalPackageAdoption::compareAdoptionOrder);
+        assertEquals(List.of(
+                "cn/etf/base/1d/2026/12/20261228.parquet.json",
+                "cn/stock/base/1m/2026/12/20261228.parquet.json",
+                "cn/stock/base/1d/2026/12/20261227.parquet.json",
+                "cn/custom/meta/snapshot.parquet.json",
+                "cn/etf/base/1d/2026/11/202611.parquet.json",
+                "cn/stock/base/1d/2026/01/202601.parquet.json",
+                "cn/stock/base/1d/2025/2025.parquet.json",
+                "cn/index/base/1m/2014/2014.parquet.json"
+        ), paths);
+    }
+
     private int activeCount(String scope) throws Exception {
         try (var conn = DriverManager.getConnection("jdbc:sqlite:" + db);
              var stmt = conn.prepareStatement("SELECT COUNT(*) FROM active WHERE scope=?")) {
