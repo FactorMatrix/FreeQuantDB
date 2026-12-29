@@ -80,12 +80,11 @@ def register(cli):
     _scope_args(repair)
     repair.add_argument("--deep", action="store_true")
     repair.add_argument("--execute", action="store_true")
-    update = cli.add("update", "Check/upgrade FreeQuantDB, or refresh the magnet catalog with --source", partial(handle_update, catalog_transfer=_transfer))
+    update = cli.add("update", "Check or upgrade FreeQuantDB", handle_update)
     update.add_argument("--check", action="store_true", help="Check GitHub Releases for a newer version")
     update.add_argument("--version", help="Install a specific release version")
     update.add_argument("--channel", choices=["stable", "beta"], help="Release channel to query")
     update.add_argument("--wait", action="store_true", help="Wait for an active upgrade to finish")
-    update.add_argument("--source", help="Refresh the local magnet catalog from an alternative mirror")
     subscribe = cli.add(
         "subscribe",
         "Schedule catalog checks and optional downloads after Gateway starts",

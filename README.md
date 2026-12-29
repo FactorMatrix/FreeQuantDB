@@ -53,13 +53,16 @@ fqdb gateway
 ```python
 import fqdb
 
-# 查询分钟行情，缺失数据自动下载
-df = fqdb.load("cn/stock/base/1m", start="2005-01-04", end="2026-12-09",
-               instruments="000001.SZ", factos=["close", "volume"])
+# 查询分钟行情，缺失数据自动下载（fields 默认保留数据契约声明的标的列与时间列）
+df = fqdb.load("cn/stock/base/1m", start_date="2005-01-04", end_date="2026-12-09",
+               instruments="000001.SZ", fields=["close", "volume"])
 print(df.head())
 
 # 下载日线数据
-fqdb.download("cn/stock/base/1d", start="2005-01-04", end="2026-12-09")
+fqdb.download("cn/stock/base/1d", start_date="2005-01-04", end_date="2026-12-09")
+
+# 导出为 Qlib 原生二进制格式
+fqdb.load.qlib("cn/stock/base/1d", "2010-01-01", "2025-12-31", output_dir="./qlib_data")
 ```
 
 ### （三）Docker 部署

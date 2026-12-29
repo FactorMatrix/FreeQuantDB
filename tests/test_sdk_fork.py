@@ -15,7 +15,7 @@ from fqdb.publish.publisher import Publisher
 
 def _read(root, instrument):
     frame = fqdb.load("cn/stock/base/1d", "2005-01-04", "2005-01-04", instruments=instrument,
-                      factos="close", auto_download=False, data_dir=root)
+                      fields="close", auto_download=False, data_dir=root)
     return frame.to_dict("records"), core.warm().process.pid
 
 

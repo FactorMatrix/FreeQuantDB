@@ -41,7 +41,7 @@ def test_independent_subscription_revision_read_and_relay(data_root, monkeypatch
         receipt = author.call("catalog_describe", {"catalog_path": descriptor, "input_path": str(parquet)})
         export_public_catalog(author.config, public)
         assert receipt["package"]["sha256"] == sha256(parquet)
-        seed = author.call("provider_start", {"datasets": [SCOPE]})
+        seed = author.call("provider_start", {"scopes": [SCOPE]})
         return receipt, seed["listen_port"]
 
     try:
@@ -79,7 +79,8 @@ def test_independent_subscription_revision_read_and_relay(data_root, monkeypatch
             reader.call("unsubscribe", {"id": SCOPE})
             shutdown(author)
             result = fqdb.load(SCOPE, DAY, DAY, instruments="A", fields=["humidity"], data_dir=root, auto_download=False)
-            assert result.to_dict("records") == [{"humidity": 12}]
+            assert list(result.columns) == ["sensor", "sample_day", "humidity"]
+            assert result["humidity"].tolist() == [12]
             transfer = download_magnet(data_root / "relay", updated["package"]["magnet"],
                                        reader.get("/api/status")["listen_port"], local.name)
             assert transfer == local.read_bytes()

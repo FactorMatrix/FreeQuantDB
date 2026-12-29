@@ -26,12 +26,12 @@ def market_store(root, asset="stock", frequency="1d", days=None, n=1):
 
 
 @pytest.mark.parametrize("frequency", ["1d", "1m"])
-def test_overlapping_packages_select_unique_daily_source_and_exact_projection(data_root, frequency):
+def test_overlapping_packages_select_unique_daily_source_and_field_projection(data_root, frequency):
     store, schema = market_store(data_root, frequency=frequency, n=2 if frequency == "1m" else 1)
     published = Publisher(store).publish(f"{schema.id}/{frequency}", market_frame(frequency=frequency, n=2))
     Publisher(store).aggregate(f"{schema.id}/{frequency}", "month", "202611")
     Publisher(store).aggregate(f"{schema.id}/{frequency}", "year", "2026")
-    result = load(f"{schema.id}/{frequency}", data_dir=data_root, start="2026-11-13", end="2026-11-17")
+    result = load(f"{schema.id}/{frequency}", data_dir=data_root, start_date="2026-11-13", end_date="2026-11-17")
     assert list(result.columns) == list(schema.fields_for(frequency))
     assert isinstance(result.index, pd.RangeIndex)
     assert not result.duplicated(schema.for_frequency(frequency).primary_key).any()
@@ -42,18 +42,19 @@ def test_overlapping_packages_select_unique_daily_source_and_exact_projection(da
         f"{schema.id}/{frequency}",
         data_dir=data_root,
         fields=["close", "instrument"],
-        start="2026-11-13",
-        end="2026-11-13",
+        start_date="2026-11-13",
+        end_date="2026-11-13",
     )
-    assert list(projected.columns) == ["close", "instrument"]
+    time_key = "trading_date" if frequency == "1d" else "datetime"
+    assert list(projected.columns) == ["instrument", time_key, "close"]
     if frequency == "1m":
         with pytest.raises(FQDBError, match="Unavailable"):
             load(
                 f"{schema.id}/{frequency}",
                 data_dir=data_root,
                 fields=["prev_close"],
-                start="2026-11-13",
-                end="2026-11-13",
+                start_date="2026-11-13",
+                end_date="2026-11-13",
             )
 
 
@@ -64,15 +65,15 @@ def test_period_only_future_minute_uses_index_for_night_session(data_root):
     result = Publisher(store).publish(f"{schema.id}/1m", source, granularity="month", period="202611")
     assert len(store.entries()) == 1
     entry = Entry(**result["entries"][0])
-    selected = load(f"{schema.id}/1m", data_dir=data_root, start=days[0], end=days[0])
+    selected = load(f"{schema.id}/1m", data_dir=data_root, start_date=days[0], end_date=days[0])
     assert len(selected) == len(entry.symbols) * 2
     assert selected.datetime.dt.date.astype(str).unique().tolist() == ["2026-11-16"]
     assert selected.attrs["selected_sources"] == {days[0]: entry.info_hash}
     narrowed = load(
         f"{schema.id}/1m",
         data_dir=data_root,
-        start=days[0],
-        end=days[0],
+        start_date=days[0],
+        end_date=days[0],
         start_time="2026-11-16T21:02:00+08:00",
         end_time="2026-11-16T21:02:00+08:00",
     )
@@ -87,7 +88,7 @@ def test_conflicting_period_versions_do_not_silently_merge(data_root):
         f"{schema.id}/1d", market_frame(days=days, correction=1), granularity="year", period="2026"
     )
     with pytest.raises(MissingDataError, match="Conflicting"):
-        load(f"{schema.id}/1d", data_dir=data_root, start=days[0], end=days[0])
+        load(f"{schema.id}/1d", data_dir=data_root, start_date=days[0], end_date=days[0])
 
 
 def test_corrupt_unverified_or_invalid_index_has_explicit_failure(data_root):

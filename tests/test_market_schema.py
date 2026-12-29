@@ -269,7 +269,7 @@ def test_minute_catalog_variants_preserve_package_day_through_offline_query(data
     descriptor = describe_public_package(store, path, source_path)["package"]
     assert descriptor["daily_rows"] == {source_day: 2}
     assert descriptor["start_date"] == descriptor["end_date"] == source_day
-    actual = load(scope, start=source_day, end=source_day, instruments=symbols, data_dir=data_root, auto_download=False)
+    actual = load(scope, start_date=source_day, end_date=source_day, instruments=symbols, data_dir=data_root, auto_download=False)
     assert list(actual) == fields
     assert actual.datetime.tolist() == normalized.datetime.tolist()
     if extra:

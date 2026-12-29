@@ -23,7 +23,7 @@ def test_authenticated_workbench_task_controls_and_integrity(data_root):
     provider = Client(source)
     receiver = Client(loopback_config(data_root / "consumer"))
     try:
-        receiver.call("update", {"source": str(catalog)})
+        receiver.call("catalog_refresh", {"source": str(catalog)})
         endpoint = receiver.ensure()
         assert receiver.ensure() == endpoint
         with httpx.Client(base_url=endpoint["url"], trust_env=False, timeout=15) as browser:

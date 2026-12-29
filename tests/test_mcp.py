@@ -102,10 +102,10 @@ def test_mcp_market_queries_and_offline_safety(data_root):
                 "name": "load_market_data",
                 "arguments": {
                     "scope": "cn/stock/base/1d",
-                    "start": DAYS[0],
-                    "end": DAYS[1],
+                    "start_date": DAYS[0],
+                    "end_date": DAYS[1],
                     "instruments": STOCK[0],
-                    "factos": ["close"],
+                    "fields": ["close"],
                     "limit": 1,
                 },
             },
@@ -126,7 +126,7 @@ def test_mcp_market_queries_and_offline_safety(data_root):
     missing = server.handle_message(
         _rpc(
             "tools/call",
-            {"name": "load_market_data", "arguments": {"scope": "cn/stock/base/1d", "start": "1990-01-02", "end": "1990-01-03"}},
+            {"name": "load_market_data", "arguments": {"scope": "cn/stock/base/1d", "start_date": "1990-01-02", "end_date": "1990-01-03"}},
             msg_id=15,
         )
     )["result"]

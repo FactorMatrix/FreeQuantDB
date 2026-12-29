@@ -33,7 +33,7 @@ def list():
 
 
 def fetch(
-    source, scope, start_date=None, end_date=None, *, symbols=None,
+    source, scope, start_date=None, end_date=None, *, instruments=None,
     version=1, dry_run=True, background=False, authorize_real=False,
 ):
     """Produce in the caller's adapter environment, optionally verifying in the background."""
@@ -51,7 +51,7 @@ def fetch(
         "scope": scope, "supported": True,
         "calendar": [*calendar], "version": version,
         "start_date": day(start_date), "end_date": day(end_date), "dry_run": dry_run,
-        "symbols": [symbols] if isinstance(symbols, str) else symbols or [],
+        "symbols": [instruments] if isinstance(instruments, str) else instruments or [],
         "real": provider.real_network, "authorized": authorize_real,
     })
     if plan["dry_run"]:

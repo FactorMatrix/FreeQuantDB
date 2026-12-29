@@ -182,8 +182,8 @@ final class McpTools {
         }
         sdkRequests.sdkOptions(options);
         options.put("root",root.path());
-        options.put("start",day(args.get("start")));
-        options.put("end",day(args.get("end")));
+        options.put("start",day(args.get("start_date")));
+        options.put("end",day(args.get("end_date")));
         var request = sdkAliases.resolveRequest(options);
         options.put("scope", request.scope());
         options.put("start_date", request.start());
@@ -193,7 +193,6 @@ final class McpTools {
         options.put("adjust",args.getOrDefault("adjust","none"));
         if (load) {
             options.put("fields",args.get("fields"));
-            options.put("factos",args.get("factos"));
             options.put("startTime",args.get("start_time"));
             options.put("endTime",args.get("end_time"));
             options.put("limit",limit(args));

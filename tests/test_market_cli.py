@@ -141,7 +141,7 @@ def test_cli_market_minute_publish_sidecar_period_fallback_check_and_offline_sdk
         assert all(row["quality"] == "verified" and row["format"] == "verified" for row in report["files"])
         assert report["coverage"]["numerator"] == 2
         stop(root)
-        result = load(f"{schema.id}/1m", instruments=symbols, start=days[0], end=days[-1], data_dir=root)
+        result = load(f"{schema.id}/1m", instruments=symbols, start_date=days[0], end_date=days[-1], data_dir=root)
         assert list(result) == list(market_fields("1m")) and len(result) == 4
         assert isinstance(result.index, pd.RangeIndex)
         assert str(result.datetime.dt.tz) == "Asia/Shanghai"

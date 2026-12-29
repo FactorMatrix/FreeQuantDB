@@ -69,8 +69,8 @@ def test_dataset_queries_are_offline_and_share_selected_root(data_root):
     aliased = fqdb.query.load(
         "SYNTHETIC_bars",
         instruments=["000100.SZ"],
-        start="2026-11-12",
-        end="2026-11-13",
+        start_date="2026-11-12",
+        end_date="2026-11-13",
         fields=["close"],
     )
     full = fqdb.query.load("cn/stock/base/1d", instruments="000100.SZ", fields=["close"])

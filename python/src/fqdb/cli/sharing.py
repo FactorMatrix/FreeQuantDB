@@ -43,7 +43,7 @@ def _provide(_, args):
     scope = {name: args[name] for name in ("start_date", "end_date") if args[name] is not None}
     if listen is not None:
         scope["listen"] = listen
-    result = activate(args["dataset"], args["upload_limit"], **scope)
+    result = activate(args["scopes"], args["upload_limit"], **scope)
     if operation == "start":
         return result
     provision = result["provision"]
@@ -76,7 +76,7 @@ def register(cli):
         help="run: foreground; start: keep providing until stop; status/priority: inspect or configure",
     )
     provision.add_argument(
-        "--dataset", action="append", help="Optional canonical dataset scope such as cn/stock/base/1d"
+        "--scope", dest="scopes", action="append", help="Optional canonical dataset scope such as cn/stock/base/1d"
     )
     provision.add_argument(
         "--upload-limit",

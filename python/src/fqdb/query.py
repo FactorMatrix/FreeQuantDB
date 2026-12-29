@@ -65,14 +65,14 @@ def _request(store, scope, start, end):
     })
 
 
-def _arguments(store, request, instruments, *, fields=None, factos=None, adjust="none", start_time=None, end_time=None):
+def _arguments(store, request, instruments, *, fields=None, adjust="none", start_time=None, end_time=None):
     def timestamp(value):
         return pd.Timestamp(value).isoformat() if value is not None else None
     return {
         "root": str(store.root), "primary": source_root(default_catalog_source()),
         "scope": request["scope"],
         "start_date": request["start"], "end_date": request["end"], "instruments": _wire_names(instruments),
-        "fields": _wire_names(fields), "factos": _wire_names(factos),
+        "fields": _wire_names(fields),
         "adjust": adjust if isinstance(adjust, str) else None,
         "startTime": timestamp(start_time), "endTime": timestamp(end_time),
     }
@@ -86,7 +86,16 @@ def _fetch(store, request, timeout, *, background=False, require_complete=False)
     })["value"]
 
 
-def download(scope, start=None, end=None, *, instruments=None, data_dir=None, background=False, timeout=None):
+def download(
+    scope,
+    start_date=None,
+    end_date=None,
+    *,
+    instruments=None,
+    data_dir=None,
+    background=False,
+    timeout=None,
+):
     """Fetch the published packages needed for an inclusive range of a canonical scope.
 
     BT packages contain all instruments for each period. A string or list selects
@@ -94,7 +103,7 @@ def download(scope, start=None, end=None, *, instruments=None, data_dir=None, ba
     """
     _options(scope, timeout, background=background)
     store = _store(data_dir)
-    request = _request(store, scope, start, end)
+    request = _request(store, scope, start_date, end_date)
     result = wait_native_job("sdk.download", _arguments(store, request, instruments) | {"auto": True})
     if result.get("fetch"):
         return _fetch(store, request, timeout, background=background)
@@ -102,22 +111,33 @@ def download(scope, start=None, end=None, *, instruments=None, data_dir=None, ba
 
 
 def load(
-    scope, start=None, end=None, *, instruments=None, factos=None, fields=None, data_dir=None,
-    adjust="none", allow_partial=False, start_time=None, end_time=None, auto_download=True, timeout=None,
+    scope,
+    start_date=None,
+    end_date=None,
+    *,
+    instruments=None,
+    fields=None,
+    data_dir=None,
+    adjust="none",
+    allow_partial=False,
+    start_time=None,
+    end_time=None,
+    auto_download=True,
+    timeout=None,
 ):
     """Read catalog or registered dataset data by canonical scope, fetching missing packages as needed.
 
     Supply the full dataset scope (e.g. cn/stock/base/1d, cn/stock/base/1m,
     cn/stock/info/event, crypto/binance/spot/base/1m) or a registered alias.
-    Omit instruments for all rows, or supply one code or a list. Omit factos
-    for all columns, or pass a field name or list to keep those fields after the
-    instrument and time columns. fields requests an exact projection.
+    Omit instruments for all rows, or supply one code or a list. Omit fields
+    for all columns, or pass a field name or list to read those fields alongside
+    the dataset contract's declared instrument and time columns (if present).
     auto_download=False reads offline.
     """
     _options(scope, timeout, auto=auto_download, partial=allow_partial)
     store = _store(data_dir)
-    request = _request(store, scope, start, end)
-    args = _arguments(store, request, instruments, fields=fields, factos=factos, adjust=adjust,
+    request = _request(store, scope, start_date, end_date)
+    args = _arguments(store, request, instruments, fields=fields, adjust=adjust,
                       start_time=start_time, end_time=end_time)
     staging_dir = store.root / ".state/tmp"
     staging_dir.mkdir(exist_ok=True)
@@ -245,11 +265,36 @@ def _catalog_frame(plan):
     return frame[plan["fields"]]
 
 
-def _load_qlib(**kwargs):
-    """Export FQDB data into Qlib's native binary format."""
+def _load_qlib(
+    scope,
+    start_date=None,
+    end_date=None,
+    *,
+    instruments=None,
+    fields=None,
+    universe="all",
+    output_dir,
+    overwrite=False,
+    data_dir=None,
+    auto_download=False,
+    allow_partial=False,
+):
+    """Export FQDB data into Qlib's native binary format by canonical scope."""
     from .bridge.exporters.qlib import export_qlib
 
-    return export_qlib(**kwargs)
+    return export_qlib(
+        scope,
+        start_date,
+        end_date,
+        instruments=instruments,
+        fields=fields,
+        universe=universe,
+        output_dir=output_dir,
+        overwrite=overwrite,
+        data_dir=data_dir,
+        auto_download=auto_download,
+        allow_partial=allow_partial,
+    )
 
 
 load.qlib = _load_qlib

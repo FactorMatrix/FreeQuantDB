@@ -60,7 +60,7 @@ fqdb.subscribe("cn/stock/base/1d", download=True)
 ## 命令行做种
 
 ```bash
-fqdb -d /path/to/fqdb-data provider start --dataset cn/stock/base/1d
+fqdb -d /path/to/fqdb-data provider start --scope cn/stock/base/1d
 fqdb -d /path/to/fqdb-data provider status
 fqdb -d /path/to/fqdb-data provider stop
 ```

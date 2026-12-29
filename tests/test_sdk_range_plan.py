@@ -104,7 +104,7 @@ def test_explicit_newer_dates_refresh_the_original_mirror_once(data_root, with_b
     with http_mirror(source) as (url, calls):
         try:
             install_mirror(source, packages, dataset=index)
-            owner.client.call("update", {"source": url})
+            owner.client.call("catalog_refresh", {"source": url})
             assert not range_plan(owner.store, SCOPE, first)["needs_catalog"]
             calls.clear()
             plan = range_plan(owner.store, SCOPE, following, following)

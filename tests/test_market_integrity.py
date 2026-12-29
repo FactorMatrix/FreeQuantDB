@@ -58,7 +58,7 @@ def test_provider_date_scope_excludes_indivisible_period_files_with_other_days(d
     owner = Client(config)
     try:
         assert len(store.entries()) == 4
-        short = {"datasets": ["cn/future/base/1m"], "start_date": days[0], "end_date": days[0]}
+        short = {"scopes": ["cn/future/base/1m"], "start_date": days[0], "end_date": days[0]}
         assert owner.call("provider_start", short)["provision"]["eligible"] == 1
         wide = owner.call("provider_start", short | {"end_date": days[1]})
         assert wide["provision"]["eligible"] == 4

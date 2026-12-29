@@ -52,10 +52,11 @@ def sync(
     return result if background else connection.wait(result, timeout)
 
 
-def update(source=None):
-    from .catalog import refresh
+def update(*, check=False, version=None, channel=None, wait=False):
+    """Check for or apply a FreeQuantDB software upgrade (use fqdb.catalog.refresh() for catalog sync)."""
+    from .cli.upgrade import run_update
 
-    return refresh(source)
+    return run_update(client(), check=check, version=version, channel=channel, wait=wait)
 
 
 def get_price(

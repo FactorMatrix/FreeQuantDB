@@ -124,7 +124,7 @@ def test_generic_datasets_no_frequency_no_instrument_no_time_and_deep_scopes(dat
     deep_df = fqdb.load(
         deep_scope, day, day, instruments="NODE-2", fields=["reading"], data_dir=root, auto_download=False
     )
-    assert deep_df.to_dict("records") == [{"reading": 43.0}]
+    assert deep_df.to_dict("records") == [{"node_id": "NODE-2", "obs_day": date.fromisoformat(day), "reading": 43.0}]
 
     iot_df = fqdb.load(non_market_1m_scope, day, day, data_dir=root, auto_download=False)
     assert iot_df.to_dict("records") == [{"date": date.fromisoformat(day), "celsius": 21.5}]
@@ -208,7 +208,7 @@ def test_third_party_dataset_full_lifecycle_register_publish_bt_download_verify_
         assert len(entry_info["info_hash"]) == 40
 
         export_public_catalog(pub_store, mirror_dir)
-        seed = pub_client.call("provider_start", {"datasets": [scope]})
+        seed = pub_client.call("provider_start", {"scopes": [scope]})
         wait_for(lambda: len(pub_client.get("/api/status")["transfers"]) == 1, timeout=20)
         port = pub_client.get("/api/status")["listen_port"]
 

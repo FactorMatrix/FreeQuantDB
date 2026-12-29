@@ -673,7 +673,7 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
             case "subscribe" -> workbench.subscribe(body);
             case "unsubscribe" -> workbench.unsubscribe(body);
             case "plan" -> workbench.plan(body);
-            case "catalog_refresh", "update" -> workbench.catalogRefresh(body);
+            case "catalog_refresh" -> workbench.catalogRefresh(body);
             case "catalog_import" -> workbench.catalogImport(body);
             case "catalog_verify_hash" -> workbench.verifyHash((String) body.get("catalog_path"));
             case "catalog_check" -> workbench.inspect(body, true);

@@ -165,7 +165,7 @@ def test_cli_background_seeding_enforces_the_default_limit_with_ip_priority(data
     client = Client(root)
     cli = ("-d", root, "provider")
     try:
-        started = success(data_root, environment, *cli, "start", "--dataset", schema.id + "/1d")
+        started = success(data_root, environment, *cli, "start", "--scope", schema.id + "/1d")
         assert started["provider"] and started["provider_parent_pid"] is None
         status = success(data_root, environment, *cli, "status")
         assert status["service_running"] and status["provider"]

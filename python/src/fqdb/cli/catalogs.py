@@ -69,7 +69,7 @@ def _sources(_, args):
         args["scope"],
         args["start_date"],
         args["end_date"],
-        symbols=args["symbol"],
+        instruments=args["instruments"],
         version=args["version"],
         dry_run=not args["execute"],
         background=args["background"],
@@ -99,7 +99,7 @@ def register(cli):
     index.add_argument("--input-file", help="Standardized local Parquet for catalog describe")
     index.add_argument("--relative", help="Canonical catalog path for a single imported description")
     index.add_argument("--background", action="store_true")
-    index.add_argument("--dataset", "--scope", dest="scope", help="Only export the selected catalog scope path, such as cn/stock/base/1d")
+    index.add_argument("--scope", help="Only export the selected catalog scope path, such as cn/stock/base/1d")
     index.add_argument("--year", type=int)
     index.add_argument("--month", type=int)
     index.add_argument("--start-date")
@@ -119,7 +119,7 @@ def register(cli):
     settings.add_argument("--settings-file", help="Read adapter settings from a local JSON file")
     adapters.add_argument("--start-date")
     adapters.add_argument("--end-date")
-    adapters.add_argument("--symbol", action="append")
+    adapters.add_argument("--instrument", dest="instruments", action="append", help="Optional instrument code filter")
     adapters.add_argument("--version", type=int, default=1)
     adapters.add_argument(
         "--execute", action="store_true", help="Execute the scoped fetch; default previews only"

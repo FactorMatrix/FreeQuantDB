@@ -159,7 +159,7 @@ public final class SdkMarket {
         Map<String,Object> selected = null;
         boolean optional = false;
         if (criteria != null) {
-            Object names = args.get("factos") == null ? args.get("fields") : args.get("factos");
+            Object names = args.get("fields");
             var fields = names instanceof String name ? List.of(name) : names instanceof List<?> list ? list : List.of();
             optional = !external && contract != null && load && auto && previous == null
                     && "1d".equals(contract.bar()) && definitions.supportsLimits(contract.asset())

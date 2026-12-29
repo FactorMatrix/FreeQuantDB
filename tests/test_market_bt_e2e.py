@@ -84,7 +84,7 @@ def test_six_formats_independent_day_month_year_bt_and_offline_queries(data_root
                     cached = torrent_cache_path(source.config.root, Entry(**entry))
                     assert cached.is_file() and cached.suffix == ".btmeta"
                 originals[(schema.id, frequency)] = {"day": first, "month": month, "year": year}
-        source.call("provider_start", {"datasets": [s["dataset"] + "/" + s["frequency"] for s in scopes]})
+        source.call("provider_start", {"scopes": [s["dataset"] + "/" + s["frequency"] for s in scopes]})
         until(lambda: len(source.get("/api/status")["transfers"]) == 24)
         source_port = source.get("/api/status")["listen_port"]
         snapshot = data_root / "snapshot"
@@ -135,8 +135,8 @@ def test_six_formats_independent_day_month_year_bt_and_offline_queries(data_root
             frame = load(
                 f"{scope['dataset']}/{scope['frequency']}",
                 instruments=[scope["instrument"]],
-                start=days[0],
-                end=days[0],
+                start_date=days[0],
+                end_date=days[0],
                 data_dir=daily_receiver.config.root,
             )
             assert list(frame) == list(market_fields(scope["frequency"], asset=scope["asset"]))
@@ -148,8 +148,8 @@ def test_six_formats_independent_day_month_year_bt_and_offline_queries(data_root
         night = load(
             "cn/future/base/1m",
             instruments=["RB2701.SHFE"],
-            start=days[-1],
-            end=days[-1],
+            start_date=days[-1],
+            end_date=days[-1],
             data_dir=period_receiver.config.root,
         )
         assert len(night) == 1 and str(night.datetime.iloc[0].date()) == "2026-11-16"
@@ -158,8 +158,8 @@ def test_six_formats_independent_day_month_year_bt_and_offline_queries(data_root
         overlap = load(
             "cn/future/base/1m",
             instruments=["RB2701.SHFE"],
-            start=days[0],
-            end=days[-1],
+            start_date=days[0],
+            end_date=days[-1],
             data_dir=period_receiver.config.root,
         )
         assert len(overlap) == 2 and not overlap.duplicated(["instrument", "datetime"]).any()

@@ -83,7 +83,7 @@ def test_saved_listener_seeds_magnet_on_ipv4_and_ipv6(data_root, ip):
     try:
         status = provider.call("provider_start")
         assert status["provider"] and status["listen_port"] > 0
-        consumer.call("update", {"source": str(catalog)})
+        consumer.call("catalog_refresh", {"source": str(catalog)})
         consumer.call("peers_add", {"ip": ip, "port": status["listen_port"]})
         job = consumer.call("download_package", {"catalog_path": descriptor})
         task, = consumer.wait(job, timeout=40)["tasks"]
@@ -127,7 +127,7 @@ def test_explicit_cli_listener_binds_and_cannot_change_during_native_session(dat
         )
 
     try:
-        started = cli("start", "--dataset", schema.id + "/1d", "--listen", listener)
+        started = cli("start", "--scope", schema.id + "/1d", "--listen", listener)
         assert started.returncode == 0, started.stderr
         result = json.loads(started.stdout)
         assert result["provider"] is True

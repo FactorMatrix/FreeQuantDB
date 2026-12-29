@@ -280,6 +280,7 @@ public class WorkbenchQueries {
         }
         select.put("instruments", all ? null : args.get("instruments"));
         select.put("fields", args.get("fields"));
+        select.put("exact_projection", true);
         select.put("adjust", args.getOrDefault("adjust_type", "none"));
         select.put("startTime", start);
         select.put("endTime", end);

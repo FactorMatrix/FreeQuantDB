@@ -90,11 +90,11 @@
           "type": "string",
           "description": "Canonical dataset scope or alias, e.g. cn/etf/base/1m."
         },
-        "start": {
+        "start_date": {
           "type": "string",
           "description": "Optional inclusive start date (YYYY-MM-DD)."
         },
-        "end": {
+        "end_date": {
           "type": "string",
           "description": "Optional inclusive end date (YYYY-MM-DD)."
         },
@@ -112,7 +112,7 @@
           ],
           "description": "Optional instrument code or list of codes, e.g. 510050.SH."
         },
-        "factos": {
+        "fields": {
           "oneOf": [
             {
               "type": "string"
@@ -124,14 +124,7 @@
               }
             }
           ],
-          "description": "Optional factor/column names to return alongside instrument and time columns."
-        },
-        "fields": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Optional exact column projection."
+          "description": "Optional field name or list of field names to return alongside dataset instrument and time columns (omit for all columns)."
         },
         "adjust": {
           "type": "string",
@@ -184,11 +177,11 @@
           "type": "string",
           "description": "Canonical dataset scope or alias, e.g. cn/stock/base/1d."
         },
-        "start": {
+        "start_date": {
           "type": "string",
           "description": "Optional inclusive start date (YYYY-MM-DD)."
         },
-        "end": {
+        "end_date": {
           "type": "string",
           "description": "Optional inclusive end date (YYYY-MM-DD)."
         },

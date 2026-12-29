@@ -55,7 +55,7 @@ def prepare_publisher(client, data=None):
     path = client.config.root / ".state/imports/SYNTHETIC.csv"
     (sample_frame() if data is None else data).to_csv(path, index=False)
     result = Publisher(store).publish("cn/stock/base/1d", path)
-    client.call("provider_start", {"datasets": ["cn/stock/base/1d"]})
+    client.call("provider_start", {"scopes": ["cn/stock/base/1d"]})
     until(lambda: len(client.get("/api/status")["transfers"]) == len(result["entries"]))
     return result
 
@@ -211,7 +211,7 @@ def test_public_catalog_download_activates_verified_bytes(nodes, data_root):
     checked = consumer.call("check", scope | {"deep": True})
     report, = checked["files"]
     assert report["bt_pieces"] == "verified" and checked["summary"]["anomalies"] == 0
-    consumer.call("provider_start", {"datasets": [entry.scope]})
+    consumer.call("provider_start", {"scopes": [entry.scope]})
     until(lambda: any(t["seeding"] for t in consumer.get("/api/status")["transfers"]))
     assert consumer.get("/api/status")["provider"]
     assert not consumer.call("provider_stop")["provider"]

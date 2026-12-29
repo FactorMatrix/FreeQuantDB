@@ -22,7 +22,7 @@ java -jar backend/target/fqdb-core.jar service run -d ~/.fqdb
 ```bash
 JAR=backend/target/fqdb-core.jar
 java -jar "$JAR" catalog describe "$DESCRIPTOR" --input-file "$PARQUET" -d "$ROOT"
-java -jar "$JAR" update --source "$MIRROR" -d "$ROOT"
+java -jar "$JAR" catalog refresh --source "$MIRROR" -d "$ROOT"
 java -jar "$JAR" plan "$SCOPE" --year 2025 -d "$ROOT"
 java -jar "$JAR" download "$SCOPE" --year 2025 -d "$ROOT"
 java -jar "$JAR" subscribe "$SCOPE" --source "$MIRROR" --interval 10800 --download -d "$ROOT"

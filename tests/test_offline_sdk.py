@@ -13,7 +13,7 @@ import fqdb
 import sys
 fqdb.init(data_dir=sys.argv[1])
 p = fqdb.get_price("000100.SZ", "2026-11-12", "2026-11-13", fields=["close"])
-assert p.shape == (2, 1)
+assert p.shape == (2, 3) and list(p.columns) == ["instrument", "trading_date", "close"]
 assert p.attrs["synthetic"]
 print("offline query passed")
 """

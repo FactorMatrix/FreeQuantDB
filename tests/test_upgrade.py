@@ -137,17 +137,32 @@ class UpgradeRunnerTests(unittest.TestCase):
         self.assertTrue(result["rollback_succeeded"])
         self.assertEqual(calls, [("fqdb==0.2.9", False), ("fqdb==0.2.8", True)])
 
-    def test_cli_source_preserves_legacy_catalog_refresh(self):
-        captured = {}
+    def test_update_command_is_software_upgrade_only_and_shared_with_sdk(self):
+        import fqdb
+        from fqdb.cli import upgrade as upgrade_cli
+        from fqdb.cli.application import CommandLine
+        from fqdb.cli import catalogs, local, sharing, transfers
 
-        def fake_transfer(client, args, *, command):
-            captured["command"] = command
-            captured["args"] = args
-            return {"status": "refreshed"}
+        cli = CommandLine()
+        for group in (local, transfers, sharing, catalogs):
+            group.register(cli)
+        # `--source` is no longer accepted on `fqdb update` (catalog refresh lives under `fqdb catalog refresh`).
+        with self.assertRaises(SystemExit):
+            cli.parser.parse_args(["update", "--source", "/tmp/catalog"])
 
-        res = handle_update(object(), {"source": "/tmp/catalog"}, catalog_transfer=fake_transfer)
-        self.assertEqual(res, {"status": "refreshed"})
-        self.assertEqual(captured, {"command": "update", "args": {"source": "/tmp/catalog"}})
+        called = {}
+
+        def fake_run_update(client, *, check=False, version=None, channel=None, wait=False):
+            called.update(check=check, version=version, channel=channel, wait=wait)
+            return {"update_available": False}
+
+        with mock.patch.object(upgrade_cli, "run_update", side_effect=fake_run_update), \
+             mock.patch("fqdb.api.client", return_value=object()):
+            self.assertEqual(fqdb.update(check=True, channel="stable"), {"update_available": False})
+            self.assertEqual(called, {"check": True, "version": None, "channel": "stable", "wait": False})
+            res = handle_update(object(), {"check": False, "version": "0.2.9", "channel": None, "wait": True})
+            self.assertEqual(res, {"update_available": False})
+            self.assertEqual(called, {"check": False, "version": "0.2.9", "channel": None, "wait": True})
 
     def test_install_script_syntax_and_host_updater_syntax(self):
         repo = Path(__file__).resolve().parents[1]

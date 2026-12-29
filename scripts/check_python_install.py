@@ -139,8 +139,8 @@ def exercise(root, report):
         )
         fields, symbols = ["close", "volume"], ["000100.SZ", "600000.SH"]
         scope = f"{schema.id}/1d"
-        queried = fqdb.load(scope, instruments=symbols, start=days[0], end=days[-1], fields=fields)
-        require(queried.shape == (4, 2), "Installed query returned an unexpected frame")
+        queried = fqdb.load(scope, instruments=symbols, start_date=days[0], end_date=days[-1], fields=fields)
+        require(queried.shape == (4, 4), "Installed query returned an unexpected frame")
         require(queried.attrs["synthetic"], "Query lost explicit synthetic provenance")
         require(client.endpoint() is None, "Finite SDK operations started a background service")
         help_command = subprocess.run(

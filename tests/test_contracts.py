@@ -57,9 +57,9 @@ def test_current_package_identities_query_and_revision_corruption(data_root):
     original = immutable_file(data_root, day).read_bytes()
     assert Publisher(store).publish(f"{schema.id}/1d", source)["entries"][0]["info_hash"] == day.info_hash
     result = get_price(STOCK, DAYS[0], DAYS[1], fields=["close"], data_dir=store.root)
-    assert isinstance(result.index, pd.RangeIndex) and result.columns.tolist() == ["close"]
-    assert result.shape == (4, 1) and result.attrs["synthetic"]
-    assert get_price(STOCK[0], DAYS[0], DAYS[0], fields=["volume"], data_dir=store.root).iloc[0, 0] == 100
+    assert isinstance(result.index, pd.RangeIndex) and result.columns.tolist() == ["instrument", "trading_date", "close"]
+    assert result.shape == (4, 3) and result.attrs["synthetic"]
+    assert get_price(STOCK[0], DAYS[0], DAYS[0], fields=["volume"], data_dir=store.root)["volume"].iloc[0] == 100
     with pytest.raises(FQDBError, match="Unavailable"):
         get_price(STOCK[0], DAYS[0], DAYS[1], fields=["unknown"], data_dir=store.root)
     with pytest.raises(FQDBError, match="adjust_type|unadjusted"):
@@ -71,7 +71,7 @@ def test_current_package_identities_query_and_revision_corruption(data_root):
     revised = Publisher(store).publish(f"{schema.id}/1d", source)["entries"][0]
     assert revised["version"] == 2 and revised["file"] == day.file
     assert immutable_file(data_root, day).read_bytes() == original
-    assert get_price(STOCK[0], DAYS[0], DAYS[0], fields=["close"], data_dir=store.root).iloc[0, 0] == 20.5
+    assert get_price(STOCK[0], DAYS[0], DAYS[0], fields=["close"], data_dir=store.root)["close"].iloc[0] == 20.5
     path = data_root / revised["file"]
     with path.open("r+b") as f:
         f.write(b"BROKEN")

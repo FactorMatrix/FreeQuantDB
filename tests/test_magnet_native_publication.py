@@ -161,7 +161,7 @@ def test_catalog_transport_accepts_new_market_scope_without_producer_schema(data
     try:
         port = source.call("provider_start")["listen_port"]
         client.call("peers_add", {"ip": "127.0.0.1", "port": port})
-        client.call("update", {"source": str(catalog)})
+        client.call("catalog_refresh", {"source": str(catalog)})
         job = client.call("download_package", {"catalog_path": package_path(new, descriptor.period)})
         assert job["task_ids"] == [original.info_hash]
         assert client.wait(job, timeout=35)["status"] == "complete"
