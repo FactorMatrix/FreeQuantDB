@@ -242,7 +242,7 @@ public final class ForegroundTransfer {
             var changes = seedingPolicy.settingsFor(request,settings);
             var next = new LinkedHashMap<>(settings);
             next.putAll(changes);
-            var rejected = (request.auto() || seeding) ? List.<Map<String,Object>>of()
+            var rejected = request.auto() ? List.<Map<String,Object>>of()
                     : localPackageAdoption.adoptForSeeding(root.workerRoot().checked(),
                             entry -> SeedingManagement.selected(entry, next));
             var candidate = root.scanSeeds(next);
@@ -310,7 +310,10 @@ public final class ForegroundTransfer {
 
         synchronized Object configure(Map<String,Object> changes) {
             if (!Set.of("upload_limit","download_limit","connections_limit","peer_timeout","retry_interval",
-                    "max_active","max_retries","hot_set_size","legacy_rotation","network_profile","listen","discovery").containsAll(changes.keySet()))
+                    "max_active","max_retries","hot_set_size","legacy_rotation","network_profile","listen","discovery",
+                    "execution_mode","ssh_host","ssh_port","ssh_user","ssh_key_path","ssh_use_agent",
+                    "remote_root","worker_path","worker_java_path","io_concurrency",
+                    "upgrade_channel","auto_upgrade").containsAll(changes.keySet()))
                 throw new IllegalArgumentException("Unsupported live setting");
             updateConfiguration(changes);
             for (String key : List.of("max_active","max_retries","retry_interval")) queue.put(key,settings.get(key));

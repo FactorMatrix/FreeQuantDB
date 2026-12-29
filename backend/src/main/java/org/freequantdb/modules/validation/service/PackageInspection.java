@@ -12,30 +12,45 @@ import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.nio.file.*;
-import java.util.*;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
-/** Verify the active or immutable file via {@link FileIntegrityValidator} before quality inspection sees it. */
+/**
+ * Verify the active or immutable file via single-pass {@link FileIntegrityValidator} before
+ * quality inspection sees it, and provide the unified data-side {@code quality.inspect_batch}
+ * handler reused in both local mode and SSH data-local mode.
+ */
 @Service
 public class PackageInspection {
     private final ValidationInventoryLookup inventory;
     private final InspectionPolicy policy;
     private final AsyncOperations jobs;
     private final FileIntegrityValidator validator;
+    private final MarketFileQualityService physical;
 
     public PackageInspection(
             ValidationInventoryLookup inventory,
             InspectionPolicy policy,
             AsyncOperations jobs,
-            FileIntegrityValidator validator) {
+            FileIntegrityValidator validator,
+            MarketFileQualityService physical) {
         this.inventory = inventory;
         this.policy = policy;
         this.jobs = jobs;
         this.validator = validator;
+        this.physical = physical;
     }
 
     @SdkOperation("quality.inspect_local")
-    public java.util.concurrent.CompletableFuture<Map<String, Object>> inspectLocal(Map<String, Object> args) {
+    public CompletableFuture<Map<String, Object>> inspectLocal(Map<String, Object> args) {
         return jobs.submit(() -> {
             try { return inspect(args); }
             catch (IOException error) { throw new UncheckedIOException(error.getMessage(), error); }
@@ -87,13 +102,33 @@ public class PackageInspection {
         Long expectedSize = entry.get("size") instanceof Number n ? n.longValue() : null;
 
         Boolean digest = null;
-        if (expectedSha != null) {
-            FileVerificationResult shaCheck = validator.verify(
-                    new FileVerificationRequest(root, path, id, expectedSha, null, false, false, VerificationLevel.SHA256));
-            digest = shaCheck.valid();
-        }
         String pieces = "metadata_not_cached";
-        if (!Boolean.FALSE.equals(digest)) {
+
+        if (expectedSha != null) {
+            // Single-pass FULL check (reads file ONCE for both SHA-256 and BT pieces when .btmeta exists!).
+            FileVerificationResult full = validator.verify(new FileVerificationRequest(
+                    root, path, id, expectedSha, expectedSize, true, false, VerificationLevel.FULL));
+            if (full.valid()) {
+                digest = true;
+                pieces = "verified";
+            } else if ("metadata_not_cached".equals(full.reason()) || "invalid_torrent_metadata".equals(full.reason())) {
+                // Metadata absent/corrupt: still check SHA-256 independently so audit reports exact cause.
+                FileVerificationResult shaOnly = validator.verify(new FileVerificationRequest(
+                        root, path, id, expectedSha, null, false, false, VerificationLevel.SHA256));
+                digest = shaOnly.valid();
+                pieces = "metadata_not_cached".equals(full.reason())
+                        ? "metadata_not_cached"
+                        : "torrent_invalid: " + full.detail();
+            } else if ("sha256_mismatch".equals(full.reason())) {
+                digest = false;
+            } else if ("bt_piece_mismatch".equals(full.reason())) {
+                digest = true;
+                pieces = "damaged";
+            } else {
+                digest = false;
+                pieces = "damaged";
+            }
+        } else {
             FileVerificationResult btCheck = validator.verify(
                     FileVerificationRequest.btPiecesOnly(root, path, id, expectedSize, false));
             if (btCheck.valid()) {
@@ -106,6 +141,7 @@ public class PackageInspection {
                 pieces = "damaged";
             }
         }
+
         var evidence = new LinkedHashMap<String, Object>();
         evidence.put("baseline", base);
         evidence.put("digestMatch", digest);
@@ -116,6 +152,69 @@ public class PackageInspection {
         var decision = map(policy.qualityDeep(evidence));
         if (!Boolean.TRUE.equals(decision.get("inspect"))) return Map.of("result", decision.get("result"));
         return Map.of("evidence", evidence, "path", path.toString(), "stamp", stamp);
+    }
+
+    /**
+     * Unified data-side batch handler for {@code quality.inspect_batch}, executed verbatim in
+     * local mode and inside {@code DataLocalWorker} over SSH. Runs single-pass cryptographic
+     * verification + Parquet physical quality scan on the data host with bounded concurrency.
+     */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> executeDataSideQualityBatch(
+            Path root,
+            Map<String, Object> payload,
+            int ioConcurrency,
+            Consumer<Map<String, Object>> onProgress) {
+        List<Map<String, Object>> items = payload.get("items") instanceof List<?> raw
+                ? (List<Map<String, Object>>) raw : List.of();
+        boolean deep = Boolean.TRUE.equals(payload.get("deep"));
+        boolean units = Boolean.TRUE.equals(payload.get("units"));
+        long startNanos = System.nanoTime();
+        var done = new AtomicInteger();
+        int total = items.size();
+
+        List<Map<String, Object>> results = FileIntegrityValidator.runBounded(items, ioConcurrency, item -> {
+            Map<String, Object> entry = map(item.get("entry"));
+            Object active = item.get("active");
+            Map<String, Object> cached = map(item.get("cached"));
+            Map<String, Object> qualityReqTemplate = map(item.get("quality_request"));
+            var out = new LinkedHashMap<String, Object>();
+            try {
+                var check = inspect(root, entry, active, deep, cached, units);
+                var result = map(check.get("result"));
+                if (result.isEmpty()) {
+                    Path resolvedPath = Path.of((String) check.get("path"));
+                    var req = new LinkedHashMap<>(qualityReqTemplate);
+                    req.put("path", resolvedPath.toString());
+                    Map<String, Object> answer;
+                    try {
+                        answer = physical.inspectFile(req);
+                    } catch (IOException | RuntimeException error) {
+                        answer = Map.of("error", Objects.toString(error.getMessage(), error.toString()));
+                    }
+                    result = finish(map(check.get("evidence")), answer);
+                    // Verify file stamp did not mutate during physical quality check on data host.
+                    List<Number> stamp = (List<Number>) check.get("stamp");
+                    boolean unchanged = stamp != null && stamp.equals(LocalFileEvidence.stamp(resolvedPath));
+                    out.put("stamp", stamp);
+                    out.put("unchanged", unchanged);
+                }
+                out.put("result", result);
+            } catch (IOException | RuntimeException error) {
+                out.put("result", Map.of("file", "damaged", "reason", List.of("inspect_error: " + error.getMessage())));
+            }
+            if (onProgress != null) {
+                onProgress.accept(Map.of(
+                        "operation", "quality.inspect_batch",
+                        "done", done.incrementAndGet(),
+                        "total", total,
+                        "detail", Objects.toString(entry.get("file"), "")));
+            }
+            return out;
+        });
+
+        long elapsedMs = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
+        return Map.of("results", results, "elapsed_ms", elapsedMs);
     }
 
     public Map<String, Object> finish(Map<String, Object> initial, Map<String, Object> answer) {
@@ -131,7 +230,8 @@ public class PackageInspection {
 
     private Map<String, Object> stat(Object size, Object modified, Object expected, Map<String, Object> cache) {
         if (expected == null) expected = cache.get("size");
-        boolean fresh = size != null && equal(size, cache.get("size")) && equal(modified, cache.get("mtime_ns"));
+        boolean fresh = size != null && equal(size, cache.get("size"))
+                && LocalFileEvidence.sameMtimeValues(modified, cache.get("mtime_ns"));
         return new LinkedHashMap<>(map(policy.qualityStat(Map.of("present", size != null,
                 "sizeMatches", size != null && (expected == null || equal(size, expected)),
                 "fresh", fresh, "full", fresh && "full".equals(cache.getOrDefault("verification", "full"))))));

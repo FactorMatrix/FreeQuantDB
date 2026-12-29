@@ -239,6 +239,59 @@ public class SnapshotFiles {
         }
     }
 
+    /**
+     * Register and activate a package in SQLite ONLY after its visible file, immutable snapshot,
+     * and optional {@code .btmeta} have already been cryptographically verified and atomically
+     * materialized on the data host (local or remote). Performs zero data-directory I/O.
+     */
+    public Map<String, Object> commitDataSideAdopted(
+            Path root,
+            Map<String, Object> incoming,
+            long size,
+            long mtimeNs,
+            String verification,
+            String verifiedSha256) throws IOException {
+        validateEntry(root, incoming);
+        if (size <= 0) {
+            throw new IllegalArgumentException("Adopted package size must be positive");
+        }
+        try (var ignored = RootFileLock.acquire(LocalFileEvidence.checked(root, ".state/state/market-publish.lock"))) {
+            String database = database(root);
+            var entry = entry(SqliteAccess.transaction(
+                    database, true, connection -> versions.resolve(connection, incoming).entry()));
+            if (entry.get("size") instanceof Number expected && expected.longValue() != size) {
+                throw new IllegalArgumentException("Local package length disagrees with verified metadata");
+            }
+            var sized = new LinkedHashMap<>(entry);
+            if (sized.get("size") == null) {
+                sized.put("size", size <= Integer.MAX_VALUE ? (Object) (int) size : Long.valueOf(size));
+            }
+            var registered = entry(SqliteAccess.transaction(
+                    database, false, connection -> versions.write(connection, sized)));
+            var previous = active(root, registered);
+            boolean activate = previous == null
+                    || InventoryRevisions.compare(rank(previous), rank(registered)) <= 0;
+            String method = verification != null && !verification.isBlank() ? verification : "full";
+            record(root, registered, Map.of("size", size, "mtime_ns", mtimeNs), method, activate, verifiedSha256);
+            return registered;
+        }
+    }
+
+    /**
+     * Update SQLite {@code verified}/{@code active} evidence after an audit check whose files were
+     * verified on the data host (local or remote). Performs zero data-directory I/O.
+     */
+    public boolean recordDataSideAudit(Path root, Map<String, Object> entry, long size, long mtimeNs)
+            throws IOException {
+        try (var ignored = RootFileLock.acquire(LocalFileEvidence.checked(root, ".state/state/market-publish.lock"))) {
+            String db = database(root);
+            Object currentActive = queries.inventoryActiveHash(
+                    Map.of("path", db, "key", InventoryStorage.key(entry)));
+            boolean activate = identity(entry).equals(currentActive) || currentActive == null;
+            return record(root, entry, Map.of("size", size, "mtime_ns", mtimeNs), "full", activate, null);
+        }
+    }
+
     private String journalName(Map<String, Object> entry) throws IOException {
         // These three identifiers use the ASCII scope and period grammar. Existing journals use
         // the JSON array form with one space after each comma.
@@ -437,6 +490,19 @@ public class SnapshotFiles {
 
     public static Path visible(Path root, Map<String, Object> entry) throws IOException {
         return LocalFileEvidence.checked(root, canonicalName(entry));
+    }
+
+    /** Pure-string relative path helpers (zero filesystem syscalls on SMB mounts). */
+    public static String relativeImmutable(Map<String, Object> entry) {
+        return historyName(entry);
+    }
+
+    public static String relativeMetadata(Map<String, Object> entry) {
+        return historyName(entry) + ".btmeta";
+    }
+
+    public static String relativeVisible(Map<String, Object> entry) {
+        return canonicalName(entry);
     }
 
     private static String historyName(Map<String, Object> entry) {

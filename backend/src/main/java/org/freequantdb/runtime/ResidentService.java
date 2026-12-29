@@ -200,9 +200,9 @@ public final class ResidentService {
                 Thread startupAdoption = new Thread(() -> {
                     try {
                         Path rootPath = Path.of(root.path());
-                        var adopted = workbenchServices.localPackageAdoption()
-                                .adoptAll(rootPath, null);
                         var execConfig = workbenchServices.executionRouter().config(root.readSettings());
+                        var adopted = workbenchServices.localPackageAdoption()
+                                .adoptAll(rootPath, null, null, null, execConfig, null);
                         var aggregated = workbenchServices.localArchiveAggregator()
                                 .aggregateAll(rootPath, execConfig);
                         boolean cleaned = false;

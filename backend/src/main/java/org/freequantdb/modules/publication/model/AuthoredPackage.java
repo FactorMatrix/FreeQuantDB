@@ -3,10 +3,11 @@ package org.freequantdb.modules.publication.model;
 import java.util.concurrent.CompletableFuture;
 
 import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.infrastructure.execution.ExecutionRouter;
 import org.freequantdb.infrastructure.filesystem.FileOperations;
 import org.freequantdb.modules.storage.service.SnapshotFiles;
-import org.freequantdb.infrastructure.metainfo.TorrentJobs;
 import org.freequantdb.infrastructure.metainfo.TorrentValidation;
+import org.freequantdb.modules.validation.service.FileIntegrityValidator;
 import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.catalog.model.ArchiveRowIndex;
 import org.freequantdb.modules.catalog.model.CatalogManifest;
@@ -45,10 +46,13 @@ public class AuthoredPackage {
     private final InventoryReadApi inventory;
     private final ObjectMapper json;
     private final AsyncOperations jobs;
+    private final ExecutionRouter router;
+    private final FileIntegrityValidator validator;
 
     public AuthoredPackage(LocalCatalogFiles catalog, CatalogEdits edits, MarketDefinitions market, PublicationMirror mirrors,
                           PublicationPolicy policy, ParquetEvidenceService parquet, TorrentValidation torrents,
-                          SnapshotFiles snapshots, InventoryReadApi inventory, ObjectMapper json, AsyncOperations jobs, CatalogTransactions transactions) {
+                          SnapshotFiles snapshots, InventoryReadApi inventory, ObjectMapper json, AsyncOperations jobs,
+                          CatalogTransactions transactions, ExecutionRouter router, FileIntegrityValidator validator) {
         this.transactions = transactions;
         this.catalog = catalog;
         this.edits = edits;
@@ -61,6 +65,8 @@ public class AuthoredPackage {
         this.inventory = inventory;
         this.json = json;
         this.jobs = jobs;
+        this.router = router;
+        this.validator = validator;
     }
 
     @SdkOperation("publication.describe")
@@ -143,12 +149,32 @@ public class AuthoredPackage {
         }
         var stats = parquet.statistics(content, PublicationPolicy.list(index,"fields"), (String)index.get("instrument_column"),
                 timeColumn, market.usesMinuteIndex(index), rowOrderDesc);
-        var torrent = TorrentJobs.create(content, 256 * 1024, (String)args.get("creator"));
-        String magnet = (String)torrents.torrentMakeMagnet(Map.of("identity", torrent.identity(),
+        // Single sequential pass via unified ExecutionRouter computes SHA-256 + BT v1 info_hash + .btmeta bytes.
+        String relContent = root.toRealPath().relativize(content.toRealPath()).toString().replace('\\', '/');
+        String creator = args.get("creator") instanceof String c && !c.isBlank() ? c : "FreeQuantDB";
+        var createPayload = Map.<String, Object>of("items", List.of(Map.of(
+                "path", relContent,
+                "piece_size", 256 * 1024,
+                "creator", creator,
+                "include_sha256", true)));
+        Map<String, Object> batch = router.execute(
+                null, root, "torrent.create_batch", createPayload, java.time.Duration.ofMinutes(30), null,
+                validator::executeDataSideCreateTorrents);
+        @SuppressWarnings("unchecked")
+        var created = ((List<Map<String, Object>>) batch.get("results")).get(0);
+        if (!"ok".equals(created.get("status"))) {
+            throw new IOException("Parquet hashing failed while preparing descriptor: " + created.get("error"));
+        }
+        String infoHash = (String) created.get("identity");
+        byte[] metaBytes = Base64.getDecoder().decode((String) created.get("metadata"));
+        String sha256 = (String) created.get("sha256");
+        long size = ((Number) created.get("size")).longValue();
+        @SuppressWarnings("unchecked")
+        List<Number> stamp = (List<Number>) created.get("stamp");
+        String magnet = (String)torrents.torrentMakeMagnet(Map.of("identity", infoHash,
                 "name", content.getFileName().toString(), "trackers", List.of()));
         String scope = LocalCatalogFiles.scopeOf(descriptor);
         var entry = MagnetEntries.forScope(scope, period, magnet);
-        long size = Files.size(content);
         entry.put("size", size);
         var receipt = mirrors.receipt(root, SnapshotFiles.immutable(root, entry), "authored");
         var previous = CatalogPresentation.object(CatalogPresentation.object(receipt,"package"),"daily_rows");
@@ -162,13 +188,12 @@ public class AuthoredPackage {
                 "first", entry.get("start_date"), "last", entry.get("end_date"), "approved_empty", empty)));
         if (dailyRowsOrder) published.put(ArchiveRowIndex.ROW_DATE_ORDER_KEY, ArchiveRowIndex.ROW_DATE_ORDER_DAILY_ROWS);
         published.put("size_bytes", size);
-        published.put("sha256", HexFormat.of().formatHex(FileOperations.digest(content)));
+        published.put("sha256", sha256);
         published.put("magnet", magnet);
         CatalogManifest.parsePackage(Map.of("path", descriptor, "payload", published, "strict", true, "required", true));
-        TorrentValidation.checkedMetadata(torrent.bytes(), torrent.identity(), content.getFileName().toString(), size, false);
-        if (!TorrentJobs.verify(content, torrent.bytes())) throw new IllegalArgumentException("Authored package failed native torrent piece verification");
-        Files.write(content.resolveSibling("verified.btmeta"), torrent.bytes(), StandardOpenOption.CREATE_NEW);
-        return new Prepared(entry,published,LocalFileEvidence.stamp(content));
+        TorrentValidation.checkedMetadata(metaBytes, infoHash, content.getFileName().toString(), size, false);
+        Files.write(content.resolveSibling("verified.btmeta"), metaBytes, StandardOpenOption.CREATE_NEW);
+        return new Prepared(entry,published,stamp);
     }
 
     private Map<String,Object> commit(Path root, Path content, String descriptor, String scope, String period,

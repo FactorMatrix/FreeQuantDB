@@ -99,7 +99,7 @@ public final class LocalPackageRemoval {
             this.key = List.of(scope, range.kind().equals("day") ? range.start().toString() : range.kind() + ":" + period);
         }
 
-        Selection observe(Path root, LocalMaintenance policy) throws IOException {
+        Selection observe(Map<String, List<Number>> batchObserved, LocalMaintenance policy) {
             String name = Path.of(path).getFileName().toString();
             List<String> payload = new ArrayList<>(List.of(path));
             List<String> stages = new ArrayList<>(), candidates = new ArrayList<>();
@@ -109,7 +109,7 @@ public final class LocalPackageRemoval {
             }
             candidates.addAll(0, stages);
             candidates.addAll(0, payload);
-            var observed = LocalRemovalFiles.observeGroup(root, candidates);
+            var observed = subset(batchObserved, candidates);
             var data = subset(observed, payload);
             if (data.isEmpty()) return null;
             var evidence = Map.of("path", path, "key", key, "description", description, "identities", List.copyOf(identities),
@@ -118,6 +118,17 @@ public final class LocalPackageRemoval {
             var preview = (List<Map<String, Object>>) policy.localPreview(Map.of("rows", List.of(evidence)));
             @SuppressWarnings("unchecked") var item = (Map<String, Object>) preview.get(0).get("item");
             return new Selection(item, key, identities, path, observed);
+        }
+
+        List<String> candidatePaths() {
+            String name = Path.of(path).getFileName().toString();
+            var candidates = new ArrayList<String>(1 + identities.size() * 2);
+            candidates.add(path);
+            for (String id : identities) {
+                candidates.add(".state/history/" + id + "/" + name);
+                candidates.add(".state/staging/" + id + "/" + name);
+            }
+            return candidates;
         }
 
         static Map<String, List<Number>> subset(Map<String, List<Number>> files, List<String> paths) {
@@ -159,9 +170,16 @@ public final class LocalPackageRemoval {
             var group = groups.computeIfAbsent(path, key -> new Group(path, scope, body));
             if (group.description == null) group.description = description(body);
         }
+        var allCandidates = new LinkedHashSet<String>();
+        for (var group : groups.values()) {
+            allCandidates.addAll(group.candidatePaths());
+        }
+        Map<String, List<Number>> batchObserved = allCandidates.isEmpty()
+                ? Map.of()
+                : files.observeBatch(root, List.copyOf(allCandidates), null, null, null, null).observed();
         var observed = new ArrayList<Selection>();
         for (var group : groups.values()) {
-            var plan = group.observe(root, policy);
+            var plan = group.observe(batchObserved, policy);
             if (plan != null) observed.add(plan);
         }
         observed.sort(java.util.Comparator.<Selection, String>comparing(row -> (String)row.item().get("period")).reversed());

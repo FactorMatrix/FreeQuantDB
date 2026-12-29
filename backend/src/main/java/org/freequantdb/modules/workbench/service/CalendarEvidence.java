@@ -308,7 +308,8 @@ public final class CalendarEvidence {
         version.put("local_status", row.get("local_status"));
         version.put("same_file", active != null && "observed".equals(file.read())
                 && CatalogPresentation.number(file.observed(), "rows") > 0
-                && file.stamp().get(2).longValue() == active.size() && file.stamp().get(3).longValue() == active.modified());
+                && file.stamp().get(2).longValue() == active.size()
+                && LocalFileEvidence.sameMtime(file.stamp().get(3).longValue(), active.modified()));
         var decision = CatalogEvidence.version(version);
         if (decision.remove("issue") instanceof Map<?, ?> problem) {
             var issues = new ArrayList<Object>((List<?>) row.get("issues"));

@@ -281,12 +281,16 @@ export function bindStorageSettings(ctx, panel) {
         const r = await ctx.act("execution_test", readExecPayload());
         const items = [
           ["SSH 连接", r.ssh_ok ? "正常" : "失败"],
+          ["平台架构", `本地 ${esc(r.local_platform || "—")} / 远程 ${esc(r.remote_platform || r.remote_os || "—")}${r.arch_compatible === false ? "（跨架构，需部署匹配 Worker JAR）" : ""}`],
           ["远程路径", r.remote_root_exists ? `存在（${esc(r.remote_root)}）` : "不存在"],
           ["数据根身份", r.root_id_matches ? "一致" : `不一致（本地 ${esc(r.local_root_id || "无")} / 远程 ${esc(r.remote_root_id || "无")}）`],
           ["远程 Java", r.java_version ? esc(r.java_version) : "未找到"],
           ["Worker JAR", r.worker_jar_exists ? "已存在" : "未安装"],
           ["Worker 版本", r.worker_version ? `v${esc(r.worker_version)}${r.version_matches ? "（匹配）" : `（期望 v${esc(r.expected_version)}）`}` : "未检测"],
         ];
+        if (r.worker_jar_exists) {
+          items.push(["远程编解码库", r.codecs_ok ? "正常（Snappy/Zstd）" : "异常（请检查架构匹配）"]);
+        }
         if (r.worker_error) items.push(["Worker 错误", esc(r.worker_error)]);
         showExecStatus(table([
           { title: "检查项", render: (x) => esc(x[0]) },
@@ -348,7 +352,9 @@ export function bindStorageSettings(ctx, panel) {
     el.worker_java_path.value = exec.worker_java_path || "";
     el.io_concurrency.value = exec.io_concurrency || 1;
     execLocation.textContent = exec.execution_mode === "ssh"
-      ? `当前：${exec.location} · 本地版本 v${info.worker_version || "—"}`
+      ? (exec.local_filesystem_bypass
+          ? `当前：本机直连（数据目录在本机文件系统，自动跳过 SSH）· v${info.worker_version || "—"}`
+          : `当前：${exec.location} · 本地版本 v${info.worker_version || "—"}`)
       : `当前：本地执行 · v${info.worker_version || "—"}`;
     syncExecFields();
     renderMarkup($("#layout-result", panel), table([

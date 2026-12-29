@@ -90,7 +90,8 @@ public class PublicationSources {
                     try {
                         Path path = LocalFileEvidence.readable(root, file);
                         var stamp = LocalFileEvidence.stamp(path);
-                        valid = stamp != null && stamp.get(2).longValue() == state.size() && stamp.get(3).longValue() == state.modified()
+                        valid = stamp != null && stamp.get(2).longValue() == state.size()
+                                && LocalFileEvidence.sameMtime(stamp.get(3).longValue(), state.modified())
                                 && HexFormat.of().formatHex(FileOperations.digest(path)).equals(entry.get("sha256"))
                                 && stamp.equals(LocalFileEvidence.stamp(path));
                     } catch (NoSuchFileException missing) { valid = false; }

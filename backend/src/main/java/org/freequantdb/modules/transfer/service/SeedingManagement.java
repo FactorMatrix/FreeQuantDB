@@ -206,7 +206,8 @@ public class SeedingManagement {
         if (p.files().isEmpty() || p.verified() == null) return "local_file_changed_or_unverified";
         FileStamp immutable = p.files().get(0);
         for (FileStamp file : p.files()) {
-            if (!file.regular() || file.size() != p.verified().size() || file.mtime() != p.verified().mtime()
+            if (!file.regular() || file.size() != p.verified().size()
+                    || !org.freequantdb.infrastructure.filesystem.LocalFileEvidence.sameMtime(file.mtime(), p.verified().mtime())
                     || (file.device().equals(immutable.device()) && !file.inode().equals(immutable.inode()))) {
                 return "local_file_changed_or_unverified";
             }

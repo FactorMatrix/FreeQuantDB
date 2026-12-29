@@ -7,7 +7,7 @@ import org.freequantdb.modules.catalog.service.PublicationPolicy;
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.infrastructure.filesystem.FileOperations;
 import org.freequantdb.modules.storage.service.SnapshotFiles;
-import org.freequantdb.infrastructure.metainfo.TorrentJobs;
+import org.freequantdb.infrastructure.metainfo.SinglePassTorrentHash;
 import org.freequantdb.infrastructure.metainfo.TorrentValidation;
 import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.catalog.model.CatalogManifest;
@@ -62,8 +62,10 @@ public class PublicationReceipts {
     static void install(Path root, Map<String,Object> entry, Path source, byte[] metadata) throws IOException {
         String id = (String)entry.get("info_hash");
         String name = SnapshotFiles.immutable(root, entry).getFileName().toString();
-        TorrentValidation.checkedMetadata(metadata, id, name, entry.get("size"), false);
-        if (!TorrentJobs.verify(source, metadata))
+        Long expectedSize = entry.get("size") instanceof Number n ? n.longValue() : null;
+        TorrentValidation.checkedMetadata(metadata, id, name, expectedSize, false);
+        var checked = SinglePassTorrentHash.verifyAgainstMeta(source, metadata, id, name, expectedSize, false);
+        if (!checked.piecesValid())
             throw new IllegalArgumentException("Market file failed native torrent piece verification");
         SnapshotFiles.stage(root, entry, source);
         Path target = SnapshotFiles.metadata(root, entry);

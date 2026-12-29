@@ -1,5 +1,6 @@
 package org.freequantdb.modules.planning.service;
 
+import org.freequantdb.infrastructure.execution.RemoteExecutionException;
 import org.freequantdb.infrastructure.sqlite.WorkerRoot;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 
@@ -197,7 +198,10 @@ public final class OverviewSnapshot {
                     next = Map.of("version", 1, "generation", UUID.randomUUID().toString().replace("-", ""),
                             "updated_at", Instant.now().toString(), "summary", summary);
                 } catch (Exception e) {
-                    problem = "读取数据目录失败，请重试校验本地数据。";
+                    RemoteExecutionException remote = findRemoteError(e);
+                    problem = remote != null && remote.getMessage() != null && !remote.getMessage().isBlank()
+                            ? "远程数据侧执行失败：" + remote.getMessage()
+                            : "读取数据目录失败，请重试校验本地数据。";
                     System.err.println("Could not refresh dashboard overview: " + e.getMessage());
                 } finally {
                     progress = null;
@@ -231,5 +235,12 @@ public final class OverviewSnapshot {
             }
         }
         synchronized void close() { closed = true; }
+
+        private static RemoteExecutionException findRemoteError(Throwable error) {
+            for (Throwable t = error; t != null; t = t.getCause()) {
+                if (t instanceof RemoteExecutionException remote) return remote;
+            }
+            return null;
+        }
     }
 }

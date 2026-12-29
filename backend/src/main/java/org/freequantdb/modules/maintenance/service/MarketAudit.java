@@ -1,5 +1,6 @@
 package org.freequantdb.modules.maintenance.service;
 
+import org.freequantdb.infrastructure.execution.ExecutionRouter;
 import org.freequantdb.modules.market.service.AuditCoverage;
 import org.freequantdb.modules.market.service.MarketDefinitions;
 
@@ -41,6 +42,7 @@ public class MarketAudit {
     private final InventoryReadApi inventory;
     private final ObjectMapper mapper;
     private final LocalCatalogFiles catalogs;
+    private final ExecutionRouter router;
 
     public MarketAudit(
             MaintenancePlan planner,
@@ -54,7 +56,8 @@ public class MarketAudit {
             DownloadTaskApi tasks,
             InventoryReadApi inventory,
             ObjectMapper mapper,
-            LocalCatalogFiles catalogs) {
+            LocalCatalogFiles catalogs,
+            ExecutionRouter router) {
         this.planner = planner;
         this.policy = policy;
         this.inspector = inspector;
@@ -67,6 +70,7 @@ public class MarketAudit {
         this.inventory = inventory;
         this.mapper = mapper;
         this.catalogs = catalogs;
+        this.router = router;
     }
 
     private static class Audit {
@@ -128,12 +132,57 @@ public class MarketAudit {
                 if (sparse(entry)) selected.putIfAbsent(id(entry), entry);
             }
         }
-        var audit = new Audit(state,List.copyOf(selected.values()),args);
-        for (var entry : audit.entries) {
+        var audit = new Audit(state, List.copyOf(selected.values()), args);
+        if (!audit.entries.isEmpty()) {
             audit.state.guard().checked();
-            inspect(audit,entry);
+            inspectBatch(audit);
         }
         return report(audit);
+    }
+
+    @SuppressWarnings("unchecked")
+    private void inspectBatch(Audit audit) throws IOException {
+        boolean units = Boolean.TRUE.equals(audit.state.schema().get("units_confirmed"));
+        var items = new ArrayList<Map<String, Object>>(audit.entries.size());
+        for (var entry : audit.entries) {
+            var cached = audit.state.active().getOrDefault(entry.get("period"), Map.of());
+            String active = id(map(cached.get("body")));
+            var item = new LinkedHashMap<String, Object>();
+            item.put("entry", entry);
+            item.put("active", active);
+            item.put("cached", id(entry).equals(active) ? cached : Map.of());
+            if (audit.deep) {
+                // Build quality spec without touching disk; path is filled on the data host.
+                item.put("quality_request", definitions.qualityRequest(
+                        Path.of(Objects.toString(entry.get("file"), "placeholder.parquet")),
+                        entry,
+                        audit.state.schema(),
+                        List.of(),
+                        Map.of()));
+            }
+            items.add(item);
+        }
+        var payload = new LinkedHashMap<String, Object>();
+        payload.put("deep", audit.deep);
+        payload.put("units", units);
+        payload.put("items", items);
+        Map<String, Object> batchResult = router.execute(
+                null,
+                audit.state.root(),
+                "quality.inspect_batch",
+                payload,
+                java.time.Duration.ofMinutes(30),
+                null,
+                inspector::executeDataSideQualityBatch);
+        List<Map<String, Object>> results = (List<Map<String, Object>>) batchResult.get("results");
+        if (results == null || results.size() != audit.entries.size()) {
+            throw new IllegalStateException("Quality audit batch returned mismatched result count");
+        }
+        for (int i = 0; i < audit.entries.size(); i++) {
+            var entry = audit.entries.get(i);
+            var itemResult = results.get(i);
+            append(audit, entry, map(itemResult.get("result")), itemResult);
+        }
     }
 
     private static Map<String, Object> facts(
@@ -147,39 +196,6 @@ public class MarketAudit {
                 entry.getOrDefault("trading_days", List.of()),
                 "stale",
                 s.stale().contains(id(entry)));
-    }
-
-    private void inspect(Audit audit, Map<String,Object> entry) throws IOException {
-        var cached = audit.state.active().getOrDefault(entry.get("period"), Map.of());
-        String active = id(map(cached.get("body")));
-        boolean units = Boolean.TRUE.equals(audit.state.schema().get("units_confirmed"));
-        var check =
-                inspector.inspect(
-                        audit.state.root(),
-                        entry,
-                        active,
-                        audit.deep,
-                        id(entry).equals(active) ? cached : Map.of(),
-                        units);
-        var result = map(check.get("result"));
-        if (result.isEmpty()) {
-            var request =
-                    definitions.qualityRequest(
-                            Path.of((String) check.get("path")),
-                            entry,
-                            audit.state.schema(),
-                            List.of(),
-                            Map.of());
-            Map<String, Object> answer;
-            try {
-                answer = physical.inspectFile(request);
-            } catch (IOException | RuntimeException error) {
-                answer =
-                        Map.of("error", Objects.toString(error.getMessage(), error.toString()));
-            }
-            result = inspector.finish(map(check.get("evidence")), answer);
-        }
-        append(audit, entry, result, check);
     }
 
     @SuppressWarnings("unchecked")
@@ -198,16 +214,19 @@ public class MarketAudit {
         if (audit.deep
                 && !sparse(entry)
                 && Boolean.TRUE.equals(policy.qualityPassed(row))) {
-            boolean recorded;
-            try {
-                recorded =
-                        snapshots.recordAudit(
-                                audit.state.guard().checked(),
-                                entry,
-                                Path.of((String) check.get("path")),
-                                (List<Number>) check.get("stamp"));
-            } catch (NoSuchFileException changed) {
-                recorded = false;
+            boolean recorded = false;
+            var stamp = check.get("stamp") instanceof List<?> s ? (List<Number>) s : null;
+            boolean unchanged = Boolean.TRUE.equals(check.get("unchanged"));
+            if (unchanged && stamp != null && stamp.size() >= 4) {
+                try {
+                    recorded = snapshots.recordDataSideAudit(
+                            audit.state.guard().checked(),
+                            entry,
+                            stamp.get(2).longValue(),
+                            stamp.get(3).longValue());
+                } catch (NoSuchFileException changed) {
+                    recorded = false;
+                }
             }
             if (!recorded) {
                 row.put("file", "recheck_required");

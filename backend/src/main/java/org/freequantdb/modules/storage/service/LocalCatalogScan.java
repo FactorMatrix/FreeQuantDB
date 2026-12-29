@@ -77,29 +77,78 @@ public class LocalCatalogScan implements CatalogScanHook {
         });
     }
 
+    @SuppressWarnings("unchecked")
     public Map<String, Object> scan(Map<String,Object> args) throws IOException {
-        if (Boolean.TRUE.equals(args.get("readonly"))) {
-            if (args.get("execution_config") instanceof ExecutionConfig exec && exec.isSsh()) {
-                Path root = Path.of((String) args.get("root")).toAbsolutePath().normalize();
-                var payload = new LinkedHashMap<String, Object>(args);
-                payload.remove("execution_config");
-                payload.remove("root");
-                String rootId = ExecutionRouter.readRootId(root);
-                if (rootId != null) payload.put("expected_root_id", rootId);
-                return router.executeRemote(exec, "catalog.scan", payload, Duration.ofMinutes(15), null);
+        Path root = Path.of((String) args.get("root")).toAbsolutePath().normalize();
+        boolean readonly = Boolean.TRUE.equals(args.get("readonly"));
+        ExecutionConfig exec = args.get("execution_config") instanceof ExecutionConfig cfg ? cfg : null;
+        java.util.function.Consumer<Map<String, Object>> onProgress =
+                args.get("_progress_consumer") instanceof java.util.function.Consumer<?> c
+                        ? (java.util.function.Consumer<Map<String, Object>>) c : null;
+        var payload = new LinkedHashMap<String, Object>(args);
+        payload.remove("execution_config");
+        payload.remove("_progress_consumer");
+        payload.remove("root");
+        payload.put("readonly", readonly);
+        if (readonly) {
+            if (router == null) {
+                return executeDataSideScan(root.toRealPath(), payload, 6, onProgress);
             }
-            return scanUnderLock(args);
+            return router.execute(
+                    exec,
+                    root,
+                    "catalog.scan",
+                    payload,
+                    Duration.ofMinutes(15),
+                    onProgress,
+                    this::executeDataSideScan);
         }
-        Path root = Path.of((String)args.get("root")).toAbsolutePath().normalize();
-        try (var ignored = transactions.lock(root)) { return scanUnderLock(args); }
+        try (var ignored = transactions.lock(root)) {
+            if (router == null) return scanUnderLock(args);
+            return router.execute(
+                    exec,
+                    root,
+                    "catalog.scan",
+                    payload,
+                    Duration.ofMinutes(15),
+                    onProgress,
+                    this::executeDataSideScan);
+        }
+    }
+
+    /** Unified data-side handler for {@code catalog.scan}, reused verbatim locally and in {@code DataLocalWorker}. */
+    public Map<String, Object> executeDataSideScan(
+            Path root,
+            Map<String, Object> payload,
+            int ioConcurrency,
+            java.util.function.Consumer<Map<String, Object>> onProgress) throws IOException {
+        long startNanos = System.nanoTime();
+        if (onProgress != null) {
+            onProgress.accept(Map.of(
+                    "phase", "scanning", "operation", "catalog.scan",
+                    "done", 0, "total", 1, "bytes_read", 0L, "detail", "正在扫描目录与缓存…"));
+        }
+        var effective = new LinkedHashMap<String, Object>(payload);
+        effective.put("root", root.toString());
+        effective.put("readonly", !Boolean.FALSE.equals(payload.get("readonly")));
+        effective.remove("expected_root_id");
+        effective.remove("execution_config");
+        effective.remove("_progress_consumer");
+        effective.put("_io_concurrency", Math.max(1, Math.min(8, ioConcurrency)));
+        Map<String, Object> scanned = scanUnderLock(effective);
+        long elapsedMs = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
+        if (onProgress != null) {
+            onProgress.accept(Map.of(
+                    "phase", "scanning", "operation", "catalog.scan",
+                    "done", 1, "total", 1, "bytes_read", 0L, "detail", "扫描完成（" + elapsedMs + " ms）"));
+        }
+        return scanned;
     }
 
     /** Executed inside the remote lightweight worker with bounded local disk concurrency. */
     public Map<String, Object> scanReadOnlyLocal(Map<String, Object> args, int ioConcurrency) throws IOException {
-        var effective = new LinkedHashMap<String, Object>(args);
-        effective.put("readonly", true);
-        effective.put("_io_concurrency", Math.max(1, Math.min(8, ioConcurrency)));
-        return scanUnderLock(effective);
+        Path root = Path.of((String) args.get("root")).toAbsolutePath().normalize();
+        return executeDataSideScan(root, args, ioConcurrency, null);
     }
 
     @Override
@@ -112,7 +161,8 @@ public class LocalCatalogScan implements CatalogScanHook {
         boolean fileStat = Boolean.TRUE.equals(args.get("include_file_stat"));
         Object before = readonly ? LocalCatalogFiles.stamp(root) : null;
         var key = new ScanKey(root, before, fileStat);
-        boolean share = readonly && !deep && path == null && ioConcurrency > 1;
+        boolean share = readonly && !deep && path == null;
+        boolean parallel = share && ioConcurrency > 1;
         Reads reads;
         synchronized (overlapping) {
             reads = share ? overlapping.computeIfAbsent(key, unused -> new Reads()) : new Reads();
@@ -121,7 +171,7 @@ public class LocalCatalogScan implements CatalogScanHook {
         try {
             var indexes = new ArrayList<String>();
             var packages = new ArrayList<String>();
-            if (path == null) discover(root, scope, reads, indexes, packages, share);
+            if (path == null) discover(root, scope, reads, indexes, packages, parallel);
             else packages.add(path);
             if (scope != null) indexes = new ArrayList<>(List.of(LocalCatalogFiles.indexPath(scope)));
             var issues = new ArrayList<Map<String, Object>>();
@@ -167,7 +217,7 @@ public class LocalCatalogScan implements CatalogScanHook {
                     }
                 });
                 for (int offset = 0; offset < descriptors.size(); offset += BATCH) {
-                    for (var result : ordered(descriptors.subList(offset, Math.min(offset + BATCH, descriptors.size())), inspect, share)) {
+                    for (var result : ordered(descriptors.subList(offset, Math.min(offset + BATCH, descriptors.size())), inspect, parallel)) {
                         if (result.issue() != null) issues.add(result.issue());
                         else {
                             issues.addAll(CatalogPresentation.objects(result.value(), "issues"));

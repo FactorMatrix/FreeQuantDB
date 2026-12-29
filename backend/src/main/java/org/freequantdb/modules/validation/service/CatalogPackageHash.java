@@ -3,26 +3,40 @@ package org.freequantdb.modules.validation.service;
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.infrastructure.execution.ExecutionConfig;
 import org.freequantdb.infrastructure.execution.ExecutionRouter;
+import org.freequantdb.infrastructure.filesystem.FileOperations;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
+import org.freequantdb.infrastructure.metainfo.SinglePassTorrentHash;
+import org.freequantdb.infrastructure.metainfo.TorrentValidation;
 import org.freequantdb.modules.catalog.model.CatalogManifest;
 import org.freequantdb.modules.catalog.service.CatalogPresentation;
 import org.freequantdb.modules.catalog.service.LocalCatalogFiles;
 import org.freequantdb.modules.validation.api.ValidationInventoryLookup;
-import org.freequantdb.modules.validation.model.ValidationModels.FileVerificationRequest;
-import org.freequantdb.modules.validation.model.ValidationModels.FileVerificationResult;
-import org.freequantdb.modules.validation.model.ValidationModels.VerificationLevel;
 
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 
-/** Verify one or a batch of catalog packages locally (via {@link FileIntegrityValidator}) or remotely via SSH. */
+/**
+ * Verify one or a batch of catalog packages through the unified {@link ExecutionRouter}
+ * ({@code package.verify_hashes}), running the exact same bounded-parallel single-pass
+ * verification handler in both local mode and SSH data-local mode.
+ */
 @Service
 public class CatalogPackageHash {
     private final LocalCatalogFiles catalog;
@@ -48,8 +62,7 @@ public class CatalogPackageHash {
         return jobs.inspect(() -> {
             try {
                 Path root = Path.of((String) args.get("root")).toRealPath();
-                ExecutionConfig exec = args.get("execution_config") instanceof ExecutionConfig c
-                        ? c : ExecutionConfig.local();
+                ExecutionConfig exec = args.get("execution_config") instanceof ExecutionConfig c ? c : null;
                 return Map.of("value", verify(root, (String) args.get("path"), exec));
             } catch (IOException e) { throw new UncheckedIOException(e.getMessage(), e); }
         });
@@ -59,142 +72,242 @@ public class CatalogPackageHash {
             Path root, List<String> descriptors, ExecutionConfig exec) {
         return jobs.inspect(() -> {
             try {
-                return Map.of("value", verifyBatchSync(root.toRealPath(), descriptors, exec));
+                return Map.of("value", verifyBatchSync(root.toRealPath(), descriptors, exec, null));
             } catch (IOException e) { throw new UncheckedIOException(e.getMessage(), e); }
         });
     }
 
-    private static Map<String, Object> skipped(String status) {
-        var result = new LinkedHashMap<String, Object>();
-        result.put("status", status);
-        result.put("method", null);
-        return result;
-    }
-
     public Map<String, Object> verify(Path root, String descriptor) throws IOException {
-        return verify(root, descriptor, ExecutionConfig.local());
+        return verify(root, descriptor, null);
     }
 
+    @SuppressWarnings("unchecked")
     public Map<String, Object> verify(Path root, String descriptor, ExecutionConfig exec) throws IOException {
-        if (exec != null && exec.isSsh()) {
-            Map<String, Object> batch = verifyBatchSync(root, List.of(descriptor), exec);
-            @SuppressWarnings("unchecked")
-            List<Map<String, Object>> rows = (List<Map<String, Object>>) batch.get("results");
-            if (rows == null || rows.isEmpty()) throw new IllegalStateException("远程校验未返回结果。");
-            var row = new LinkedHashMap<>(rows.get(0));
-            row.put("execution_location", exec.locationLabel());
-            if ("error".equals(row.get("status"))) {
-                throw new IllegalStateException(Objects.toString(row.get("error"), "远程校验失败"));
-            }
-            return row;
+        Map<String, Object> batch = verifyBatchSync(root, List.of(descriptor), exec, null);
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) batch.get("results");
+        if (rows == null || rows.isEmpty()) throw new IllegalStateException("校验未返回结果。");
+        var raw = rows.get(0);
+        String status = Objects.toString(raw.get("status"), "error");
+        if ("error".equals(status)) {
+            String message = Objects.toString(raw.get("error"), "校验失败");
+            if (message.contains("变化")) throw new IllegalArgumentException(message);
+            throw new IllegalStateException(message);
         }
-        Object generation = LocalCatalogFiles.stamp(root);
-        var row = catalog.visiblePackage(root, descriptor);
-        String file = (String) row.get("file");
-        Path path;
-        List<Number> stamp;
-        try {
-            path = LocalFileEvidence.readable(root, file);
-            stamp = LocalFileEvidence.stamp(path);
-        } catch (NoSuchFileException missing) { return skipped("missing"); }
-        if (stamp == null) return skipped("missing");
+        var out = new LinkedHashMap<String, Object>();
+        out.put("status", status);
+        out.put("method", raw.get("method"));
+        if ("missing".equals(status) || "unavailable".equals(status)) {
+            return out;
+        }
+        if (raw.containsKey("expected")) out.put("expected", raw.get("expected"));
+        if (raw.containsKey("actual")) out.put("actual", raw.get("actual"));
+        out.put("execution_location", batch.get("execution_location"));
+        return out;
+    }
 
-        String identity = (String) row.get("info_hash");
-        String expected = (String) row.get("sha256");
-        if (expected == null && identity != null && inventory != null) {
+    /**
+     * Resolve optional fallback SHA-256 values from local SQLite, then execute the entire batch
+     * via the unified {@link ExecutionRouter} (local or one SSH session).
+     */
+    public Map<String, Object> verifyBatchSync(
+            Path root, List<String> descriptors, ExecutionConfig exec, Consumer<Map<String, Object>> onProgress)
+            throws IOException {
+        ExecutionConfig effective = router != null ? router.resolveConfig(root, exec) : ExecutionConfig.local();
+        var payload = new LinkedHashMap<String, Object>();
+        payload.put("descriptors", descriptors);
+
+        // Provide fallback sha256 map from local SQLite for descriptors that only declare magnet/info_hash.
+        if (inventory != null) {
             Path database = LocalFileEvidence.checked(root, ".state/state/index.sqlite3");
-            var known = CatalogManifest.map(inventory.entriesByHash(database, List.of(identity)));
-            expected = (String) CatalogPresentation.object(known, identity).get("sha256");
+            if (Files.isRegularFile(database)) {
+                var allEntries = new LinkedHashMap<String, String>();
+                if (!effective.isSsh()) {
+                    var needLookup = new ArrayList<String>();
+                    for (String descriptor : descriptors) {
+                        var pkg = catalog.visiblePackage(root, descriptor);
+                        if (pkg != null && pkg.get("sha256") == null
+                                && pkg.get("info_hash") instanceof String id && !id.isBlank()) {
+                            needLookup.add(id);
+                        }
+                    }
+                    if (!needLookup.isEmpty()) {
+                        var known = CatalogManifest.map(inventory.entriesByHash(database, needLookup));
+                        for (String id : needLookup) {
+                            Object sha = CatalogPresentation.object(known, id).get("sha256");
+                            if (sha instanceof String s && !s.isBlank()) allEntries.put(id, s);
+                        }
+                    }
+                }
+                if (!allEntries.isEmpty()) payload.put("known_sha256", allEntries);
+            }
         }
 
-        Long expectedSize = row.get("size_bytes") instanceof Number n ? n.longValue() : null;
-        var result = new LinkedHashMap<String, Object>();
-        boolean valid;
-        if (expected != null) {
-            FileVerificationResult check = validator.verify(
-                    new FileVerificationRequest(root, path, identity, expected, null, false, false, VerificationLevel.SHA256));
-            if ("file_changed_during_check".equals(check.reason())) {
-                throw new IllegalArgumentException("文件或磁力目录在校验期间发生了变化，请重新校验。");
-            }
-            result.put("method", "sha256");
-            result.put("expected", expected);
-            result.put("actual", check.actualSha256());
-            valid = check.valid();
-        } else {
-            if (identity == null) return skipped("unavailable");
-            FileVerificationResult check = validator.verify(
-                    FileVerificationRequest.btPiecesOnly(root, path, identity, expectedSize, false));
-            if ("metadata_not_cached".equals(check.reason()) || "invalid_torrent_metadata".equals(check.reason())) {
-                return skipped("unavailable");
-            }
-            if ("file_changed_during_check".equals(check.reason())) {
-                throw new IllegalArgumentException("文件或磁力目录在校验期间发生了变化，请重新校验。");
-            }
-            result.put("method", "bt_pieces");
-            valid = check.valid();
-        }
-        if (!Objects.equals(generation, LocalCatalogFiles.stamp(root))
-                || !row.equals(catalog.visiblePackage(root, descriptor))
-                || !sameFile(root, file, stamp)) {
-            throw new IllegalArgumentException("文件或磁力目录在校验期间发生了变化，请重新校验。");
-        }
-        result.put("status", valid ? "verified" : "mismatch");
-        result.put("execution_location", ExecutionConfig.MODE_LOCAL);
+        Map<String, Object> result = router != null
+                ? new LinkedHashMap<>(router.execute(
+                        effective, root, "package.verify_hashes", payload, Duration.ofMinutes(30),
+                        onProgress, this::executeDataSideVerify))
+                : new LinkedHashMap<>(executeDataSideVerify(root.toRealPath(), payload, 1, onProgress));
+        result.put("execution_location", effective.locationLabel());
         return result;
     }
 
-    /** Resolve expected SHA-256 values from local SQLite once, then execute the entire batch locally or via one SSH session. */
-    private Map<String, Object> verifyBatchSync(Path root, List<String> descriptors, ExecutionConfig exec) throws IOException {
-        if (exec != null && exec.isSsh()) {
-            Path database = LocalFileEvidence.checked(root, ".state/state/index.sqlite3");
-            var rows = new ArrayList<Map<String, Object>>(descriptors.size());
-            var needLookup = new ArrayList<String>();
-            for (String descriptor : descriptors) {
-                var pkg = catalog.visiblePackage(root, descriptor);
-                rows.add(pkg);
-                if (pkg.get("sha256") == null && pkg.get("info_hash") instanceof String id && !id.isBlank()) {
-                    needLookup.add(id);
-                }
+    /**
+     * Unified data-side handler for {@code package.verify_hashes}, reused verbatim locally and
+     * inside {@code DataLocalWorker} with bounded {@code ioConcurrency} and pure-Java single-pass
+     * verification. Never touches SQLite.
+     */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> executeDataSideVerify(
+            Path root,
+            Map<String, Object> payload,
+            int ioConcurrency,
+            Consumer<Map<String, Object>> onProgress) throws IOException {
+        Object generationBefore = LocalCatalogFiles.stamp(root);
+        Map<String, Object> knownSha = payload.get("known_sha256") instanceof Map<?, ?> m
+                ? (Map<String, Object>) m : Map.of();
+
+        List<Map<String, Object>> items = new ArrayList<>();
+        if (payload.get("items") instanceof List<?> rawItems && !rawItems.isEmpty()) {
+            for (Object raw : rawItems) {
+                if (raw instanceof Map<?, ?> m) items.add((Map<String, Object>) m);
             }
-            Map<String, Object> known = needLookup.isEmpty() || inventory == null ? Map.of()
-                    : CatalogManifest.map(inventory.entriesByHash(database, needLookup));
-            var items = new ArrayList<Map<String, Object>>(descriptors.size());
-            for (int i = 0; i < descriptors.size(); i++) {
-                var pkg = rows.get(i);
-                String identity = pkg.get("info_hash") instanceof String s ? s : null;
-                String expected = pkg.get("sha256") instanceof String s ? s
-                        : identity == null ? null : (String) CatalogPresentation.object(known, identity).get("sha256");
+        } else if (payload.get("descriptors") instanceof List<?> rawDescriptors) {
+            for (Object raw : rawDescriptors) {
+                if (!(raw instanceof String descriptor) || descriptor.isBlank()) continue;
+                var pkg = catalog.visiblePackage(root, descriptor);
                 var item = new LinkedHashMap<String, Object>();
-                item.put("descriptor", descriptors.get(i));
-                item.put("file", pkg.get("file"));
-                item.put("info_hash", identity);
-                item.put("sha256", expected);
-                item.put("size_bytes", pkg.get("size_bytes"));
+                item.put("descriptor", descriptor);
+                item.put("_pkg", pkg);
+                if (pkg != null) {
+                    String identity = pkg.get("info_hash") instanceof String s ? s : null;
+                    String expected = pkg.get("sha256") instanceof String s ? s
+                            : (identity != null && knownSha.get(identity) instanceof String ks ? ks : null);
+                    item.put("file", pkg.get("file"));
+                    item.put("info_hash", identity);
+                    item.put("sha256", expected);
+                    item.put("size_bytes", pkg.get("size_bytes"));
+                }
                 items.add(item);
             }
-            var payload = new LinkedHashMap<String, Object>();
-            String rootId = ExecutionRouter.readRootId(root);
-            if (rootId != null) payload.put("expected_root_id", rootId);
-            payload.put("items", items);
-            var remote = new LinkedHashMap<>(router.executeRemote(exec, "package.verify_hashes", payload, Duration.ofMinutes(30), null));
-            remote.put("execution_location", exec.locationLabel());
-            return remote;
         }
-        var results = new ArrayList<Map<String, Object>>(descriptors.size());
+
         long startNanos = System.nanoTime();
-        for (String descriptor : descriptors) {
-            var res = new LinkedHashMap<>(verify(root, descriptor, ExecutionConfig.local()));
-            res.put("descriptor", descriptor);
-            results.add(res);
+        var totalBytes = new AtomicLong();
+        var doneCount = new AtomicInteger();
+        int total = items.size();
+
+        List<Map<String, Object>> results = FileIntegrityValidator.runBounded(items, ioConcurrency, item -> {
+            String descriptor = String.valueOf(item.getOrDefault("descriptor", ""));
+            String relativeFile = item.get("file") instanceof String s ? s : null;
+            String expectedSha = item.get("sha256") instanceof String s && !s.isBlank() ? s : null;
+            String identity = item.get("info_hash") instanceof String s && !s.isBlank() ? s : null;
+            Long expectedSize = item.get("size_bytes") instanceof Number n ? n.longValue() : null;
+            var row = new LinkedHashMap<String, Object>();
+            row.put("descriptor", descriptor);
+            try {
+                if (relativeFile == null || relativeFile.isBlank()) {
+                    row.put("status", "missing");
+                    row.put("method", null);
+                } else {
+                    Path file = LocalFileEvidence.readable(root, relativeFile);
+                    var before = LocalFileEvidence.stamp(file);
+                    if (before == null) {
+                        row.put("status", "missing");
+                        row.put("method", null);
+                    } else if (expectedSha != null) {
+                        var digested = FileOperations.digestWithStamp(file);
+                        long bytes = totalBytes.addAndGet(digested.bytesRead());
+                        if (!before.equals(digested.stamp()) || !before.equals(LocalFileEvidence.stamp(file))) {
+                            throw new IllegalArgumentException("文件或磁力目录在校验期间发生了变化，请重新校验。");
+                        }
+                        if (item.get("_pkg") instanceof Map<?, ?> origPkg
+                                && (!Objects.equals(origPkg, catalog.visiblePackage(root, descriptor))
+                                    || !before.equals(LocalFileEvidence.stamp(LocalFileEvidence.readable(root, relativeFile))))) {
+                            throw new IllegalArgumentException("文件或磁力目录在校验期间发生了变化，请重新校验。");
+                        }
+                        String actual = HexFormat.of().formatHex(digested.digest());
+                        row.put("method", "sha256");
+                        row.put("expected", expectedSha);
+                        row.put("actual", actual);
+                        row.put("status", expectedSha.equals(actual) ? "verified" : "mismatch");
+                        row.put("bytes_read", digested.bytesRead());
+                        row.put("stamp", before);
+                        emitProgress(onProgress, doneCount.incrementAndGet(), total, bytes, descriptor);
+                        return row;
+                    } else if (identity != null) {
+                        String name = file.getFileName().toString();
+                        Path metaPath = LocalFileEvidence.checked(
+                                root, ".state/history/" + identity + "/" + name + ".btmeta");
+                        if (!Files.isRegularFile(metaPath, LinkOption.NOFOLLOW_LINKS)) {
+                            row.put("status", "unavailable");
+                            row.put("method", null);
+                        } else {
+                            byte[] metadata = TorrentValidation.readMetadata(metaPath);
+                            SinglePassTorrentHash.VerifyResult verified;
+                            try {
+                                verified = SinglePassTorrentHash.verifyAgainstMeta(
+                                        file, metadata, identity, name, expectedSize, false);
+                            } catch (IllegalArgumentException invalidMeta) {
+                                row.put("status", "unavailable");
+                                row.put("method", null);
+                                emitProgress(onProgress, doneCount.incrementAndGet(), total, totalBytes.get(), descriptor);
+                                return row;
+                            }
+                            var after = LocalFileEvidence.stamp(file);
+                            if (verified.changedDuringRead() || !before.equals(after)) {
+                                throw new IllegalArgumentException("文件或磁力目录在校验期间发生了变化，请重新校验。");
+                            }
+                            if (item.get("_pkg") instanceof Map<?, ?> origPkg
+                                    && (!Objects.equals(origPkg, catalog.visiblePackage(root, descriptor))
+                                        || !before.equals(LocalFileEvidence.stamp(LocalFileEvidence.readable(root, relativeFile))))) {
+                                throw new IllegalArgumentException("文件或磁力目录在校验期间发生了变化，请重新校验。");
+                            }
+                            long bytes = totalBytes.addAndGet(verified.bytesRead());
+                            row.put("method", "bt_pieces");
+                            row.put("status", verified.piecesValid() ? "verified" : "mismatch");
+                            row.put("bytes_read", verified.bytesRead());
+                            row.put("stamp", before);
+                            emitProgress(onProgress, doneCount.incrementAndGet(), total, bytes, descriptor);
+                            return row;
+                        }
+                    } else {
+                        row.put("status", "unavailable");
+                        row.put("method", null);
+                    }
+                }
+            } catch (NoSuchFileException missing) {
+                row.put("status", "missing");
+                row.put("method", null);
+            } catch (IOException | RuntimeException error) {
+                row.put("status", "error");
+                row.put("error", Objects.toString(error.getMessage(), "Verification failed"));
+            }
+            emitProgress(onProgress, doneCount.incrementAndGet(), total, totalBytes.get(), descriptor);
+            return row;
+        });
+
+        Object generationAfter = LocalCatalogFiles.stamp(root);
+        if (!Objects.equals(generationBefore, generationAfter)) {
+            throw new IllegalArgumentException("文件或磁力目录在校验期间发生了变化，请重新校验。");
         }
+        long elapsedMs = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
+        long bytes = totalBytes.get();
         return Map.of(
                 "results", results,
-                "elapsed_ms", Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L),
-                "execution_location", ExecutionConfig.MODE_LOCAL);
+                "bytes_read", bytes,
+                "elapsed_ms", elapsedMs,
+                "throughput_bps", (bytes * 1000L) / elapsedMs);
     }
 
-    private static boolean sameFile(Path root, String file, List<Number> before) throws IOException {
-        try { return before.equals(LocalFileEvidence.stamp(LocalFileEvidence.readable(root, file))); }
-        catch (NoSuchFileException removed) { return false; }
+    private static void emitProgress(
+            Consumer<Map<String, Object>> onProgress, int done, int total, long bytes, String detail) {
+        if (onProgress == null) return;
+        var frame = new LinkedHashMap<String, Object>();
+        frame.put("operation", "package.verify_hashes");
+        frame.put("done", done);
+        frame.put("total", total);
+        frame.put("bytes_read", bytes);
+        frame.put("detail", detail);
+        onProgress.accept(frame);
     }
 }

@@ -40,6 +40,7 @@ import org.apache.parquet.io.OutputFile;
 import org.apache.parquet.io.PositionOutputStream;
 import org.apache.parquet.io.SeekableInputStream;
 import org.apache.parquet.schema.MessageType;
+import org.freequantdb.infrastructure.metainfo.SinglePassTorrentHash;
 
 /**
  * Deterministic, lossless, zero-recompression Parquet RowGroup concatenator.
@@ -69,11 +70,33 @@ public final class ParquetConcatenator {
 
     public record ConcatResult(long rows, int rowGroups, long sizeBytes, String sha256) {}
 
+    public record ConcatTorrentResult(
+            long rows, int rowGroups, long sizeBytes, String sha256, String infoHash, byte[] btMetaBytes) {}
+
     /**
      * Losslessly concatenate ordered Parquet files into {@code output} without decompressing or
      * re-encoding column chunks.
      */
     public static ConcatResult concatenate(List<Path> inputs, Path output) throws IOException {
+        var r = concatenateInternal(inputs, output, 0, null);
+        return new ConcatResult(r.rows(), r.rowGroups(), r.sizeBytes(), r.sha256());
+    }
+
+    /**
+     * Losslessly concatenate ordered Parquet files into {@code output} while streaming BOTH
+     * SHA-256 and BitTorrent v1 piece SHA-1 / {@code .btmeta} in the exact same output write pass
+     * (zero extra read-back of the concatenated archive).
+     */
+    public static ConcatTorrentResult concatenateWithTorrent(
+            List<Path> inputs, Path output, int pieceSize, String creator) throws IOException {
+        if (pieceSize <= 0) {
+            throw new IllegalArgumentException("pieceSize must be positive");
+        }
+        return concatenateInternal(inputs, output, pieceSize, creator);
+    }
+
+    private static ConcatTorrentResult concatenateInternal(
+            List<Path> inputs, Path output, int pieceSize, String creator) throws IOException {
         if (inputs == null || inputs.isEmpty()) {
             throw new IllegalArgumentException("At least one input Parquet file is required");
         }
@@ -153,7 +176,7 @@ public final class ParquetConcatenator {
             Files.createDirectories(parent);
         }
 
-        var sink = new DigestingOutputFile(output);
+        var sink = new DigestingOutputFile(output, pieceSize);
         boolean succeeded = false;
         try {
             var writer = new ParquetFileWriter(
@@ -182,7 +205,16 @@ public final class ParquetConcatenator {
                 }
             }
         }
-        return new ConcatResult(totalRows, totalRowGroups, sink.bytesWritten(), sink.sha256Hex());
+        SinglePassTorrentHash.EncodedTorrent encoded = pieceSize > 0
+                ? sink.finishTorrent(output.getFileName().toString(), creator)
+                : null;
+        return new ConcatTorrentResult(
+                totalRows,
+                totalRowGroups,
+                sink.bytesWritten(),
+                sink.sha256Hex(),
+                encoded == null ? null : encoded.infoHash(),
+                encoded == null ? null : encoded.metadata());
     }
 
     /**
@@ -273,23 +305,26 @@ public final class ParquetConcatenator {
 
     private static final class DigestingOutputFile implements OutputFile {
         private final Path path;
+        private final int pieceSize;
         private DigestingPositionOutputStream stream;
 
-        DigestingOutputFile(Path path) {
+        DigestingOutputFile(Path path, int pieceSize) {
             this.path = path;
+            this.pieceSize = pieceSize;
         }
 
         @Override
         public PositionOutputStream create(long blockSizeHint) throws IOException {
             stream = new DigestingPositionOutputStream(
-                    FileChannel.open(path, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE));
+                    FileChannel.open(path, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE), pieceSize);
             return stream;
         }
 
         @Override
         public PositionOutputStream createOrOverwrite(long blockSizeHint) throws IOException {
             stream = new DigestingPositionOutputStream(
-                    FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE));
+                    FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE),
+                    pieceSize);
             return stream;
         }
 
@@ -314,6 +349,10 @@ public final class ParquetConcatenator {
 
         String sha256Hex() {
             return stream == null ? "" : stream.sha256Hex();
+        }
+
+        SinglePassTorrentHash.EncodedTorrent finishTorrent(String fileName, String creator) {
+            return stream == null ? null : stream.finishTorrent(fileName, creator);
         }
 
         void beginFooterCapture() throws IOException {
@@ -367,6 +406,7 @@ public final class ParquetConcatenator {
         private final FileChannel channel;
         private final byte[] buffer = new byte[BUFFER_SIZE];
         private final MessageDigest digest;
+        private final SinglePassTorrentHash.PieceAccumulator pieces;
         private int buffered;
         private long pos;
         private long writtenBytes;
@@ -374,8 +414,9 @@ public final class ParquetConcatenator {
         private boolean closed;
         private String finishedDigest;
 
-        DigestingPositionOutputStream(FileChannel channel) {
+        DigestingPositionOutputStream(FileChannel channel, int pieceSize) {
             this.channel = channel;
+            this.pieces = pieceSize > 0 ? new SinglePassTorrentHash.PieceAccumulator(pieceSize) : null;
             try {
                 this.digest = MessageDigest.getInstance("SHA-256");
             } catch (NoSuchAlgorithmException impossible) {
@@ -418,12 +459,14 @@ public final class ParquetConcatenator {
             if (buffered == buffer.length) flushBuffer();
             buffer[buffered++] = value;
             digest.update(value);
+            if (pieces != null) pieces.update(value);
             pos++;
             writtenBytes++;
         }
 
         private void writeDirect(byte[] bytes, int off, int len) throws IOException {
             digest.update(bytes, off, len);
+            if (pieces != null) pieces.update(bytes, off, len);
             pos += len;
             writtenBytes += len;
             if (len >= buffer.length) {
@@ -513,6 +556,10 @@ public final class ParquetConcatenator {
 
         String sha256Hex() {
             return finishedDigest != null ? finishedDigest : HexFormat.of().formatHex(digest.digest());
+        }
+
+        SinglePassTorrentHash.EncodedTorrent finishTorrent(String fileName, String creator) {
+            return pieces == null ? null : pieces.finish(fileName, writtenBytes, creator);
         }
     }
 

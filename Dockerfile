@@ -59,6 +59,10 @@ FROM python:3.11-slim-trixie@sha256:d53230baf257e695b3d3096b8bfe47bb24ebde171eb7
 ENV PYTHONUNBUFFERED=1 \
     FQDB_DATA_DIR=/data
 
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends openssh-client && \
+    rm -rf /var/lib/apt/lists/*
+
 RUN --mount=type=bind,target=/build,rw --mount=type=cache,target=/root/.cache/pip \
     --mount=type=bind,from=python-wheels,target=/tmp/wheels \
     --mount=type=bind,from=selected-core,source=/fqdb-core.jar,target=/tmp/fqdb-core.jar \
@@ -84,6 +88,9 @@ CMD ["python", "-m", "fqdb"]
 # Default runtime: standalone Java resident service.
 FROM ${RUNTIME_SOURCE} AS selected-runtime
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS java-runtime
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends openssh-client && \
+    rm -rf /var/lib/apt/lists/*
 COPY --from=selected-runtime /core/runtime /opt/fqdb/runtime
 COPY --from=platform-core /fqdb-core.jar /opt/fqdb/fqdb-core.jar
 RUN groupadd --gid 10001 fqdb && \

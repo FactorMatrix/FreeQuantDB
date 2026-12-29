@@ -140,7 +140,8 @@ public class SubscriptionPackages {
     private record Verified(Map<String,Object> entry, Path file, long size, long modified) {
         boolean same(Path path) throws IOException {
             var stamp = LocalFileEvidence.stamp(path);
-            return stamp != null && stamp.get(2).longValue() == size && stamp.get(3).longValue() == modified;
+            return stamp != null && stamp.get(2).longValue() == size
+                    && LocalFileEvidence.sameMtime(stamp.get(3).longValue(), modified);
         }
     }
 

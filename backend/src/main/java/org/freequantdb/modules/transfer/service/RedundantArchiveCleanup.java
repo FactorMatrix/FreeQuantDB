@@ -2,9 +2,7 @@ package org.freequantdb.modules.transfer.service;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.nio.file.DirectoryNotEmptyException;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -34,7 +32,10 @@ import org.springframework.stereotype.Service;
  * their covering parent archive (monthly/yearly) is verified, atomically installed, registered as
  * {@code active} in SQLite, and handed off to seeding.
  *
- * <p>Used identically for both locally aggregated archives and BitTorrent-downloaded archives.
+ * <p>All data-directory file checks, staging renames, orphan scans, unlinks, and empty directory
+ * cleanups execute via {@link LocalRemovalFiles}'s unified data-side {@code storage.remove_batch}
+ * pipeline (local or remote data host), while SQLite and {@code .fastresume} operations run on the
+ * main service.
  */
 @Service
 public class RedundantArchiveCleanup {
@@ -68,6 +69,158 @@ public class RedundantArchiveCleanup {
         this.tasks = tasks;
         this.removals = removals;
         this.torrents = torrents;
+    }
+
+    /**
+     * Batch-scan all active parent archives in ONE data-side call and run transactional child
+     * cleanup only for parents that actually have tracked children, orphan disk files, or empty
+     * month directories. Avoids N separate SSH round-trips when hundreds of parent archives are
+     * already clean.
+     */
+    @SuppressWarnings("unchecked")
+    public int cleanupCoveredChildrenBatch(
+            Path root,
+            String sessionId,
+            List<Map<String, Object>> parentEntries,
+            java.util.function.Consumer<Map<String, Object>> onProgress) {
+        if (parentEntries == null || parentEntries.isEmpty()) return 0;
+        if (parentEntries.size() == 1) {
+            var res = cleanupCoveredChildren(root, sessionId, parentEntries.get(0));
+            return res.removedTracked() + res.removedOrphans();
+        }
+        try {
+            Path realRoot = root.toRealPath();
+            Path database = LocalFileEvidence.checked(realRoot, ".state/state/index.sqlite3");
+            if (!Files.isRegularFile(database)) return 0;
+
+            var busyPaths = new HashSet<String>();
+            var busyIds = new HashSet<String>();
+            collectBusyTransfers(database.toString(), busyPaths, busyIds);
+
+            var entriesByScope = new LinkedHashMap<String, List<Map<String, Object>>>();
+            var activeByScopeCache = new LinkedHashMap<String, Map<String, org.freequantdb.modules.storage.repository.InventoryQueryStorage.ActiveRecord>>();
+            var activeByScopeDayCache = new LinkedHashMap<String, Map<String, org.freequantdb.modules.storage.repository.InventoryQueryStorage.ActiveRecord>>();
+
+            var parentRequests = new ArrayList<Map<String, Object>>();
+            var entryByKey = new LinkedHashMap<String, Map<String, Object>>();
+            var sqliteActionableKeys = new LinkedHashSet<String>();
+
+            for (int i = 0; i < parentEntries.size(); i++) {
+                var parentEntry = parentEntries.get(i);
+                if (parentEntry == null || parentEntry.isEmpty()) continue;
+                String scope;
+                String parentPeriod;
+                String parentHash;
+                try {
+                    scope = CatalogManifest.requireScope(parentEntry);
+                    parentPeriod = (String) parentEntry.get("period");
+                    parentHash = EntryContract.storageId(parentEntry);
+                } catch (IllegalArgumentException bad) {
+                    continue;
+                }
+                if (parentPeriod == null || (parentPeriod.length() != 4 && parentPeriod.length() != 6)) continue;
+                if (!EntryContract.isValidStorageIdentity(parentHash)) continue;
+
+                var activeByFile = activeByScopeCache.computeIfAbsent(scope, s -> inventory.activeByScope(database, s));
+                var activeByDay = activeByScopeDayCache.computeIfAbsent(scope, s -> {
+                    var m = new LinkedHashMap<String, org.freequantdb.modules.storage.repository.InventoryQueryStorage.ActiveRecord>();
+                    for (var rec : activeByFile.values()) m.put(rec.day(), rec);
+                    return m;
+                });
+
+                var bounds = CatalogManifest.bounds(parentPeriod);
+                String dayKey = bounds.kind() + ":" + parentPeriod;
+                var parentActive = activeByDay.get(dayKey);
+                if (parentActive == null || !parentHash.equals(parentActive.hash())) continue;
+
+                var scopeEntries = entriesByScope.computeIfAbsent(scope, s ->
+                        (List<Map<String, Object>>) inventory.inventoryEntries(
+                                Map.of("path", database.toString(), "scope", s, "latest", false)));
+
+                var candidatePaths = new LinkedHashSet<String>();
+                boolean hasActiveChild = false;
+                for (var entry : scopeEntries) {
+                    String childPeriod = entry.get("period") instanceof String p ? p : null;
+                    if (!LocalArchiveAggregator.isStrictlyCoveredChildPeriod(parentPeriod, childPeriod)) continue;
+                    String childId = EntryContract.storageId(entry);
+                    if (childId == null || parentHash.equals(childId) || busyIds.contains(childId)) continue;
+                    String fileRel = entry.get("file") instanceof String f ? f : null;
+                    if (fileRel == null || fileRel.isBlank() || busyPaths.contains(fileRel)) continue;
+                    String fileName = Path.of(fileRel).getFileName().toString();
+                    candidatePaths.add(fileRel);
+                    candidatePaths.add(".state/history/" + childId + "/" + fileName);
+                    candidatePaths.add(".state/history/" + childId + "/" + fileName + ".btmeta");
+                    candidatePaths.add(".state/staging/" + childId + "/" + fileName);
+                }
+                for (var active : activeByFile.values()) {
+                    String fileRel = active.file();
+                    String childPeriod = periodFromFile(fileRel);
+                    if (!LocalArchiveAggregator.isStrictlyCoveredChildPeriod(parentPeriod, childPeriod)) continue;
+                    if (parentHash.equals(active.hash()) || busyPaths.contains(fileRel) || busyIds.contains(active.hash())) {
+                        continue;
+                    }
+                    hasActiveChild = true;
+                    String fileName = Path.of(fileRel).getFileName().toString();
+                    candidatePaths.add(fileRel);
+                    candidatePaths.add(".state/history/" + active.hash() + "/" + fileName);
+                    candidatePaths.add(".state/history/" + active.hash() + "/" + fileName + ".btmeta");
+                    candidatePaths.add(".state/staging/" + active.hash() + "/" + fileName);
+                }
+
+                String key = scope + "|" + parentPeriod + "|" + parentHash;
+                entryByKey.put(key, parentEntry);
+                if (hasActiveChild) {
+                    sqliteActionableKeys.add(key);
+                }
+                String parentFileName = Path.of(parentActive.file()).getFileName().toString();
+                var req = new LinkedHashMap<String, Object>();
+                req.put("key", key);
+                req.put("scope", scope);
+                req.put("parent_period", parentPeriod);
+                req.put("parent_check", Map.of(
+                        "visible", parentActive.file(),
+                        "immutable", ".state/history/" + parentHash + "/" + parentFileName,
+                        "expected_size", parentActive.size(),
+                        "expected_mtime", parentActive.modified()));
+                req.put("paths", List.copyOf(candidatePaths));
+                parentRequests.add(req);
+            }
+
+            if (parentRequests.isEmpty()) return 0;
+            if (onProgress != null) {
+                onProgress.accept(Map.of(
+                        "phase", "cleaning", "done", 0, "total", parentRequests.size(), "percent", 0));
+            }
+            Set<String> dataSideActionable = removals.findParentsNeedingCleanup(realRoot, parentRequests, null);
+            var toClean = new ArrayList<Map<String, Object>>();
+            for (var entry : entryByKey.entrySet()) {
+                if (dataSideActionable.contains(entry.getKey()) || sqliteActionableKeys.contains(entry.getKey())) {
+                    toClean.add(entry.getValue());
+                }
+            }
+            int removed = 0;
+            for (int i = 0; i < toClean.size(); i++) {
+                if (onProgress != null) {
+                    int pct = (int) Math.round(i * 100.0 / toClean.size());
+                    onProgress.accept(Map.of("phase", "cleaning", "done", i, "total", toClean.size(), "percent", pct));
+                }
+                var cleanup = cleanupCoveredChildren(root, sessionId, toClean.get(i));
+                if (cleanup.cleaned()) {
+                    removed += cleanup.removedTracked() + cleanup.removedOrphans();
+                }
+            }
+            if (onProgress != null) {
+                onProgress.accept(Map.of(
+                        "phase", "cleaning", "done", parentRequests.size(), "total", parentRequests.size(), "percent", 100));
+            }
+            return removed;
+        } catch (IOException | RuntimeException error) {
+            if (error instanceof org.freequantdb.infrastructure.execution.RemoteExecutionException) {
+                throw (org.freequantdb.infrastructure.execution.RemoteExecutionException) error;
+            }
+            LOG.log(Level.WARNING, "Batch redundant child cleanup failed: " + error.getMessage(), error);
+            return 0;
+        }
     }
 
     /**
@@ -105,11 +258,20 @@ public class RedundantArchiveCleanup {
             }
             try (var ignored = RootFileLock.acquire(
                     LocalFileEvidence.checked(realRoot, ".state/state/market-publish.lock"))) {
-                if (!isParentVerifiedActive(realRoot, database, scope, parentPeriod, parentHash)) {
+                var bounds = CatalogManifest.bounds(parentPeriod);
+                String dayKey = bounds.kind() + ":" + parentPeriod;
+                var parentActive = inventory.activeForScopeDay(database, scope, dayKey);
+                if (parentActive == null || !parentHash.equals(parentActive.hash())) {
                     return CleanupResult.skipped("parent_not_verified_active");
                 }
+                String parentFileName = Path.of(parentActive.file()).getFileName().toString();
+                var parentCheck = Map.<String, Object>of(
+                        "visible", parentActive.file(),
+                        "immutable", ".state/history/" + parentHash + "/" + parentFileName,
+                        "expected_size", parentActive.size(),
+                        "expected_mtime", parentActive.modified());
 
-                // Collect busy download paths and identities so we never touch active transfers.
+                // Collect busy download paths and identities from local SQLite.
                 var busyPaths = new HashSet<String>();
                 var busyIds = new HashSet<String>();
                 collectBusyTransfers(database.toString(), busyPaths, busyIds);
@@ -127,16 +289,15 @@ public class RedundantArchiveCleanup {
                     if (childId == null || parentHash.equals(childId)) continue;
                     String fileRel = entry.get("file") instanceof String f ? f : null;
                     if (fileRel == null || fileRel.isBlank()) continue;
-                    var bounds = CatalogManifest.bounds(childPeriod);
-                    String dayKey = "day".equals(bounds.kind())
-                            ? bounds.start().toString()
-                            : bounds.kind() + ":" + childPeriod;
+                    var childBounds = CatalogManifest.bounds(childPeriod);
+                    String childDayKey = "day".equals(childBounds.kind())
+                            ? childBounds.start().toString()
+                            : childBounds.kind() + ":" + childPeriod;
                     var group = groups.computeIfAbsent(
-                            fileRel, k -> new ChildGroup(fileRel, childPeriod, List.of(scope, dayKey)));
+                            fileRel, k -> new ChildGroup(fileRel, childPeriod, List.of(scope, childDayKey)));
                     group.identities.add(childId);
                 }
 
-                // Also inspect active pointers directly in case any active child had a stale entry mismatch.
                 var activeByFile = inventory.activeByScope(database, scope);
                 for (var active : activeByFile.values()) {
                     String fileRel = active.file();
@@ -150,13 +311,10 @@ public class RedundantArchiveCleanup {
                     group.identities.add(active.hash());
                 }
 
-                // Filter out any busy groups and collect files/keys/identities to remove atomically.
-                var trackedPaths = new LinkedHashSet<String>();
-                var keys = new LinkedHashSet<List<String>>();
-                var identities = new TreeSet<String>();
-                var observed = new LinkedHashMap<String, List<Number>>();
-                int trackedGroupCount = 0;
-
+                // Collect all candidate data-side paths across all eligible groups for ONE batch observe call.
+                var eligibleGroups = new ArrayList<ChildGroup>();
+                var candidatePaths = new LinkedHashSet<String>();
+                var groupCandidates = new LinkedHashMap<String, List<String>>();
                 for (var group : groups.values()) {
                     if (busyPaths.contains(group.fileRel)) continue;
                     boolean idBusy = false;
@@ -167,7 +325,7 @@ public class RedundantArchiveCleanup {
                         }
                     }
                     if (idBusy) continue;
-                    trackedPaths.add(group.fileRel);
+                    eligibleGroups.add(group);
                     String fileName = Path.of(group.fileRel).getFileName().toString();
                     var candidates = new ArrayList<String>();
                     candidates.add(group.fileRel);
@@ -176,7 +334,35 @@ public class RedundantArchiveCleanup {
                         candidates.add(".state/history/" + id + "/" + fileName + ".btmeta");
                         candidates.add(".state/staging/" + id + "/" + fileName);
                     }
-                    var foundFiles = LocalRemovalFiles.observeGroup(realRoot, candidates);
+                    groupCandidates.put(group.fileRel, candidates);
+                    candidatePaths.addAll(candidates);
+                }
+
+                // ONE data-side batch call checks parent integrity + stats all candidates + finds orphan disk children!
+                var batchObs = removals.observeBatch(
+                        realRoot,
+                        List.copyOf(candidatePaths),
+                        parentCheck,
+                        scope,
+                        parentPeriod,
+                        null);
+                if (!batchObs.parentOk()) {
+                    return CleanupResult.skipped("parent_not_verified_active");
+                }
+
+                var trackedPaths = new LinkedHashSet<String>();
+                var keys = new LinkedHashSet<List<String>>();
+                var identities = new TreeSet<String>();
+                var observed = new LinkedHashMap<String, List<Number>>();
+                int trackedGroupCount = 0;
+
+                for (var group : eligibleGroups) {
+                    trackedPaths.add(group.fileRel);
+                    var foundFiles = new LinkedHashMap<String, List<Number>>();
+                    for (String rel : groupCandidates.get(group.fileRel)) {
+                        var st = batchObs.observed().get(rel);
+                        if (st != null) foundFiles.put(rel, st);
+                    }
                     boolean isActive = activeByFile.containsKey(group.fileRel);
                     if (foundFiles.isEmpty() && !isActive) continue;
 
@@ -210,7 +396,6 @@ public class RedundantArchiveCleanup {
                             }
                         });
                         removedTracked = trackedGroupCount;
-                        cleanupEmptyIdentityDirs(realRoot, identities);
                     } catch (RuntimeException deferred) {
                         LOG.log(Level.WARNING,
                                 "Deferred redundant child cleanup for " + scope + "/" + parentPeriod + ": "
@@ -218,54 +403,32 @@ public class RedundantArchiveCleanup {
                     }
                 }
 
-                // 2. Remove any unregistered orphan child .parquet files on disk strictly covered by parentPeriod.
-                int removedOrphans = 0;
-                for (Path diskChild : LocalArchiveAggregator.findDiskChildFiles(realRoot, scope, parentPeriod)) {
-                    String rel = realRoot.relativize(diskChild.toAbsolutePath().normalize())
-                            .toString()
-                            .replace('\\', '/');
-                    if (trackedPaths.contains(rel) || busyPaths.contains(rel)) continue;
-                    if (Files.deleteIfExists(diskChild)) {
-                        removedOrphans++;
+                // 2. Delete unregistered orphan child files + clean empty identity/month directories in ONE data-side call.
+                var orphanFiles = new ArrayList<String>();
+                for (String rel : batchObs.orphanChildren()) {
+                    if (!trackedPaths.contains(rel) && !busyPaths.contains(rel)) {
+                        orphanFiles.add(rel);
                     }
                 }
-
-                // 3. Remove empty month subdirectories under a verified yearly archive.
-                if (parentPeriod.length() == 4) {
-                    cleanupEmptyMonthDirs(realRoot, scope, parentPeriod);
-                }
+                List<String> emptyIds = removedTracked > 0 ? List.copyOf(identities) : List.of();
+                String emptyMonthScope = parentPeriod.length() == 4 ? scope : null;
+                String emptyMonthYear = parentPeriod.length() == 4 ? parentPeriod : null;
+                int removedOrphans = (!orphanFiles.isEmpty() || !emptyIds.isEmpty() || emptyMonthYear != null)
+                        ? removals.cleanupOrphansAndDirs(
+                                realRoot, orphanFiles, emptyIds, emptyMonthScope, emptyMonthYear, null)
+                        : 0;
 
                 return new CleanupResult(removedTracked, removedOrphans, List.copyOf(retired), null);
             }
         } catch (IOException | RuntimeException error) {
+            if (error instanceof org.freequantdb.infrastructure.execution.RemoteExecutionException re) {
+                throw re;
+            }
             LOG.log(Level.WARNING,
                     "Redundant child cleanup failed for " + scope + "/" + parentPeriod + ": " + error.getMessage(),
                     error);
             return CleanupResult.skipped("error: " + error.getMessage());
         }
-    }
-
-    private boolean isParentVerifiedActive(
-            Path realRoot, Path database, String scope, String parentPeriod, String parentHash) throws IOException {
-        var bounds = CatalogManifest.bounds(parentPeriod);
-        String dayKey = bounds.kind() + ":" + parentPeriod;
-        var active = inventory.activeForScopeDay(database, scope, dayKey);
-        if (active == null || !parentHash.equals(active.hash())) {
-            return false;
-        }
-        Path visible = LocalFileEvidence.checked(realRoot, active.file());
-        var visibleStamp = LocalFileEvidence.stamp(visible);
-        if (visibleStamp == null
-                || visibleStamp.get(2).longValue() != active.size()
-                || visibleStamp.get(3).longValue() != active.modified()) {
-            return false;
-        }
-        Path immutable = LocalFileEvidence.checked(
-                realRoot, ".state/history/" + parentHash + "/" + visible.getFileName());
-        var immutableStamp = LocalFileEvidence.stamp(immutable);
-        return immutableStamp != null
-                && immutableStamp.get(2).longValue() == active.size()
-                && immutableStamp.get(3).longValue() == active.modified();
     }
 
     @SuppressWarnings("unchecked")
@@ -285,44 +448,6 @@ public class RedundantArchiveCleanup {
                     && !file.isBlank()) {
                 busyPaths.add(file);
             }
-        }
-    }
-
-    private static void cleanupEmptyIdentityDirs(Path realRoot, Set<String> identities) {
-        for (String id : identities) {
-            for (String prefix : List.of(".state/history/", ".state/staging/")) {
-                try {
-                    Path dir = LocalFileEvidence.checked(realRoot, prefix + id);
-                    if (Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
-                        Files.deleteIfExists(dir);
-                    }
-                } catch (DirectoryNotEmptyException ignored) {
-                    // Keep if other files still live in the directory.
-                } catch (IOException | IllegalArgumentException ignored) {
-                    // Best-effort empty directory cleanup.
-                }
-            }
-        }
-    }
-
-    private static void cleanupEmptyMonthDirs(Path realRoot, String scope, String year) {
-        try {
-            Path yearDir = LocalFileEvidence.checked(realRoot, "data/" + scope + "/" + year);
-            if (!Files.isDirectory(yearDir, LinkOption.NOFOLLOW_LINKS)) return;
-            try (var children = Files.list(yearDir)) {
-                for (Path child : children.toList()) {
-                    if (!Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)) continue;
-                    String name = child.getFileName().toString();
-                    if (!name.matches("[0-9]{2}")) continue;
-                    try {
-                        Files.deleteIfExists(child);
-                    } catch (DirectoryNotEmptyException ignored) {
-                        // Still holds files; leave untouched.
-                    }
-                }
-            }
-        } catch (IOException | IllegalArgumentException ignored) {
-            // Best-effort empty directory cleanup.
         }
     }
 

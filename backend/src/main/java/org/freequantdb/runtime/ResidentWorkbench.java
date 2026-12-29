@@ -332,6 +332,10 @@ public final class ResidentWorkbench {
         }
         var mount = MountedStorage.inspect(rootPath).toMap();
         var exec = services.executionRouter().config(root.readSettings());
+        var execMap = new LinkedHashMap<>(exec.toPublicMap());
+        boolean remoteActive = ExecutionRouter.shouldExecuteRemotely(exec, rootPath);
+        execMap.put("effective_mode", remoteActive ? ExecutionConfig.MODE_SSH : ExecutionConfig.MODE_LOCAL);
+        execMap.put("local_filesystem_bypass", exec.isSsh() && !remoteActive);
         var result = new LinkedHashMap<String, Object>();
         result.put("data_dir", root.path());
         result.put("paths", paths);
@@ -342,7 +346,7 @@ public final class ResidentWorkbench {
         result.put("desktop_choose", local && DesktopFolders.available());
         result.put("desktop_open", local && DesktopFolders.canOpen());
         result.put("mount", mount);
-        result.put("execution", exec.toPublicMap());
+        result.put("execution", execMap);
         result.put("worker_version", services.executionRouter().currentVersion());
         return result;
     }
@@ -641,7 +645,9 @@ public final class ResidentWorkbench {
     }
 
     public Object configure(Map<String,Object> body) {
-        return engine.configure(body);
+        Object result = engine.configure(body);
+        services.executionRouter().invalidateConfig(Path.of(root.path()));
+        return result;
     }
 
     public boolean autoSeedEnabled() {

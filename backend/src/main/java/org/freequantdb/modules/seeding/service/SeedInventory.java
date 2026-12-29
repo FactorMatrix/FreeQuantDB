@@ -1,41 +1,49 @@
 package org.freequantdb.modules.seeding.service;
 
-import org.freequantdb.common.SdkOperation;
-import java.util.concurrent.CompletableFuture;
-import org.freequantdb.modules.transfer.service.SeedingManagement;
-
-import org.freequantdb.common.jobs.AsyncOperations;
-import org.freequantdb.modules.storage.service.SnapshotFiles;
-import org.freequantdb.infrastructure.sqlite.SqliteAccess;
-import org.freequantdb.infrastructure.torrent.TorrentSessions;
-import org.freequantdb.modules.download.api.DownloadTaskApi;
-import org.freequantdb.modules.download.service.DownloadManagement;
-import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
-import org.freequantdb.modules.storage.api.InventoryReadApi;
-
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
-import org.springframework.stereotype.Service;
-
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
+import org.freequantdb.common.SdkOperation;
+import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.infrastructure.execution.ExecutionConfig;
+import org.freequantdb.infrastructure.execution.ExecutionRouter;
+import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
+import org.freequantdb.infrastructure.sqlite.SqliteAccess;
+import org.freequantdb.infrastructure.torrent.TorrentSessions;
+import org.freequantdb.modules.download.api.DownloadTaskApi;
+import org.freequantdb.modules.download.service.DownloadManagement;
+import org.freequantdb.modules.storage.api.InventoryReadApi;
+import org.freequantdb.modules.storage.service.SnapshotFiles;
+import org.freequantdb.modules.transfer.service.SeedingManagement;
+import org.freequantdb.modules.validation.service.FileIntegrityValidator;
+import org.springframework.stereotype.Service;
 
-/** Scan a coherent inventory snapshot once to restore the data root's allowed seeds. */
+/**
+ * Scan a coherent inventory snapshot once to restore the data root's allowed seeds.
+ *
+ * <p>Batch file stat inspection executes via {@link ExecutionRouter} ({@code seeding.stat_batch})
+ * using the exact same handler in local mode and remote SSH mode, avoiding per-file SMB stat loops.
+ */
 @Service
 public class SeedInventory {
     private final InventoryReadApi inventory;
@@ -48,15 +56,23 @@ public class SeedInventory {
     private final Map<String, Snapshot> snapshots = new ConcurrentHashMap<>();
     private final TorrentSessions sessions;
     private final DownloadTaskApi tasks;
+    private final ExecutionRouter router;
 
-    public SeedInventory(InventoryReadApi inventory, SeedingManagement policy, ObjectMapper mapper,
-                         AsyncOperations jobs, TorrentSessions sessions, DownloadTaskApi tasks) {
+    public SeedInventory(
+            InventoryReadApi inventory,
+            SeedingManagement policy,
+            ObjectMapper mapper,
+            AsyncOperations jobs,
+            TorrentSessions sessions,
+            DownloadTaskApi tasks,
+            ExecutionRouter router) {
         this.sessions = sessions;
         this.tasks = tasks;
         this.inventory = inventory;
         this.policy = policy;
         this.mapper = mapper;
         this.jobs = jobs;
+        this.router = router;
     }
 
     @PreDestroy void close() { scans.shutdownNow(); }
@@ -66,7 +82,7 @@ public class SeedInventory {
     }
 
     public Object releaseInventory(Map<String, Object> args) {
-        snapshots.remove((String)args.get("snapshot"));
+        snapshots.remove((String) args.get("snapshot"));
         return true;
     }
 
@@ -81,24 +97,25 @@ public class SeedInventory {
                     "ids", authorized, "states", DownloadManagement.workStates(), "first_only", false));
             for (Object item : rows) blocked.add((String) ((Map<?, ?>) item).get("id"));
         }
-        return sessions.reconcileSeeds((String)args.get("session"), snapshot.root(), snapshot.candidates(), snapshot.order(), strings(args, "verifying"), blocked,
-                Boolean.TRUE.equals(args.get("automatic")));
+        return sessions.reconcileSeeds((String) args.get("session"), snapshot.root(), snapshot.candidates(),
+                snapshot.order(), strings(args, "verifying"), blocked, Boolean.TRUE.equals(args.get("automatic")));
     }
 
     public Object inventoryState(Map<String, Object> args) {
         var snapshot = snapshot(args);
-        var sessionId = (String)args.get("session");
+        var sessionId = (String) args.get("session");
         var facts = new HashMap<>(args);
         facts.put("eligible", args.get("snapshot") != null ? snapshot.candidates().size() : null);
         Map<String, Object> observation = sessionId != null
-                ? sessions.seedStatus(sessionId, snapshot.root(), snapshot.candidates().keySet(), Boolean.TRUE.equals(args.get("include_transfers")))
+                ? sessions.seedStatus(sessionId, snapshot.root(), snapshot.candidates().keySet(),
+                        Boolean.TRUE.equals(args.get("include_transfers")))
                 : Map.of("observed", Map.of(), "transfers", List.of());
         facts.put("observed", observation.get("observed"));
         return Map.of("provision", policy.seedingNativeState(facts), "transfers", observation.get("transfers"));
     }
 
-    private Snapshot snapshot(Map<String,Object> args) {
-        Path root = Path.of((String)args.get("root")).toAbsolutePath().normalize();
+    private Snapshot snapshot(Map<String, Object> args) {
+        Path root = Path.of((String) args.get("root")).toAbsolutePath().normalize();
         if (!(args.get("snapshot") instanceof String token)) return new Snapshot(root, Map.of(), List.of());
         var snapshot = snapshots.get(token);
         if (snapshot == null || !root.equals(snapshot.root()))
@@ -120,7 +137,8 @@ public class SeedInventory {
             var entries = new LinkedHashMap<String, Map<String, Object>>();
             for (Map<?, ?> row : (List<Map<?, ?>>) inventory.active(connection, Map.of())) {
                 var body = mapper.readValue((String) row.get("body"), new TypeReference<Map<String, Object>>() {});
-                entries.put((String) body.get("info_hash"), body);
+                String infoHash = (String) body.get("info_hash");
+                if (infoHash != null && !infoHash.isBlank()) entries.put(infoHash, body);
             }
             var active = Set.copyOf(entries.keySet());
             var verified = (Map<String, Object>) inventory.verified(connection, null);
@@ -138,30 +156,71 @@ public class SeedInventory {
         select.put("entries", files.entries().entrySet().stream().map(row -> selection(row.getKey(), row.getValue())).toList());
         var included = (List<String>) policy.seedingSelect(select);
         Path root = Path.of((String) args.get("root")).toAbsolutePath().normalize();
+        ExecutionConfig exec = args.get("execution_config") instanceof ExecutionConfig cfg ? cfg : null;
         Map<?, ?> nativeIssues = (Map<?, ?>) args.get("native_issues");
-        var observations = new ArrayList<Map<String, Object>>(included.size());
+
+        var statItems = new ArrayList<Map<String, Object>>(included.size());
         var details = new HashMap<String, String>();
+        var preFailed = new HashMap<String, String>();
+        for (String id : included) {
+            var body = files.entries().get(id);
+            try {
+                var item = new LinkedHashMap<String, Object>();
+                item.put("id", id);
+                item.put("immutable", SnapshotFiles.relativeImmutable(body));
+                item.put("metadata", SnapshotFiles.relativeMetadata(body));
+                if (files.active().contains(id)) {
+                    item.put("visible", SnapshotFiles.relativeVisible(body));
+                }
+                statItems.add(item);
+            } catch (IllegalArgumentException error) {
+                preFailed.put(id, "data_invalid");
+                details.put(id, String.valueOf(error.getMessage()));
+            }
+        }
+
+        Map<String, Map<String, Object>> statById = new HashMap<>(statItems.size());
+        if (!statItems.isEmpty()) {
+            try {
+                Map<String, Object> raw = router.execute(
+                        exec, root, "seeding.stat_batch", Map.of("items", statItems),
+                        Duration.ofMinutes(5), null, this::executeDataSideStat);
+                if (raw.get("observations") instanceof List<?> rawObs) {
+                    for (Object o : rawObs) {
+                        if (o instanceof Map<?, ?> m && m.get("id") instanceof String id) {
+                            statById.put(id, (Map<String, Object>) m);
+                        }
+                    }
+                }
+                if (raw.get("details") instanceof Map<?, ?> rawDetails) {
+                    rawDetails.forEach((k, v) -> {
+                        if (k instanceof String ks && v instanceof String vs) details.put(ks, vs);
+                    });
+                }
+            } catch (IOException error) {
+                throw new UncheckedIOException(error);
+            }
+        }
+
+        var observations = new ArrayList<Map<String, Object>>(included.size());
         for (String id : included) {
             var observation = new LinkedHashMap<String, Object>();
             observation.put("id", id);
             observation.put("nativeError", nativeIssues.containsKey(id));
-            var body = files.entries().get(id);
-            try {
-                var stamps = new ArrayList<Map<String, Object>>(2);
-                stamps.add(stamp(SnapshotFiles.immutable(root, body)));
-                if (files.active().contains(id)) stamps.add(stamp(SnapshotFiles.visible(root, body)));
-                observation.put("files", stamps);
-                observation.put("metadata", Files.isRegularFile(SnapshotFiles.metadata(root, body), LinkOption.NOFOLLOW_LINKS));
-                if (files.verified().get(id) instanceof Map<?, ?> evidence)
-                    observation.put("verified", Map.of("size", evidence.get("size"), "mtime", evidence.get("mtime_ns")));
-            } catch (NoSuchFileException error) {
+            if (preFailed.containsKey(id)) {
+                observation.put("error", preFailed.get(id));
+            } else if (statById.containsKey(id)) {
+                observation.putAll(statById.get(id));
+                observation.put("nativeError", nativeIssues.containsKey(id));
+            } else {
                 observation.put("error", "published_but_local_missing");
-            } catch (IOException | IllegalArgumentException error) {
-                observation.put("error", "data_invalid");
-                details.put(id, String.valueOf(error.getMessage()));
+            }
+            if (!observation.containsKey("error") && files.verified().get(id) instanceof Map<?, ?> evidence) {
+                observation.put("verified", Map.of("size", evidence.get("size"), "mtime", evidence.get("mtime_ns")));
             }
             observations.add(observation);
         }
+
         var rejected = (Map<?, ?>) policy.seedingClassify(Map.of("entries", observations));
         var ready = new LinkedHashMap<String, TorrentSessions.SeedFile>();
         var issues = new ArrayList<Map<String, Object>>();
@@ -186,6 +245,45 @@ public class SeedInventory {
         String token = UUID.randomUUID().toString();
         snapshots.put(token, new Snapshot(root, ready, List.copyOf(ready.keySet())));
         return Map.of("snapshot", token, "eligible", ready.size(), "issues", issues);
+    }
+
+    /**
+     * Unified data-side handler for {@code seeding.stat_batch}, executed verbatim locally and
+     * inside {@code DataLocalWorker} with bounded {@code ioConcurrency}. Never touches SQLite.
+     */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> executeDataSideStat(
+            Path root,
+            Map<String, Object> payload,
+            int ioConcurrency,
+            Consumer<Map<String, Object>> onProgress) {
+        List<Map<String, Object>> items = payload.get("items") instanceof List<?> raw
+                ? (List<Map<String, Object>>) raw : List.of();
+        var details = new ConcurrentHashMap<String, String>();
+        List<Map<String, Object>> observations = FileIntegrityValidator.runBounded(items, ioConcurrency, item -> {
+            String id = String.valueOf(item.getOrDefault("id", ""));
+            var obs = new LinkedHashMap<String, Object>();
+            obs.put("id", id);
+            try {
+                String immRel = (String) item.get("immutable");
+                String visRel = (String) item.get("visible");
+                String metaRel = (String) item.get("metadata");
+                var stamps = new ArrayList<Map<String, Object>>(2);
+                stamps.add(stamp(LocalFileEvidence.checked(root, immRel)));
+                if (visRel != null && !visRel.isBlank()) {
+                    stamps.add(stamp(LocalFileEvidence.checked(root, visRel)));
+                }
+                obs.put("files", stamps);
+                obs.put("metadata", Files.isRegularFile(LocalFileEvidence.checked(root, metaRel), LinkOption.NOFOLLOW_LINKS));
+            } catch (NoSuchFileException error) {
+                obs.put("error", "published_but_local_missing");
+            } catch (IOException | IllegalArgumentException error) {
+                obs.put("error", "data_invalid");
+                details.put(id, String.valueOf(error.getMessage()));
+            }
+            return obs;
+        });
+        return Map.of("observations", observations, "details", new LinkedHashMap<>(details));
     }
 
     private static Map<String, Object> selection(String id, Map<String, Object> entry) {

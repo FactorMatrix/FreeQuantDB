@@ -100,13 +100,13 @@ class LocalArchiveAggregatorTest {
         inventoryQuery = new InventoryQueryStorage(json, revisions);
         var verificationStorage = new InventoryVerificationStorage(revisions);
         catalog = new LocalCatalogFiles(json, new CatalogSyncPolicy(), jobs);
-        var removalFiles = new LocalRemovalFiles(new LocalRemovalStorage(json), jobs, json);
+        var router = new ExecutionRouter(json);
+        var removalFiles = new LocalRemovalFiles(new LocalRemovalStorage(json), jobs, json, router);
         var snapshots = new SnapshotFiles(
                 jobs, inventoryQuery, verificationStorage, invWrite, revisions,
                 removalFiles, json, definitions, registryStorage);
         validator = new FileIntegrityValidator();
-        adoption = new LocalPackageAdoption(catalog, inventoryQuery, verificationStorage, snapshots, validator);
-        var router = new ExecutionRouter(json);
+        adoption = new LocalPackageAdoption(catalog, inventoryQuery, verificationStorage, snapshots, validator, router);
         aggregator = new LocalArchiveAggregator(
                 catalog, inventoryQuery, verificationStorage, snapshots, adoption, validator, router, jobs);
         taskApi = Mockito.mock(DownloadTaskApi.class);

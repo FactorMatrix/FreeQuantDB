@@ -9,6 +9,7 @@ import org.apache.parquet.hadoop.example.ExampleParquetWriter;
 import org.apache.parquet.io.LocalOutputFile;
 import org.apache.parquet.schema.MessageTypeParser;
 import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.infrastructure.execution.ExecutionRouter;
 import org.freequantdb.infrastructure.filesystem.FileOperations;
 import org.freequantdb.infrastructure.metainfo.TorrentJobs;
 import org.freequantdb.infrastructure.sqlite.SqliteAccess;
@@ -93,11 +94,12 @@ class LocalPackageAdoptionTest {
         inventoryQuery = new InventoryQueryStorage(json, revisions);
         verificationStorage = new InventoryVerificationStorage(revisions);
         catalog = new LocalCatalogFiles(json, new CatalogSyncPolicy(), jobs);
-        var removalFiles = new LocalRemovalFiles(new LocalRemovalStorage(json), jobs, json);
+        var router = new ExecutionRouter(json);
+        var removalFiles = new LocalRemovalFiles(new LocalRemovalStorage(json), jobs, json, router);
         var snapshots = new SnapshotFiles(
                 jobs, inventoryQuery, verificationStorage, invWrite, revisions, removalFiles, json, definitions, registryStorage);
         adoption = new LocalPackageAdoption(
-                catalog, inventoryQuery, verificationStorage, snapshots, new FileIntegrityValidator());
+                catalog, inventoryQuery, verificationStorage, snapshots, new FileIntegrityValidator(), router);
 
         var marketRead = new MarketReadService(json, new MinuteDayIndex(json), jobs);
         var verifiedRead = new VerifiedMarketRead(inventoryQuery, marketRead, catalog, json);

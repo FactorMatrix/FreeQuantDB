@@ -70,7 +70,7 @@ public class VerifiedMarketRead {
             try {
                 var stamp = Files.readAttributes(path, BasicFileAttributes.class);
                 return stamp.isRegularFile() && stamp.size() == size
-                        && stamp.lastModifiedTime().to(TimeUnit.NANOSECONDS) == modified;
+                        && LocalFileEvidence.sameMtime(stamp.lastModifiedTime().to(TimeUnit.NANOSECONDS), modified);
             } catch (NoSuchFileException missing) { return false; }
         }
     }

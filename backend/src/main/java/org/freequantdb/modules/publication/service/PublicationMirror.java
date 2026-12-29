@@ -170,7 +170,7 @@ public class PublicationMirror {
             var expected = object(proof, "package");
             var stamp = LocalFileEvidence.stamp(content);
             if (stamp == null || stamp.get(2).longValue() != ((Number)c.registered().get("size")).longValue()
-                    || stamp.get(3).longValue() != ((Number)c.registered().get("mtime_ns")).longValue())
+                    || !LocalFileEvidence.sameMtime(stamp.get(3).longValue(), ((Number)c.registered().get("mtime_ns")).longValue()))
                 throw new IllegalArgumentException("Published package needs verification: " + e.get("file"));
             if (c.sparse() && !HexFormat.of().formatHex(FileOperations.digest(content)).equals(expected.get("sha256")))
                 throw new IllegalArgumentException("Published package hash changed: " + e.get("file"));

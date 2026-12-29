@@ -1,7 +1,6 @@
 package org.freequantdb.modules.storage.service;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -11,7 +10,6 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -21,14 +19,17 @@ import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 import org.apache.parquet.hadoop.metadata.BlockMetaData;
 import org.apache.parquet.hadoop.metadata.ParquetMetadata;
 import org.freequantdb.common.SdkOperation;
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.infrastructure.execution.ExecutionConfig;
 import org.freequantdb.infrastructure.execution.ExecutionRouter;
+import org.freequantdb.infrastructure.filesystem.FileOperations;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 import org.freequantdb.infrastructure.metainfo.MagnetParser;
+import org.freequantdb.infrastructure.metainfo.SinglePassTorrentHash;
 import org.freequantdb.infrastructure.parquet.ParquetAccess;
 import org.freequantdb.infrastructure.parquet.ParquetConcatenator;
 import org.freequantdb.infrastructure.sqlite.SqliteAccess;
@@ -46,11 +47,11 @@ import org.springframework.stereotype.Service;
  * Generic, schema-agnostic local archive aggregator powered by lossless Java RowGroup
  * concatenation ({@link ParquetConcatenator}).
  *
- * <p>Assembles complete official monthly and yearly archives strictly upward
- * ({@code day -> month -> year} or {@code day + month -> year}) without ever splitting larger
- * archives or hardcoding market calendars. Outputs must pass full official SHA-256 and BitTorrent
- * v1 verification before atomic activation; hash mismatches fall back to official BitTorrent
- * downloads rather than fabricating identities or leaving unverified files.
+ * <p>Both local mode and SSH data-local mode execute the exact same {@link #executeDataSideAggregate}
+ * handler via {@link ExecutionRouter}: child discovery, Parquet footer verification, single-pass
+ * concatenation + SHA-256 + BT v1 hashing, and atomic immutable/visible installation all run on
+ * the data host with zero SMB reads. SQLite registration runs strictly on the main service AFTER
+ * verified on-disk materialization.
  */
 @Service
 public class LocalArchiveAggregator {
@@ -179,6 +180,47 @@ public class LocalArchiveAggregator {
         });
     }
 
+    /** Unified data-side handler for {@code storage.concatenate}. */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> executeDataSideConcatenate(
+            Path root, Map<String, Object> payload, int ioConcurrency, Consumer<Map<String, Object>> onProgress)
+            throws IOException {
+        if (!(payload.get("inputs") instanceof List<?> rawInputs) || rawInputs.isEmpty()
+                || !(payload.get("output") instanceof String relOutput) || relOutput.isBlank()) {
+            throw new IllegalArgumentException("storage.concatenate requires relative inputs and output");
+        }
+        List<Path> inputs = new ArrayList<>(rawInputs.size());
+        for (Object item : rawInputs) {
+            if (!(item instanceof String rel) || rel.isBlank()) {
+                throw new IllegalArgumentException("Invalid relative input path");
+            }
+            inputs.add(LocalFileEvidence.readable(root, rel));
+        }
+        Path target = LocalFileEvidence.checked(root, relOutput);
+        if (!target.startsWith(LocalFileEvidence.checked(root, ".state/staging"))) {
+            throw new IllegalArgumentException("Remote concatenation output must stay under .state/staging");
+        }
+        long startNanos = System.nanoTime();
+        if (onProgress != null) {
+            onProgress.accept(Map.of(
+                    "operation", "storage.concatenate", "done", 0, "total", inputs.size(),
+                    "bytes_read", 0L, "detail", relOutput));
+        }
+        var result = ParquetConcatenator.concatenate(inputs, target);
+        long elapsedMs = Math.max(1L, elapsedMs(startNanos));
+        if (onProgress != null) {
+            onProgress.accept(Map.of(
+                    "operation", "storage.concatenate", "done", inputs.size(), "total", inputs.size(),
+                    "bytes_read", result.sizeBytes(), "detail", relOutput));
+        }
+        return Map.of(
+                "rows", result.rows(),
+                "row_groups", result.rowGroups(),
+                "size_bytes", result.sizeBytes(),
+                "sha256", result.sha256(),
+                "elapsed_ms", elapsedMs);
+    }
+
     /** Shared SDK/CLI operation to run local archive aggregation for one package, scope, or full root. */
     @SdkOperation("storage.aggregate")
     public CompletableFuture<Map<String, Object>> storageAggregate(Map<String, Object> args) {
@@ -209,74 +251,23 @@ public class LocalArchiveAggregator {
 
     /** Scan every scope in the catalog (including 0%-coverage scopes) and aggregate eligible archives. */
     public BatchResult aggregateAll(Path root, ExecutionConfig exec) throws IOException {
-        return aggregateDescriptors(root, null, exec);
+        return aggregateAll(root, exec, null);
+    }
+
+    public BatchResult aggregateAll(Path root, ExecutionConfig exec, Consumer<Map<String, Object>> onProgress)
+            throws IOException {
+        return runAggregateBatch(root, null, null, exec, onProgress);
     }
 
     /** Scan one scope in the catalog and aggregate eligible year/month archives (year before month). */
     public BatchResult aggregateScope(Path root, String scope, ExecutionConfig exec) throws IOException {
-        return aggregateDescriptors(root, CatalogManifest.validateScope(scope), exec);
+        return aggregateScope(root, scope, exec, null);
     }
 
-    private BatchResult aggregateDescriptors(Path root, String scopeFilter, ExecutionConfig exec) throws IOException {
-        long startNanos = System.nanoTime();
-        Path realRoot = root.toRealPath();
-        ensureDatabase(realRoot);
-        List<String> allDescriptors = LocalCatalogFiles.paths(realRoot, scopeFilter, ".parquet.json");
-        var byScope = new TreeMap<String, List<String>>();
-        for (String descriptorPath : allDescriptors) {
-            String period = periodFromDescriptorPath(descriptorPath);
-            if (period.length() != 4 && period.length() != 6) continue;
-            String scope = safeScope(descriptorPath);
-            if (scope.isEmpty()) continue;
-            byScope.computeIfAbsent(scope, ignored -> new ArrayList<>()).add(descriptorPath);
-        }
-
-        var aggregated = new ArrayList<PackageResult>();
-        var alreadyReady = new ArrayList<PackageResult>();
-        var fallbackDownloads = new ArrayList<PackageResult>();
-        var errors = new ArrayList<PackageResult>();
-        int skippedIncomplete = 0;
-        int skippedNoArchive = 0;
-
-        for (var entry : byScope.entrySet()) {
-            if (Thread.currentThread().isInterrupted()) break;
-            List<String> targets = entry.getValue();
-            // Prioritize year archives (len 4) before month archives (len 6), then chronological order.
-            targets.sort(Comparator
-                    .comparingInt((String p) -> periodFromDescriptorPath(p).length())
-                    .thenComparing(LocalArchiveAggregator::periodFromDescriptorPath));
-            var readyYears = new ArrayList<String>();
-            for (String descriptorPath : targets) {
-                if (Thread.currentThread().isInterrupted()) break;
-                String period = periodFromDescriptorPath(descriptorPath);
-                if (period.length() == 6 && readyYears.contains(period.substring(0, 4))) {
-                    continue;
-                }
-                PackageResult outcome = tryAggregatePackage(realRoot, descriptorPath, exec);
-                switch (outcome.status()) {
-                    case AGGREGATED -> {
-                        aggregated.add(outcome);
-                        if (period.length() == 4) readyYears.add(period);
-                    }
-                    case ALREADY_READY -> {
-                        alreadyReady.add(outcome);
-                        if (period.length() == 4) readyYears.add(period);
-                    }
-                    case FALLBACK_DOWNLOAD -> fallbackDownloads.add(outcome);
-                    case SKIPPED_INCOMPLETE -> skippedIncomplete++;
-                    case SKIPPED_NO_ARCHIVE -> skippedNoArchive++;
-                    case ERROR -> errors.add(outcome);
-                }
-            }
-        }
-        return new BatchResult(
-                List.copyOf(aggregated),
-                List.copyOf(alreadyReady),
-                List.copyOf(fallbackDownloads),
-                skippedIncomplete,
-                skippedNoArchive,
-                List.copyOf(errors),
-                elapsedMs(startNanos));
+    public BatchResult aggregateScope(
+            Path root, String scope, ExecutionConfig exec, Consumer<Map<String, Object>> onProgress)
+            throws IOException {
+        return runAggregateBatch(root, CatalogManifest.validateScope(scope), null, exec, onProgress);
     }
 
     /**
@@ -299,7 +290,21 @@ public class LocalArchiveAggregator {
             }
         }
         try {
-            PackageResult result = aggregateSingle(realRoot, descriptorPath, exec);
+            String scope = safeScope(descriptorPath);
+            BatchResult batch = runAggregateBatch(
+                    realRoot, scope.isEmpty() ? null : scope, descriptorPath, exec, null);
+            PackageResult result;
+            if (!batch.aggregated().isEmpty()) result = batch.aggregated().get(0);
+            else if (!batch.alreadyReady().isEmpty()) result = batch.alreadyReady().get(0);
+            else if (!batch.fallbackDownloads().isEmpty()) result = batch.fallbackDownloads().get(0);
+            else if (!batch.errors().isEmpty()) result = batch.errors().get(0);
+            else if (batch.skippedIncomplete() > 0) {
+                result = new PackageResult(Status.SKIPPED_INCOMPLETE, scope, periodFromDescriptorPath(descriptorPath),
+                        descriptorPath, null, null, List.of(), "incomplete", batch.durationMs());
+            } else {
+                result = new PackageResult(Status.SKIPPED_NO_ARCHIVE, scope, periodFromDescriptorPath(descriptorPath),
+                        descriptorPath, null, null, List.of(), "skipped", batch.durationMs());
+            }
             mine.complete(result);
             return result;
         } catch (Throwable error) {
@@ -312,27 +317,274 @@ public class LocalArchiveAggregator {
         }
     }
 
-    private PackageResult aggregateSingle(Path realRoot, String descriptorPath, ExecutionConfig exec)
-            throws IOException {
+    @SuppressWarnings("unchecked")
+    private BatchResult runAggregateBatch(
+            Path root,
+            String scopeFilter,
+            String singleDescriptorPath,
+            ExecutionConfig exec,
+            Consumer<Map<String, Object>> onProgress) throws IOException {
         long startNanos = System.nanoTime();
+        Path realRoot = root.toRealPath();
         Path database = ensureDatabase(realRoot);
+
+        Map<String, List<InventoryQueryStorage.ActiveRecord>> grouped =
+                inventory.activeGroupedByScope(database, scopeFilter);
+        var activeByScope = new LinkedHashMap<String, List<Map<String, Object>>>(grouped.size());
+        for (var entry : grouped.entrySet()) {
+            var list = new ArrayList<Map<String, Object>>(entry.getValue().size());
+            for (var rec : entry.getValue()) {
+                var item = new LinkedHashMap<String, Object>();
+                item.put("file", rec.file());
+                item.put("hash", rec.hash());
+                item.put("day", rec.day());
+                item.put("size", rec.size());
+                item.put("mtime_ns", rec.modified());
+                if (rec.sha256() != null) item.put("sha256", rec.sha256());
+                list.add(item);
+            }
+            activeByScope.put(entry.getKey(), list);
+        }
+
+        var payload = new LinkedHashMap<String, Object>();
+        if (scopeFilter != null && !scopeFilter.isBlank()) payload.put("scope_filter", scopeFilter);
+        if (singleDescriptorPath != null && !singleDescriptorPath.isBlank()) {
+            payload.put("descriptor_path", singleDescriptorPath);
+        }
+        payload.put("active_by_scope", activeByScope);
+
+        final Object commitLock = new Object();
+        var aggregated = new ArrayList<PackageResult>();
+        var alreadyReady = new ArrayList<PackageResult>();
+        var fallbackDownloads = new ArrayList<PackageResult>();
+        var errors = new ArrayList<PackageResult>();
+
+        Consumer<Map<String, Object>> consumer = frame -> {
+            synchronized (commitLock) {
+                if ("item_done".equals(frame.get("event"))) {
+                    PackageResult pr = commitAggregateItem(realRoot, database, frame);
+                    switch (pr.status()) {
+                        case AGGREGATED -> aggregated.add(pr);
+                        case ALREADY_READY -> alreadyReady.add(pr);
+                        case FALLBACK_DOWNLOAD -> fallbackDownloads.add(pr);
+                        case ERROR -> errors.add(pr);
+                        default -> {}
+                    }
+                    return;
+                }
+                if (onProgress != null && frame.containsKey("phase")) {
+                    onProgress.accept(frame);
+                }
+            }
+        };
+
+        Map<String, Object> result = router.execute(
+                exec,
+                realRoot,
+                "storage.aggregate_batch",
+                payload,
+                Duration.ofMinutes(60),
+                consumer,
+                this::executeDataSideAggregate);
+
+        int skippedIncomplete = result.get("skipped_incomplete") instanceof Number n ? n.intValue() : 0;
+        int skippedNoArchive = result.get("skipped_no_archive") instanceof Number n ? n.intValue() : 0;
+        return new BatchResult(
+                List.copyOf(aggregated),
+                List.copyOf(alreadyReady),
+                List.copyOf(fallbackDownloads),
+                skippedIncomplete,
+                skippedNoArchive,
+                List.copyOf(errors),
+                elapsedMs(startNanos));
+    }
+
+    @SuppressWarnings("unchecked")
+    private PackageResult commitAggregateItem(Path realRoot, Path database, Map<String, Object> frame) {
+        Status status = Status.valueOf(String.valueOf(frame.get("status")));
+        String scope = Objects.toString(frame.get("scope"), "");
+        String period = Objects.toString(frame.get("period"), "");
+        String descriptorPath = Objects.toString(frame.get("descriptor_path"), "");
+        Map<String, Object> descriptor = frame.get("descriptor") instanceof Map<?, ?> m
+                ? (Map<String, Object>) m : null;
+        Map<String, Object> entry = frame.get("entry") instanceof Map<?, ?> m
+                ? (Map<String, Object>) m : null;
+        List<String> usedChildren = frame.get("used_children") instanceof List<?> raw
+                ? raw.stream().map(String::valueOf).toList() : List.of();
+        String reason = frame.get("reason") instanceof String s ? s : null;
+        long durationMs = frame.get("duration_ms") instanceof Number n ? n.longValue() : 0L;
+
+        if ((status == Status.AGGREGATED || (status == Status.ALREADY_READY && Boolean.TRUE.equals(frame.get("needs_commit"))))
+                && entry != null) {
+            long size = frame.get("size") instanceof Number n ? n.longValue() : -1L;
+            long mtimeNs = frame.get("mtime_ns") instanceof Number n ? n.longValue() : 0L;
+            String method = frame.get("verification_method") instanceof String s ? s : "full";
+            String sha256 = frame.get("sha256") instanceof String s ? s : null;
+            String expectedId = EntryContract.storageId(entry);
+            String supersededHash = frame.get("superseded_hash") instanceof String s ? s : null;
+            String dayKey = frame.get("day_key") instanceof String s ? s : null;
+            try {
+                if (supersededHash != null && !supersededHash.isBlank()
+                        && !supersededHash.equals(expectedId)
+                        && dayKey != null && !dayKey.isBlank()) {
+                    verificationStorage.invalidateActive(database, scope, dayKey, supersededHash);
+                }
+                entry = snapshots.commitDataSideAdopted(realRoot, entry, size, mtimeNs, method, sha256);
+            } catch (IOException | RuntimeException commitErr) {
+                return new PackageResult(
+                        Status.FALLBACK_DOWNLOAD, scope, period, descriptorPath, descriptor, null, usedChildren,
+                        "activation_failed: " + commitErr.getMessage(), durationMs);
+            }
+        }
+        return new PackageResult(status, scope, period, descriptorPath, descriptor, entry, usedChildren, reason, durationMs);
+    }
+
+    /**
+     * Unified data-side archive aggregation handler executed verbatim in BOTH local mode (via
+     * {@link ExecutionRouter}) and remote SSH mode (via {@code DataLocalWorker}).
+     *
+     * <p>Performs descriptor discovery, target cache checks, child discovery, child Parquet footer
+     * verification, single-pass RowGroup concatenation + SHA-256 + BT v1 hashing, and atomic
+     * snapshot/visible installation strictly on the data host. Never touches SQLite.
+     */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> executeDataSideAggregate(
+            Path realRoot,
+            Map<String, Object> payload,
+            int ioConcurrency,
+            Consumer<Map<String, Object>> onProgress) throws IOException {
+        long startNanos = System.nanoTime();
+        String scopeFilter = payload.get("scope_filter") instanceof String s && !s.isBlank() ? s : null;
+        String singleDescriptor = payload.get("descriptor_path") instanceof String s && !s.isBlank() ? s : null;
+        Map<String, List<Map<String, Object>>> activeByScope = payload.get("active_by_scope") instanceof Map<?, ?> m
+                ? (Map<String, List<Map<String, Object>>>) m : Map.of();
+
+        var byScope = new TreeMap<String, List<String>>();
+        if (singleDescriptor != null) {
+            String scope = safeScope(singleDescriptor);
+            byScope.computeIfAbsent(scope, ignored -> new ArrayList<>()).add(singleDescriptor);
+        } else {
+            List<String> allDescriptors = LocalCatalogFiles.paths(realRoot, scopeFilter, ".parquet.json");
+            for (String descriptorPath : allDescriptors) {
+                String period = periodFromDescriptorPath(descriptorPath);
+                if (period.length() != 4 && period.length() != 6) continue;
+                String scope = safeScope(descriptorPath);
+                if (scope.isEmpty()) continue;
+                byScope.computeIfAbsent(scope, ignored -> new ArrayList<>()).add(descriptorPath);
+            }
+        }
+
+        int totalTargets = byScope.values().stream().mapToInt(List::size).sum();
+        int doneTargets = 0;
+        int skippedIncomplete = 0;
+        int skippedNoArchive = 0;
+        int aggregatedCount = 0;
+        int alreadyReadyCount = 0;
+        int fallbackCount = 0;
+        int errorCount = 0;
+
+        for (var entry : byScope.entrySet()) {
+            if (Thread.currentThread().isInterrupted()) break;
+            String scope = entry.getKey();
+            List<String> targets = entry.getValue();
+            // Prioritize year archives (len 4) before month archives (len 6), then chronological order.
+            targets.sort(Comparator
+                    .comparingInt((String p) -> periodFromDescriptorPath(p).length())
+                    .thenComparing(LocalArchiveAggregator::periodFromDescriptorPath));
+            List<Map<String, Object>> scopeActive = activeByScope.getOrDefault(scope, List.of());
+            var activeByFile = new LinkedHashMap<String, Map<String, Object>>(scopeActive.size());
+            for (var rec : scopeActive) {
+                if (rec.get("file") instanceof String f) activeByFile.put(f, rec);
+            }
+
+            var readyYears = new ArrayList<String>();
+            for (String descriptorPath : targets) {
+                if (Thread.currentThread().isInterrupted()) break;
+                String period = periodFromDescriptorPath(descriptorPath);
+                if (singleDescriptor == null && period.length() == 6 && readyYears.contains(period.substring(0, 4))) {
+                    doneTargets++;
+                    continue;
+                }
+                if (onProgress != null) {
+                    var prog = new LinkedHashMap<String, Object>();
+                    prog.put("phase", "aggregating");
+                    prog.put("done", doneTargets);
+                    prog.put("total", totalTargets);
+                    prog.put("percent", totalTargets > 0 ? Math.min(100, (int) Math.round(doneTargets * 100.0 / totalTargets)) : 0);
+                    prog.put("current", descriptorPath);
+                    onProgress.accept(prog);
+                }
+
+                Map<String, Object> item = aggregateSingleDataSide(realRoot, descriptorPath, scopeActive, activeByFile);
+                Status status = Status.valueOf(String.valueOf(item.get("status")));
+                switch (status) {
+                    case AGGREGATED -> {
+                        aggregatedCount++;
+                        if (period.length() == 4) readyYears.add(period);
+                        emitItem(onProgress, item);
+                    }
+                    case ALREADY_READY -> {
+                        alreadyReadyCount++;
+                        if (period.length() == 4) readyYears.add(period);
+                        emitItem(onProgress, item);
+                    }
+                    case FALLBACK_DOWNLOAD -> {
+                        fallbackCount++;
+                        emitItem(onProgress, item);
+                    }
+                    case ERROR -> {
+                        errorCount++;
+                        emitItem(onProgress, item);
+                    }
+                    case SKIPPED_INCOMPLETE -> skippedIncomplete++;
+                    case SKIPPED_NO_ARCHIVE -> skippedNoArchive++;
+                }
+                doneTargets++;
+            }
+        }
+
+        var summary = new LinkedHashMap<String, Object>();
+        summary.put("aggregated_count", aggregatedCount);
+        summary.put("already_ready_count", alreadyReadyCount);
+        summary.put("fallback_count", fallbackCount);
+        summary.put("error_count", errorCount);
+        summary.put("skipped_incomplete", skippedIncomplete);
+        summary.put("skipped_no_archive", skippedNoArchive);
+        summary.put("elapsed_ms", elapsedMs(startNanos));
+        return summary;
+    }
+
+    private static void emitItem(Consumer<Map<String, Object>> onProgress, Map<String, Object> item) {
+        if (onProgress == null) return;
+        var event = new LinkedHashMap<>(item);
+        event.put("event", "item_done");
+        onProgress.accept(event);
+    }
+
+    private Map<String, Object> aggregateSingleDataSide(
+            Path realRoot,
+            String descriptorPath,
+            List<Map<String, Object>> scopeActive,
+            Map<String, Map<String, Object>> activeByFile) {
+        long startNanos = System.nanoTime();
+        String fallbackScope = safeScope(descriptorPath);
+        String fallbackPeriod = periodFromDescriptorPath(descriptorPath);
         Map<String, Object> descriptor;
         try {
             descriptor = catalog.visiblePackage(realRoot, descriptorPath);
         } catch (IOException | IllegalArgumentException bad) {
-            return new PackageResult(Status.ERROR, safeScope(descriptorPath), periodFromDescriptorPath(descriptorPath),
-                    descriptorPath, null, null, List.of(), bad.getMessage(), elapsedMs(startNanos));
+            return aggItem(Status.ERROR, fallbackScope, fallbackPeriod, descriptorPath, null, null,
+                    List.of(), bad.getMessage(), elapsedMs(startNanos));
         }
         if (descriptor == null) {
-            return new PackageResult(Status.SKIPPED_NO_ARCHIVE, safeScope(descriptorPath),
-                    periodFromDescriptorPath(descriptorPath), descriptorPath, null, null, List.of(),
-                    "descriptor_missing", elapsedMs(startNanos));
+            return aggItem(Status.SKIPPED_NO_ARCHIVE, fallbackScope, fallbackPeriod, descriptorPath,
+                    null, null, List.of(), "descriptor_missing", elapsedMs(startNanos));
         }
         String scope = CatalogManifest.requireScope(descriptor);
         String period = (String) descriptor.get("period");
         if (period == null || (period.length() != 4 && period.length() != 6)) {
-            return new PackageResult(Status.SKIPPED_NO_ARCHIVE, scope, Objects.toString(period, ""),
-                    descriptorPath, descriptor, null, List.of(), "not_an_archive", elapsedMs(startNanos));
+            return aggItem(Status.SKIPPED_NO_ARCHIVE, scope, Objects.toString(period, ""), descriptorPath,
+                    descriptor, null, List.of(), "not_an_archive", elapsedMs(startNanos));
         }
 
         String magnet = descriptor.get("magnet") instanceof String m && !m.isBlank() ? m : null;
@@ -343,174 +595,257 @@ public class LocalArchiveAggregator {
         long expectedRows = descriptor.get("rows") instanceof Number n ? n.longValue() : -1L;
         boolean hasMagnet = magnet != null;
         if (!hasMagnet && expectedSha256 == null) {
-            return new PackageResult(Status.SKIPPED_NO_ARCHIVE, scope, period, descriptorPath, descriptor, null,
+            return aggItem(Status.SKIPPED_NO_ARCHIVE, scope, period, descriptorPath, descriptor, null,
                     List.of(), "no_verification_digest", elapsedMs(startNanos));
         }
 
-        // Fast-path: if the target archive itself already exists locally and passes adoption/cache check, do not re-aggregate.
-        var existingAdoption = adoption.adoptPackage(realRoot, descriptorPath);
-        if (existingAdoption.status() == LocalPackageAdoption.Status.CACHED
-                || existingAdoption.status() == LocalPackageAdoption.Status.ADOPTED) {
-            Map<String, Object> readyEntry = LocalPackageAdoption.buildEntry(descriptor, existingAdoption.localHash());
-            return new PackageResult(Status.ALREADY_READY, scope, period, descriptorPath, descriptor, readyEntry,
-                    List.of(), null, elapsedMs(startNanos));
-        }
-
-        TreeMap<String, Long> requiredDays = extractRequiredDays(descriptor);
-        if (requiredDays.isEmpty()) {
-            return new PackageResult(Status.SKIPPED_NO_ARCHIVE, scope, period, descriptorPath, descriptor, null,
-                    List.of(), "no_positive_days", elapsedMs(startNanos));
-        }
-
-        Map<String, Path> localChildren = discoverLocalChildren(realRoot, database, scope, period);
-        if (localChildren.isEmpty()) {
-            return new PackageResult(Status.SKIPPED_INCOMPLETE, scope, period, descriptorPath, descriptor, null,
-                    List.of(), "no_local_children", elapsedMs(startNanos));
-        }
-
-        ChildCover cover = selectChildCover(period, requiredDays, localChildren);
-        if (cover.kind() == CoverKind.INCOMPLETE) {
-            return new PackageResult(Status.SKIPPED_INCOMPLETE, scope, period, descriptorPath, descriptor, null,
-                    List.of(), cover.reason(), elapsedMs(startNanos));
-        }
-        if (cover.kind() == CoverKind.MISMATCH) {
-            return new PackageResult(Status.FALLBACK_DOWNLOAD, scope, period, descriptorPath, descriptor, null,
-                    cover.periods(), cover.reason(), elapsedMs(startNanos));
-        }
-
-        // Parse target identity before heavy disk work.
         String expectedId;
         try {
             expectedId = hasMagnet
                     ? MagnetParser.parse(magnet).identity()
                     : EntryContract.contentIdentity(expectedSha256);
         } catch (IllegalArgumentException badMagnet) {
-            return new PackageResult(Status.ERROR, scope, period, descriptorPath, descriptor, null,
-                    cover.periods(), "invalid_magnet: " + badMagnet.getMessage(), elapsedMs(startNanos));
+            return aggItem(Status.ERROR, scope, period, descriptorPath, descriptor, null,
+                    List.of(), "invalid_magnet: " + badMagnet.getMessage(), elapsedMs(startNanos));
         }
         String btInfoHash = EntryContract.isBtInfoHash(expectedId) ? expectedId : null;
+        var bounds = CatalogManifest.bounds(period);
+        String dayKey = bounds.kind() + ":" + period;
+        String dataRel = (String) descriptor.get("file");
+        Map<String, Object> previousActive = activeByFile.get(dataRel);
 
-        Path stagingRoot = LocalFileEvidence.checked(realRoot, ".state/staging");
-        Files.createDirectories(stagingRoot);
-        Path workDir = Files.createTempDirectory(stagingRoot, "aggregate-");
-        Path stagedFile = workDir.resolve(period + ".parquet");
         try {
-            ParquetConcatenator.ConcatResult concat;
+            // 1. Fast-path: if target archive already exists locally and passes cache or single-pass check, do not re-aggregate.
+            Path visibleTarget = LocalFileEvidence.checked(realRoot, dataRel);
+            var existingStamp = LocalFileEvidence.stamp(visibleTarget);
+            if (existingStamp != null) {
+                long actualSize = existingStamp.get(2).longValue();
+                long actualMtime = existingStamp.get(3).longValue();
+                if (isTargetCacheValid(realRoot, visibleTarget, previousActive, expectedId, expectedSha256,
+                        expectedSize, actualSize, actualMtime, hasMagnet)) {
+                    Map<String, Object> readyEntry = LocalPackageAdoption.buildEntry(descriptor, expectedId);
+                    var item = aggItem(Status.ALREADY_READY, scope, period, descriptorPath, descriptor, readyEntry,
+                            List.of(), null, elapsedMs(startNanos));
+                    item.put("needs_commit", false);
+                    return item;
+                }
+                FileVerificationResult existingCheck = validator.verify(FileVerificationRequest.full(
+                        realRoot, visibleTarget, btInfoHash, expectedSha256,
+                        expectedSize > 0 ? expectedSize : null, hasMagnet));
+                if (existingCheck.valid()) {
+                    Path immutable = LocalFileEvidence.checked(
+                            realRoot, ".state/history/" + expectedId + "/" + visibleTarget.getFileName());
+                    if (!Files.isRegularFile(immutable, LinkOption.NOFOLLOW_LINKS)
+                            || !Files.isSameFile(visibleTarget, immutable)) {
+                        FileOperations.atomicLink(visibleTarget, immutable, false);
+                    }
+                    var afterStamp = LocalFileEvidence.stamp(visibleTarget);
+                    if (afterStamp != null && existingStamp.subList(0, 4).equals(afterStamp.subList(0, 4))) {
+                        Map<String, Object> readyEntry = LocalPackageAdoption.buildEntry(descriptor, expectedId);
+                        var item = aggItem(Status.ALREADY_READY, scope, period, descriptorPath, descriptor, readyEntry,
+                                List.of(), null, elapsedMs(startNanos));
+                        item.put("needs_commit", true);
+                        item.put("size", actualSize);
+                        item.put("mtime_ns", actualMtime);
+                        item.put("day_key", dayKey);
+                        item.put("verification_method", expectedSha256 != null ? "full" : "bt");
+                        if (expectedSha256 != null) item.put("sha256", expectedSha256);
+                        else if (existingCheck.actualSha256() != null) item.put("sha256", existingCheck.actualSha256());
+                        if (previousActive != null && previousActive.get("hash") instanceof String prevHash
+                                && !expectedId.equals(prevHash)) {
+                            item.put("superseded_hash", prevHash);
+                        }
+                        return item;
+                    }
+                }
+            }
+
+            // 2. Discover local children (both active records and direct disk scan) on the data host.
+            TreeMap<String, Long> requiredDays = extractRequiredDays(descriptor);
+            if (requiredDays.isEmpty()) {
+                return aggItem(Status.SKIPPED_NO_ARCHIVE, scope, period, descriptorPath, descriptor, null,
+                        List.of(), "no_positive_days", elapsedMs(startNanos));
+            }
+            Map<String, Path> localChildren = discoverLocalChildrenDataSide(realRoot, scopeActive, scope, period);
+            if (localChildren.isEmpty()) {
+                return aggItem(Status.SKIPPED_INCOMPLETE, scope, period, descriptorPath, descriptor, null,
+                        List.of(), "no_local_children", elapsedMs(startNanos));
+            }
+
+            // 3. Validate child Parquet footers & minute indices locally on data host.
+            ChildCover cover = selectChildCover(period, requiredDays, localChildren);
+            if (cover.kind() == CoverKind.INCOMPLETE) {
+                return aggItem(Status.SKIPPED_INCOMPLETE, scope, period, descriptorPath, descriptor, null,
+                        List.of(), cover.reason(), elapsedMs(startNanos));
+            }
+            if (cover.kind() == CoverKind.MISMATCH) {
+                return aggItem(Status.FALLBACK_DOWNLOAD, scope, period, descriptorPath, descriptor, null,
+                        cover.periods(), cover.reason(), elapsedMs(startNanos));
+            }
+
+            // 4. Losslessly concatenate children on data host while streaming BOTH SHA-256 and BT v1 pieces!
+            Path stagingRoot = LocalFileEvidence.checked(realRoot, ".state/staging");
+            Files.createDirectories(stagingRoot);
+            Path workDir = Files.createTempDirectory(stagingRoot, "aggregate-");
+            Path stagedFile = workDir.resolve(period + ".parquet");
             try {
-                concat = runConcatenation(realRoot, cover.paths(), stagedFile, exec);
-            } catch (IllegalArgumentException | IOException failedConcat) {
-                return new PackageResult(Status.FALLBACK_DOWNLOAD, scope, period, descriptorPath, descriptor, null,
-                        cover.periods(), "concat_failed: " + failedConcat.getMessage(), elapsedMs(startNanos));
-            }
+                ParquetConcatenator.ConcatTorrentResult concat;
+                try {
+                    concat = ParquetConcatenator.concatenateWithTorrent(
+                            cover.paths(), stagedFile, SinglePassTorrentHash.DEFAULT_PIECE_SIZE, "FreeQuantDB");
+                } catch (IllegalArgumentException | IOException failedConcat) {
+                    return aggItem(Status.FALLBACK_DOWNLOAD, scope, period, descriptorPath, descriptor, null,
+                            cover.periods(), "concat_failed: " + failedConcat.getMessage(), elapsedMs(startNanos));
+                }
 
-            // Fast rejection before BT piece hashing when row count, byte length, or streaming SHA-256 differs.
-            if (expectedRows > 0 && concat.rows() != expectedRows) {
-                return new PackageResult(Status.FALLBACK_DOWNLOAD, scope, period, descriptorPath, descriptor, null,
-                        cover.periods(), "rows_mismatch", elapsedMs(startNanos));
-            }
-            if (expectedSize > 0 && concat.sizeBytes() != expectedSize) {
-                return new PackageResult(Status.FALLBACK_DOWNLOAD, scope, period, descriptorPath, descriptor, null,
-                        cover.periods(), "size_mismatch", elapsedMs(startNanos));
-            }
-            if (expectedSha256 != null && !expectedSha256.equalsIgnoreCase(concat.sha256())) {
-                return new PackageResult(Status.FALLBACK_DOWNLOAD, scope, period, descriptorPath, descriptor, null,
-                        cover.periods(), "sha256_mismatch", elapsedMs(startNanos));
-            }
+                if (expectedRows > 0 && concat.rows() != expectedRows) {
+                    return aggItem(Status.FALLBACK_DOWNLOAD, scope, period, descriptorPath, descriptor, null,
+                            cover.periods(), "rows_mismatch", elapsedMs(startNanos));
+                }
+                if (expectedSize > 0 && concat.sizeBytes() != expectedSize) {
+                    return aggItem(Status.FALLBACK_DOWNLOAD, scope, period, descriptorPath, descriptor, null,
+                            cover.periods(), "size_mismatch", elapsedMs(startNanos));
+                }
+                if (expectedSha256 != null && !expectedSha256.equalsIgnoreCase(concat.sha256())) {
+                    return aggItem(Status.FALLBACK_DOWNLOAD, scope, period, descriptorPath, descriptor, null,
+                            cover.periods(), "sha256_mismatch", elapsedMs(startNanos));
+                }
+                if (hasMagnet && !expectedId.equals(concat.infoHash())) {
+                    return aggItem(Status.FALLBACK_DOWNLOAD, scope, period, descriptorPath, descriptor, null,
+                            cover.periods(), "bt_identity_mismatch", elapsedMs(startNanos));
+                }
+                // Validate streamed .btmeta purely in Java before materializing.
+                if (hasMagnet) {
+                    SinglePassTorrentHash.parseAndValidateMeta(
+                            concat.btMetaBytes(), expectedId, stagedFile.getFileName().toString(), concat.sizeBytes());
+                }
 
-            // Independent full SHA-256 + BT v1 info_hash/piece verification + atomic .btmeta creation.
-            FileVerificationResult verified = validator.verify(FileVerificationRequest.full(
-                    realRoot, stagedFile, btInfoHash, expectedSha256,
-                    expectedSize > 0 ? expectedSize : null, hasMagnet));
-            if (!verified.valid()) {
-                return new PackageResult(Status.FALLBACK_DOWNLOAD, scope, period, descriptorPath, descriptor, null,
-                        cover.periods(), verified.reason(), elapsedMs(startNanos));
-            }
+                Map<String, Object> entry = LocalPackageAdoption.buildEntry(descriptor, expectedId);
+                if (entry == null) {
+                    return aggItem(Status.ERROR, scope, period, descriptorPath, descriptor, null,
+                            cover.periods(), "entry_build_failed", elapsedMs(startNanos));
+                }
 
-            Map<String, Object> entry = LocalPackageAdoption.buildEntry(descriptor, expectedId);
-            if (entry == null) {
-                return new PackageResult(Status.ERROR, scope, period, descriptorPath, descriptor, null,
-                        cover.periods(), "entry_build_failed", elapsedMs(startNanos));
-            }
-            var bounds = CatalogManifest.bounds(period);
-            String dayKey = bounds.kind() + ":" + period;
-            var previousActive = inventory.activeForScopeDay(database, scope, dayKey);
-            if (previousActive != null && !expectedId.equals(previousActive.hash())) {
-                verificationStorage.invalidateActive(database, scope, dayKey, previousActive.hash());
-            }
+                // 5. Atomically materialize .btmeta, immutable history snapshot, and visible file on data host.
+                Path immutablePath = LocalFileEvidence.checked(
+                        realRoot, ".state/history/" + expectedId + "/" + stagedFile.getFileName());
+                if (hasMagnet) {
+                    Path metaPath = LocalFileEvidence.checked(
+                            realRoot, ".state/history/" + expectedId + "/" + stagedFile.getFileName() + ".btmeta");
+                    FileOperations.writeAtomic(metaPath, concat.btMetaBytes(), false);
+                }
+                FileOperations.atomicLink(stagedFile, immutablePath, false);
+                FileOperations.atomicLink(immutablePath, visibleTarget, false);
 
-            String verificationMethod = expectedSha256 != null ? "full" : "bt";
-            snapshots.acceptAdopted(
-                    realRoot, entry, stagedFile, concat.sizeBytes(), hasMagnet, verificationMethod, concat.sha256());
+                var installedStamp = LocalFileEvidence.stamp(visibleTarget);
+                if (installedStamp == null || installedStamp.get(2).longValue() != concat.sizeBytes()) {
+                    throw new IOException("Installed archive file size mismatch after atomic link");
+                }
 
-            return new PackageResult(Status.AGGREGATED, scope, period, descriptorPath, descriptor, entry,
-                    cover.periods(), null, elapsedMs(startNanos));
-        } catch (IllegalArgumentException | IOException installError) {
-            return new PackageResult(Status.FALLBACK_DOWNLOAD, scope, period, descriptorPath, descriptor, null,
-                    cover.periods(), "activation_failed: " + installError.getMessage(), elapsedMs(startNanos));
-        } finally {
-            deleteQuietly(workDir);
+                var item = aggItem(Status.AGGREGATED, scope, period, descriptorPath, descriptor, entry,
+                        cover.periods(), null, elapsedMs(startNanos));
+                item.put("size", concat.sizeBytes());
+                item.put("mtime_ns", installedStamp.get(3).longValue());
+                item.put("day_key", dayKey);
+                item.put("verification_method", expectedSha256 != null ? "full" : "bt");
+                item.put("sha256", concat.sha256());
+                if (previousActive != null && previousActive.get("hash") instanceof String prevHash
+                        && !expectedId.equals(prevHash)) {
+                    item.put("superseded_hash", prevHash);
+                }
+                return item;
+            } finally {
+                deleteQuietly(workDir);
+            }
+        } catch (IOException | RuntimeException installError) {
+            return aggItem(Status.FALLBACK_DOWNLOAD, scope, period, descriptorPath, descriptor, null,
+                    List.of(), "activation_failed: " + installError.getMessage(), elapsedMs(startNanos));
         }
     }
 
-    private ParquetConcatenator.ConcatResult runConcatenation(
-            Path realRoot, List<Path> inputs, Path stagedFile, ExecutionConfig exec) throws IOException {
-        if (exec != null && exec.isSsh()) {
-            List<String> relInputs = new ArrayList<>(inputs.size());
-            boolean allRelative = true;
-            for (Path input : inputs) {
-                Path normalized = input.toAbsolutePath().normalize();
-                if (!normalized.startsWith(realRoot)) {
-                    allRelative = false;
-                    break;
-                }
-                relInputs.add(realRoot.relativize(normalized).toString().replace('\\', '/'));
-            }
-            Path normalizedOut = stagedFile.toAbsolutePath().normalize();
-            if (allRelative && normalizedOut.startsWith(realRoot)) {
-                String relOutput = realRoot.relativize(normalizedOut).toString().replace('\\', '/');
-                var payload = new LinkedHashMap<String, Object>();
-                payload.put("inputs", relInputs);
-                payload.put("output", relOutput);
-                String rootId = ExecutionRouter.readRootId(realRoot);
-                if (rootId != null) payload.put("expected_root_id", rootId);
-                Map<String, Object> remote = router.executeRemote(
-                        exec, "storage.concatenate", payload, Duration.ofMinutes(30), null);
-                return new ParquetConcatenator.ConcatResult(
-                        ((Number) remote.get("rows")).longValue(),
-                        ((Number) remote.get("row_groups")).intValue(),
-                        ((Number) remote.get("size_bytes")).longValue(),
-                        String.valueOf(remote.get("sha256")));
-            }
+    private static boolean isTargetCacheValid(
+            Path realRoot,
+            Path visible,
+            Map<String, Object> active,
+            String expectedId,
+            String expectedSha256,
+            long expectedSize,
+            long actualSize,
+            long actualMtime,
+            boolean hasMagnet) throws IOException {
+        if (active == null) return false;
+        if (!expectedId.equals(active.get("hash"))) return false;
+        String activeSha = active.get("sha256") instanceof String s ? s : null;
+        if (expectedSha256 != null && !expectedSha256.equalsIgnoreCase(activeSha)) return false;
+        if (expectedSize > 0 && expectedSize != actualSize) return false;
+        long activeSize = active.get("size") instanceof Number n ? n.longValue() : -1L;
+        long activeMtime = active.get("mtime_ns") instanceof Number n ? n.longValue() : Long.MIN_VALUE;
+        if (activeSize != actualSize || !LocalFileEvidence.sameMtime(activeMtime, actualMtime)) return false;
+        Path immutable = LocalFileEvidence.checked(
+                realRoot, ".state/history/" + expectedId + "/" + visible.getFileName());
+        var immutableStamp = LocalFileEvidence.stamp(immutable);
+        if (immutableStamp == null
+                || immutableStamp.get(2).longValue() != actualSize
+                || !LocalFileEvidence.sameMtime(immutableStamp.get(3).longValue(), actualMtime)) {
+            return false;
         }
-        return ParquetConcatenator.concatenate(inputs, stagedFile);
+        if (hasMagnet) {
+            Path meta = LocalFileEvidence.checked(
+                    realRoot, ".state/history/" + expectedId + "/" + visible.getFileName() + ".btmeta");
+            if (!Files.isRegularFile(meta, LinkOption.NOFOLLOW_LINKS)) return false;
+        }
+        return true;
+    }
+
+    private static Map<String, Object> aggItem(
+            Status status,
+            String scope,
+            String period,
+            String descriptorPath,
+            Map<String, Object> descriptor,
+            Map<String, Object> entry,
+            List<String> usedChildren,
+            String reason,
+            long durationMs) {
+        var map = new LinkedHashMap<String, Object>();
+        map.put("status", status.name());
+        map.put("scope", scope);
+        map.put("period", period);
+        map.put("descriptor_path", descriptorPath);
+        if (descriptor != null) map.put("descriptor", descriptor);
+        if (entry != null) map.put("entry", entry);
+        map.put("used_children", usedChildren);
+        if (reason != null) map.put("reason", reason);
+        map.put("duration_ms", durationMs);
+        return map;
     }
 
     /**
      * Discover all strictly covered child Parquet files for {@code (scope, parentPeriod)} from
-     * both SQLite {@code active} records and on-disk {@code data/<scope>/} directories.
+     * both active records and on-disk {@code data/<scope>/} directories strictly on the data host.
      */
-    Map<String, Path> discoverLocalChildren(Path realRoot, Path database, String scope, String parentPeriod)
+    private static Map<String, Path> discoverLocalChildrenDataSide(
+            Path realRoot, List<Map<String, Object>> scopeActive, String scope, String parentPeriod)
             throws IOException {
         var found = new TreeMap<String, Path>();
-
-        // 1. SQLite active records (handles files whose catalog descriptors were replaced by parent archive).
-        var active = inventory.activeByScope(database, scope);
-        for (var record : active.values()) {
-            String childPeriod = periodFromDataRel(record.file());
+        for (var record : scopeActive) {
+            String fileRel = record.get("file") instanceof String f ? f : null;
+            String hash = record.get("hash") instanceof String h ? h : null;
+            String childPeriod = periodFromDataRel(fileRel);
             if (!isStrictlyCoveredChildPeriod(parentPeriod, childPeriod)) continue;
-            Path visible = LocalFileEvidence.checked(realRoot, record.file());
+            Path visible = LocalFileEvidence.checked(realRoot, fileRel);
             if (Files.isRegularFile(visible, LinkOption.NOFOLLOW_LINKS)) {
                 found.put(childPeriod, visible);
                 continue;
             }
-            Path immutable = LocalFileEvidence.checked(
-                    realRoot, ".state/history/" + record.hash() + "/" + visible.getFileName());
-            if (Files.isRegularFile(immutable, LinkOption.NOFOLLOW_LINKS)) {
-                found.put(childPeriod, immutable);
+            if (hash != null && !hash.isBlank()) {
+                Path immutable = LocalFileEvidence.checked(
+                        realRoot, ".state/history/" + hash + "/" + visible.getFileName());
+                if (Files.isRegularFile(immutable, LinkOption.NOFOLLOW_LINKS)) {
+                    found.put(childPeriod, immutable);
+                }
             }
         }
-
-        // 2. Direct disk scan under data/<scope>/<YYYY>[/<MM>] (recovers files even when SQLite was rebuilt).
         for (Path diskFile : findDiskChildFiles(realRoot, scope, parentPeriod)) {
             String name = diskFile.getFileName().toString();
             String childPeriod = name.substring(0, name.length() - ".parquet".length());
@@ -583,7 +918,6 @@ public class LocalArchiveAggregator {
         if (parentPeriod.length() == 6) {
             return selectMonthCover(requiredDays, localChildren);
         }
-        // Year target: group positive days by YYYYMM, preferring a valid month file over daily files per month.
         var daysByMonth = new TreeMap<String, TreeMap<String, Long>>();
         for (var entry : requiredDays.entrySet()) {
             String ym = entry.getKey().substring(0, 7).replace("-", "");
@@ -605,14 +939,12 @@ public class LocalArchiveAggregator {
                     selectedPeriods.add(ym);
                     continue;
                 }
-                // Month file exists locally but failed check; see if valid daily files cover this month instead.
                 ChildCover dayFallback = selectMonthCover(monthDays, localChildren);
                 if (dayFallback.kind() == CoverKind.READY) {
                     selectedPaths.addAll(dayFallback.paths());
                     selectedPeriods.addAll(dayFallback.periods());
                     continue;
                 }
-                // Complete local coverage exists for this month, just mismatched/corrupt.
                 if (mismatchReason == null) mismatchReason = check;
                 selectedPeriods.add(ym);
                 continue;
@@ -706,7 +1038,6 @@ public class LocalArchiveAggregator {
         return rows;
     }
 
-    @SuppressWarnings("unchecked")
     private static TreeMap<String, Long> extractRequiredDays(Map<String, Object> descriptor) {
         var result = new TreeMap<String, Long>();
         if (descriptor.get("daily_rows") instanceof Map<?, ?> raw) {

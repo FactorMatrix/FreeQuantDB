@@ -184,7 +184,8 @@ public class CatalogInspection {
             Map<?, ?> body = args.get("body") instanceof Map<?, ?> m ? m : Map.of();
             String scopeFilter = body.get("scope") instanceof String s && !s.isBlank() ? s.trim() : null;
             Set<String> granularities = parseGranularities(body);
-            var adopted = adoption.adoptAll(rootPath, null, scopeFilter, granularities,
+            ExecutionConfig exec = args.get("execution_config") instanceof ExecutionConfig cfg ? cfg : null;
+            var adopted = adoption.adoptAll(rootPath, null, scopeFilter, granularities, exec,
                     onProgress == null ? null : p -> onProgress.accept(p.toMap()));
             boolean mutated = adopted.changed();
             int cleanedChildren = 0;
@@ -195,24 +196,17 @@ public class CatalogInspection {
                     && (granularities == null || granularities.contains("month") || granularities.contains("year"));
             if (runAggregation) {
                 if (onProgress != null) onProgress.accept(Map.of("phase", "aggregating"));
-                ExecutionConfig exec = args.get("execution_config") instanceof ExecutionConfig cfg ? cfg : null;
                 var agg = singleScope
-                        ? aggregator.aggregateScope(rootPath, scopeFilter, exec)
-                        : aggregator.aggregateAll(rootPath, exec);
+                        ? aggregator.aggregateScope(rootPath, scopeFilter, exec, onProgress)
+                        : aggregator.aggregateAll(rootPath, exec, onProgress);
                 if (agg.changed()) mutated = true;
                 String sessionId = resolveSessionId(args);
                 if (redundantCleanup != null) {
                     var parents = agg.activeParentEntries();
-                    for (int i = 0; i < parents.size(); i++) {
-                        if (onProgress != null) {
-                            int pct = parents.isEmpty() ? 100 : (int) Math.round(i * 100.0 / parents.size());
-                            onProgress.accept(Map.of("phase", "cleaning", "done", i, "total", parents.size(), "percent", pct));
-                        }
-                        var cleanup = redundantCleanup.cleanupCoveredChildren(rootPath, sessionId, parents.get(i));
-                        if (cleanup.cleaned()) {
-                            cleanedChildren += cleanup.removedTracked() + cleanup.removedOrphans();
-                            mutated = true;
-                        }
+                    int removed = redundantCleanup.cleanupCoveredChildrenBatch(rootPath, sessionId, parents, onProgress);
+                    if (removed > 0) {
+                        cleanedChildren += removed;
+                        mutated = true;
                     }
                 }
                 List<Map<String, Object>> fallback = agg.fallbackDescriptors();
@@ -301,7 +295,6 @@ public class CatalogInspection {
         options.remove("_session_supplier");
         options.remove("_on_inventory_mutated");
         options.remove("_on_authorize");
-        options.remove("_progress_consumer");
         options.put("include_file_stat", true);
         var result = new LinkedHashMap<>(scanner.scan(options));
         var packages = objects(result, "packages");
@@ -337,7 +330,8 @@ public class CatalogInspection {
             var previous = active.get(row.get("file"));
             boolean same = previous != null && previous.size() == 3 && stat instanceof List<?> stamp && stamp.size() == 2
                     && CatalogPresentation.number(object(row, "observed"), "rows") > 0
-                    && sameNumber(stamp.get(0), previous.get(1)) && sameNumber(stamp.get(1), previous.get(2));
+                    && sameNumber(stamp.get(0), previous.get(1))
+                    && LocalFileEvidence.sameMtimeValues(stamp.get(1), previous.get(2));
             var evidence = new LinkedHashMap<>(row);
             evidence.put("local_hash", previous == null ? null : previous.get(0));
             evidence.put("same_file", same);

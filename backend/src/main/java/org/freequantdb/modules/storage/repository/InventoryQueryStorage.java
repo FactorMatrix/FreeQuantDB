@@ -75,11 +75,20 @@ public class InventoryQueryStorage implements InventoryReadApi, ValidationInvent
         });
     }
 
+    /** Batch lookup of all active verification records across all scopes, keyed by canonical file path. */
+    public Map<String, ActiveRecord> activeAll(Path database) {
+        return activeByOptionalScope(database, null);
+    }
+
     /** Batch lookup of all active verification records for one scope, keyed by canonical file path. */
     public Map<String, ActiveRecord> activeByScope(Path database, String scope) {
+        return activeByOptionalScope(database, scope);
+    }
+
+    private Map<String, ActiveRecord> activeByOptionalScope(Path database, String scope) {
         return SqliteAccess.transaction(database.toString(), true, connection -> {
             var result = new LinkedHashMap<String, ActiveRecord>();
-            try (var statement = connection.prepareStatement("""
+            String sql = """
                     SELECT a.hash, a.day, a.size, a.mtime_ns, json_extract(e.body, '$.file'),
                            CASE WHEN b.hash IS NULL THEN 'full' ELSE 'bt' END,
                            COALESCE(v.sha256, json_extract(e.body, '$.sha256'))
@@ -87,9 +96,9 @@ public class InventoryQueryStorage implements InventoryReadApi, ValidationInvent
                     JOIN entries e ON e.hash = a.hash
                     LEFT JOIN bt_verified_versions b ON b.hash = a.hash
                     LEFT JOIN verified_versions v ON v.hash = a.hash
-                    WHERE a.scope = ?
-                    """)) {
-                statement.setString(1, scope);
+                    """ + (scope != null && !scope.isBlank() ? " WHERE a.scope = ?" : "");
+            try (var statement = connection.prepareStatement(sql)) {
+                if (scope != null && !scope.isBlank()) statement.setString(1, scope);
                 try (var rows = statement.executeQuery()) {
                     while (rows.next()) {
                         String file = rows.getString(5);
@@ -102,6 +111,43 @@ public class InventoryQueryStorage implements InventoryReadApi, ValidationInvent
                                     file,
                                     rows.getString(6),
                                     rows.getString(7)));
+                        }
+                    }
+                }
+            }
+            return result;
+        });
+    }
+
+    /** Batch lookup of active verification records grouped by canonical scope (for archive aggregation). */
+    public Map<String, List<ActiveRecord>> activeGroupedByScope(Path database, String scopeFilter) {
+        return SqliteAccess.transaction(database.toString(), true, connection -> {
+            var result = new LinkedHashMap<String, List<ActiveRecord>>();
+            String sql = """
+                    SELECT a.scope, a.hash, a.day, a.size, a.mtime_ns, json_extract(e.body, '$.file'),
+                           CASE WHEN b.hash IS NULL THEN 'full' ELSE 'bt' END,
+                           COALESCE(v.sha256, json_extract(e.body, '$.sha256'))
+                    FROM active a
+                    JOIN entries e ON e.hash = a.hash
+                    LEFT JOIN bt_verified_versions b ON b.hash = a.hash
+                    LEFT JOIN verified_versions v ON v.hash = a.hash
+                    """ + (scopeFilter != null && !scopeFilter.isBlank() ? " WHERE a.scope = ?" : "");
+            try (var statement = connection.prepareStatement(sql)) {
+                if (scopeFilter != null && !scopeFilter.isBlank()) statement.setString(1, scopeFilter);
+                try (var rows = statement.executeQuery()) {
+                    while (rows.next()) {
+                        String scope = rows.getString(1);
+                        String file = rows.getString(6);
+                        if (scope != null && file != null && rows.getObject(4) != null && rows.getObject(5) != null) {
+                            result.computeIfAbsent(scope, ignored -> new ArrayList<>())
+                                    .add(new ActiveRecord(
+                                            rows.getString(2),
+                                            rows.getString(3),
+                                            rows.getLong(4),
+                                            rows.getLong(5),
+                                            file,
+                                            rows.getString(7),
+                                            rows.getString(8)));
                         }
                     }
                 }

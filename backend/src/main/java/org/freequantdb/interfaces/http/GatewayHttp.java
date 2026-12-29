@@ -513,8 +513,9 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
             }
             if (path.startsWith("/api/action/")) {
                 String name = path.substring(12);
-                if ("overview_refresh".equals(name) && !body.isEmpty())
-                    throw new IllegalArgumentException("校验本地数据无需额外参数。");
+                if ("overview_refresh".equals(name)
+                        && !Set.of("scope", "granularity", "granularities").containsAll(body.keySet()))
+                    throw new IllegalArgumentException("校验本地数据仅支持 scope、granularity 和 granularities 参数。");
                 Object value = switch (name) {
                     case "gateway_open" -> {
                         boolean isOwner = Boolean.TRUE.equals(request.getAttribute("fqdb.owner"));
