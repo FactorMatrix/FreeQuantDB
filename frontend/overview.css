@@ -376,26 +376,6 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.coverage-row-progress {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 3px;
-}
-.coverage-row-bar {
-  flex: 1 1 auto;
-  min-width: 48px;
-  height: 5px;
-  accent-color: var(--accent, #2563eb);
-  border-radius: 999px;
-}
-.coverage-row-pct {
-  flex-shrink: 0;
-  font-size: 10px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  color: var(--muted);
-}
 .coverage-timeline-group {
   padding: 3px 4px 4px;
   border: 1px solid var(--line);
