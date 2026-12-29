@@ -434,7 +434,13 @@ function progressMessage(base, progress) {
 }
 
 function showSnapshotStatus() {
-  if (!overviewSnapshot || overviewSnapshot.state === "ready" || (state.summary && state.page !== "overview")) {
+  if (!overviewSnapshot || overviewSnapshot.state === "ready") {
+    summaryStatus("");
+  } else if (overviewSnapshot.state === "refreshing") {
+    const base = state.summary ? "正在更新看板数据，当前显示上次结果。" : "正在生成看板数据…";
+    const progress = overviewSnapshot.progress || null;
+    summaryStatus(progressMessage(base, progress), progress);
+  } else if (state.summary && state.page !== "overview") {
     summaryStatus("");
   } else if (overviewSnapshot.state === "failed" || overviewSnapshot.error) {
     summaryStatus(state.summary ? "看板更新失败，当前显示上次结果。" :
