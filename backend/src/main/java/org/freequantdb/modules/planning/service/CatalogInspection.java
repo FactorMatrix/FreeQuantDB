@@ -167,23 +167,39 @@ public class CatalogInspection {
         return cache == null ? load.read() : cache.read(name,load);
     }
 
+    public Map<String, Object> activeAdoptionProgress() {
+        var progress = adoption == null ? null : adoption.activeProgress();
+        return progress == null ? null : progress.toMap();
+    }
+
     @SuppressWarnings("unchecked")
     public Map<String,Object> buildOverview(Map<String,Object> args) throws IOException {
+        java.util.function.Consumer<Map<String, Object>> onProgress =
+                args.get("_progress_consumer") instanceof java.util.function.Consumer<?> c
+                        ? (java.util.function.Consumer<Map<String, Object>>) c
+                        : null;
         Map<String, Object> aggregationSummary = null;
         if (Boolean.TRUE.equals(args.get("adopt")) && adoption != null) {
             Path rootPath = Path.of((String) args.get("root"));
-            var adopted = adoption.adoptAll(rootPath, null);
+            var adopted = adoption.adoptAll(rootPath, null,
+                    onProgress == null ? null : p -> onProgress.accept(p.toMap()));
             boolean mutated = adopted.changed();
             int cleanedChildren = 0;
             List<String> fallbackTaskIds = List.of();
             if (aggregator != null) {
+                if (onProgress != null) onProgress.accept(Map.of("phase", "aggregating"));
                 ExecutionConfig exec = args.get("execution_config") instanceof ExecutionConfig cfg ? cfg : null;
                 var agg = aggregator.aggregateAll(rootPath, exec);
                 if (agg.changed()) mutated = true;
                 String sessionId = resolveSessionId(args);
                 if (redundantCleanup != null) {
-                    for (var parentEntry : agg.activeParentEntries()) {
-                        var cleanup = redundantCleanup.cleanupCoveredChildren(rootPath, sessionId, parentEntry);
+                    var parents = agg.activeParentEntries();
+                    for (int i = 0; i < parents.size(); i++) {
+                        if (onProgress != null) {
+                            int pct = parents.isEmpty() ? 100 : (int) Math.round(i * 100.0 / parents.size());
+                            onProgress.accept(Map.of("phase", "cleaning", "done", i, "total", parents.size(), "percent", pct));
+                        }
+                        var cleanup = redundantCleanup.cleanupCoveredChildren(rootPath, sessionId, parents.get(i));
                         if (cleanup.cleaned()) {
                             cleanedChildren += cleanup.removedTracked() + cleanup.removedOrphans();
                             mutated = true;
@@ -209,6 +225,7 @@ public class CatalogInspection {
                 callback.run();
             }
         }
+        if (onProgress != null) onProgress.accept(Map.of("phase", "scanning"));
         var cache = workspace(args);
         long version = cache == null ? 0 : cache.generation();
         var inspected = inspect(args);
@@ -260,6 +277,7 @@ public class CatalogInspection {
         options.remove("_session_supplier");
         options.remove("_on_inventory_mutated");
         options.remove("_on_authorize");
+        options.remove("_progress_consumer");
         options.put("include_file_stat", true);
         var result = new LinkedHashMap<>(scanner.scan(options));
         var packages = objects(result, "packages");

@@ -375,10 +375,62 @@ function acceptSummary(data) {
     .reduce((n, [, v]) => n + v, 0);
   workbench.runningTasks = running;
 }
-function summaryStatus(message) {
+function summaryStatus(message, progress = null) {
   const notice = $("#summary-status");
-  if (notice.textContent !== message) notice.textContent = message;
-  notice.hidden = !message;
+  if (!message) {
+    notice.hidden = true;
+    notice.textContent = "";
+    notice.classList.remove("summary-status-progress");
+    return;
+  }
+  notice.hidden = false;
+  if (!progress) {
+    notice.classList.remove("summary-status-progress");
+    if (notice.textContent !== message) notice.textContent = message;
+    return;
+  }
+  notice.classList.add("summary-status-progress");
+  const total = Number(progress.total || 0);
+  const done = Number(progress.done || 0);
+  const percent = total > 0 ? Math.min(100, Math.max(0, Number(progress.percent ?? Math.round((done * 100) / total)))) : null;
+  let textEl = notice.querySelector(".summary-progress-text");
+  let barEl = notice.querySelector(".summary-progress-bar");
+  let metaEl = notice.querySelector(".summary-progress-meta");
+  if (!textEl || !barEl || !metaEl) {
+    notice.textContent = "";
+    const row = document.createElement("div");
+    row.className = "summary-progress-row";
+    textEl = document.createElement("span");
+    textEl.className = "summary-progress-text";
+    metaEl = document.createElement("span");
+    metaEl.className = "summary-progress-meta";
+    row.append(textEl, metaEl);
+    barEl = document.createElement("progress");
+    barEl.className = "summary-progress-bar";
+    barEl.max = 100;
+    notice.append(row, barEl);
+  }
+  textEl.textContent = message;
+  if (percent === null) {
+    barEl.removeAttribute("value");
+    metaEl.textContent = "";
+  } else {
+    barEl.value = percent;
+    metaEl.textContent = `${done} / ${total} (${percent}%)`;
+  }
+}
+
+function progressMessage(base, progress) {
+  if (!progress) return base;
+  const phase = progress.phase;
+  if (phase === "adopting") {
+    const file = progress.current ? ` · ${progress.current}` : "";
+    return `正在校验本地数据${file}`;
+  }
+  if (phase === "aggregating") return "正在检查并自动聚合本地归档包…";
+  if (phase === "cleaning") return "正在清理已被覆盖的冗余旧包…";
+  if (phase === "scanning") return "正在汇总看板目录状态…";
+  return base;
 }
 
 function showSnapshotStatus() {
@@ -388,7 +440,9 @@ function showSnapshotStatus() {
     summaryStatus(state.summary ? "看板更新失败，当前显示上次结果。" :
       overviewSnapshot.error || "无法生成看板数据。可点击「校验本地数据」重试。");
   } else {
-    summaryStatus(state.summary ? "正在更新看板数据，当前显示上次结果。" : "正在生成看板数据…");
+    const base = state.summary ? "正在更新看板数据，当前显示上次结果。" : "正在生成看板数据…";
+    const progress = overviewSnapshot.progress || null;
+    summaryStatus(progressMessage(base, progress), progress);
   }
 }
 

@@ -60,7 +60,7 @@ public final class OverviewSnapshot {
                     var request = new LinkedHashMap<>(options);
                     request.put("today", LocalDate.now().toString());
                     return catalog.buildOverview(request);
-                });
+                }, catalog::activeAdoptionProgress);
             });
         }
     }
@@ -85,16 +85,24 @@ public final class OverviewSnapshot {
         private final ObjectMapper json;
         private final Executor reader;
         private final Build build;
+        private final java.util.function.Supplier<Map<String, Object>> fallbackProgress;
         private Map<String,Object> saved = Map.of(), latest = Map.of(), adoptCallbacks = Map.of();
+        private volatile Map<String,Object> progress;
         private boolean closed, running, adoptPending;
         private long requested, active, completed, refreshAt;
         private String error;
 
         Snapshot(WorkerRoot guard, ObjectMapper json, Executor reader, Build build) {
+            this(guard, json, reader, build, () -> null);
+        }
+
+        Snapshot(WorkerRoot guard, ObjectMapper json, Executor reader, Build build,
+                 java.util.function.Supplier<Map<String, Object>> fallbackProgress) {
             this.guard = guard;
             this.json = json;
             this.reader = reader;
             this.build = build;
+            this.fallbackProgress = fallbackProgress == null ? () -> null : fallbackProgress;
             try {
                 file = LocalFileEvidence.checked(guard.checked(), ".state/state/dashboard-overview.json");
             } catch (IOException e) { throw new IllegalArgumentException("Cannot locate the overview cache", e); }
@@ -127,10 +135,12 @@ public final class OverviewSnapshot {
                 }
             }
             var status = new LinkedHashMap<String,Object>();
+            var activeProgress = progress != null ? progress : fallbackProgress.get();
             status.put("state", running ? "refreshing" : error == null ? "ready" : "failed");
             status.put("generation", saved.get("generation"));
             status.put("request", requested); status.put("completed", completed);
             status.put("updated_at", saved.get("updated_at")); status.put("error", error);
+            if (activeProgress != null) status.put("progress", activeProgress);
             if (!includeSummary) return status;
             var result = new LinkedHashMap<String,Object>();
             result.put("summary", saved.get("summary")); result.put("status", status);
@@ -159,6 +169,11 @@ public final class OverviewSnapshot {
                     var copy = new LinkedHashMap<>(args);
                     copy.put("adopt", true);
                     copy.putAll(callbacks);
+                    copy.put("_progress_consumer", (java.util.function.Consumer<Map<String, Object>>) p -> progress = p);
+                    args = copy;
+                } else {
+                    var copy = new LinkedHashMap<>(args);
+                    copy.put("_progress_consumer", (java.util.function.Consumer<Map<String, Object>>) p -> progress = p);
                     args = copy;
                 }
                 Map<String,Object> next = null;
@@ -172,6 +187,8 @@ public final class OverviewSnapshot {
                 } catch (Exception e) {
                     problem = "读取数据目录失败，请重试校验本地数据。";
                     System.err.println("Could not refresh dashboard overview: " + e.getMessage());
+                } finally {
+                    progress = null;
                 }
                 if (next != null) {
                     try {

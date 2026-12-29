@@ -76,7 +76,27 @@ public class LocalPackageAdoption {
     /** Coalesce concurrent adoption attempts for the same (root, descriptorPath) into one check. */
     private final ConcurrentHashMap<String, CompletableFuture<PackageOutcome>> inFlight = new ConcurrentHashMap<>();
 
+    public record Progress(String phase, int done, int total, String current, int adopted, int cached) {
+        public Map<String, Object> toMap() {
+            int percent = total > 0 ? Math.min(100, (int) Math.round(done * 100.0 / total)) : 0;
+            var map = new LinkedHashMap<String, Object>();
+            map.put("phase", phase);
+            map.put("done", done);
+            map.put("total", total);
+            map.put("percent", percent);
+            if (current != null && !current.isBlank()) map.put("current", current);
+            map.put("adopted", adopted);
+            map.put("cached", cached);
+            return map;
+        }
+    }
+
     private final AtomicLong cacheHits = new AtomicLong();
+    private volatile Progress activeProgress;
+
+    public Progress activeProgress() {
+        return activeProgress;
+    }
 
     public LocalPackageAdoption(
             LocalCatalogFiles catalog,
@@ -157,6 +177,13 @@ public class LocalPackageAdoption {
      * snapshot evidence are skipped via stat-only cache hits with zero payload reads.
      */
     public BatchResult adoptAll(Path root, Predicate<Map<String, Object>> entryFilter) throws IOException {
+        return adoptAll(root, entryFilter, null);
+    }
+
+    public BatchResult adoptAll(
+            Path root,
+            Predicate<Map<String, Object>> entryFilter,
+            java.util.function.Consumer<Progress> onProgress) throws IOException {
         long startNanos = System.nanoTime();
         Path realRoot = root.toRealPath();
         Path database = ensureDatabase(realRoot);
@@ -164,54 +191,71 @@ public class LocalPackageAdoption {
         @SuppressWarnings("unchecked")
         var activeFiles = (Map<String, List<?>>) inventory.inventoryActiveFiles(Map.of("path", database.toString()));
         int adopted = 0, cached = 0, missing = 0, skipped = 0, invalidated = 0;
+        int total = descriptors.size();
+        int done = 0;
         var failures = new ArrayList<PackageOutcome>();
-        for (String descriptorPath : descriptors) {
-            if (Thread.currentThread().isInterrupted()) break;
-            String dataRel = "data/" + descriptorPath.substring(0, descriptorPath.length() - 5);
-            Path data = LocalFileEvidence.checked(realRoot, dataRel);
-            boolean exists = Files.isRegularFile(data, LinkOption.NOFOLLOW_LINKS);
-            var activeTuple = activeFiles.get(dataRel);
-            if (!exists) {
-                if (activeTuple != null) {
-                    var outcome = adoptPackage(realRoot, descriptorPath);
-                    if (outcome.status() == Status.MISSING) invalidated++;
-                }
-                missing++;
-                continue;
-            }
-            if (entryFilter != null) {
-                Map<String, Object> descriptor;
-                try {
-                    descriptor = catalog.visiblePackage(realRoot, descriptorPath);
-                } catch (IOException | IllegalArgumentException e) {
-                    failures.add(new PackageOutcome(Status.INVALID, safeScope(descriptorPath), descriptorPath,
-                            periodFromDescriptorPath(descriptorPath), null, null, "data_invalid", e.getMessage(), 0));
-                    continue;
-                }
-                if (descriptor == null) {
-                    skipped++;
-                    continue;
-                }
-                var candidate = buildEntry(descriptor);
-                if (candidate == null || !entryFilter.test(candidate)) {
-                    skipped++;
-                    continue;
-                }
-            }
-            var outcome = adoptPackage(realRoot, descriptorPath);
-            switch (outcome.status()) {
-                case ADOPTED -> adopted++;
-                case CACHED -> cached++;
-                case MISSING -> {
-                    if (activeTuple != null) invalidated++;
+        Progress initial = new Progress("adopting", 0, total, null, 0, 0);
+        activeProgress = initial;
+        if (onProgress != null) onProgress.accept(initial);
+        try {
+            for (String descriptorPath : descriptors) {
+                if (Thread.currentThread().isInterrupted()) break;
+                Progress step = new Progress("adopting", done, total, descriptorPath, adopted, cached);
+                activeProgress = step;
+                if (onProgress != null) onProgress.accept(step);
+                String dataRel = "data/" + descriptorPath.substring(0, descriptorPath.length() - 5);
+                Path data = LocalFileEvidence.checked(realRoot, dataRel);
+                boolean exists = Files.isRegularFile(data, LinkOption.NOFOLLOW_LINKS);
+                var activeTuple = activeFiles.get(dataRel);
+                if (!exists) {
+                    if (activeTuple != null) {
+                        var outcome = adoptPackage(realRoot, descriptorPath);
+                        if (outcome.status() == Status.MISSING) invalidated++;
+                    }
                     missing++;
+                    done++;
+                    continue;
                 }
-                case SKIPPED -> skipped++;
-                case INVALID -> {
-                    if (activeTuple != null) invalidated++;
-                    failures.add(outcome);
+                if (entryFilter != null) {
+                    Map<String, Object> descriptor;
+                    try {
+                        descriptor = catalog.visiblePackage(realRoot, descriptorPath);
+                    } catch (IOException | IllegalArgumentException e) {
+                        failures.add(new PackageOutcome(Status.INVALID, safeScope(descriptorPath), descriptorPath,
+                                periodFromDescriptorPath(descriptorPath), null, null, "data_invalid", e.getMessage(), 0));
+                        done++;
+                        continue;
+                    }
+                    if (descriptor == null) {
+                        skipped++;
+                        done++;
+                        continue;
+                    }
+                    var candidate = buildEntry(descriptor);
+                    if (candidate == null || !entryFilter.test(candidate)) {
+                        skipped++;
+                        done++;
+                        continue;
+                    }
                 }
+                var outcome = adoptPackage(realRoot, descriptorPath);
+                switch (outcome.status()) {
+                    case ADOPTED -> adopted++;
+                    case CACHED -> cached++;
+                    case MISSING -> {
+                        if (activeTuple != null) invalidated++;
+                        missing++;
+                    }
+                    case SKIPPED -> skipped++;
+                    case INVALID -> {
+                        if (activeTuple != null) invalidated++;
+                        failures.add(outcome);
+                    }
+                }
+                done++;
             }
+        } finally {
+            activeProgress = null;
         }
         return new BatchResult(adopted, cached, missing, skipped, invalidated, List.copyOf(failures), elapsedMs(startNanos));
     }
