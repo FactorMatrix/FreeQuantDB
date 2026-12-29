@@ -11,7 +11,7 @@ import pytest
 from fqdb.bt.java_engine import JavaEngine
 from fqdb.bt.listen import discovery_settings
 from fqdb.bt.torrents import create_metadata
-from gateway_helpers import loopback_config
+from gateway_helpers import loopback_config, wait_for
 
 
 @pytest.mark.parametrize(
@@ -98,8 +98,14 @@ def test_native_peer_introduces_both_endpoints_over_bep55(data_root):
         torrent.write_bytes(metadata)
         # An explicit loopback tracker keeps both implementations offline.
         magnet = f"magnet:?xt=urn:btih:{identity}&tr={quote('http://127.0.0.1:1/announce', safe='')}"
-        engine.add(identity, torrent, data_root, magnet=magnet)
+        handle = engine.add(identity, torrent, data_root, magnet=magnet)
 
+        def seed_ready():
+            engine.poll()
+            return handle.status().is_seeding
+
+        # Libtorrent checks the local file asynchronously before accepting peers.
+        wait_for(seed_ready, timeout=30)
         port = engine.session.listen_port()
         with (
             _peer(port, identity, b"a" * 20) as (peer_a, stream_a, extensions),
