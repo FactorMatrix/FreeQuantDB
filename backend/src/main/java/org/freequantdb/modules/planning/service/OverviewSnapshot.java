@@ -143,7 +143,13 @@ public final class OverviewSnapshot {
             status.put("generation", saved.get("generation"));
             status.put("request", requested); status.put("completed", completed);
             status.put("updated_at", saved.get("updated_at")); status.put("error", error);
-            if (activeProgress != null) status.put("progress", activeProgress);
+            if (activeProgress != null) {
+                var enriched = new LinkedHashMap<>(activeProgress);
+                if (running && adoptPending && active != requested) {
+                    enriched.put("queued", true);
+                }
+                status.put("progress", enriched);
+            }
             if (!includeSummary) return status;
             var result = new LinkedHashMap<String,Object>();
             result.put("summary", saved.get("summary")); result.put("status", status);

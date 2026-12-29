@@ -424,14 +424,15 @@ function summaryStatus(message, progress = null) {
 
 function progressMessage(base, progress) {
   if (!progress) return base;
+  const prefix = progress.queued ? "已排队（当前正在运行上一轮校验）· " : "";
   const phase = progress.phase;
   if (phase === "adopting") {
     const file = progress.current ? ` · ${progress.current}` : "";
-    return `正在校验本地数据${file}`;
+    return `${prefix}正在校验本地数据${file}`;
   }
-  if (phase === "aggregating") return "正在检查并自动聚合本地归档包…";
-  if (phase === "cleaning") return "正在清理已被覆盖的冗余旧包…";
-  if (phase === "scanning") return "正在汇总看板目录状态…";
+  if (phase === "aggregating") return `${prefix}正在检查并自动聚合本地归档包…`;
+  if (phase === "cleaning") return `${prefix}正在清理已被覆盖的冗余旧包…`;
+  if (phase === "scanning") return `${prefix}正在汇总看板目录状态…`;
   return base;
 }
 
