@@ -436,6 +436,17 @@ export function bindOverviewCoverage(ctx, root) {
       aria-label="${esc(label)}" title="${esc(label)}">${PIN_ICON_SVG}</button>`;
   }
 
+  function rowProgressMarkup(row) {
+    const published = Number(row.published || 0);
+    const local = Number(row.local || 0);
+    if (published <= 0) return "";
+    const pct = Math.min(100, Math.max(0, Math.round((local * 100) / published)));
+    return `<div class="coverage-row-progress" title="本地 ${num(local)} / 目录 ${num(published)} (${pct}%)">
+      <progress class="coverage-row-bar" max="${published}" value="${local}" aria-label="${esc(scopeLabel(row))} 本地覆盖进度"></progress>
+      <span class="coverage-row-pct">${num(local)}/${num(published)}</span>
+    </div>`;
+  }
+
   function drawMatrix(scope) {
     closePinPopover();
     rangeObserver.disconnect();
@@ -467,6 +478,7 @@ export function bindOverviewCoverage(ctx, root) {
                 ${pinButtonMarkup(row)}
               </div>
               <span class="coverage-row-meta">${esc(row.scope)}</span>
+              ${rowProgressMarkup(row)}
             </div>
           </th>
           ${coverageLevels.map(([level, title]) => timelineCell(row, level, title)).join("")}
@@ -500,6 +512,18 @@ export function bindOverviewCoverage(ctx, root) {
     for (const tr of $$("[data-coverage-row]", matrix)) {
       const row = byScope.get(tr.dataset.coverageRow);
       if (!row) continue;
+      const bar = $(".coverage-row-bar", tr);
+      const pctEl = $(".coverage-row-pct", tr);
+      const wrap = $(".coverage-row-progress", tr);
+      if (bar && pctEl && wrap && row.published > 0) {
+        const local = Number(row.local || 0);
+        const published = Number(row.published || 0);
+        const pct = Math.min(100, Math.max(0, Math.round((local * 100) / published)));
+        bar.max = published;
+        bar.value = local;
+        pctEl.textContent = `${num(local)}/${num(published)}`;
+        wrap.title = `本地 ${num(local)} / 目录 ${num(published)} (${pct}%)`;
+      }
       for (const cell of $$("[data-coverage-level]", tr)) {
         const units = new Map(row.coverage_timeline[cell.dataset.coverageLevel].map((unit) => [unit.period, unit]));
         for (const button of $$("[data-coverage-period]", cell)) {
