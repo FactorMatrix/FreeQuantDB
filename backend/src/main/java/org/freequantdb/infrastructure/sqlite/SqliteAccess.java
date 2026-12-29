@@ -100,14 +100,14 @@ public final class SqliteAccess {
                 long emptyScopes = queryLong(connection,
                         "SELECT COUNT(*) FROM entries WHERE (" + scopeExpr + ") IS NULL OR (" + scopeExpr + ") = ''");
                 if (emptyScopes > 0) {
-                    throw new IllegalStateException("Legacy entries migration aborted: " + emptyScopes + " row(s) resolved to an empty scope");
+                    throw new IllegalArgumentException("Legacy entries migration aborted: " + emptyScopes + " row(s) resolved to an empty scope");
                 }
                 String entryConflict = firstConflict(connection,
                         "SELECT resolved_scope, day, version, COUNT(*) AS cnt FROM ("
                                 + "SELECT (" + scopeExpr + ") AS resolved_scope, day, version FROM entries"
                                 + ") GROUP BY resolved_scope, day, version HAVING cnt > 1 LIMIT 1");
                 if (entryConflict != null) {
-                    throw new IllegalStateException("Legacy entries migration conflict on (scope, day, version): "
+                    throw new IllegalArgumentException("Legacy entries migration conflict on (scope, day, version): "
                             + entryConflict + "; aborted and rolled back to prevent data loss");
                 }
                 statement.execute("DROP TABLE IF EXISTS entries_scope_mig");
@@ -120,7 +120,7 @@ public final class SqliteAccess {
                         + "FROM entries");
                 long afterCount = queryLong(connection, "SELECT COUNT(*) FROM entries_scope_mig");
                 if (afterCount != beforeCount) {
-                    throw new IllegalStateException("Legacy entries migration count mismatch: before="
+                    throw new IllegalArgumentException("Legacy entries migration count mismatch: before="
                             + beforeCount + ", after=" + afterCount);
                 }
                 long verifiedContent = queryLong(connection,
@@ -132,7 +132,7 @@ public final class SqliteAccess {
                                 + "AND (CASE WHEN json_valid(old.body) THEN COALESCE(json_extract(neo.body, '$.info_hash'), '') ELSE '' END) "
                                 + "  = (CASE WHEN json_valid(old.body) THEN COALESCE(json_extract(old.body, '$.info_hash'), '') ELSE '' END)");
                 if (verifiedContent != beforeCount) {
-                    throw new IllegalStateException("Legacy entries migration content verification failed: matched="
+                    throw new IllegalArgumentException("Legacy entries migration content verification failed: matched="
                             + verifiedContent + ", expected=" + beforeCount);
                 }
                 statement.execute("DROP TABLE entries");
@@ -146,14 +146,14 @@ public final class SqliteAccess {
                 long emptyScopes = queryLong(connection,
                         "SELECT COUNT(*) FROM active WHERE (" + scopeExpr + ") IS NULL OR (" + scopeExpr + ") = ''");
                 if (emptyScopes > 0) {
-                    throw new IllegalStateException("Legacy active migration aborted: " + emptyScopes + " row(s) resolved to an empty scope");
+                    throw new IllegalArgumentException("Legacy active migration aborted: " + emptyScopes + " row(s) resolved to an empty scope");
                 }
                 String activeConflict = firstConflict(connection,
                         "SELECT resolved_scope, day, COUNT(*) AS cnt FROM ("
                                 + "SELECT (" + scopeExpr + ") AS resolved_scope, day FROM active"
                                 + ") GROUP BY resolved_scope, day HAVING cnt > 1 LIMIT 1");
                 if (activeConflict != null) {
-                    throw new IllegalStateException("Legacy active migration conflict on (scope, day): "
+                    throw new IllegalArgumentException("Legacy active migration conflict on (scope, day): "
                             + activeConflict + "; aborted and rolled back to prevent data loss");
                 }
                 statement.execute("DROP TABLE IF EXISTS active_scope_mig");
@@ -164,14 +164,14 @@ public final class SqliteAccess {
                         + "FROM active");
                 long afterCount = queryLong(connection, "SELECT COUNT(*) FROM active_scope_mig");
                 if (afterCount != beforeCount) {
-                    throw new IllegalStateException("Legacy active migration count mismatch: before="
+                    throw new IllegalArgumentException("Legacy active migration count mismatch: before="
                             + beforeCount + ", after=" + afterCount);
                 }
                 long brokenRefs = queryLong(connection,
                         "SELECT COUNT(*) FROM active_scope_mig a LEFT JOIN entries e ON e.hash = a.hash "
                                 + "WHERE e.hash IS NULL OR e.scope != a.scope OR e.day != a.day");
                 if (brokenRefs > 0) {
-                    throw new IllegalStateException("Legacy active migration referential integrity check failed: "
+                    throw new IllegalArgumentException("Legacy active migration referential integrity check failed: "
                             + brokenRefs + " active row(s) do not match a valid entries record");
                 }
                 statement.execute("DROP TABLE active");
@@ -183,7 +183,7 @@ public final class SqliteAccess {
                 statement.execute("ALTER TABLE verified_versions ADD COLUMN sha256 TEXT");
                 long afterVerified = queryLong(connection, "SELECT COUNT(*) FROM verified_versions");
                 if (afterVerified != beforeVerified) {
-                    throw new IllegalStateException("verified_versions migration count mismatch: before="
+                    throw new IllegalArgumentException("verified_versions migration count mismatch: before="
                             + beforeVerified + ", after=" + afterVerified);
                 }
             }

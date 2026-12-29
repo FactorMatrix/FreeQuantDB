@@ -203,11 +203,11 @@ public class RegistryStorage implements DatasetRegistryApi {
             for (var child : expanded.entrySet()) {
                 String scope = child.getKey();
                 if (all.containsKey(scope) && !legacy.containsKey(scope)) {
-                    throw new IllegalStateException("Legacy datasets migration conflict: canonical scope "
+                    throw new IllegalArgumentException("Legacy datasets migration conflict: canonical scope "
                             + scope + " already exists alongside legacy parent " + parentId);
                 }
                 if (toInsert.containsKey(scope)) {
-                    throw new IllegalStateException("Legacy datasets migration conflict: duplicate target scope " + scope);
+                    throw new IllegalArgumentException("Legacy datasets migration conflict: duplicate target scope " + scope);
                 }
                 toInsert.put(scope, child.getValue());
                 targets.add(scope);
@@ -257,7 +257,7 @@ public class RegistryStorage implements DatasetRegistryApi {
             afterCount = rs.next() ? rs.getInt(1) : 0;
         }
         if (afterCount != existingNonLegacy + toInsert.size()) {
-            throw new IllegalStateException("Legacy datasets migration count mismatch: expected="
+            throw new IllegalArgumentException("Legacy datasets migration count mismatch: expected="
                     + (existingNonLegacy + toInsert.size()) + ", actual=" + afterCount);
         }
     }
