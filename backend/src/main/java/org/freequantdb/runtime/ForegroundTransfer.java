@@ -242,7 +242,7 @@ public final class ForegroundTransfer {
             var changes = seedingPolicy.settingsFor(request,settings);
             var next = new LinkedHashMap<>(settings);
             next.putAll(changes);
-            var rejected = request.auto() ? List.<Map<String,Object>>of()
+            var rejected = (request.auto() || seeding) ? List.<Map<String,Object>>of()
                     : localPackageAdoption.adoptForSeeding(root.workerRoot().checked(),
                             entry -> SeedingManagement.selected(entry, next));
             var candidate = root.scanSeeds(next);
