@@ -628,6 +628,10 @@ public final class ResidentWorkbench {
         return engine.configure(body);
     }
 
+    public boolean autoSeedEnabled() {
+        return Boolean.TRUE.equals(root.readSettings().get("auto_seed"));
+    }
+
     public String currentVersion() {
         return services.upgradeService().currentVersion();
     }

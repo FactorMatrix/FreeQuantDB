@@ -4,11 +4,15 @@ import org.freequantdb.modules.transfer.service.SeedingManagement;
 
 import org.freequantdb.infrastructure.network.NetworkManagement;
 import org.freequantdb.infrastructure.network.ListenAddress;
+import org.freequantdb.modules.settings.service.RootSettings;
 import org.freequantdb.modules.transfer.dto.ProviderRequest;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -18,6 +22,32 @@ import static org.junit.jupiter.api.Assertions.*;
 class SharingManagementTest {
     private final SeedingManagement seed = new SeedingManagement(new ObjectMapper());
     private final NetworkManagement network = new NetworkManagement(new ObjectMapper());
+
+    @Test
+    void defaultRootSettingsEnableBackgroundSharingWithoutUploadCapAndPreserveUserPreferences(@TempDir Path dir) throws Exception {
+        var mapper = new ObjectMapper();
+        var rootSettings = new RootSettings(mapper);
+        Path fresh = dir.resolve("fresh-config.json");
+        var defaults = rootSettings.readAt(fresh);
+        assertEquals(0, defaults.get("upload_limit"));
+        assertEquals(0, defaults.get("download_limit"));
+        assertEquals(Boolean.TRUE, defaults.get("auto_seed"));
+
+        // Existing users with explicit limits or paused sharing must not be overwritten by new defaults.
+        Path existing = dir.resolve("existing-config.json");
+        Files.writeString(existing, mapper.writeValueAsString(Map.of(
+                "upload_limit", 500_000,
+                "auto_seed", false)));
+        var loaded = rootSettings.readAt(existing);
+        assertEquals(500_000, loaded.get("upload_limit"));
+        assertEquals(Boolean.FALSE, loaded.get("auto_seed"));
+
+        // Updating another key keeps the user's explicit sharing and rate-limit settings intact.
+        var updated = rootSettings.writeAt(existing, Map.of("download_limit", 2_000_000));
+        assertEquals(500_000, updated.get("upload_limit"));
+        assertEquals(2_000_000, updated.get("download_limit"));
+        assertEquals(Boolean.FALSE, updated.get("auto_seed"));
+    }
 
     @Test
     void automaticAndForegroundRequestsDoNotOverwriteSavedOptions() {

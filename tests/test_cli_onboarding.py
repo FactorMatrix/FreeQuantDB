@@ -169,8 +169,10 @@ def test_cli_background_seeding_enforces_the_default_limit_with_ip_priority(data
         assert started["provider"] and started["provider_parent_pid"] is None
         status = success(data_root, environment, *cli, "status")
         assert status["service_running"] and status["provider"]
-        assert status["settings"]["upload_limit"] == status["priority"]["global_upload_limit"] == 500_000
+        assert status["settings"]["upload_limit"] == status["priority"]["global_upload_limit"] == 0
 
+        updated = success(data_root, environment, "-d", root, "settings", "--upload-limit", "500000")
+        assert updated["upload_limit"] == 500_000
         target = "192.0.2.10"
         priority = success(data_root, environment, *cli, "priority", "set", target)
         assert priority["global_upload_limit"] == 500_000

@@ -156,6 +156,7 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
         var meta = new LinkedHashMap<String, Object>();
         String version = effectiveVersion();
         if (version != null) meta.put("version", version);
+        meta.put("auto_seed", active.autoSeedEnabled());
         meta.put("update", active.upgradeHint());
         return meta;
     }
@@ -523,6 +524,7 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
                         var map = json.convertValue(opened, OBJECT);
                         String version = effectiveVersion();
                         if (version != null && !version.isBlank()) map.put("version", version);
+                        map.put("auto_seed", workbench.autoSeedEnabled());
                         map.put("update", workbench.upgradeHint());
                         yield map;
                     }
@@ -534,6 +536,7 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
                         if (hb.browserSeen() != null) map.put("browser_seen", hb.browserSeen());
                         String version = effectiveVersion();
                         if (version != null && !version.isBlank()) map.put("version", version);
+                        map.put("auto_seed", workbench.autoSeedEnabled());
                         map.put("update", workbench.upgradeHint());
                         yield map;
                     }

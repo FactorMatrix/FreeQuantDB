@@ -95,6 +95,8 @@ public final class TransferCli {
                     fqdb [-d DIRECTORY] update [--source SOURCE]
                     fqdb [-d DIRECTORY] catalog describe DESCRIPTOR --input-file PARQUET
                     fqdb [-d DIRECTORY] status|tasks
+                    fqdb [-d DIRECTORY] settings [--upload-limit BYTES] [--download-limit BYTES]
+                         [--discovery on|off] [--listen IP:PORT]
                     fqdb [-d DIRECTORY] subscribe [SCOPE] [--source SOURCE]
                          [--interval SECONDS] [--at TIME] [--timezone ZONE] [--download]
                     fqdb service run [-d DIRECTORY]
@@ -143,6 +145,17 @@ public final class TransferCli {
             String arg = it.next();
             if (!arg.startsWith("-") && scope==null) { scope = arg; continue; }
             if (command.equals("subscribe") && arg.equals("--download")) body.put("download",true);
+            else if (command.equals("settings") && Set.of("--upload-limit","--download-limit","--discovery","--listen").contains(arg) && it.hasNext()) {
+                String value = it.next();
+                switch (arg) {
+                    case "--upload-limit", "--download-limit" -> body.put(arg.substring(2).replace('-','_'), Integer.valueOf(value));
+                    case "--discovery" -> {
+                        if (!Set.of("on","off").contains(value)) throw new IllegalArgumentException("--discovery must be on or off");
+                        body.put("discovery", "on".equals(value));
+                    }
+                    case "--listen" -> body.put("listen", value);
+                }
+            }
             else if (command.equals("subscribe") && Set.of("--at","--timezone","--interval").contains(arg) && it.hasNext()) {
                 String value = it.next();
                 body.put(arg.substring(2),arg.equals("--interval") ? Integer.valueOf(value) : value);
@@ -178,6 +191,15 @@ public final class TransferCli {
                         "source",source.toString(),"creator","FreeQuantDB"))).get("value");
             }
         }
+        if (command.equals("settings")) {
+            if (!Set.of("upload_limit","download_limit","discovery","listen").containsAll(body.keySet()))
+                throw new IllegalArgumentException("Unsupported setting option");
+            var root = local.open(dir,null);
+            if (body.isEmpty()) return root.settings();
+            var endpoint = root.endpoint();
+            if (endpoint != null) return root.exchange(endpoint,"/api/action/settings",body);
+            try (var lock = root.lock()) { return root.updateSettings(body); }
+        }
         if (Set.of("status","tasks").contains(command)) {
             if (!body.isEmpty()) throw new IllegalArgumentException("This command takes no options");
         } else if (command.equals("update")) {
@@ -203,7 +225,7 @@ public final class TransferCli {
             status.put("data_root_in_use",inUse);
             // A lock cannot identify the other process or prove whether it is sharing.
             status.put("provider",inUse ? null : false);
-            status.put("provider_configured",root.settings().get("provider"));
+            status.put("provider_configured",root.settings().get("auto_seed"));
             return status;
         }
         if (endpoint!=null) {

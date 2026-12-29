@@ -248,6 +248,7 @@ main() {
         printf 'FreeQuantDB 已升级至 %s。数据、配置和订阅均已保留。\n' "$target_image"
     else
         printf 'FreeQuantDB 已启动。请打开下方的管理地址。\n'
+        printf '提示：已默认开启后台 P2P 共享且默认不限速上传（持续做种会消耗上行流量），可在网页「下载管理 → 共享与限速」或运行 fqdb provider stop / fqdb settings --upload-limit 调整。\n'
     fi
     "${compose[@]}" exec -T fqdb fqdb gateway --url-only </dev/null
 }

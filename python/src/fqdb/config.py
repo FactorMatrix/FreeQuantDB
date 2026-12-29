@@ -10,7 +10,7 @@ from .root_safety import DataRootUnavailable
 from .util import FQDBError
 
 _current_root: Path | None = None
-DEFAULT_UPLOAD_LIMIT = 104857600  # 100MB
+DEFAULT_UPLOAD_LIMIT = 0  # 0 = unlimited (bytes per second)
 
 
 def user_config_path() -> Path:

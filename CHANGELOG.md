@@ -20,6 +20,11 @@ All notable changes to FreeQuantDB are documented in this file.
   - Expanded `ArchitectureTest` to enforce 9 automated `jdeps` module-boundary rules with zero violations.
 
 ### Features
+- **P2P sharing & upload-limit policy optimization**:
+  - Updated fresh-install client defaults to enable background P2P sharing (`auto_seed = true`) with unlimited upload (`upload_limit = 0`, no seeding time or share-ratio caps); existing user-saved upload limits and paused sharing preferences are preserved untouched.
+  - Explicitly disabled libtorrent `share_ratio_limit`, `seed_time_ratio_limit`, and `seed_time_limit` throttling in `TorrentSessionSettings`, and triggered immediate seed rescan after startup local package adoption.
+  - Unified rate-limit configuration (`upload_limit` / `download_limit` in bytes/sec, `0` = unlimited) across Web UI, Python CLI (`fqdb settings --upload-limit`), standalone Java CLI (`fqdb settings --upload-limit`), and Python SDK (`fqdb.settings(...)`), so official seeders and clients share one identical mechanism (recommended official seeder deployment cap: 5–10 MB/s via configuration, never hardcoded).
+  - Added a dismissible first-use Web UI sharing notice and fresh Docker install notice explaining background P2P sharing and upload bandwidth usage without adding extra settings keys or background polling.
 - **Binance crypto Catalog placeholders**: Added 13 placeholder datasets under `catalog/crypto/binance/` (`spot`: 5, `future`: 8) covering `base`, `quote`, `mark_price`, `funding_rate`, and `info/event` (using schema v6), along with README documentation.
 - **SSH data-local execution**: Added `execution_mode` (`local` / `ssh`) routing and worker support for offloading heavy file scans/hashing/torrent operations from SMB mounts to storage hosts.
 - **Upgrade workflow & 1-hour gateway login TTL**: Added version update detection, helper orchestration, and owner-scoped `ttl_seconds` support (up to 3600s) for `gateway_open`.

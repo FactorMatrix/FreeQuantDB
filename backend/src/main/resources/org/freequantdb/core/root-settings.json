@@ -7,7 +7,7 @@
   "hot_set_size": 64,
   "legacy_rotation": false,
   "download_limit": 0,
-  "upload_limit": 500000,
+  "upload_limit": 0,
   "peer_timeout": 60,
   "max_retries": 2,
   "retry_interval": 10,

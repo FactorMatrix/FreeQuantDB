@@ -10,7 +10,7 @@ java -jar backend/target/fqdb-core.jar service run -d ~/.fqdb
 ```
 
 - MCP 支持状态、数据集、字段、目录条目、刷新、查询和下载。查询默认离线。显式前台下载使用同根的常驻服务，未启动服务时使用当前 JVM。后台下载需要常驻服务。详见 [MCP 使用说明](AI_INTEGRATION.md)。
-- `service run` 在前台运行定时任务，启动时读取已有订阅和网络设置，检查已启用的订阅并恢复相应的未完成任务。自动做种遵循 `auto_seed`。该进程同时提供工作台。可在另一终端运行 `java -jar backend/target/fqdb-core.jar gateway --url-only` 获取地址。
+- `service run` 在前台运行定时任务，启动时读取已有订阅和网络设置，检查已启用的订阅并恢复相应的未完成任务。自动做种遵循 `auto_seed`（全新安装默认开启且上传不限速、不限做种时间与分享率；可通过 `java -jar backend/target/fqdb-core.jar settings --upload-limit <BYTES>` 按服务器带宽调整官方种源限速，建议 5～10 MB/s 即 `5000000`～`10000000`）。该进程同时提供工作台。可在另一终端运行 `java -jar backend/target/fqdb-core.jar gateway --url-only` 获取地址。
 - 前台做种读取已有的做种范围、监听地址、限速和已校验的库存。首行 JSON 的 `listen_port` 是实际 BT 端口，`eligible` 是符合条件的包数。按 Ctrl+C 停止。命令本身不开 HTTP 管理端口。
 - 一个数据根只允许一个持锁的下载或做种实例。前台模式不会在退出后继续传输。独立 JVM 下载已发布的原包，按 BT 分片和本地安装流程验证。它不在本机从日包或月包合成归档，组网由用户显式开启。
 - `fqdb gateway` 通过 SDK 连接或启动 Java 服务。Compose 默认使用 `java-runtime`，无需 Python。需要 Python SDK 时可单独构建 `python-sdk` 目标。

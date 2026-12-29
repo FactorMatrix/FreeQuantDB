@@ -272,7 +272,11 @@ def main():
                 page.goto(endpoint["url"] + "/?session=" + session["session_id"] + "#/datasets")
                 expect(page.locator("#catalog-schedule")).to_have_count(0)
                 expect(page.locator("#provider-state")).to_have_count(0)
+                expect(page.locator("#sharing-onboarding")).to_be_visible()
+                expect(page.locator("#sharing-onboarding")).to_contain_text("已默认开启后台 P2P 共享")
                 assert runtime_reads == []
+                page.locator("#sharing-onboarding-dismiss").click()
+                expect(page.locator("#sharing-onboarding")).to_be_hidden()
                 if name == "ready":
                     page.screenshot(path=str(evidence / "datasets.png"), full_page=True)
                 page.locator('.sidebar [data-page="jobs"]').click()
@@ -280,7 +284,7 @@ def main():
                 tabs.get_by_role("link", name="共享与限速", exact=True).click()
                 expect(page.locator("#provider-state")).to_have_text("后台共享已开启")
                 expect(page.locator("#provider-sharing-note")).to_have_text(
-                    "提示：下载基于BT协议，限制上传速度会影响当前和后续的下载速度，建议保持上传，下载后继续做种。"
+                    "提示：FreeQuantDB 基于 BT/P2P 协议，默认开启后台共享且默认不限速上传（不限制做种时间与分享率），关闭网页或退出终端后后台仍会持续做种并消耗上传流量。可随时在此暂停共享或调整上传上限。"
                 )
                 expect(page.locator("#subscription-editor")).to_be_hidden()
                 toggle = page.locator("#provider-toggle")

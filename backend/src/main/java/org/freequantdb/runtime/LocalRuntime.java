@@ -178,7 +178,7 @@ public final class LocalRuntime {
             return args;
         }
 
-        Map<String,Object> updateSettings(Map<String,Object> updates) {
+        public Map<String,Object> updateSettings(Map<String,Object> updates) {
             var result = asyncOperations.await(rootDirectories.rootWrite(Map.of("state",state,"updates",updates)));
             return (Map<String,Object>) result.get("settings");
         }

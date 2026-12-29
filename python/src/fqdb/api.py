@@ -7,10 +7,17 @@ from .startup import autostart_enabled, select_client
 def init(data_dir=None):
     connection, outgoing = select_client(data_dir, persist=True, activate=autostart_enabled())
     config = connection.config
-    result = {"data_dir": str(config.root), "provider": config.read()["provider"], "layout": config.layout}
+    current = config.read()
+    result = {"data_dir": str(config.root), "provider": current["auto_seed"], "layout": config.layout}
     if outgoing:
         result["previous_backgrounds"] = outgoing
     return result
+
+
+def settings(**updates):
+    """Read or update data-root transfer settings (rates in bytes/sec; 0 = unlimited)."""
+    connection = client()
+    return connection.call("settings", updates) if updates else connection.config.read()
 
 
 def client():

@@ -70,9 +70,15 @@ fqdb -d /path/to/fqdb-data provider stop
 | 传输状态 | 总上传上限 |
 | --- | --- |
 | 正在接收下载分片 | 不限速，包括同一后台正在上传的旧种子 |
-| 没有下载分片传输 | 恢复保存的纯做种上限，新安装默认 500 KB/s（500,000 B/s） |
+| 没有下载分片传输 | 遵循保存的全局上传上限，全新安装默认 `0`（不限速），且不限制做种时间与分享率 |
 
-网页使用 MB/s，500 KB/s 显示为 0.5 MB/s。`provider start --upload-limit` 使用 B/s。将纯做种上限设为 `0` 时，纯做种也不限速。
+全新安装默认开启后台共享（`auto_seed = true`）且上传不限速（`upload_limit = 0`），下载完成并通过校验后自动持续做种，关闭网页、退出 CLI 或结束 Python 查询后后台仍会继续共享（产生上传流量）。已有用户明确保存的限速或暂停共享设置不会被新默认值覆盖。
+
+网页使用 MB/s（`1 MB/s = 1,000,000 B/s`），CLI（`fqdb settings --upload-limit`、`fqdb provider start --upload-limit`）与 Python SDK（`fqdb.settings(upload_limit=...)`、`fqdb.provider.start(upload_limit=...)`）统一使用 B/s，`0` 表示不限速。官方种源与普通客户端复用同一套配置机制，按服务器实际带宽建议将官方种源的 `upload_limit` 配置在 `5000000`～`10000000`（5～10 MB/s）：
+
+```bash
+fqdb -d /path/to/fqdb-data settings --upload-limit 8000000
+```
 
 自动发现默认开启。后台用 DHT 和 Tracker 查找同一 info-hash 的节点，也能通过已连接节点交换地址（PEX）。没有附带 Tracker 的公开磁力链接会自动尝试默认 Tracker。通配监听地址会同时启用 IPv4 和 IPv6，指定单个地址时按该地址监听。公网分享会自动尝试 UPnP、NAT-PMP 端口映射，有共同节点时也能尝试 BT 原生 UDP 打洞。
 

@@ -27,6 +27,19 @@ class TorrentSessionTest {
     @TempDir Path directory;
 
     @Test
+    void sessionDefaultsAllowUnlimitedUploadShareRatioAndSeedTime() throws Exception {
+        Path root = Files.createDirectory(directory.resolve("unlimited"));
+        try (var live = session(root)) {
+            var current = live.settings();
+            assertEquals(0, current.get("upload_rate_limit"));
+            assertEquals(0, current.get("download_rate_limit"));
+            assertEquals(Integer.MAX_VALUE, current.get("share_ratio_limit"));
+            assertEquals(Integer.MAX_VALUE, current.get("seed_time_ratio_limit"));
+            assertEquals(Integer.MAX_VALUE, current.get("seed_time_limit"));
+        }
+    }
+
+    @Test
     void providerActivityOnlyCountsEligibleStationarySeeds() {
         var activity = new TorrentSession.SeedActivity(java.util.Set.of("seed", "moving", "unfinished"));
         activity.observe("seed", false, true, 0, 0);

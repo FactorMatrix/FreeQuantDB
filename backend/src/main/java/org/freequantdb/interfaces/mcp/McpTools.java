@@ -92,7 +92,7 @@ final class McpTools {
                 value.put(key + "_count", ((Collection<?>) data.getOrDefault(key,List.of())).size());
         } else {
             value.put("provider",false);
-            value.put("provider_configured",root.settings().get("provider"));
+            value.put("provider_configured",root.settings().get("auto_seed"));
             value.put("datasets", sdkMarket.available(root.path()).stream().map(SdkMarket.DatasetSummary::id).toList());
             List<?> entries = ((List<?>) inventoryQueryStorage.inventoryEntries(root.databaseArgs(Map.of("latest",true))));
             value.put("active_entries_count",entries.size());

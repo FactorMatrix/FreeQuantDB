@@ -201,7 +201,12 @@ public final class ResidentService {
                     try {
                         var adopted = workbenchServices.localPackageAdoption()
                                 .adoptAll(Path.of(root.path()), null);
-                        if (adopted.changed()) engine.inventoryChanged();
+                        if (adopted.changed()) {
+                            synchronized (engine) {
+                                engine.rescan = true;
+                            }
+                            engine.inventoryChanged();
+                        }
                     } catch (Exception error) {
                         System.err.println("Startup local package adoption failed: " + error.getMessage());
                     }

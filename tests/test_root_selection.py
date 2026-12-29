@@ -71,7 +71,7 @@ def test_runtime_guard_blocks_writes_when_the_path_is_replaced(empty_data_root):
         with pytest.raises(DataRootUnavailable, match="unavailable"):
             active.update(upload_limit=200_000)
     assert not list(root.iterdir())
-    assert json.loads((original / ".state/config.json").read_text())["upload_limit"] == 500_000
+    assert json.loads((original / ".state/config.json").read_text())["upload_limit"] == 0
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Creating Windows symlinks can require administrator privileges")
@@ -116,6 +116,9 @@ def test_legacy_saved_path_must_already_be_initialized(empty_data_root):
 def test_new_upload_default_does_not_replace_saved_limit(empty_data_root):
     root = empty_data_root / "SYNTHETIC-limits"
     active = Config(root).ensure()
-    assert active.read()["upload_limit"] == 500_000
-    active.update(upload_limit=1_000_000)
-    assert Config(root).ensure().read()["upload_limit"] == 1_000_000
+    assert active.read()["upload_limit"] == 0
+    assert active.read()["auto_seed"] is True
+    active.update(upload_limit=1_000_000, auto_seed=False)
+    reopened = Config(root).ensure().read()
+    assert reopened["upload_limit"] == 1_000_000
+    assert reopened["auto_seed"] is False

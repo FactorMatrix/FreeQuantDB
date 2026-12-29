@@ -863,6 +863,23 @@ tbody tr:hover {
 #catalog-refresh-result {
   white-space: normal;
 }
+.sharing-onboarding {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  white-space: normal;
+}
+.sharing-onboarding[hidden] {
+  display: none;
+}
+.sharing-onboarding-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
 #catalog-refresh-result details p {
   overflow-wrap: anywhere;
 }

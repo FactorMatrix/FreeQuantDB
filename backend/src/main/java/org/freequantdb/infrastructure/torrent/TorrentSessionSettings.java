@@ -44,6 +44,8 @@ final class TorrentSessionSettings {
             integer(int_types.min_reconnect_time), integer(int_types.dht_block_ratelimit),
             integer(int_types.dht_upload_rate_limit), integer(int_types.active_seeds),
             integer(int_types.active_downloads), integer(int_types.active_limit),
+            integer(int_types.share_ratio_limit), integer(int_types.seed_time_ratio_limit),
+            integer(int_types.seed_time_limit),
             integer(int_types.mixed_mode_algorithm));
 
     private static final Map<String, Integer> STRINGS = Map.of(
@@ -77,6 +79,10 @@ final class TorrentSessionSettings {
         settings.setBoolean(bool_types.enable_ip_notifier.swigValue(), false);
         settings.setBoolean(bool_types.incoming_starts_queued_torrents.swigValue(), true);
         settings.setBoolean(bool_types.dont_count_slow_torrents.swigValue(), true);
+        // Never throttle or deprioritize seeding by share ratio or seed duration.
+        settings.setInteger(int_types.share_ratio_limit.swigValue(), Integer.MAX_VALUE);
+        settings.setInteger(int_types.seed_time_ratio_limit.swigValue(), Integer.MAX_VALUE);
+        settings.setInteger(int_types.seed_time_limit.swigValue(), Integer.MAX_VALUE);
         settings.setInteger(int_types.min_reconnect_time.swigValue(), 60);
         settings.setInteger(int_types.max_failcount.swigValue(), 3);
         // uTP shares bandwidth via LEDBAT peer-proportional pacing so seeding yields to foreground traffic.
