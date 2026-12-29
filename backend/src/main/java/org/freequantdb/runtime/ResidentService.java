@@ -2,7 +2,7 @@ package org.freequantdb.runtime;
 
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.modules.catalog.service.CatalogEdits;
-import org.freequantdb.modules.easytier.service.EasyTierIsolatedInstances;
+import org.freequantdb.infrastructure.easytier.EasyTierIsolatedInstances;
 import org.freequantdb.modules.planning.service.PackagePlans;
 import org.freequantdb.modules.seeding.service.SeedInventory;
 import org.freequantdb.modules.download.api.DownloadTaskApi;
@@ -19,7 +19,7 @@ import java.io.IOException;
 import java.io.PrintStream;
 import java.io.BufferedReader;
 import java.nio.file.Path;
-import org.freequantdb.modules.easytier.service.EasyTierIsolatedWorker;
+import org.freequantdb.infrastructure.easytier.EasyTierIsolatedWorker;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.*;
 import java.util.concurrent.CountDownLatch;

@@ -59,7 +59,7 @@ public final class TorrentSession implements AutoCloseable {
     private final Map<String, Integer> scopeSeedCounts = new LinkedHashMap<>();
     private final List<String> seedIds = new ArrayList<>();
     private final Map<String, Integer> seedIndex = new HashMap<>();
-    private final Map<String, CachedStatus> cachedStatuses = new LinkedHashMap<>();
+    private final Map<String, TorrentStatusView.CachedStatus> cachedStatuses = new LinkedHashMap<>();
     private final Map<String, Boolean> downloading = new ConcurrentHashMap<>();
     private DhtBudget dhtBudget;
     private final SessionStats sessionStats = new SessionStats();
@@ -91,61 +91,9 @@ public final class TorrentSession implements AutoCloseable {
     private boolean overlayBindFailed;
     private TorrentSessionPriority priority;
     private boolean closed;
-    private static final int PEER_HANDSHAKE = peer_info.handshake.or_(peer_info.connecting).to_int();
 
-    record RuntimeSummary(long downloadRate, long uploadRate, int peerConnections,
-                          boolean listening, int listenPort,
-                          String uploadLimitMode, int effectiveUploadLimit) {
-        Map<String, Object> toMap() {
-            var out = new LinkedHashMap<String, Object>();
-            out.put("download_rate", downloadRate);
-            out.put("upload_rate", uploadRate);
-            out.put("peer_connections", peerConnections);
-            out.put("listening", listening);
-            out.put("listen_port", listenPort);
-            out.put("upload_limit_mode", uploadLimitMode);
-            out.put("effective_upload_limit", effectiveUploadLimit);
-            return out;
-        }
-    }
-
-    private volatile RuntimeSummary runtimeSummary = new RuntimeSummary(0, 0, 0, false, 0, "seeding", 0);
-
-    private record CachedStatus(
-            boolean hasMetadata, boolean isSeeding, int numPeers, float progress,
-            long totalWanted, long allTimeUpload, long allTimeDownload,
-            long totalPayloadUpload, long totalPayloadDownload,
-            TorrentStatus.State state, String savePath,
-            int uploadRate, int downloadRate, int downloadPayloadRate, boolean needSaveResume) {
-        static CachedStatus from(TorrentStatus status) {
-            return new CachedStatus(
-                    status.hasMetadata(), status.isSeeding(), status.numPeers(), status.progress(),
-                    status.totalWanted(), status.allTimeUpload(), status.allTimeDownload(),
-                    status.totalPayloadUpload(), status.totalPayloadDownload(),
-                    status.state(), status.swig().getSave_path(),
-                    status.uploadRate(), status.downloadRate(), status.downloadPayloadRate(),
-                    status.needSaveResume());
-        }
-
-        Map<String, Object> statusView() {
-            return Map.ofEntries(
-                    Map.entry("has_metadata", hasMetadata), Map.entry("is_seeding", isSeeding),
-                    Map.entry("num_peers", numPeers), Map.entry("progress", progress),
-                    Map.entry("total_wanted", totalWanted), Map.entry("all_time_upload", allTimeUpload),
-                    Map.entry("all_time_download", allTimeDownload),
-                    Map.entry("total_payload_upload", totalPayloadUpload),
-                    Map.entry("total_payload_download", totalPayloadDownload),
-                    Map.entry("state", state.name()), Map.entry("save_path", savePath),
-                    Map.entry("upload_rate", uploadRate), Map.entry("download_rate", downloadRate),
-                    Map.entry("download_payload_rate", downloadPayloadRate));
-        }
-
-        Map<String, Object> transferView(String id) {
-            return Map.of("id", id, "seeding", isSeeding, "progress", progress,
-                    "peers", numPeers, "upload_rate", uploadRate, "download_rate", downloadRate,
-                    "uploaded", Math.max(allTimeUpload, totalPayloadUpload));
-        }
-    }
+    private volatile TorrentStatusView.RuntimeSummary runtimeSummary =
+            new TorrentStatusView.RuntimeSummary(0, 0, 0, false, 0, "seeding", 0);
 
     private record StageMove(Path path, Path sameFileSnapshot, Object fileKey) {}
     public record Manifest(String identity, String name, Long size, String magnet, String scope) {
@@ -226,8 +174,8 @@ public final class TorrentSession implements AutoCloseable {
         try {
             // Keep LAN peers in the same global limiter as all other connections.
             var filter = new ip_filter();
-            addRule(filter, "0.0.0.0", "255.255.255.255", 1);
-            addRule(filter, "::", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", 1);
+            TorrentPeerInspector.addFilterRule(filter, "0.0.0.0", "255.255.255.255", 1);
+            TorrentPeerInspector.addFilterRule(filter, "::", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", 1);
             nativeSession.set_peer_class_filter(filter);
             filter.delete();
             if (overlay != null) awaitOverlay();
@@ -235,10 +183,6 @@ public final class TorrentSession implements AutoCloseable {
             close();
             throw error;
         }
-    }
-
-    private static void addRule(ip_filter filter, String first, String last, long mask) {
-        filter.add_rule(new Address(first).swig(), new Address(last).swig(), mask);
     }
 
     private void awaitOverlay() throws IOException {
@@ -548,10 +492,7 @@ public final class TorrentSession implements AutoCloseable {
     }
 
     private static AddTorrentParams parseMagnet(String identity, String magnet) {
-        var parsed = MagnetParser.parse(magnet);
-        if (!identity.equals(parsed.identity()))
-            throw new IllegalArgumentException("Magnet info-hash does not match trusted manifest");
-        return AddTorrentParams.parseMagnetUri(parsed.normalized());
+        return TorrentPeerInspector.parseMagnet(identity, magnet);
     }
 
     private AddTorrentParams restore(String identity, Path save, boolean recheck) throws IOException {
@@ -578,35 +519,8 @@ public final class TorrentSession implements AutoCloseable {
 
     static Map<String, Integer> discoverTrackers(TorrentInfo info, AddTorrentParams current,
                                                  AddTorrentParams declared, boolean discovery, boolean webtorrent) {
-        var trackers = new LinkedHashMap<String, Integer>();
-        if (info != null) info.trackers().forEach(tracker -> trackers.put(tracker.url(), tracker.tier()));
-        boolean privateTorrent = info != null && info.isPrivate();
-        if (privateTorrent || declared != null && !declared.trackers().isEmpty()) {
-            if (declared != null) addTrackers(trackers, declared, false);
-        } else {
-            addTrackers(trackers, current, true);
-        }
-        if (privateTorrent || !discovery) return trackers;
-
-        List<String> defaults = new ArrayList<>(PUBLIC_TRACKERS);
-        if (webtorrent) defaults.addAll(WEBTORRENT_TRACKERS);
-        if (trackers.isEmpty() || trackers.keySet().containsAll(PUBLIC_TRACKERS) && defaults.containsAll(trackers.keySet())) {
-            int tier = trackers.values().stream().max(Integer::compareTo).orElse(-1) + 1;
-            for (String tracker : defaults) {
-                if (!trackers.containsKey(tracker)) trackers.put(tracker, tier++);
-            }
-        }
-        return trackers;
-    }
-
-    private static void addTrackers(Map<String, Integer> trackers, AddTorrentParams source, boolean override) {
-        var urls = source.trackers();
-        var tiers = source.trackerTiers();
-        for (int index = 0; index < urls.size(); index++) {
-            int tier = index < tiers.size() ? tiers.get(index) : 0;
-            if (override) trackers.put(urls.get(index), tier);
-            else trackers.putIfAbsent(urls.get(index), tier);
-        }
+        return TorrentPeerInspector.discoverTrackers(
+                info, current, declared, discovery, webtorrent, PUBLIC_TRACKERS, WEBTORRENT_TRACKERS);
     }
 
     public synchronized boolean acceptMetadata(Manifest manifest) throws IOException {
@@ -1099,7 +1013,7 @@ public final class TorrentSession implements AutoCloseable {
                     String id = status.infoHashV1().toHex();
                     var active = torrents.get(id);
                     if (active == null) continue;
-                    var fresh = CachedStatus.from(status);
+                    var fresh = TorrentStatusView.CachedStatus.from(status);
                     cachedStatuses.put(id, fresh);
                     if (fresh.needSaveResume() && resumable(active)) needResumeIds.add(id);
                     else needResumeIds.remove(id);
@@ -1351,7 +1265,7 @@ public final class TorrentSession implements AutoCloseable {
         return null;
     }
 
-    private CachedStatus cachedStatus(String identity, TorrentHandle handle) {
+    private TorrentStatusView.CachedStatus cachedStatus(String identity, TorrentHandle handle) {
         var cached = cachedStatuses.get(identity);
         if (cached != null) return cached;
         var fresh = readCachedStatus(handle);
@@ -1359,10 +1273,10 @@ public final class TorrentSession implements AutoCloseable {
         return fresh;
     }
 
-    private static CachedStatus readCachedStatus(TorrentHandle handle) {
+    private static TorrentStatusView.CachedStatus readCachedStatus(TorrentHandle handle) {
         var status = readStatus(handle);
         try {
-            return CachedStatus.from(status);
+            return TorrentStatusView.CachedStatus.from(status);
         } finally {
             status.swig().delete();
         }
@@ -1388,7 +1302,7 @@ public final class TorrentSession implements AutoCloseable {
                 "rendezvous_candidates", rendezvousLookup.cachedCandidateCount()));
     }
 
-    RuntimeSummary runtimeSummarySnapshot() {
+    TorrentStatusView.RuntimeSummary runtimeSummarySnapshot() {
         return runtimeSummary;
     }
 
@@ -1402,7 +1316,7 @@ public final class TorrentSession implements AutoCloseable {
             peers += Math.max(0, status.numPeers());
         }
         var policy = PeerPolicy.uploadLimit(Map.of("receiving", !receiving.isEmpty(), "seed_limit", seedLimit));
-        runtimeSummary = new RuntimeSummary(
+        runtimeSummary = new TorrentStatusView.RuntimeSummary(
                 down, up, peers,
                 nativeSession.is_listening(), nativeSession.listen_port(),
                 (String) policy.get("upload_limit_mode"),
@@ -1475,90 +1389,15 @@ public final class TorrentSession implements AutoCloseable {
 
     /** On-demand inspection of connected upload and download peers; only touches torrents with active peers. */
     synchronized Map<String, Object> uploadPeers() {
-        var uploadRows = new ArrayList<Map<String, Object>>();
-        var downloadRows = new ArrayList<Map<String, Object>>();
-        var uploadMachines = new LinkedHashSet<String>();
-        var downloadMachines = new LinkedHashSet<String>();
-        long totalUploadRate = 0;
-        long totalDownloadRate = 0;
-        var peers = new peer_info_vector();
-        try {
-            for (var entry : torrents.entrySet()) {
-                String id = entry.getKey();
-                var active = entry.getValue();
-                var cached = cachedStatuses.get(id);
-                if (cached == null || cached.numPeers() <= 0 || !active.handle.isValid()) continue;
-                peers.clear();
-                active.handle.swig().get_peer_info(peers);
-                for (var peer : peers) {
-                    if ((peer.getFlags().to_int() & PEER_HANDSHAKE) != 0) continue;
-                    int upRate = Math.max(0, peer.getPayload_up_speed());
-                    int downRate = Math.max(0, peer.getPayload_down_speed());
-                    long uploaded = Math.max(0L, peer.getTotal_upload());
-                    long downloaded = Math.max(0L, peer.getTotal_download());
-                    var remote = new TcpEndpoint(peer.remote_endpoint());
-                    String ip = remote.address().toString();
-                    if (ip.startsWith("::ffff:") && ip.lastIndexOf('.') >= 0) ip = ip.substring(7);
-                    String endpoint = ip + ":" + remote.port();
-                    String scope = active.scope != null ? active.scope : "";
-                    String name = active.name != null ? active.name : "";
-                    float progress = peer.getProgress();
-
-                    if (active.upload || upRate > 0 || uploaded > 0) {
-                        uploadMachines.add(ip);
-                        totalUploadRate += upRate;
-                        var item = new LinkedHashMap<String, Object>();
-                        item.put("ip", ip);
-                        item.put("port", remote.port());
-                        item.put("endpoint", endpoint);
-                        item.put("upload_rate", upRate);
-                        item.put("download_rate", downRate);
-                        item.put("uploaded", uploaded);
-                        item.put("downloaded", downloaded);
-                        item.put("progress", progress);
-                        item.put("identity", id);
-                        item.put("scope", scope);
-                        item.put("name", name);
-                        uploadRows.add(item);
-                    }
-                    if (!active.upload || downRate > 0 || downloaded > 0) {
-                        downloadMachines.add(ip);
-                        totalDownloadRate += downRate;
-                        var item = new LinkedHashMap<String, Object>();
-                        item.put("ip", ip);
-                        item.put("port", remote.port());
-                        item.put("endpoint", endpoint);
-                        item.put("upload_rate", upRate);
-                        item.put("download_rate", downRate);
-                        item.put("uploaded", uploaded);
-                        item.put("downloaded", downloaded);
-                        item.put("progress", progress);
-                        item.put("identity", id);
-                        item.put("scope", scope);
-                        item.put("name", name);
-                        downloadRows.add(item);
-                    }
-                }
-            }
-        } finally {
-            peers.delete();
+        var targets = new ArrayList<TorrentPeerInspector.PeerTarget>();
+        for (var entry : torrents.entrySet()) {
+            String id = entry.getKey();
+            var active = entry.getValue();
+            var cached = cachedStatuses.get(id);
+            if (cached == null || cached.numPeers() <= 0 || !active.handle.isValid()) continue;
+            targets.add(new TorrentPeerInspector.PeerTarget(id, active.handle, active.upload, active.scope, active.name));
         }
-        uploadRows.sort(Comparator.<Map<String, Object>>comparingLong(r -> ((Number) r.get("upload_rate")).longValue()).reversed()
-                .thenComparing(Comparator.<Map<String, Object>>comparingLong(r -> ((Number) r.get("uploaded")).longValue()).reversed())
-                .thenComparing(r -> String.valueOf(r.get("endpoint"))));
-        downloadRows.sort(Comparator.<Map<String, Object>>comparingLong(r -> ((Number) r.get("download_rate")).longValue()).reversed()
-                .thenComparing(Comparator.<Map<String, Object>>comparingLong(r -> ((Number) r.get("downloaded")).longValue()).reversed())
-                .thenComparing(r -> String.valueOf(r.get("endpoint"))));
-        var result = new LinkedHashMap<String, Object>();
-        result.put("peers", uploadRows);
-        result.put("machine_count", uploadMachines.size());
-        result.put("connection_count", uploadRows.size());
-        result.put("total_upload_rate", totalUploadRate);
-        result.put("download_peers", downloadRows);
-        result.put("download_machine_count", downloadMachines.size());
-        result.put("download_connection_count", downloadRows.size());
-        result.put("total_download_rate", totalDownloadRate);
-        return result;
+        return TorrentPeerInspector.inspectConnectedPeers(targets);
     }
 
     synchronized List<Map<String, Object>> transferStatus() {
@@ -1675,7 +1514,7 @@ public final class TorrentSession implements AutoCloseable {
     }
 
     private static Map<String, Object> statusView(TorrentStatus status) {
-        return CachedStatus.from(status).statusView();
+        return TorrentStatusView.CachedStatus.from(status).statusView();
     }
 
     private void observe(Predicate<ActiveTorrent> filter,
@@ -1788,7 +1627,7 @@ public final class TorrentSession implements AutoCloseable {
     private Map<String, TorrentHandle> connectedHandles() {
         var connected = new LinkedHashMap<String, TorrentHandle>();
         observe(active -> active.handle.isValid(), (row, status) -> {
-            var fresh = CachedStatus.from(status);
+            var fresh = TorrentStatusView.CachedStatus.from(status);
             cachedStatuses.put(row.getKey(), fresh);
             if (fresh.numPeers() > 0) connected.put(row.getKey(), row.getValue().handle);
         });

@@ -1,6 +1,7 @@
 package org.freequantdb.modules.download.repository;
 
 import org.freequantdb.modules.download.model.ResumeTransition;
+import org.freequantdb.modules.download.model.TaskModels;
 
 import org.freequantdb.infrastructure.sqlite.SqliteAccess;
 import org.freequantdb.infrastructure.sqlite.WorkerRoot;
@@ -65,29 +66,32 @@ public class TaskStorage implements DownloadTaskApi {
         return queue.authorized(database);
     }
 
-    @SdkOperation("storage.task_activity")
-    public Object taskActivity(Map<String, Object> args) {
-        if (!(args.get("include_failed") instanceof Boolean))
-            throw new IllegalArgumentException("Invalid task activity request");
-        return SqliteAccess.transaction(args.get("path"), true, connection -> {
+    public TaskModels.TaskActivity readActivity(String path, boolean includeFailed) {
+        return SqliteAccess.transaction(path, true, connection -> {
             var ids = new ArrayList<String>();
             try (var statement = connection.prepareStatement("SELECT id FROM tasks WHERE status='downloading'");
                     var rows = statement.executeQuery()) {
                 while (rows.next()) ids.add(rows.getString(1));
             }
-            var result = new LinkedHashMap<String, Object>();
-            result.put("ids", ids);
-            if (Boolean.TRUE.equals(args.get("include_failed"))) {
+            Long failed = null;
+            if (includeFailed) {
                 try (var statement = connection.prepareStatement(
                         "SELECT count(*) FROM tasks WHERE status='failed' "
                         + "AND NOT EXISTS (SELECT 1 FROM hidden_task_history WHERE id=tasks.id)");
                         var rows = statement.executeQuery()) {
                     rows.next();
-                    result.put("failed", rows.getLong(1));
+                    failed = rows.getLong(1);
                 }
             }
-            return result;
+            return new TaskModels.TaskActivity(List.copyOf(ids), failed);
         });
+    }
+
+    @SdkOperation("storage.task_activity")
+    public Object taskActivity(Map<String, Object> args) {
+        if (!(args.get("include_failed") instanceof Boolean includeFailed))
+            throw new IllegalArgumentException("Invalid task activity request");
+        return readActivity((String) args.get("path"), includeFailed).toMap();
     }
 
     @SdkOperation("storage.remove_task_history")
@@ -324,21 +328,19 @@ public class TaskStorage implements DownloadTaskApi {
             weighted += row.getDouble("weighted");
         }
 
-        Map<String,Object> report(GroupKey key) {
-            var result = new LinkedHashMap<String,Object>();
-            result.put("scope",key.scope());
-            result.put("month",key.month());
-            result.put("total",count);
-            result.put("subscription_tasks",subscriptions);
-            result.put("counts",counts);
-            result.put("size",known ? size : null);
-            result.put("progress",known ? weighted / weight : progress / count);
-            return result;
+        TaskModels.TaskGroupReport report(GroupKey key) {
+            return new TaskModels.TaskGroupReport(
+                    key.scope(), key.month(), count, subscriptions, Map.copyOf(counts),
+                    known ? size : null, known ? weighted / weight : progress / count);
         }
     }
 
     /** Aggregate scalar columns and page full JSON in the same SQLite snapshot. */
-    public TaskPage page(String path, List<?> authorized, Map<String,Object> filters, long offset, int limit) {
+    public TaskPage page(String path, List<?> authorized, Map<String,Object> rawFilters, long offset, int limit) {
+        return page(path, authorized, TaskModels.TaskFilter.fromMap(rawFilters), offset, limit);
+    }
+
+    public TaskPage page(String path, List<?> authorized, TaskModels.TaskFilter filter, long offset, int limit) {
         return SqliteAccess.transaction(path, true, connection -> {
             var parameters = new ArrayList<Object>();
             parameters.add(mapper.writeValueAsString(DownloadManagement.workStates()));
@@ -357,18 +359,24 @@ public class TaskStorage implements DownloadTaskApi {
                         FROM tasks WHERE NOT EXISTS (SELECT 1 FROM hidden_task_history h WHERE h.id=tasks.id)
                     ), selected AS (SELECT * FROM visible WHERE 1
                     """;
-            for (String field : List.of("scope","status","exact_month","month")) {
-                if (!(filters.get(field) instanceof String value) || value.isEmpty()) continue;
-                sql += switch (field) {
-                    case "scope" -> " AND (scope=? OR scope LIKE ?)";
-                    case "status" -> " AND state=?";
-                    case "exact_month" -> " AND period=?";
-                    default -> " AND instr(period,?)=1";
-                };
-                parameters.add(value);
-                if ("scope".equals(field)) parameters.add(value + "/%");
+            if (filter.scope() != null) {
+                sql += " AND (scope=? OR scope LIKE ?)";
+                parameters.add(filter.scope());
+                parameters.add(filter.scope() + "/%");
             }
-            if ("active".equals(filters.get("status_group"))) {
+            if (filter.status() != null) {
+                sql += " AND state=?";
+                parameters.add(filter.status());
+            }
+            if (filter.exactMonth() != null) {
+                sql += " AND period=?";
+                parameters.add(filter.exactMonth());
+            }
+            if (filter.month() != null) {
+                sql += " AND instr(period,?)=1";
+                parameters.add(filter.month());
+            }
+            if ("active".equals(filter.statusGroup())) {
                 sql += " AND state NOT IN (SELECT value FROM json_each(?))";
                 parameters.add(mapper.writeValueAsString(DownloadManagement.finishedStates()));
             }
@@ -412,7 +420,7 @@ public class TaskStorage implements DownloadTaskApi {
                     }
                 }
             }
-            return new TaskPage(items,groups.entrySet().stream().map(g -> g.getValue().report(g.getKey())).toList(),counts,total);
+            return new TaskPage(items,groups.entrySet().stream().map(g -> g.getValue().report(g.getKey()).toMap()).toList(),counts,total);
         });
     }
 
@@ -582,31 +590,28 @@ public class TaskStorage implements DownloadTaskApi {
         return inserted;
     }
 
-    @SuppressWarnings("unchecked")
     private Object set(Connection connection, Map<String, Object> args)
             throws SQLException, com.fasterxml.jackson.core.JsonProcessingException {
-        if (!(args.get("values") instanceof Map<?, ?> raw)) throw new IllegalArgumentException("Invalid task update");
-        var values = new LinkedHashMap<>((Map<String, Object>) raw);
-        if (!Set.of("status", "reason", "progress", "attempts", "next_retry", "metrics").containsAll(values.keySet()))
-            throw new IllegalArgumentException("Invalid task update");
+        TaskModels.TaskUpdate taskUpdate = TaskModels.TaskUpdate.fromArgs(args);
+        var values = new LinkedHashMap<>(taskUpdate.values());
         if (values.containsKey("metrics")) values.put("metrics", mapper.writeValueAsString(values.get("metrics")));
         values.put("updated_at", SqliteAccess.now());
         String assignments = String.join(",", values.keySet().stream().map(key -> key + "=?").toList());
         try (var statement = connection.prepareStatement("UPDATE tasks SET " + assignments + " WHERE id=?")) {
             int i = 1;
             for (Object value : values.values()) statement.setObject(i++, value);
-            statement.setObject(i, args.get("id"));
+            statement.setObject(i, taskUpdate.id());
             statement.executeUpdate();
         }
         Object status = values.get("status");
         if (values.containsKey("status") && (status == null || !DownloadManagement.finishedStates().contains(status))) {
             try (var statement = connection.prepareStatement("DELETE FROM hidden_task_history WHERE id=?")) {
-                statement.setObject(1, args.get("id"));
+                statement.setObject(1, taskUpdate.id());
                 statement.executeUpdate();
             }
         }
         if ("complete".equals(status)) {
-            cancelSuperseded(connection, String.valueOf(args.get("id")), String.valueOf(values.get("updated_at")));
+            cancelSuperseded(connection, taskUpdate.id(), String.valueOf(values.get("updated_at")));
         }
         return true;
     }

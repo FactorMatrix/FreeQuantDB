@@ -51,9 +51,11 @@ def data_root(empty_data_root):
 
 def pytest_collection_modifyitems(items):
     """Assign layered pytest markers consistently so suites can be filtered by tier."""
+    browser_entry_files = {"test_gateway_autosync.py", "test_gateway_lifecycle.py", "test_spring_http.py"}
     for item in items:
         name = Path(str(item.fspath)).name
-        if name.startswith("browser_") or "playwright" in name:
+        node = item.nodeid.lower()
+        if name.startswith("browser_") or "playwright" in name or (name in browser_entry_files and "browser" in node):
             item.add_marker(pytest.mark.browser)
         elif any(token in name for token in ("_e2e", "test_bt_", "test_provider_", "easytier")):
             item.add_marker(pytest.mark.e2e)

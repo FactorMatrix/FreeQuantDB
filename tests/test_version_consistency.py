@@ -74,12 +74,15 @@ def test_health_exposes_protocol_version_and_client_rejects_mismatch(data_root, 
         assert health["protocol_version"] == fqdb.PROTOCOL_VERSION
         assert health["version"] == fqdb.__version__
 
-        # Simulate a mismatched protocol version reported by an incompatible resident service.
+        # Simulate a mismatched protocol version reported by an incompatible resident service
+        # via both `/api/health` and the in-band `X-FQDB-Protocol-Version` response header.
         _verified_endpoints.clear()
         endpoint = owner.client.endpoint()
         monkeypatch.setattr(fqdb, "PROTOCOL_VERSION", fqdb.PROTOCOL_VERSION + 99)
         with pytest.raises(FQDBError, match="protocol version mismatch"):
             Client._verify_protocol(endpoint)
+        with pytest.raises(FQDBError, match="protocol version mismatch"):
+            owner.client.get("/api/status")
         # `shutdown` remains permitted so `fqdb service stop` can always stop a mismatched daemon.
     finally:
         monkeypatch.undo()

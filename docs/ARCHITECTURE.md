@@ -11,8 +11,8 @@
 | [interfaces/http](../backend/src/main/java/org/freequantdb/interfaces/http/) | 嵌入式 Tomcat、DispatcherServlet、工作台路由、静态资源和下载响应 |
 | [security](../backend/src/main/java/org/freequantdb/security/) | 请求准入、主机和来源检查、管理票据与浏览器租约 |
 | [runtime](../backend/src/main/java/org/freequantdb/runtime/) | 进程发现、数据根锁、任务授权、常驻循环、做种交接与组网生命周期 |
-| [modules](../backend/src/main/java/org/freequantdb/modules/) | 目录、下载、订阅、做种、查询、发布、存储、组网和设置的业务实现 |
-| [infrastructure](../backend/src/main/java/org/freequantdb/infrastructure/) | SQLite、Parquet、文件系统、网络与 libtorrent 接入 |
+| [modules](../backend/src/main/java/org/freequantdb/modules/) | 目录、下载、订阅、做种、查询、发布、存储、校验、维护、升级和设置的业务实现 |
+| [infrastructure](../backend/src/main/java/org/freequantdb/infrastructure/) | SQLite、Parquet、文件系统、数据侧 SSH 执行、网络、EasyTier 组网与 libtorrent 接入 |
 | [interfaces](../backend/src/main/java/org/freequantdb/interfaces/) | HTTP、命令行、MCP 和 SDK 协议适配 |
 | [frontend](../frontend/) | Vue 3 页面、目录树、覆盖日历和任务操作。Maven 将网页打入 JAR |
 | [python](../python/src/fqdb/) | SDK、CLI 启动、异常和 DataFrame 转换、PyArrow 数据生产及生态适配 |

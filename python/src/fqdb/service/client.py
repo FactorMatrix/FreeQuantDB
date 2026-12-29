@@ -91,12 +91,27 @@ class Client:
         })["endpoint"]
 
     @staticmethod
+    def _assert_protocol(remote_proto, endpoint_url, remote_ver="unknown"):
+        if remote_proto is None:
+            return
+        from .. import PROTOCOL_VERSION, __version__
+
+        try:
+            parsed = int(remote_proto)
+        except (TypeError, ValueError):
+            return
+        if parsed != PROTOCOL_VERSION:
+            raise FQDBError(
+                f"FreeQuantDB protocol version mismatch: Python SDK expects protocol v{PROTOCOL_VERSION} "
+                f"(fqdb {__version__}), but resident service at {endpoint_url} reports protocol "
+                f"v{parsed} (fqdb {remote_ver}). Run `fqdb service stop` and retry."
+            )
+
+    @staticmethod
     def _verify_protocol(endpoint):
         key = (endpoint["url"], endpoint.get("pid"))
         if key in _verified_endpoints:
             return
-        from .. import PROTOCOL_VERSION, __version__
-
         response = _http().get(
             endpoint["url"] + "/api/health",
             timeout=10,
@@ -109,25 +124,22 @@ class Client:
             except ValueError:
                 body = {}
             remote_proto = body.get("protocol_version") if isinstance(body, dict) else None
-            if remote_proto is not None and int(remote_proto) != PROTOCOL_VERSION:
-                remote_ver = body.get("version") or "unknown"
-                raise FQDBError(
-                    f"FreeQuantDB protocol version mismatch: Python SDK expects protocol v{PROTOCOL_VERSION} "
-                    f"(fqdb {__version__}), but resident service at {endpoint['url']} reports protocol "
-                    f"v{remote_proto} (fqdb {remote_ver}). Run `fqdb service stop` and retry."
-                )
+            if remote_proto is None:
+                remote_proto = response.headers.get("X-FQDB-Protocol-Version")
+            remote_ver = body.get("version", "unknown") if isinstance(body, dict) else "unknown"
+            Client._assert_protocol(remote_proto, endpoint["url"], remote_ver)
             _verified_endpoints.add(key)
 
     @staticmethod
     def _post(endpoint, action, args, timeout):
-        # Always allow `shutdown` so operators can stop a mismatched background service cleanly.
-        if action != "shutdown":
-            Client._verify_protocol(endpoint)
         response = _http().post(
             endpoint["url"] + "/api/action/" + action, timeout=timeout, json=args,
             headers={"Authorization": "Bearer " + endpoint["token"]},
         )
         _check_stopping(response)
+        # Always allow `shutdown` so operators can stop a mismatched background service cleanly.
+        if action != "shutdown":
+            Client._assert_protocol(response.headers.get("X-FQDB-Protocol-Version"), endpoint["url"])
         if not response.is_success:
             raise FQDBError(response.text)
         return response.json()
@@ -183,11 +195,11 @@ class Client:
 
     @staticmethod
     def _get(endpoint, path):
-        if path != "/api/health":
-            Client._verify_protocol(endpoint)
         response = _http().get(endpoint["url"] + path, timeout=30,
                                headers={"Authorization": "Bearer " + endpoint["token"]})
         _check_stopping(response)
+        if path != "/api/health":
+            Client._assert_protocol(response.headers.get("X-FQDB-Protocol-Version"), endpoint["url"])
         response.raise_for_status()
         return response.json()
 

@@ -5,7 +5,7 @@ import org.freequantdb.infrastructure.filesystem.DesktopFolders;
 import org.freequantdb.modules.catalog.model.CatalogRequest;
 import org.freequantdb.interfaces.sdk.ManagementController;
 import org.freequantdb.modules.catalog.controller.CatalogController;
-import org.freequantdb.modules.easytier.service.EasyTierCrashReaper;
+import org.freequantdb.infrastructure.easytier.EasyTierCrashReaper;
 
 import java.io.BufferedReader;
 import java.io.IOException;

@@ -1,7 +1,7 @@
 package org.freequantdb.interfaces.http;
 
 import org.freequantdb.runtime.WorkbenchViews;
-import org.freequantdb.modules.easytier.service.EasyTierSeedAdmin;
+import org.freequantdb.infrastructure.easytier.EasyTierSeedAdmin;
 
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.modules.planning.service.CatalogInspection;
@@ -277,6 +277,8 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
         boolean entered = false;
         try {
             GatewayContent.headers(x);
+            x.setHeader("X-FQDB-Protocol-Version",
+                    Integer.toString(org.freequantdb.common.BuildMetadata.protocolVersion()));
             String path = request.getRequestURI();
             String host = request.getHeader("Host");
             boolean secure = request.isSecure() || access.httpsProxy(host);
