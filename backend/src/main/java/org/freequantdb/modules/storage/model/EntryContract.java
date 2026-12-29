@@ -5,8 +5,6 @@ import org.freequantdb.modules.catalog.model.CatalogManifest;
 import org.freequantdb.infrastructure.metainfo.MagnetParser;
 import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.catalog.service.CatalogPresentation;
-import org.freequantdb.modules.market.service.MarketDefinitions;
-import org.freequantdb.modules.storage.repository.RegistryStorage;
 
 import static org.freequantdb.modules.catalog.model.CatalogManifest.require;
 
@@ -73,14 +71,7 @@ public class EntryContract {
         validate(entry, true);
     }
 
-    public static void validate(Map<String, Object> entry, MarketDefinitions definitions, String database) {
-        String scope = CatalogManifest.requireScope(entry);
-        validate(entry, Integer.valueOf(2).equals(entry.get("schema_version"))
-                || definitions.supportsScope(scope)
-                || RegistryStorage.hasRegisteredScope(database, scope));
-    }
-
-    private static void validate(Map<String,Object> entry, boolean supported) {
+    public static void validate(Map<String, Object> entry, boolean supported) {
         boolean sparse = Integer.valueOf(2).equals(entry.get("schema_version"));
         var evidence = new HashMap<>(entry);
         if (!sparse) evidence.put("symbols", null);

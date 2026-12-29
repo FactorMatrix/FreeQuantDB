@@ -33,19 +33,6 @@ public class RegistryStorage implements DatasetRegistryApi {
 
     @Override
     public boolean hasScope(String database, String scope) {
-        return hasRegisteredScope(database, scope);
-    }
-
-    @Override
-    public Object putPackageSelection(Connection connection, Object id, Object packages, ObjectMapper jsonMapper)
-            throws SQLException, JsonProcessingException {
-        return packageSelectionPut(connection, id, packages, jsonMapper);
-    }
-
-    /**
-     * Check whether canonical {@code scope} is registered directly in the {@code datasets} table.
-     */
-    public static boolean hasRegisteredScope(String database, String scope) {
         if (scope == null || scope.isBlank()) return false;
         return Boolean.TRUE.equals(SqliteAccess.transaction(database, true, connection -> {
             try (var direct = connection.prepareStatement("SELECT 1 FROM datasets WHERE id=? LIMIT 1")) {
@@ -55,6 +42,12 @@ public class RegistryStorage implements DatasetRegistryApi {
                 }
             }
         }));
+    }
+
+    @Override
+    public Object putPackageSelection(Connection connection, Object id, Object packages, ObjectMapper jsonMapper)
+            throws SQLException, JsonProcessingException {
+        return packageSelectionPut(connection, id, packages, jsonMapper);
     }
 
     public void installDefaults(String path) {

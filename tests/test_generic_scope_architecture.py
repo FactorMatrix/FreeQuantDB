@@ -185,8 +185,24 @@ def test_third_party_dataset_full_lifecycle_register_publish_bt_download_verify_
 
         pub_store = Store(publisher_root)
         frame = pd.DataFrame({"member_code": ["A001", "A002"], "weight": [0.6, 0.4]})
-        published = Publisher(pub_store).publish(scope, frame, granularity="year", period="2026")
+        # Generic publication explicitly rejects unsupported market-only flags instead of ignoring them silently.
+        with pytest.raises(FQDBError, match="custom version"):
+            Publisher(pub_store).publish(scope, frame, version=2, granularity="year", period="2026")
+        with pytest.raises(FQDBError, match="trading_dates"):
+            Publisher(pub_store).publish(scope, frame, granularity="year", period="2026", trading_dates=["2026-01-01"])
+        with pytest.raises(FQDBError, match="complete/as_of"):
+            Publisher(pub_store).publish(scope, frame, granularity="year", period="2026", complete=True)
+        with pytest.raises(FQDBError, match="complete/as_of"):
+            Publisher(pub_store).publish(scope, frame, granularity="year", period="2026", as_of="2026-01-01")
+        verified = []
+        progress_events = []
+        published = Publisher(pub_store, verify_seed=verified.append).publish(
+            scope, frame, granularity="year", period="2026",
+            progress=lambda done, total, msg: progress_events.append((done, total, msg)),
+        )
         assert len(published["entries"]) == 1
+        assert len(verified) == 1 and verified[0].scope == scope
+        assert progress_events == [(1, 1, "published 2026")]
         entry_info = published["entries"][0]
         assert entry_info["scope"] == scope
         assert len(entry_info["info_hash"]) == 40

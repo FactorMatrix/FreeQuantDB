@@ -95,7 +95,7 @@ class LocalPackageAdoptionTest {
         catalog = new LocalCatalogFiles(json, new CatalogSyncPolicy(), jobs);
         var removalFiles = new LocalRemovalFiles(new LocalRemovalStorage(json), jobs, json);
         var snapshots = new SnapshotFiles(
-                jobs, inventoryQuery, verificationStorage, invWrite, revisions, removalFiles, json, definitions);
+                jobs, inventoryQuery, verificationStorage, invWrite, revisions, removalFiles, json, definitions, registryStorage);
         adoption = new LocalPackageAdoption(
                 catalog, inventoryQuery, verificationStorage, snapshots, new FileIntegrityValidator());
 

@@ -16,6 +16,7 @@ import org.freequantdb.modules.storage.service.LocalCatalogScan;
 import org.freequantdb.modules.download.service.DownloadManagement;
 import org.freequantdb.modules.market.service.MarketDefinitions;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
+import org.freequantdb.modules.storage.api.DatasetRegistryApi;
 import org.freequantdb.modules.storage.api.InventoryReadApi;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -37,6 +38,7 @@ import java.util.TreeSet;
 @Service
 public final class LocalPackageRemoval {
     private final InventoryReadApi inventory;
+    private final DatasetRegistryApi registry;
     private final LocalCatalogScan catalog;
     private final MarketDefinitions market;
     private final LocalMaintenance policy;
@@ -45,10 +47,11 @@ public final class LocalPackageRemoval {
     private final AsyncOperations jobs;
     private final ObjectMapper mapper;
 
-    LocalPackageRemoval(InventoryReadApi inventory, LocalCatalogScan catalog, MarketDefinitions market,
-                        LocalMaintenance policy, LocalRemovalFiles files, LocalTorrentRemoval torrents, AsyncOperations jobs,
-                        ObjectMapper mapper) {
+    LocalPackageRemoval(InventoryReadApi inventory, DatasetRegistryApi registry, LocalCatalogScan catalog,
+                        MarketDefinitions market, LocalMaintenance policy, LocalRemovalFiles files,
+                        LocalTorrentRemoval torrents, AsyncOperations jobs, ObjectMapper mapper) {
         this.inventory = inventory;
+        this.registry = registry;
         this.catalog = catalog;
         this.market = market;
         this.policy = policy;
@@ -133,11 +136,17 @@ public final class LocalPackageRemoval {
     @SuppressWarnings("unchecked")
     private Map<String, Selection> packages(Path root, String scope) throws IOException {
         var groups = new LinkedHashMap<String, Group>();
+        String db = database(root);
         var entries = (List<Map<String, Object>>) inventory.inventoryEntries(Map.of(
-                "path", database(root), "latest", false, "scope", scope));
+                "path", db, "latest", false, "scope", scope));
         for (var entry : entries) {
-            try { EntryContract.validate(entry, market, database(root)); }
-            catch (IllegalArgumentException invalid) { continue; }
+            try {
+                String entryScope = CatalogManifest.requireScope(entry);
+                boolean supported = Integer.valueOf(2).equals(entry.get("schema_version"))
+                        || market.supportsScope(entryScope)
+                        || registry.hasScope(db, entryScope);
+                EntryContract.validate(entry, supported);
+            } catch (IllegalArgumentException invalid) { continue; }
             String path = (String) entry.get("file");
             String entryScope = CatalogManifest.requireScope(entry);
             var group = groups.computeIfAbsent(path, key -> new Group(path, entryScope, entry));

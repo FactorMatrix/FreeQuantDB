@@ -90,12 +90,20 @@ public class PublicationRelease {
         }
     }
 
+    private void validateEntry(Map<String, Object> entry, String database) {
+        String scope = CatalogManifest.requireScope(entry);
+        boolean supported = Integer.valueOf(2).equals(entry.get("schema_version"))
+                || market.supportsScope(scope)
+                || registry.hasScope(database, scope);
+        EntryContract.validate(entry, supported);
+    }
+
     private Map<String,Object> importNative(Path root, Map<String,Object> args) throws IOException {
         var guard = WorkerRoot.forNativeSession(root);
         var entry = new LinkedHashMap<>(object(args,"entry"));
         String database = LocalFileEvidence.checked(root,".state/state/index.sqlite3").toString();
         String scope = CatalogManifest.requireScope(entry);
-        EntryContract.validate(entry,market,database);
+        validateEntry(entry, database);
         Path source = Path.of((String)args.get("source"));
         String name = SnapshotFiles.immutable(root,entry).getFileName().toString();
         if (Integer.valueOf(2).equals(entry.get("schema_version")) || !Files.isRegularFile(source,LinkOption.NOFOLLOW_LINKS)
@@ -203,7 +211,7 @@ public class PublicationRelease {
         e.put("day_groups",args.get("groups"));
         e.put("daily_sources",args.get("digests"));
         e.put("as_of",asOf);
-        EntryContract.validate(e,market,db.toString());
+        validateEntry(e, db.toString());
         PublicationReceipts.install(root,e,source,content.bytes());
         var known = previous.stream().map(CatalogManifest::map).filter(v -> id.equals(v.get("info_hash"))).findFirst();
         var same = known.orElse(Map.of());

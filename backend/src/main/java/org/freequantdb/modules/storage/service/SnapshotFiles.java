@@ -14,6 +14,7 @@ import org.freequantdb.modules.storage.model.EntryContract;
 import org.freequantdb.modules.catalog.model.InventoryRevisions;
 import org.freequantdb.modules.market.service.MarketDefinitions;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
+import org.freequantdb.modules.storage.api.DatasetRegistryApi;
 import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
 import org.freequantdb.modules.storage.repository.InventoryStorage;
 import org.freequantdb.modules.storage.repository.InventoryVerificationStorage;
@@ -45,10 +46,12 @@ public class SnapshotFiles {
     private final LocalRemovalFiles removals;
     private final ObjectMapper mapper;
     private final MarketDefinitions definitions;
+    private final DatasetRegistryApi registry;
 
     public SnapshotFiles(AsyncOperations jobs, InventoryQueryStorage queries, InventoryVerificationStorage inventory,
                          InventoryStorage versions,
-                         InventoryRevisions revisions, LocalRemovalFiles removals, ObjectMapper mapper, MarketDefinitions definitions) {
+                         InventoryRevisions revisions, LocalRemovalFiles removals, ObjectMapper mapper,
+                         MarketDefinitions definitions, DatasetRegistryApi registry) {
         this.jobs = jobs;
         this.queries = queries;
         this.inventory = inventory;
@@ -57,6 +60,15 @@ public class SnapshotFiles {
         this.removals = removals;
         this.mapper = mapper;
         this.definitions = definitions;
+        this.registry = registry;
+    }
+
+    private void validateEntry(Path root, Map<String, Object> entry) throws IOException {
+        String scope = CatalogManifest.requireScope(entry);
+        boolean supported = Integer.valueOf(2).equals(entry.get("schema_version"))
+                || definitions.supportsScope(scope)
+                || registry.hasScope(database(root), scope);
+        EntryContract.validate(entry, supported);
     }
 
     @SdkOperation("snapshot.stage")
@@ -163,7 +175,7 @@ public class SnapshotFiles {
 
     /** Keep the prior active revision and its visible file if publishing the new descriptor fails. */
     public Map<String,Object> commitPublication(Path root, Map<String,Object> incoming, boolean register, Receipt receipt) throws IOException {
-        EntryContract.validate(incoming, definitions, database(root));
+        validateEntry(root, incoming);
         try (var ignored = RootFileLock.acquire(LocalFileEvidence.checked(root, ".state/state/market-publish.lock"))) {
             var previous = active(root, incoming);
             var database = database(root);
@@ -249,7 +261,7 @@ public class SnapshotFiles {
     }
 
     private Map<String, Object> acceptVerifiedLocal(Path root, Map<String, Object> incoming, Map<String, Object> args) throws IOException {
-        EntryContract.validate(incoming, definitions, database(root));
+        validateEntry(root, incoming);
         boolean hasMagnet = !Boolean.FALSE.equals(args.get("has_magnet"));
         Path source = Path.of((String) args.get("source")).toAbsolutePath();
         String name = visible(root, incoming).getFileName().toString();

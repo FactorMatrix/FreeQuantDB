@@ -59,7 +59,11 @@ class Publisher:
         manage("manifest.scope", {"scope": scope})
         generic_doc, row, existing = _generic_index(self.store, scope)
         if generic_doc is not None:
-            return self._publish_generic(scope, generic_doc, row, existing, input_path, granularity, period)
+            return self._publish_generic(
+                scope, generic_doc, row, existing, input_path, granularity, period,
+                version=version, progress=progress, trading_dates=trading_dates,
+                complete=complete, as_of=as_of,
+            )
         return self._run(
             scope, granularity, period, progress, complete, as_of, version, False,
             lambda schema: frames_by_day(
@@ -71,7 +75,14 @@ class Publisher:
         manage("manifest.scope", {"scope": scope})
         return self._run(scope, granularity, period, progress, complete, as_of, 1, True, None)
 
-    def _publish_generic(self, scope, index_doc, row, existing, input_path, granularity, period):
+    def _publish_generic(self, scope, index_doc, row, existing, input_path, granularity, period,
+                         *, version=1, progress=None, trading_dates=None, complete=False, as_of=None):
+        if version not in (None, 1):
+            raise FQDBError("Generic dataset publication manages versions automatically and does not accept custom version")
+        if trading_dates is not None:
+            raise FQDBError("Generic dataset publication does not accept explicit trading_dates")
+        if complete or as_of is not None:
+            raise FQDBError("Generic dataset publication does not support market completion flags (complete/as_of)")
         if existing is None:
             MagnetCatalog(self.store.root).write_dataset(scope, index_doc)
         fields = list(index_doc["fields"])
@@ -95,12 +106,17 @@ class Publisher:
 
             if time_col and granularity == "day" and period is None:
                 dates = pd.to_datetime(frame[time_col]).dt.date.astype(str)
-                for day_str, part in frame.groupby(dates, sort=True):
+                groups = list(frame.groupby(dates, sort=True))
+                for day_str, part in groups:
                     day_period = day_str.replace("-", "")
                     target = tmp_dir / f"{day_period}.parquet"
                     _write_generic_parquet(part.reset_index(drop=True), fields, target)
                     res = describe_public_package(self.store, package_path(scope, day_period), target)
+                    if self.verify_seed is not None:
+                        self.verify_seed(Entry.from_dict(res["entry"]))
                     entries.append(res["entry"])
+                    if progress is not None:
+                        progress(len(entries), len(groups), f"published {day_period}")
             else:
                 if period is None:
                     raise FQDBError("Generic dataset publication without daily time partitioning requires an explicit period")
@@ -111,7 +127,11 @@ class Publisher:
                     target = tmp_dir / f"{period_str}.parquet"
                     _write_generic_parquet(frame.reset_index(drop=True), fields, target)
                 res = describe_public_package(self.store, package_path(scope, period_str), target)
+                if self.verify_seed is not None:
+                    self.verify_seed(Entry.from_dict(res["entry"]))
                 entries.append(res["entry"])
+                if progress is not None:
+                    progress(1, 1, f"published {period_str}")
         return {
             "entries": entries,
             "synthetic": bool((row or {}).get("synthetic", False)),
