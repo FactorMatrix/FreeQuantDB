@@ -79,6 +79,8 @@ public final class SqliteAccess {
     /**
      * Safely and atomically migrate legacy {@code (dataset, frequency, day)} tables to canonical
      * {@code (scope, day)} schema without losing user records, active pointers, or magnet history.
+     * Any key conflict, empty scope, row-count mismatch, or broken {@code active -> entries}
+     * reference aborts and rolls back the entire transaction cleanly.
      */
     private static void migrateLegacySchema(Connection connection) throws SQLException {
         boolean entriesLegacy = hasColumn(connection, "entries", "dataset") || hasColumn(connection, "entries", "frequency");
@@ -91,47 +93,133 @@ public final class SqliteAccess {
         connection.setAutoCommit(false);
         try (var statement = connection.createStatement()) {
             if (entriesLegacy) {
+                long beforeCount = queryLong(connection, "SELECT COUNT(*) FROM entries");
                 boolean hasScope = hasColumn(connection, "entries", "scope");
-                String scopeExpr = hasScope
-                        ? "COALESCE(NULLIF(scope, ''), CASE WHEN frequency IS NULL OR frequency = '' THEN dataset ELSE dataset || '/' || frequency END)"
-                        : "CASE WHEN frequency IS NULL OR frequency = '' THEN dataset ELSE dataset || '/' || frequency END";
+                String scopeExpr = legacyScopeExpr(hasScope, "");
+                String oldScopeExpr = legacyScopeExpr(hasScope, "old.");
+                long emptyScopes = queryLong(connection,
+                        "SELECT COUNT(*) FROM entries WHERE (" + scopeExpr + ") IS NULL OR (" + scopeExpr + ") = ''");
+                if (emptyScopes > 0) {
+                    throw new IllegalStateException("Legacy entries migration aborted: " + emptyScopes + " row(s) resolved to an empty scope");
+                }
+                String entryConflict = firstConflict(connection,
+                        "SELECT resolved_scope, day, version, COUNT(*) AS cnt FROM ("
+                                + "SELECT (" + scopeExpr + ") AS resolved_scope, day, version FROM entries"
+                                + ") GROUP BY resolved_scope, day, version HAVING cnt > 1 LIMIT 1");
+                if (entryConflict != null) {
+                    throw new IllegalStateException("Legacy entries migration conflict on (scope, day, version): "
+                            + entryConflict + "; aborted and rolled back to prevent data loss");
+                }
                 statement.execute("DROP TABLE IF EXISTS entries_scope_mig");
                 statement.execute("CREATE TABLE entries_scope_mig(hash TEXT PRIMARY KEY, scope TEXT NOT NULL, "
                         + "day TEXT NOT NULL, version INTEGER NOT NULL, body TEXT NOT NULL, UNIQUE(scope,day,version))");
-                statement.execute("INSERT OR IGNORE INTO entries_scope_mig(hash, scope, day, version, body) "
+                statement.execute("INSERT INTO entries_scope_mig(hash, scope, day, version, body) "
                         + "SELECT hash, (" + scopeExpr + ") AS resolved_scope, day, version, "
-                        + "CASE WHEN json_extract(body, '$.scope') IS NULL OR json_extract(body, '$.scope') = '' "
+                        + "CASE WHEN json_valid(body) AND (json_extract(body, '$.scope') IS NULL OR json_extract(body, '$.scope') = '') "
                         + "THEN json_set(body, '$.scope', (" + scopeExpr + ")) ELSE body END "
-                        + "FROM entries ORDER BY abs(version) DESC, version DESC");
+                        + "FROM entries");
+                long afterCount = queryLong(connection, "SELECT COUNT(*) FROM entries_scope_mig");
+                if (afterCount != beforeCount) {
+                    throw new IllegalStateException("Legacy entries migration count mismatch: before="
+                            + beforeCount + ", after=" + afterCount);
+                }
+                long verifiedContent = queryLong(connection,
+                        "SELECT COUNT(*) FROM entries old JOIN entries_scope_mig neo ON neo.hash = old.hash "
+                                + "WHERE neo.day = old.day AND neo.version = old.version "
+                                + "AND neo.scope = (" + oldScopeExpr + ") "
+                                + "AND (CASE WHEN json_valid(old.body) THEN COALESCE(json_extract(neo.body, '$.magnet'), '') ELSE neo.body END) "
+                                + "  = (CASE WHEN json_valid(old.body) THEN COALESCE(json_extract(old.body, '$.magnet'), '') ELSE old.body END) "
+                                + "AND (CASE WHEN json_valid(old.body) THEN COALESCE(json_extract(neo.body, '$.info_hash'), '') ELSE '' END) "
+                                + "  = (CASE WHEN json_valid(old.body) THEN COALESCE(json_extract(old.body, '$.info_hash'), '') ELSE '' END)");
+                if (verifiedContent != beforeCount) {
+                    throw new IllegalStateException("Legacy entries migration content verification failed: matched="
+                            + verifiedContent + ", expected=" + beforeCount);
+                }
                 statement.execute("DROP TABLE entries");
                 statement.execute("ALTER TABLE entries_scope_mig RENAME TO entries");
                 statement.execute("CREATE INDEX IF NOT EXISTS entries_scope ON entries(scope,day)");
             }
             if (activeLegacy) {
+                long beforeCount = queryLong(connection, "SELECT COUNT(*) FROM active");
                 boolean hasScope = hasColumn(connection, "active", "scope");
-                String scopeExpr = hasScope
-                        ? "COALESCE(NULLIF(a.scope, ''), CASE WHEN a.frequency IS NULL OR a.frequency = '' THEN a.dataset ELSE a.dataset || '/' || a.frequency END)"
-                        : "CASE WHEN a.frequency IS NULL OR a.frequency = '' THEN a.dataset ELSE a.dataset || '/' || a.frequency END";
+                String scopeExpr = legacyScopeExpr(hasScope, "");
+                long emptyScopes = queryLong(connection,
+                        "SELECT COUNT(*) FROM active WHERE (" + scopeExpr + ") IS NULL OR (" + scopeExpr + ") = ''");
+                if (emptyScopes > 0) {
+                    throw new IllegalStateException("Legacy active migration aborted: " + emptyScopes + " row(s) resolved to an empty scope");
+                }
+                String activeConflict = firstConflict(connection,
+                        "SELECT resolved_scope, day, COUNT(*) AS cnt FROM ("
+                                + "SELECT (" + scopeExpr + ") AS resolved_scope, day FROM active"
+                                + ") GROUP BY resolved_scope, day HAVING cnt > 1 LIMIT 1");
+                if (activeConflict != null) {
+                    throw new IllegalStateException("Legacy active migration conflict on (scope, day): "
+                            + activeConflict + "; aborted and rolled back to prevent data loss");
+                }
                 statement.execute("DROP TABLE IF EXISTS active_scope_mig");
                 statement.execute("CREATE TABLE active_scope_mig(scope TEXT NOT NULL, day TEXT NOT NULL, hash TEXT NOT NULL, "
                         + "verified_at TEXT, mtime_ns INTEGER, size INTEGER, PRIMARY KEY(scope,day))");
-                statement.execute("INSERT OR IGNORE INTO active_scope_mig(scope, day, hash, verified_at, mtime_ns, size) "
-                        + "SELECT (" + scopeExpr + ") AS resolved_scope, a.day, a.hash, a.verified_at, a.mtime_ns, a.size "
-                        + "FROM active a LEFT JOIN entries e ON e.hash = a.hash "
-                        + "ORDER BY COALESCE(abs(e.version), 0) DESC, a.verified_at DESC");
+                statement.execute("INSERT INTO active_scope_mig(scope, day, hash, verified_at, mtime_ns, size) "
+                        + "SELECT (" + scopeExpr + ") AS resolved_scope, day, hash, verified_at, mtime_ns, size "
+                        + "FROM active");
+                long afterCount = queryLong(connection, "SELECT COUNT(*) FROM active_scope_mig");
+                if (afterCount != beforeCount) {
+                    throw new IllegalStateException("Legacy active migration count mismatch: before="
+                            + beforeCount + ", after=" + afterCount);
+                }
+                long brokenRefs = queryLong(connection,
+                        "SELECT COUNT(*) FROM active_scope_mig a LEFT JOIN entries e ON e.hash = a.hash "
+                                + "WHERE e.hash IS NULL OR e.scope != a.scope OR e.day != a.day");
+                if (brokenRefs > 0) {
+                    throw new IllegalStateException("Legacy active migration referential integrity check failed: "
+                            + brokenRefs + " active row(s) do not match a valid entries record");
+                }
                 statement.execute("DROP TABLE active");
                 statement.execute("ALTER TABLE active_scope_mig RENAME TO active");
                 statement.execute("CREATE INDEX IF NOT EXISTS active_hash ON active(hash)");
             }
             if (needVerifiedSha) {
+                long beforeVerified = queryLong(connection, "SELECT COUNT(*) FROM verified_versions");
                 statement.execute("ALTER TABLE verified_versions ADD COLUMN sha256 TEXT");
+                long afterVerified = queryLong(connection, "SELECT COUNT(*) FROM verified_versions");
+                if (afterVerified != beforeVerified) {
+                    throw new IllegalStateException("verified_versions migration count mismatch: before="
+                            + beforeVerified + ", after=" + afterVerified);
+                }
             }
             connection.commit();
-        } catch (SQLException error) {
+        } catch (SQLException | RuntimeException error) {
             try { connection.rollback(); } catch (SQLException ignored) {}
             throw error;
         } finally {
             connection.setAutoCommit(previousAutoCommit);
+        }
+    }
+
+    private static String legacyScopeExpr(boolean hasScope, String prefix) {
+        String p = prefix == null ? "" : prefix;
+        String fallback = "CASE WHEN " + p + "frequency IS NULL OR trim(" + p + "frequency) = '' "
+                + "THEN trim(" + p + "dataset) ELSE trim(" + p + "dataset) || '/' || trim(" + p + "frequency) END";
+        return hasScope ? "COALESCE(NULLIF(trim(" + p + "scope), ''), " + fallback + ")" : fallback;
+    }
+
+    private static long queryLong(Connection connection, String sql) throws SQLException {
+        try (var statement = connection.createStatement();
+             var rs = statement.executeQuery(sql)) {
+            return rs.next() ? rs.getLong(1) : 0L;
+        }
+    }
+
+    private static String firstConflict(Connection connection, String sql) throws SQLException {
+        try (var statement = connection.createStatement();
+             var rs = statement.executeQuery(sql)) {
+            if (!rs.next()) return null;
+            int cols = rs.getMetaData().getColumnCount();
+            var parts = new java.util.ArrayList<String>(cols);
+            for (int i = 1; i <= cols; i++) {
+                parts.add(rs.getMetaData().getColumnLabel(i) + "=" + rs.getString(i));
+            }
+            return String.join(", ", parts);
         }
     }
 

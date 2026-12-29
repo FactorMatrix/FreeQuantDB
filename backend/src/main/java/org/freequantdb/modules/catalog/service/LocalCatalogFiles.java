@@ -94,9 +94,11 @@ public class LocalCatalogFiles {
     }
 
     /**
-     * Recursively discover all dataset scopes (relative paths containing an {@code index.json})
-     * at or beneath {@code prefix}, respecting {@link CatalogManifest#MAX_SCOPE_DEPTH} and
-     * never following symbolic links.
+     * Recursively discover all dataset scopes (relative paths containing a valid dataset
+     * {@code index.json}) at or beneath {@code prefix}, respecting
+     * {@link CatalogManifest#MAX_SCOPE_DEPTH} and never following symbolic links.
+     * Distinguishes dataset directories from archive partition directories by actual
+     * Catalog structure rather than skipping numeric directory names.
      */
     public List<String> descendantScopes(Path root, String prefix) throws IOException {
         String baseScope = CatalogManifest.validateScope(prefix);
@@ -111,7 +113,7 @@ public class LocalCatalogFiles {
 
     private void collectScopes(Path root, Path dir, String currentScope, int depth, List<String> out) throws IOException {
         Path idx = dir.resolve("index.json");
-        if (Files.isRegularFile(idx, LinkOption.NOFOLLOW_LINKS)) {
+        if (Files.isRegularFile(idx, LinkOption.NOFOLLOW_LINKS) && isValidDatasetIndex(root, currentScope)) {
             out.add(currentScope);
         }
         if (depth >= CatalogManifest.MAX_SCOPE_DEPTH) return;
@@ -119,7 +121,6 @@ public class LocalCatalogFiles {
             for (Path entry : stream.toList()) {
                 if (!Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)) continue;
                 String name = entry.getFileName().toString();
-                if (name.matches("[0-9]{4}")) continue; // archive year partition directory
                 String nextScope = currentScope + "/" + name;
                 try {
                     CatalogManifest.validateScope(nextScope);
@@ -129,6 +130,15 @@ public class LocalCatalogFiles {
                 LocalFileEvidence.checked(root, "catalog/" + nextScope);
                 collectScopes(root, entry, nextScope, depth + 1, out);
             }
+        }
+    }
+
+    private boolean isValidDatasetIndex(Path root, String scope) {
+        try {
+            rawIndex(root, indexPath(scope));
+            return true;
+        } catch (IOException | IllegalArgumentException invalid) {
+            return false;
         }
     }
 
@@ -316,7 +326,19 @@ public class LocalCatalogFiles {
                     .filter(rel -> {
                         if (validScope == null || !suffix.equals(".parquet.json")) return true;
                         try {
-                            return validScope.equals(CatalogManifest.scopeOfPackage(rel));
+                            if (!validScope.equals(CatalogManifest.scopeOfPackage(rel))) return false;
+                            // Ensure no intermediate archive directory between validScope and the package
+                            // declares its own dataset index.json (child dataset boundary).
+                            String tail = rel.substring(validScope.length() + 1);
+                            int slash = tail.indexOf('/');
+                            while (slash > 0) {
+                                String childDir = validScope + "/" + tail.substring(0, slash);
+                                if (Files.isRegularFile(catalog.resolve(childDir + "/index.json"), LinkOption.NOFOLLOW_LINKS)) {
+                                    return false;
+                                }
+                                slash = tail.indexOf('/', slash + 1);
+                            }
+                            return true;
                         } catch (IllegalArgumentException invalid) {
                             return false;
                         }

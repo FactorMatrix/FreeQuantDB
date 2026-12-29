@@ -322,6 +322,100 @@ class FlexibleHierarchyCatalogTest {
     }
 
     @Test
+    void descendantScopesDiscoversNumericDirectorySegmentsAndDistinguishesArchives(@TempDir Path root) throws Exception {
+        var files = new LocalCatalogFiles(json, new CatalogSyncPolicy(), new AsyncOperations());
+        String datasetJson = """
+                {"schema_version":6,"name":"Constituent","fields":["instrument","date","weight"],
+                 "instrument_column":"instrument","time_column":"date"}
+                """;
+        String pkgJson = """
+                {"start_date":"2025-01-01","end_date":"2025-12-31","rows":1,"data_days":1,
+                 "size_bytes":100,"daily_rows":{"2025-01-02":1}}
+                """;
+        // Parent dataset with year archive AND nested numeric segment dataset cn/stock/info/constituent/2000/member
+        Path parent = root.resolve("catalog/cn/stock/info/constituent");
+        Files.createDirectories(parent.resolve("2025"));
+        Files.writeString(parent.resolve("index.json"), datasetJson);
+        Files.writeString(parent.resolve("2025/2025.parquet.json"), pkgJson);
+
+        Path member = parent.resolve("2000/member");
+        Files.createDirectories(member.resolve("2025/01"));
+        Files.writeString(member.resolve("index.json"), datasetJson);
+        Files.writeString(member.resolve("2025/01/20250102.parquet.json"), pkgJson);
+
+        // Pure numeric leaf dataset cn/stock/info/constituent/2000/300
+        Path leaf = parent.resolve("2000/300");
+        Files.createDirectories(leaf);
+        Files.writeString(leaf.resolve("index.json"), datasetJson);
+
+        // Symlink inside catalog must never be followed
+        Path outside = root.resolve("outside");
+        Files.createDirectories(outside);
+        Files.writeString(outside.resolve("index.json"), datasetJson);
+        try {
+            Files.createSymbolicLink(parent.resolve("2000/escaped"), outside);
+        } catch (UnsupportedOperationException | java.io.IOException ignored) {
+            // Symlinks may be disallowed on restricted filesystems.
+        }
+
+        var scopes = files.descendantScopes(root, "cn/stock/info");
+        assertEquals(List.of(
+                "cn/stock/info/constituent",
+                "cn/stock/info/constituent/2000/300",
+                "cn/stock/info/constituent/2000/member"), scopes);
+
+        // Archive paths belong strictly to their owning dataset
+        assertEquals(List.of("cn/stock/info/constituent/2025/2025.parquet.json"),
+                LocalCatalogFiles.paths(root, "cn/stock/info/constituent", ".parquet.json"));
+        assertEquals(List.of("cn/stock/info/constituent/2000/member/2025/01/20250102.parquet.json"),
+                LocalCatalogFiles.paths(root, "cn/stock/info/constituent/2000/member", ".parquet.json"));
+    }
+
+    @Test
+    void legacySqliteMigrationAbortsAndRollsBackOnScopeConflictOrBrokenReference(@TempDir Path dir) throws Exception {
+        // 1. Duplicate normalized (scope, day, version) in entries must abort & roll back without losing data.
+        Path conflictDb = dir.resolve("conflict-entries.sqlite3");
+        try (var conn = DriverManager.getConnection("jdbc:sqlite:" + conflictDb);
+             var stmt = conn.createStatement()) {
+            stmt.execute("CREATE TABLE entries(hash TEXT PRIMARY KEY, dataset TEXT, frequency TEXT, "
+                    + "day TEXT, version INTEGER, body TEXT NOT NULL, UNIQUE(dataset,frequency,day,version))");
+            stmt.execute("CREATE TABLE active(dataset TEXT,frequency TEXT,day TEXT,hash TEXT,"
+                    + "verified_at TEXT,mtime_ns INTEGER,size INTEGER,PRIMARY KEY(dataset,frequency,day))");
+            stmt.execute("INSERT INTO entries VALUES('" + "a".repeat(40) + "','cn/stock/base','1d','2025-01-02',1,'{\"magnet\":\"m1\"}')");
+            stmt.execute("INSERT INTO entries VALUES('" + "b".repeat(40) + "','cn/stock/base/1d','','2025-01-02',1,'{\"magnet\":\"m2\"}')");
+        }
+        var conflictErr = assertThrows(RuntimeException.class, () -> SqliteAccess.initialize(conflictDb.toString()));
+        assertTrue(conflictErr.getMessage().contains("conflict"), conflictErr.getMessage());
+        // Original legacy table and both rows must remain intact after rollback.
+        try (var conn = DriverManager.getConnection("jdbc:sqlite:" + conflictDb);
+             var stmt = conn.createStatement();
+             var rs = stmt.executeQuery("SELECT COUNT(*) FROM entries")) {
+            assertTrue(rs.next());
+            assertEquals(2, rs.getInt(1));
+        }
+
+        // 2. Broken active -> entries reference must abort & roll back cleanly.
+        Path brokenRefDb = dir.resolve("broken-active.sqlite3");
+        try (var conn = DriverManager.getConnection("jdbc:sqlite:" + brokenRefDb);
+             var stmt = conn.createStatement()) {
+            stmt.execute("CREATE TABLE entries(hash TEXT PRIMARY KEY, dataset TEXT, frequency TEXT, "
+                    + "day TEXT, version INTEGER, body TEXT NOT NULL, UNIQUE(dataset,frequency,day,version))");
+            stmt.execute("CREATE TABLE active(dataset TEXT,frequency TEXT,day TEXT,hash TEXT,"
+                    + "verified_at TEXT,mtime_ns INTEGER,size INTEGER,PRIMARY KEY(dataset,frequency,day))");
+            stmt.execute("INSERT INTO entries VALUES('" + "a".repeat(40) + "','cn/stock/base','1d','2025-01-02',1,'{\"magnet\":\"m1\"}')");
+            stmt.execute("INSERT INTO active VALUES('cn/stock/base','1d','2025-01-02','" + "c".repeat(40) + "','2025-01-02T00:00:00Z',1,100)");
+        }
+        var refErr = assertThrows(RuntimeException.class, () -> SqliteAccess.initialize(brokenRefDb.toString()));
+        assertTrue(refErr.getMessage().contains("referential integrity"), refErr.getMessage());
+        try (var conn = DriverManager.getConnection("jdbc:sqlite:" + brokenRefDb);
+             var stmt = conn.createStatement();
+             var rs = stmt.executeQuery("SELECT COUNT(*) FROM active")) {
+            assertTrue(rs.next());
+            assertEquals(1, rs.getInt(1));
+        }
+    }
+
+    @Test
     void readsExistingRepoCatalogWithFlatSegmentLabels() throws Exception {
         Path repoRoot = Path.of("..").toRealPath();
         if (!Files.isRegularFile(repoRoot.resolve("catalog/index.json"))) return;
