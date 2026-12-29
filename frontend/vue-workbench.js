@@ -13,7 +13,6 @@ export const workbench = shallowReactive({
   updateAvailable: false,
   latestVersion: null,
   upgradeState: "idle",
-  sharingNotice: false,
 });
 
 function vnode(node, shell = false) {
@@ -37,13 +36,6 @@ function vnode(node, shell = false) {
         class: [props.class, { active }],
         title: label,
       }, label);
-    }
-    if (node.id === "sharing-onboarding") {
-      return h(
-        node.localName,
-        { ...props, hidden: !workbench.sharingNotice },
-        Array.from(node.childNodes, (child) => vnode(child, shell)),
-      );
     }
     if (node.id === "nav-task-count") return h(node.localName, {
       ...props, hidden: !workbench.runningTasks,

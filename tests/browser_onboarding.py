@@ -272,11 +272,8 @@ def main():
                 page.goto(endpoint["url"] + "/?session=" + session["session_id"] + "#/datasets")
                 expect(page.locator("#catalog-schedule")).to_have_count(0)
                 expect(page.locator("#provider-state")).to_have_count(0)
-                expect(page.locator("#sharing-onboarding")).to_be_visible()
-                expect(page.locator("#sharing-onboarding")).to_contain_text("已默认开启后台 P2P 共享")
+                expect(page.locator("#sharing-onboarding")).to_have_count(0)
                 assert runtime_reads == []
-                page.locator("#sharing-onboarding-dismiss").click()
-                expect(page.locator("#sharing-onboarding")).to_be_hidden()
                 if name == "ready":
                     page.screenshot(path=str(evidence / "datasets.png"), full_page=True)
                 page.locator('.sidebar [data-page="jobs"]').click()

@@ -64,7 +64,6 @@ function gatewayEnded(shutdownState) {
   const message = shutdownState || "管理界面已退出";
   setConnection(message);
   $("#summary-status").hidden = true;
-  workbench.sharingNotice = false;
   $("#exit-gateway").disabled = true;
   const view = $("#view");
   view.removeAttribute("aria-busy");
@@ -136,39 +135,10 @@ function reopenGatewayLease() {
   return reopeningGateway;
 }
 
-const SHARING_NOTICE_KEY = "fqdb:sharing-notice-v1";
-
-function sharingNoticeDismissed() {
-  try {
-    return localStorage.getItem(SHARING_NOTICE_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
-function dismissSharingNotice() {
-  try {
-    localStorage.setItem(SHARING_NOTICE_KEY, "1");
-  } catch {
-    // Ignore storage errors in restricted browser contexts.
-  }
-  workbench.sharingNotice = false;
-}
-
-function syncSharingNotice(autoSeed) {
-  workbench.sharingNotice = autoSeed === true && !sharingNoticeDismissed();
-}
-
-const sharingOnboardingSettings = $("#sharing-onboarding-settings");
-if (sharingOnboardingSettings) sharingOnboardingSettings.onclick = () => dismissSharingNotice();
-const sharingOnboardingDismiss = $("#sharing-onboarding-dismiss");
-if (sharingOnboardingDismiss) sharingOnboardingDismiss.onclick = () => dismissSharingNotice();
-
 function updateGateway(session) {
   if (gatewayClosed || sendingShutdown) return;
   if (session.version) serviceVersion = session.version;
   if (session.update) applyUpgradeHint(session.update);
-  if (typeof session.auto_seed === "boolean") syncSharingNotice(session.auto_seed);
   if (session.active) setConnection(serviceVersion ? `v${serviceVersion} · 本地服务在线` : "本地服务在线", true);
   else if (upgradeDialog.isUpgrading()) setConnection("正在升级并重启服务…", false);
   else void reopenGatewayLease();
