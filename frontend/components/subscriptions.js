@@ -168,8 +168,7 @@ export function mountSubscriptionDialog(ctx, dialog, onChange) {
         rows.delete(id);
       } else {
         const args = operation === "save" ? formOptions() : {
-          ...savedOptions(row.body, subscriptionOptions),
-          ...(scope ? { scope: id } : {}), enabled: row.body.enabled === false,
+          ...savedOptions(row.body, subscriptionOptions), enabled: row.body.enabled === false,
         };
         const result = await ctx.act("subscribe", args);
         rows.set(id, { ...row, id, body: args, next_run: result.next_run });
