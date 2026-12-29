@@ -459,6 +459,7 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
                 health.put("status", "running");
                 health.put("pid", ProcessHandle.current().pid());
                 health.put("container", container);
+                health.put("protocol_version", org.freequantdb.common.BuildMetadata.protocolVersion());
                 String version = effectiveVersion();
                 if (version != null && !version.isBlank()) health.put("version", version);
                 respond(request,x,new Reply(200,health));

@@ -1,6 +1,6 @@
 # FreeQuantDB 代码架构
 
-一个数据根由一个 Java 常驻进程持有。Vue、Python SDK、CLI 和 MCP 共用 Spring Boot 核心。[独立运行](JAVA_MIGRATION.md) · [业务规则](BUSINESS_RULES.md) · [Docker 配置](../compose.yaml)
+一个数据根由一个 Java 常驻进程持有。Vue、Python SDK、CLI 和 MCP 共用 Spring Boot 核心。[术语表](GLOSSARY.md) · [独立运行](JAVA_MIGRATION.md) · [业务规则](BUSINESS_RULES.md) · [Docker 配置](../compose.yaml)
 
 ## 入口与运行模式
 
@@ -34,7 +34,8 @@ HTTP(S) 目录源默认限制回环、内网和共享地址。如需使用自建
 
 - 工作台下载和做种共享 ForegroundTransfer.Engine。启动时仅恢复未结束的普通任务，已暂停任务保持暂停，订阅任务由 SubscriptionOwner 根据订阅配置授权。
 - Java 选择数据包版本、检查本地证据并按天确定应读取的文件。工作台和 MCP 通过 Java 读取 Parquet。已登记的行情合约有独立的字段、复权和交易日规则。外部 Parquet 登记和下载保留原始字节。
-- 对于自定义 Catalog，SDK 根据 Java 返回的文件、日期、列和过滤条件调用 PyArrow。读取前后核对文件长度和修改时间，并按标的、时间稳定排序。未声明的日期和显式无增量日分开处理。多个自定义频率并存时可通过四段路径或别名指定频率。
+- 对于自定义 Catalog，SDK 根据 Java 返回的文件、日期、列和过滤条件调用 PyArrow。读取前后核对文件长度和修改时间（兼容 SMB3 100 ns 时间戳精度），并按标的、时间稳定排序。未声明的日期和显式无增量日分开处理。每个数据集均由完整任意层级 `scope` 或已注册别名唯一定位。
+- Python 侧 `validation/quality.py`、`backend/query_rules.py`、`schema/assets.py`、`schema/trading_days.py` 均仅负责证据收集、Arrow 序列化与参数编组，核心规则决策统一通过 `manage(...)` 委托 Java 侧执行。
 - EasyTier 主机和客户端由 ResidentNetwork 管理。隔离模式的 Java 子进程使用单独的数据根和虚拟地址监听，在获得父进程授权后才接收节点。关闭控制管道会退出隔离任务。
 - SDK 管道的 PublicationBridge 仅用于显式数据生产时调用 Python 编码器。服务启动、下载轮询、做种和工作台请求不经过 Python 回调。
 

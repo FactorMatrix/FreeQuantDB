@@ -47,3 +47,20 @@ def isolated_user_selection(empty_data_root, monkeypatch):
 @pytest.fixture
 def data_root(empty_data_root):
     return loopback_config(empty_data_root).root
+
+
+def pytest_collection_modifyitems(items):
+    """Assign layered pytest markers consistently so suites can be filtered by tier."""
+    for item in items:
+        name = Path(str(item.fspath)).name
+        if name.startswith("browser_") or "playwright" in name:
+            item.add_marker(pytest.mark.browser)
+        elif any(token in name for token in ("_e2e", "test_bt_", "test_provider_", "easytier")):
+            item.add_marker(pytest.mark.e2e)
+        elif name.startswith("test_java_"):
+            item.add_marker(pytest.mark.java)
+            item.add_marker(pytest.mark.integration)
+        elif any(token in name for token in ("gateway", "console", "web", "service", "workbench", "overview", "upgrade", "mcp", "sync", "subscription")):
+            item.add_marker(pytest.mark.integration)
+        else:
+            item.add_marker(pytest.mark.unit)

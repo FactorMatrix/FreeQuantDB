@@ -33,6 +33,13 @@ py-modules = ["_fqdb_cli"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+markers = [
+    "unit: Fast isolated unit tests without browser or live BitTorrent transfers",
+    "integration: Multi-component tests involving the Java service, HTTP API, or SQLite",
+    "e2e: End-to-end BitTorrent, provider, and peer transfer tests",
+    "browser: Playwright browser UI tests",
+    "java: Standalone Java runtime and CLI verification tests",
+]
 
 [tool.ruff]
 line-length = 110

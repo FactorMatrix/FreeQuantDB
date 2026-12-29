@@ -33,7 +33,7 @@ import org.springframework.stereotype.Service;
  */
 @Service
 public final class ExecutionRouter {
-    public static final String FALLBACK_VERSION = "0.2.9";
+    public static final String FALLBACK_VERSION = org.freequantdb.common.BuildMetadata.buildVersion();
     private static final long CONFIG_CACHE_TTL_NANOS = 2_000_000_000L;
     private static final TypeReference<Map<String, Object>> OBJECT = new TypeReference<>() {};
 
@@ -58,11 +58,7 @@ public final class ExecutionRouter {
     }
 
     public String currentVersion() {
-        String override = System.getenv("FQDB_VERSION_OVERRIDE");
-        if (override != null && !override.isBlank()) return override.strip().replaceFirst("^v", "");
-        String impl = ExecutionRouter.class.getPackage().getImplementationVersion();
-        if (impl != null && !impl.isBlank()) return impl.strip().replaceFirst("^v", "");
-        return FALLBACK_VERSION;
+        return org.freequantdb.common.BuildMetadata.version();
     }
 
     public ExecutionConfig config(Map<String, Object> settings) {

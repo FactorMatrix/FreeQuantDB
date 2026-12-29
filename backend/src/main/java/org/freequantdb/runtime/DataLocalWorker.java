@@ -150,6 +150,7 @@ public final class DataLocalWorker {
         String remoteId = ExecutionRouter.readRootId(root);
         var out = new LinkedHashMap<String, Object>();
         out.put("worker_version", workerVersion);
+        out.put("protocol_version", org.freequantdb.common.BuildMetadata.protocolVersion());
         out.put("java_version", System.getProperty("java.version"));
         out.put("os", System.getProperty("os.name"));
         out.put("arch", System.getProperty("os.arch"));

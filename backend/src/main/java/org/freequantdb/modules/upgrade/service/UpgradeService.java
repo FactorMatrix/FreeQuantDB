@@ -66,12 +66,9 @@ public class UpgradeService {
     public String currentVersion() {
         String override = System.getenv("FQDB_VERSION_OVERRIDE");
         if (override != null && !override.isBlank()) return SemanticVersion.parse(override).canonical();
-        String impl = UpgradeService.class.getPackage().getImplementationVersion();
-        if (impl != null && !impl.isBlank()) {
-            try { return SemanticVersion.parse(impl).canonical(); }
-            catch (IllegalArgumentException ignored) {}
-        }
-        return "0.2.9";
+        String raw = org.freequantdb.common.BuildMetadata.version();
+        try { return SemanticVersion.parse(raw).canonical(); }
+        catch (IllegalArgumentException ignored) { return raw; }
     }
 
     public InstallEnvironment environment(boolean container) {

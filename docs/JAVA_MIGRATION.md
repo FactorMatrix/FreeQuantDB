@@ -17,7 +17,7 @@ java -jar backend/target/fqdb-core.jar service run -d ~/.fqdb
 
 ## 独立传输命令
 
-登记外部文件前需先配置数据集索引，`DESCRIPTOR` 为相对 catalog 的描述文件路径，`PARQUET` 为外部文件路径。设置 `ROOT` 为测试数据根，`MIRROR` 为标准目录的本地路径或索引地址，`SCOPE` 为其中一个含频率的数据集路径。以下示例会执行下载并保存订阅。
+登记外部文件前需先配置数据集索引，`DESCRIPTOR` 为相对 catalog 的描述文件路径，`PARQUET` 为外部文件路径。设置 `ROOT` 为测试数据根，`MIRROR` 为标准目录的本地路径或索引地址，`SCOPE` 为任意合法层级的数据集路径（如 `cn/stock/base/1d` 或 `custom/macro/gdp`）。以下示例会执行下载并保存订阅。
 
 ```bash
 JAR=backend/target/fqdb-core.jar
