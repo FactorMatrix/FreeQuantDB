@@ -1,6 +1,7 @@
 package org.freequantdb.modules.storage.repository;
 
 import org.freequantdb.infrastructure.sqlite.SqliteAccess;
+import org.freequantdb.modules.catalog.model.CatalogManifest;
 import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.market.service.MarketDefinitions;
 import org.freequantdb.modules.storage.api.DatasetRegistryApi;
@@ -59,6 +60,7 @@ public class RegistryStorage implements DatasetRegistryApi {
     public void installDefaults(String path) {
         SqliteAccess.transaction(path, false, connection -> {
             migrateLegacyDatasets(connection);
+            migrateLegacySubscriptions(connection);
             for (var schema : definitions.defaults()) {
                 register(connection, schema.get("id"), schema, true);
             }
@@ -90,6 +92,7 @@ public class RegistryStorage implements DatasetRegistryApi {
         Object ok = SqliteAccess.initialize(args.get("path"));
         SqliteAccess.transaction(args.get("path"), false, connection -> {
             migrateLegacyDatasets(connection);
+            migrateLegacySubscriptions(connection);
             return null;
         });
         return ok;
@@ -259,6 +262,59 @@ public class RegistryStorage implements DatasetRegistryApi {
         if (afterCount != existingNonLegacy + toInsert.size()) {
             throw new IllegalArgumentException("Legacy datasets migration count mismatch: expected="
                     + (existingNonLegacy + toInsert.size()) + ", actual=" + afterCount);
+        }
+    }
+
+
+    /**
+     * Upgrade persisted v0.2.7/v0.2.8 subscription JSON once, at the storage boundary.
+     * Historical subscriptions store dataset/frequency but not scope, although their IDs
+     * are already canonical full scopes. Preserve IDs, next_run, generation, running_job,
+     * subscription_packages, result history and all other settings unchanged.
+     */
+    private void migrateLegacySubscriptions(Connection connection) throws SQLException, JsonProcessingException {
+        var updates = new LinkedHashMap<String,String>();
+        try (var query = connection.createStatement();
+             var rows = query.executeQuery("SELECT id, body FROM subscriptions ORDER BY id")) {
+            while (rows.next()) {
+                String id = rows.getString("id");
+                String original = rows.getString("body");
+                if (original == null) continue;
+                var body = parse(original);
+                boolean changed = false;
+                if (!"catalog".equals(id)) {
+                    CatalogManifest.validateScope(id);
+                    if (body.get("scope") instanceof String declared && !declared.isBlank() && !id.equals(declared))
+                        throw new IllegalArgumentException("Legacy subscription migration conflict: ID " + id
+                                + " differs from stored scope " + declared);
+                    if (body.get("dataset") instanceof String dataset && !dataset.isBlank()) {
+                        Object bar = body.get("frequency");
+                        String legacy = bar instanceof String frequency && !frequency.isBlank()
+                                ? dataset + "/" + frequency : dataset;
+                        if (!id.equals(legacy))
+                            throw new IllegalArgumentException("Legacy subscription migration conflict: ID " + id
+                                    + " differs from legacy dataset " + legacy);
+                    } else if (body.get("frequency") instanceof String frequency && !frequency.isBlank()) {
+                        throw new IllegalArgumentException("Legacy subscription migration lacks dataset: " + id);
+                    }
+                    if (!id.equals(body.get("scope"))) {
+                        body.put("scope", id);
+                        changed = true;
+                    }
+                }
+                if (body.containsKey("dataset")) { body.remove("dataset"); changed = true; }
+                if (body.containsKey("frequency")) { body.remove("frequency"); changed = true; }
+                if (changed) updates.put(id, mapper.writeValueAsString(body));
+            }
+        }
+        if (updates.isEmpty()) return;
+        try (var update = connection.prepareStatement("UPDATE subscriptions SET body=? WHERE id=?")) {
+            for (var entry : updates.entrySet()) {
+                update.setString(1, entry.getValue());
+                update.setString(2, entry.getKey());
+                if (update.executeUpdate() != 1)
+                    throw new IllegalArgumentException("Legacy subscription migration lost row " + entry.getKey());
+            }
         }
     }
 

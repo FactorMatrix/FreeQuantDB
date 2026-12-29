@@ -94,9 +94,8 @@ public final class SqliteAccess {
         try (var statement = connection.createStatement()) {
             if (entriesLegacy) {
                 long beforeCount = queryLong(connection, "SELECT COUNT(*) FROM entries");
-                boolean hasScope = hasColumn(connection, "entries", "scope");
-                String scopeExpr = legacyScopeExpr(hasScope, "");
-                String oldScopeExpr = legacyScopeExpr(hasScope, "old.");
+                String scopeExpr = legacyScopeExpr(connection, "entries", "");
+                String oldScopeExpr = legacyScopeExpr(connection, "entries", "old.");
                 long emptyScopes = queryLong(connection,
                         "SELECT COUNT(*) FROM entries WHERE (" + scopeExpr + ") IS NULL OR (" + scopeExpr + ") = ''");
                 if (emptyScopes > 0) {
@@ -141,8 +140,7 @@ public final class SqliteAccess {
             }
             if (activeLegacy) {
                 long beforeCount = queryLong(connection, "SELECT COUNT(*) FROM active");
-                boolean hasScope = hasColumn(connection, "active", "scope");
-                String scopeExpr = legacyScopeExpr(hasScope, "");
+                String scopeExpr = legacyScopeExpr(connection, "active", "");
                 long emptyScopes = queryLong(connection,
                         "SELECT COUNT(*) FROM active WHERE (" + scopeExpr + ") IS NULL OR (" + scopeExpr + ") = ''");
                 if (emptyScopes > 0) {
@@ -196,11 +194,15 @@ public final class SqliteAccess {
         }
     }
 
-    private static String legacyScopeExpr(boolean hasScope, String prefix) {
+    private static String legacyScopeExpr(Connection connection, String table, String prefix) throws SQLException {
         String p = prefix == null ? "" : prefix;
-        String fallback = "CASE WHEN " + p + "frequency IS NULL OR trim(" + p + "frequency) = '' "
-                + "THEN trim(" + p + "dataset) ELSE trim(" + p + "dataset) || '/' || trim(" + p + "frequency) END";
-        return hasScope ? "COALESCE(NULLIF(trim(" + p + "scope), ''), " + fallback + ")" : fallback;
+        boolean dataset = hasColumn(connection, table, "dataset");
+        boolean frequency = hasColumn(connection, table, "frequency");
+        String fallback = !dataset ? "NULL" : !frequency ? "trim(" + p + "dataset)"
+                : "CASE WHEN " + p + "frequency IS NULL OR trim(" + p + "frequency) = '' "
+                        + "THEN trim(" + p + "dataset) ELSE trim(" + p + "dataset) || '/' || trim(" + p + "frequency) END";
+        return hasColumn(connection, table, "scope")
+                ? "COALESCE(NULLIF(trim(" + p + "scope), ''), " + fallback + ")" : fallback;
     }
 
     private static long queryLong(Connection connection, String sql) throws SQLException {
