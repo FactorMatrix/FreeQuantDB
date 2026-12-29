@@ -15,7 +15,7 @@ class SourceManagementTest {
     @Test
     void onlyExplicitBooleanPermitsActualUpstreamFetch() {
         Map<String, Object> request = new HashMap<>(Map.of(
-                "dataset", "xx/synthetic/quotes", "frequency", "1d", "frequencies", List.of("1d"),
+                "scope", "xx/synthetic/quotes/1d", "supported", true,
                 "start_date", "2026-01-01", "end_date", "2026-01-02",
                 "symbols", List.of("SYNTHETIC"), "calendar", List.of("2026-01-02"),
                 "version", 1, "real", true, "dry_run", true));

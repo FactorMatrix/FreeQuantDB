@@ -25,7 +25,7 @@ def test_publication_rollback_restores_previous_bytes_and_evidence(data_root):
     store, schema, source = setup_store(data_root)
     first = store.active()[0][0]
     sample_frame(days=[first.start], correction=10).to_csv(source, index=False)
-    Publisher(store).publish(schema.id, "1d", source, version=2)
+    Publisher(store).publish(f"{schema.id}/1d", source, version=2)
     def current():
         return next(e for e, _ in store.active() if e.key == first.key)
 

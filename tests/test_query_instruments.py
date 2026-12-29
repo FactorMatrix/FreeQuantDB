@@ -44,7 +44,7 @@ def test_lists_complete_native_symbols_without_scanning_rows(data_root, monkeypa
         schema = market_schema(days=days, symbols=codes)
         owner.store.register(schema)
         frame = market_frame(days=days, symbols=codes)
-        published = Publisher(owner.store).publish(schema.id, "1d", frame)
+        published = Publisher(owner.store).publish(f"{schema.id}/1d", frame)
         (entry,) = published["entries"]
 
         scans = client.scan_counts

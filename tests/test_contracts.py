@@ -44,18 +44,18 @@ def setup_store(root, asset="stock"):
     store.register(schema)
     source = cfg.root / ".state/imports/synthetic.csv"
     sample_frame(asset).to_csv(source, index=False)
-    Publisher(store).publish(schema.id, "1d", source)
+    Publisher(store).publish(f"{schema.id}/1d", source)
     return store, schema, source
 
 
 def test_current_package_identities_query_and_revision_corruption(data_root):
     store, schema, source = setup_store(data_root)
     day = store.entries(start_date=DAYS[0], end_date=DAYS[0])[0]
-    month = Publisher(store).aggregate(schema.id, "1d", "month", "202611")["entries"][0]
-    year = Publisher(store).aggregate(schema.id, "1d", "year", "2026")["entries"][0]
+    month = Publisher(store).aggregate(f"{schema.id}/1d", "month", "202611")["entries"][0]
+    year = Publisher(store).aggregate(f"{schema.id}/1d", "year", "2026")["entries"][0]
     assert len({day.info_hash, month["info_hash"], year["info_hash"]}) == 3
     original = immutable_file(data_root, day).read_bytes()
-    assert Publisher(store).publish(schema.id, "1d", source)["entries"][0]["info_hash"] == day.info_hash
+    assert Publisher(store).publish(f"{schema.id}/1d", source)["entries"][0]["info_hash"] == day.info_hash
     result = get_price(STOCK, DAYS[0], DAYS[1], fields=["close"], data_dir=store.root)
     assert isinstance(result.index, pd.RangeIndex) and result.columns.tolist() == ["close"]
     assert result.shape == (4, 1) and result.attrs["synthetic"]
@@ -68,7 +68,7 @@ def test_current_package_identities_query_and_revision_corruption(data_root):
         get_price(STOCK[0], DAYS[0], DAYS[2], data_dir=store.root)
     assert passed(inspect_file(data_root, day, schema))
     sample_frame(days=[DAYS[0]], correction=10).to_csv(source, index=False)
-    revised = Publisher(store).publish(schema.id, "1d", source)["entries"][0]
+    revised = Publisher(store).publish(f"{schema.id}/1d", source)["entries"][0]
     assert revised["version"] == 2 and revised["file"] == day.file
     assert immutable_file(data_root, day).read_bytes() == original
     assert get_price(STOCK[0], DAYS[0], DAYS[0], fields=["close"], data_dir=store.root).iloc[0, 0] == 20.5
@@ -142,7 +142,7 @@ def test_future_night_partition_offline_price_query(data_root):
     schema = sample_schema("future")
     store.register(schema)
     night = sample_frame("future", [DAYS[1]], frequency="1m", night=True)
-    result = Publisher(store).publish(schema.id, "1m", night)
+    result = Publisher(store).publish(f"{schema.id}/1m", night)
     assert result["entries"][0]["trading_date"] == DAYS[1]
     prices = get_price(FUTURE[0], DAYS[1], DAYS[1], scope=f"{schema.id}/1m", data_dir=store.root)
     assert prices.columns.tolist() == list(schema.fields_for("1m")) and len(prices) == 1

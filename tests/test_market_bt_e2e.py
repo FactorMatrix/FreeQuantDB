@@ -66,10 +66,11 @@ def test_six_formats_independent_day_month_year_bt_and_offline_queries(data_root
                     compression="zstd",
                 )
                 publisher = Publisher(Store(source.config.root))
-                published = publisher.publish(**scope, input_path=path, trading_dates=synthetic.attrs["trading_dates"])
+                scope_id = f"{schema.id}/{frequency}"
+                published = publisher.publish(scope_id, input_path=path, trading_dates=synthetic.attrs["trading_dates"])
                 assert len(published["entries"]) == 2
-                month = publisher.aggregate(**scope, granularity="month", period="202611")["entries"][0]
-                year = publisher.aggregate(**scope, granularity="year", period="2026")["entries"][0]
+                month = publisher.aggregate(scope_id, granularity="month", period="202611")["entries"][0]
+                year = publisher.aggregate(scope_id, granularity="year", period="2026")["entries"][0]
                 first = published["entries"][0]
                 assert len({first["info_hash"], month["info_hash"], year["info_hash"]}) == 3
                 assert first["file"].endswith("/2026/11/20261113.parquet")

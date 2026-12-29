@@ -33,7 +33,7 @@ def test_load_fetches_only_uncached_dates_and_requested_frequency(data_root, mon
     entries = {}
     for frequency in ("1m", "1d"):
         frame = market_frame(frequency=frequency, days=dates, symbols=instruments)
-        published = Publisher(store).publish(schema.id, frequency, frame)
+        published = Publisher(store).publish(f"{schema.id}/{frequency}", frame)
         entries[frequency] = {e["trading_date"]: e["info_hash"] for e in published["entries"]}
     catalog = mirror(source.config.root)
     monkeypatch.setenv("FQDB_DEFAULT_CATALOG_SOURCE", str(catalog))
@@ -102,7 +102,7 @@ def test_load_factos_keeps_keys_and_requested_column_order(data_root, frequency,
     store = Store(data_root)
     schema = market_schema(days=[date], frequency=frequency)
     store.register(schema)
-    Publisher(store).publish(schema.id, frequency, market_frame(days=[date], frequency=frequency))
+    Publisher(store).publish(f"{schema.id}/{frequency}", market_frame(days=[date], frequency=frequency))
     scope = f"{schema.id}/{frequency}"
     options = {"start": date, "end": date, "data_dir": data_root, "auto_download": False}
     full = fqdb.load(scope, **options)

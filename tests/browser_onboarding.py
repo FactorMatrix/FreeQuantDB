@@ -51,7 +51,7 @@ def build(client, *, missing_file=False):
     store.register(schema)
     source = client.config.root / ".state/imports/SYNTHETIC-seeding.csv"
     market_frame(days=days, symbols=symbols).to_csv(source, index=False)
-    result = Publisher(store).publish(schema.id, "1d", source)
+    result = Publisher(store).publish(f"{schema.id}/1d", source)
     entry = Entry(**result["entries"][0])
     if missing_file:
         safe_path(client.config.root, entry.file).unlink()

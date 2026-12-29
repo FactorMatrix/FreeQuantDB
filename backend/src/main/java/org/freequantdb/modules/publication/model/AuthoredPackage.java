@@ -133,8 +133,16 @@ public class AuthoredPackage {
             }
             rowOrderDesc = Map.of(ArchiveRowIndex.ROW_DATE_ORDER_KEY, ArchiveRowIndex.ROW_DATE_ORDER_DAILY_ROWS, "daily_rows", suppliedDaily);
         }
+        String timeColumn = index.get("time_column") instanceof String tc && !tc.isBlank() ? tc : null;
+        if (!dailyRowsOrder && timeColumn == null) {
+            long totalRows;
+            try (var reader = org.freequantdb.infrastructure.parquet.ParquetAccess.open(content)) {
+                totalRows = reader.getRecordCount();
+            }
+            rowOrderDesc = Map.of("daily_rows", Map.of(range.start().toString(), totalRows));
+        }
         var stats = parquet.statistics(content, PublicationPolicy.list(index,"fields"), (String)index.get("instrument_column"),
-                (String)index.get("time_column"), market.usesMinuteIndex(index), rowOrderDesc);
+                timeColumn, market.usesMinuteIndex(index), rowOrderDesc);
         var torrent = TorrentJobs.create(content, 256 * 1024, (String)args.get("creator"));
         String magnet = (String)torrents.torrentMakeMagnet(Map.of("identity", torrent.identity(),
                 "name", content.getFileName().toString(), "trackers", List.of()));
@@ -185,6 +193,6 @@ public class AuthoredPackage {
             throw new IllegalArgumentException("A newer local package revision is already active");
         edits.writePackage(root, scope, period, published);
         FileOperations.writeAtomic(metadata.resolveSibling("authored.json"), json.writeValueAsBytes(Map.of("package",published)), false);
-        return Map.of("path",descriptor,"info_hash",id,"package",published,"external_publication",false);
+        return Map.of("path",descriptor,"info_hash",id,"entry",entry,"package",published,"external_publication",false);
     }
 }

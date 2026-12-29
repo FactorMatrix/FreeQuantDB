@@ -93,7 +93,7 @@ def test_publishing_exposes_only_written_catalog_and_query_schema(console_client
 def test_archive_plan_chooses_one_covering_package_and_keeps_revision_history(console_client):
     client, owner = console_client
     original = owner.store.entries()[0]
-    archived = Publisher(owner.store).aggregate("cn/stock/base", "1d", granularity="year", period="2026")["entries"][0]
+    archived = Publisher(owner.store).aggregate("cn/stock/base/1d", granularity="year", period="2026")["entries"][0]
     scopes = (
         {"start_date": original.trading_date, "end_date": original.trading_date},
         {"year": 2026, "month": 11},
@@ -106,7 +106,7 @@ def test_archive_plan_chooses_one_covering_package_and_keeps_revision_history(co
     prior = immutable_file(owner.config.root, original).read_bytes()
     source = owner.config.root / ".state/imports/SYNTHETIC-stock.csv"
     sample_frame(days=[original.trading_date], correction=2).to_csv(source, index=False)
-    revised = Publisher(owner.store).publish(IDENTITY.rsplit("/", 1)[0], "1d", source, version=2)["entries"][0]
+    revised = Publisher(owner.store).publish(f"{IDENTITY.rsplit("/", 1)[0]}/1d", source, version=2)["entries"][0]
     assert revised["version"] == 2 and revised["file"] == original.file
     assert immutable_file(owner.config.root, original).read_bytes() == prior
     assert revised["info_hash"] != original.info_hash

@@ -35,7 +35,7 @@ def _published(root):
     sender = Store(Config(root).ensure().root)
     sender.register(market_schema("future", DAYS, symbols=[SYMBOL]))
     frame = market_frame("future", "1m", DAYS, symbols=[SYMBOL], night=True)
-    value = Publisher(sender).publish(DATASET, "1m", frame, granularity="month", period="202611")
+    value = Publisher(sender).publish(f"{DATASET}/1m", frame, granularity="month", period="202611")
     entry = Entry.from_dict(value["entries"][0])
     return sender, entry
 
@@ -127,7 +127,7 @@ def test_date_grouped_minute_parquet_preserves_source_days_in_description_and_qu
     assert frame.datetime.dt.date.astype(str).tolist() == ["2026-11-12", "2026-11-16"] * 2
 
     # The same canonical Parquet also carries sufficient source-day proof as a publication input.
-    imported = Publisher(store).publish(DATASET, "1m", path)
+    imported = Publisher(store).publish(f"{DATASET}/1m", path)
     assert [item["trading_date"] for item in imported["entries"]] == DAYS
 
 

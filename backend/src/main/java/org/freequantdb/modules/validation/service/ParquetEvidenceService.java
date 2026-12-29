@@ -90,7 +90,9 @@ public class ParquetEvidenceService {
                 if (names.equals(in.fields())) {
                     validate(in, physical, names, arrow);
                 }
-                if (in.deep() && names.contains(in.instrument()) && names.contains(in.time()))
+                boolean hasInst = in.instrument() != null && !in.instrument().isEmpty();
+                boolean hasTime = in.time() != null && !in.time().isEmpty();
+                if (in.deep() && (!hasInst || names.contains(in.instrument())) && (!hasTime || names.contains(in.time())))
                     observed.putAll(coverage(reader, physical, arrow, in, false).evidence());
             } catch (IOException | RuntimeException error) {
                 report = error.getMessage();
@@ -103,10 +105,13 @@ public class ParquetEvidenceService {
     }
 
     private void validate(Request in, MessageType physical, List<String> names, Map<String, Field> arrow) {
+        boolean hasInst = in.instrument() != null && !in.instrument().isEmpty();
+        boolean hasTime = in.time() != null && !in.time().isEmpty();
         publication.publicationSchema(Map.of("expected", in.fields(), "actual", names,
-                "strings", physical.containsField(in.instrument())
-                        && ParquetAccess.stringKey(physical.getType(in.instrument()), arrow.get(in.instrument())),
-                "dates", physical.containsField(in.time()) && ParquetAccess.timeKey(physical.getType(in.time()), arrow.get(in.time()))));
+                "strings", !hasInst || (physical.containsField(in.instrument())
+                        && ParquetAccess.stringKey(physical.getType(in.instrument()), arrow.get(in.instrument()))),
+                "dates", !hasTime || (physical.containsField(in.time())
+                        && ParquetAccess.timeKey(physical.getType(in.time()), arrow.get(in.time())))));
     }
 
     public Map<String,Object> statistics(Path path, List<String> fields, String instrument, String time, boolean minute)
@@ -127,25 +132,35 @@ public class ParquetEvidenceService {
             var arrow = ParquetAccess.arrowFields(reader.getFileMetaData());
             validate(in, physical, names, arrow);
             var scan = coverage(reader, physical, arrow, in, true);
-            var stats = publication.publicationStatistics(Map.of(
-                    "counts", scan.counts(), "empty_instrument", scan.emptyKey(), "instruments", scan.instruments(),
-                    "rows", reader.getRecordCount()));
+            var statsInput = new LinkedHashMap<String, Object>();
+            statsInput.put("counts", scan.counts());
+            statsInput.put("empty_instrument", scan.emptyKey());
+            if (scan.hasInstrument()) statsInput.put("instruments", scan.instruments());
+            statsInput.put("rows", reader.getRecordCount());
+            var stats = publication.publicationStatistics(statsInput);
             return Map.of("statistics", stats, "counts", scan.counts());
         }
     }
 
-    private record Coverage(int instruments, boolean emptyKey, TreeMap<String, Long> counts) {
+    private record Coverage(boolean hasInstrument, int instruments, boolean emptyKey, TreeMap<String, Long> counts) {
         Map<String, Object> evidence() {
-            if (instruments == 0) throw new IllegalArgumentException("Parquet contains no usable instrument keys");
-            if (counts.isEmpty()) return Map.of("instruments", instruments);
-            return Map.of("instruments", instruments, "data_days", counts.size(),
-                    "start_date", counts.firstKey(), "end_date", counts.lastKey());
+            if (hasInstrument && instruments == 0) throw new IllegalArgumentException("Parquet contains no usable instrument keys");
+            var out = new LinkedHashMap<String, Object>();
+            if (hasInstrument) out.put("instruments", instruments);
+            if (!counts.isEmpty()) {
+                out.put("data_days", counts.size());
+                out.put("start_date", counts.firstKey());
+                out.put("end_date", counts.lastKey());
+            }
+            return out;
         }
     }
 
     private Coverage coverage(ParquetFileReader reader, MessageType physical, Map<String, Field> arrow,
                               Request in, boolean publishing) throws IOException {
         var counts = new TreeMap<String, Long>();
+        boolean hasInst = in.instrument() != null && !in.instrument().isEmpty();
+        boolean hasTime = in.time() != null && !in.time().isEmpty();
         boolean explicitOrder = false;
         if (ArchiveRowIndex.hasExplicitRowOrder(in.descriptor())) {
             try {
@@ -157,8 +172,13 @@ public class ParquetEvidenceService {
             } catch (IllegalArgumentException malformed) {
                 throw new IOException(malformed.getMessage(), malformed);
             }
+        } else if (!hasTime && in.descriptor() != null && in.descriptor().get("daily_rows") instanceof Map<?, ?> raw) {
+            raw.forEach((k, v) -> {
+                if (v instanceof Number n && n.longValue() > 0) counts.put(String.valueOf(k), n.longValue());
+            });
+            explicitOrder = !counts.isEmpty();
         }
-        if (!explicitOrder && in.minute()) {
+        if (!explicitOrder && in.minute() && hasTime) {
             String raw = reader.getFileMetaData().getKeyValueMetaData().get("fqdb.trading_day_row_groups.v1");
             if (raw == null && publishing) throw new IOException("Minute Parquet requires a trading-day row-group index");
             if (raw != null) {
@@ -171,35 +191,53 @@ public class ParquetEvidenceService {
                 });
             }
         }
-        Type instrument = physical.getType(in.instrument()), time = physical.getType(in.time());
-        var projection = new MessageType(physical.getName(),
-                (in.minute() || explicitOrder) && !publishing ? List.of(instrument) : List.of(instrument, time));
+        boolean scanTime = hasTime && (publishing || (!in.minute() && !explicitOrder));
+        var projected = new java.util.ArrayList<Type>(2);
+        if (hasInst) projected.add(physical.getType(in.instrument()));
+        if (scanTime) projected.add(physical.getType(in.time()));
+        if (projected.isEmpty()) {
+            return new Coverage(false, 0, false, counts);
+        }
+        var projection = new MessageType(physical.getName(), projected);
         reader.setRequestedSchema(projection);
         var columns = new ColumnIOFactory().getColumnIO(projection, physical, true);
         var symbolSet = new HashSet<String>();
-        var stamp = time.getLogicalTypeAnnotation() instanceof LogicalTypeAnnotation.TimestampLogicalTypeAnnotation t ? t : null;
-        ZoneId zone = stamp == null ? null : ParquetJson.zone(arrow.get(in.time()), stamp);
+        int instCol = hasInst ? 0 : -1;
+        int timeCol = scanTime ? (hasInst ? 1 : 0) : -1;
+        LogicalTypeAnnotation.TimestampLogicalTypeAnnotation stamp = null;
+        ZoneId zone = null;
+        if (scanTime) {
+            Type time = physical.getType(in.time());
+            stamp = time.getLogicalTypeAnnotation() instanceof LogicalTypeAnnotation.TimestampLogicalTypeAnnotation t ? t : null;
+            zone = stamp == null ? null : ParquetJson.zone(arrow.get(in.time()), stamp);
+        }
         for (int group = 0; group < reader.getRowGroups().size(); group++) {
             if (reader.getRowGroups().get(group).getRowCount() == 0) continue;
             try (var pages = reader.readRowGroup(group)) {
                 var records = columns.getRecordReader(pages, new GroupRecordConverter(projection));
                 for (long i = 0; i < pages.getRowCount(); i++) {
                     var row = records.read();
-                    boolean present = row.getFieldRepetitionCount(0) != 0;
-                    if (publishing && (!present || row.getFieldRepetitionCount(1) == 0))
-                        throw new IOException("Instrument and time fields must not contain nulls");
-                    String symbol = present ? row.getValueToString(0, 0) : "";
-                    if (!publishing && symbol.isEmpty()) throw new IOException("Parquet contains an empty instrument key");
-                    symbolSet.add(symbol);
-                    if (in.minute() || explicitOrder) continue;
-                    if (row.getFieldRepetitionCount(1) == 0)
-                        throw new IOException("Expected a date or timestamp, found null");
-                    var day = stamp == null ? LocalDate.ofEpochDay(row.getInteger(1, 0))
-                            : ParquetJson.instant(row.getLong(1, 0), stamp.getUnit()).atZone(zone).toLocalDate();
-                    counts.merge(day.toString(), 1L, Long::sum);
+                    if (instCol >= 0) {
+                        boolean present = row.getFieldRepetitionCount(instCol) != 0;
+                        if (publishing && !present)
+                            throw new IOException("Instrument and time fields must not contain nulls");
+                        String symbol = present ? row.getValueToString(instCol, 0) : "";
+                        if (!publishing && symbol.isEmpty()) throw new IOException("Parquet contains an empty instrument key");
+                        symbolSet.add(symbol);
+                    }
+                    if (timeCol >= 0) {
+                        if (row.getFieldRepetitionCount(timeCol) == 0)
+                            throw new IOException(publishing ? "Instrument and time fields must not contain nulls"
+                                    : "Expected a date or timestamp, found null");
+                        if (!in.minute() && !explicitOrder) {
+                            var day = stamp == null ? LocalDate.ofEpochDay(row.getInteger(timeCol, 0))
+                                    : ParquetJson.instant(row.getLong(timeCol, 0), stamp.getUnit()).atZone(zone).toLocalDate();
+                            counts.merge(day.toString(), 1L, Long::sum);
+                        }
+                    }
                 }
             }
         }
-        return new Coverage(symbolSet.size(), symbolSet.contains(""), counts);
+        return new Coverage(hasInst, symbolSet.size(), symbolSet.contains(""), counts);
     }
 }

@@ -34,6 +34,14 @@ class Store:
         return wait_native_job("sdk.schema", {"root": str(self.root), "scope": identity})["value"]
 
     def register(self, dataset):
+        if isinstance(dataset, dict):
+            scope = dataset.get("scope") or dataset.get("id")
+            if not scope:
+                raise FQDBError("Dataset registration requires a canonical scope")
+            body = dict(dataset)
+            body.setdefault("scope", scope)
+            body.setdefault("id", scope)
+            return self._storage("registry.register", id=scope, body=body, patterns=dataset.get("patterns"))
         from fqdb.schema.assets import symbol_overrides
 
         rules = symbol_overrides().get(dataset.id.rsplit("/", 1)[0])

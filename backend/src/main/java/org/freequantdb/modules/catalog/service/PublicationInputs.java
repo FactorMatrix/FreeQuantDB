@@ -46,17 +46,13 @@ public class PublicationInputs {
                 "Use a period state for empty data, and nonempty identifiers for published"
                         + " rows");
         var days = new TreeSet<>(counts.keySet());
-        return Map.of(
-                "start_date",
-                days.first(),
-                "end_date",
-                days.last(),
-                "rows",
-                a.get("rows"),
-                "instruments",
-                a.get("instruments"),
-                "data_days",
-                days.size());
+        var stats = new LinkedHashMap<String, Object>();
+        stats.put("start_date", days.first());
+        stats.put("end_date", days.last());
+        stats.put("rows", a.get("rows"));
+        if (a.get("instruments") != null) stats.put("instruments", a.get("instruments"));
+        stats.put("data_days", days.size());
+        return stats;
     }
 
     @SdkOperation("publication.input_days")
@@ -83,11 +79,11 @@ public class PublicationInputs {
     private static String indexSource(Map<String, Object> a) {
         var format = a.get("format");
         var proof = a.get("proof");
-        boolean daily = "1d".equals(a.get("frequency"));
+        boolean daily = Boolean.TRUE.equals(a.get("daily"));
         var p = a.get("period");
         boolean day = p instanceof String period && period.length() == 8;
         if ("frame".equals(format))
-            return "1m".equals(a.get("frequency")) && "none".equals(proof) && day
+            return !daily && "none".equals(proof) && day
                     ? "period"
                     : "provided";
         if ("csv".equals(format)) {

@@ -23,10 +23,10 @@ def prepared(data_root, periods=True):
     schema = market_schema("future", days=days, symbols=["RB2701.SHFE"])
     store.register(schema)
     frame = market_frame("future", "1m", days=days, symbols=["RB2701.SHFE"], night=True)
-    Publisher(store).publish(schema.id, "1m", frame)
+    Publisher(store).publish(f"{schema.id}/1m", frame)
     if periods:
-        Publisher(store).aggregate(schema.id, "1m", "month", "202611")
-        Publisher(store).aggregate(schema.id, "1m", "year", "2026")
+        Publisher(store).aggregate(f"{schema.id}/1m", "month", "202611")
+        Publisher(store).aggregate(f"{schema.id}/1m", "year", "2026")
     return config, store, schema, days
 
 
@@ -139,7 +139,7 @@ def test_java_quality_keeps_exact_nullable_digest_and_python_check_callback(data
     monkeypatch.setitem(RULES, "synthetic_callback", user_check)
     store.register(schema)
     frame = market_frame("index", days=[day], symbols=["SYNTH.INDX"]).assign(prev_close=float("nan"))
-    Publisher(store).publish(schema.id, "1d", frame)
+    Publisher(store).publish(f"{schema.id}/1d", frame)
     entry, = store.entries()
     calls.clear()
 

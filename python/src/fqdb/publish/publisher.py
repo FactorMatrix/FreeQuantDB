@@ -2,16 +2,55 @@
 
 from base64 import b64encode
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
+import pandas as pd
 import pyarrow as pa
+import pyarrow.parquet as pq
 
 from .. import __version__
-from ..backend.spring import wait_native_job
+from ..backend.spring import manage, wait_native_job
+from ..catalog.magnet import MagnetCatalog, package_path
 from ..catalog.models import Entry
 from ..schema.base import Dataset
-from .input import frames_by_day
+from ..util import FQDBError
 from .archive_inputs import frames_from_inputs
+from .describe import describe_public_package
+from .input import frames_by_day
 from .spool import ArrowCodec
+
+
+def _generic_index(store, scope):
+    catalog = MagnetCatalog(store.root)
+    existing = None
+    try:
+        existing = catalog.dataset_descriptor(scope)
+    except FQDBError:
+        existing = None
+    row = store._storage("registry.dataset", id=scope)
+    if row is not None and not row.get("market_contract") and not row.get("frequencies"):
+        fields = list(row["fields"]) if isinstance(row.get("fields"), (dict, list)) else []
+        doc = {"schema_version": 6, "name": row.get("name") or scope, "fields": fields}
+        for key in ("instrument_column", "time_column", "kind", "archive_timezone"):
+            if row.get(key):
+                doc[key] = row[key]
+        if not doc.get("archive_timezone") and row.get("timezone"):
+            doc["archive_timezone"] = row["timezone"]
+        return doc, row, existing
+    if existing is not None and row is None:
+        # Check if parent is registered as a legacy market contract; if not, treat as generic catalog dataset.
+        parent, _, leaf = scope.rpartition("/")
+        parent_row = store._storage("registry.dataset", id=parent) if parent else None
+        if not (parent_row and leaf in (parent_row.get("frequencies") or ())):
+            return existing, {}, existing
+    return None, row, existing
+
+
+def _write_generic_parquet(frame, fields, path):
+    if list(frame.columns) != list(fields):
+        raise FQDBError(f"Input columns {list(frame.columns)} do not match declared fields {list(fields)}")
+    table = pa.Table.from_pandas(frame, preserve_index=False)
+    pq.write_table(table, path, compression="zstd")
 
 
 class Publisher:
@@ -19,21 +58,79 @@ class Publisher:
         self.store = store
         self.verify_seed = verify_seed
 
-    def publish(self, dataset, frequency, input_path, version=1, progress=None, *,
+    def publish(self, scope, input_path, version=1, progress=None, *,
                 granularity="day", period=None, trading_dates=None, complete=False, as_of=None):
-        return self._run(dataset, frequency, granularity, period, progress, complete, as_of, version, False,
-                         lambda schema: frames_by_day(input_path, schema, frequency, trading_dates, period, staging=self.store.root / ".state" / "staging"))
+        manage("manifest.scope", {"scope": scope})
+        generic_doc, row, existing = _generic_index(self.store, scope)
+        if generic_doc is not None:
+            return self._publish_generic(scope, generic_doc, row, existing, input_path, granularity, period)
+        return self._run(
+            scope, granularity, period, progress, complete, as_of, version, False,
+            lambda schema: frames_by_day(
+                input_path, schema, trading_dates, period, staging=self.store.root / ".state" / "staging"
+            ),
+        )
 
-    def aggregate(self, dataset, frequency, granularity, period, *, progress=None, complete=False, as_of=None):
-        return self._run(dataset, frequency, granularity, period, progress, complete, as_of, 1, True, None)
+    def aggregate(self, scope, granularity, period, *, progress=None, complete=False, as_of=None):
+        manage("manifest.scope", {"scope": scope})
+        return self._run(scope, granularity, period, progress, complete, as_of, 1, True, None)
 
-    def _run(self, dataset, frequency, kind, period, progress, complete, as_of, version, aggregate, input_frames):
+    def _publish_generic(self, scope, index_doc, row, existing, input_path, granularity, period):
+        if existing is None:
+            MagnetCatalog(self.store.root).write_dataset(scope, index_doc)
+        fields = list(index_doc["fields"])
+        time_col = index_doc.get("time_column")
+        staging = self.store.root / ".state/staging"
+        staging.mkdir(parents=True, exist_ok=True)
+        entries = []
+        with TemporaryDirectory(prefix="generic-publish-", dir=staging) as tmp:
+            tmp_dir = Path(tmp)
+            if isinstance(input_path, pd.DataFrame):
+                frame = input_path
+                raw_parquet = None
+            else:
+                src = Path(input_path)
+                if src.suffix.lower() == ".csv":
+                    frame = pd.read_csv(src)
+                    raw_parquet = None
+                else:
+                    raw_parquet = src
+                    frame = pq.read_table(src).to_pandas()
+
+            if time_col and granularity == "day" and period is None:
+                dates = pd.to_datetime(frame[time_col]).dt.date.astype(str)
+                for day_str, part in frame.groupby(dates, sort=True):
+                    day_period = day_str.replace("-", "")
+                    target = tmp_dir / f"{day_period}.parquet"
+                    _write_generic_parquet(part.reset_index(drop=True), fields, target)
+                    res = describe_public_package(self.store, package_path(scope, day_period), target)
+                    entries.append(res["entry"])
+            else:
+                if period is None:
+                    raise FQDBError("Generic dataset publication without daily time partitioning requires an explicit period")
+                period_str = str(period)
+                if raw_parquet is not None and list(pq.read_schema(raw_parquet).names) == fields:
+                    target = raw_parquet
+                else:
+                    target = tmp_dir / f"{period_str}.parquet"
+                    _write_generic_parquet(frame.reset_index(drop=True), fields, target)
+                res = describe_public_package(self.store, package_path(scope, period_str), target)
+                entries.append(res["entry"])
+        return {
+            "entries": entries,
+            "synthetic": bool((row or {}).get("synthetic", False)),
+            "external_publication": False,
+        }
+
+    def _run(self, scope, kind, period, progress, complete, as_of, version, aggregate, input_frames):
         codec = ArrowCodec(progress)
 
         def callback(request):
             if request["action"] == "source":
-                schema = Dataset(**request["schema"]).for_frequency(frequency)
-                frames = (frames_from_inputs(self.store, schema, request["inputs"]) if "inputs" in request
+                raw_schema = request["schema"]
+                daily = bool(request.get("daily"))
+                schema = Dataset.from_registry(raw_schema, daily=daily)
+                frames = (frames_from_inputs(self.store, scope, schema, request["inputs"]) if "inputs" in request
                           else input_frames(schema))
                 codec.source(schema, frames)
                 return {}
@@ -43,7 +140,7 @@ class Publisher:
             raise ValueError("Unknown publication callback")
 
         return codec.call("publication.run", {
-            "root": str(self.store.root), "dataset": dataset, "frequency": frequency, "kind": kind,
+            "root": str(self.store.root), "scope": scope, "kind": kind,
             "period": str(period) if period is not None else None, "as_of": str(as_of) if as_of else None,
             "aggregate": aggregate, "requested": int(version or 1), "complete": complete, "creator": f"FreeQuantDB/{__version__}",
             "verify_seed": self.verify_seed is not None, "pyarrow": pa.__version__, "cpp": pa.cpp_version,

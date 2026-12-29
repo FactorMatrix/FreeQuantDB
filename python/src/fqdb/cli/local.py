@@ -70,10 +70,6 @@ def _publish(client, args):
     from ..publish.publisher import Publisher
 
     publisher = Publisher(Store(client.config.root, check_available=client.config.check_available))
-    scope = args.pop("scope")
-    parent, _, variant = scope.rpartition("/")
-    args["dataset"] = parent or scope
-    args["frequency"] = variant
     args["granularity"] = args["granularity"] or "day"
     aggregate = args.pop("aggregate")
     dates_file = args.pop("trading_dates_file")

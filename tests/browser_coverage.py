@@ -84,9 +84,9 @@ def prepare_periods(root):
     )
     store.register(schema)
     publisher = Publisher(store)
-    publisher.publish(schema.id, "1d", market_frame(days=["2024-05-14", "2026-11-18"]))
+    publisher.publish(f"{schema.id}/1d", market_frame(days=["2024-05-14", "2026-11-18"]))
     publisher.publish(
-        schema.id, "1d", market_frame(days=["2026-02-03", "2026-02-05"]), granularity="year", period="2026",
+        f"{schema.id}/1d", market_frame(days=["2026-02-03", "2026-02-05"]), granularity="year", period="2026",
     )
     annual_path = config.root / "catalog" / package_path("cn/stock/base/1d", "2026")
     annual = json.loads(annual_path.read_bytes())
@@ -621,7 +621,7 @@ def check_revision_download(browser, root):
 
     def publish(correction):
         return publisher.publish(
-            schema.id, "1d", market_frame(days=days, correction=correction),
+            f"{schema.id}/1d", market_frame(days=days, correction=correction),
             granularity="year", period=archive,
         )["entries"][0]
 

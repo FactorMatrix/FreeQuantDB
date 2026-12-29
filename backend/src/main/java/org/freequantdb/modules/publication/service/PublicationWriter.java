@@ -79,7 +79,7 @@ public class PublicationWriter {
             Path path = Path.of((String)args.get("path")).toAbsolutePath();
             var codec = new Codec((String)args.get("callback"));
             List<String> days = feed(path.getParent(), codec, false);
-            encode(path, days, "1d".equals(args.get("frequency")), (String)args.get("timezone"), true, codec);
+            encode(path, days, Boolean.TRUE.equals(args.get("daily")), (String)args.get("timezone"), true, codec);
             return Map.of("done", true);
         });
     }
@@ -170,12 +170,12 @@ public class PublicationWriter {
         }
     }
 
+    @SuppressWarnings("unchecked")
     private Map<String, Object> run(Map<String, Object> args) throws IOException {
         var root = Path.of((String) args.get("root")).toRealPath();
         var guard = WorkerRoot.forNativeSession(root);
         var database = LocalFileEvidence.checked(root, ".state/state/index.sqlite3");
-        String dataset = (String) args.get("dataset"),
-                frequency = (String) args.get("frequency"),
+        String scope = CatalogManifest.requireScope(args),
                 kind = (String) args.get("kind");
         boolean aggregate = Boolean.TRUE.equals(args.get("aggregate")),
                 complete = Boolean.TRUE.equals(args.get("complete"));
@@ -193,15 +193,43 @@ public class PublicationWriter {
                                         requestedPeriod != null && !requestedPeriod.isEmpty())));
         var schema =
                 CatalogManifest.map(
-                        registry.registryDataset(Map.of("path", database.toString(), "id", dataset)));
-        if (schema == null) throw new IllegalArgumentException("Unregistered dataset: " + dataset);
+                        registry.registryDataset(Map.of("path", database.toString(), "id", scope)));
+        String schemaId = scope;
+        String marketVariant = null;
+        if (schema == null) {
+            int slash = scope.lastIndexOf('/');
+            if (slash > 0 && slash < scope.length() - 1) {
+                String parent = scope.substring(0, slash);
+                String leaf = scope.substring(slash + 1);
+                var candidate = CatalogManifest.map(
+                        registry.registryDataset(Map.of("path", database.toString(), "id", parent)));
+                if (candidate != null && candidate.get("frequencies") instanceof List<?> freqs && freqs.contains(leaf)) {
+                    schema = candidate;
+                    schemaId = parent;
+                    marketVariant = leaf;
+                }
+            }
+        } else if (schema.get("market_contract") instanceof Map<?, ?> mc && mc.get("bar") instanceof String b) {
+            marketVariant = b;
+        } else if (schema.get("frequencies") instanceof List<?> freqs && freqs.size() == 1) {
+            marketVariant = String.valueOf(freqs.get(0));
+        }
+        if (schema == null) throw new IllegalArgumentException("Unregistered dataset scope: " + scope);
+        var resolvedFields = marketVariant != null
+                ? definitions.fieldsFor(schema, schemaId, marketVariant)
+                : CatalogManifest.map(schema.get("fields"));
+        boolean daily = resolvedFields.containsKey("trading_date");
         var base = new LinkedHashMap<>(args);
+        base.put("scope", scope);
         if (args.get("as_of") != null) base.put("as_of",ScopeBounds.resolve(Map.of("start_date",args.get("as_of"))).first());
-        base.put("fields", List.copyOf(definitions.fieldsFor(schema, dataset, frequency).keySet()));
-        base.put(
-                "keys",
-                List.of("instrument", "1d".equals(frequency) ? "trading_date" : "datetime"));
-        base.put("calendar", object(schema, "calendars").getOrDefault(frequency, List.of()));
+        base.put("fields", List.copyOf(resolvedFields.keySet()));
+        var keys = new ArrayList<Object>(2);
+        keys.add(schema.getOrDefault("instrument_column", "instrument"));
+        keys.add(schema.getOrDefault("time_column", daily ? "trading_date" : "datetime"));
+        base.put("keys", keys);
+        Object calendar = schema.get("calendar") instanceof List<?> cal ? cal
+                : marketVariant != null ? object(schema, "calendars").getOrDefault(marketVariant, List.of()) : List.of();
+        base.put("calendar", calendar);
         for (String k : List.of("timezone", "source", "license", "synthetic"))
             base.put(k, schema.get(k));
         base.put("schema_hash", contracts.hash(schema));
@@ -209,15 +237,15 @@ public class PublicationWriter {
         var codec = new Codec((String) args.get("callback"));
         var source = new LinkedHashMap<String, Object>();
         source.put("schema", schema);
+        source.put("scope", scope);
+        source.put("daily", daily);
         if (aggregate) {
             var selection =
                     Map.<String, Object>of(
                             "root",
                             root.toString(),
-                            "dataset",
-                            dataset,
-                            "frequency",
-                            frequency,
+                            "scope",
+                            scope,
                             "period",
                             requestedPeriod,
                             "kinds",
@@ -260,13 +288,13 @@ public class PublicationWriter {
                         "Source trading day differs from requested daily period");
                 Path path =
                         work.resolve(
-                                Path.of(CatalogManifest.filePath(dataset + "/" + frequency, period))
+                                Path.of(CatalogManifest.filePath(scope, period))
                                         .getFileName());
                 var manifest =
                         encode(
                                 path,
                                 days,
-                                "1d".equals(frequency),
+                                daily,
                                 (String) schema.get("timezone"),
                                 false,
                                 codec);

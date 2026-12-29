@@ -146,8 +146,7 @@ public class PublicationRelease {
 
     Map<String,Object> prepare(Path root, Map<String,Object> args) throws IOException {
         var facts = new HashMap<>(args);
-        String dataset = (String)args.get("dataset"), frequency = (String)args.get("frequency");
-        String scope = dataset + "/" + frequency, period = (String)args.get("period"), kind = (String)args.get("kind");
+        String scope = CatalogManifest.requireScope(args), period = (String)args.get("period"), kind = (String)args.get("kind");
         String file = "data/" + CatalogManifest.filePath(scope, period);
         var days = object(args,"groups").keySet().stream().sorted().toList();
         Path db = LocalFileEvidence.checked(root,".state/state/index.sqlite3");

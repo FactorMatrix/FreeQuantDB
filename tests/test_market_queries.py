@@ -28,9 +28,9 @@ def market_store(root, asset="stock", frequency="1d", days=None, n=1):
 @pytest.mark.parametrize("frequency", ["1d", "1m"])
 def test_overlapping_packages_select_unique_daily_source_and_exact_projection(data_root, frequency):
     store, schema = market_store(data_root, frequency=frequency, n=2 if frequency == "1m" else 1)
-    published = Publisher(store).publish(schema.id, frequency, market_frame(frequency=frequency, n=2))
-    Publisher(store).aggregate(schema.id, frequency, "month", "202611")
-    Publisher(store).aggregate(schema.id, frequency, "year", "2026")
+    published = Publisher(store).publish(f"{schema.id}/{frequency}", market_frame(frequency=frequency, n=2))
+    Publisher(store).aggregate(f"{schema.id}/{frequency}", "month", "202611")
+    Publisher(store).aggregate(f"{schema.id}/{frequency}", "year", "2026")
     result = load(f"{schema.id}/{frequency}", data_dir=data_root, start="2026-11-13", end="2026-11-17")
     assert list(result.columns) == list(schema.fields_for(frequency))
     assert isinstance(result.index, pd.RangeIndex)
@@ -61,7 +61,7 @@ def test_period_only_future_minute_uses_index_for_night_session(data_root):
     days = ["2026-11-17", "2026-11-18"]
     store, schema = market_store(data_root, "future", "1m", days, n=2)
     source = market_frame("future", "1m", days, n=2, night=True)
-    result = Publisher(store).publish(schema.id, "1m", source, granularity="month", period="202611")
+    result = Publisher(store).publish(f"{schema.id}/1m", source, granularity="month", period="202611")
     assert len(store.entries()) == 1
     entry = Entry(**result["entries"][0])
     selected = load(f"{schema.id}/1m", data_dir=data_root, start=days[0], end=days[0])
@@ -82,9 +82,9 @@ def test_period_only_future_minute_uses_index_for_night_session(data_root):
 def test_conflicting_period_versions_do_not_silently_merge(data_root):
     days = ["2026-11-13"]
     store, schema = market_store(data_root, days=days)
-    Publisher(store).publish(schema.id, "1d", market_frame(days=days), granularity="month", period="202611")
+    Publisher(store).publish(f"{schema.id}/1d", market_frame(days=days), granularity="month", period="202611")
     Publisher(store).publish(
-        schema.id, "1d", market_frame(days=days, correction=1), granularity="year", period="2026"
+        f"{schema.id}/1d", market_frame(days=days, correction=1), granularity="year", period="2026"
     )
     with pytest.raises(MissingDataError, match="Conflicting"):
         load(f"{schema.id}/1d", data_dir=data_root, start=days[0], end=days[0])
@@ -95,8 +95,7 @@ def test_corrupt_unverified_or_invalid_index_has_explicit_failure(data_root):
     store, schema = market_store(data_root, "future", "1m", days)
     entry = Entry.from_dict(
         Publisher(store).publish(
-            schema.id,
-            "1m",
+            f"{schema.id}/1m",
             market_frame("future", "1m", days, night=True),
             granularity="year",
             period="2026",
@@ -125,8 +124,8 @@ def test_separate_day_files_with_conflicting_minute_keys_fail_even_paged(data_ro
     first = market_frame("future", "1m", days=[days[0]], symbols=["RB2701.SHFE"], night=True)
     second = market_frame("future", "1m", days=[days[1]], symbols=["RB2701.SHFE"], night=True)
     second["datetime"] = first.datetime.tolist()
-    Publisher(store).publish(schema.id, "1m", first)
-    Publisher(store).publish(schema.id, "1m", second)
+    Publisher(store).publish(f"{schema.id}/1m", first)
+    Publisher(store).publish(f"{schema.id}/1m", second)
     for limit in (None, 1):
         with pytest.raises(MissingDataError, match="conflicting trading-day primary keys"):
             get_price(

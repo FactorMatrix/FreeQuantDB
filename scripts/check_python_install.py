@@ -132,7 +132,7 @@ def exercise(root, report):
         store.register(schema)
         source = runtime_path(root, "imports") / "SYNTHETIC-installed-wheel.csv"
         market_frame(days=days, symbols=["000100.SZ", "600000.SH"]).to_csv(source, index=False)
-        published = Publisher(store).publish(schema.id, "1d", source)
+        published = Publisher(store).publish(f"{schema.id}/1d", source)
         require(
             published["synthetic"] and len(published["entries"]) == 2,
             "Synthetic publication did not produce two day packages",

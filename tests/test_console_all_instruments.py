@@ -51,7 +51,7 @@ def test_blank_instrument_request_reads_only_the_projected_page(query_client, mo
     days = ["2026-11-12", "2026-11-13", "2026-11-16"]
     schema = market_schema(days=days, symbols=SYMBOLS)
     owner.store.register(schema)
-    Publisher(owner.store).publish(DATASET, "1d", market_frame(days=days, symbols=SYMBOLS))
+    Publisher(owner.store).publish(f"{DATASET}/1d", market_frame(days=days, symbols=SYMBOLS))
 
     native_request = magnet.wait_native_job
 
@@ -96,7 +96,7 @@ def test_blank_minute_request_applies_timezone_bounds_across_pages_and_csv(query
     schema = market_schema(days=days, frequency="1m", symbols=SYMBOLS, rows_per_day=3)
     owner.store.register(schema)
     Publisher(owner.store).publish(
-        DATASET, "1m", market_frame(frequency="1m", days=days, symbols=SYMBOLS, n=3),
+        f"{DATASET}/1m", market_frame(frequency="1m", days=days, symbols=SYMBOLS, n=3),
     )
     options = {
         "scope": f"{DATASET}/1m", "start_date": day, "end_date": day, "instruments": None,
@@ -133,7 +133,7 @@ def _prepare_legacy_stock_reader(data_root):
         "1m": market_frame(frequency="1m", days=days, symbols=SYMBOLS),
     }
     for frequency, frame in payloads.items():
-        result = Publisher(producer).publish(DATASET, frequency, frame, granularity="month", period="202611")
+        result = Publisher(producer).publish(f"{DATASET}/{frequency}", frame, granularity="month", period="202611")
         source = Entry.from_dict(result["entries"][0])
         incoming = receiver.root / ".state/staging" / frequency / Path(source.file).name
         incoming.parent.mkdir(parents=True, exist_ok=True)
@@ -255,7 +255,7 @@ def test_workbench_keeps_a_registered_external_market_symbol_contract(query_clie
     owner.store.register(registered)
     day = "2026-11-13"
     frame = market_frame(days=[day], symbols=SYMBOLS).assign(instrument=["ALFA.XNYS", "BETA.XNYS"])
-    Publisher(owner.store).publish(registered.id, "1d", frame)
+    Publisher(owner.store).publish(f"{registered.id}/1d", frame)
     options = {"scope": f"{registered.id}/1d", "start_date": day, "end_date": day, "fields": ["instrument"]}
     assert request(client, **options, instruments="ALFA.XNYS").json()["records"] == [{"instrument": "ALFA.XNYS"}]
     rejected = client.post("/api/query", json=options | {"instruments": "12345.XNYS"})

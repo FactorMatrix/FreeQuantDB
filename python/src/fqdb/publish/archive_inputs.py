@@ -19,8 +19,8 @@ from .paths import immutable_file
 
 
 def _days(path, parquet, schema, entry, root, descriptor=None):
-    variant = schema._current_frequency()
-    daily = index_source("rollup", variant, None, entry.period) == "column"
+    is_daily = "trading_date" in schema.fields
+    daily = index_source("rollup", is_daily, None, entry.period) == "column"
     group_counts = [parquet.metadata.row_group(i).num_rows for i in range(parquet.num_row_groups)]
     runs = resolve_row_runs(descriptor, sum(group_counts)) if descriptor else None
     if runs is not None:
@@ -52,12 +52,12 @@ def _days(path, parquet, schema, entry, root, descriptor=None):
             )
         return
     result = wait_native_job("market.parquet_groups", {
-        "path": str(path), "fields": schema.fields, "timezone": schema.timezone, "frequency": variant,
+        "path": str(path), "fields": schema.fields, "timezone": schema.timezone, "frequency": "1d" if is_daily else "1m",
         "first": entry.start_date, "last": entry.end_date, "from": date.min.isoformat(), "to": date.max.isoformat(),
     })
     groups = result.get("groups")
     if groups is None:
-        index_source("rollup", variant, None, entry.period, embedded=False)
+        index_source("rollup", is_daily, None, entry.period, embedded=False)
         groups = {entry.start_date: list(range(parquet.num_row_groups))}
     manage("publication.input_days", {
         "schema_matches": parquet.schema_arrow.remove_metadata().equals(arrow_schema(schema)),
@@ -80,10 +80,8 @@ def _days(path, parquet, schema, entry, root, descriptor=None):
         )
 
 
-def frames_from_inputs(store, schema, inputs):
+def frames_from_inputs(store, scope, schema, inputs):
     """Stream verified source days from immutable revisions or matching visible files."""
-    variant = schema._current_frequency()
-    scope = f"{schema.id}/{variant}"
     for item in inputs:
         entry = Entry.from_magnet(
             scope, item["period"], "magnet:?xt=urn:btih:" + item["info_hash"]

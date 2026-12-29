@@ -7,13 +7,17 @@ from ..backend.spring import wait_native_job
 
 def write_publication(store, entry, *, rollup=None, sealed=False, day_counts=None):
     """Describe an already verified local publication without exposing native metadata."""
-    parent, _, variant = entry.scope.rpartition("/")
-    schema = store.dataset(entry.scope, required=False) or store.dataset(parent).for_frequency(variant)
-    cal_key = variant if variant in schema.calendars else schema._current_frequency()
+    schema = store.schema(entry.scope)
+    fields = list(schema["fields"]) if isinstance(schema.get("fields"), (dict, list)) else []
+    keys = schema.get("primary_key") or [schema.get("instrument_column"), schema.get("time_column")]
+    calendar = schema.get("calendar")
+    if calendar is None and isinstance(schema.get("calendars"), dict):
+        is_daily = "trading_date" in fields
+        calendar = schema["calendars"].get("1d" if is_daily else "1m", ())
     wait_native_job("publication.write_receipts", {
         "root": str(store.root), "entry": entry.to_dict(), "rollup": rollup, "sealed": sealed, "counts": day_counts,
-        "fields": list(schema.fields), "keys": schema.primary_key, "timezone": schema.timezone,
-        "calendar": list(schema.calendars.get(cal_key, ())),
+        "fields": fields, "keys": list(keys), "timezone": schema.get("timezone"),
+        "calendar": list(calendar or ()),
     })
 
 

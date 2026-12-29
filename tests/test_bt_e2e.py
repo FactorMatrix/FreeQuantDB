@@ -54,7 +54,7 @@ def prepare_publisher(client, data=None):
     store.register(sample_schema())
     path = client.config.root / ".state/imports/SYNTHETIC.csv"
     (sample_frame() if data is None else data).to_csv(path, index=False)
-    result = Publisher(store).publish("cn/stock/base", "1d", path)
+    result = Publisher(store).publish("cn/stock/base/1d", path)
     client.call("provider_start", {"datasets": ["cn/stock/base/1d"]})
     until(lambda: len(client.get("/api/status")["transfers"]) == len(result["entries"]))
     return result

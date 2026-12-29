@@ -66,7 +66,7 @@ def prepare(root):
     symbols = ["510300.SH"]
     schema = market_schema("etf", days=days, symbols=symbols)
     store.register(schema)
-    Publisher(store).publish(schema.id, "1d", market_frame("etf", "1d", days=days, symbols=symbols))
+    Publisher(store).publish(f"{schema.id}/1d", market_frame("etf", "1d", days=days, symbols=symbols))
     local_scope = "xx/index/constituents/daily"
     local_path = package_path(local_scope, "20261118")
     local_file = client_root / "data" / local_path.removesuffix(".json")
@@ -696,7 +696,7 @@ def check_query_instruments(browser, root):
     symbols = sz_matches + extra_symbols + sh_matches + [late_symbol]
     schema = market_schema("etf", days=days, symbols=symbols)
     store.register(schema)
-    Publisher(store).publish(schema.id, "1d", market_frame("etf", "1d", days=days, symbols=symbols))
+    Publisher(store).publish(f"{schema.id}/1d", market_frame("etf", "1d", days=days, symbols=symbols))
     client = Client(config.root)
     page = browser.new_page(viewport={"width": 1366, "height": 900})
     errors = []

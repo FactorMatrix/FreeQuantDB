@@ -32,8 +32,8 @@ def test_retired_archive_proves_actual_local_dates_only_for_native_columns(data_
         receiver.store.register(schema)
         producer.store.register(schema)
         publish = Publisher(producer.store)
-        publish.publish(DATASET, FREQUENCY, sample_frame(days=[DAYS[0], DAYS[2]]))
-        annual = Entry(**publish.aggregate(DATASET, FREQUENCY, "year", "2026")["entries"][0])
+        publish.publish(f"{DATASET}/{FREQUENCY}", sample_frame(days=[DAYS[0], DAYS[2]]))
+        annual = Entry(**publish.aggregate(f"{DATASET}/{FREQUENCY}", "year", "2026")["entries"][0])
         payload = torrent_cache_path(producer.store.root, annual).read_bytes()
         path = immutable_file(producer.store.root, annual)
         if sparse:

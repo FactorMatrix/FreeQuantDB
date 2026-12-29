@@ -113,7 +113,7 @@ class ParquetSpool:
         codec = ArrowCodec(progress)
         codec.source(self.schema, frames)
         codec.call("publication.encode", {
-            "path": str(path), "frequency": self.schema._current_frequency(),
+            "path": str(path), "daily": "trading_date" in self.schema.fields,
             "timezone": self.schema.timezone,
         })
         with (path.parent / "publication-manifest.json").open("rb") as stream:

@@ -64,11 +64,9 @@ def _sources(_, args):
         )
     if not all(args[key] for key in ("scope", "start_date", "end_date")):
         raise ValueError("sources fetch requires scope, --start-date and --end-date")
-    parent, _, variant = args["scope"].rpartition("/")
     return sources.fetch(
         args["identity"],
-        parent or args["scope"],
-        variant or "1d",
+        args["scope"],
         args["start_date"],
         args["end_date"],
         symbols=args["symbol"],

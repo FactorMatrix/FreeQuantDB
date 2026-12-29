@@ -83,8 +83,7 @@ def test_publish_counts_partial_then_seal_same_hash_and_export_without_payload_s
     store.register(schema)
     pub = Publisher(store)
     children = pub.publish(
-        schema.id,
-        frequency,
+        f"{schema.id}/{frequency}",
         market_frame(asset, frequency, days=dates, n=rows_per_symbol, night=asset == "future"),
     )["entries"]
     scope = f"{schema.id}/{frequency}"
@@ -101,15 +100,15 @@ def test_publish_counts_partial_then_seal_same_hash_and_export_without_payload_s
         assert day["daily_rows"] == {raw["start_date"]: raw["rows"]}
 
     path = package_path(scope, "202402")
-    first = Entry(**pub.aggregate(schema.id, frequency, "month", "202402")["entries"][0])
+    first = Entry(**pub.aggregate(f"{schema.id}/{frequency}", "month", "202402")["entries"][0])
     counts = {FIRST: children[0]["rows"], MIDDLE: 0, LAST: children[1]["rows"]}
     expected = {"2024-02-25": 0, "2024-02-26": 0, **counts}
     assert catalog.package_descriptor(path)["daily_rows"] == expected
     baseline = sha256(data_root / first.file)
-    sealed = Entry(**pub.aggregate(schema.id, frequency, "month", "202402", complete=True)["entries"][0])
+    sealed = Entry(**pub.aggregate(f"{schema.id}/{frequency}", "month", "202402", complete=True)["entries"][0])
     assert sealed.info_hash == first.info_hash and sha256(data_root / sealed.file) == baseline
     assert catalog.package_descriptor(path)["daily_rows"] == expected
-    annual = Entry(**pub.aggregate(schema.id, frequency, "year", "2024", complete=True)["entries"][0])
+    annual = Entry(**pub.aggregate(f"{schema.id}/{frequency}", "year", "2024", complete=True)["entries"][0])
     annual_path = package_path(scope, "2024")
     expected |= {"2024-03-01": 0, "2024-03-02": 0, "2024-03-03": 0}
     assert catalog.package_descriptor(annual_path)["daily_rows"] == expected
@@ -136,15 +135,15 @@ def test_only_verified_empty_days_survive_republish_and_export(data_root):
     schema.calendars.clear()
     store.register(schema)
     pub = Publisher(store)
-    pub.publish(schema.id, "1d", market_frame(days=dates))
-    entry = Entry(**pub.aggregate(schema.id, "1d", "month", "202402")["entries"][0])
+    pub.publish(f"{schema.id}/1d", market_frame(days=dates))
+    entry = Entry(**pub.aggregate(f"{schema.id}/1d", "month", "202402")["entries"][0])
     catalog = MagnetCatalog(data_root)
     path = package_path(SCOPE, "202402")
     fresh = catalog.package_descriptor(path)["daily_rows"]
     assert set(fresh) == {first, last}
     index = json_object((data_root / "catalog" / dataset_path(SCOPE)).read_bytes())
     catalog.write_dataset(SCOPE, index | {"period_states": {"20240227": 0, "20240228": 0}})
-    pub.aggregate(schema.id, "1d", "month", "202402")
+    pub.aggregate(f"{schema.id}/1d", "month", "202402")
     original = catalog.package_descriptor(path)["daily_rows"]
     assert original["2024-02-27"] == original["2024-02-28"] == 0
     catalog.write_dataset(SCOPE, index)

@@ -125,8 +125,15 @@ public class PublicationReceipts {
         document.put("daily_rows", counts);
         if (!recipe.isEmpty()) document.put("rollup", recipe.get("rollup"));
         var keys = (List<?>)args.get("keys");
-        var dataset = Map.of("schema_version", 6, "fields", args.get("fields"), "instrument_column", keys.get(0),
-                "time_column", keys.get(1));
+        var dataset = new LinkedHashMap<String, Object>();
+        dataset.put("schema_version", 6);
+        dataset.put("fields", args.get("fields"));
+        if (keys != null && !keys.isEmpty() && keys.get(0) instanceof String ic && !ic.isBlank()) {
+            dataset.put("instrument_column", ic);
+        }
+        if (keys != null && keys.size() > 1 && keys.get(1) instanceof String tc && !tc.isBlank()) {
+            dataset.put("time_column", tc);
+        }
         edits.writePublication(root, scope, period, dataset, document);
     }
 }

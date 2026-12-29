@@ -86,13 +86,13 @@ def test_public_management_facades_and_cli_use_one_owner(data_root):
         assert fqdb.sources.list()["sources"][0]["availability"]["status"] == "synthetic"
         assert cli("sources", "list")["sources"][0]["id"] == "SYNTHETIC-input"
         preview = fqdb.sources.fetch(
-            "SYNTHETIC-input", schema.id, start_date="2026-11-12", end_date="2026-11-12"
+            "SYNTHETIC-input", f"{schema.id}/1d", start_date="2026-11-12", end_date="2026-11-12"
         )
         assert preview["dry_run"] and not preview["network_performed"]
         assert list((root / "data").rglob("*.parquet")) == []
         job = fqdb.sources.fetch(
             "SYNTHETIC-input",
-            schema.id,
+            f"{schema.id}/1d",
             start_date="2026-11-12",
             end_date="2026-11-12",
             version=2,

@@ -51,8 +51,7 @@ public class PublicationSources {
 
     Map<String,Object> plan(Path root, Path database, Map<String,Map<String,Object>> entries,
                                     Map<String,Object> args) throws IOException {
-        String scope = args.get("scope") instanceof String s && !s.isBlank()
-                ? s : CatalogManifest.validateScope(args.get("dataset") + "/" + args.get("frequency"));
+        String scope = CatalogManifest.requireScope(args);
         var active = inventory.calendarByScope(database, scope, List.of()).files();
         var context = new HashMap<>(args);
         try { context.put("index", files.rawIndex(root, LocalCatalogFiles.indexPath(scope))); }

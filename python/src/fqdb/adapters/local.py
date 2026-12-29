@@ -29,7 +29,7 @@ class LocalFiles:
     def fetch(self, request, schema):
         path = source_path(self.settings)
         data = pd.read_csv(path) if path.suffix.lower() == ".csv" else pq.read_table(path).to_pandas()
-        if request.frequency == "1d":
+        if "trading_date" in schema.fields:
             if "trading_date" not in data:
                 raise FQDBError("Daily local input requires trading_date")
             days = pd.to_datetime(data.trading_date).dt.date.astype(str).tolist()
@@ -75,13 +75,14 @@ class Synthetic:
         from ..demo import market_frame
 
         days, symbols = specification["days"], specification["symbols"]
+        bar = "1d" if "trading_date" in schema.fields else "1m"
         if not days:
-            result = pd.DataFrame(columns=list(schema.fields_for(request.frequency)))
+            result = pd.DataFrame(columns=list(schema.fields))
             result.attrs["trading_dates"] = []
             return result
         return market_frame(
             schema.asset,
-            request.frequency,
+            bar,
             days=days,
             symbols=symbols,
             timezone=schema.timezone,

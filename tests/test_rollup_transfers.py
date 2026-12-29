@@ -39,8 +39,8 @@ def rollup_pair(data_root):
         source.store.register(schema)
         receiver.store.register(schema)
         publish = Publisher(source.store)
-        children = [Entry(**e) for e in publish.publish(schema.id, "1d", sample_frame())["entries"]]
-        parent = Entry(**publish.aggregate(schema.id, "1d", "month", "202611")["entries"][0])
+        children = [Entry(**e) for e in publish.publish(f"{schema.id}/1d", sample_frame())["entries"]]
+        parent = Entry(**publish.aggregate(f"{schema.id}/1d", "month", "202611")["entries"][0])
         relative = package_path(scope, parent.period)
         catalog = source.store.root / "catalog"
         document = json.loads((catalog / relative).read_bytes())
@@ -186,13 +186,13 @@ def test_exported_year_preserves_local_months(data_root):
         schema.calendars["1d"] = ["2009-12-31", *dates, "2011-01-03"]
         source.store.register(schema)
         publisher = Publisher(source.store)
-        publisher.publish(schema.id, "1d", market_frame(days=dates))
+        publisher.publish(f"{schema.id}/1d", market_frame(days=dates))
         months = [
-            Entry(**publisher.aggregate(schema.id, "1d", "month", period, complete=True)["entries"][0])
+            Entry(**publisher.aggregate(f"{schema.id}/1d", "month", period, complete=True)["entries"][0])
             for period in ("201001", "201002")
         ]
         install_children(source, receiver, months)
-        annual = Entry(**publisher.aggregate(schema.id, "1d", "year", "2010", complete=True)["entries"][0])
+        annual = Entry(**publisher.aggregate(f"{schema.id}/1d", "year", "2010", complete=True)["entries"][0])
         mirror = data_root / "SYNTHETIC-year-mirror"
         export_public_catalog(source.store, mirror)
         relative = package_path(f"{schema.id}/1d", annual.period)

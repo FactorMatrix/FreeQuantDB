@@ -82,7 +82,7 @@ def test_resident_autosync_updates_without_browser_and_seeds_original_and_revise
 
         sample_frame(days=[DAYS[1]], correction=2).to_csv(source, index=False)
         from fqdb.publish.publisher import Publisher
-        revised = Publisher(publisher).publish(schema.id, "1d", source, version=2)
+        revised = Publisher(publisher).publish(f"{schema.id}/1d", source, version=2)
         origin.call("provider_start")
         revised_hash = revised["entries"][0]["info_hash"]
         assert revised_hash != requested.info_hash
