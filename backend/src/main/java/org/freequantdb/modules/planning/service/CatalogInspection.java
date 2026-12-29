@@ -181,15 +181,24 @@ public class CatalogInspection {
         Map<String, Object> aggregationSummary = null;
         if (Boolean.TRUE.equals(args.get("adopt")) && adoption != null) {
             Path rootPath = Path.of((String) args.get("root"));
-            var adopted = adoption.adoptAll(rootPath, null,
+            Map<?, ?> body = args.get("body") instanceof Map<?, ?> m ? m : Map.of();
+            String scopeFilter = body.get("scope") instanceof String s && !s.isBlank() ? s.trim() : null;
+            Set<String> granularities = parseGranularities(body);
+            var adopted = adoption.adoptAll(rootPath, null, scopeFilter, granularities,
                     onProgress == null ? null : p -> onProgress.accept(p.toMap()));
             boolean mutated = adopted.changed();
             int cleanedChildren = 0;
             List<String> fallbackTaskIds = List.of();
-            if (aggregator != null) {
+            boolean singleScope = scopeFilter != null && files.hasIndex(rootPath, scopeFilter, (String) args.get("primary"));
+            boolean runAggregation = aggregator != null
+                    && (scopeFilter == null || singleScope)
+                    && (granularities == null || granularities.contains("month") || granularities.contains("year"));
+            if (runAggregation) {
                 if (onProgress != null) onProgress.accept(Map.of("phase", "aggregating"));
                 ExecutionConfig exec = args.get("execution_config") instanceof ExecutionConfig cfg ? cfg : null;
-                var agg = aggregator.aggregateAll(rootPath, exec);
+                var agg = singleScope
+                        ? aggregator.aggregateScope(rootPath, scopeFilter, exec)
+                        : aggregator.aggregateAll(rootPath, exec);
                 if (agg.changed()) mutated = true;
                 String sessionId = resolveSessionId(args);
                 if (redundantCleanup != null) {
@@ -235,6 +244,21 @@ public class CatalogInspection {
             result.put("aggregation", aggregationSummary);
         }
         return result;
+    }
+
+    private static Set<String> parseGranularities(Map<?, ?> body) {
+        var allowed = Set.of("day", "month", "year", "other");
+        var out = new LinkedHashSet<String>();
+        if (body.get("granularities") instanceof List<?> list) {
+            for (Object item : list) {
+                if (item instanceof String s && allowed.contains(s.trim())) {
+                    out.add(s.trim());
+                }
+            }
+        } else if (body.get("granularity") instanceof String s && allowed.contains(s.trim())) {
+            out.add(s.trim());
+        }
+        return out.isEmpty() || out.size() == allowed.size() ? null : out;
     }
 
     private static String resolveSessionId(Map<String, Object> args) {

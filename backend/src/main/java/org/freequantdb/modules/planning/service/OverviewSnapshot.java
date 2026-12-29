@@ -86,7 +86,7 @@ public final class OverviewSnapshot {
         private final Executor reader;
         private final Build build;
         private final java.util.function.Supplier<Map<String, Object>> fallbackProgress;
-        private Map<String,Object> saved = Map.of(), latest = Map.of(), adoptCallbacks = Map.of();
+        private Map<String,Object> saved = Map.of(), latest = Map.of(), adoptCallbacks = Map.of(), adoptBody = Map.of();
         private volatile Map<String,Object> progress;
         private boolean closed, running, adoptPending;
         private long requested, active, completed, refreshAt;
@@ -119,6 +119,9 @@ public final class OverviewSnapshot {
             boolean adopt = Boolean.TRUE.equals(args.get("adopt"));
             if (adopt) {
                 adoptPending = true;
+                adoptBody = args.get("body") instanceof Map<?, ?> m
+                        ? new LinkedHashMap<>((Map<String, Object>) m)
+                        : Map.of();
                 var callbacks = new HashMap<String, Object>();
                 for (String key : List.of("_session_supplier", "_on_inventory_mutated", "_on_authorize")) {
                     if (args.containsKey(key)) callbacks.put(key, args.get(key));
@@ -157,17 +160,20 @@ public final class OverviewSnapshot {
                 Map<String,Object> args;
                 boolean adopt;
                 Map<String,Object> callbacks;
+                Map<String,Object> body;
                 synchronized (this) {
                     if (closed) return;
                     active = requested; args = latest;
                     adopt = adoptPending;
                     adoptPending = false;
                     callbacks = adopt ? adoptCallbacks : Map.of();
-                    if (adopt) adoptCallbacks = Map.of();
+                    body = adopt ? adoptBody : Map.of();
+                    if (adopt) { adoptCallbacks = Map.of(); adoptBody = Map.of(); }
                 }
                 if (adopt) {
                     var copy = new LinkedHashMap<>(args);
                     copy.put("adopt", true);
+                    copy.put("body", body);
                     copy.putAll(callbacks);
                     copy.put("_progress_consumer", (java.util.function.Consumer<Map<String, Object>>) p -> progress = p);
                     args = copy;

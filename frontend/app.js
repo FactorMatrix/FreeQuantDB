@@ -3,8 +3,10 @@
 import {
   $,
   $$,
+  esc,
   label,
   empty,
+  scopeLabel,
 } from "./ui.js";
 import { routes } from "./routes.js";
 import { mountWorkbench, renderContent, renderMarkup, shallowReactive, workbench } from "./vue-workbench.js";
@@ -509,7 +511,7 @@ function postponeOverviewPoll() {
   nextPoll = Math.max(nextPoll, performance.now() + overviewPollDelay());
 }
 
-async function reloadSummary({ force = false } = {}) {
+async function reloadSummary({ force = false, body = {} } = {}) {
   if (force && !overviewSnapshot && !state.summary) await gatewayInitialization;
   if (gatewayClosed) return;
   if (!overviewSnapshot) {
@@ -519,7 +521,7 @@ async function reloadSummary({ force = false } = {}) {
   }
   // A status read already running before a mutation may describe the previous catalog.
   if (!force) await Promise.allSettled(overviewReads.values());
-  const requested = force ? await request("/api/action/overview_refresh", {}) : await readOverviewStatus();
+  const requested = force ? await request("/api/action/overview_refresh", body || {}) : await readOverviewStatus();
   let result = requested;
   acceptOverviewStatus(result);
   while (!gatewayClosed && result.completed < requested.request) {
@@ -701,7 +703,7 @@ async function render() {
     }
   }
 }
-$("#refresh").onclick = () => {
+async function triggerRefresh(body = {}) {
   const button = $("#refresh");
   if (button.hasAttribute("aria-busy")) return;
   const view = current;
@@ -709,14 +711,102 @@ $("#refresh").onclick = () => {
   button.setAttribute("aria-busy", "true");
   return run(async () => {
     try {
-      await reloadSummary({ force: true });
+      await reloadSummary({ force: true, body });
       if (current === view && location.hash === hash && !$("dialog[open]") &&
           !$("#view").contains(document.activeElement)) await render();
     } finally {
       button.removeAttribute("aria-busy");
     }
   });
+}
+
+function closeRefreshMenu() {
+  const menu = $("#refresh-menu");
+  const toggle = $("#refresh-menu-toggle");
+  if (menu) menu.hidden = true;
+  if (toggle) toggle.setAttribute("aria-expanded", "false");
+}
+
+function populateRefreshScopes() {
+  const select = $("#refresh-scope");
+  if (!select) return;
+  const currentValue = select.value;
+  const rows = state.summary?.datasets || [];
+  const options = ['<option value="">全部数据集</option>'];
+  const prefixes = new Set();
+  for (const row of rows) {
+    const parts = (row.scope || "").split("/");
+    for (let i = 1; i < parts.length; i++) prefixes.add(parts.slice(0, i).join("/"));
+  }
+  const sortedPrefixes = [...prefixes].sort();
+  if (sortedPrefixes.length) {
+    options.push('<optgroup label="按目录前缀">');
+    for (const prefix of sortedPrefixes) {
+      options.push(`<option value="${esc(prefix)}">${esc(prefix)}/*</option>`);
+    }
+    options.push("</optgroup>");
+  }
+  if (rows.length) {
+    options.push('<optgroup label="单个数据集">');
+    for (const row of rows) {
+      options.push(`<option value="${esc(row.scope)}">${esc(scopeLabel(row))}（${esc(row.scope)}）</option>`);
+    }
+    options.push("</optgroup>");
+  }
+  select.innerHTML = options.join("");
+  if (currentValue && [...select.options].some((o) => o.value === currentValue)) {
+    select.value = currentValue;
+  }
+}
+
+$("#refresh").onclick = () => {
+  closeRefreshMenu();
+  return triggerRefresh({});
 };
+
+const refreshMenuToggle = $("#refresh-menu-toggle");
+if (refreshMenuToggle) {
+  refreshMenuToggle.onclick = (event) => {
+    event.stopPropagation();
+    const menu = $("#refresh-menu");
+    if (!menu) return;
+    const willOpen = menu.hidden;
+    if (willOpen) {
+      populateRefreshScopes();
+      menu.hidden = false;
+      refreshMenuToggle.setAttribute("aria-expanded", "true");
+    } else {
+      closeRefreshMenu();
+    }
+  };
+}
+const refreshMenuReset = $("#refresh-menu-reset");
+if (refreshMenuReset) {
+  refreshMenuReset.onclick = () => {
+    const select = $("#refresh-scope");
+    if (select) select.value = "";
+    $$('input[name="refresh-granularity"]').forEach((box) => { box.checked = false; });
+  };
+}
+const refreshMenuApply = $("#refresh-menu-apply");
+if (refreshMenuApply) {
+  refreshMenuApply.onclick = () => {
+    const scope = $("#refresh-scope")?.value || "";
+    const granularities = [...$$('input[name="refresh-granularity"]:checked')].map((box) => box.value);
+    const body = {};
+    if (scope) body.scope = scope;
+    if (granularities.length) body.granularities = granularities;
+    closeRefreshMenu();
+    return triggerRefresh(body);
+  };
+}
+document.addEventListener("click", (event) => {
+  const wrap = $(".split-refresh");
+  if (wrap && !wrap.contains(event.target)) closeRefreshMenu();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") closeRefreshMenu();
+});
 $("#close-package").onclick = () => $("#package-detail").close();
 $("#package-detail").onclick = (e) => {
   if (

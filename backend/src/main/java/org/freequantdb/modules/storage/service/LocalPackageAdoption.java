@@ -184,10 +184,34 @@ public class LocalPackageAdoption {
             Path root,
             Predicate<Map<String, Object>> entryFilter,
             java.util.function.Consumer<Progress> onProgress) throws IOException {
+        return adoptAll(root, entryFilter, null, null, onProgress);
+    }
+
+    public BatchResult adoptAll(
+            Path root,
+            Predicate<Map<String, Object>> entryFilter,
+            String scopeFilter,
+            java.util.Set<String> granularities,
+            java.util.function.Consumer<Progress> onProgress) throws IOException {
         long startNanos = System.nanoTime();
         Path realRoot = root.toRealPath();
         Path database = ensureDatabase(realRoot);
-        List<String> descriptors = new ArrayList<>(LocalCatalogFiles.paths(realRoot, null, ".parquet.json"));
+        String normalizedScope = scopeFilter == null ? "" : scopeFilter.trim().replaceAll("^/+|/+$", "");
+        java.util.Set<String> allowedGranularities = granularities == null || granularities.isEmpty()
+                ? null : granularities;
+        List<String> descriptors = new ArrayList<>();
+        for (String path : LocalCatalogFiles.paths(realRoot, null, ".parquet.json")) {
+            if (!normalizedScope.isEmpty()) {
+                String pkgScope = safeScope(path);
+                if (!pkgScope.equals(normalizedScope) && !pkgScope.startsWith(normalizedScope + "/")) {
+                    continue;
+                }
+            }
+            if (allowedGranularities != null && !allowedGranularities.contains(periodGranularity(periodFromDescriptorPath(path)))) {
+                continue;
+            }
+            descriptors.add(path);
+        }
         descriptors.sort(LocalPackageAdoption::compareAdoptionOrder);
         @SuppressWarnings("unchecked")
         var activeFiles = (Map<String, List<?>>) inventory.inventoryActiveFiles(Map.of("path", database.toString()));
@@ -564,10 +588,19 @@ public class LocalPackageAdoption {
     }
 
     private static int adoptionPriority(String period) {
-        if (period.length() == 8 && isAllDigits(period)) return 0; // day
-        if (period.length() == 6 && isAllDigits(period)) return 2; // month
-        if (period.length() == 4 && isAllDigits(period)) return 3; // year
-        return 1; // other (static/custom)
+        return switch (periodGranularity(period)) {
+            case "day" -> 0;
+            case "month" -> 2;
+            case "year" -> 3;
+            default -> 1;
+        };
+    }
+
+    public static String periodGranularity(String period) {
+        if (period != null && period.length() == 8 && isAllDigits(period)) return "day";
+        if (period != null && period.length() == 6 && isAllDigits(period)) return "month";
+        if (period != null && period.length() == 4 && isAllDigits(period)) return "year";
+        return "other";
     }
 
     private static boolean isAllDigits(String text) {
