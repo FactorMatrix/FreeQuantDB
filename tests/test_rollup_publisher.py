@@ -122,7 +122,7 @@ def test_completed_archives_with_a_newly_published_day_revert_to_current_daily_i
     month = Entry(**pub.aggregate(f"{dataset}/1d", "month", "201001", complete=True)["entries"][0])
     annual = Entry(**pub.aggregate(f"{dataset}/1d", "year", "2010", complete=True)["entries"][0])
     assert [child["period"] for child in package(store, "2010")["rollup"]["inputs"]] == ["201001"]
-    schema = store.dataset(dataset)
+    schema = store.dataset(f"{dataset}/1d")
     schema.calendars["1d"] = [bounds[0], initial, new, bounds[1]]
     store.register(schema)
     pub.publish(f"{dataset}/1d", market_frame(days=[new]))

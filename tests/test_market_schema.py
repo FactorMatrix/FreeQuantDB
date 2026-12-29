@@ -94,13 +94,12 @@ def test_current_contract_roundtrip_frequency_selection(asset):
 
 def test_unrecognized_minute_declaration_is_still_rejected(data_root):
     store = Store(data_root)
-    saved = base_dataset("stock").to_dict()
-    minute = saved["frequency_fields"]["1m"]
-    minute["trading_time"] = minute.pop("datetime")
-    minute["close"] = "string"
+    saved = base_dataset("stock").to_scope_dicts()["cn/stock/base/1m"]
+    saved["fields"]["trading_time"] = saved["fields"].pop("datetime")
+    saved["fields"]["close"] = "string"
     with database_connection(store) as c:
         c.execute("INSERT INTO datasets VALUES(?,?)", (saved["id"], json.dumps(saved)))
-    with pytest.raises(FQDBError, match="Invalid frequency-specific market contract: 1m"):
+    with pytest.raises(FQDBError, match="strict contract"):
         store.dataset(saved["id"])
 
 
@@ -108,9 +107,8 @@ def test_unrecognized_minute_declaration_is_still_rejected(data_root):
 def test_worker_refreshes_only_unchanged_default_field_declarations(data_root, custom):
     config = Config(data_root).ensure()
     store = Store(config.root)
-    former = base_dataset("future").to_dict()
+    former = base_dataset("future").to_scope_dicts()["cn/future/base/1d"]
     former["fields"] = DAILY_FIELDS
-    former["frequency_fields"]["1d"] = DAILY_FIELDS
     if custom:
         former["source"] = "Synthetic user registry"
     with database_connection(store) as connection:
@@ -119,12 +117,12 @@ def test_worker_refreshes_only_unchanged_default_field_declarations(data_root, c
     owner = Resident(config)
     try:
         owner.client.ensure()
-        assert owner.store.dataset("cn/stock/base").fields == DAILY_FIELDS
-        assert owner.store.dataset("cn/etf/base").fields == DAILY_FIELDS
+        assert owner.store.dataset("cn/stock/base/1d").fields == DAILY_FIELDS
+        assert owner.store.dataset("cn/etf/base/1d").fields == DAILY_FIELDS
         if custom:
             assert former in owner.store.datasets()
         else:
-            assert owner.store.dataset(former["id"]).to_dict() == base_dataset("future").to_dict()
+            assert owner.store.dataset(former["id"]).fields == base_dataset("future").fields_for("1d")
     finally:
         owner.close()
 
@@ -276,7 +274,7 @@ def test_minute_catalog_variants_preserve_package_day_through_offline_query(data
     assert actual.datetime.tolist() == normalized.datetime.tolist()
     if extra:
         pd.testing.assert_series_equal(actual[extra], normalized[extra])
-        assert extra in dataset_schema(original.id, data_dir=data_root)["frequency_fields"]["1m"]
+        assert extra in dataset_schema(scope, data_dir=data_root)["fields"]
 
 
 def test_generated_index_registry_adds_minute_and_keeps_prior_daily_hash(data_root):
@@ -285,9 +283,10 @@ def test_generated_index_registry_adds_minute_and_keeps_prior_daily_hash(data_ro
     previous = replace(current, frequencies=["1d"], frequency_fields={"1d": current.fields})
     store.register(previous)
     store.register_default(current)
-    updated = store.dataset(current.id)
-    assert updated.frequencies == ["1d", "1m"]
-    assert contract_hash(previous) in readable_contract_hashes(updated, "1d")
+    updated_daily = store._storage("registry.dataset", id="cn/index/base/1d")
+    updated_minute = store._storage("registry.dataset", id="cn/index/base/1m")
+    assert updated_daily is not None and updated_minute is not None
+    assert contract_hash(previous) in set(updated_daily.get("legacy_schema_hashes") or ())
 
 
 def test_external_day_index_stays_aligned_after_sorting_and_identical_deduplication():

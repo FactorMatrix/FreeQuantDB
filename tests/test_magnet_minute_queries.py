@@ -144,6 +144,6 @@ def test_minute_data_without_valid_footer_is_never_inferred(data_root, metadata)
     entry = _activate(receiver, path)
     with pytest.raises(MissingDataError, match="trading-day row-group index|minute Parquet row group"):
         get_price(SYMBOL, DAYS[0], DAYS[-1], scope=f"{DATASET}/1m", data_dir=receiver.root)
-    audit = inspect_file(receiver.root, entry, receiver.dataset(DATASET))
+    audit = inspect_file(receiver.root, entry, receiver.dataset(f"{DATASET}/1m"))
     assert "trading_days" not in audit
     assert audit["quality"] == ("invalid" if metadata else "pending")

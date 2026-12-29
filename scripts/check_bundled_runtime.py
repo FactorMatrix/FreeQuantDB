@@ -154,8 +154,7 @@ def main():
             "path": str(database), "entries": [entry], "subscription_id": "synthetic",
         }) == [entry["info_hash"]]
         assert manage("storage.task_get", {"path": str(database), "id": entry["info_hash"]})["body"]["entry"] == entry
-        schema = {"fields": {"instrument": "str", "date": "date"}, "primary_key": ["instrument", "date"],
-                  "frequencies": ["1d"], "frequency_fields": {}}
+        schema = {"scope": "synthetic", "fields": {"instrument": "str", "date": "date"}, "primary_key": ["instrument", "date"]}
         manage("registry.register", {"path": str(database), "id": "synthetic", "body": schema})
         assert manage("registry.dataset", {"path": str(database), "id": "synthetic"}) == schema
         manage("registry.subscription_put", {"path": str(database), "id": "synthetic", "body": {"enabled": True},

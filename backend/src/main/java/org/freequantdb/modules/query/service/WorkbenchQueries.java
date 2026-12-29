@@ -286,8 +286,7 @@ public class WorkbenchQueries {
         select.put("descriptor", contract == null);
         if (contract != null) {
             select.put("patterns", contract.patterns());
-            String[] parts = contract.dataset().split("/", -1);
-            select.put("asset", parts.length > 1 ? parts[1] : index.get("asset"));
+            select.put("asset", contract.asset());
         }
         var plan = (Map<String, List<String>>) selection.querySelect(select);
         return new Criteria(
@@ -354,11 +353,10 @@ public class WorkbenchQueries {
             Criteria query)
             throws IOException {
         var body = contract.body();
-        var calendar = (Map<String, List<String>>) body.getOrDefault("calendars", Map.of());
         var instruments =
                 (Map<String, Map<String, Map<String, Object>>>)
                         body.getOrDefault("instruments", Map.of());
-        String frequency = contract.frequency();
+        String frequency = contract.bar();
         String scope = CatalogManifest.requireScope(index);
         var request =
                 new VerifiedMarketRead.Request(
@@ -379,7 +377,7 @@ public class WorkbenchQueries {
                         (long) query.limit,
                         query.physicalOffset(),
                         null,
-                        Objects.requireNonNullElse(calendar.get(frequency), List.of()),
+                        List.copyOf(contract.calendar()),
                         null,
                         Map.of(),
                         registry.readableHashes(body, frequency),

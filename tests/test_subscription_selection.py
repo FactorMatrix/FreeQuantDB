@@ -72,7 +72,7 @@ def test_catalog_only_subscription_queues_new_packages_and_can_stop_after_delist
         author.catalog.write_dataset(scope, event_index())
         export_public_catalog(author.store, mirror)
         reader.client.call("source", {"source": str(mirror)})
-        assert reader.store.dataset(dataset, required=False) is None
+        assert reader.store.dataset(scope, required=False) is None
         with pytest.raises(FQDBError, match="Unregistered dataset"):
             reader.client.call("subscribe", options | {"scope": f"{dataset}/missing"})
         assert reader.client.call("subscribe", options)["id"] == scope
@@ -91,7 +91,7 @@ def test_catalog_only_subscription_queues_new_packages_and_can_stop_after_delist
                                      if task["id"] == identity and task["status"] in {"complete", "failed"}), None), timeout=40)
         assert task["status"] == "complete", task
         assert task["body"]["subscription_id"] == scope
-        assert reader.store.dataset(dataset, required=False) is None
+        assert reader.store.dataset(scope, required=False) is None
         (reader.store.root / "catalog" / dataset_path(scope)).unlink()
         reader.client.call("subscribe", options | {"interval": 43200, "enabled": False})
         saved = reader.store._storage("registry.subscription", id=scope)["body"]

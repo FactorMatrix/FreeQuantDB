@@ -54,7 +54,7 @@ fqdb subscribe cn/stock/base/1d --download
 ```python
 import fqdb
 
-fqdb.subscribe("cn/stock/base", frequency="1d", download=True)
+fqdb.subscribe("cn/stock/base/1d", download=True)
 ```
 
 ## 命令行做种

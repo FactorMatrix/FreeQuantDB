@@ -89,13 +89,13 @@ public final class TransferCli {
         }
         if (args.isEmpty() || args.contains("-h") || args.contains("--help")) {
             output.println("""
-                    fqdb [-d DIRECTORY] plan|download|sync DATASET[/FREQUENCY]
+                    fqdb [-d DIRECTORY] plan|download|sync SCOPE
                          [--start-date DATE] [--end-date DATE] [--year YEAR] [--month MONTH]
                          [--granularity auto|day|month|year] [--daily-fallback] [--background]
                     fqdb [-d DIRECTORY] update [--source SOURCE]
                     fqdb [-d DIRECTORY] catalog describe DESCRIPTOR --input-file PARQUET
                     fqdb [-d DIRECTORY] status|tasks
-                    fqdb [-d DIRECTORY] subscribe [DATASET[/FREQUENCY]] [--source SOURCE]
+                    fqdb [-d DIRECTORY] subscribe [SCOPE] [--source SOURCE]
                          [--interval SECONDS] [--at TIME] [--timezone ZONE] [--download]
                     fqdb service run [-d DIRECTORY]
                     fqdb provider run [-d DIRECTORY]

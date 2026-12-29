@@ -3,14 +3,12 @@ package org.freequantdb.modules.query.service;
 import org.freequantdb.modules.catalog.model.CatalogManifest;
 import java.util.concurrent.CompletableFuture;
 
-import org.freequantdb.modules.market.service.MarketDefinitions;
-
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.infrastructure.filesystem.FileOperations;
 import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.catalog.service.LocalCatalogFiles;
 import org.freequantdb.modules.catalog.service.ScopeBounds;
-import org.freequantdb.modules.query.model.MarketContract;
+import org.freequantdb.modules.query.vo.MarketRegistryView;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 import org.freequantdb.modules.storage.api.InventoryReadApi;
 import org.freequantdb.modules.storage.api.DatasetRegistryApi;
@@ -33,18 +31,18 @@ public class LocalRangePlan {
     private final LocalCatalogFiles catalog;
     private final InventoryReadApi inventory;
     private final DatasetRegistryApi registry;
-    private final MarketDefinitions definitions;
+    private final MarketRegistryView contracts;
     private final MarketReadService parquet;
     private final AsyncOperations jobs;
     private final ObjectMapper mapper;
 
     public LocalRangePlan(LocalCatalogFiles catalog, InventoryReadApi inventory, DatasetRegistryApi registry,
-                          MarketDefinitions definitions, MarketReadService parquet, AsyncOperations jobs,
+                          MarketRegistryView contracts, MarketReadService parquet, AsyncOperations jobs,
                           ObjectMapper mapper) {
         this.catalog = catalog;
         this.inventory = inventory;
         this.registry = registry;
-        this.definitions = definitions;
+        this.contracts = contracts;
         this.parquet = parquet;
         this.jobs = jobs;
         this.mapper = mapper;
@@ -81,7 +79,6 @@ public class LocalRangePlan {
         return new Ready(plan,items,items.isEmpty() ? (String)policy.get("status") : "queued");
     }
 
-    public record Contract(Map<String, String> fields, String timezone, Set<String> calendar) {}
     record Candidate(VerifiedMarketRead.Entry entry, RangeEvidence.Stamp cached) {}
     record Observed(Map<String, Set<String>> dates, Map<String, String> trusted, Map<String, String> aliases, List<String> unindexed) {}
 
@@ -92,22 +89,7 @@ public class LocalRangePlan {
         String scope = CatalogManifest.requireScope(args);
         Object stamp = LocalCatalogFiles.stamp(root);
         var database = LocalFileEvidence.checked(root, ".state/state/index.sqlite3");
-        String marketVariant = null;
         var schema = (Map<String, Object>) registry.registryDataset(Map.of("path", database.toString(), "id", scope));
-        if (schema == null) {
-            int slash = scope.lastIndexOf('/');
-            if (slash > 0 && slash < scope.length() - 1) {
-                String parent = scope.substring(0, slash);
-                String leaf = scope.substring(slash + 1);
-                var candidate = (Map<String, Object>) registry.registryDataset(Map.of("path", database.toString(), "id", parent));
-                if (candidate != null && candidate.get("frequencies") instanceof List<?> freqs && freqs.contains(leaf)) {
-                    schema = candidate;
-                    marketVariant = leaf;
-                }
-            }
-        } else if (schema.get("frequencies") instanceof List<?> freqs && freqs.size() == 1) {
-            marketVariant = String.valueOf(freqs.get(0));
-        }
         String startTimeStr = text(args.get("startTime")), endTimeStr = text(args.get("endTime"));
         boolean pureTimeQuery = bounds.first() == null && bounds.last() == null
                 && (startTimeStr != null || endTimeStr != null);
@@ -147,8 +129,10 @@ public class LocalRangePlan {
             ((Map<String, Number>) p.get("daily_rows")).forEach((day, n) -> counts.put(day, n.longValue()));
             packs.add(new RangePlanner.Package(period, text(p.get("info_hash")), ((Number) p.get("size_bytes")).longValue(), counts, sources));
         }
-        var contract = marketVariant == null ? null : contract(schema, marketVariant, index);
-        Set<String> calendar = contract == null ? Set.of() : contract.calendar;
+        var contract = contracts.fromBody(database.toString(), scope, schema, index, Map.of(), false);
+        Set<String> calendar = contract == null ? Set.of() : contract.calendar();
+        boolean timeless = index != null && text(index.get("time_column")) == null
+                && (schema == null || text(schema.get("time_column")) == null);
         var provided = index == null ? Map.<String,Object>of() : (Map<String,Object>) index.getOrDefault("provided_range", Map.of());
         String lower = (String) provided.get("start_date"), upper = (String) provided.get("end_date"), latest = (String) range.get(2);
         final var effectiveBounds = bounds;
@@ -184,12 +168,12 @@ public class LocalRangePlan {
             var children = state.children().stream().map(c -> mapper.convertValue(c, RangeEvidence.Child.class)).toList();
             files.addAll(RangeEvidence.current(new RangeEvidence.History(children, archives)));
         }
-        var observed = observe(root, marketVariant, contract, bounds, files, active, byPeriod);
+        var observed = observe(root, contract, bounds, files, active, byPeriod);
         var source = Boolean.TRUE.equals(probes.get("source")) ? catalog.source(root, LocalCatalogFiles.indexPath(scope)) : null;
         if (!Objects.equals(stamp, LocalCatalogFiles.stamp(root))) throw new IllegalArgumentException("磁力目录正在更新，请稍后刷新。");
         Set<String> empty = index == null ? Set.of() : CatalogManifest.emptyDays((Map<String,Object>) index.getOrDefault("period_states", Map.of()), bounds.first(), bounds.last());
         var result = RangePlanner.plan(new RangePlanner.Range(bounds.first(), bounds.last(), lower, upper, latest, index != null,
-                source != null, calendar, empty, packs, observed.dates, observed.trusted, observed.aliases, List.copyOf(releases.values())));
+                source != null, calendar, empty, packs, observed.dates, observed.trusted, observed.aliases, List.copyOf(releases.values()), timeless));
         if (!observed.unindexed.isEmpty()) result.put("unindexed",observed.unindexed);
         var periods = (List<String>) result.remove("periods");
         result.put("missing_packages", periods.stream().map(byPeriod::get).toList());
@@ -213,38 +197,8 @@ public class LocalRangePlan {
         return (limits.first() == null || day.compareTo(limits.first()) >= 0) && (limits.last() == null || day.compareTo(limits.last()) <= 0);
     }
 
-    public @SuppressWarnings("unchecked")
-    Contract contract(Map<String,Object> schema, String frequency, Map<String,Object> index) {
-        if (schema == null || frequency == null || !(schema.get("frequencies") instanceof List<?> freqs) || !freqs.contains(frequency)) return null;
-        var declared = (Map<String,String>) schema.get("fields");
-        String[] parts = ((String) schema.get("id")).split("/", -1);
-        String asset = parts.length > 1 ? parts[1] : parts[0];
-        var perFreq = (Map<String,Map<String,String>>) schema.getOrDefault("frequency_fields", Map.of());
-        var fields = perFreq.get(frequency);
-        if (fields == null || fields.isEmpty()) {
-            fields = "1d".equals(frequency) && declared != null && !declared.isEmpty() ? declared : null;
-        }
-        var variants = definitions.contractVariants(frequency, asset);
-        if (fields == null) fields = variants.get(0);
-        for (var variant : variants) {
-            if (variant.equals(fields)) { fields = variant; break; }
-        }
-        if (index != null) {
-            var published = (List<String>) index.get("fields");
-            var alternatives = variants.stream().map(v -> List.copyOf(v.keySet())).toList();
-            var shape = MarketContract.catalogShape(new MarketContract.Catalog((String) index.get("kind"),
-                    frequency, true, false, List.of((String) index.get("instrument_column"), (String) index.get("time_column")),
-                    List.of("instrument", "1d".equals(frequency) ? "trading_date" : "datetime"),
-                    published, List.copyOf(fields.keySet()), alternatives));
-            if ("descriptor".equals(shape)) return null;
-            if ("variant".equals(shape)) fields = variants.get(alternatives.indexOf(published));
-        }
-        var calendars = (Map<String,List<String>>) schema.getOrDefault("calendars", Map.of());
-        return new Contract(fields, (String) schema.get("timezone"), new TreeSet<>(calendars.getOrDefault(frequency, List.of())));
-    }
-
     @SuppressWarnings("unchecked")
-    Observed observe(Path root, String frequency, Contract contract, ScopeBounds.Bounds bounds, List<String> files,
+    Observed observe(Path root, MarketRegistryView.Contract contract, ScopeBounds.Bounds bounds, List<String> files,
                              Map<String,Candidate> active, Map<String,Map<String,Object>> packages) throws IOException {
         var dates = new LinkedHashMap<String,Set<String>>();
         var trusted = new LinkedHashMap<String,String>();
@@ -273,7 +227,7 @@ public class LocalRangePlan {
                     var descriptor = Objects.equals(text(published.get("info_hash")), e.info_hash())
                             && org.freequantdb.modules.catalog.model.ArchiveRowIndex.hasExplicitRowOrder(published)
                             ? published : null;
-                    var result = parquet.groups(new MarketReadService.GroupsRequest(path.toString(), contract.fields, contract.timezone, frequency,
+                    var result = parquet.groups(new MarketReadService.GroupsRequest(path.toString(), contract.fields(), contract.timezone(), contract.bar(),
                             e.start_date(), e.end_date(), bounds.first() == null ? e.start_date() : bounds.first(),
                             bounds.last() == null ? e.end_date() : bounds.last(), descriptor));
                     if (Boolean.TRUE.equals(result.get("unindexed"))) {

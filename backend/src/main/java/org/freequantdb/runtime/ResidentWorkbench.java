@@ -469,16 +469,30 @@ public final class ResidentWorkbench {
     }
 
     public Object register(Map<String,Object> body) {
-        services.marketDefinitions().schemaParts(body);
+        String rawScope = body.get("scope") instanceof String s && !s.isBlank()
+                ? s : (body.get("id") instanceof String id && !id.isBlank() ? id : null);
+        String scope = org.freequantdb.modules.catalog.model.CatalogManifest.validateScope(rawScope);
+        if (body.get("frequencies") instanceof List<?> freqs && !freqs.isEmpty() && body.get("market_contract") == null) {
+            var expanded = services.marketDefinitions().expandLegacyParent(scope, body);
+            Object last = null;
+            for (var entry : expanded.entrySet()) {
+                services.registryStorage().registryRegister(root.databaseArgs(Map.of("id", entry.getKey(), "body", entry.getValue())));
+                last = services.registryStorage().registryDataset(root.databaseArgs(Map.of("id", entry.getKey())));
+            }
+            return Map.of("id", scope, "scopes", List.copyOf(expanded.keySet()), "registered", last);
+        }
+        Object rawFields = body.get("fields");
+        Collection<?> fieldNames;
+        if (rawFields instanceof Map<?, ?> map && !map.isEmpty()) fieldNames = map.keySet();
+        else if (rawFields instanceof List<?> list && !list.isEmpty()) fieldNames = list;
+        else throw new IllegalArgumentException("Invalid dataset descriptor: fields must be non-empty");
+        if (body.get("primary_key") instanceof List<?> keys && !keys.isEmpty() && !fieldNames.containsAll(keys))
+            throw new IllegalArgumentException("Invalid dataset descriptor: primary_key columns must exist in fields");
         var schema = new LinkedHashMap<>(body);
-        schema.put("version",body.get("format_version"));
-        services.marketDefinitions().schemaVersion(schema);
-        if (!(body.get("fields") instanceof Map<?,?> fields) || fields.isEmpty()
-                || !(body.get("primary_key") instanceof List<?> keys) || keys.isEmpty()
-                || !fields.keySet().containsAll(keys) || !(body.get("timezone") instanceof String zone) || zone.isBlank())
-            throw new IllegalArgumentException("Invalid dataset descriptor");
-        services.registryStorage().registryRegister(root.databaseArgs(Map.of("id",body.get("id"),"body",body)));
-        return services.registryStorage().registryDataset(root.databaseArgs(Map.of("id",body.get("id"))));
+        schema.put("id", scope);
+        schema.put("scope", scope);
+        services.registryStorage().registryRegister(root.databaseArgs(Map.of("id", scope, "body", schema)));
+        return services.registryStorage().registryDataset(root.databaseArgs(Map.of("id", scope)));
     }
 
     public Map<String,Object> subscribe(Map<String,Object> body) {

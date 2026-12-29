@@ -148,20 +148,14 @@ public class PublicationMirror {
                 else if (!counts.isEmpty()) expected.put("daily_rows", counts.get("daily_rows"));
                 var recipe = receipt(root, content, "rollup");
                 if (!recipe.isEmpty()) CatalogManifest.rollup(c.period(), recipe.get("rollup"));
-                int slash = c.scope().lastIndexOf('/');
-                String parentId = slash > 0 ? c.scope().substring(0, slash) : c.scope();
-                String variant = slash > 0 && slash < c.scope().length() - 1 ? c.scope().substring(slash + 1) : "";
-                var schema = schemas.computeIfAbsent(c.scope(), ignored -> {
-                    var direct = CatalogManifest.map(registry.registryDataset(Map.of("path", filters.get("path"), "id", c.scope())));
-                    if (direct != null && !direct.isEmpty()) return direct;
-                    return CatalogManifest.map(registry.registryDataset(Map.of("path", filters.get("path"), "id", parentId)));
-                });
+                var schema = schemas.computeIfAbsent(c.scope(), ignored ->
+                        CatalogManifest.map(registry.registryDataset(Map.of("path", filters.get("path"), "id", c.scope()))));
                 if (schema == null || schema.isEmpty()) throw new IllegalArgumentException("Unregistered dataset scope: " + c.scope());
                 fact.put("expected", expected);
                 fact.put("recipe", recipe);
                 fact.put("counts_sealed", counts.get("sealed"));
                 fact.put("timezone", schema.get("timezone"));
-                fact.put("calendar", object(schema, "calendars").getOrDefault(variant, List.of()));
+                fact.put("calendar", schema.get("calendar") instanceof List<?> cal ? cal : List.of());
                 var parents = new HashMap<String,Object>();
                 for (var input : objects(object(recipe, "rollup"), "inputs")) {
                     String p = (String) input.get("period");

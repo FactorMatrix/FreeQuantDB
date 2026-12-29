@@ -51,7 +51,10 @@ class LocalRangePlanTest {
                 published.put(period, Map.of("sha256","0".repeat(64))); expectedFooters.add(hash);
             }
         }
-        var actual = planner.observe(root,"1m",new LocalRangePlan.Contract(Map.of(),"UTC",Set.of()),
+        var contract = new org.freequantdb.modules.query.vo.MarketRegistryView.Contract(
+                "cn/stock/base/1m", "cn/stock/base", "stock", "1m",
+                Map.of("timezone", "UTC"), Map.of(), Map.of(), Set.of());
+        var actual = planner.observe(root, contract,
                 new ScopeBounds.Bounds("2025-01-02", null),List.copyOf(active.keySet()),active,published);
         assertEquals(expectedFooters, footers);
         assertEquals(new HashSet<>(expectedFooters), actual.dates().keySet());

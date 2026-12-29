@@ -35,7 +35,27 @@ public class RangePlanner {
             Map<String, Set<String>> verified,
             Map<String, String> trusted,
             Map<String, String> aliases,
-            List<Release> releases) {}
+            List<Release> releases,
+            boolean timeless) {
+        Range(
+                String start,
+                String end,
+                String lower,
+                String upper,
+                String latest,
+                boolean index,
+                boolean source,
+                Set<String> calendar,
+                Set<String> empty,
+                List<Package> packages,
+                Map<String, Set<String>> verified,
+                Map<String, String> trusted,
+                Map<String, String> aliases,
+                List<Release> releases) {
+            this(start, end, lower, upper, latest, index, source, calendar, empty, packages,
+                    verified, trusted, aliases, releases, false);
+        }
+    }
 
     record Owner(Package pack, long count) {}
 
@@ -133,7 +153,7 @@ public class RangePlanner {
         var expected = between(calendar, start, end);
         var gaps = new TreeSet<>(expected);
         gaps.removeAll(known);
-        if (in.index() && start != null && end != null) {
+        if (in.index() && start != null && end != null && !in.timeless()) {
             gaps.clear();
             for (LocalDate d = LocalDate.parse(start), last = LocalDate.parse(end);
                     !d.isAfter(last);
@@ -147,6 +167,8 @@ public class RangePlanner {
                                 || !within(day, calendar.first(), calendar.last())
                                 || expected.contains(day))) gaps.add(day);
             }
+        } else if (in.timeless()) {
+            gaps.clear();
         }
         var data = new TreeSet<String>();
         owners.forEach(

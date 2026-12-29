@@ -55,13 +55,16 @@ public class AuditCoverage {
         var local = list(args.get("local")).stream().map(AuditCoverage::map).toList();
         var schema = map(args.get("schema"));
         String frequency = (String) args.get("frequency");
+        var calendar = schema.get("calendar") instanceof List<?> cal
+                ? strings(cal)
+                : strings(map(schema.get("calendars")).get(frequency));
         var audit =
                 new MarketCoverage.Audit(
                         (String) args.get("start"),
                         (String) args.get("end"),
                         facts(known, observations),
                         facts(local, observations),
-                        new TreeSet<>(strings(map(schema.get("calendars")).get(frequency))));
+                        new TreeSet<>(calendar));
         var result = new LinkedHashMap<>(map(MarketCoverage.coverage(audit)));
         var sourceByDay = map(result.remove("sources"));
         var instruments = map(schema.get("instruments"));

@@ -194,41 +194,20 @@ public class PublicationWriter {
         var schema =
                 CatalogManifest.map(
                         registry.registryDataset(Map.of("path", database.toString(), "id", scope)));
-        String schemaId = scope;
-        String marketVariant = null;
-        if (schema == null) {
-            int slash = scope.lastIndexOf('/');
-            if (slash > 0 && slash < scope.length() - 1) {
-                String parent = scope.substring(0, slash);
-                String leaf = scope.substring(slash + 1);
-                var candidate = CatalogManifest.map(
-                        registry.registryDataset(Map.of("path", database.toString(), "id", parent)));
-                if (candidate != null && candidate.get("frequencies") instanceof List<?> freqs && freqs.contains(leaf)) {
-                    schema = candidate;
-                    schemaId = parent;
-                    marketVariant = leaf;
-                }
-            }
-        } else if (schema.get("market_contract") instanceof Map<?, ?> mc && mc.get("bar") instanceof String b) {
-            marketVariant = b;
-        } else if (schema.get("frequencies") instanceof List<?> freqs && freqs.size() == 1) {
-            marketVariant = String.valueOf(freqs.get(0));
-        }
         if (schema == null) throw new IllegalArgumentException("Unregistered dataset scope: " + scope);
-        var resolvedFields = marketVariant != null
-                ? definitions.fieldsFor(schema, schemaId, marketVariant)
-                : CatalogManifest.map(schema.get("fields"));
+        var resolvedFields = CatalogManifest.map(schema.get("fields"));
+        if (resolvedFields == null || resolvedFields.isEmpty())
+            throw new IllegalArgumentException("Dataset schema declares no fields: " + scope);
         boolean daily = resolvedFields.containsKey("trading_date");
         var base = new LinkedHashMap<>(args);
         base.put("scope", scope);
         if (args.get("as_of") != null) base.put("as_of",ScopeBounds.resolve(Map.of("start_date",args.get("as_of"))).first());
         base.put("fields", List.copyOf(resolvedFields.keySet()));
         var keys = new ArrayList<Object>(2);
-        keys.add(schema.getOrDefault("instrument_column", "instrument"));
-        keys.add(schema.getOrDefault("time_column", daily ? "trading_date" : "datetime"));
+        keys.add(schema.get("instrument_column"));
+        keys.add(schema.get("time_column"));
         base.put("keys", keys);
-        Object calendar = schema.get("calendar") instanceof List<?> cal ? cal
-                : marketVariant != null ? object(schema, "calendars").getOrDefault(marketVariant, List.of()) : List.of();
+        Object calendar = schema.get("calendar") instanceof List<?> cal ? cal : List.of();
         base.put("calendar", calendar);
         for (String k : List.of("timezone", "source", "license", "synthetic"))
             base.put(k, schema.get(k));

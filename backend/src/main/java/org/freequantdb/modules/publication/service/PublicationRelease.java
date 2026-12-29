@@ -95,9 +95,6 @@ public class PublicationRelease {
         var entry = new LinkedHashMap<>(object(args,"entry"));
         String database = LocalFileEvidence.checked(root,".state/state/index.sqlite3").toString();
         String scope = CatalogManifest.requireScope(entry);
-        int slash = scope.lastIndexOf('/');
-        String parent = slash > 0 ? scope.substring(0, slash) : scope;
-        String variant = slash > 0 && slash < scope.length() - 1 ? scope.substring(slash + 1) : "";
         EntryContract.validate(entry,market,database);
         Path source = Path.of((String)args.get("source"));
         String name = SnapshotFiles.immutable(root,entry).getFileName().toString();
@@ -109,18 +106,17 @@ public class PublicationRelease {
         entry.put("magnet",torrents.torrentMakeMagnet(Map.of("identity",entry.get("info_hash"),"name",name,"trackers",info.get("trackers"))));
         entry.put("torrent","");
         var schema = CatalogManifest.map(registry.registryDataset(Map.of("path",database,"id",scope)));
-        String schemaId = scope;
-        if (schema == null || schema.isEmpty()) {
-            schema = CatalogManifest.map(registry.registryDataset(Map.of("path",database,"id",parent)));
-            schemaId = parent;
-        }
         if (schema == null || schema.isEmpty()) throw new IllegalArgumentException("Unregistered dataset scope: " + scope);
+        var fields = CatalogManifest.map(schema.get("fields"));
+        var keys = new ArrayList<Object>(2);
+        keys.add(schema.get("instrument_column"));
+        keys.add(schema.get("time_column"));
         var request = new LinkedHashMap<String,Object>();
         request.put("action","register"); request.put("entry",entry);
-        request.put("fields",List.copyOf(market.fieldsFor(schema,schemaId,variant).keySet()));
-        request.put("keys",List.of("instrument","1d".equals(variant) ? "trading_date" : "datetime"));
+        request.put("fields",List.copyOf(fields.keySet()));
+        request.put("keys",keys);
         request.put("timezone",schema.get("timezone"));
-        request.put("calendar",object(schema,"calendars").getOrDefault(variant,List.of()));
+        request.put("calendar",schema.get("calendar") instanceof List<?> cal ? cal : List.of());
 
         Path staging = LocalFileEvidence.checked(root,".state/staging");
         Files.createDirectories(staging);

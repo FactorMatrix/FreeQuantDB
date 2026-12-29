@@ -42,8 +42,7 @@ public class RegistryStorage implements DatasetRegistryApi {
     }
 
     /**
-     * Check whether {@code scope} is registered in SQLite either directly by full scope ID or
-     * via a parent market contract declaring the trailing segment.
+     * Check whether canonical {@code scope} is registered directly in the {@code datasets} table.
      */
     public static boolean hasRegisteredScope(String database, String scope) {
         if (scope == null || scope.isBlank()) return false;
@@ -51,18 +50,6 @@ public class RegistryStorage implements DatasetRegistryApi {
             try (var direct = connection.prepareStatement("SELECT 1 FROM datasets WHERE id=? LIMIT 1")) {
                 direct.setString(1, scope);
                 try (var rows = direct.executeQuery()) {
-                    if (rows.next()) return true;
-                }
-            }
-            int slash = scope.lastIndexOf('/');
-            if (slash <= 0 || slash >= scope.length() - 1) return false;
-            String parent = scope.substring(0, slash);
-            String leaf = scope.substring(slash + 1);
-            try (var nested = connection.prepareStatement(
-                    "SELECT 1 FROM datasets d, json_each(d.body,'$.frequencies') f WHERE d.id=? AND f.value=? LIMIT 1")) {
-                nested.setString(1, parent);
-                nested.setString(2, leaf);
-                try (var rows = nested.executeQuery()) {
                     return rows.next();
                 }
             }
@@ -71,6 +58,7 @@ public class RegistryStorage implements DatasetRegistryApi {
 
     public void installDefaults(String path) {
         SqliteAccess.transaction(path, false, connection -> {
+            migrateLegacyDatasets(connection);
             for (var schema : definitions.defaults()) {
                 register(connection, schema.get("id"), schema, true);
             }
@@ -99,7 +87,12 @@ public class RegistryStorage implements DatasetRegistryApi {
 
     @SdkOperation("registry.initialize")
     public Object registryInitialize(Map<String, Object> args) {
-        return SqliteAccess.initialize(args.get("path"));
+        Object ok = SqliteAccess.initialize(args.get("path"));
+        SqliteAccess.transaction(args.get("path"), false, connection -> {
+            migrateLegacyDatasets(connection);
+            return null;
+        });
+        return ok;
     }
 
     @SdkOperation("registry.dataset")
@@ -176,29 +169,101 @@ public class RegistryStorage implements DatasetRegistryApi {
                 connection -> subscriptionSchedule(connection, (java.util.List<?>) args.get("rows")));
     }
 
-    @SuppressWarnings("unchecked")
+    /**
+     * Atomically migrate legacy parent dataset rows (with a {@code frequencies} array) in
+     * {@code datasets} into independent canonical per-scope rows, preserving all historical
+     * contract hashes, calendars, instruments, sessions, and custom {@code dataset_patterns}.
+     */
+    private void migrateLegacyDatasets(Connection connection) throws SQLException, JsonProcessingException {
+        var all = new LinkedHashMap<String, Map<String, Object>>();
+        try (var stmt = connection.createStatement();
+             var rows = stmt.executeQuery("SELECT id, body FROM datasets ORDER BY id")) {
+            while (rows.next()) {
+                all.put(rows.getString(1), parse(rows.getString(2)));
+            }
+        }
+        var legacy = new LinkedHashMap<String, Map<String, Object>>();
+        for (var entry : all.entrySet()) {
+            var body = entry.getValue();
+            if (!entry.getKey().equals(body.get("scope"))
+                    && body.get("frequencies") instanceof List<?> freqs && !freqs.isEmpty()
+                    && body.get("market_contract") == null) {
+                legacy.put(entry.getKey(), body);
+            }
+        }
+        if (legacy.isEmpty()) return;
+
+        int existingNonLegacy = all.size() - legacy.size();
+        var toInsert = new LinkedHashMap<String, Map<String, Object>>();
+        var patternMigrations = new LinkedHashMap<String, List<String>>();
+        for (var entry : legacy.entrySet()) {
+            String parentId = entry.getKey();
+            var expanded = definitions.expandLegacyParent(parentId, entry.getValue());
+            var targets = new ArrayList<String>(expanded.size());
+            for (var child : expanded.entrySet()) {
+                String scope = child.getKey();
+                if (all.containsKey(scope) && !legacy.containsKey(scope)) {
+                    throw new IllegalStateException("Legacy datasets migration conflict: canonical scope "
+                            + scope + " already exists alongside legacy parent " + parentId);
+                }
+                if (toInsert.containsKey(scope)) {
+                    throw new IllegalStateException("Legacy datasets migration conflict: duplicate target scope " + scope);
+                }
+                toInsert.put(scope, child.getValue());
+                targets.add(scope);
+            }
+            patternMigrations.put(parentId, targets);
+        }
+
+        for (var entry : toInsert.entrySet()) {
+            try (var insert = connection.prepareStatement("INSERT INTO datasets(id, body) VALUES(?, ?)")) {
+                insert.setString(1, entry.getKey());
+                insert.setString(2, mapper.writeValueAsString(entry.getValue()));
+                insert.executeUpdate();
+            }
+        }
+        for (var migration : patternMigrations.entrySet()) {
+            String parentId = migration.getKey();
+            String rules = null;
+            try (var q = connection.prepareStatement("SELECT rules FROM dataset_patterns WHERE id=?")) {
+                q.setString(1, parentId);
+                try (var rs = q.executeQuery()) {
+                    if (rs.next()) rules = rs.getString(1);
+                }
+            }
+            if (rules != null) {
+                for (String scope : migration.getValue()) {
+                    try (var ins = connection.prepareStatement(
+                            "INSERT OR IGNORE INTO dataset_patterns(id, rules) VALUES(?, ?)")) {
+                        ins.setString(1, scope);
+                        ins.setString(2, rules);
+                        ins.executeUpdate();
+                    }
+                }
+                try (var del = connection.prepareStatement("DELETE FROM dataset_patterns WHERE id=?")) {
+                    del.setString(1, parentId);
+                    del.executeUpdate();
+                }
+            }
+            try (var del = connection.prepareStatement("DELETE FROM datasets WHERE id=?")) {
+                del.setString(1, parentId);
+                del.executeUpdate();
+            }
+        }
+
+        int afterCount;
+        try (var stmt = connection.createStatement();
+             var rs = stmt.executeQuery("SELECT COUNT(*) FROM datasets")) {
+            afterCount = rs.next() ? rs.getInt(1) : 0;
+        }
+        if (afterCount != existingNonLegacy + toInsert.size()) {
+            throw new IllegalStateException("Legacy datasets migration count mismatch: expected="
+                    + (existingNonLegacy + toInsert.size()) + ", actual=" + afterCount);
+        }
+    }
+
     private Map<String, Object> schemaView(Map<String, Object> body) {
-        var fields = body.get("frequency_fields") instanceof Map<?, ?> values ? (Map<String, Object>) values : Map.<String, Object>of();
-        var request = new LinkedHashMap<String, Object>();
-        request.put("action", "read");
-        request.put("frequency", null);
-        request.put("hasMinute", body.get("frequencies") instanceof java.util.List<?> f && f.contains("1m"));
-        request.put("fields", body.get("fields"));
-        request.put("keys", body.get("primary_key"));
-        request.put("perMinute", fields.get("1m"));
-        var update = (Map<String, Object>) definitions.schemaMinuteView(request);
-        if (update.isEmpty()) return body;
-        var result = new LinkedHashMap<>(body);
-        if (update.containsKey("perMinute")) {
-            var frequencies = new LinkedHashMap<>(fields);
-            frequencies.put("1m", update.get("perMinute"));
-            result.put("frequency_fields", frequencies);
-        }
-        if (update.containsKey("fields")) {
-            result.put("fields", update.get("fields"));
-            result.put("primary_key", update.get("primary_key"));
-        }
-        return result;
+        return body;
     }
 
     private Map<String, Object> parse(String json) throws JsonProcessingException {
@@ -269,9 +334,7 @@ public class RegistryStorage implements DatasetRegistryApi {
             var changes = new TreeSet<String>(saved.keySet());
             changes.addAll(body.keySet());
             changes.removeIf(key -> java.util.Objects.equals(saved.get(key), body.get(key)));
-            if (!changes.isEmpty() && saved.get("frequencies") instanceof java.util.List<?> previousFrequencies
-                    && body.get("frequencies") instanceof java.util.List<?> frequencies
-                    && definitions.schemaRefresh(changes, previousFrequencies, frequencies)) {
+            if (!changes.isEmpty() && definitions.schemaRefreshScope(changes)) {
                 try (var statement = connection.prepareStatement("UPDATE datasets SET body=? WHERE id=? AND body=?")) {
                     statement.setString(1, encoded); statement.setObject(2, id); statement.setString(3, previous);
                     statement.executeUpdate();

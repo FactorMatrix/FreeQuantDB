@@ -43,8 +43,7 @@ public final class SdkAliases {
     public SdkRequests.Window resolveRequest(Map<String,Object> args) {
         try {
             Path root = Path.of((String)args.get("root")).toRealPath();
-            String raw = args.get("scope") instanceof String s && !s.isBlank()
-                    ? s : (String) args.get("dataset");
+            String raw = (String) args.get("scope");
             var alias = lookup(root, raw);
             String scope = alias == null ? raw : alias.scope();
             return SdkRequests.request(scope, (String)args.get("start"), (String)args.get("end"));
@@ -55,8 +54,7 @@ public final class SdkAliases {
     public String schemaId(Map<String,Object> args) {
         try {
             Path root = Path.of((String)args.get("root")).toRealPath();
-            String id = args.get("scope") instanceof String s && !s.isBlank()
-                    ? s : (String) args.get("dataset");
+            String id = (String) args.get("scope");
             var alias = lookup(root, id);
             return alias == null ? id : alias.scope();
         } catch (IOException error) { throw new UncheckedIOException(error); }

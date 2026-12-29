@@ -198,9 +198,9 @@ def test_workbench_reads_current_minute_packages_with_a_customized_legacy_regist
         assert daily.json()["schema"]["field_order"] == list(schema.fields_for("1d"))
         report = request(client, start_date=day, end_date=day, instruments=[SYMBOLS[1]], fields=["limit_up"])
         assert report.json()["records"] == [{"limit_up": 11.0}]
-        persisted = owner.store.dataset(DATASET)
-        assert (persisted.source, persisted.license, persisted.calendars, persisted.instruments) == (
-            schema.source, schema.license, schema.calendars, schema.instruments,
+        persisted = owner.store.dataset(f"{DATASET}/1d")
+        assert (persisted.source, persisted.license, persisted.calendars["1d"], persisted.instruments) == (
+            schema.source, schema.license, schema.calendars["1d"], schema.instruments,
         )
     finally:
         client.close()

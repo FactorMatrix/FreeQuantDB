@@ -120,6 +120,41 @@ class Dataset:
     def to_dict(self):
         return asdict(self)
 
+    def to_scope_dicts(self):
+        """Expand this market contract into independent canonical per-scope registry dicts."""
+        from .digest import readable_contract_hashes
+
+        result = {}
+        for bar in self.frequencies:
+            scope = f"{self.id}/{bar}"
+            bar_fields = self.fields_for(bar)
+            time_col = "trading_date" if bar == "1d" else "datetime"
+            result[scope] = {
+                "id": scope,
+                "scope": scope,
+                "fields": dict(bar_fields),
+                "primary_key": ["instrument", time_col],
+                "instrument_column": "instrument",
+                "time_column": time_col,
+                "market_contract": {"market": self.market, "asset": self.asset, "bar": bar},
+                "calendar": list(self.calendars.get(bar, ())),
+                "timezone": self.timezone,
+                "source": self.source,
+                "license": self.license,
+                "synthetic": self.synthetic,
+                "units": dict(self.units),
+                "units_confirmed": self.units_confirmed,
+                "timestamp_meaning": self.timestamp_meaning,
+                "trading_date_rule": self.trading_date_rule,
+                "rules": list(self.rules),
+                "rule_version": self.rule_version,
+                "instruments": dict(self.instruments),
+                "sessions": dict(self.sessions),
+                "format_version": self.format_version,
+                "legacy_schema_hashes": sorted(readable_contract_hashes(self, bar)),
+            }
+        return result
+
     @classmethod
     def from_registry(cls, raw, *, daily=None):
         data = dict(raw)

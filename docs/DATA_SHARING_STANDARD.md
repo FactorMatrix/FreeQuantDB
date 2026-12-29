@@ -79,7 +79,7 @@ FreeQuantDB/
 
 ### 2.2 路径规则
 
-数据集 scope 固定为 `market/asset/data_type/frequency`，每段 1–64 字符，正则 `[a-z0-9][a-z0-9_-]{0,63}`。允许任意符合规则的业务标识，例如 `global/macro/indicator/monthly`、`demo/weather/rain/15m`。不得使用白名单校验第三方 scope。
+数据集 `scope` 为任意合法相对路径（1–16 段），每段 1–64 字符，正则 `[a-z0-9][a-z0-9_-]{0,63}`。允许任意符合规则的层级与业务标识（含纯数字目录段），例如 `global`、`cn/stock/base/1d`、`cn/stock/info/constituent/2000/member`、`crypto/binance/spot/base/1m`、`demo/weather/rain`。不得根据路径深度或末段名称推断业务语义，不得使用白名单校验第三方 scope。
 
 | 周期 | period | 包描述相对数据集的路径 | 归档 start_date / end_date |
 |---|---|---|---|

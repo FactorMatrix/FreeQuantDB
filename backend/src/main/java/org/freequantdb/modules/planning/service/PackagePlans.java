@@ -3,6 +3,7 @@ package org.freequantdb.modules.planning.service;
 import java.util.concurrent.CompletableFuture;
 
 import org.freequantdb.modules.query.service.LocalRangePlan;
+import org.freequantdb.modules.query.vo.MarketRegistryView;
 
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.infrastructure.sqlite.WorkerRoot;
@@ -37,13 +38,14 @@ public final class PackagePlans {
     private final DatasetRegistryApi registry;
     private final DownloadTaskApi tasks;
     private final LocalRangePlan ranges;
+    private final MarketRegistryView contracts;
     private final CatalogTransactions transactions;
     private final CatalogInspection inspection;
     private final LocalCatalogFiles files;
     private final AsyncOperations jobs;
 
     public PackagePlans(CatalogSources sources, DatasetManagement datasets, CatalogEnrollment enrollment, DownloadManagement downloads,
-                        DatasetRegistryApi registry, DownloadTaskApi tasks, LocalRangePlan ranges,
+                        DatasetRegistryApi registry, DownloadTaskApi tasks, LocalRangePlan ranges, MarketRegistryView contracts,
                         CatalogInspection inspection, CatalogTransactions transactions, LocalCatalogFiles files, AsyncOperations jobs) {
         this.sources = sources;
         this.datasets = datasets;
@@ -52,6 +54,7 @@ public final class PackagePlans {
         this.registry = registry;
         this.tasks = tasks;
         this.ranges = ranges;
+        this.contracts = contracts;
         this.transactions = transactions;
         this.inspection = inspection;
         this.files = files;
@@ -236,23 +239,7 @@ public final class PackagePlans {
         for (int i : selection.positions()) selected.add(packages.get(i));
         var items = items(root, db, selected);
         var index = candidates.index();
-        String marketVariant = null;
-        var schema = (Map<String,Object>)registry.registryDataset(Map.of("path",db,"id",scope));
-        if (schema == null) {
-            int slash = scope.lastIndexOf('/');
-            if (slash > 0 && slash < scope.length() - 1) {
-                String parent = scope.substring(0, slash);
-                String leaf = scope.substring(slash + 1);
-                var parentSchema = (Map<String,Object>)registry.registryDataset(Map.of("path",db,"id",parent));
-                if (parentSchema != null && parentSchema.get("frequencies") instanceof List<?> freqs && freqs.contains(leaf)) {
-                    schema = parentSchema;
-                    marketVariant = leaf;
-                }
-            }
-        } else if (schema.get("frequencies") instanceof List<?> freqs && freqs.size() == 1) {
-            marketVariant = String.valueOf(freqs.get(0));
-        }
-        var contract = index.isEmpty() || marketVariant == null ? null : ranges.contract(schema, marketVariant, index);
+        var contract = index.isEmpty() ? null : contracts.resolveScope(Path.of(db), scope, index);
         var kinds = new TreeSet<String>();
         packages.forEach(pkg -> kinds.add((String)pkg.get("period_kind")));
         var plan = new LinkedHashMap<String,Object>();

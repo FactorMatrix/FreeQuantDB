@@ -28,7 +28,7 @@ def _generic_index(store, scope):
     except FQDBError:
         existing = None
     row = store._storage("registry.dataset", id=scope)
-    if row is not None and not row.get("market_contract") and not row.get("frequencies"):
+    if row is not None and not row.get("market_contract"):
         fields = list(row["fields"]) if isinstance(row.get("fields"), (dict, list)) else []
         doc = {"schema_version": 6, "name": row.get("name") or scope, "fields": fields}
         for key in ("instrument_column", "time_column", "kind", "archive_timezone"):
@@ -38,11 +38,7 @@ def _generic_index(store, scope):
             doc["archive_timezone"] = row["timezone"]
         return doc, row, existing
     if existing is not None and row is None:
-        # Check if parent is registered as a legacy market contract; if not, treat as generic catalog dataset.
-        parent, _, leaf = scope.rpartition("/")
-        parent_row = store._storage("registry.dataset", id=parent) if parent else None
-        if not (parent_row and leaf in (parent_row.get("frequencies") or ())):
-            return existing, {}, existing
+        return existing, {}, existing
     return None, row, existing
 
 
