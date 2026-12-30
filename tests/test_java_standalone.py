@@ -35,11 +35,11 @@ def standalone(root, requests):
 
 def test_standalone_reads_order_and_limits_without_a_worker(data_root):
     setup_store(data_root)
-    query = {"dataset": "cn/stock/base/1d", "start": DAYS[0], "end": DAYS[1]}
+    query = {"scope": "cn/stock/base/1d", "start_date": DAYS[0], "end_date": DAYS[1]}
     status, page, invalid, missing = standalone(data_root, [
         ("status", {}), ("load_market_data", query | {"limit": 3}),
         ("load_market_data", query | {"limit": 0}),
-        ("load_market_data", query | {"start": "1999-01-01", "end": "1999-01-02"}),
+        ("load_market_data", query | {"start_date": "1999-01-01", "end_date": "1999-01-02"}),
     ])
     assert not status["structuredContent"]["service_running"]
     data = page["structuredContent"]
@@ -69,7 +69,7 @@ def test_standalone_foreground_download(data_root):
         port = state["listen_port"]
         receiver.config.change_peers("nodes", "set", {"ip": "127.0.0.1", "port": port, "enabled": True, "note": ""})
         assert receiver.endpoint() is None
-        first = {"dataset": "cn/stock/base/1d", "start": DAYS[0], "end": DAYS[0]}
+        first = {"scope": "cn/stock/base/1d", "start_date": DAYS[0], "end_date": DAYS[0]}
         output = standalone(receiver.config.root, [
             ("refresh_catalog", {"source": str(mirror(source))}),
             ("download_market_data", first | {"timeout": 35}),
@@ -88,7 +88,7 @@ def test_standalone_foreground_download(data_root):
 
         def cli(command):
             result = subprocess.run(
-                [*_command(), command, first["dataset"], "--start-date", DAYS[1], "--end-date", DAYS[1],
+                [*_command(), command, first["scope"], "--start-date", DAYS[1], "--end-date", DAYS[1],
                  "-d", str(receiver.config.root)], capture_output=True, text=True, timeout=55, env=java_env(source),
             )
             assert result.returncode == 0, result.stderr
@@ -121,7 +121,7 @@ def test_conflicting_batch_rolls_back_inventory_and_queue(data_root):
     from fqdb.util import FQDBError
     store = Store(loopback_config(data_root).root)
     items = [{"action": "verify_or_download", "package": {
-        "dataset": "cn/stock/base", "frequency": "1d", "period": day.replace("-", ""),
+        "scope": "cn/stock/base/1d", "period": day.replace("-", ""),
         "magnet": "magnet:?xt=urn:btih:" + "a" * 40, "size_bytes": 100,
     }} for day in DAYS[:2]]
     with pytest.raises(FQDBError):
@@ -171,11 +171,11 @@ def test_java_service_downloads_saved_subscription_without_python(data_root):
     catalog = str(mirror(source))
     with owner(source, "provider") as (_, provider):
         receiver.config.change_peers("nodes", "set", {"ip": "127.0.0.1", "port": provider["listen_port"], "enabled": True, "note": ""})
-        cli("update", "--source", catalog)
+        cli("catalog", "refresh", "--source", catalog)
         selection = cli("subscribe", scope, "--source", catalog, "--download",
                         "--start-date", DAYS[0], "--end-date", DAYS[0])
         assert selection["id"] == scope and selection["download"]
-        first = store.entries(schema.id, "1d", DAYS[0], DAYS[0])[0]
+        first = store.entries(f"{schema.id}/1d", DAYS[0], DAYS[0])[0]
         idle = cli("status")
         assert not idle["service_running"] and not idle["data_root_in_use"]
         assert cli("tasks")["tasks"] == []
@@ -192,7 +192,7 @@ def test_java_service_downloads_saved_subscription_without_python(data_root):
             wait_for(delivered, timeout=45)
         assert any(task["status"] == "complete" for task in cli("tasks")["tasks"])
         assert not cli("status")["data_root_in_use"]
-        assert not (root / store.entries(schema.id, "1d", DAYS[1], DAYS[1])[0].file).exists()
+        assert not (root / store.entries(f"{schema.id}/1d", DAYS[1], DAYS[1])[0].file).exists()
         assert cli("plan", scope, "--start-date", DAYS[0], "--end-date", DAYS[0])["items"][0]["action"] == "ready"
 
 

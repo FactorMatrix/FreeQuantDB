@@ -60,13 +60,13 @@ def test_download_cli_passes_path_frequency_and_period_to_the_backend(monkeypatc
         dataset = f"cn/{category}/base"
         application.main(["download", dataset + "/1d", "--year", "2026"])
         action, args = calls[-1]
-        assert (action, args["dataset"], args["frequency"], args["year"]) == ("download", dataset, "1d", 2026)
+        assert (action, args["scope"], args["year"]) == ("download", dataset + "/1d", 2026)
 
     application.main([
         "download", "cn/stock/base/1m", "--start-date", "2026-12-09", "--end-date", "2026-12-09",
     ])
     action, args = calls[-1]
-    assert (action, args["dataset"], args["frequency"]) == ("download", "cn/stock/base", "1m")
+    assert (action, args["scope"]) == ("download", "cn/stock/base/1m")
     assert args["start_date"] == args["end_date"] == "2026-12-09"
 
     with pytest.raises(SystemExit) as rejected:
@@ -80,8 +80,9 @@ def test_cli_market_minute_publish_sidecar_period_fallback_check_and_offline_sdk
     days = ["2026-11-13", "2026-11-17"]
     symbols = ["RB2701.SHFE", "I2701.DCE"]
     schema = market_schema("future", days=days, symbols=symbols)
+    minute = f"{schema.id}/1m"
     descriptor = data_root / "SYNTHETIC-market-schema.json"
-    descriptor.write_text(json.dumps(schema.to_dict()))
+    descriptor.write_text(json.dumps(schema.to_scope_dicts()[minute]))
     data = market_frame("future", "1m", days=days, symbols=symbols, night=True)
     source = data_root / "SYNTHETIC-minute.parquet"
     pq.write_table(
@@ -93,10 +94,9 @@ def test_cli_market_minute_publish_sidecar_period_fallback_check_and_offline_sdk
     )
     proof = data_root / "SYNTHETIC-source-trading-days.json"
     proof.write_text(json.dumps(data.attrs["trading_dates"]))
-    minute = f"{schema.id}/1m"
     try:
         assert cli(root, "init")["data_dir"] == str(root)
-        assert cli(root, "register", descriptor)["id"] == "cn/future/base"
+        assert cli(root, "register", descriptor)["scope"] == minute
         failure = cli(root, "publish", minute, source, expected=1)
         assert "trading" in failure.lower()
         assert not Store(root).entries(schema.id)
@@ -141,7 +141,7 @@ def test_cli_market_minute_publish_sidecar_period_fallback_check_and_offline_sdk
         assert all(row["quality"] == "verified" and row["format"] == "verified" for row in report["files"])
         assert report["coverage"]["numerator"] == 2
         stop(root)
-        result = load(f"{schema.id}/1m", instruments=symbols, start=days[0], end=days[-1], data_dir=root)
+        result = load(f"{schema.id}/1m", instruments=symbols, start_date=days[0], end_date=days[-1], data_dir=root)
         assert list(result) == list(market_fields("1m")) and len(result) == 4
         assert isinstance(result.index, pd.RangeIndex)
         assert str(result.datetime.dt.tz) == "Asia/Shanghai"

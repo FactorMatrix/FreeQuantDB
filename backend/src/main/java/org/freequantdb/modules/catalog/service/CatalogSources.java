@@ -13,6 +13,7 @@ import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -114,6 +115,11 @@ public final class CatalogSources {
 
     public Map<String,Object> refresh(WorkerRoot guard, Object requested, String defaultSource,
                                        boolean activate) throws IOException {
+        return refresh(guard, requested, defaultSource, activate, null);
+    }
+
+    public Map<String,Object> refresh(WorkerRoot guard, Object requested, String defaultSource,
+                                       boolean activate, BiConsumer<Double, String> progress) throws IOException {
         Path file = LocalFileEvidence.checked(guard.checked(),".state/config.json");
         var sources = addresses(settings.readAt(file));
         String source = address(requested == null || "".equals(requested)
@@ -121,7 +127,7 @@ public final class CatalogSources {
         var options = CatalogLocation.sync(source, CatalogLocation.root(defaultSource), Map.of());
         Map<String,Object> result;
         try {
-            result = mirrors.sync(guard.checked(),options);
+            result = mirrors.sync(guard.checked(),options,progress);
         } catch (IOException | RuntimeException failure) {
             try {
                 record(guard,file,source,false,Map.of("status","catalog_unavailable",
@@ -129,6 +135,7 @@ public final class CatalogSources {
             } catch (IOException | RuntimeException secondary) { failure.addSuppressed(secondary); }
             throw failure;
         }
+        if (progress != null) progress.accept(0.98, "保存记录 · 正在更新同步状态");
         var summary = new LinkedHashMap<String,Object>();
         for (String key : List.of("added","updated","removed","hidden","unchanged"))
             if (result.containsKey(key)) summary.put(key,result.get(key));

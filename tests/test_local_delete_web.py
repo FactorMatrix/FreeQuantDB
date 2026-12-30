@@ -6,7 +6,7 @@ from fqdb.util import FQDBError
 from test_contracts import setup_store
 
 
-SCOPE = {"dataset": "cn/stock/base", "frequency": "1d"}
+SCOPE = {"scope": "cn/stock/base/1d"}
 DELETE_SCOPE = {"scope": "cn/stock/base/1d"}
 AUTH = {"Authorization": "Bearer deletion-test"}
 

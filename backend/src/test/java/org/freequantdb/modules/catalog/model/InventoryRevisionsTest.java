@@ -74,10 +74,8 @@ class InventoryRevisionsTest {
     void latestEditionIsSelectedOnlyWithinRequestedDatesAndPartition() {
         var olderEdition =
                 Map.of(
-                        "dataset",
-                        "market",
-                        "frequency",
-                        "1m",
+                        "scope",
+                        "market/1m",
                         "day",
                         "2005",
                         "slot",
@@ -90,7 +88,7 @@ class InventoryRevisionsTest {
         newerEdition.put("slot", -2);
         newerEdition.put("start", "2005-01-02");
         var otherScope = new HashMap<String, Object>(olderEdition);
-        otherScope.put("frequency", "1d");
+        otherScope.put("scope", "market/1d");
         var all = List.of(olderEdition, newerEdition, otherScope);
         assertEquals(
                 List.of(2, 1),

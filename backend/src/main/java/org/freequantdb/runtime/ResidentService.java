@@ -2,7 +2,7 @@ package org.freequantdb.runtime;
 
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.modules.catalog.service.CatalogEdits;
-import org.freequantdb.modules.easytier.service.EasyTierIsolatedInstances;
+import org.freequantdb.infrastructure.easytier.EasyTierIsolatedInstances;
 import org.freequantdb.modules.planning.service.PackagePlans;
 import org.freequantdb.modules.seeding.service.SeedInventory;
 import org.freequantdb.modules.download.api.DownloadTaskApi;
@@ -19,7 +19,7 @@ import java.io.IOException;
 import java.io.PrintStream;
 import java.io.BufferedReader;
 import java.nio.file.Path;
-import org.freequantdb.modules.easytier.service.EasyTierIsolatedWorker;
+import org.freequantdb.infrastructure.easytier.EasyTierIsolatedWorker;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.*;
 import java.util.concurrent.CountDownLatch;
@@ -199,9 +199,24 @@ public final class ResidentService {
                 if (scheduled) engine.subscriptions.activate();
                 Thread startupAdoption = new Thread(() -> {
                     try {
+                        Path rootPath = Path.of(root.path());
+                        var execConfig = workbenchServices.executionRouter().config(root.readSettings());
                         var adopted = workbenchServices.localPackageAdoption()
-                                .adoptAll(Path.of(root.path()), null);
-                        if (adopted.changed()) engine.inventoryChanged();
+                                .adoptAll(rootPath, null, null, null, execConfig, null);
+                        var aggregated = workbenchServices.localArchiveAggregator()
+                                .aggregateAll(rootPath, execConfig);
+                        boolean cleaned = false;
+                        for (var aggItem : aggregated.aggregated()) {
+                            var cleanup = workbenchServices.redundantArchiveCleanup()
+                                    .cleanupCoveredChildren(rootPath, engine.activeSession(), aggItem.entry());
+                            if (cleanup.cleaned()) cleaned = true;
+                        }
+                        if (adopted.changed() || aggregated.changed() || cleaned) {
+                            synchronized (engine) {
+                                engine.rescan = true;
+                            }
+                            engine.inventoryChanged();
+                        }
                     } catch (Exception error) {
                         System.err.println("Startup local package adoption failed: " + error.getMessage());
                     }
@@ -239,6 +254,10 @@ public final class ResidentService {
                     synchronized (engine) {
                         engine.authorize(scheduled.queued(),false);
                         engine.authorize(scheduled.resume(),true);
+                        if (scheduled.rescan()) {
+                            engine.rescan = true;
+                            engine.inventoryChanged();
+                        }
                     }
                     nextSchedule = now + TimeUnit.SECONDS.toNanos(1);
                     boolean idle;

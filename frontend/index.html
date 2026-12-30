@@ -6,13 +6,13 @@
     <title>FreeQuantDB · 数据工作台</title>
     <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon.png" />
     <!-- BEGIN generated workbench assets -->
-    <link rel="modulepreload" href="/static/assets/workbench-BTPCBUVJ.js" />
-    <link rel="modulepreload" href="/static/assets/chunk-HMMF76LD.js" />
-    <link rel="modulepreload" href="/static/assets/chunk-U5UAEWPB.js" />
-    <link rel="modulepreload" href="/static/assets/chunk-UEVVX2MC.js" />
+    <link rel="modulepreload" href="/static/assets/workbench-PL4BSDFO.js" />
+    <link rel="modulepreload" href="/static/assets/chunk-HKMVOGBG.js" />
+    <link rel="modulepreload" href="/static/assets/chunk-UN3DCJJW.js" />
+    <link rel="modulepreload" href="/static/assets/chunk-ZRJ2IIVE.js" />
     <script src="/static/assets/theme-GGKK6HGM.js"></script>
-    <link rel="stylesheet" href="/static/assets/workbench-5SF25AEI.css" />
-    <script type="module" src="/static/assets/workbench-BTPCBUVJ.js"></script>
+    <link rel="stylesheet" href="/static/assets/workbench-H3AIYBBL.css" />
+    <script type="module" src="/static/assets/workbench-PL4BSDFO.js"></script>
     <!-- END generated workbench assets -->
   </head>
   <body>
@@ -55,7 +55,35 @@
           <h1 id="title" tabindex="-1">看板</h1>
           <div class="heading-tools">
             <div id="heading-actions" class="action-row"></div>
-            <button id="refresh" class="button" type="button"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#refresh"></use></svg>校验本地数据</button>
+            <div class="split-refresh">
+              <button id="refresh" class="button split-refresh-main" type="button"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#refresh"></use></svg>校验本地数据</button>
+              <button id="refresh-menu-toggle" class="button split-refresh-arrow" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="refresh-menu" aria-label="选择校验对象" title="选择校验对象">▾</button>
+              <div id="refresh-menu" class="refresh-menu" role="dialog" aria-label="选择校验对象" hidden>
+                <div class="refresh-menu-field">
+                  <div class="refresh-scope-header">
+                    <label class="refresh-check refresh-scope-all-label">
+                      <input type="checkbox" id="refresh-scope-all" checked>
+                      <span>全选数据集</span>
+                    </label>
+                    <span id="refresh-scope-count" class="refresh-scope-count">全部</span>
+                  </div>
+                  <div id="refresh-scope-list" class="refresh-scope-list" role="group" aria-label="数据集列表"></div>
+                </div>
+                <div class="refresh-menu-field">
+                  <span>数据包粒度</span>
+                  <div class="refresh-granularity-group" role="group" aria-label="数据包粒度">
+                    <label class="refresh-check"><input type="checkbox" name="refresh-granularity" value="day" checked>日</label>
+                    <label class="refresh-check"><input type="checkbox" name="refresh-granularity" value="month" checked>月</label>
+                    <label class="refresh-check"><input type="checkbox" name="refresh-granularity" value="year" checked>年</label>
+                    <label class="refresh-check"><input type="checkbox" name="refresh-granularity" value="other" checked>其他</label>
+                  </div>
+                </div>
+                <div class="refresh-menu-actions">
+                  <button id="refresh-menu-reset" class="button button-small" type="button">重置</button>
+                  <button id="refresh-menu-apply" class="button button-small button-primary" type="button">开始校验</button>
+                </div>
+              </div>
+            </div>
             <button id="refresh-magnets" class="button button-primary" type="button" hidden><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#magnet"></use></svg>更新磁力链接</button>
           </div>
         </header>

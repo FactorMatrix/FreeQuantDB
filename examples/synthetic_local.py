@@ -15,8 +15,10 @@ import pyarrow.parquet as pq
 
 os.environ["FQDB_AUTOSTART"] = "0"
 
+from fqdb.backend.repositories.metadata import Store
 from fqdb.demo import market_frame, market_schema
 from fqdb.layout import runtime_path
+from fqdb.publish.publisher import Publisher
 from fqdb.schema.market import arrow_schema
 from fqdb.service.client import Client
 
@@ -28,11 +30,13 @@ if root.exists() and any(root.iterdir()):
     raise SystemExit("Use a new empty SYNTHETIC data root; existing data is never overwritten")
 client = Client(root)
 client.config.ensure().update(listen="127.0.0.1:0", discovery=False)
+store = Store(root)
+publisher = Publisher(store)
 days = ["2026-11-13", "2026-11-17"]
 outputs = []
 for asset in ("stock", "etf", "future"):
     schema = market_schema(asset, days=days)
-    client.call("register", schema.to_dict())
+    store.register(schema)
     for frequency in ("1d", "1m"):
         data = market_frame(asset, frequency, days=days, night=asset == "future")
         path = runtime_path(root, "imports") / ("SYNTHETIC-" + asset + "-" + frequency + ".parquet")
@@ -42,22 +46,15 @@ for asset in ("stock", "etf", "future"):
             compression="zstd",
         )
         try:
-            scope = {"dataset": schema.id, "frequency": frequency}
-            result = client.call(
-                "publish",
-                scope
-                | {
-                    "input_path": str(path),
-                    **({"trading_dates": data.attrs["trading_dates"]} if frequency == "1m" else {}),
-                },
+            scope = f"{schema.id}/{frequency}"
+            result = publisher.publish(
+                scope,
+                path,
+                trading_dates=data.attrs["trading_dates"] if frequency == "1m" else None,
             )
             outputs.extend(result["entries"])
             for granularity, period in (("month", "202611"), ("year", "2026")):
-                outputs.extend(
-                    client.call("aggregate", scope | {"granularity": granularity, "period": period})[
-                        "entries"
-                    ]
-                )
+                outputs.extend(publisher.aggregate(scope, granularity, period)["entries"])
         finally:
             path.unlink(missing_ok=True)
 print(

@@ -22,6 +22,8 @@ import java.nio.file.*;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 @Service
@@ -77,33 +79,112 @@ public class LocalCatalogScan implements CatalogScanHook {
         });
     }
 
+    @SuppressWarnings("unchecked")
     public Map<String, Object> scan(Map<String,Object> args) throws IOException {
-        if (Boolean.TRUE.equals(args.get("readonly"))) {
-            if (args.get("execution_config") instanceof ExecutionConfig exec && exec.isSsh()) {
-                Path root = Path.of((String) args.get("root")).toAbsolutePath().normalize();
-                var payload = new LinkedHashMap<String, Object>(args);
-                payload.remove("execution_config");
-                payload.remove("root");
-                String rootId = ExecutionRouter.readRootId(root);
-                if (rootId != null) payload.put("expected_root_id", rootId);
-                return router.executeRemote(exec, "catalog.scan", payload, Duration.ofMinutes(15), null);
+        Path root = Path.of((String) args.get("root")).toAbsolutePath().normalize();
+        boolean readonly = Boolean.TRUE.equals(args.get("readonly"));
+        ExecutionConfig exec = args.get("execution_config") instanceof ExecutionConfig cfg ? cfg : null;
+        java.util.function.Consumer<Map<String, Object>> onProgress =
+                args.get("_progress_consumer") instanceof java.util.function.Consumer<?> c
+                        ? (java.util.function.Consumer<Map<String, Object>>) c : null;
+        var payload = new LinkedHashMap<String, Object>(args);
+        payload.remove("execution_config");
+        payload.remove("_progress_consumer");
+        payload.remove("root");
+        payload.put("readonly", readonly);
+        if (readonly) {
+            if (router == null) {
+                return executeDataSideScan(root.toRealPath(), payload, 6, onProgress);
             }
-            return scanUnderLock(args);
+            return router.execute(
+                    exec,
+                    root,
+                    "catalog.scan",
+                    payload,
+                    Duration.ofMinutes(15),
+                    onProgress,
+                    this::executeDataSideScan);
         }
-        Path root = Path.of((String)args.get("root")).toAbsolutePath().normalize();
-        try (var ignored = transactions.lock(root)) { return scanUnderLock(args); }
+        try (var ignored = transactions.lock(root)) {
+            if (router == null) return scanUnderLock(args);
+            return router.execute(
+                    exec,
+                    root,
+                    "catalog.scan",
+                    payload,
+                    Duration.ofMinutes(15),
+                    onProgress,
+                    this::executeDataSideScan);
+        }
+    }
+
+    @Override
+    public Map<String, Object> scanUnderExistingLock(
+            Map<String, Object> args, Consumer<Map<String, Object>> onProgress) throws IOException {
+        Path root = Path.of((String) args.get("root")).toAbsolutePath().normalize();
+        var payload = new LinkedHashMap<String, Object>(args);
+        payload.remove("execution_config");
+        payload.remove("_progress_consumer");
+        payload.remove("root");
+        payload.put("readonly", false);
+        if (router == null) {
+            return executeDataSideScan(root.toRealPath(), payload, 6, onProgress);
+        }
+        ExecutionConfig exec = args.get("execution_config") instanceof ExecutionConfig cfg ? cfg : null;
+        return router.execute(
+                exec,
+                root,
+                "catalog.scan",
+                payload,
+                Duration.ofMinutes(15),
+                onProgress,
+                this::executeDataSideScan);
+    }
+
+    /** Unified data-side handler for {@code catalog.scan}, reused verbatim locally and in {@code DataLocalWorker}. */
+    public Map<String, Object> executeDataSideScan(
+            Path root,
+            Map<String, Object> payload,
+            int ioConcurrency,
+            Consumer<Map<String, Object>> onProgress) throws IOException {
+        long startNanos = System.nanoTime();
+        if (onProgress != null) {
+            onProgress.accept(Map.of(
+                    "phase", "scanning", "operation", "catalog.scan",
+                    "done", 0, "total", 0, "bytes_read", 0L, "detail", "正在发现目录文件…"));
+        }
+        var effective = new LinkedHashMap<String, Object>(payload);
+        effective.put("root", root.toString());
+        effective.put("readonly", !Boolean.FALSE.equals(payload.get("readonly")));
+        effective.remove("expected_root_id");
+        effective.remove("execution_config");
+        effective.remove("_progress_consumer");
+        effective.put("_io_concurrency", Math.max(1, Math.min(8, ioConcurrency)));
+        Map<String, Object> scanned = scanUnderLock(effective, onProgress);
+        long elapsedMs = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
+        if (onProgress != null) {
+            int pkgCount = scanned.get("packages") instanceof List<?> list ? list.size() : 0;
+            onProgress.accept(Map.of(
+                    "phase", "scanning", "operation", "catalog.scan",
+                    "done", pkgCount, "total", pkgCount, "bytes_read", 0L,
+                    "detail", "扫描完成（" + elapsedMs + " ms）"));
+        }
+        return scanned;
     }
 
     /** Executed inside the remote lightweight worker with bounded local disk concurrency. */
     public Map<String, Object> scanReadOnlyLocal(Map<String, Object> args, int ioConcurrency) throws IOException {
-        var effective = new LinkedHashMap<String, Object>(args);
-        effective.put("readonly", true);
-        effective.put("_io_concurrency", Math.max(1, Math.min(8, ioConcurrency)));
-        return scanUnderLock(effective);
+        Path root = Path.of((String) args.get("root")).toAbsolutePath().normalize();
+        return executeDataSideScan(root, args, ioConcurrency, null);
     }
 
     @Override
     public Map<String, Object> scanUnderLock(Map<String, Object> args) throws IOException {
+        return scanUnderLock(args, null);
+    }
+
+    private Map<String, Object> scanUnderLock(
+            Map<String, Object> args, Consumer<Map<String, Object>> onProgress) throws IOException {
         Path root = Path.of((String) args.get("root")).toAbsolutePath().normalize();
         boolean readonly = Boolean.TRUE.equals(args.get("readonly")), deep = Boolean.TRUE.equals(args.get("deep"));
         int ioConcurrency = args.get("_io_concurrency") instanceof Number n ? Math.max(1, Math.min(8, n.intValue())) : 6;
@@ -112,7 +193,8 @@ public class LocalCatalogScan implements CatalogScanHook {
         boolean fileStat = Boolean.TRUE.equals(args.get("include_file_stat"));
         Object before = readonly ? LocalCatalogFiles.stamp(root) : null;
         var key = new ScanKey(root, before, fileStat);
-        boolean share = readonly && !deep && path == null && ioConcurrency > 1;
+        boolean share = readonly && !deep && path == null;
+        boolean parallel = share && ioConcurrency > 1;
         Reads reads;
         synchronized (overlapping) {
             reads = share ? overlapping.computeIfAbsent(key, unused -> new Reads()) : new Reads();
@@ -121,7 +203,7 @@ public class LocalCatalogScan implements CatalogScanHook {
         try {
             var indexes = new ArrayList<String>();
             var packages = new ArrayList<String>();
-            if (path == null) discover(root, scope, reads, indexes, packages, share);
+            if (path == null) discover(root, scope, reads, indexes, packages, parallel);
             else packages.add(path);
             if (scope != null) indexes = new ArrayList<>(List.of(LocalCatalogFiles.indexPath(scope)));
             var issues = new ArrayList<Map<String, Object>>();
@@ -147,6 +229,13 @@ public class LocalCatalogScan implements CatalogScanHook {
             }
             var changed = new HashSet<>((Collection<?>) args.getOrDefault("changed", List.of()));
             var inspected = new ArrayList<Map<String, Object>>();
+            int totalPackages = 0;
+            for (var dataset : datasets) {
+                totalPackages += groups.getOrDefault((String) dataset.get("scope"), List.of()).size();
+            }
+            var inspectedCount = new AtomicInteger();
+            var lastProgressAt = new long[1];
+            var progressLock = new Object();
             for (var dataset : datasets) {
                 String id = (String) dataset.get("scope");
                 var descriptors = groups.getOrDefault(id, List.of());
@@ -154,20 +243,38 @@ public class LocalCatalogScan implements CatalogScanHook {
                 boolean checkPrefix = readonly && !deep && descriptors.size() >= 128;
                 boolean absent = checkPrefix && PackageEvidenceInspector.missingDirectory(root, "data/" + id);
                 var missingYears = new ConcurrentHashMap<String, Boolean>();
-                Function<String, Result> inspect = name -> reads.packages.get(name, ignored -> {
-                    try {
-                        var descriptor = files.packageFile(root, name);
-                        String year = descriptor.get("period").toString().substring(0, 4);
-                        boolean missing = absent || checkPrefix && missingYears.computeIfAbsent(year,
-                                y -> PackageEvidenceInspector.missingDirectory(root, "data/" + id + "/" + y));
-                        return new Result(evidence.inspectPackage(root, dataset, descriptor, deep || changed.contains(name),
-                                minute, readonly, fileStat, missing), null);
-                    } catch (IOException | RuntimeException e) {
-                        return new Result(null, LocalCatalogFiles.issue(name, "package_descriptor", e));
+                final int totalFinal = totalPackages;
+                Function<String, Result> inspect = name -> {
+                    Result out = reads.packages.get(name, ignored -> {
+                        try {
+                            var descriptor = files.packageFile(root, name);
+                            String year = descriptor.get("period").toString().substring(0, 4);
+                            boolean missing = absent || checkPrefix && missingYears.computeIfAbsent(year,
+                                    y -> PackageEvidenceInspector.missingDirectory(root, "data/" + id + "/" + y));
+                            return new Result(evidence.inspectPackage(root, dataset, descriptor, deep || changed.contains(name),
+                                    minute, readonly, fileStat, missing), null);
+                        } catch (IOException | RuntimeException e) {
+                            return new Result(null, LocalCatalogFiles.issue(name, "package_descriptor", e));
+                        }
+                    });
+                    if (onProgress != null && totalFinal > 0) {
+                        int count = inspectedCount.incrementAndGet();
+                        long now = System.nanoTime();
+                        boolean send;
+                        synchronized (progressLock) {
+                            send = count == 1 || count == totalFinal || now - lastProgressAt[0] >= 200_000_000L;
+                            if (send) lastProgressAt[0] = now;
+                        }
+                        if (send) {
+                            onProgress.accept(Map.of(
+                                    "phase", "scanning", "operation", "catalog.scan",
+                                    "done", count, "total", totalFinal, "bytes_read", 0L, "detail", name));
+                        }
                     }
-                });
+                    return out;
+                };
                 for (int offset = 0; offset < descriptors.size(); offset += BATCH) {
-                    for (var result : ordered(descriptors.subList(offset, Math.min(offset + BATCH, descriptors.size())), inspect, share)) {
+                    for (var result : ordered(descriptors.subList(offset, Math.min(offset + BATCH, descriptors.size())), inspect, parallel)) {
                         if (result.issue() != null) issues.add(result.issue());
                         else {
                             issues.addAll(CatalogPresentation.objects(result.value(), "issues"));

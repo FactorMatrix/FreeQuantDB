@@ -9,6 +9,7 @@ import org.apache.parquet.hadoop.example.ExampleParquetWriter;
 import org.apache.parquet.io.LocalOutputFile;
 import org.apache.parquet.schema.MessageTypeParser;
 import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.infrastructure.execution.ExecutionRouter;
 import org.freequantdb.infrastructure.filesystem.FileOperations;
 import org.freequantdb.infrastructure.metainfo.TorrentJobs;
 import org.freequantdb.infrastructure.sqlite.SqliteAccess;
@@ -93,11 +94,12 @@ class LocalPackageAdoptionTest {
         inventoryQuery = new InventoryQueryStorage(json, revisions);
         verificationStorage = new InventoryVerificationStorage(revisions);
         catalog = new LocalCatalogFiles(json, new CatalogSyncPolicy(), jobs);
-        var removalFiles = new LocalRemovalFiles(new LocalRemovalStorage(json), jobs, json);
+        var router = new ExecutionRouter(json);
+        var removalFiles = new LocalRemovalFiles(new LocalRemovalStorage(json), jobs, json, router);
         var snapshots = new SnapshotFiles(
-                jobs, inventoryQuery, verificationStorage, invWrite, revisions, removalFiles, json, definitions);
+                jobs, inventoryQuery, verificationStorage, invWrite, revisions, removalFiles, json, definitions, registryStorage);
         adoption = new LocalPackageAdoption(
-                catalog, inventoryQuery, verificationStorage, snapshots, new FileIntegrityValidator());
+                catalog, inventoryQuery, verificationStorage, snapshots, new FileIntegrityValidator(), router);
 
         var marketRead = new MarketReadService(json, new MinuteDayIndex(json), jobs);
         var verifiedRead = new VerifiedMarketRead(inventoryQuery, marketRead, catalog, json);
@@ -106,7 +108,7 @@ class LocalPackageAdoptionTest {
         var querySelection = new QuerySelection();
         var schemaService = new DatasetSchemaService(json, new DatasetCompanionRepository(), jobs);
         workbenchQueries = new WorkbenchQueries(
-                json, registryView, inventoryQuery, querySelection, verifiedRead, descriptorRead, schemaService, adoption);
+                json, registryView, inventoryQuery, querySelection, verifiedRead, descriptorRead, schemaService, adoption, router);
     }
 
     @Test
@@ -168,16 +170,16 @@ class LocalPackageAdoptionTest {
         assertTrue(batch.failures().isEmpty());
         var active = inventoryQuery.activeForScopeDay(db, scope, "2026-12-20");
         assertNotNull(active);
-        assertEquals(pkg.sha256().substring(0, 40), active.hash());
+        assertEquals("sha256-" + pkg.sha256(), active.hash());
+        assertNotEquals(pkg.sha256().substring(0, 40), active.hash(), "Must never forge BT info_hash from sha256[:40]");
         assertEquals("full", active.verification());
 
-        // Query via WorkbenchQueries descriptorPage
+        // Query via WorkbenchQueries descriptorPage without forging info_hash
         var index = catalog.rawIndex(root, scope + "/index.json");
         var packRow = new LinkedHashMap<>(catalog.packageFile(root, pkg.descriptorPath()));
         packRow.put("local_status", "available");
         packRow.put("version_status", "current");
         packRow.put("local_hash", active.hash());
-        packRow.put("info_hash", active.hash());
         @SuppressWarnings("unchecked")
         var res = (Map<String, Object>) workbenchQueries.query(
                 root.toString(),
@@ -476,8 +478,7 @@ class LocalPackageAdoptionTest {
         var staticPackRow = new LinkedHashMap<>(catalog.packageFile(root, staticPkg.descriptorPath()));
         staticPackRow.put("local_status", "available");
         staticPackRow.put("version_status", "current");
-        staticPackRow.put("local_hash", staticPkg.infoHash());
-        staticPackRow.put("info_hash", staticPkg.infoHash());
+        staticPackRow.put("local_hash", staticPkg.localHash());
         @SuppressWarnings("unchecked")
         var staticRes = (Map<String, Object>) workbenchQueries.query(
                 root.toString(), db, staticIndex,
@@ -491,7 +492,7 @@ class LocalPackageAdoptionTest {
 
     // ---- helpers ----
 
-    private record WrittenPkg(String descriptorPath, Path dataFile, String sha256, String infoHash) {}
+    private record WrittenPkg(String descriptorPath, Path dataFile, String sha256, String infoHash, String localHash) {}
 
     private WrittenPkg writeDailyMarketPackage(
             String scope, LocalDate day, String instrument, double close, boolean includeMagnet) throws Exception {
@@ -537,7 +538,6 @@ class LocalPackageAdoptionTest {
         indexPayload.put("schema_version", 6);
         indexPayload.put("name", scope);
         indexPayload.put("kind", "market");
-        indexPayload.put("frequency", "1d");
         indexPayload.put("instrument_column", "instrument");
         indexPayload.put("time_column", "trading_date");
         indexPayload.put("fields", List.of("instrument", "trading_date", "open", "high", "low", "close",
@@ -610,7 +610,32 @@ class LocalPackageAdoptionTest {
         Path descFile = root.resolve("catalog/" + descriptorPath);
         Files.createDirectories(descFile.getParent());
         Files.writeString(descFile, json.writeValueAsString(payload));
-        return new WrittenPkg(descriptorPath, dataFile, sha256, infoHash != null ? infoHash : sha256.substring(0, 40));
+        return new WrittenPkg(descriptorPath, dataFile, sha256, infoHash, infoHash != null ? infoHash : "sha256-" + sha256);
+    }
+
+    @Test
+    void adoptionOrderChecksDaysThenOtherThenMonthsThenYears() {
+        var paths = new ArrayList<>(List.of(
+                "cn/index/base/1m/2014/2014.parquet.json",
+                "cn/stock/base/1d/2026/01/202601.parquet.json",
+                "cn/stock/base/1d/2026/12/20261227.parquet.json",
+                "cn/custom/meta/snapshot.parquet.json",
+                "cn/stock/base/1d/2025/2025.parquet.json",
+                "cn/stock/base/1m/2026/12/20261228.parquet.json",
+                "cn/etf/base/1d/2026/11/202611.parquet.json",
+                "cn/etf/base/1d/2026/12/20261228.parquet.json"
+        ));
+        paths.sort(LocalPackageAdoption::compareAdoptionOrder);
+        assertEquals(List.of(
+                "cn/etf/base/1d/2026/12/20261228.parquet.json",
+                "cn/stock/base/1m/2026/12/20261228.parquet.json",
+                "cn/stock/base/1d/2026/12/20261227.parquet.json",
+                "cn/custom/meta/snapshot.parquet.json",
+                "cn/etf/base/1d/2026/11/202611.parquet.json",
+                "cn/stock/base/1d/2026/01/202601.parquet.json",
+                "cn/stock/base/1d/2025/2025.parquet.json",
+                "cn/index/base/1m/2014/2014.parquet.json"
+        ), paths);
     }
 
     private int activeCount(String scope) throws Exception {

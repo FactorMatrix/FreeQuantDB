@@ -7,15 +7,15 @@ from .startup import autostart_enabled
 from fqdb import api
 
 
-def start(datasets=None, upload_limit=None, **scope):
+def start(scopes=None, upload_limit=None, **options):
     """Explicitly prepare/share local data until stop(); no data returns disabled.
 
-    Omitted options retain configured scope/limits; a fresh root shares all
+    Omitted options retain configured scopes/limits; a fresh root shares all
     eligible local packages. No gateway or prior CLI initialization is needed.
     """
-    args = dict(scope)
-    if datasets is not None:
-        args["datasets"] = datasets
+    args = dict(options)
+    if scopes is not None:
+        args["scopes"] = [scopes] if isinstance(scopes, str) else list(scopes)
     if upload_limit is not None:
         args["upload_limit"] = upload_limit
     client = api.client()
@@ -25,7 +25,7 @@ def start(datasets=None, upload_limit=None, **scope):
     return result
 
 
-def run(datasets=None, upload_limit=None, *, data_dir=None, **scope):
+def run(scopes=None, upload_limit=None, *, data_dir=None, **options):
     """Run a scoped foreground sharing session until Ctrl+C or script exit.
 
     No eligible local data returns promptly with a truthful preparation result.
@@ -38,7 +38,7 @@ def run(datasets=None, upload_limit=None, *, data_dir=None, **scope):
         api.init(data_dir)
     client = api.client()
     parent_pid = os.getpid()
-    result = start(datasets, upload_limit, parent_pid=parent_pid, **scope)
+    result = start(scopes, upload_limit, parent_pid=parent_pid, **options)
     if not result["provider"]:
         return result | {"enabled": False}
     try:

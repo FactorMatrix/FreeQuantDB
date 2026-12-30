@@ -1,5 +1,6 @@
 package org.freequantdb.modules.planning.service;
 
+import org.freequantdb.infrastructure.execution.RemoteExecutionException;
 import org.freequantdb.infrastructure.sqlite.WorkerRoot;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 
@@ -60,7 +61,7 @@ public final class OverviewSnapshot {
                     var request = new LinkedHashMap<>(options);
                     request.put("today", LocalDate.now().toString());
                     return catalog.buildOverview(request);
-                });
+                }, catalog::activeAdoptionProgress);
             });
         }
     }
@@ -85,16 +86,24 @@ public final class OverviewSnapshot {
         private final ObjectMapper json;
         private final Executor reader;
         private final Build build;
-        private Map<String,Object> saved = Map.of(), latest = Map.of();
+        private final java.util.function.Supplier<Map<String, Object>> fallbackProgress;
+        private Map<String,Object> saved = Map.of(), latest = Map.of(), adoptCallbacks = Map.of(), adoptBody = Map.of();
+        private volatile Map<String,Object> progress;
         private boolean closed, running, adoptPending;
         private long requested, active, completed, refreshAt;
         private String error;
 
         Snapshot(WorkerRoot guard, ObjectMapper json, Executor reader, Build build) {
+            this(guard, json, reader, build, () -> null);
+        }
+
+        Snapshot(WorkerRoot guard, ObjectMapper json, Executor reader, Build build,
+                 java.util.function.Supplier<Map<String, Object>> fallbackProgress) {
             this.guard = guard;
             this.json = json;
             this.reader = reader;
             this.build = build;
+            this.fallbackProgress = fallbackProgress == null ? () -> null : fallbackProgress;
             try {
                 file = LocalFileEvidence.checked(guard.checked(), ".state/state/dashboard-overview.json");
             } catch (IOException e) { throw new IllegalArgumentException("Cannot locate the overview cache", e); }
@@ -109,7 +118,17 @@ public final class OverviewSnapshot {
         synchronized Map<String,Object> get(Map<String,Object> args, boolean includeSummary, boolean force) {
             latest = args;
             boolean adopt = Boolean.TRUE.equals(args.get("adopt"));
-            if (adopt) adoptPending = true;
+            if (adopt) {
+                adoptPending = true;
+                adoptBody = args.get("body") instanceof Map<?, ?> m
+                        ? new LinkedHashMap<>((Map<String, Object>) m)
+                        : Map.of();
+                var callbacks = new HashMap<String, Object>();
+                for (String key : List.of("_session_supplier", "_on_inventory_mutated", "_on_authorize")) {
+                    if (args.containsKey(key)) callbacks.put(key, args.get(key));
+                }
+                adoptCallbacks = callbacks;
+            }
             if (!closed) {
                 if (!running && (force || refreshAt == 0 || System.nanoTime() - refreshAt >= 0)) {
                     requested++;
@@ -120,10 +139,18 @@ public final class OverviewSnapshot {
                 }
             }
             var status = new LinkedHashMap<String,Object>();
+            var activeProgress = progress != null ? progress : fallbackProgress.get();
             status.put("state", running ? "refreshing" : error == null ? "ready" : "failed");
             status.put("generation", saved.get("generation"));
             status.put("request", requested); status.put("completed", completed);
             status.put("updated_at", saved.get("updated_at")); status.put("error", error);
+            if (activeProgress != null) {
+                var enriched = new LinkedHashMap<>(activeProgress);
+                if (running && adoptPending && active != requested) {
+                    enriched.put("queued", true);
+                }
+                status.put("progress", enriched);
+            }
             if (!includeSummary) return status;
             var result = new LinkedHashMap<String,Object>();
             result.put("summary", saved.get("summary")); result.put("status", status);
@@ -139,15 +166,27 @@ public final class OverviewSnapshot {
             while (true) {
                 Map<String,Object> args;
                 boolean adopt;
+                Map<String,Object> callbacks;
+                Map<String,Object> body;
                 synchronized (this) {
                     if (closed) return;
                     active = requested; args = latest;
                     adopt = adoptPending;
                     adoptPending = false;
+                    callbacks = adopt ? adoptCallbacks : Map.of();
+                    body = adopt ? adoptBody : Map.of();
+                    if (adopt) { adoptCallbacks = Map.of(); adoptBody = Map.of(); }
                 }
                 if (adopt) {
                     var copy = new LinkedHashMap<>(args);
                     copy.put("adopt", true);
+                    copy.put("body", body);
+                    copy.putAll(callbacks);
+                    copy.put("_progress_consumer", (java.util.function.Consumer<Map<String, Object>>) p -> progress = p);
+                    args = copy;
+                } else {
+                    var copy = new LinkedHashMap<>(args);
+                    copy.put("_progress_consumer", (java.util.function.Consumer<Map<String, Object>>) p -> progress = p);
                     args = copy;
                 }
                 Map<String,Object> next = null;
@@ -159,8 +198,13 @@ public final class OverviewSnapshot {
                     next = Map.of("version", 1, "generation", UUID.randomUUID().toString().replace("-", ""),
                             "updated_at", Instant.now().toString(), "summary", summary);
                 } catch (Exception e) {
-                    problem = "读取数据目录失败，请重试校验本地数据。";
+                    RemoteExecutionException remote = findRemoteError(e);
+                    problem = remote != null && remote.getMessage() != null && !remote.getMessage().isBlank()
+                            ? "远程数据侧执行失败：" + remote.getMessage()
+                            : "读取数据目录失败，请重试校验本地数据。";
                     System.err.println("Could not refresh dashboard overview: " + e.getMessage());
+                } finally {
+                    progress = null;
                 }
                 if (next != null) {
                     try {
@@ -191,5 +235,12 @@ public final class OverviewSnapshot {
             }
         }
         synchronized void close() { closed = true; }
+
+        private static RemoteExecutionException findRemoteError(Throwable error) {
+            for (Throwable t = error; t != null; t = t.getCause()) {
+                if (t instanceof RemoteExecutionException remote) return remote;
+            }
+            return null;
+        }
     }
 }

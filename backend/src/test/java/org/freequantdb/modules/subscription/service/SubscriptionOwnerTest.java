@@ -40,8 +40,8 @@ class SubscriptionOwnerTest {
         var service = new SubscriptionOwner(registry, new SubscriptionManagement(), mock(SubscriptionScheduler.class),
                 mock(JobScheduler.class), mock(RootSettings.class), selection, tasks, mock(LocalCatalogFiles.class), sources);
         var session = service.open(new org.freequantdb.infrastructure.sqlite.WorkerRoot(root), "owner");
-        var body = Map.of("generation", 7, "enabled", true, "download", true, "dataset", "cn/stock/base");
         String id = "cn/stock/base/1d";
+        var body = Map.of("generation", 7, "enabled", true, "download", true, "scope", id);
         var record = new AtomicReference<Map<String,Object>>(Map.of("id", id, "body", body));
         when(registry.registrySubscriptions(anyMap())).thenReturn(List.of(record.get()));
         when(registry.registrySubscription(anyMap())).thenAnswer(call -> record.get());

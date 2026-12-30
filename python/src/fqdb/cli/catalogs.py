@@ -36,8 +36,8 @@ def _catalog(client, args):
             raise ValueError("catalog export requires --output or a directory")
         scope = {
             key: args[key]
-            for key in ("dataset", "frequency", "year", "month", "start_date", "end_date", "period")
-            if args[key] is not None
+            for key in ("scope", "year", "month", "start_date", "end_date", "period")
+            if args.get(key) is not None
         }
         return catalog.export(
             output,
@@ -62,15 +62,14 @@ def _sources(_, args):
         return sources.configure(
             args["identity"], args["adapter"], settings, authorize_real=args["authorize_real"]
         )
-    if not all(args[key] for key in ("dataset", "start_date", "end_date")):
-        raise ValueError("sources fetch requires dataset, --start-date and --end-date")
+    if not all(args[key] for key in ("scope", "start_date", "end_date")):
+        raise ValueError("sources fetch requires scope, --start-date and --end-date")
     return sources.fetch(
         args["identity"],
-        args["dataset"],
-        args["frequency"],
+        args["scope"],
         args["start_date"],
         args["end_date"],
-        symbols=args["symbol"],
+        instruments=args["instruments"],
         version=args["version"],
         dry_run=not args["execute"],
         background=args["background"],
@@ -100,7 +99,7 @@ def register(cli):
     index.add_argument("--input-file", help="Standardized local Parquet for catalog describe")
     index.add_argument("--relative", help="Canonical catalog path for a single imported description")
     index.add_argument("--background", action="store_true")
-    index.add_argument("--dataset", help="Only export the selected catalog dataset path, such as cn/stock/base/1d")
+    index.add_argument("--scope", help="Only export the selected catalog scope path, such as cn/stock/base/1d")
     index.add_argument("--year", type=int)
     index.add_argument("--month", type=int)
     index.add_argument("--start-date")
@@ -111,7 +110,7 @@ def register(cli):
     adapters = cli.add("sources", "Configure optional import adapters or preview an import", _sources)
     adapters.add_argument("operation", choices=["configure", "list", "fetch"])
     adapters.add_argument("identity", nargs="?")
-    adapters.add_argument("dataset", nargs="?", help="Catalog dataset path such as cn/stock/base/1d or cn/stock/base/1m")
+    adapters.add_argument("scope", nargs="?", help="Catalog scope path such as cn/stock/base/1d or cn/stock/base/1m")
     adapters.add_argument("--adapter")
     settings = adapters.add_mutually_exclusive_group()
     settings.add_argument(
@@ -120,7 +119,7 @@ def register(cli):
     settings.add_argument("--settings-file", help="Read adapter settings from a local JSON file")
     adapters.add_argument("--start-date")
     adapters.add_argument("--end-date")
-    adapters.add_argument("--symbol", action="append")
+    adapters.add_argument("--instrument", dest="instruments", action="append", help="Optional instrument code filter")
     adapters.add_argument("--version", type=int, default=1)
     adapters.add_argument(
         "--execute", action="store_true", help="Execute the scoped fetch; default previews only"

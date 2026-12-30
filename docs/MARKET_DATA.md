@@ -1,12 +1,12 @@
 # 数据包格式
 
-FreeQuantDB 管理符合约定的 Parquet 数据包。市场、资产、数据类型、频率和期间由目录确定。
+FreeQuantDB 管理符合约定的 Parquet 数据包。数据集由任意层级的 `scope` 目录路径及对应 `index.json` 契约确定，分包期间由包路径确定。详见 [术语表](GLOSSARY.md)。
 
 ## 目录结构
 
 默认数据根目录是 `~/.fqdb`。运行 `fqdb gateway -d ~/fqdb_data` 可指定根目录并保存该路径。
 
-数据包相对于根目录的路径为 `data/<市场>/<资产>/<数据类型>/<频率>/<数据包相对路径>`。分包周期和文件名以各数据集的目录为准。
+数据包相对于根目录的路径为 `data/<scope>/<数据包相对路径>`（例如四级行情路径 `data/cn/stock/base/1d/2005/2005.parquet` 或五级币安路径 `data/crypto/binance/spot/base/1m/...`）。分包周期和文件名以各数据集的目录为准。
 
 以下是 A 股 2005 年日线包的目录示例。
 
@@ -105,15 +105,15 @@ cn/stock/
 
 同一方案包含现金分红和送转股等多项内容时，分别存入对应数据集，并使用稳定的方案标识关联；缺少可信关联信息时，不应仅凭同日或同一股票推断为同一方案。同一股票同日可以有多条事件。
 
-### 频率与分包
+### 事件类路径与分包
 
-这些信息和事件计划沿用现有共享标准中的 `by-event` 频率，表示按事件记录；日期或时间精度由数据集的时间列说明，不意味着每天都有一条记录。年、月、日包继续使用 `YYYY.parquet`、`YYYYMM.parquet`、`YYYYMMDD.parquet`，`catalog/` 与 `data/` 的相对路径保持一致。例如：
+信息和事件类数据集直接以各自 `scope` 路径发布，无需独立 `frequency` 字段，也不必附加固定末级段；日期或时间精度由数据集 `index.json` 的时间列说明，不意味着每天都有一条记录。年、月、日包继续使用 `YYYY.parquet`、`YYYYMM.parquet`、`YYYYMMDD.parquet`，`catalog/` 与 `data/` 的相对路径保持一致。例如：
 
 ```text
-data/cn/stock/info/industry/sw/by-event/2025/2025.parquet
-catalog/cn/stock/info/industry/sw/by-event/2025/2025.parquet.json
-data/cn/stock/action/dividend/by-event/2025/2025.parquet
-catalog/cn/stock/action/dividend/by-event/2025/2025.parquet.json
+data/cn/stock/info/industry/2025/2025.parquet
+catalog/cn/stock/info/industry/2025/2025.parquet.json
+data/cn/stock/info/event/2025/2025.parquet
+catalog/cn/stock/info/event/2025/2025.parquet.json
 ```
 
 确认某日没有新增事件时，不必生成空 Parquet；可沿用共享标准的无增量声明。未确认、未发布或不提供的日期不能误记为无增量。具体分包日期所依据的时间列由对应数据集定义。
@@ -144,8 +144,6 @@ catalog/cn/stock/action/dividend/by-event/2025/2025.parquet.json
    - `exchangeInfo` 仅返回当前规则，不提供完整历史规则快照，后续历史构建不得用当前规则伪造历史 `info/event`。
 5. **成交量/额单位区分**：现货、U 本位、币本位合约的 `volume`、`amount`、`taker_buy_volume`、`taker_buy_amount` 计价币种不同（base coin / quote coin / contract count），禁止混用。
 
-### 后续实现边界
+### 目录扩展原则
 
-当前内置数据集标识只支持 `市场/资产/数据类型` 三段。实现本规划时，需要扩展多级数据集的标识与目录解析，并适配数据集索引、订阅下载、事件查询和管理网页；状态查询还需要能查找所需日期之前的最近记录。
-
-这些扩展不应改变既有行情的数据集路径、已发布包内容和原磁力身份。新数据集的具体字段、覆盖范围和发布状态在实现并核验后再更新文档。
+FreeQuantDB 已支持任意合理层级 `scope` 目录结构与独立 `index.json` 数据集边界（含上述多级事件、数字货币及第三方自定义目录）。这些扩展不改变既有行情的数据集路径、已发布包内容和原磁力身份。新数据集的具体字段、覆盖范围和发布状态在实现并核验后再更新文档。

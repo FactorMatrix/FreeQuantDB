@@ -39,6 +39,10 @@ public final class ResidentConnections implements AutoCloseable {
         return pool;
     }
 
+    static boolean isActive(Path path) {
+        return ACTIVE.containsKey(path.toAbsolutePath().normalize());
+    }
+
     static Lease borrow(Path path, boolean readOnly) throws SQLException {
         var pool = ACTIVE.get(path);
         if (pool == null || pool.identity == null) return new Lease(null, SqliteAccess.connect(path, readOnly));

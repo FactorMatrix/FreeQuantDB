@@ -178,7 +178,7 @@ public final class LocalRuntime {
             return args;
         }
 
-        Map<String,Object> updateSettings(Map<String,Object> updates) {
+        public Map<String,Object> updateSettings(Map<String,Object> updates) {
             var result = asyncOperations.await(rootDirectories.rootWrite(Map.of("state",state,"updates",updates)));
             return (Map<String,Object>) result.get("settings");
         }
@@ -209,6 +209,7 @@ public final class LocalRuntime {
             options.put("scopes",settings.get("provider_scopes"));
             options.put("start",settings.get("provider_start"));
             options.put("end",settings.get("provider_end"));
+            options.put("execution_config", org.freequantdb.infrastructure.execution.ExecutionConfig.fromSettings(settings));
             return asyncOperations.await(seedInventory.scanInventory(options));
         }
 

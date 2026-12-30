@@ -3,18 +3,15 @@ package org.freequantdb.modules.query.service;
 import org.freequantdb.modules.catalog.model.CatalogManifest;
 import java.util.concurrent.CompletableFuture;
 
-import org.freequantdb.modules.market.service.MarketDefinitions;
-
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.infrastructure.filesystem.FileOperations;
 import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.catalog.service.LocalCatalogFiles;
 import org.freequantdb.modules.catalog.service.ScopeBounds;
-import org.freequantdb.modules.query.model.MarketContract;
+import org.freequantdb.modules.query.vo.MarketRegistryView;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 import org.freequantdb.modules.storage.api.InventoryReadApi;
 import org.freequantdb.modules.storage.api.DatasetRegistryApi;
-import org.freequantdb.modules.storage.service.LocalPackageAdoption;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
@@ -34,23 +31,21 @@ public class LocalRangePlan {
     private final LocalCatalogFiles catalog;
     private final InventoryReadApi inventory;
     private final DatasetRegistryApi registry;
-    private final MarketDefinitions definitions;
+    private final MarketRegistryView contracts;
     private final MarketReadService parquet;
     private final AsyncOperations jobs;
     private final ObjectMapper mapper;
-    private final LocalPackageAdoption adoption;
 
     public LocalRangePlan(LocalCatalogFiles catalog, InventoryReadApi inventory, DatasetRegistryApi registry,
-                          MarketDefinitions definitions, MarketReadService parquet, AsyncOperations jobs,
-                          ObjectMapper mapper, LocalPackageAdoption adoption) {
+                          MarketRegistryView contracts, MarketReadService parquet, AsyncOperations jobs,
+                          ObjectMapper mapper) {
         this.catalog = catalog;
         this.inventory = inventory;
         this.registry = registry;
-        this.definitions = definitions;
+        this.contracts = contracts;
         this.parquet = parquet;
         this.jobs = jobs;
         this.mapper = mapper;
-        this.adoption = adoption;
     }
 
     @SdkOperation("query.range_local")
@@ -84,22 +79,17 @@ public class LocalRangePlan {
         return new Ready(plan,items,items.isEmpty() ? (String)policy.get("status") : "queued");
     }
 
-    public record Contract(Map<String, String> fields, String timezone, Set<String> calendar) {}
     record Candidate(VerifiedMarketRead.Entry entry, RangeEvidence.Stamp cached) {}
     record Observed(Map<String, Set<String>> dates, Map<String, String> trusted, Map<String, String> aliases, List<String> unindexed) {}
 
     @SuppressWarnings("unchecked")
     Map<String, Object> plan(Map<String, Object> args) throws IOException {
         Path root = Path.of((String) args.get("root")).toRealPath();
-        String dataset = (String) args.get("dataset"), frequency = (String) args.get("frequency");
         var bounds = ScopeBounds.resolve(args);
-        String explicitScope = CatalogManifest.scopeOf(args);
-        String scope = explicitScope != null
-                ? explicitScope
-                : (frequency == null || frequency.isEmpty() ? dataset : dataset + "/" + frequency);
+        String scope = CatalogManifest.requireScope(args);
         Object stamp = LocalCatalogFiles.stamp(root);
         var database = LocalFileEvidence.checked(root, ".state/state/index.sqlite3");
-        var schema = (Map<String, Object>) registry.registryDataset(Map.of("path", database.toString(), "id", dataset));
+        var schema = (Map<String, Object>) registry.registryDataset(Map.of("path", database.toString(), "id", scope));
         String startTimeStr = text(args.get("startTime")), endTimeStr = text(args.get("endTime"));
         boolean pureTimeQuery = bounds.first() == null && bounds.last() == null
                 && (startTimeStr != null || endTimeStr != null);
@@ -139,27 +129,29 @@ public class LocalRangePlan {
             ((Map<String, Number>) p.get("daily_rows")).forEach((day, n) -> counts.put(day, n.longValue()));
             packs.add(new RangePlanner.Package(period, text(p.get("info_hash")), ((Number) p.get("size_bytes")).longValue(), counts, sources));
         }
-        var contract = contract(schema, frequency, index);
-        Set<String> calendar = contract == null ? Set.of() : contract.calendar;
+        var contract = contracts.fromBody(database.toString(), scope, schema, index, Map.of(), false);
+        Set<String> calendar = contract == null ? Set.of() : contract.calendar();
+        boolean timeless = index != null && text(index.get("time_column")) == null
+                && (schema == null || text(schema.get("time_column")) == null);
         var provided = index == null ? Map.<String,Object>of() : (Map<String,Object>) index.getOrDefault("provided_range", Map.of());
         String lower = (String) provided.get("start_date"), upper = (String) provided.get("end_date"), latest = (String) range.get(2);
         final var effectiveBounds = bounds;
-        LocalPackageAdoption.BatchResult adopted = adoption == null
-                ? null
-                : adoption.adoptScopeRange(root, scope, effectiveBounds.first(), effectiveBounds.last());
         var state = inventory.marketInventoryByScope(database, scope, effectiveBounds.first(), effectiveBounds.last());
         var releases = new LinkedHashMap<String,RangePlanner.Release>();
         var published = new HashMap<String,String>();
         for (var row : state.published()) {
             var entry = entry(row);
-            releases.put(entry.info_hash(), release(entry, effectiveBounds));
-            published.put(entry.period(), entry.info_hash());
+            String id = entry.storageId();
+            if (id == null) continue;
+            releases.put(id, release(entry, effectiveBounds));
+            published.put(entry.period(), id);
         }
         var candidates = new ArrayList<RangeEvidence.Candidate>();
         var active = new LinkedHashMap<String,Candidate>();
         for (var row : state.active()) {
             var e = entry(row.get("body"));
-            String h = e.info_hash();
+            String h = e.storageId();
+            if (h == null) continue;
             var pack = byPeriod.getOrDefault(e.period(), Map.of());
             active.put(h, new Candidate(e, new RangeEvidence.Stamp(number(row.get("size")), number(row.get("mtime_ns")))));
             releases.computeIfAbsent(h, k -> release(e, effectiveBounds));
@@ -176,20 +168,16 @@ public class LocalRangePlan {
             var children = state.children().stream().map(c -> mapper.convertValue(c, RangeEvidence.Child.class)).toList();
             files.addAll(RangeEvidence.current(new RangeEvidence.History(children, archives)));
         }
-        var observed = observe(root, frequency, contract, bounds, files, active, byPeriod);
+        var observed = observe(root, contract, bounds, files, active, byPeriod);
         var source = Boolean.TRUE.equals(probes.get("source")) ? catalog.source(root, LocalCatalogFiles.indexPath(scope)) : null;
         if (!Objects.equals(stamp, LocalCatalogFiles.stamp(root))) throw new IllegalArgumentException("磁力目录正在更新，请稍后刷新。");
         Set<String> empty = index == null ? Set.of() : CatalogManifest.emptyDays((Map<String,Object>) index.getOrDefault("period_states", Map.of()), bounds.first(), bounds.last());
         var result = RangePlanner.plan(new RangePlanner.Range(bounds.first(), bounds.last(), lower, upper, latest, index != null,
-                source != null, calendar, empty, packs, observed.dates, observed.trusted, observed.aliases, List.copyOf(releases.values())));
+                source != null, calendar, empty, packs, observed.dates, observed.trusted, observed.aliases, List.copyOf(releases.values()), timeless));
         if (!observed.unindexed.isEmpty()) result.put("unindexed",observed.unindexed);
         var periods = (List<String>) result.remove("periods");
         result.put("missing_packages", periods.stream().map(byPeriod::get).toList());
-        result.put("dataset", dataset); result.put("frequency", frequency); result.put("scope", scope); result.put("refresh_source", source);
-        if (adopted != null && !adopted.failures().isEmpty()) {
-            result.put("adoption_failures", adopted.failures().stream()
-                    .map(f -> LocalPackageAdoption.formatFailures(List.of(f))).toList());
-        }
+        result.put("scope", scope); result.put("refresh_source", source);
         return result;
     }
 
@@ -202,42 +190,15 @@ public class LocalRangePlan {
         var digests = new LinkedHashMap<String,String>();
         for (var d : e.trading_days()) if (within(d, bounds)) days.add(d);
         e.daily_sources().forEach((d, h) -> { if (within(d, bounds)) digests.put(d, h); });
-        return new RangePlanner.Release(e.info_hash(), e.period(), days, digests);
+        return new RangePlanner.Release(e.storageId(), e.period(), days, digests);
     }
 
     private static boolean within(String day, ScopeBounds.Bounds limits) {
         return (limits.first() == null || day.compareTo(limits.first()) >= 0) && (limits.last() == null || day.compareTo(limits.last()) <= 0);
     }
 
-    public @SuppressWarnings("unchecked")
-    Contract contract(Map<String,Object> schema, String frequency, Map<String,Object> index) {
-        if (schema == null || !(schema.get("frequencies") instanceof List<?> freqs) || !freqs.contains(frequency)) return null;
-        var declared = (Map<String,String>) schema.get("fields");
-        String active = text(schema.get("active_frequency"));
-        if (active == null) active = freqs.isEmpty() ? frequency : String.valueOf(freqs.get(0));
-        var asset = ((String) schema.get("id")).split("/")[1];
-        var fields = active.equals(frequency) ? declared : ((Map<String,Map<String,String>>) schema.getOrDefault("frequency_fields", Map.of())).get(frequency);
-        var variants = definitions.contractVariants(frequency, asset);
-        if (fields == null) fields = variants.get(0);
-        for (var variant : variants) {
-            if (variant.equals(fields)) { fields = variant; break; }
-        }
-        if (index != null) {
-            var published = (List<String>) index.get("fields");
-            var alternatives = variants.stream().map(v -> List.copyOf(v.keySet())).toList();
-            var shape = MarketContract.catalogShape(new MarketContract.Catalog((String) index.get("kind"),
-                    frequency, true, false, List.of((String) index.get("instrument_column"), (String) index.get("time_column")),
-                    List.of("instrument", "1d".equals(frequency) ? "trading_date" : "datetime"),
-                    published, List.copyOf(fields.keySet()), alternatives));
-            if ("descriptor".equals(shape)) return null;
-            if ("variant".equals(shape)) fields = variants.get(alternatives.indexOf(published));
-        }
-        var calendars = (Map<String,List<String>>) schema.getOrDefault("calendars", Map.of());
-        return new Contract(fields, (String) schema.get("timezone"), new TreeSet<>(calendars.getOrDefault(frequency, List.of())));
-    }
-
     @SuppressWarnings("unchecked")
-    Observed observe(Path root, String frequency, Contract contract, ScopeBounds.Bounds bounds, List<String> files,
+    Observed observe(Path root, MarketRegistryView.Contract contract, ScopeBounds.Bounds bounds, List<String> files,
                              Map<String,Candidate> active, Map<String,Map<String,Object>> packages) throws IOException {
         var dates = new LinkedHashMap<String,Set<String>>();
         var trusted = new LinkedHashMap<String,String>();
@@ -266,7 +227,7 @@ public class LocalRangePlan {
                     var descriptor = Objects.equals(text(published.get("info_hash")), e.info_hash())
                             && org.freequantdb.modules.catalog.model.ArchiveRowIndex.hasExplicitRowOrder(published)
                             ? published : null;
-                    var result = parquet.groups(new MarketReadService.GroupsRequest(path.toString(), contract.fields, contract.timezone, frequency,
+                    var result = parquet.groups(new MarketReadService.GroupsRequest(path.toString(), contract.fields(), contract.timezone(), contract.bar(),
                             e.start_date(), e.end_date(), bounds.first() == null ? e.start_date() : bounds.first(),
                             bounds.last() == null ? e.end_date() : bounds.last(), descriptor));
                     if (Boolean.TRUE.equals(result.get("unindexed"))) {
@@ -274,7 +235,7 @@ public class LocalRangePlan {
                         continue;
                     }
                     var observed = (Map<String,?>) result.getOrDefault("groups", Map.of());
-                    if (candidate.cached.equals(stamp(path)) && candidate.cached.equals(stamp(visible))) dates.put(hash, observed.keySet());
+                    if (candidate.cached.matches(stamp(path)) && candidate.cached.matches(stamp(visible))) dates.put(hash, observed.keySet());
                 }
             } catch (NoSuchFileException missing) { /* Missing local files are left for the download plan. */ }
         }

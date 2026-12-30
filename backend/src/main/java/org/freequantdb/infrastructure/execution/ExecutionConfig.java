@@ -30,7 +30,11 @@ public record ExecutionConfig(
 
     public static ExecutionConfig fromSettings(Map<String, Object> settings) {
         if (settings == null || settings.isEmpty()) return local();
-        String mode = MODE_SSH.equals(str(settings.get("execution_mode"))) ? MODE_SSH : MODE_LOCAL;
+        String rawMode = str(settings.get("execution_mode"));
+        String mode;
+        if (rawMode.isEmpty() || MODE_LOCAL.equals(rawMode)) mode = MODE_LOCAL;
+        else if (MODE_SSH.equals(rawMode)) mode = MODE_SSH;
+        else throw new RemoteExecutionException("config_invalid", "不支持的执行模式：" + rawMode + "（仅支持 local 或 ssh）。");
         String host = str(settings.get("ssh_host"));
         int port = intVal(settings.get("ssh_port"), DEFAULT_SSH_PORT, 1, 65535);
         String user = str(settings.get("ssh_user"));

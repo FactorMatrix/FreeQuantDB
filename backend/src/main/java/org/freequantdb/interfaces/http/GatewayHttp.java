@@ -1,7 +1,7 @@
 package org.freequantdb.interfaces.http;
 
 import org.freequantdb.runtime.WorkbenchViews;
-import org.freequantdb.modules.easytier.service.EasyTierSeedAdmin;
+import org.freequantdb.infrastructure.easytier.EasyTierSeedAdmin;
 
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.modules.planning.service.CatalogInspection;
@@ -156,6 +156,7 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
         var meta = new LinkedHashMap<String, Object>();
         String version = effectiveVersion();
         if (version != null) meta.put("version", version);
+        meta.put("auto_seed", active.autoSeedEnabled());
         meta.put("update", active.upgradeHint());
         return meta;
     }
@@ -276,6 +277,8 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
         boolean entered = false;
         try {
             GatewayContent.headers(x);
+            x.setHeader("X-FQDB-Protocol-Version",
+                    Integer.toString(org.freequantdb.common.BuildMetadata.protocolVersion()));
             String path = request.getRequestURI();
             String host = request.getHeader("Host");
             boolean secure = request.isSecure() || access.httpsProxy(host);
@@ -458,6 +461,7 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
                 health.put("status", "running");
                 health.put("pid", ProcessHandle.current().pid());
                 health.put("container", container);
+                health.put("protocol_version", org.freequantdb.common.BuildMetadata.protocolVersion());
                 String version = effectiveVersion();
                 if (version != null && !version.isBlank()) health.put("version", version);
                 respond(request,x,new Reply(200,health));
@@ -512,8 +516,9 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
             }
             if (path.startsWith("/api/action/")) {
                 String name = path.substring(12);
-                if ("overview_refresh".equals(name) && !body.isEmpty())
-                    throw new IllegalArgumentException("校验本地数据无需额外参数。");
+                if ("overview_refresh".equals(name)
+                        && !Set.of("scope", "scopes", "granularity", "granularities").containsAll(body.keySet()))
+                    throw new IllegalArgumentException("校验本地数据仅支持 scope、scopes、granularity 和 granularities 参数。");
                 Object value = switch (name) {
                     case "gateway_open" -> {
                         boolean isOwner = Boolean.TRUE.equals(request.getAttribute("fqdb.owner"));
@@ -523,6 +528,7 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
                         var map = json.convertValue(opened, OBJECT);
                         String version = effectiveVersion();
                         if (version != null && !version.isBlank()) map.put("version", version);
+                        map.put("auto_seed", workbench.autoSeedEnabled());
                         map.put("update", workbench.upgradeHint());
                         yield map;
                     }
@@ -534,6 +540,7 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
                         if (hb.browserSeen() != null) map.put("browser_seen", hb.browserSeen());
                         String version = effectiveVersion();
                         if (version != null && !version.isBlank()) map.put("version", version);
+                        map.put("auto_seed", workbench.autoSeedEnabled());
                         map.put("update", workbench.upgradeHint());
                         yield map;
                     }
@@ -670,7 +677,7 @@ public final class GatewayHttp implements DisposableBean, org.freequantdb.runtim
             case "subscribe" -> workbench.subscribe(body);
             case "unsubscribe" -> workbench.unsubscribe(body);
             case "plan" -> workbench.plan(body);
-            case "catalog_refresh", "update" -> workbench.catalogRefresh(body);
+            case "catalog_refresh" -> workbench.catalogRefresh(body);
             case "catalog_import" -> workbench.catalogImport(body);
             case "catalog_verify_hash" -> workbench.verifyHash((String) body.get("catalog_path"));
             case "catalog_check" -> workbench.inspect(body, true);

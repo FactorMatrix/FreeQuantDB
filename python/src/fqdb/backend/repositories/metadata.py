@@ -22,38 +22,57 @@ class Store:
     def datasets(self):
         return self._storage("registry.datasets")
 
-    def dataset(self, id, required=True):
-        row = self._storage("registry.dataset", id=id)
+    def dataset(self, scope, required=True):
+        row = self._storage("registry.dataset", id=scope)
         if row:
-            return Dataset(**row)
+            if row.get("market_contract"):
+                return Dataset.from_registry(row)
+            return row
         if required:
-            raise FQDBError(f"Unregistered dataset: {id}")
+            raise FQDBError(f"Unregistered dataset scope: {scope}")
 
-    def schema(self, dataset):
-        identity = manage("sdk.schema_id", {"root": str(self.root), "dataset": dataset})
-        return wait_native_job("sdk.schema", {"root": str(self.root), "dataset": identity})["value"]
+    def schema(self, scope):
+        identity = manage("sdk.schema_id", {"root": str(self.root), "scope": scope})
+        return wait_native_job("sdk.schema", {"root": str(self.root), "scope": identity})["value"]
 
     def register(self, dataset):
+        if isinstance(dataset, dict):
+            scope = dataset.get("scope") or dataset.get("id")
+            if not scope:
+                raise FQDBError("Dataset registration requires a canonical scope")
+            body = dict(dataset)
+            body.setdefault("scope", scope)
+            body.setdefault("id", scope)
+            return self._storage("registry.register", id=scope, body=body, patterns=dataset.get("patterns"))
         from fqdb.schema.assets import symbol_overrides
 
         rules = symbol_overrides().get(dataset.id.rsplit("/", 1)[0])
-        return self._storage("registry.register", id=dataset.id, body=dataset.to_dict(), patterns=rules)
+        result = None
+        for scope, body in dataset.to_scope_dicts().items():
+            result = self._storage("registry.register", id=scope, body=body, patterns=rules)
+        return result
 
     def register_default(self, dataset):
-        return self._storage("registry.register_default", id=dataset.id, body=dataset.to_dict())
+        if isinstance(dataset, dict):
+            scope = dataset.get("scope") or dataset.get("id")
+            return self._storage("registry.register_default", id=scope, body=dataset)
+        result = None
+        for scope, body in dataset.to_scope_dicts().items():
+            result = self._storage("registry.register_default", id=scope, body=body)
+        return result
 
-    def entries(self, dataset=None, frequency=None, start_date=None, end_date=None, latest=True):
+    def entries(self, scope=None, start_date=None, end_date=None, latest=True):
         from fqdb.catalog.models import Entry
-        rows = self._storage("inventory.entries", dataset=dataset, frequency=frequency,
+        rows = self._storage("inventory.entries", scope=scope,
                              first=start_date, last=end_date, latest=latest)
-        return [Entry(**row) for row in rows]
+        return [Entry.from_dict(row) for row in rows]
 
     def tasks(self):
         return self._storage("storage.task_list")
 
-    def active(self, dataset=None, frequency=None, start_date=None, end_date=None):
+    def active(self, scope=None, start_date=None, end_date=None):
         import json
         from fqdb.catalog.models import Entry
-        rows = self._storage("inventory.active", dataset=dataset, frequency=frequency,
+        rows = self._storage("inventory.active", scope=scope,
                              first=start_date, last=end_date)
-        return [(Entry(**json.loads(row["body"])), row) for row in rows]
+        return [(Entry.from_dict(json.loads(row["body"])), row) for row in rows]

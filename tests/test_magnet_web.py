@@ -208,12 +208,7 @@ def test_catalog_views_offline_and_manual_file_evidence(data_root, monkeypatch):
 
         summary = refreshed_summary(client)
         scope = summary["datasets"][0]
-        assert (scope["market"], scope["asset"], scope["data_type"], scope["frequency"]) == (
-            "xx",
-            "index",
-            "constituents",
-            "daily",
-        )
+        assert scope["scope"] == "xx/index/constituents/daily"
         assert scope["local"] == 1 and scope["published_rows"] == 1
         assert scope["latest_local"] == DATE and scope["latest_magnet"] is None
         assert scope["years"] == {"2026": {"local": 1}}
@@ -222,8 +217,7 @@ def test_catalog_views_offline_and_manual_file_evidence(data_root, monkeypatch):
         listing = client.get(
             "/api/console/browse",
             params={
-                "dataset": "xx/index/constituents",
-                "frequency": "daily",
+                "scope": "xx/index/constituents/daily",
                 "year": 2026,
                 "month": 11,
             },

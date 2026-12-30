@@ -44,22 +44,22 @@ def setup_store(root, asset="stock"):
     store.register(schema)
     source = cfg.root / ".state/imports/synthetic.csv"
     sample_frame(asset).to_csv(source, index=False)
-    Publisher(store).publish(schema.id, "1d", source)
+    Publisher(store).publish(f"{schema.id}/1d", source)
     return store, schema, source
 
 
 def test_current_package_identities_query_and_revision_corruption(data_root):
     store, schema, source = setup_store(data_root)
     day = store.entries(start_date=DAYS[0], end_date=DAYS[0])[0]
-    month = Publisher(store).aggregate(schema.id, "1d", "month", "202611")["entries"][0]
-    year = Publisher(store).aggregate(schema.id, "1d", "year", "2026")["entries"][0]
+    month = Publisher(store).aggregate(f"{schema.id}/1d", "month", "202611")["entries"][0]
+    year = Publisher(store).aggregate(f"{schema.id}/1d", "year", "2026")["entries"][0]
     assert len({day.info_hash, month["info_hash"], year["info_hash"]}) == 3
     original = immutable_file(data_root, day).read_bytes()
-    assert Publisher(store).publish(schema.id, "1d", source)["entries"][0]["info_hash"] == day.info_hash
+    assert Publisher(store).publish(f"{schema.id}/1d", source)["entries"][0]["info_hash"] == day.info_hash
     result = get_price(STOCK, DAYS[0], DAYS[1], fields=["close"], data_dir=store.root)
-    assert isinstance(result.index, pd.RangeIndex) and result.columns.tolist() == ["close"]
-    assert result.shape == (4, 1) and result.attrs["synthetic"]
-    assert get_price(STOCK[0], DAYS[0], DAYS[0], fields=["volume"], data_dir=store.root).iloc[0, 0] == 100
+    assert isinstance(result.index, pd.RangeIndex) and result.columns.tolist() == ["instrument", "trading_date", "close"]
+    assert result.shape == (4, 3) and result.attrs["synthetic"]
+    assert get_price(STOCK[0], DAYS[0], DAYS[0], fields=["volume"], data_dir=store.root)["volume"].iloc[0] == 100
     with pytest.raises(FQDBError, match="Unavailable"):
         get_price(STOCK[0], DAYS[0], DAYS[1], fields=["unknown"], data_dir=store.root)
     with pytest.raises(FQDBError, match="adjust_type|unadjusted"):
@@ -68,17 +68,17 @@ def test_current_package_identities_query_and_revision_corruption(data_root):
         get_price(STOCK[0], DAYS[0], DAYS[2], data_dir=store.root)
     assert passed(inspect_file(data_root, day, schema))
     sample_frame(days=[DAYS[0]], correction=10).to_csv(source, index=False)
-    revised = Publisher(store).publish(schema.id, "1d", source)["entries"][0]
+    revised = Publisher(store).publish(f"{schema.id}/1d", source)["entries"][0]
     assert revised["version"] == 2 and revised["file"] == day.file
     assert immutable_file(data_root, day).read_bytes() == original
-    assert get_price(STOCK[0], DAYS[0], DAYS[0], fields=["close"], data_dir=store.root).iloc[0, 0] == 20.5
+    assert get_price(STOCK[0], DAYS[0], DAYS[0], fields=["close"], data_dir=store.root)["close"].iloc[0] == 20.5
     path = data_root / revised["file"]
     with path.open("r+b") as f:
         f.write(b"BROKEN")
-    with pytest.raises(MissingDataError, match="unverified|verified|changed"):
+    with pytest.raises(MissingDataError, match="unverified|verified|changed|mismatch"):
         get_price(STOCK[0], DAYS[0], DAYS[0], data_dir=store.root)
     assert (
-        inspect_file(data_root, store.entries(schema.id, "1d", DAYS[0], DAYS[0])[0], schema)["file"]
+        inspect_file(data_root, store.entries(f"{schema.id}/1d", DAYS[0], DAYS[0])[0], schema)["file"]
         == "damaged"
     )
 
@@ -142,9 +142,9 @@ def test_future_night_partition_offline_price_query(data_root):
     schema = sample_schema("future")
     store.register(schema)
     night = sample_frame("future", [DAYS[1]], frequency="1m", night=True)
-    result = Publisher(store).publish(schema.id, "1m", night)
+    result = Publisher(store).publish(f"{schema.id}/1m", night)
     assert result["entries"][0]["trading_date"] == DAYS[1]
-    prices = get_price(FUTURE[0], DAYS[1], DAYS[1], dataset=schema.id, frequency="1m", data_dir=store.root)
+    prices = get_price(FUTURE[0], DAYS[1], DAYS[1], scope=f"{schema.id}/1m", data_dir=store.root)
     assert prices.columns.tolist() == list(schema.fields_for("1m")) and len(prices) == 1
     assert str(prices.datetime.iloc[0].date()) == DAYS[0]
 

@@ -20,8 +20,8 @@ def test_archive_evidence_uses_one_range_query_and_checks_outside_request(data_r
             (feb, -2, MAGNET_ENTRY_VERSION, None),
         ]:
             body = json.dumps({"schema_version": kind, "daily_sources": {day: digest}})
-            connection.execute("INSERT INTO entries(hash,dataset,frequency,day,version,body,scope) VALUES(?,?,?,?,?,?,?)",
-                               (day + str(slot), *scope, day, slot, body, f"{scope[0]}/{scope[1]}"))
+            connection.execute("INSERT INTO entries(hash,scope,day,version,body) VALUES(?,?,?,?,?)",
+                               (day + str(slot), f"{scope[0]}/{scope[1]}", day, slot, body))
     archive = {"hash": "year", "period": "2025", "kind": "year", "sparse": False, "latest": "year", "published": "year"}
     month = dict(archive, hash="month", period="202501", kind="month", latest=None, published=None)
     stale = dict(archive, hash="retired", period="202402", latest="new")
@@ -30,7 +30,7 @@ def test_archive_evidence_uses_one_range_query_and_checks_outside_request(data_r
                                    "candidates": [archive, month, stale, superseded]})
     assert not plan["source"] and plan["spans"] == [["2025-01-01", "2025-12-31"]]
     assert plan["archives"] == ["year", "month"] and not plan["stat"]
-    facts = store._storage("inventory.day_facts", dataset=scope[0], frequency=scope[1], spans=plan["spans"])
+    facts = store._storage("inventory.day_facts", scope=f"{scope[0]}/{scope[1]}", spans=plan["spans"])
     assert len(facts) == 4
     candidates = [{"hash": "year", "period": "2025", "sources": {jan: "jan", feb: "old"}},
                   {"hash": "month", "period": "202501", "sources": {jan: "jan"}}]

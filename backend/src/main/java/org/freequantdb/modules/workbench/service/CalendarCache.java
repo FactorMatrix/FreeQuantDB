@@ -38,7 +38,7 @@ import java.util.regex.Pattern;
 /** A recoverable cache of published package rows only. Live evidence stays in memory. */
 final class CalendarCache {
     private static final String DIRECTORY = ".state/cache/calendars";
-    private static final int VERSION = 1;
+    private static final int VERSION = 2;
     private static final int MAX_FILES = 16;
     private static final long MAX_BYTES = 32L * 1024 * 1024;
     private static final long MAX_FILE = 12L * 1024 * 1024;
@@ -47,8 +47,8 @@ final class CalendarCache {
     private static final Pattern IDENTITY = Pattern.compile("[0-9a-f]{40}");
     private static final List<String> STATS = List.of("rows", "data_days", "size_bytes");
     private static final Set<String> PUBLISHED = Set.of("start_date", "end_date", "rows", "instruments",
-            "data_days", "trading_days", "size_bytes", "daily_rows", "row_date_runs", "row_date_order", "magnet", "sha256", "rollup", "scope", "dataset",
-            "market", "asset", "data_type", "frequency", "path", "period", "period_kind", "file", "data_file",
+            "data_days", "trading_days", "size_bytes", "daily_rows", "row_date_runs", "row_date_order", "magnet", "sha256", "rollup", "scope",
+            "path", "period", "period_kind", "file", "data_file",
             "info_hash", "magnet_status", "magnet_error", "local_status", "status");
     private static final TypeReference<List<Map<String, Object>>> ROWS = new TypeReference<>() {};
     private final ObjectMapper json;

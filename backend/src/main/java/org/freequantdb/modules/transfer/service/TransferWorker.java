@@ -34,14 +34,18 @@ public class TransferWorker {
     private final JobScheduler jobs;
     private final AsyncOperations io;
     private final SnapshotFiles snapshots;
+    private final RedundantArchiveCleanup redundantCleanup;
 
-    public TransferWorker(TorrentSessions sessions, DownloadTaskApi storage, DownloadManagement downloads, JobScheduler jobs, AsyncOperations io, SnapshotFiles snapshots) {
+    public TransferWorker(TorrentSessions sessions, DownloadTaskApi storage, DownloadManagement downloads,
+                          JobScheduler jobs, AsyncOperations io, SnapshotFiles snapshots,
+                          RedundantArchiveCleanup redundantCleanup) {
         this.sessions = sessions;
         this.storage = storage;
         this.downloads = downloads;
         this.jobs = jobs;
         this.io = io;
         this.snapshots = snapshots;
+        this.redundantCleanup = redundantCleanup;
     }
 
     @SdkOperation("downloads.selected_states")
@@ -176,6 +180,12 @@ public class TransferWorker {
                 }
             });
             guard.checked();
+            try {
+                redundantCleanup.cleanupCoveredChildren(root, sessionId, installed);
+            } catch (RuntimeException error) {
+                java.util.logging.Logger.getLogger(TransferWorker.class.getName()).log(java.util.logging.Level.WARNING,
+                        "Could not clean redundant child archives for " + id, error);
+            }
             completeAttempt(Map.of("path", args.get("path"), "id", id, "details", Map.of()));
             return result;
         } catch (IOException error) {

@@ -36,8 +36,8 @@ def _producer(root):
 def test_native_publication_keeps_catalog_json_and_private_swarm_history(data_root):
     store, schema, days = _producer(data_root)
     publisher = Publisher(store)
-    old = Entry(**publisher.publish(schema.id, "1d", market_frame(days=days))["entries"][0])
-    current = Entry(**publisher.publish(schema.id, "1d", market_frame(days=days, correction=1))["entries"][0])
+    old = Entry(**publisher.publish(f"{schema.id}/1d", market_frame(days=days))["entries"][0])
+    current = Entry(**publisher.publish(f"{schema.id}/1d", market_frame(days=days, correction=1))["entries"][0])
     scope = f"{schema.id}/1d"
     package = package_path(scope, current.period)
     index = dataset_path(scope)
@@ -70,7 +70,7 @@ def test_native_publication_keeps_catalog_json_and_private_swarm_history(data_ro
 @pytest.mark.parametrize(("private", "explicit"), [(False, True), (False, False), (True, False)])
 def test_explicit_native_import_preserves_original_hash_and_tracker_policy(data_root, private, explicit):
     original, schema, days = _producer(data_root / "synthetic-origin")
-    entry = Entry(**Publisher(original).publish(schema.id, "1d", market_frame(days=days))["entries"][0])
+    entry = Entry(**Publisher(original).publish(f"{schema.id}/1d", market_frame(days=days))["entries"][0])
     source = immutable_file(original.root, entry)
     payload = lt.bdecode(torrent_cache_path(original.root, entry).read_bytes())
     tracker = "https://tracker.example/announce"
@@ -136,12 +136,12 @@ def test_native_magnets_keep_unambiguous_v1_identity_and_tracker_options():
 
 def test_catalog_transport_accepts_new_market_scope_without_producer_schema(data_root):
     producer, schema, days = _producer(data_root / "synthetic-origin")
-    original = Entry(**Publisher(producer).publish(schema.id, "1d", market_frame(days=days))["entries"][0])
+    original = Entry.from_dict(Publisher(producer).publish(f"{schema.id}/1d", market_frame(days=days))["entries"][0])
     receiver = Store(Config(data_root / "synthetic-generic-transport").ensure().root)
-    descriptor = Entry.from_magnet("synthetic-market/fx/quote", "5m", original.period, original.magnet)
+    descriptor = Entry.from_magnet("synthetic-market/fx/quote/5m", original.period, original.magnet)
     assert descriptor.file == "data/synthetic-market/fx/quote/5m/2026/11/20261113.parquet"
     assert descriptor.timezone is None
-    custom = Entry.from_magnet("cn/fx/quote", "5m", original.period, original.magnet)
+    custom = Entry.from_magnet("cn/fx/quote/5m", original.period, original.magnet)
     assert custom.timezone is None
 
     from fqdb.service.client import Client
@@ -161,7 +161,7 @@ def test_catalog_transport_accepts_new_market_scope_without_producer_schema(data
     try:
         port = source.call("provider_start")["listen_port"]
         client.call("peers_add", {"ip": "127.0.0.1", "port": port})
-        client.call("update", {"source": str(catalog)})
+        client.call("catalog_refresh", {"source": str(catalog)})
         job = client.call("download_package", {"catalog_path": package_path(new, descriptor.period)})
         assert job["task_ids"] == [original.info_hash]
         assert client.wait(job, timeout=35)["status"] == "complete"
@@ -211,8 +211,8 @@ def test_mirror_lists_completed_archive_and_uses_smaller_packages_after_correcti
     schema.calendars["1d"] = ["2009-12-31", *days, "2010-02-01"]
     store.register(schema)
     publisher = Publisher(store)
-    entries = publisher.publish(schema.id, "1d", market_frame(days=days))["entries"]
-    publisher.aggregate(schema.id, "1d", "month", "201001", complete=True)
+    entries = publisher.publish(f"{schema.id}/1d", market_frame(days=days))["entries"]
+    publisher.aggregate(f"{schema.id}/1d", "month", "201001", complete=True)
     destination = data_root / "synthetic-mirror"
     scope = f"{schema.id}/1d"
     index = destination / "index.json"
@@ -220,7 +220,7 @@ def test_mirror_lists_completed_archive_and_uses_smaller_packages_after_correcti
     assert json.loads(index.read_text())["packages"] == [package_path(scope, "201001")]
     assert all((store.root / entry["file"]).exists() for entry in entries)
 
-    publisher.publish(schema.id, "1d", market_frame(days=days[:1], correction=1))
+    publisher.publish(f"{schema.id}/1d", market_frame(days=days[:1], correction=1))
     export_public_catalog(store, destination)
     assert json.loads(index.read_text())["packages"] == [package_path(scope, e["period"]) for e in entries]
 

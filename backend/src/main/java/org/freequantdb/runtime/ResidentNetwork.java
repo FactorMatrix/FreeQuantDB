@@ -1,11 +1,11 @@
 package org.freequantdb.runtime;
 
 import org.freequantdb.common.jobs.AsyncOperations;
-import org.freequantdb.modules.easytier.service.EasyTierConnections;
-import org.freequantdb.modules.easytier.service.EasyTierHostSessions;
-import org.freequantdb.modules.easytier.service.EasyTierManagedNetworks;
-import org.freequantdb.modules.easytier.service.EasyTierProfileRegistry;
-import org.freequantdb.modules.easytier.service.EasyTierPublicConfig;
+import org.freequantdb.infrastructure.easytier.EasyTierConnections;
+import org.freequantdb.infrastructure.easytier.EasyTierHostSessions;
+import org.freequantdb.infrastructure.easytier.EasyTierManagedNetworks;
+import org.freequantdb.infrastructure.easytier.EasyTierProfileRegistry;
+import org.freequantdb.infrastructure.easytier.EasyTierPublicConfig;
 import org.freequantdb.infrastructure.network.NetworkProfiles;
 
 import java.nio.file.Path;

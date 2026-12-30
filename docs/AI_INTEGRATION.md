@@ -38,11 +38,11 @@ fqdb mcp -d /path/to/fqdb-data
 | 工具 | 说明 | 是否自动下载 |
 | --- | --- | --- |
 | `status` | 查看当前数据根目录、服务运行状态及本地数据集计数 | 否 |
-| `list_datasets` | 列出已注册数据集、支持频率与时间列 | 否 |
-| `dataset_schema` | 查看数据集字段定义、类型与支持频率 | 否 |
-| `catalog_entries` | 按数据集、频率和日期范围筛选本地目录包 | 否 |
-| `load_market_data` | 调用 Java 查询引擎读取行情并分页返回 JSON（默认 `limit=200`） | 默认否（`auto_download=false`） |
-| `download_market_data` | 显式下载指定日期范围的已发布数据包 | 是 |
+| `list_datasets` | 列出可用的完整数据集 `scope` 与时间列 | 否 |
+| `dataset_schema` | 按 `scope` 查看数据集字段定义、类型与契约元数据 | 否 |
+| `catalog_entries` | 按 `scope`（或前缀）与 `start_date`/`end_date` 筛选本地目录包 | 否 |
+| `load_market_data` | 按 `scope`、`start_date`/`end_date`、`instruments`、`fields` 读取数据并分页返回 JSON（默认 `limit=200`） | 默认否（`auto_download=false`） |
+| `download_market_data` | 按 `scope` 与 `start_date`/`end_date` 显式下载已发布数据包 | 是 |
 | `refresh_catalog` | 从配置源同步磁力目录清单 | 是 |
 
 MCP 服务同时暴露只读资源 `fqdb://skill`，返回内置 Skill 文档内容。

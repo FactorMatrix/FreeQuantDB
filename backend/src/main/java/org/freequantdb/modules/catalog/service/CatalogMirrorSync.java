@@ -2,6 +2,7 @@ package org.freequantdb.modules.catalog.service;
 
 
 import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.infrastructure.execution.ExecutionRouter;
 import org.freequantdb.infrastructure.network.NetworkProfiles;
 import org.freequantdb.infrastructure.sqlite.RootFileLock;
 import org.freequantdb.common.SdkOperation;
@@ -15,11 +16,16 @@ import jakarta.annotation.PreDestroy;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.nio.file.*;
 import java.security.*;
+import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 import static org.freequantdb.modules.catalog.service.CatalogPresentation.object;
@@ -63,9 +69,11 @@ public class CatalogMirrorSync {
     private final CatalogTransactions transactions;
     private final NetworkProfiles network;
     private final AsyncOperations jobs;
+    private final ExecutionRouter router;
 
     public CatalogMirrorSync(MirrorCatalog mirrors, LocalCatalogFiles files, CatalogSyncPolicy policy,
-                             CatalogTransactions transactions, NetworkProfiles network, AsyncOperations jobs, CatalogScanHook scans) {
+                             CatalogTransactions transactions, NetworkProfiles network, AsyncOperations jobs,
+                             CatalogScanHook scans, ExecutionRouter router) {
         this.scans = scans;
         this.mirrors = mirrors;
         this.files = files;
@@ -73,11 +81,12 @@ public class CatalogMirrorSync {
         this.transactions = transactions;
         this.network = network;
         this.jobs = jobs;
+        this.router = router;
     }
 
     @SdkOperation("catalog.test_mirror")
     public CompletableFuture<Map<String,Object>> testMirror(Map<String,Object> args) {
-        return jobs.remote(() -> Map.of("value", fetch(root(args), null, transport(args)).summary()));
+        return jobs.remote(() -> Map.of("value", fetch(root(args), null, transport(args), new StepReporter(null)).summary()));
     }
 
     @SdkOperation("catalog.sync_mirror")
@@ -91,19 +100,38 @@ public class CatalogMirrorSync {
     }
 
     Map<String,Object> sync(Path root, Sync sync) throws IOException {
+        return sync(root, sync, null);
+    }
+
+    Map<String,Object> sync(Path root, Sync sync, BiConsumer<Double, String> progress) throws IOException {
+        var reporter = new StepReporter(progress);
+        reporter.emit(0.02, "获取锁 · 等待目录同步锁", true);
         Path lock = LocalFileEvidence.checked(root,".state/catalog/sync.lock");
         Files.createDirectories(lock.getParent());
         try (var single = RootFileLock.acquire(lock)) {
-            Path work = Files.createTempDirectory(lock.getParent(),"mirror-");
+            Path work = Files.createTempDirectory("fqdb-mirror-").toRealPath();
             try {
-                var snapshot = fetch(root, work, sync);
+                var snapshot = fetch(root, work, sync, reporter);
                 try (var ignored = transactions.lock(root)) {
-                    var result = apply(root, work, sync, snapshot);
+                    reporter.emit(0.81, "合并目录 · 正在比对本地 catalog", true);
+                    var result = apply(root, work, sync, snapshot, reporter);
                     var changed = new ArrayList<>(result.added());
                     changed.addAll(result.updated());
+                    reporter.emit(0.90, "扫描本地 · 正在核对目录与本地文件", true);
                     var request = Map.<String,Object>of("root",root.toString(),
                             "primary",sync.defaultSource(),"changed",changed);
-                    var all = new LinkedHashMap<>(scans.scanUnderLock(request));
+                    var all = new LinkedHashMap<>(scans.scanUnderExistingLock(request, p -> {
+                        int done = p.get("done") instanceof Number n ? n.intValue() : 0;
+                        int total = p.get("total") instanceof Number n ? n.intValue() : 0;
+                        String detail = p.get("detail") instanceof String s ? s : "";
+                        if (total > 0) {
+                            double frac = 0.90 + 0.07 * done / total;
+                            String label = "扫描本地 · " + done + "/" + total + (detail.isEmpty() ? "" : " · " + detail);
+                            reporter.emit(frac, label, done == 1 || done == total);
+                        } else if (!detail.isEmpty()) {
+                            reporter.emit(0.90, "扫描本地 · " + detail, false);
+                        }
+                    }));
                     all.put("source",sync.source());
                     all.put("added",result.added());
                     all.put("updated",result.updated());
@@ -146,16 +174,39 @@ public class CatalogMirrorSync {
         }
     }
 
-    private Snapshot fetch(Path root, Path work, Sync sync) throws IOException {
-        return fromSource(root, work != null, sync, (reader, viaArchive) ->
-                snapshot(work, reader, sync.primary(), viaArchive, !viaArchive && sync.base().matches("https?://.*")));
+    private static final class StepReporter {
+        private static final long MIN_INTERVAL_NANOS = 200_000_000L;
+        private final BiConsumer<Double, String> sink;
+        private long lastAt;
+        private double maxFraction;
+
+        StepReporter(BiConsumer<Double, String> sink) {
+            this.sink = sink;
+        }
+
+        void emit(double fraction, String detail, boolean force) {
+            if (sink == null) return;
+            long now = System.nanoTime();
+            if (!force && lastAt != 0L && now - lastAt < MIN_INTERVAL_NANOS) return;
+            lastAt = now;
+            double clamped = Math.max(maxFraction, Math.max(0.0, Math.min(1.0, fraction)));
+            maxFraction = clamped;
+            sink.accept(clamped, detail);
+        }
+    }
+
+    private Snapshot fetch(Path root, Path work, Sync sync, StepReporter reporter) throws IOException {
+        return fromSource(root, work != null, sync, reporter, (reader, viaArchive) ->
+                snapshot(work, reader, sync.primary(), viaArchive,
+                        !viaArchive && sync.base().matches("https?://.*"), reporter));
     }
 
     /** Fetch one editable component without modifying either the mirror cache or the managed catalog. */
     public byte[] readComponent(Path root, Map<String,Object> transport, String name) throws IOException {
         if (!COMPONENTS.contains(name)) throw new IllegalArgumentException("Invalid component path");
+        var noop = new StepReporter(null);
         for (int attempt = 1; ; attempt++) {
-            try { return fromSource(root, false, transport(transport), (reader, viaArchive) -> reader.read(name, false)); }
+            try { return fromSource(root, false, transport(transport), noop, (reader, viaArchive) -> reader.read(name, false)); }
             catch (ConnectionLost unavailable) {
                 if (attempt == 3) throw unavailable;
                 try { Thread.sleep(500); }
@@ -169,7 +220,7 @@ public class CatalogMirrorSync {
 
     @FunctionalInterface private interface ReadFrom<T> { T apply(Reader reader, boolean viaArchive) throws IOException; }
 
-    private <T> T fromSource(Path root, boolean cache, Sync args, ReadFrom<T> action) throws IOException {
+    private <T> T fromSource(Path root, boolean cache, Sync args, StepReporter reporter, ReadFrom<T> action) throws IOException {
         String source = args.base();
         boolean remote = source.startsWith("http://") || source.startsWith("https://");
         var location = new MirrorCatalog.Source(source, remote,
@@ -193,6 +244,7 @@ public class CatalogMirrorSync {
             var fallback = args.archive() == null ? githubArchive(source) : Map.of("archive",args.archive(),"prefix",args.prefix());
             var url = fallback.get("archive");
             if (url == null) throw failure;
+            reporter.emit(0.08, "回退归档 · 正在下载 GitHub 仓库归档", true);
             try (var archive = CatalogArchive.open(URI.create(url), fallback.get("prefix"))) {
                 return action.apply(archive::read, true);
             } catch (CatalogArchive.NetworkFailure e) {
@@ -203,7 +255,10 @@ public class CatalogMirrorSync {
         }
     }
 
-    private Snapshot snapshot(Path work, Reader reader, boolean primary, boolean viaArchive, boolean parallel) throws IOException {
+    private Snapshot snapshot(Path work, Reader reader, boolean primary, boolean viaArchive,
+                              boolean parallel, StepReporter reporter) throws IOException {
+        String sourceTag = viaArchive ? "（归档）" : "";
+        reporter.emit(0.05, "读取索引" + sourceTag + " · index.json", true);
         var manifest = reader.read("index.json", false);
         Map<String,Object> root;
         try { root = files.decode(manifest); CatalogManifest.root(root); }
@@ -214,6 +269,7 @@ public class CatalogMirrorSync {
         var components = new HashMap<String,String>();
         var digests = new LinkedHashMap<String,String>();
         record(work, "index.json", manifest, components);
+        reporter.emit(0.07, "读取索引" + sourceTag + " · labels.json", true);
         var translations = reader.read("labels.json", true);
         record(work, "labels.json", translations, components);
         Map<String,Object> defaults = Map.of();
@@ -225,7 +281,12 @@ public class CatalogMirrorSync {
             for (String name : List.of("easytier.json", "README.md")) record(work, name, reader.read(name, true), components);
         }
         var indexes = new ArrayList<Map<String,Object>>();
-        for (String name : datasets) {
+        int dsTotal = datasets.size();
+        for (int i = 0; i < dsTotal; i++) {
+            String name = datasets.get(i);
+            reporter.emit(0.10 + 0.15 * (i + 1) / Math.max(1, dsTotal),
+                    "拉取数据集" + sourceTag + " · " + (i + 1) + "/" + dsTotal + " · " + name,
+                    i == 0 || i + 1 == dsTotal);
             byte[] bytes = reader.read(name, false);
             try { indexes.add(CatalogManifest.dataset(name, files.decode(bytes))); }
             catch (IOException | IllegalArgumentException e) { throw new IOException(name + ": " + e.getMessage(), e); }
@@ -237,8 +298,13 @@ public class CatalogMirrorSync {
             }
         }
         var identities = new HashSet<String>();
-        for (int offset = 0; offset < packages.size();) {
-            int end = Math.min(packages.size(),offset + FETCH_CONCURRENCY);
+        int pkgTotal = packages.size();
+        for (int offset = 0; offset < pkgTotal;) {
+            int end = Math.min(pkgTotal, offset + FETCH_CONCURRENCY);
+            String sample = packages.get(offset);
+            reporter.emit(0.25 + 0.55 * end / Math.max(1, pkgTotal),
+                    "拉取数据包" + sourceTag + " · " + end + "/" + pkgTotal + " · " + sample,
+                    offset == 0 || end == pkgTotal);
             if (!parallel || end - offset == 1) {
                 String name = packages.get(offset++);
                 recordPackage(fetchPackage(work,reader,name),identities,digests);
@@ -289,26 +355,173 @@ public class CatalogMirrorSync {
         return hash(bytes);
     }
 
-    private Changes apply(Path root, Path work, Sync sync, Snapshot snapshot) throws IOException {
+    /**
+     * Unified data-side handler for {@code catalog.prepare_sync}, executed verbatim in local mode
+     * and inside {@code DataLocalWorker} over SSH. Reads {@code sync.json}, hashes all touched
+     * catalog files in parallel on the data host, and gathers bounds/children for retire checks.
+     */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> executeDataSidePrepare(
+            Path root,
+            Map<String, Object> payload,
+            int ioConcurrency,
+            Consumer<Map<String, Object>> onProgress) throws IOException {
+        Path realRoot = root.toRealPath();
+        transactions.recoverIfNeeded(realRoot);
+        Map<String, Object> before = files.records(realRoot);
+        var upstreamSet = new LinkedHashSet<String>();
+        if (payload.get("paths") instanceof List<?> rawPaths) {
+            for (Object item : rawPaths) {
+                if (item instanceof String s && !s.isBlank()) upstreamSet.add(s);
+            }
+        }
+        var touchedSet = new LinkedHashSet<String>();
+        for (String name : before.keySet()) if (!COMPONENTS.contains(name)) touchedSet.add(name);
+        touchedSet.addAll(upstreamSet);
+        touchedSet.addAll(COMPONENTS);
+        var touched = List.copyOf(touchedSet);
+        int total = touched.size();
+        int threads = Math.max(1, Math.min(8, ioConcurrency));
+        var hashes = new ConcurrentHashMap<String, String>();
+        var done = new AtomicInteger();
+        var lastEmit = new long[1];
+        var emitLock = new Object();
+        ExecutorService pool = threads > 1 && total >= 4
+                ? Executors.newFixedThreadPool(Math.min(threads, total))
+                : null;
+        try {
+            var futures = new ArrayList<CompletableFuture<Void>>(total);
+            for (String rel : touched) {
+                Runnable task = () -> {
+                    try {
+                        String digest = current(realRoot, rel);
+                        if (digest != null) hashes.put(rel, digest);
+                    } catch (IOException error) {
+                        throw new UncheckedIOException(rel + ": " + error.getMessage(), error);
+                    }
+                    int count = done.incrementAndGet();
+                    if (onProgress != null) {
+                        long now = System.nanoTime();
+                        boolean send;
+                        synchronized (emitLock) {
+                            send = count == 1 || count == total || now - lastEmit[0] >= 200_000_000L;
+                            if (send) lastEmit[0] = now;
+                        }
+                        if (send) {
+                            onProgress.accept(Map.of(
+                                    "phase", "hashing",
+                                    "done", count,
+                                    "total", total,
+                                    "detail", rel));
+                        }
+                    }
+                };
+                if (pool != null) futures.add(CompletableFuture.runAsync(task, pool));
+                else task.run();
+            }
+            if (pool != null) {
+                try {
+                    CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new)).join();
+                } catch (CompletionException error) {
+                    if (error.getCause() instanceof UncheckedIOException uio) throw uio.getCause();
+                    if (error.getCause() instanceof RuntimeException rt) throw rt;
+                    throw new IOException(error.getCause());
+                }
+            }
+        } catch (UncheckedIOException uio) {
+            throw uio.getCause();
+        } finally {
+            if (pool != null) pool.shutdownNow();
+        }
+
+        // Gather range/child metadata only for local catalog records missing from upstream (for retire()).
+        var candidateRanges = new LinkedHashMap<String, Map<String, String>>();
+        var candidatePackages = new LinkedHashMap<String, List<String>>();
+        for (String name : before.keySet()) {
+            if (COMPONENTS.contains(name) || upstreamSet.contains(name)) continue;
+            if (name.endsWith("/index.json")) {
+                candidatePackages.put(name, LocalCatalogFiles.paths(
+                        realRoot, name.substring(0, name.length() - 11), ".parquet.json"));
+            } else if (!isDatasetSibling(name)) {
+                try {
+                    var published = files.packageFile(realRoot, name);
+                    var start = published.get("start_date") instanceof String s ? s : null;
+                    var end = published.get("end_date") instanceof String s ? s : null;
+                    if (start != null && end != null) {
+                        candidateRanges.put(name, Map.of("start_date", start, "end_date", end));
+                    }
+                } catch (NoSuchFileException missing) {
+                    // Already absent on disk; retire() handles removal cleanly.
+                }
+            }
+        }
+
+        var nullableHashes = new LinkedHashMap<String, String>(total);
+        for (String rel : touched) nullableHashes.put(rel, hashes.get(rel));
+        var out = new LinkedHashMap<String, Object>();
+        out.put("records", before);
+        out.put("hashes", nullableHashes);
+        out.put("candidate_ranges", candidateRanges);
+        out.put("candidate_packages", candidatePackages);
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Changes apply(Path root, Path work, Sync sync, Snapshot snapshot, StepReporter reporter) throws IOException {
         var upstream = snapshot.files();
         var primaryFiles = snapshot.components();
         var labels = snapshot.labels();
-        var before = files.records(root);
+
+        // 1. Batch-hash touched catalog files & read sync.json on the data host (1 RPC).
+        var preparePayload = Map.<String, Object>of("paths", List.copyOf(upstream.keySet()));
+        var prepared = router.execute(
+                null,
+                root,
+                "catalog.prepare_sync",
+                preparePayload,
+                Duration.ofMinutes(10),
+                p -> {
+                    int done = p.get("done") instanceof Number n ? n.intValue() : 0;
+                    int total = p.get("total") instanceof Number n ? n.intValue() : 0;
+                    String detail = p.get("detail") instanceof String s ? s : "";
+                    if (total > 0) {
+                        double frac = 0.81 + 0.04 * done / total;
+                        reporter.emit(frac, "合并目录 · 比对 " + done + "/" + total + " · " + detail,
+                                done == 1 || done == total);
+                    }
+                },
+                this::executeDataSidePrepare);
+
+        var before = (Map<String, Object>) prepared.getOrDefault("records", Map.of());
+        var allHashes = (Map<String, String>) prepared.getOrDefault("hashes", Map.of());
+        var candidateRanges = (Map<String, Map<String, String>>) prepared.getOrDefault("candidate_ranges", Map.of());
+        var candidatePackages = (Map<String, List<String>>) prepared.getOrDefault("candidate_packages", Map.of());
+
         var metadata = new HashMap<>(before);
         COMPONENTS.forEach(metadata::remove);
-        var current = new HashMap<String,String>();
+        var current = new HashMap<String, String>();
         var touched = new HashSet<>(metadata.keySet());
         touched.addAll(upstream.keySet());
-        for (String path : touched) current.put(path, current(root, path));
+        for (String path : touched) current.put(path, allHashes.get(path));
         var plan = policy.merge(sync.source(), current, upstream, metadata);
-        var removed = retire(root, work, upstream, plan.candidates());
-        var changes = new LinkedHashMap<String,Path>();
+        var removed = retire(work, upstream, plan.candidates(), candidateRanges, candidatePackages);
+
+        var writes = new LinkedHashMap<String, String>();
+        var deletes = new ArrayList<String>();
         var records = plan.records();
         for (String name : COMPONENTS) if (before.containsKey(name)) records.put(name, before.get(name));
         var added = plan.added();
         var updated = plan.updated();
-        for (var paths : List.of(added, updated)) for (String name : paths) changes.put(name, LocalFileEvidence.checked(work, name));
-        for (String name : removed) { records.remove(name); changes.put(name, null); }
+        for (var paths : List.of(added, updated)) {
+            for (String name : paths) {
+                byte[] bytes = Files.readAllBytes(LocalFileEvidence.checked(work, name));
+                writes.put(name, Base64.getEncoder().encodeToString(bytes));
+            }
+        }
+        for (String name : removed) {
+            records.remove(name);
+            deletes.add(name);
+        }
         for (String name : upstream.keySet()) {
             if (!name.endsWith("/index.json")) continue;
             var prior = object(records, name);
@@ -319,34 +532,73 @@ public class CatalogMirrorSync {
             records.put(name, enriched);
         }
         if (sync.primary()) {
-            var local = new HashMap<String,String>();
-            var previous = new HashMap<String,Object>();
+            var local = new HashMap<String, String>();
+            var previous = new HashMap<String, Object>();
             for (String name : COMPONENTS) {
-                local.put(name, current(root, name));
+                local.put(name, allHashes.get(name));
                 previous.put(name, object(records, name));
             }
             var components = policy.rootFiles(sync.source(), local, primaryFiles, previous);
             for (String name : components.write()) {
                 if (name.equals("easytier.json") && primaryFiles.get(name) != null)
                     network.networkPublicConfig(Map.of("config", files.read(work, name)));
-                changes.put(name, primaryFiles.get(name) == null ? null : LocalFileEvidence.checked(work, name));
+                if (primaryFiles.get(name) == null) {
+                    deletes.add(name);
+                } else {
+                    byte[] bytes = Files.readAllBytes(LocalFileEvidence.checked(work, name));
+                    writes.put(name, Base64.getEncoder().encodeToString(bytes));
+                }
             }
             var newRoot = components.records();
             for (String name : COMPONENTS) {
-                var item = object(newRoot,name);
+                var item = object(newRoot, name);
                 if (item.isEmpty()) records.remove(name);
-                else records.put(name,item);
+                else records.put(name, item);
             }
         }
-        transactions.apply(root, changes, changes.isEmpty() && records.equals(before) ? null : records);
-        var hidden = records.keySet().stream().filter(name -> Boolean.TRUE.equals(object(records,name).get("hidden"))).sorted().toList();
-        return new Changes(List.copyOf(added),List.copyOf(updated),List.copyOf(removed),hidden);
+
+        int skipped = Math.max(0, upstream.size() - added.size() - updated.size());
+        boolean recordsChanged = !records.equals(before);
+        if (!writes.isEmpty() || !deletes.isEmpty() || recordsChanged) {
+            var applyPayload = new LinkedHashMap<String, Object>();
+            applyPayload.put("writes", writes);
+            applyPayload.put("deletes", deletes);
+            applyPayload.put("records", recordsChanged ? records : null);
+            applyPayload.put("skipped", skipped);
+            router.execute(
+                    null,
+                    root,
+                    "catalog.apply_batch",
+                    applyPayload,
+                    Duration.ofMinutes(10),
+                    p -> {
+                        int done = p.get("done") instanceof Number n ? n.intValue() : 0;
+                        int total = p.get("total") instanceof Number n ? n.intValue() : 0;
+                        int up = p.get("updated") instanceof Number n ? n.intValue() : 0;
+                        int sk = p.get("skipped") instanceof Number n ? n.intValue() : skipped;
+                        String detail = p.get("detail") instanceof String s ? s : "";
+                        double frac = total > 0 ? 0.85 + 0.04 * done / total : 0.89;
+                        String label = "合并目录 · 写入 " + done + "/" + total
+                                + (detail.isEmpty() ? "" : " · " + detail)
+                                + "（已更新 " + up + "，已跳过 " + sk + "）";
+                        reporter.emit(frac, label, done == 1 || done == total);
+                    },
+                    transactions::executeDataSideApply);
+        } else {
+            reporter.emit(0.89, "合并目录 · 无变更（已更新 0，已跳过 " + skipped + "）", true);
+        }
+        var hidden = records.keySet().stream().filter(name -> Boolean.TRUE.equals(object(records, name).get("hidden"))).sorted().toList();
+        return new Changes(List.copyOf(added), List.copyOf(updated), List.copyOf(removed), hidden);
     }
 
     /** A bounded feed may omit unchanged periods. Preserve those until explicitly
      * superseded by an archive. Never retire a parent with surviving children. */
-    private Set<String> retire(Path root, Path work, Map<String,String> remote, Set<String> candidates)
-            throws IOException {
+    private Set<String> retire(
+            Path work,
+            Map<String, String> remote,
+            Set<String> candidates,
+            Map<String, Map<String, String>> candidateRanges,
+            Map<String, List<String>> candidatePackages) throws IOException {
         var removed = new TreeSet<String>();
         for (String name : candidates) {
             if (name.endsWith("/index.json")) continue;
@@ -358,17 +610,20 @@ public class CatalogMirrorSync {
             if (remote.containsKey(parent)) {
                 var bounds = object(files.read(work, parent), "provided_range");
                 if (!bounds.isEmpty() && !archived(remote, name)) {
-                    var published = files.packageFile(root, name);
-                    if (((String)published.get("end_date")).compareTo((String)bounds.get("start_date")) >= 0
-                            && ((String)published.get("start_date")).compareTo((String)bounds.get("end_date")) <= 0)
+                    var published = candidateRanges.get(name);
+                    if (published != null
+                            && published.get("end_date").compareTo((String) bounds.get("start_date")) >= 0
+                            && published.get("start_date").compareTo((String) bounds.get("end_date")) <= 0)
                         continue;
                 }
             }
             removed.add(name);
         }
         for (String name : candidates) {
-            if (name.endsWith("/index.json") && removed.containsAll(LocalCatalogFiles.paths(root,
-                    name.substring(0,name.length()-11), ".parquet.json"))) removed.add(name);
+            if (name.endsWith("/index.json")
+                    && removed.containsAll(candidatePackages.getOrDefault(name, List.of()))) {
+                removed.add(name);
+            }
         }
         return removed;
     }

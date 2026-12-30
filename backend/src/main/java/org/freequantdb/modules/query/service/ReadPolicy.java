@@ -53,8 +53,9 @@ public class ReadPolicy {
 
     @SuppressWarnings("unchecked")
     static Map<String,Object> fromPlan(Map<String,Object> plan, boolean partial, boolean auto) {
-        String scope = plan.get("scope") instanceof String s && !s.isBlank()
-                ? s : String.valueOf(plan.get("dataset"));
+        if (!(plan.get("scope") instanceof String scope) || scope.isBlank()) {
+            throw new IllegalArgumentException("Read plan requires a canonical scope");
+        }
         return policy(new Plan(Boolean.TRUE.equals(plan.get("empty")), List.copyOf((Collection<String>) plan.get("data_days")),
                 List.copyOf((Collection<String>) plan.get("unavailable_days")), scope,
                 Boolean.TRUE.equals(plan.get("catalog_known")), Boolean.TRUE.equals(plan.get("needs_catalog")),

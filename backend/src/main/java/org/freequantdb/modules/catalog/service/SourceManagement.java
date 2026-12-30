@@ -106,8 +106,9 @@ public class SourceManagement {
     }
 
     private static Map<String, Object> request(Map<String, Object> args) {
-        if (!((List<?>) args.get("frequencies")).contains(args.get("frequency"))) {
-            throw new IllegalArgumentException("Unsupported source frequency");
+        String scope = org.freequantdb.modules.catalog.model.CatalogManifest.requireScope(args);
+        if (Boolean.FALSE.equals(args.get("supported"))) {
+            throw new IllegalArgumentException("Unsupported source scope: " + scope);
         }
         long version = ((Number) args.get("version")).longValue();
         if (version < 1) throw new IllegalArgumentException("Version must be positive");
@@ -128,12 +129,11 @@ public class SourceManagement {
             throw new IllegalArgumentException("Real upstream access needs explicit authorize_real for this scoped request");
         }
         return Map.of("dry_run", dry, "version", version, "expected", datesIn(args.get("calendar"), bounds.first(), bounds.last()),
-                "request", Map.of("dataset", args.get("dataset"), "frequency", args.get("frequency"),
-                        "start_date", bounds.first(), "end_date", bounds.last(), "symbols", args.get("symbols")));
+                "request", Map.of("scope", scope, "start_date", bounds.first(), "end_date", bounds.last(), "symbols", args.get("symbols")));
     }
 
     private static String rowsSource(Map<String, Object> args) {
-        if ("1m".equals(args.get("frequency")) && args.get("external_count") instanceof Number count) {
+        if (!enabled(args, "daily") && args.get("external_count") instanceof Number count) {
             if (count.longValue() != ((Number) args.get("rows")).longValue()) {
                 throw new IllegalArgumentException("Source trading-date metadata must match every minute record");
             }

@@ -107,23 +107,35 @@ public class QuerySelection {
                                 + "'");
         }
         var allowed = (List<String>) args.get("allowed");
-        Object fields = args.get("fields"), factos = args.get("factos");
+        Object fields = args.get("fields");
+        boolean exactProjection = Boolean.TRUE.equals(args.get("exact_projection"));
         List<String> selected;
         String error = "Unavailable or duplicate fields; allowed=" + allowed;
-        if (factos != null) {
-            if (fields != null)
-                throw new IllegalArgumentException("Specify either factos or fields");
-            var projected = new LinkedHashSet<>((List<String>) args.get("keys"));
-            projected.addAll(
-                    strings(factos, true, "factos must be a field name or a list of field names"));
-            selected = List.copyOf(projected);
+        if (fields == null) {
+            selected = allowed;
+        } else if (exactProjection) {
+            selected = strings(fields, false, error);
+            if (selected.isEmpty() || !allowed.containsAll(selected)
+                    || new HashSet<>(selected).size() != selected.size()) {
+                throw new IllegalArgumentException(error);
+            }
         } else {
-            selected = fields == null ? allowed : strings(fields, false, error);
+            var requested = strings(fields, true, "fields must be a field name or a list of field names");
+            if (requested.stream().anyMatch(String::isEmpty) || !allowed.containsAll(requested)) {
+                throw new IllegalArgumentException(error);
+            }
+            var projected = new LinkedHashSet<String>();
+            if (args.get("keys") instanceof List<?> keys) {
+                for (Object k : keys) {
+                    if (k instanceof String key && !key.isEmpty()) projected.add(key);
+                }
+            }
+            projected.addAll(requested);
+            selected = List.copyOf(projected);
+            if (selected.isEmpty() || !allowed.containsAll(selected)) {
+                throw new IllegalArgumentException(error);
+            }
         }
-        if (selected.isEmpty()
-                || !allowed.containsAll(selected)
-                || new HashSet<>(selected).size() != selected.size())
-            throw new IllegalArgumentException(error);
         String first = (String) args.get("startTime"), last = (String) args.get("endTime");
         if (!descriptor && "1d".equals(args.get("frequency")) && (first != null || last != null))
             throw new IllegalArgumentException("Time filters apply only to minute data");

@@ -70,8 +70,8 @@ public class MaintenancePlan {
             WorkerRoot guard,
             Path root,
             Path database,
-            String dataset,
-            String frequency,
+            String scope,
+            String marketVariant,
             ScopeBounds.Bounds bounds,
             Map<String, Object> schema,
             List<Map<String, Object>> published,
@@ -82,18 +82,16 @@ public class MaintenancePlan {
         Path root = Path.of((String) args.get("root")).toRealPath();
         WorkerRoot guard = WorkerRoot.forNativeSession(root);
         Path database = LocalFileEvidence.checked(root, ".state/state/index.sqlite3");
-        String dataset = (String) args.get("dataset"), frequency = (String) args.get("frequency");
-        var schema =
-                map(
-                        registry.registryDataset(Map.of("id", dataset, "path", database.toString())));
+        String scope = org.freequantdb.modules.catalog.model.CatalogManifest.requireScope(args);
+        var schema = map(registry.registryDataset(Map.of("id", scope, "path", database.toString())));
         if (schema.isEmpty())
-            throw new IllegalArgumentException("Unregistered dataset: " + dataset);
-        var range = new LinkedHashMap<>(args);
-        range.put("frequencies", schema.get("frequencies"));
-        var bounds = (ScopeBounds.Bounds) selection.indexBounds(range);
+            throw new IllegalArgumentException("Unregistered dataset scope: " + scope);
+        String marketVariant = schema.get("market_contract") instanceof Map<?, ?> mc && mc.get("bar") instanceof String bar
+                ? bar : null;
+        var bounds = (ScopeBounds.Bounds) selection.indexBounds(args);
         var snapshot =
-                inventory.marketInventory(
-                        database, dataset, frequency, bounds.first(), bounds.last(), true);
+                inventory.marketInventoryByScope(
+                        database, scope, bounds.first(), bounds.last(), true, true);
         var active = new LinkedHashMap<String, Map<String, Object>>();
         var byId = new LinkedHashMap<String, Map<String, Object>>();
         for (var entry : snapshot.published()) byId.put(id(entry), entry);
@@ -124,8 +122,8 @@ public class MaintenancePlan {
                 guard,
                 guard.checked(),
                 database,
-                dataset,
-                frequency,
+                scope,
+                marketVariant,
                 bounds,
                 schema,
                 snapshot.published(),
@@ -177,7 +175,8 @@ public class MaintenancePlan {
         range.put("end", s.bounds.last());
         range.put("year", args.get("year") != null);
         range.put("month", args.get("month") != null);
-        range.put("calendar", map(s.schema.get("calendars")).getOrDefault(s.frequency, List.of()));
+        Object cal = s.schema.get("calendar") instanceof List<?> c ? c : List.of();
+        range.put("calendar", cal);
         range.put("granularity", args.get("granularity"));
         range.put("fallback", args.getOrDefault("allow_daily_fallback", false));
         var scoped = new LinkedHashMap<>(map(planner.queryPackagerange(range)));
@@ -235,8 +234,7 @@ public class MaintenancePlan {
             if (stale.contains(index)) stalePackages.add(entries.get(index));
         }
         planned.put("stale_packages", stalePackages);
-        planned.put("dataset", s.dataset);
-        planned.put("frequency", s.frequency);
+        planned.put("scope", s.scope);
         planned.put("start_date", s.bounds.first());
         planned.put("end_date", s.bounds.last());
         planned.putAll(scoped);

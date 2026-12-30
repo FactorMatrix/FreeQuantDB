@@ -21,7 +21,7 @@ def test_transfer_preparation_preserves_detached_and_resumed_bytes(data_root):
         source = data_root / "20261118.parquet"
         source.write_bytes(b"synthetic local package" * 1024)
         identity, payload = create_metadata(source)
-        entry = Entry.from_magnet("cn/stock/base", "1d", "20261118", "magnet:?xt=urn:btih:" + identity)
+        entry = Entry.from_magnet("cn/stock/base/1d", "20261118", "magnet:?xt=urn:btih:" + identity)
         historical = immutable_file(owner.store.root, entry)
         historical.parent.mkdir(parents=True, exist_ok=True)
         historical.write_bytes(source.read_bytes())

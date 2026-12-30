@@ -16,6 +16,7 @@ import org.freequantdb.modules.storage.service.LocalCatalogScan;
 import org.freequantdb.modules.download.service.DownloadManagement;
 import org.freequantdb.modules.market.service.MarketDefinitions;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
+import org.freequantdb.modules.storage.api.DatasetRegistryApi;
 import org.freequantdb.modules.storage.api.InventoryReadApi;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -37,6 +38,7 @@ import java.util.TreeSet;
 @Service
 public final class LocalPackageRemoval {
     private final InventoryReadApi inventory;
+    private final DatasetRegistryApi registry;
     private final LocalCatalogScan catalog;
     private final MarketDefinitions market;
     private final LocalMaintenance policy;
@@ -45,10 +47,11 @@ public final class LocalPackageRemoval {
     private final AsyncOperations jobs;
     private final ObjectMapper mapper;
 
-    LocalPackageRemoval(InventoryReadApi inventory, LocalCatalogScan catalog, MarketDefinitions market,
-                        LocalMaintenance policy, LocalRemovalFiles files, LocalTorrentRemoval torrents, AsyncOperations jobs,
-                        ObjectMapper mapper) {
+    LocalPackageRemoval(InventoryReadApi inventory, DatasetRegistryApi registry, LocalCatalogScan catalog,
+                        MarketDefinitions market, LocalMaintenance policy, LocalRemovalFiles files,
+                        LocalTorrentRemoval torrents, AsyncOperations jobs, ObjectMapper mapper) {
         this.inventory = inventory;
+        this.registry = registry;
         this.catalog = catalog;
         this.market = market;
         this.policy = policy;
@@ -89,14 +92,14 @@ public final class LocalPackageRemoval {
         final List<String> key;
         final Set<String> identities = new TreeSet<>();
         Map<String, Object> description;
-        Group(String path, String dataset, String frequency, Map<String, Object> descriptor) {
+        Group(String path, String scope, Map<String, Object> descriptor) {
             this.path = path;
             String period = (String) descriptor.get("period");
             var range = CatalogManifest.bounds(period);
-            this.key = List.of(dataset, frequency, range.kind().equals("day") ? range.start().toString() : range.kind() + ":" + period);
+            this.key = List.of(scope, range.kind().equals("day") ? range.start().toString() : range.kind() + ":" + period);
         }
 
-        Selection observe(Path root, LocalMaintenance policy) throws IOException {
+        Selection observe(Map<String, List<Number>> batchObserved, LocalMaintenance policy) {
             String name = Path.of(path).getFileName().toString();
             List<String> payload = new ArrayList<>(List.of(path));
             List<String> stages = new ArrayList<>(), candidates = new ArrayList<>();
@@ -106,7 +109,7 @@ public final class LocalPackageRemoval {
             }
             candidates.addAll(0, stages);
             candidates.addAll(0, payload);
-            var observed = LocalRemovalFiles.observeGroup(root, candidates);
+            var observed = subset(batchObserved, candidates);
             var data = subset(observed, payload);
             if (data.isEmpty()) return null;
             var evidence = Map.of("path", path, "key", key, "description", description, "identities", List.copyOf(identities),
@@ -115,6 +118,17 @@ public final class LocalPackageRemoval {
             var preview = (List<Map<String, Object>>) policy.localPreview(Map.of("rows", List.of(evidence)));
             @SuppressWarnings("unchecked") var item = (Map<String, Object>) preview.get(0).get("item");
             return new Selection(item, key, identities, path, observed);
+        }
+
+        List<String> candidatePaths() {
+            String name = Path.of(path).getFileName().toString();
+            var candidates = new ArrayList<String>(1 + identities.size() * 2);
+            candidates.add(path);
+            for (String id : identities) {
+                candidates.add(".state/history/" + id + "/" + name);
+                candidates.add(".state/staging/" + id + "/" + name);
+            }
+            return candidates;
         }
 
         static Map<String, List<Number>> subset(Map<String, List<Number>> files, List<String> paths) {
@@ -133,28 +147,39 @@ public final class LocalPackageRemoval {
     @SuppressWarnings("unchecked")
     private Map<String, Selection> packages(Path root, String scope) throws IOException {
         var groups = new LinkedHashMap<String, Group>();
+        String db = database(root);
         var entries = (List<Map<String, Object>>) inventory.inventoryEntries(Map.of(
-                "path", database(root), "latest", false, "scope", scope));
+                "path", db, "latest", false, "scope", scope));
         for (var entry : entries) {
-            try { EntryContract.validate(entry, market, database(root)); }
-            catch (IllegalArgumentException invalid) { continue; }
+            try {
+                String entryScope = CatalogManifest.requireScope(entry);
+                boolean supported = Integer.valueOf(2).equals(entry.get("schema_version"))
+                        || market.supportsScope(entryScope)
+                        || registry.hasScope(db, entryScope);
+                EntryContract.validate(entry, supported);
+            } catch (IllegalArgumentException invalid) { continue; }
             String path = (String) entry.get("file");
-            String ds = entry.get("dataset") instanceof String d ? d : scope;
-            String fr = entry.get("frequency") instanceof String f ? f : "";
-            var group = groups.computeIfAbsent(path, key -> new Group(path, ds, fr, entry));
+            String entryScope = CatalogManifest.requireScope(entry);
+            var group = groups.computeIfAbsent(path, key -> new Group(path, entryScope, entry));
             group.identities.add((String) entry.get("info_hash"));
             group.description = description(entry);
         }
         var snap = catalog.scan(Map.of("root", root.toString(), "scope", scope, "readonly", true));
         for (var body : (List<Map<String, Object>>) snap.get("packages")) {
             String path = (String) body.get("file");
-            String fr = body.get("frequency") instanceof String f ? f : "";
-            var group = groups.computeIfAbsent(path, key -> new Group(path, scope, fr, body));
+            var group = groups.computeIfAbsent(path, key -> new Group(path, scope, body));
             if (group.description == null) group.description = description(body);
         }
+        var allCandidates = new LinkedHashSet<String>();
+        for (var group : groups.values()) {
+            allCandidates.addAll(group.candidatePaths());
+        }
+        Map<String, List<Number>> batchObserved = allCandidates.isEmpty()
+                ? Map.of()
+                : files.observeBatch(root, List.copyOf(allCandidates), null, null, null, null).observed();
         var observed = new ArrayList<Selection>();
         for (var group : groups.values()) {
-            var plan = group.observe(root, policy);
+            var plan = group.observe(batchObserved, policy);
             if (plan != null) observed.add(plan);
         }
         observed.sort(java.util.Comparator.<Selection, String>comparing(row -> (String)row.item().get("period")).reversed());

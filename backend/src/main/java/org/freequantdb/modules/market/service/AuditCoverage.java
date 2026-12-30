@@ -55,13 +55,16 @@ public class AuditCoverage {
         var local = list(args.get("local")).stream().map(AuditCoverage::map).toList();
         var schema = map(args.get("schema"));
         String frequency = (String) args.get("frequency");
+        var calendar = schema.get("calendar") instanceof List<?> cal
+                ? strings(cal)
+                : strings(map(schema.get("calendars")).get(frequency));
         var audit =
                 new MarketCoverage.Audit(
                         (String) args.get("start"),
                         (String) args.get("end"),
                         facts(known, observations),
                         facts(local, observations),
-                        new TreeSet<>(strings(map(schema.get("calendars")).get(frequency))));
+                        new TreeSet<>(calendar));
         var result = new LinkedHashMap<>(map(MarketCoverage.coverage(audit)));
         var sourceByDay = map(result.remove("sources"));
         var instruments = map(schema.get("instruments"));
@@ -79,7 +82,7 @@ public class AuditCoverage {
                 try {
                     Path path =
                             LocalFileEvidence.readable(Path.of(base), (String) entry.get("file"));
-                    counts.putAll(count(path, entry, days));
+                    counts.putAll(count(path, entry, days, frequency));
                 } catch (IOException | RuntimeException unavailable) {
                     /* Keep unobserved counts pending for this file. */
                 }
@@ -135,11 +138,11 @@ public class AuditCoverage {
     }
 
     private Map<String, Map<String, Long>> count(
-            Path file, Map<String, Object> entry, Set<String> days) throws IOException {
+            Path file, Map<String, Object> entry, Set<String> days, String frequency) throws IOException {
         var result = new HashMap<String, Map<String, Long>>();
         try (var reader = ParquetAccess.open(file)) {
             boolean sparse = Integer.valueOf(2).equals(entry.get("schema_version"));
-            boolean dailyColumn = sparse && "1d".equals(entry.get("frequency"));
+            boolean dailyColumn = sparse && "1d".equals(frequency);
             var dayByGroup = new HashMap<Integer, String>();
             var slicesByGroup = new HashMap<Integer, List<Map.Entry<String, ArchiveRowIndex.GroupSlice>>>();
             var epochs = new TreeMap<Integer, Map<String, Long>>();

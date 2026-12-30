@@ -28,5 +28,13 @@ def test_cumulative_factor_tracks_ex_dividend_ratio_and_never_fabricates():
     assert np.isclose(factor.iloc[1], 2.0)  # 10.0 / 5.0
     assert np.isclose(factor.iloc[2], 2.0)
 
+    # NaN close gap keeps factor NaN on the missing row and still captures split ratio on resumption.
+    gapped = pd.DataFrame({"close": [10.0, np.nan, 5.2], "prev_close": [10.0, np.nan, 5.0]})
+    gapped_factor = compute_cumulative_factor(gapped)
+    assert gapped_factor is not None
+    assert np.isclose(gapped_factor.iloc[0], 1.0)
+    assert np.isnan(gapped_factor.iloc[1])
+    assert np.isclose(gapped_factor.iloc[2], 2.0)
+
     missing_prev = pd.DataFrame({"close": [10.0, 11.0]})
     assert compute_cumulative_factor(missing_prev) is None

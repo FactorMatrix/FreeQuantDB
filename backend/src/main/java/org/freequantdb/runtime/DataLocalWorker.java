@@ -6,29 +6,33 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.Files;
-import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.Base64;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Consumer;
 import org.freequantdb.infrastructure.execution.ExecutionRouter;
-import org.freequantdb.infrastructure.filesystem.FileOperations;
-import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
-import org.freequantdb.infrastructure.metainfo.TorrentJobs;
-import org.freequantdb.infrastructure.metainfo.TorrentValidation;
 import org.freequantdb.infrastructure.sqlite.MountedStorage;
-import org.freequantdb.modules.catalog.service.LocalCatalogFiles;
+import org.freequantdb.modules.catalog.service.CatalogMirrorSync;
+import org.freequantdb.modules.catalog.service.CatalogTransactions;
+import org.freequantdb.modules.publication.service.PublicationVerifier;
+import org.freequantdb.modules.query.service.DescriptorReadService;
+import org.freequantdb.modules.seeding.service.SeedInventory;
+import org.freequantdb.modules.storage.service.LocalArchiveAggregator;
 import org.freequantdb.modules.storage.service.LocalCatalogScan;
+import org.freequantdb.modules.storage.service.LocalPackageAdoption;
+import org.freequantdb.modules.storage.service.LocalRemovalFiles;
+import org.freequantdb.modules.validation.service.CatalogPackageHash;
+import org.freequantdb.modules.validation.service.FileIntegrityValidator;
+import org.freequantdb.modules.validation.service.PackageInspection;
 import org.springframework.stereotype.Service;
 
 /**
  * Lightweight data-side worker entrypoint invoked via {@code java -jar fqdb-core.jar worker run}.
- * Never starts Tomcat, BT seeding sessions, schedulers, or writes SQLite.
- * Reuses existing scanning, Parquet, SHA-256, and jlibtorrent implementations verbatim.
+ *
+ * <p>Never starts Tomcat, BT seeding sessions, schedulers, or writes SQLite. Every operation
+ * delegates directly to the exact same data-side handler method used in local mode so local and
+ * SSH modes share 100% identical business logic and only differ in execution location.
  */
 @Service
 public final class DataLocalWorker {
@@ -36,17 +40,47 @@ public final class DataLocalWorker {
     private final ObjectMapper mapper;
     private final ExecutionRouter router;
     private final LocalCatalogScan catalogScan;
-    private final LocalCatalogFiles catalogFiles;
+    private final LocalPackageAdoption packageAdoption;
+    private final LocalArchiveAggregator archiveAggregator;
+    private final LocalRemovalFiles removalFiles;
+    private final SeedInventory seedInventory;
+    private final CatalogPackageHash packageHash;
+    private final PublicationVerifier publicationVerifier;
+    private final FileIntegrityValidator integrityValidator;
+    private final PackageInspection packageInspection;
+    private final DescriptorReadService descriptorRead;
+    private final CatalogMirrorSync catalogMirrorSync;
+    private final CatalogTransactions catalogTransactions;
 
     public DataLocalWorker(
             ObjectMapper mapper,
             ExecutionRouter router,
             LocalCatalogScan catalogScan,
-            LocalCatalogFiles catalogFiles) {
+            LocalPackageAdoption packageAdoption,
+            LocalArchiveAggregator archiveAggregator,
+            LocalRemovalFiles removalFiles,
+            SeedInventory seedInventory,
+            CatalogPackageHash packageHash,
+            PublicationVerifier publicationVerifier,
+            FileIntegrityValidator integrityValidator,
+            PackageInspection packageInspection,
+            DescriptorReadService descriptorRead,
+            CatalogMirrorSync catalogMirrorSync,
+            CatalogTransactions catalogTransactions) {
         this.mapper = mapper;
         this.router = router;
         this.catalogScan = catalogScan;
-        this.catalogFiles = catalogFiles;
+        this.packageAdoption = packageAdoption;
+        this.archiveAggregator = archiveAggregator;
+        this.removalFiles = removalFiles;
+        this.seedInventory = seedInventory;
+        this.packageHash = packageHash;
+        this.publicationVerifier = publicationVerifier;
+        this.integrityValidator = integrityValidator;
+        this.packageInspection = packageInspection;
+        this.descriptorRead = descriptorRead;
+        this.catalogMirrorSync = catalogMirrorSync;
+        this.catalogTransactions = catalogTransactions;
     }
 
     public void run(String[] args, BufferedReader input, PrintStream output) throws IOException {
@@ -92,13 +126,30 @@ public final class DataLocalWorker {
                 return;
             }
             root = root.toRealPath();
+            if (!"probe".equals(operation)) {
+                verifyRootId(root, payload.get("expected_root_id") instanceof String s ? s.strip() : "");
+            }
+
+            Consumer<Map<String, Object>> progressSink = data -> {
+                if (data != null) emit(output, Map.of("type", "progress", "data", data));
+            };
+
             Map<String, Object> result = switch (operation) {
                 case "probe" -> handleProbe(root, payload, workerVersion);
-                case "catalog.scan" -> handleCatalogScan(root, payload, ioConcurrency, output);
-                case "package.verify_hashes" -> handleVerifyHashes(root, payload, output);
-                case "torrent.create_batch" -> handleCreateTorrents(root, payload, output);
-                case "publication.verify_batch" -> handleVerifyPublications(root, payload, output);
-                case "file.digest_batch" -> handleDigestBatch(root, payload, output);
+                case "catalog.scan" -> catalogScan.executeDataSideScan(root, payload, ioConcurrency, progressSink);
+                case "catalog.prepare_sync" -> catalogMirrorSync.executeDataSidePrepare(root, payload, ioConcurrency, progressSink);
+                case "catalog.apply_batch" -> catalogTransactions.executeDataSideApply(root, payload, ioConcurrency, progressSink);
+                case "package.adopt_batch" -> packageAdoption.executeDataSideAdopt(root, payload, ioConcurrency, progressSink);
+                case "storage.aggregate_batch" -> archiveAggregator.executeDataSideAggregate(root, payload, ioConcurrency, progressSink);
+                case "storage.concatenate" -> archiveAggregator.executeDataSideConcatenate(root, payload, ioConcurrency, progressSink);
+                case "storage.remove_batch" -> removalFiles.executeDataSideRemoval(root, payload, ioConcurrency, progressSink);
+                case "seeding.stat_batch" -> seedInventory.executeDataSideStat(root, payload, ioConcurrency, progressSink);
+                case "package.verify_hashes" -> packageHash.executeDataSideVerify(root, payload, ioConcurrency, progressSink);
+                case "publication.verify_batch" -> publicationVerifier.executeDataSideVerify(root, payload, ioConcurrency, progressSink);
+                case "torrent.create_batch" -> integrityValidator.executeDataSideCreateTorrents(root, payload, ioConcurrency, progressSink);
+                case "file.digest_batch" -> integrityValidator.executeDataSideDigestBatch(root, payload, ioConcurrency, progressSink);
+                case "quality.inspect_batch" -> packageInspection.executeDataSideQualityBatch(root, payload, ioConcurrency, progressSink);
+                case "query.instruments_batch" -> descriptorRead.executeDataSideInstruments(root, payload, ioConcurrency, progressSink);
                 default -> throw new IllegalArgumentException("Unsupported worker operation: " + operation);
             };
             emit(output, Map.of("type", "result", "data", result));
@@ -114,248 +165,38 @@ public final class DataLocalWorker {
         String remoteId = ExecutionRouter.readRootId(root);
         var out = new LinkedHashMap<String, Object>();
         out.put("worker_version", workerVersion);
+        out.put("protocol_version", org.freequantdb.common.BuildMetadata.protocolVersion());
         out.put("java_version", System.getProperty("java.version"));
         out.put("os", System.getProperty("os.name"));
         out.put("arch", System.getProperty("os.arch"));
+        out.put("platform", ExecutionRouter.localPlatform());
         out.put("root", root.toString());
         out.put("root_id", remoteId);
         out.put("root_id_matches", !localId.isEmpty() && localId.equals(remoteId));
         out.put("mount", MountedStorage.inspect(root).toMap());
         out.put("has_catalog", Files.isDirectory(root.resolve("catalog")));
         out.put("has_data", Files.isDirectory(root.resolve("data")));
+        String codecError = probeNativeCodecs();
+        out.put("codecs_ok", codecError == null);
+        if (codecError != null) out.put("codecs_error", codecError);
         return out;
     }
 
-    private Map<String, Object> handleCatalogScan(
-            Path root, Map<String, Object> payload, int ioConcurrency, PrintStream output) throws IOException {
-        String expectedRootId = payload.get("expected_root_id") instanceof String s ? s.strip() : "";
-        verifyRootId(root, expectedRootId);
-        long startNanos = System.nanoTime();
-        emitProgress(output, "catalog.scan", 0, 1, 0, "正在远程扫描目录与缓存…");
-        var scanArgs = new LinkedHashMap<String, Object>(payload);
-        scanArgs.put("root", root.toString());
-        scanArgs.put("readonly", true);
-        scanArgs.remove("expected_root_id");
-        scanArgs.remove("execution_config");
-        Map<String, Object> scanned = new LinkedHashMap<>(catalogScan.scanReadOnlyLocal(scanArgs, ioConcurrency));
-        long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L;
-        scanned.put("execution_location", "remote_worker");
-        scanned.put("elapsed_ms", elapsedMs);
-        scanned.put("io_concurrency", ioConcurrency);
-        emitProgress(output, "catalog.scan", 1, 1, 0, "远程扫描完成（" + elapsedMs + " ms）");
-        return scanned;
-    }
-
-    @SuppressWarnings("unchecked")
-    private Map<String, Object> handleVerifyHashes(Path root, Map<String, Object> payload, PrintStream output) throws IOException {
-        verifyRootId(root, payload.get("expected_root_id") instanceof String s ? s.strip() : "");
-        List<Map<String, Object>> items = payload.get("items") instanceof List<?> raw
-                ? (List<Map<String, Object>>) raw : List.of();
-        Object generationBefore = LocalCatalogFiles.stamp(root);
-        var results = new ArrayList<Map<String, Object>>(items.size());
-        long totalBytes = 0;
-        long startNanos = System.nanoTime();
-        for (int i = 0; i < items.size(); i++) {
-            Map<String, Object> item = items.get(i);
-            String descriptor = String.valueOf(item.getOrDefault("descriptor", ""));
-            String relativeFile = item.get("file") instanceof String s ? s : null;
-            String expectedSha = item.get("sha256") instanceof String s && !s.isBlank() ? s : null;
-            String identity = item.get("info_hash") instanceof String s && !s.isBlank() ? s : null;
-            Object sizeObj = item.get("size_bytes");
-            var row = new LinkedHashMap<String, Object>();
-            row.put("descriptor", descriptor);
-            try {
-                if (relativeFile == null || relativeFile.isBlank()) {
-                    row.put("status", "missing");
-                    row.put("method", null);
-                } else {
-                    Path file = LocalFileEvidence.readable(root, relativeFile);
-                    var before = LocalFileEvidence.stamp(file);
-                    if (before == null) {
-                        row.put("status", "missing");
-                        row.put("method", null);
-                    } else if (expectedSha != null) {
-                        var digested = FileOperations.digestWithStamp(file);
-                        totalBytes += digested.bytesRead();
-                        String actual = HexFormat.of().formatHex(digested.digest());
-                        row.put("method", "sha256");
-                        row.put("expected", expectedSha);
-                        row.put("actual", actual);
-                        row.put("status", expectedSha.equals(actual) ? "verified" : "mismatch");
-                        row.put("bytes_read", digested.bytesRead());
-                        row.put("stamp", before);
-                    } else if (identity != null) {
-                        String name = file.getFileName().toString();
-                        Path metaPath = LocalFileEvidence.checked(root, ".state/history/" + identity + "/" + name + ".btmeta");
-                        byte[] metadata = TorrentValidation.readMetadata(metaPath);
-                        TorrentValidation.checkedMetadata(metadata, identity, name, sizeObj, false);
-                        boolean valid = TorrentJobs.verify(file, metadata);
-                        var after = LocalFileEvidence.stamp(file);
-                        if (!before.equals(after)) {
-                            throw new IllegalStateException("文件在校验期间发生变化，请重新校验。");
-                        }
-                        totalBytes += before.get(2).longValue();
-                        row.put("method", "bt_pieces");
-                        row.put("status", valid ? "verified" : "mismatch");
-                        row.put("bytes_read", before.get(2).longValue());
-                        row.put("stamp", before);
-                    } else {
-                        row.put("status", "unavailable");
-                        row.put("method", null);
-                    }
-                }
-            } catch (NoSuchFileException missing) {
-                row.put("status", "missing");
-                row.put("method", null);
-            } catch (IOException | RuntimeException error) {
-                row.put("status", "error");
-                row.put("error", Objects.toString(error.getMessage(), "Verification failed"));
+    private static String probeNativeCodecs() {
+        try {
+            byte[] sample = "fqdb-worker-codec-probe".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            byte[] snappy = org.xerial.snappy.Snappy.compress(sample);
+            if (!java.util.Arrays.equals(sample, org.xerial.snappy.Snappy.uncompress(snappy))) {
+                return "snappy round-trip failed";
             }
-            results.add(row);
-            emitProgress(output, "package.verify_hashes", i + 1, items.size(), totalBytes, descriptor);
-        }
-        Object generationAfter = LocalCatalogFiles.stamp(root);
-        if (!Objects.equals(generationBefore, generationAfter)) {
-            throw new IllegalStateException("磁力目录在校验期间发生变化，请重新校验。");
-        }
-        long elapsedMs = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
-        return Map.of(
-                "results", results,
-                "bytes_read", totalBytes,
-                "elapsed_ms", elapsedMs,
-                "throughput_bps", (totalBytes * 1000L) / elapsedMs);
-    }
-
-    @SuppressWarnings("unchecked")
-    private Map<String, Object> handleCreateTorrents(Path root, Map<String, Object> payload, PrintStream output) {
-        verifyRootId(root, payload.get("expected_root_id") instanceof String s ? s.strip() : "");
-        List<Map<String, Object>> items = payload.get("items") instanceof List<?> raw
-                ? (List<Map<String, Object>>) raw : List.of();
-        var results = new ArrayList<Map<String, Object>>(items.size());
-        long totalBytes = 0;
-        long startNanos = System.nanoTime();
-        for (int i = 0; i < items.size(); i++) {
-            Map<String, Object> item = items.get(i);
-            String relPath = String.valueOf(item.getOrDefault("path", ""));
-            int pieceSize = item.get("piece_size") instanceof Number n ? n.intValue() : 262_144;
-            String creator = item.get("creator") instanceof String s ? s : "FreeQuantDB";
-            boolean includeSha256 = Boolean.TRUE.equals(item.get("include_sha256"));
-            var row = new LinkedHashMap<String, Object>();
-            row.put("path", relPath);
-            try {
-                Path file = LocalFileEvidence.readable(root, relPath);
-                var before = LocalFileEvidence.stamp(file);
-                if (before == null) throw new NoSuchFileException(relPath);
-                String sha256 = includeSha256 ? HexFormat.of().formatHex(FileOperations.digestWithStamp(file).digest()) : null;
-                var torrent = TorrentJobs.create(file, pieceSize, creator);
-                var after = LocalFileEvidence.stamp(file);
-                if (!before.equals(after)) {
-                    throw new IllegalStateException("文件在生成磁力期间发生变化：" + relPath);
-                }
-                long size = before.get(2).longValue();
-                totalBytes += includeSha256 ? size * 2 : size;
-                row.put("status", "ok");
-                row.put("identity", torrent.identity());
-                row.put("metadata", Base64.getEncoder().encodeToString(torrent.bytes()));
-                row.put("size", size);
-                row.put("stamp", before);
-                if (sha256 != null) row.put("sha256", sha256);
-            } catch (Exception error) {
-                row.put("status", "error");
-                row.put("error", Objects.toString(error.getMessage(), error.getClass().getSimpleName()));
+            byte[] zstd = com.github.luben.zstd.Zstd.compress(sample);
+            if (!java.util.Arrays.equals(sample, com.github.luben.zstd.Zstd.decompress(zstd, sample.length))) {
+                return "zstd round-trip failed";
             }
-            results.add(row);
-            emitProgress(output, "torrent.create_batch", i + 1, items.size(), totalBytes, relPath);
+            return null;
+        } catch (Throwable error) {
+            return error.getClass().getSimpleName() + ": " + Objects.toString(error.getMessage(), "");
         }
-        long elapsedMs = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
-        return Map.of(
-                "results", results,
-                "bytes_read", totalBytes,
-                "elapsed_ms", elapsedMs,
-                "throughput_bps", (totalBytes * 1000L) / elapsedMs);
-    }
-
-    @SuppressWarnings("unchecked")
-    private Map<String, Object> handleVerifyPublications(Path root, Map<String, Object> payload, PrintStream output) {
-        verifyRootId(root, payload.get("expected_root_id") instanceof String s ? s.strip() : "");
-        List<Map<String, Object>> items = payload.get("items") instanceof List<?> raw
-                ? (List<Map<String, Object>>) raw : List.of();
-        var results = new ArrayList<Map<String, Object>>(items.size());
-        long totalBytes = 0;
-        long startNanos = System.nanoTime();
-        for (int i = 0; i < items.size(); i++) {
-            Map<String, Object> item = items.get(i);
-            String id = String.valueOf(item.getOrDefault("id", ""));
-            String relFile = String.valueOf(item.getOrDefault("file", ""));
-            String relMeta = String.valueOf(item.getOrDefault("metadata_file", ""));
-            Object sizeObj = item.get("size");
-            var row = new LinkedHashMap<String, Object>();
-            row.put("id", id);
-            try {
-                Path file = LocalFileEvidence.readable(root, relFile);
-                Path torrent = LocalFileEvidence.checked(root, relMeta);
-                var before = LocalFileEvidence.stamp(file);
-                if (before == null) throw new NoSuchFileException(relFile);
-                byte[] metaBytes = TorrentValidation.readMetadata(torrent);
-                TorrentValidation.checkedMetadata(metaBytes, id, file.getFileName().toString(), sizeObj, false);
-                boolean valid = TorrentJobs.verify(file, metaBytes);
-                var after = LocalFileEvidence.stamp(file);
-                if (!before.equals(after)) {
-                    throw new IllegalStateException("文件在校验期间发生变化：" + id);
-                }
-                totalBytes += before.get(2).longValue();
-                row.put("valid", valid);
-                row.put("status", valid ? "verified" : "mismatch");
-                row.put("bytes_read", before.get(2).longValue());
-            } catch (Exception error) {
-                row.put("valid", false);
-                row.put("status", "error");
-                row.put("error", Objects.toString(error.getMessage(), error.getClass().getSimpleName()));
-            }
-            results.add(row);
-            emitProgress(output, "publication.verify_batch", i + 1, items.size(), totalBytes, id);
-        }
-        long elapsedMs = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
-        return Map.of(
-                "results", results,
-                "bytes_read", totalBytes,
-                "elapsed_ms", elapsedMs,
-                "throughput_bps", (totalBytes * 1000L) / elapsedMs);
-    }
-
-    @SuppressWarnings("unchecked")
-    private Map<String, Object> handleDigestBatch(Path root, Map<String, Object> payload, PrintStream output) {
-        verifyRootId(root, payload.get("expected_root_id") instanceof String s ? s.strip() : "");
-        List<String> paths = payload.get("paths") instanceof List<?> raw
-                ? (List<String>) raw : List.of();
-        var results = new ArrayList<Map<String, Object>>(paths.size());
-        long totalBytes = 0;
-        long startNanos = System.nanoTime();
-        for (int i = 0; i < paths.size(); i++) {
-            String rel = paths.get(i);
-            var row = new LinkedHashMap<String, Object>();
-            row.put("path", rel);
-            try {
-                Path file = LocalFileEvidence.readable(root, rel);
-                var digested = FileOperations.digestWithStamp(file);
-                totalBytes += digested.bytesRead();
-                row.put("status", "ok");
-                row.put("sha256", HexFormat.of().formatHex(digested.digest()));
-                row.put("bytes_read", digested.bytesRead());
-                row.put("stamp", digested.stamp());
-            } catch (Exception error) {
-                row.put("status", "error");
-                row.put("error", Objects.toString(error.getMessage(), error.getClass().getSimpleName()));
-            }
-            results.add(row);
-            emitProgress(output, "file.digest_batch", i + 1, paths.size(), totalBytes, rel);
-        }
-        long elapsedMs = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
-        return Map.of(
-                "results", results,
-                "bytes_read", totalBytes,
-                "elapsed_ms", elapsedMs,
-                "throughput_bps", (totalBytes * 1000L) / elapsedMs);
     }
 
     private static void verifyRootId(Path root, String expectedRootId) {
@@ -365,16 +206,6 @@ public final class DataLocalWorker {
             throw new IllegalArgumentException(
                     "远程数据根身份不一致（期望 " + expectedRootId + "，实际 " + actual + "）。请检查 remote_root 配置。");
         }
-    }
-
-    private void emitProgress(PrintStream output, String operation, int done, int total, long bytes, String detail) {
-        var data = new LinkedHashMap<String, Object>();
-        data.put("operation", operation);
-        data.put("done", done);
-        data.put("total", total);
-        data.put("bytes_read", bytes);
-        data.put("detail", detail);
-        emit(output, Map.of("type", "progress", "data", data));
     }
 
     private static Map<String, Object> errorFrame(String code, String message) {

@@ -1,5 +1,6 @@
 package org.freequantdb.modules.query.service;
 
+import org.freequantdb.infrastructure.execution.ExecutionRouter;
 import org.freequantdb.modules.catalog.model.CatalogManifest;
 import org.freequantdb.modules.catalog.model.InventoryRevisions;
 import org.freequantdb.modules.catalog.service.DatasetSchemaService;
@@ -24,6 +25,8 @@ import java.util.*;
 @Service
 @SuppressWarnings("unchecked")
 public class WorkbenchQueries {
+    private static final int MAX_INSTRUMENT_MEMORY_SCOPES = 64;
+
     private final ObjectMapper mapper;
     private final MarketRegistryView registry;
     private final InventoryReadApi inventory;
@@ -32,6 +35,13 @@ public class WorkbenchQueries {
     private final DescriptorReadService external;
     private final DatasetSchemaService schemaService;
     private final LocalPackageAdoption adoption;
+    private final ExecutionRouter router;
+    private final Map<String, List<String>> instrumentCache = new LinkedHashMap<>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, List<String>> eldest) {
+            return size() > MAX_INSTRUMENT_MEMORY_SCOPES;
+        }
+    };
 
     public WorkbenchQueries(
             ObjectMapper mapper,
@@ -41,7 +51,8 @@ public class WorkbenchQueries {
             VerifiedMarketRead market,
             DescriptorReadService external,
             DatasetSchemaService schemaService,
-            LocalPackageAdoption adoption) {
+            LocalPackageAdoption adoption,
+            ExecutionRouter router) {
         this.mapper = mapper;
         this.registry = registry;
         this.inventory = inventory;
@@ -50,6 +61,7 @@ public class WorkbenchQueries {
         this.external = external;
         this.schemaService = schemaService;
         this.adoption = adoption;
+        this.router = router;
     }
 
     static DescriptorReadService.Descriptor descriptor(Map<String, Object> index) {
@@ -95,12 +107,13 @@ public class WorkbenchQueries {
         Object timezone;
         boolean supported, timeFilter;
         String scope = CatalogManifest.requireScope(index);
-        String qFreq = index.get("frequency") instanceof String f ? f : "";
         if (contract != null) {
             fields = contract.fields();
             timezone = contract.timezone();
             supported = true;
-            timeFilter = "1m".equals(qFreq);
+            String timeCol = declared.time() != null ? declared.time() : "";
+            String timeType = fields.getOrDefault(timeCol, "");
+            timeFilter = timeType.startsWith("timestamp") || timeType.equals("datetime");
             var ids = new HashSet<String>();
             for (var p : packages)
                 if ("available".equals(p.get("local_status"))
@@ -164,7 +177,9 @@ public class WorkbenchQueries {
         if (!"current".equals(pack.get("version_status")))
             return new DescriptorReadService.Evidence(root, file, null, null, null, digest, false);
         if (local == null
-                || !Objects.equals(local.get(0), pack.get("info_hash"))
+                || (pack.get("info_hash") != null
+                        ? !Objects.equals(local.get(0), pack.get("info_hash"))
+                        : !Objects.equals(local.get(0), pack.get("local_hash")))
                 || local.get(1) == null
                 || local.get(2) == null)
             return new DescriptorReadService.Evidence(root, file, null, null, null, digest, true);
@@ -184,12 +199,16 @@ public class WorkbenchQueries {
         var eligible = packages.stream().filter(WorkbenchQueries::candidate).toList();
         if (eligible.isEmpty())
             return Map.of("value", Map.of("symbols", List.of()), "rowsScannedFiles", 0);
+        var declared = descriptor(index);
+        if (declared.instrument() == null || declared.instrument().isEmpty()) {
+            return Map.of("value", Map.of("symbols", List.of()), "rowsScannedFiles", 0);
+        }
+        var scope = CatalogManifest.requireScope(index);
         boolean nativeMarket = registry.resolve(db, index) != null;
         var files = new HashMap<String, List<?>>();
         var entries = new HashMap<Object, Map<String, Object>>();
         var children = new TreeMap<String, RangeEvidence.Child>();
         if (eligible.stream().anyMatch(p -> "current".equals(p.get("version_status")))) {
-            var scope = CatalogManifest.requireScope(index);
             var state = inventory.instrumentInventoryByScope(db, scope);
             for (var row : state.active()) {
                 var body = (Map<String, Object>) row.get("body");
@@ -206,9 +225,9 @@ public class WorkbenchQueries {
                         (a, b) -> InventoryRevisions.compare(a.slot(), b.slot()) > 0 ? a : b);
             }
         }
-        var declared = descriptor(index);
         var symbols = new TreeSet<String>();
-        int scannedFiles = 0;
+        var items = new ArrayList<Map<String, Object>>();
+        var keyBuilder = new StringBuilder(root).append('\0').append(scope).append('\0').append(declared.instrument());
         for (var pack : eligible) {
             var entry = entries.get(pack.get("info_hash"));
             if (nativeMarket
@@ -220,18 +239,62 @@ public class WorkbenchQueries {
                     entry != null && entry.get("symbols") instanceof List<?> list
                             ? (List<String>) list
                             : List.<String>of();
-            var request =
-                    new DescriptorReadService.Instruments(
-                            declared, proof(root, pack, files), known);
-            try {
-                var result = external.instruments(request);
-                if (result.containsKey("projection")) scannedFiles++;
-                symbols.addAll((Collection<String>) result.get("symbols"));
-            } catch (IOException | IllegalArgumentException inaccessible) {
-                /* Each other package still contributes its verified symbols. */
+            if (!known.isEmpty()) {
+                symbols.addAll(known);
+                keyBuilder.append('\n').append("K:").append(pack.get("file")).append(':')
+                        .append(known.size()).append(':').append(known.hashCode());
+                continue;
+            }
+            var evidence = proof(root, pack, files);
+            if (evidence.changed()) continue;
+            keyBuilder.append('\n').append("F:").append(evidence.file()).append(':')
+                    .append(Objects.toString(evidence.identity(), "")).append(':')
+                    .append(Objects.toString(evidence.size(), "")).append(':')
+                    .append(Objects.toString(evidence.modified(), "")).append(':')
+                    .append(Objects.toString(evidence.sha256(), ""));
+            var item = new LinkedHashMap<String, Object>();
+            item.put("file", evidence.file());
+            item.put("identity", evidence.identity());
+            item.put("size", evidence.size());
+            item.put("modified", evidence.modified());
+            item.put("sha256", evidence.sha256());
+            items.add(item);
+        }
+        String cacheKey = keyBuilder.toString();
+        synchronized (instrumentCache) {
+            List<String> cached = instrumentCache.get(cacheKey);
+            if (cached != null) {
+                return Map.of("value", Map.of("symbols", cached), "rowsScannedFiles", 0);
             }
         }
-        return Map.of("value", Map.of("symbols", symbols), "rowsScannedFiles", scannedFiles);
+        int scannedFiles = 0;
+        int incompleteFiles = 0;
+        if (!items.isEmpty()) {
+            var payload = Map.<String, Object>of("instrument", declared.instrument(), "items", items);
+            var batch = router.execute(
+                    null,
+                    Path.of(root),
+                    "query.instruments_batch",
+                    payload,
+                    Duration.ofMinutes(5),
+                    null,
+                    external::executeDataSideInstruments);
+            if (batch.get("symbols") instanceof Collection<?> fetched) {
+                for (Object item : fetched) {
+                    if (item instanceof String text && !text.isEmpty()) symbols.add(text);
+                }
+            }
+            if (batch.get("scanned_files") instanceof Number n) scannedFiles = n.intValue();
+            if (batch.get("incomplete_files") instanceof Number n) incompleteFiles = n.intValue();
+        }
+        List<String> resolved = List.copyOf(symbols);
+        // Never poison the in-memory scope cache when any package failed to read or verify.
+        if (incompleteFiles == 0) {
+            synchronized (instrumentCache) {
+                instrumentCache.put(cacheKey, resolved);
+            }
+        }
+        return Map.of("value", Map.of("symbols", resolved), "rowsScannedFiles", scannedFiles);
     }
 
     @FunctionalInterface
@@ -272,17 +335,19 @@ public class WorkbenchQueries {
         if (declared.instrument() != null && !declared.instrument().isEmpty()) keys.add(declared.instrument());
         if (declared.time() != null && !declared.time().isEmpty()) keys.add(declared.time());
         select.put("keys", keys);
-        select.put("frequency", contract != null ? contract.frequency() : index.get("frequency"));
+        if (contract != null) {
+            select.put("frequency", contract.frequency());
+        }
         select.put("instruments", all ? null : args.get("instruments"));
         select.put("fields", args.get("fields"));
+        select.put("exact_projection", true);
         select.put("adjust", args.getOrDefault("adjust_type", "none"));
         select.put("startTime", start);
         select.put("endTime", end);
         select.put("descriptor", contract == null);
         if (contract != null) {
             select.put("patterns", contract.patterns());
-            String[] parts = contract.dataset().split("/", -1);
-            select.put("asset", parts.length > 1 ? parts[1] : index.get("asset"));
+            select.put("asset", contract.asset());
         }
         var plan = (Map<String, List<String>>) selection.querySelect(select);
         return new Criteria(
@@ -349,11 +414,10 @@ public class WorkbenchQueries {
             Criteria query)
             throws IOException {
         var body = contract.body();
-        var calendar = (Map<String, List<String>>) body.getOrDefault("calendars", Map.of());
         var instruments =
                 (Map<String, Map<String, Map<String, Object>>>)
                         body.getOrDefault("instruments", Map.of());
-        String frequency = contract.frequency();
+        String frequency = contract.bar();
         String scope = CatalogManifest.requireScope(index);
         var request =
                 new VerifiedMarketRead.Request(
@@ -374,7 +438,7 @@ public class WorkbenchQueries {
                         (long) query.limit,
                         query.physicalOffset(),
                         null,
-                        Objects.requireNonNullElse(calendar.get(frequency), List.of()),
+                        List.copyOf(contract.calendar()),
                         null,
                         Map.of(),
                         registry.readableHashes(body, frequency),
@@ -423,6 +487,23 @@ public class WorkbenchQueries {
         Map<String, List<?>> files = null;
         for (var item : chosen) {
             var pack = rows.get(((Number) item.get("position")).intValue());
+            if (!candidate(pack) && pack.get("path") instanceof String descriptorPath && !descriptorPath.isBlank()
+                    && (pack.get("sha256") instanceof String s && !s.isEmpty()
+                        || pack.get("magnet") instanceof String m && !m.isEmpty())) {
+                try {
+                    var outcome = adoption.adoptPackage(Path.of(root), descriptorPath);
+                    if (outcome.status() == LocalPackageAdoption.Status.ADOPTED
+                            || outcome.status() == LocalPackageAdoption.Status.CACHED) {
+                        pack = new LinkedHashMap<>(pack);
+                        pack.put("local_status", "available");
+                        pack.put("version_status", "current");
+                        if (outcome.localHash() != null) pack.put("local_hash", outcome.localHash());
+                        if (outcome.infoHash() != null) pack.put("info_hash", outcome.infoHash());
+                    }
+                } catch (IOException ignored) {
+                    // Fall through to unavailable reporting below.
+                }
+            }
             if (!candidate(pack)) {
                 unavailable.add((String) pack.get("period"));
                 continue;

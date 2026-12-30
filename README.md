@@ -23,7 +23,7 @@ FreeQuantDB 是由[FactorMatrix社区](https://factormatrix.club/)维护的量�
 
 量化研究往往需要大量历史数据。部分数据源需要付费、申请权限或限制调用频率；部分免费接口依赖网站采集，容易受到接口变化的影响。不同来源的数据格式和字段也不统一，研究者需要花费大量时间下载和整理。
 
-FreeQuantDB 将整理后的数据保存为统一的 Parquet 格式，通过磁力链接共享。无论是否加入社区，任何人下载后都可以继续做种，共同传递数据。数据保存在本地，可通过 Python 离线读取和分析。
+FreeQuantDB 将整理后的数据保存为统一的 Parquet 格式，通过磁力链接共享。全新安装默认开启后台 P2P 共享且默认不限速上传（持续做种会消耗上行带宽与流量），关闭网页或退出脚本后后台仍会继续共享；可随时在网页「下载管理 → 共享与限速」或通过 `fqdb provider stop` / `fqdb settings --upload-limit` 暂停共享或设置上传上限。数据保存在本地，可通过 Python 离线读取和分析。
 
 数据涉及 Tushare、AKShare、东方财富、同花顺、Wind、币安、富途牛牛等渠道，仅供学术研究与交流，严禁商用。
 
@@ -53,13 +53,16 @@ fqdb gateway
 ```python
 import fqdb
 
-# 查询分钟行情，缺失数据自动下载
-df = fqdb.load("cn/stock/base/1m", start="2005-01-04", end="2026-12-09",
-               instruments="000001.SZ", factos=["close", "volume"])
+# 查询分钟行情，缺失数据自动下载（fields 默认保留数据契约声明的标的列与时间列）
+df = fqdb.load("cn/stock/base/1m", start_date="2005-01-04", end_date="2026-12-09",
+               instruments="000001.SZ", fields=["close", "volume"])
 print(df.head())
 
 # 下载日线数据
-fqdb.download("cn/stock/base", start="2005-01-04", end="2026-12-09")
+fqdb.download("cn/stock/base/1d", start_date="2005-01-04", end_date="2026-12-09")
+
+# 导出为 Qlib 原生二进制格式
+fqdb.load.qlib("cn/stock/base/1d", "2010-01-01", "2025-12-31", output_dir="./qlib_data")
 ```
 
 ### （三）Docker 部署

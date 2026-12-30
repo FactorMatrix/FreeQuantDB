@@ -1,5 +1,6 @@
 package org.freequantdb.modules.market.service;
 
+import org.freequantdb.common.ContractHash;
 import org.freequantdb.common.SdkOperation;
 
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -8,7 +9,9 @@ import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -19,12 +22,14 @@ import java.util.regex.Pattern;
 public final class MarketDefinitions {
     private static final Pattern DATASET = Pattern.compile("[a-z][a-z0-9_-]*(/[a-z][a-z0-9_-]*){2}");
     private static final Pattern FREQUENCY = Pattern.compile("[a-z0-9_-]+");
+    private final ObjectMapper mapper;
     private final List<?> limitAssets;
     private final Map<?, ?> fields;
     private final Map<?, ?> markets;
     private final Map<?, ?> minuteExtensions;
 
     public MarketDefinitions(ObjectMapper mapper) throws IOException {
+        this.mapper = mapper;
         try (var resource = MarketDefinitions.class.getResourceAsStream("/org/freequantdb/core/market-contracts.json")) {
             Map<String, Object> data = mapper.readValue(resource, new TypeReference<>() {});
             limitAssets = (List<?>) data.get("price_limit_assets");
@@ -44,6 +49,13 @@ public final class MarketDefinitions {
                 && ((List<?>) spec.get("frequencies")).contains(frequency);
     }
 
+    public boolean supportsScope(String scope) {
+        if (scope == null) return false;
+        int slash = scope.lastIndexOf('/');
+        return slash > 0 && slash < scope.length() - 1
+                && supports(scope.substring(0, slash), scope.substring(slash + 1));
+    }
+
     @SuppressWarnings("unchecked")
     public Map<String,String> symbolPatterns(String market, String asset) {
         if (!(markets.get(market) instanceof Map<?,?> geo) || !(geo.get("assets") instanceof Map<?,?> assets)
@@ -55,32 +67,29 @@ public final class MarketDefinitions {
         return patterns;
     }
 
-    public record MarketTuple(String market, String asset, String dataType, String frequency) {}
-
     /**
-     * Match a catalog scope strictly against built-in registered market contracts.
-     * Returns {@code null} for all arbitrary or third-party dataset paths.
+     * Returns the built-in market asset name when {@code scope} matches a built-in minute-bar
+     * market contract, or {@code null} for all other scopes (including arbitrary third-party
+     * datasets whose path happens to end with {@code /1m}).
      */
-    public MarketTuple legacyMarketTuple(String scope) {
+    private String builtinMinuteAsset(String scope) {
         if (scope == null) return null;
         var parts = scope.split("/", -1);
-        if (parts.length != 4) return null;
+        if (parts.length != 4 || !"1m".equals(parts[3])) return null;
         if (!(markets.get(parts[0]) instanceof Map<?, ?> market)
                 || !(market.get("assets") instanceof Map<?, ?> assets)
                 || !(assets.get(parts[1]) instanceof Map<?, ?> spec)) return null;
         if (!((List<?>) spec.get("data_types")).contains(parts[2])
-                || !((List<?>) spec.get("frequencies")).contains(parts[3])) return null;
-        return new MarketTuple(parts[0], parts[1], parts[2], parts[3]);
+                || !((List<?>) spec.get("frequencies")).contains("1m")) return null;
+        return parts[1];
     }
 
     public boolean usesMinuteIndex(Map<String, Object> index) {
         if ("event".equals(index.get("kind"))) return false;
         String scope = index.get("scope") instanceof String s ? s : null;
-        Object declaredFreq = index.get("frequency");
-        MarketTuple tuple = legacyMarketTuple(scope);
-        String freq = declaredFreq instanceof String f && !f.isEmpty() ? f : (tuple == null ? null : tuple.frequency());
-        if (!"1m".equals(freq) || tuple == null) return false;
-        var variants = contractVariants("1m", tuple.asset());
+        String asset = builtinMinuteAsset(scope);
+        if (asset == null) return false;
+        var variants = contractVariants("1m", asset);
         return variants.stream().anyMatch(shape -> List.copyOf(shape.keySet()).equals(index.get("fields")))
                 && "instrument".equals(index.get("instrument_column")) && "datetime".equals(index.get("time_column"));
     }
@@ -90,20 +99,37 @@ public final class MarketDefinitions {
         return (Map<String, String>) fields.get(form(frequency, asset, limits));
     }
 
+    @SuppressWarnings("unchecked")
     public Map<String,Object> fieldsFor(Map<String,Object> schema,String dataset,String frequency) {
-        var current = AuditCoverage.map(schema.get("fields"));
-        var selected = new java.util.HashMap<String,Object>();
-        selected.put("active",schema.get("active_frequency"));
-        selected.put("frequencies",schema.get("frequencies"));
-        selected.put("requested",frequency);
-        var fields = frequency.equals(schemaFrequency(selected)) ? current
-                : AuditCoverage.map(AuditCoverage.map(schema.get("frequency_fields")).get(frequency));
-        if (fields.isEmpty()) fields = new java.util.LinkedHashMap<>(columns(frequency,dataset.split("/")[1],false));
-        return fields;
+        if (schema.get("market_contract") instanceof Map<?, ?> && schema.get("fields") instanceof Map<?, ?> direct && !direct.isEmpty()) {
+            return new LinkedHashMap<>((Map<String, Object>) direct);
+        }
+        var perFreq = AuditCoverage.map(schema.get("frequency_fields"));
+        var resolved = AuditCoverage.map(perFreq.get(frequency));
+        if (resolved.isEmpty() && ("1d".equals(frequency) || perFreq.isEmpty())) {
+            resolved = AuditCoverage.map(schema.get("fields"));
+        }
+        if (resolved.isEmpty()) {
+            String[] parts = dataset.split("/", -1);
+            String asset = parts.length > 1 ? parts[1] : dataset;
+            resolved = new java.util.LinkedHashMap<>(columns(frequency, asset, false));
+        }
+        return resolved;
     }
 
     public Map<String,Object> qualityRequest(Path path,Map<String,Object> entry,Map<String,Object> schema,List<String> plugins,Map<String,Object> contract) {
-        String dataset = (String)entry.get("dataset"), frequency = (String)entry.get("frequency");
+        String dataset;
+        String frequency;
+        if (schema.get("market_contract") instanceof Map<?, ?> mc && mc.get("bar") instanceof String bar) {
+            frequency = bar;
+            dataset = mc.get("market") + "/" + mc.get("asset") + "/base";
+        } else {
+            dataset = schema.get("id") instanceof String id && !id.isBlank() ? id : null;
+            frequency = AuditCoverage.map(schema.get("fields")).containsKey("trading_date") ? "1d" : "1m";
+        }
+        if (dataset == null) {
+            throw new IllegalArgumentException("Market quality check requires a registered market schema");
+        }
         String first = (String)entry.get("start_date"), last = (String)entry.get("end_date");
         boolean sparse=Integer.valueOf(2).equals(entry.get("schema_version"));
         var fields = fieldsFor(schema,dataset,frequency);
@@ -138,7 +164,9 @@ public final class MarketDefinitions {
         var amounts = AuditCoverage.list(asset.get("amount_units"));
         spec.put("amountUnits",amounts.isEmpty()?geo.get("amount_units"):amounts);
         spec.put("positiveFields",asset.getOrDefault("positive_fields",List.of()));
-        spec.put("calendar",AuditCoverage.map(schema.get("calendars")).getOrDefault(frequency,List.of())); spec.put("sessions",windows);
+        Object calendar = schema.get("calendar") instanceof List<?> cal ? cal
+                : AuditCoverage.map(schema.get("calendars")).getOrDefault(frequency, List.of());
+        spec.put("calendar", calendar); spec.put("sessions",windows);
         spec.put("symbolPatterns",patterns); spec.putAll(contract); spec.put("rules",schema.getOrDefault("rules",List.of())); spec.put("plugins",plugins);
         return spec;
     }
@@ -185,36 +213,14 @@ public final class MarketDefinitions {
         return true;
     }
 
-    @SdkOperation("schema.frequency")
-    public Object schemaFrequency(Map<String, Object> args) {
-        String active = (String) args.get("active");
-        String frequency;
-        if (active != null && !active.isEmpty()) {
-            frequency = active;
-        } else if (args.get("frequencies") instanceof List<?> list && !list.isEmpty() && list.get(0) instanceof String first) {
-            frequency = first;
-        } else if (args.get("requested") instanceof String req && !req.isEmpty()) {
-            frequency = req;
-        } else {
-            throw new IllegalArgumentException("Dataset schema must declare active_frequency or frequencies");
-        }
-        if (args.containsKey("requested") && args.get("requested") != null
-                && !((List<?>) args.get("frequencies")).contains(args.get("requested")))
-            throw new IllegalArgumentException("Frequency not declared in dataset: " + args.get("requested"));
-        return frequency;
-    }
-
     public Object schemaMinuteView(Map<String, Object> args) {
         return minuteView(args);
     }
 
-    /** Default schemas may add frequencies without changing the existing default or order. */
-    public boolean schemaRefresh(Set<String> changes, List<?> previous, List<?> proposed) {
-        if (!changes.contains("frequencies"))
-            return Set.of("fields", "frequency_fields").containsAll(changes);
-        return !previous.isEmpty() && proposed.size() > previous.size()
-                && proposed.subList(0, previous.size()).equals(previous)
-                && Set.of("fields", "frequency_fields", "frequencies").containsAll(changes);
+    /** Default per-scope schemas may refresh field definitions or legacy hashes without overwriting custom metadata. */
+    public boolean schemaRefreshScope(Set<String> changes) {
+        return Set.of("fields", "primary_key", "legacy_schema_hashes", "market_contract",
+                "scope", "instrument_column", "time_column", "calendar").containsAll(changes);
     }
 
     @SdkOperation("file_quality.request")
@@ -250,32 +256,131 @@ public final class MarketDefinitions {
         return update;
     }
 
-    public List<Map<String,Object>> defaults() {
-        var schemas = new java.util.ArrayList<Map<String,Object>>();
-        markets.forEach((market, value) -> {
-            var assets = (Map<?,?>) ((Map<?,?>) value).get("assets");
-            for (var asset : assets.keySet()) {
-                var body = defaultBody(market + "/" + asset + "/base");
-                if (body != null) {
-                    for (var key : List.of("instruments", "sessions", "calendars")) body.putIfAbsent(key, Map.of());
+    /**
+     * Compute historical SHA-256 contract hashes from a legacy parent market schema
+     * (including former {@code trading_time} and pre-minute index variants) so migrated
+     * per-scope rows continue to verify pre-existing {@code schema_version=1} packages.
+     */
+    @SuppressWarnings("unchecked")
+    public List<String> legacyReadableHashes(Map<String, Object> legacyBody, String bar) {
+        var hashes = new LinkedHashSet<String>();
+        hashes.add(ContractHash.hash(mapper, legacyBody));
+        var frequencies = legacyBody.get("frequencies") instanceof List<?> list
+                ? list.stream().map(String::valueOf).toList() : List.<String>of();
+        if ("1d".equals(bar) && frequencies.contains("1m")) {
+            var per = (Map<String, Object>) legacyBody.getOrDefault("frequency_fields", Map.of());
+            var args = new LinkedHashMap<String, Object>();
+            args.put("frequency", bar);
+            args.put("action", "hash");
+            args.put("hasMinute", true);
+            args.put("perMinute", per.get("1m"));
+            args.put("fields", legacyBody.get("fields"));
+            args.put("keys", legacyBody.get("primary_key"));
+            var changes = minuteView(args);
+            if (!changes.isEmpty()) {
+                var historical = new LinkedHashMap<>(legacyBody);
+                if (changes.containsKey("perMinute")) {
+                    var old = new LinkedHashMap<>(per);
+                    old.put("1m", changes.get("perMinute"));
+                    historical.put("frequency_fields", old);
                 }
-                if (body != null) schemas.add(body);
+                if (changes.containsKey("fields")) {
+                    historical.put("fields", changes.get("fields"));
+                    historical.put("primary_key", changes.get("primary_key"));
+                }
+                hashes.add(ContractHash.hash(mapper, historical));
             }
+            Object id = legacyBody.get("id");
+            if (id instanceof String s) {
+                String[] parts = s.split("/");
+                if (parts.length > 1 && "index".equals(parts[1])) {
+                    var old = new LinkedHashMap<>(legacyBody);
+                    old.put("frequencies", frequencies.stream().filter(f -> !f.equals("1m")).toList());
+                    var beforeMinutes = new LinkedHashMap<>(per);
+                    beforeMinutes.remove("1m");
+                    old.put("frequency_fields", beforeMinutes);
+                    hashes.add(ContractHash.hash(mapper, old));
+                }
+            }
+        }
+        return List.copyOf(hashes);
+    }
+
+    /** Generate independent canonical per-scope default market definitions. */
+    @SuppressWarnings("unchecked")
+    public List<Map<String, Object>> defaults() {
+        var schemas = new ArrayList<Map<String, Object>>();
+        markets.forEach((rawMarket, value) -> {
+            String market = String.valueOf(rawMarket);
+            var marketSpec = (Map<String, Object>) value;
+            var assets = (Map<String, Object>) marketSpec.get("assets");
+            assets.forEach((rawAsset, rawAssetSpec) -> {
+                String asset = String.valueOf(rawAsset);
+                var assetSpec = (Map<String, Object>) rawAssetSpec;
+                if (((List<?>) assetSpec.get("data_types")).contains("base")) {
+                    for (Object rawBar : (List<?>) assetSpec.get("frequencies")) {
+                        schemas.add(defaultScopeBody(market, asset, String.valueOf(rawBar), marketSpec, assetSpec));
+                    }
+                }
+            });
         });
         return schemas;
     }
 
-    public Map<String,Object> defaultBody(String dataset) {
-        var parts = dataset.split("/");
-        if (parts.length != 3 || !(markets.get(parts[0]) instanceof Map<?,?> market)
-                || !(market.get("assets") instanceof Map<?,?> assets)
-                || !(assets.get(parts[1]) instanceof Map<?,?> spec)
-                || !((List<?>)spec.get("data_types")).contains(parts[2])) return null;
-        var amount = (List<?>)spec.get("amount_units");
-        if (amount.isEmpty()) amount = (List<?>)market.get("amount_units");
-        return base(Map.of("market",parts[0], "asset",parts[1], "frequencies",spec.get("frequencies"),
-                "timezone",market.get("timezone"), "volume",((List<?>)spec.get("volume_units")).get(0),
-                "price",((List<?>)spec.get("price_units")).get(0), "amount",amount.get(0)));
+    /** Resolve a built-in default market schema strictly by canonical {@code scope}. */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> defaultBody(String scope) {
+        if (scope == null || !supportsScope(scope)) return null;
+        String[] parts = scope.split("/", -1);
+        var marketSpec = (Map<String, Object>) markets.get(parts[0]);
+        var assetSpec = (Map<String, Object>) ((Map<?, ?>) marketSpec.get("assets")).get(parts[1]);
+        return defaultScopeBody(parts[0], parts[1], parts[3], marketSpec, assetSpec);
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> defaultScopeBody(
+            String market, String asset, String bar,
+            Map<String, Object> marketSpec, Map<String, Object> assetSpec) {
+        var amount = (List<?>) assetSpec.get("amount_units");
+        if (amount.isEmpty()) amount = (List<?>) marketSpec.get("amount_units");
+        var frequencies = (List<?>) assetSpec.get("frequencies");
+        String scope = market + "/" + asset + "/base/" + bar;
+        String timeCol = "1d".equals(bar) ? "trading_date" : "datetime";
+        var units = Map.of(
+                "price", ((List<?>) assetSpec.get("price_units")).get(0),
+                "volume", ((List<?>) assetSpec.get("volume_units")).get(0),
+                "amount", amount.get(0),
+                "prev_close", "unadjusted source previous close; basis must be verified");
+        var scopeBody = new LinkedHashMap<String, Object>();
+        scopeBody.put("id", scope);
+        scopeBody.put("scope", scope);
+        scopeBody.put("fields", new LinkedHashMap<>(columns(bar, asset, false)));
+        scopeBody.put("primary_key", List.of("instrument", timeCol));
+        scopeBody.put("instrument_column", "instrument");
+        scopeBody.put("time_column", timeCol);
+        scopeBody.put("market_contract", Map.of("market", market, "asset", asset, "bar", bar));
+        scopeBody.put("calendar", List.of());
+        scopeBody.put("timezone", marketSpec.get("timezone"));
+        scopeBody.put("source", "No real provider configured");
+        scopeBody.put("license", "No real data redistribution authorized");
+        scopeBody.put("synthetic", false);
+        scopeBody.put("format_version", 2);
+        scopeBody.put("units", units);
+        scopeBody.put("units_confirmed", false);
+        scopeBody.put("rules", List.of("ohlc", "nonnegative"));
+        scopeBody.put("rule_version", "market-2");
+        scopeBody.put("timestamp_meaning", "source bar end; must be confirmed before production");
+        scopeBody.put("trading_date_rule", "reliable explicit source trading date; never inferred from trading_time");
+        scopeBody.put("instruments", Map.of());
+        scopeBody.put("sessions", Map.of());
+        var historicalContract = base(Map.of(
+                "market", market, "asset", asset, "frequencies", frequencies,
+                "timezone", marketSpec.get("timezone"),
+                "volume", ((List<?>) assetSpec.get("volume_units")).get(0),
+                "price", ((List<?>) assetSpec.get("price_units")).get(0),
+                "amount", amount.get(0)));
+        scopeBody.put("legacy_schema_hashes", legacyReadableHashes(historicalContract, bar));
+        return scopeBody;
     }
 
     private Map<String, Object> base(Map<String, Object> args) {

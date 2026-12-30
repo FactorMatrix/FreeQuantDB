@@ -165,8 +165,18 @@ public class PackageEvidenceInspector {
 
     public static boolean sameFingerprint(Object saved, List<Object> expected) {
         if (!(saved instanceof List<?> actual) || actual.size() != expected.size()) return false;
+        boolean crossDevice = actual.size() == 8
+                && actual.get(0) instanceof Number aDev && expected.get(0) instanceof Number bDev
+                && aDev.longValue() != bDev.longValue()
+                && actual.get(2) instanceof Number && expected.get(2) instanceof Number
+                && actual.get(3) instanceof Number && expected.get(3) instanceof Number;
         for (int i = 0; i < expected.size(); i++) {
+            if (crossDevice && (i == 0 || i == 1 || i == 4)) continue;
             Object left = actual.get(i), right = expected.get(i);
+            if (crossDevice && i == 3) {
+                if (!LocalFileEvidence.sameMtimeValues(left, right)) return false;
+                continue;
+            }
             if (left instanceof Number a && right instanceof Number b) {
                 if (a.longValue() != b.longValue()) return false;
             } else if (!Objects.equals(left, right)) return false;

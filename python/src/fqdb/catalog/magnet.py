@@ -71,8 +71,8 @@ class MagnetCatalog:
     def dataset_descriptors(self):
         return self._read_catalog("catalog.read_indexes")
 
-    def resolve_scope(self, dataset=None, frequency=None):
-        return self._read_catalog("catalog.read_scope", dataset=dataset, frequency=frequency)
+    def resolve_scope(self, scope=None):
+        return self._read_catalog("catalog.read_scope", scope=scope)
 
     def package_descriptor(self, path):
         return self._read_catalog("catalog.read_package", path=path)

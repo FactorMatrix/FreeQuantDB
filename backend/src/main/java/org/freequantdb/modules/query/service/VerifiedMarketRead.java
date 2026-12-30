@@ -57,10 +57,11 @@ public class VerifiedMarketRead {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record Entry(String info_hash, String period, String period_kind, String file, String schema_hash, Long size, String sha256,
+    record Entry(String info_hash, String local_hash, String period, String period_kind, String file, String schema_hash, Long size, String sha256,
                  int schema_version, long version, String start_date, String end_date, List<String> trading_days,
                  Map<String, String> daily_sources, Map<String, List<Integer>> day_groups) {
         boolean sparse() { return schema_version == 2; }
+        String storageId() { return info_hash != null && !info_hash.isBlank() ? info_hash : local_hash; }
     }
 
     record Local(Entry entry, Long size, Long modified) {
@@ -69,7 +70,7 @@ public class VerifiedMarketRead {
             try {
                 var stamp = Files.readAttributes(path, BasicFileAttributes.class);
                 return stamp.isRegularFile() && stamp.size() == size
-                        && stamp.lastModifiedTime().to(TimeUnit.NANOSECONDS) == modified;
+                        && LocalFileEvidence.sameMtime(stamp.lastModifiedTime().to(TimeUnit.NANOSECONDS), modified);
             } catch (NoSuchFileException missing) { return false; }
         }
     }

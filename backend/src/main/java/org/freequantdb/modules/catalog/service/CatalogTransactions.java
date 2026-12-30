@@ -19,9 +19,12 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /** Publish one validated catalog change set under the caller's data-root catalog lock. */
 @Service
@@ -48,6 +51,15 @@ public class CatalogTransactions {
 
     /** All bytes are validated by the caller before starting the recoverable catalog transaction. */
     public void apply(Path root, Map<String, ?> contents, Map<String, Object> records) throws IOException {
+        apply(root, contents, records, 0, null);
+    }
+
+    public void apply(
+            Path root,
+            Map<String, ?> contents,
+            Map<String, Object> records,
+            int skipped,
+            Consumer<Map<String, Object>> onProgress) throws IOException {
         if (contents.isEmpty() && records == null) return;
         Path state = LocalFileEvidence.checked(root, ".state/catalog");
         Files.createDirectories(state);
@@ -72,15 +84,62 @@ public class CatalogTransactions {
             args.put("records", records);
             args.put("upload", upload.getFileName().toString());
             commit(root, LocalFileEvidence.checked(root, ".state/catalog/transaction.json"),
-                    LocalFileEvidence.checked(root, ".state/catalog/sync.json"), args);
+                    LocalFileEvidence.checked(root, ".state/catalog/sync.json"), args, skipped, onProgress);
         } finally {
             Files.deleteIfExists(upload);
         }
     }
 
+    /**
+     * Unified data-side handler for {@code catalog.apply_batch}, executed verbatim in local mode
+     * and inside {@code DataLocalWorker} over SSH. Runs the exact same recoverable journal commit
+     * on the data host with zero SMB small-file I/O.
+     */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> executeDataSideApply(
+            Path root,
+            Map<String, Object> payload,
+            int ioConcurrency,
+            Consumer<Map<String, Object>> onProgress) throws IOException {
+        Path realRoot = root.toRealPath();
+        recoverIfNeeded(realRoot);
+        var contents = new LinkedHashMap<String, Object>();
+        if (payload.get("writes") instanceof Map<?, ?> rawWrites) {
+            for (var entry : rawWrites.entrySet()) {
+                String relative = String.valueOf(entry.getKey());
+                byte[] bytes = Base64.getDecoder().decode(String.valueOf(entry.getValue()));
+                contents.put(relative, bytes);
+            }
+        }
+        if (payload.get("deletes") instanceof List<?> rawDeletes) {
+            for (Object item : rawDeletes) {
+                contents.put(String.valueOf(item), null);
+            }
+        }
+        Map<String, Object> records = payload.get("records") instanceof Map<?, ?> rawRecords
+                ? (Map<String, Object>) rawRecords : null;
+        int skipped = payload.get("skipped") instanceof Number n ? n.intValue() : 0;
+        apply(realRoot, contents, records, skipped, onProgress);
+        int written = payload.get("writes") instanceof Map<?, ?> w ? w.size() : 0;
+        int deleted = payload.get("deletes") instanceof List<?> d ? d.size() : 0;
+        return Map.of("written", written, "deleted", deleted, "skipped", skipped, "records_written", records != null);
+    }
+
+    /** Recover an interrupted catalog transaction journal on the given root if present. */
+    public void recoverIfNeeded(Path root) throws IOException {
+        recover(root, LocalFileEvidence.checked(root, ".state/catalog/transaction.json"),
+                LocalFileEvidence.checked(root, ".state/catalog/sync.json"));
+    }
+
     private record Change(String relative, Path target, long offset, int size) {}
 
-    private void commit(Path root, Path journal, Path sync, Map<String, Object> args) throws IOException {
+    private void commit(
+            Path root,
+            Path journal,
+            Path sync,
+            Map<String, Object> args,
+            int skipped,
+            Consumer<Map<String, Object>> onProgress) throws IOException {
         if (Files.exists(journal, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Catalog journal requires recovery");
         String filename = (String) args.get("upload");
         if (filename == null || !filename.matches("upload-[a-zA-Z0-9_]+\\.bin"))
@@ -115,12 +174,48 @@ public class CatalogTransactions {
             });
             try {
                 ByteBuffer buffer = ByteBuffer.allocate(64 * 1024);
-                for (Change change : changes) {
-                    if (change.size() == -1) Files.deleteIfExists(change.target());
-                    else FileOperations.writeAtomic(change.target(), false, output -> copy(source, change, buffer, output));
+                int total = changes.size();
+                int updated = 0;
+                int deleted = 0;
+                long lastEmit = 0L;
+                for (int i = 0; i < total; i++) {
+                    Change change = changes.get(i);
+                    if (change.size() == -1) {
+                        Files.deleteIfExists(change.target());
+                        deleted++;
+                    } else {
+                        FileOperations.writeAtomic(change.target(), false, output -> copy(source, change, buffer, output));
+                        updated++;
+                    }
+                    if (onProgress != null) {
+                        long now = System.nanoTime();
+                        if (i == 0 || i + 1 == total || now - lastEmit >= 200_000_000L) {
+                            lastEmit = now;
+                            onProgress.accept(Map.of(
+                                    "phase", "applying",
+                                    "done", i + 1,
+                                    "total", total,
+                                    "updated", updated,
+                                    "deleted", deleted,
+                                    "skipped", skipped,
+                                    "detail", change.relative()));
+                        }
+                    }
                 }
-                if (records != null) FileOperations.writeAtomic(sync, false,
-                        output -> mapper.writer().without(JsonGenerator.Feature.AUTO_CLOSE_TARGET).writeValue(output, Map.of("files", records)));
+                if (records != null) {
+                    if (onProgress != null && total == 0) {
+                        onProgress.accept(Map.of(
+                                "phase", "applying",
+                                "done", 1,
+                                "total", 1,
+                                "updated", 0,
+                                "deleted", 0,
+                                "skipped", skipped,
+                                "detail", ".state/catalog/sync.json"));
+                    }
+                    FileOperations.writeAtomic(sync, false,
+                            output -> mapper.writer().without(JsonGenerator.Feature.AUTO_CLOSE_TARGET).writeValue(output, Map.of("files", records)));
+                }
                 Files.delete(journal);
             } catch (IOException | RuntimeException error) {
                 try { recover(root, journal, sync); }

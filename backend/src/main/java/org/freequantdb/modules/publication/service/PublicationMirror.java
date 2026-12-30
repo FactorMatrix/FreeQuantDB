@@ -76,20 +76,18 @@ public class PublicationMirror {
         filters.put("first", bounds.first());
         filters.put("last", bounds.last());
         filters.put("path", LocalFileEvidence.checked(root, ".state/state/index.sqlite3").toString());
+        String reqScope = args.get("scope") instanceof String s && !s.isEmpty() ? s : null;
         var rawIndexes = new TreeMap<String,Object>();
         for (String name : LocalCatalogFiles.paths(root, null, "index.json")) {
             if (name.equals("index.json")) continue;
             var raw = files.read(root, "catalog/" + name);
             var index = CatalogManifest.dataset(name, raw);
             String scope = (String) index.get("scope");
-            if (args.get("scope") instanceof String reqScope && !reqScope.isEmpty()
-                    && !reqScope.equals(scope)) continue;
-            if (args.get("dataset") instanceof String d && !d.isEmpty()
-                    && !d.equals(scope) && !d.equals(index.get("dataset"))
-                    && !scope.startsWith(d + "/")) continue;
-            if (args.get("frequency") instanceof String f && !f.isEmpty()
-                    && !f.equals(index.get("frequency")) && !scope.endsWith("/" + f)) continue;
+            if (reqScope != null && !reqScope.equals(scope) && !scope.startsWith(reqScope + "/")) continue;
             rawIndexes.put(name, raw);
+        }
+        if (reqScope != null && !(rawIndexes.size() == 1 && rawIndexes.containsKey(LocalCatalogFiles.indexPath(reqScope)))) {
+            filters.remove("scope");
         }
 
         Map<List<String>,String> heads = new HashMap<>();
@@ -151,14 +149,14 @@ public class PublicationMirror {
                 else if (!counts.isEmpty()) expected.put("daily_rows", counts.get("daily_rows"));
                 var recipe = receipt(root, content, "rollup");
                 if (!recipe.isEmpty()) CatalogManifest.rollup(c.period(), recipe.get("rollup"));
-                var schema = schemas.computeIfAbsent((String) e.get("dataset"), id -> CatalogManifest.map(
-                        registry.registryDataset(Map.of("path", filters.get("path"), "id", id))));
-                if (schema == null) throw new IllegalArgumentException("Unregistered dataset: " + e.get("dataset"));
+                var schema = schemas.computeIfAbsent(c.scope(), ignored ->
+                        CatalogManifest.map(registry.registryDataset(Map.of("path", filters.get("path"), "id", c.scope()))));
+                if (schema == null || schema.isEmpty()) throw new IllegalArgumentException("Unregistered dataset scope: " + c.scope());
                 fact.put("expected", expected);
                 fact.put("recipe", recipe);
                 fact.put("counts_sealed", counts.get("sealed"));
                 fact.put("timezone", schema.get("timezone"));
-                fact.put("calendar", object(schema, "calendars").getOrDefault(e.get("frequency"), List.of()));
+                fact.put("calendar", schema.get("calendar") instanceof List<?> cal ? cal : List.of());
                 var parents = new HashMap<String,Object>();
                 for (var input : objects(object(recipe, "rollup"), "inputs")) {
                     String p = (String) input.get("period");
@@ -172,7 +170,7 @@ public class PublicationMirror {
             var expected = object(proof, "package");
             var stamp = LocalFileEvidence.stamp(content);
             if (stamp == null || stamp.get(2).longValue() != ((Number)c.registered().get("size")).longValue()
-                    || stamp.get(3).longValue() != ((Number)c.registered().get("mtime_ns")).longValue())
+                    || !LocalFileEvidence.sameMtime(stamp.get(3).longValue(), ((Number)c.registered().get("mtime_ns")).longValue()))
                 throw new IllegalArgumentException("Published package needs verification: " + e.get("file"));
             if (c.sparse() && !HexFormat.of().formatHex(FileOperations.digest(content)).equals(expected.get("sha256")))
                 throw new IllegalArgumentException("Published package hash changed: " + e.get("file"));
@@ -270,8 +268,7 @@ public class PublicationMirror {
     private NavigableMap<String,Object> childDigests(Map<String,Object> settings, Map<String,Object> entry) {
         var query = new HashMap<String,Object>();
         query.put("path", settings.get("path"));
-        query.put("dataset", entry.get("dataset"));
-        query.put("frequency", entry.get("frequency"));
+        query.put("scope", CatalogManifest.requireScope(entry));
         query.put("latest", true);
         var days = new TreeMap<String,Object>();
         for (var child : rows(inventory.inventoryEntries(query))) {

@@ -23,9 +23,6 @@ public class CatalogSelection {
     }
 
     public Object indexBounds(Map<String, Object> a) {
-        require(
-                ((List<?>) a.get("frequencies")).contains(a.get("frequency")),
-                "Unsupported frequency: " + a.get("frequency"));
         var dates = new HashMap<>(a);
         if (a.get("year") != null) {
             dates.remove("start_date");
@@ -61,7 +58,7 @@ public class CatalogSelection {
         var current = new LinkedHashMap<String, Object>();
         current.put("name", a.get("dataset"));
         for (String k :
-                List.of("name", "kind", "frequency", "period_states", "provided_range"))
+                List.of("name", "kind", "period_states", "provided_range"))
             if (original.containsKey(k)) current.put(k, original.get(k));
         current.putAll(CatalogPresentation.object(a, "proposal"));
         return current;
@@ -96,9 +93,12 @@ public class CatalogSelection {
         var items = CatalogPresentation.objects(a, "packages");
         for (int i = 0; i < items.size(); i++) {
             var p = items.get(i);
-            if (a.get("dataset") != null && !Objects.equals(a.get("dataset"), p.get("dataset"))
-                    || a.get("frequency") != null
-                            && !Objects.equals(a.get("frequency"), p.get("frequency"))) continue;
+            String pkgScope = p.get("scope") instanceof String s ? s : null;
+            String reqScope = a.get("scope") instanceof String s && !s.isBlank() ? s : null;
+            if (reqScope != null) {
+                if (pkgScope == null || !(pkgScope.equals(reqScope) || pkgScope.startsWith(reqScope + "/")))
+                    continue;
+            }
             if (a.get("first") instanceof String first
                     && (!(p.get("end_date") instanceof String end) || end.compareTo(first) < 0))
                 continue;

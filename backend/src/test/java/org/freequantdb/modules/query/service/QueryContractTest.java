@@ -80,7 +80,7 @@ class QueryContractTest {
                                 List.of("instrument", "datetime"),
                                 "allowed",
                                 List.of("instrument", "datetime", "close", "volume"),
-                                "factos",
+                                "fields",
                                 List.of("volume", "instrument", "close"),
                                 "instruments",
                                 List.of("000001.SZ", "000001.SZ"),
@@ -93,6 +93,19 @@ class QueryContractTest {
                         "instruments",
                         List.of("000001.SZ")),
                 service.querySelect(args));
+        var exact = new HashMap<>(args);
+        exact.put("fields", List.of("close", "instrument"));
+        exact.put("exact_projection", true);
+        assertEquals(
+                Map.of("fields", List.of("close", "instrument"), "instruments", List.of("000001.SZ")),
+                service.querySelect(exact));
+        var timeless = new HashMap<String, Object>(Map.of(
+                "descriptor", true,
+                "adjust", "none",
+                "keys", List.of(),
+                "allowed", List.of("code", "label"),
+                "fields", "label"));
+        assertEquals(Map.of("fields", List.of("label"), "instruments", List.of()), service.querySelect(timeless));
         args.put("startTime", "2025-01-01T12:00:00+08:00");
         args.put("endTime", "2025-01-01T03:00:00Z");
         assertThrows(IllegalArgumentException.class, () -> service.querySelect(args));

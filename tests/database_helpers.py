@@ -22,5 +22,5 @@ def register_entry(store, entry):
 
 def revisions(store, key):
     from fqdb.catalog.models import Entry
-    rows = store._storage("inventory.entries", dataset=key[0], frequency=key[1], day=key[2], latest=False)
+    rows = store._storage("inventory.entries", scope=key[0], day=key[1], latest=False)
     return [Entry(**row) for row in rows]

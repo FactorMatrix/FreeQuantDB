@@ -35,7 +35,7 @@ def test_csv_reads_once_and_day_index_preserves_mixed_parquet_bytes(data_root, m
     for source in (rows, csv, parquet):
         store = Store(Config(data_root / f"consumer-{len(outputs)}").ensure().root)
         store.register(schema)
-        entry, = Publisher(store).publish(schema.id, frequency, source, granularity="month", period="202611",
+        entry, = Publisher(store).publish(f"{schema.id}/{frequency}", source, granularity="month", period="202611",
                                           trading_dates=proof if frequency == "1m" else None)["entries"]
         outputs.append((entry["info_hash"], entry["sha256"], entry["daily_sources"]))
     assert calls == [csv]
@@ -49,5 +49,5 @@ def test_csv_trading_day_proof_mismatch_does_not_publish(data_root):
     path = data_root / "market.csv"
     market_frame("stock", "1m", days=["2026-11-11"]).to_csv(path, index=False)
     with pytest.raises(FQDBError, match="proof length does not match CSV rows"):
-        Publisher(store).publish(schema.id, "1m", path, trading_dates=[])
+        Publisher(store).publish(f"{schema.id}/1m", path, trading_dates=[])
     assert not store.entries()

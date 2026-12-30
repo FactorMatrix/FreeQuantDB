@@ -23,9 +23,9 @@ def _proof_kind(proof):
     return "none" if proof is None else "provided"
 
 
-def index_source(format, frequency, proof, period, *, embedded=True):
+def index_source(format, daily, proof, period, *, embedded=True):
     return manage("publication.index_source", {
-        "format": format, "frequency": frequency, "proof": _proof_kind(proof), "period": period, "embedded": embedded,
+        "format": format, "daily": bool(daily), "proof": _proof_kind(proof), "period": period, "embedded": embedded,
     })
 
 
@@ -58,31 +58,32 @@ def _marker_stream(path, batches):
             stream.write_batch(pa.record_batch([runs.values, runs.run_ends], schema=schema))
 
 
-def frames_by_day(source, schema, frequency, proof=None, period=None, *, staging):
+def frames_by_day(source, schema, proof=None, period=None, *, staging):
     """The codec decodes each original CSV block once. Java selects every physical trading-day slice."""
     root = Path(staging).parents[1]
+    daily = "trading_date" in schema.fields
     with TemporaryDirectory(dir=staging, prefix="market-input-") as temporary:
         directory = Path(temporary)
         frame = source if isinstance(source, pd.DataFrame) else None
         kind = "frame" if frame is not None else "csv" if Path(source).suffix.lower() == ".csv" else "parquet"
         if kind == "frame" and proof is None:
             proof = frame.attrs.get("trading_dates")
-        request = {"directory": str(directory), "format": kind, "frequency": frequency, "period": period,
+        request = {"directory": str(directory), "format": kind, "daily": daily, "period": period,
                    "proof": _proof_kind(proof), "embedded": True}
         sizes = []
         markers = directory / "markers.arrow"
         parquet = None
         try:
             if kind == "frame":
-                if index_source(kind, frequency, proof, period) == "period":
+                if index_source(kind, daily, proof, period) == "period":
                     proof = [period_bounds("day", period)[0]] * len(frame)
-                frame = validate(frame, schema, frequency=frequency, trading_dates=proof, root=root)
-                labels = frame["trading_date"] if frequency == "1d" else frame.attrs["trading_dates"]
+                frame = validate(frame, schema, trading_dates=proof, root=root)
+                labels = frame["trading_date"] if daily else frame.attrs["trading_dates"]
                 _marker_stream(markers, (labels[i:i + 65536] for i in range(0, len(frame), 65536)))
                 frame.attrs.clear()
                 sizes.append(len(frame))
             elif kind == "csv":
-                mode = index_source(kind, frequency, proof, period)
+                mode = index_source(kind, daily, proof, period)
 
                 def decode_csv():
                     for i, chunk in enumerate(pd.read_csv(source, chunksize=65536, dtype={"instrument": "string"})):
@@ -101,7 +102,7 @@ def frames_by_day(source, schema, frequency, proof=None, period=None, *, staging
                 embedded = (parquet.metadata.metadata or {}).get(MINUTE_DAY_INDEX)
                 request.update(embedded=embedded is not None,
                                embedded_index=embedded.decode() if embedded is not None else None)
-                mode = index_source(kind, frequency, proof, period, embedded=embedded is not None)
+                mode = index_source(kind, daily, proof, period, embedded=embedded is not None)
                 if mode == "column":
                     _marker_stream(markers, (b.column(0) for b in parquet.iter_batches(columns=["trading_date"])))
                 elif mode == "groups":
@@ -130,7 +131,7 @@ def frames_by_day(source, schema, frequency, proof=None, period=None, *, staging
                             chunks.append(_sliced(reader.read_all(), group).to_pandas())
                 part = chunks[0] if len(chunks) == 1 else pd.concat(chunks, ignore_index=True)
                 if frame is None:
-                    part = validate(part, schema, day, frequency=frequency, trading_dates=[day] * len(part), root=root)
+                    part = validate(part, schema, day, trading_dates=[day] * len(part), root=root)
                 else:
                     part.attrs = {"trading_dates": [day] * len(part)}
                 yield day, part

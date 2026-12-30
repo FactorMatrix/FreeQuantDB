@@ -41,26 +41,37 @@ public final class SubscriptionOwner {
         this.settings = settings; this.packages = packages; this.tasks = tasks; this.catalog = catalog;
     }
 
-    public record Transfers(List<String> queued, List<String> resume) {}
+    public record Transfers(List<String> queued, List<String> resume, boolean rescan) {
+        public Transfers(List<String> queued, List<String> resume) {
+            this(queued, resume, false);
+        }
+    }
 
     public Session open(WorkerRoot guard, String scheduler) {
-        return new Session(guard, scheduler);
+        return new Session(guard, scheduler, () -> null);
+    }
+
+    public Session open(WorkerRoot guard, String scheduler, java.util.function.Supplier<String> sessionSupplier) {
+        return new Session(guard, scheduler, sessionSupplier == null ? () -> null : sessionSupplier);
     }
 
     /** Owned by the transfer engine. Never re-open a root by path after the engine has been created. */
     public final class Session implements AutoCloseable {
         final Set<String> queued = new LinkedHashSet<>();
+        boolean aggregatedRescan;
         final WorkerRoot guard;
         final Path root;
         final String db, scheduler;
+        final java.util.function.Supplier<String> sessionSupplier;
         final Set<String> initial = new LinkedHashSet<>(), resume = new LinkedHashSet<>();
         boolean background, draining;
         long nextTick;
         Double wake = 0.0;
 
-        private Session(WorkerRoot guard, String scheduler) {
+        private Session(WorkerRoot guard, String scheduler, java.util.function.Supplier<String> sessionSupplier) {
             this.guard = guard;
             this.scheduler = scheduler;
+            this.sessionSupplier = sessionSupplier;
             root = guard.checked();
             db = root.resolve(".state/state/index.sqlite3").toString();
         }
@@ -119,14 +130,6 @@ public final class SubscriptionOwner {
 
         private Map<String,Object> save(Map<String,Object> body, String primary) throws IOException {
             var choice = policy.select(body);
-            if (choice.lookupFrequency() != null) {
-                var resolved = catalog.queryIndex(root, primary, Map.of("dataset", choice.lookupFrequency()));
-                var complete = new HashMap<>(choice.body());
-                String resolvedScope = (String) resolved.get("scope");
-                complete.put("scope", resolvedScope);
-                if (resolved.get("frequency") != null) complete.put("frequency", resolved.get("frequency"));
-                choice = policy.select(complete);
-            }
             String id = choice.id();
             if (choice.body().get("source") == null && !"catalog".equals(id)) {
                 String owner = catalog.source(guard.checked(), LocalCatalogFiles.indexPath(id));
@@ -136,15 +139,10 @@ public final class SubscriptionOwner {
             var previous = old == null ? Map.of() : (Map<?,?>)old.get("body");
             var decision = policy.configure(choice, previous, background, System.currentTimeMillis()/1000.0);
             var configured = decision.body();
-            if (!"catalog".equals(id) && old == null && !catalog.hasIndex(root, id, primary)) {
-                String dataset = configured.get("dataset") instanceof String d ? d : id;
-                var schema = (Map<?,?>)registry.registryDataset(databaseArgs(Map.of("id", dataset)));
-                var frequency = configured.get("frequency");
-                boolean registered = schema != null && schema.get("frequencies") instanceof List<?> frequencies
-                        && frequencies.contains(frequency);
-                if (!registered)
-                    throw new IllegalArgumentException(schema == null ? "Unregistered dataset: " + id
-                            : "Frequency not declared in dataset: " + frequency);
+            if (!"catalog".equals(id) && old == null
+                    && !catalog.hasIndex(root, id, primary)
+                    && !registry.hasScope(db, id)) {
+                throw new IllegalArgumentException("Unregistered dataset scope: " + id);
             }
             registry.registrySubscriptionPut(databaseArgs(Map.of("id",id,"body",configured,"next_run",decision.nextRun(),
                     "reset_selection", decision.resetSelection())));
@@ -157,7 +155,9 @@ public final class SubscriptionOwner {
         public synchronized Transfers tick(String fallback) throws IOException {
             requireOpen();
             var resumed = due(fallback);
-            var result = new Transfers(List.copyOf(queued), resumed);
+            boolean rescan = aggregatedRescan;
+            aggregatedRescan = false;
+            var result = new Transfers(List.copyOf(queued), resumed, rescan);
             queued.clear();
             return result;
         }
@@ -216,7 +216,10 @@ public final class SubscriptionOwner {
                 Object generation = body.get("generation");
                 try {
                     synchronized (this) { if (current(id,generation) == null) continue; }
-                    var chosen = packages.select(guard.checked(),body,snapshot);
+                    String sessionId = sessionSupplier.get();
+                    var chosen = sessionId == null
+                            ? packages.select(guard.checked(), body, snapshot)
+                            : packages.select(guard.checked(), body, snapshot, sessionId);
                     synchronized (this) {
                         if (current(id,generation) == null) continue;
                         if (!jobs.progress(scheduler, job, (double)selection.offset()
@@ -225,6 +228,7 @@ public final class SubscriptionOwner {
                         var ids = tasks.subscribe(db,id,chosen.entries(),chosen.observed());
                         outcomes.put(id,Map.of("task_ids",ids));
                         queued.addAll(ids);
+                        if (chosen.aggregated()) aggregatedRescan = true;
                     }
                 } catch (RuntimeException | IOException failure) { outcomes.put(id,Map.of("error",String.valueOf(failure.getMessage()))); }
             }

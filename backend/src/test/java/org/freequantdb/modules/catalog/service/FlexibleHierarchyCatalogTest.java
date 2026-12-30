@@ -35,7 +35,6 @@ class FlexibleHierarchyCatalogTest {
         doc.put("name", name);
         doc.put("fields", List.of("id", "value"));
         if (kind != null) doc.put("kind", kind);
-        if (frequency != null) doc.put("frequency", frequency);
         return doc;
     }
 
@@ -265,35 +264,199 @@ class FlexibleHierarchyCatalogTest {
     }
 
     @Test
-    void migratesLegacySqliteDatabaseWithScopeColumnIdempotently(@TempDir Path dir) throws Exception {
-        Path db = dir.resolve("index.sqlite3");
-        // Create legacy schema WITHOUT scope column.
+    void stampsV2SchemaVersionAndRejectsNewerSchemaVersions(@TempDir Path dir) throws Exception {
+        Path db = dir.resolve("canonical.sqlite3");
+        // Pre-versioned (user_version=0) DB that already obeys canonical v2 scope-only format.
         try (var conn = DriverManager.getConnection("jdbc:sqlite:" + db);
              var stmt = conn.createStatement()) {
-            stmt.execute("CREATE TABLE entries(hash TEXT PRIMARY KEY, dataset TEXT, frequency TEXT, "
-                    + "day TEXT, version INTEGER, body TEXT NOT NULL, UNIQUE(dataset,frequency,day,version))");
-            stmt.execute("CREATE TABLE active(dataset TEXT,frequency TEXT,day TEXT,hash TEXT,"
-                    + "verified_at TEXT,mtime_ns INTEGER,size INTEGER,PRIMARY KEY(dataset,frequency,day))");
-            stmt.execute("INSERT INTO entries VALUES('" + "a".repeat(40) + "','cn/stock/base','1d','2025-01-02',1,"
-                    + "'{\"file\":\"data/cn/stock/base/1d/2025/2025.parquet\",\"start_date\":\"2025-01-01\",\"end_date\":\"2025-12-31\"}')");
-            stmt.execute("INSERT INTO active VALUES('cn/stock/base','1d','2025-01-02','" + "a".repeat(40) + "','2025-01-02T00:00:00Z',1,100)");
-            stmt.execute("INSERT INTO entries VALUES('" + "b".repeat(40) + "','global','','2025-01-02',1,"
-                    + "'{\"file\":\"data/global/2025/2025.parquet\",\"start_date\":\"2025-01-01\",\"end_date\":\"2025-12-31\"}')");
-            stmt.execute("INSERT INTO active VALUES('global','','2025-01-02','" + "b".repeat(40) + "','2025-01-02T00:00:00Z',2,200)");
+            stmt.execute("CREATE TABLE entries(hash TEXT PRIMARY KEY, scope TEXT NOT NULL, "
+                    + "day TEXT NOT NULL, version INTEGER NOT NULL, body TEXT NOT NULL, UNIQUE(scope,day,version))");
+            stmt.execute("CREATE TABLE active(scope TEXT NOT NULL, day TEXT NOT NULL, hash TEXT NOT NULL, "
+                    + "verified_at TEXT, mtime_ns INTEGER, size INTEGER, PRIMARY KEY(scope,day))");
+            stmt.execute("INSERT INTO entries VALUES('" + "a".repeat(40) + "','cn/stock/base/1d','2025-01-02',1,"
+                    + "'{\"scope\":\"cn/stock/base/1d\",\"file\":\"data/cn/stock/base/1d/2025/2025.parquet\","
+                    + "\"start_date\":\"2025-01-01\",\"end_date\":\"2025-12-31\"}')");
+            stmt.execute("INSERT INTO active VALUES('cn/stock/base/1d','2025-01-02','" + "a".repeat(40)
+                    + "','2025-01-02T00:00:00Z',1,100)");
         }
         SqliteAccess.initialize(db.toString());
-        // Idempotent second run.
         SqliteAccess.initialize(db.toString());
+        // Must preserve canonical records in-place and stamp PRAGMA user_version = 2 without backup.
+        try (var files = Files.list(dir)) {
+            assertTrue(files.noneMatch(p -> p.getFileName().toString().contains(".legacy-")));
+        }
         var inventory = new InventoryQueryStorage(json, new InventoryRevisions());
-        var legacyActive = inventory.activeEvidenceByScope(db, "cn/stock/base/1d");
-        assertTrue(legacyActive.containsKey("a".repeat(40)));
-        var globalActive = inventory.activeEvidenceByScope(db, "global");
-        assertTrue(globalActive.containsKey("b".repeat(40)));
+        assertTrue(inventory.activeEvidenceByScope(db, "cn/stock/base/1d").containsKey("a".repeat(40)));
         try (var conn = DriverManager.getConnection("jdbc:sqlite:" + db);
              var stmt = conn.createStatement();
-             var rs = stmt.executeQuery("SELECT json_extract(body,'$.scope') FROM entries WHERE hash='" + "a".repeat(40) + "'")) {
+             var rs = stmt.executeQuery("PRAGMA user_version")) {
             assertTrue(rs.next());
-            assertEquals("cn/stock/base/1d", rs.getString(1));
+            assertEquals(SqliteAccess.SCHEMA_VERSION, rs.getInt(1));
+        }
+
+        // Future schema version (> SCHEMA_VERSION) must be rejected explicitly without modifying the DB.
+        Path futureDb = dir.resolve("future.sqlite3");
+        try (var conn = DriverManager.getConnection("jdbc:sqlite:" + futureDb);
+             var stmt = conn.createStatement()) {
+            stmt.execute("PRAGMA user_version = 99");
+            stmt.execute("CREATE TABLE marker(id INTEGER PRIMARY KEY)");
+        }
+        var err = assertThrows(IllegalArgumentException.class, () -> SqliteAccess.initialize(futureDb.toString()));
+        assertTrue(err.getMessage().contains("Unsupported index.sqlite3 schema version 99"), err.getMessage());
+        try (var files = Files.list(dir)) {
+            assertTrue(files.noneMatch(p -> p.getFileName().toString().startsWith("future.sqlite3.legacy-")));
+        }
+    }
+
+    @Test
+    void descendantScopesRecursivelyDiscoversArbitraryDepthDatasets() throws Exception {
+        Path repoRoot = Path.of("..").toRealPath();
+        if (!Files.isRegularFile(repoRoot.resolve("catalog/index.json"))) return;
+        var files = new LocalCatalogFiles(json, new CatalogSyncPolicy(), new AsyncOperations());
+        var cryptoScopes = files.descendantScopes(repoRoot, "crypto");
+        assertEquals(13, cryptoScopes.size());
+        assertTrue(cryptoScopes.contains("crypto/binance/spot/base/1m"));
+        assertTrue(cryptoScopes.contains("crypto/binance/future/funding_rate"));
+        assertTrue(cryptoScopes.contains("crypto/binance/future/info/event"));
+        var cnStock = files.descendantScopes(repoRoot, "cn/stock");
+        assertTrue(cnStock.contains("cn/stock/base/1d"));
+        assertTrue(cnStock.contains("cn/stock/info/event"));
+    }
+
+    @Test
+    void descendantScopesDiscoversNumericDirectorySegmentsAndDistinguishesArchives(@TempDir Path root) throws Exception {
+        var files = new LocalCatalogFiles(json, new CatalogSyncPolicy(), new AsyncOperations());
+        String datasetJson = """
+                {"schema_version":6,"name":"Constituent","fields":["instrument","date","weight"],
+                 "instrument_column":"instrument","time_column":"date"}
+                """;
+        String pkgJson = """
+                {"start_date":"2025-01-01","end_date":"2025-12-31","rows":1,"data_days":1,
+                 "size_bytes":100,"daily_rows":{"2025-01-02":1}}
+                """;
+        // Parent dataset with year archive AND nested numeric segment dataset cn/stock/info/constituent/2000/member
+        Path parent = root.resolve("catalog/cn/stock/info/constituent");
+        Files.createDirectories(parent.resolve("2025"));
+        Files.writeString(parent.resolve("index.json"), datasetJson);
+        Files.writeString(parent.resolve("2025/2025.parquet.json"), pkgJson);
+
+        Path member = parent.resolve("2000/member");
+        Files.createDirectories(member.resolve("2025/01"));
+        Files.writeString(member.resolve("index.json"), datasetJson);
+        Files.writeString(member.resolve("2025/01/20250102.parquet.json"), pkgJson);
+
+        // Pure numeric leaf dataset cn/stock/info/constituent/2000/300
+        Path leaf = parent.resolve("2000/300");
+        Files.createDirectories(leaf);
+        Files.writeString(leaf.resolve("index.json"), datasetJson);
+
+        // Symlink inside catalog must never be followed
+        Path outside = root.resolve("outside");
+        Files.createDirectories(outside);
+        Files.writeString(outside.resolve("index.json"), datasetJson);
+        try {
+            Files.createSymbolicLink(parent.resolve("2000/escaped"), outside);
+        } catch (UnsupportedOperationException | java.io.IOException ignored) {
+            // Symlinks may be disallowed on restricted filesystems.
+        }
+
+        var scopes = files.descendantScopes(root, "cn/stock/info");
+        assertEquals(List.of(
+                "cn/stock/info/constituent",
+                "cn/stock/info/constituent/2000/300",
+                "cn/stock/info/constituent/2000/member"), scopes);
+
+        // Archive paths belong strictly to their owning dataset
+        assertEquals(List.of("cn/stock/info/constituent/2025/2025.parquet.json"),
+                LocalCatalogFiles.paths(root, "cn/stock/info/constituent", ".parquet.json"));
+        assertEquals(List.of("cn/stock/info/constituent/2000/member/2025/01/20250102.parquet.json"),
+                LocalCatalogFiles.paths(root, "cn/stock/info/constituent/2000/member", ".parquet.json"));
+    }
+
+    @Test
+    void rebuildsUnsupportedLegacySqliteSafelyWithoutTouchingRawDataOrBtMetadata(@TempDir Path root) throws Exception {
+        // Place synthetic raw data, catalog, .btmeta and .fastresume artifacts that must never be touched.
+        Path parquet = root.resolve("data/cn/stock/base/1d/2025/2025.parquet");
+        Path catalogPkg = root.resolve("catalog/cn/stock/base/1d/2025/2025.parquet.json");
+        Path btmeta = root.resolve(".state/torrents/a".repeat(1) + "0".repeat(39) + ".btmeta");
+        Path fastresume = root.resolve(".state/torrents/a" + "0".repeat(39) + ".fastresume");
+        for (Path p : List.of(parquet, catalogPkg, btmeta, fastresume)) {
+            Files.createDirectories(p.getParent());
+            Files.writeString(p, "preserve:" + p.getFileName());
+        }
+
+        // Verify every unsupported legacy DB variant is backed up & cleanly rebuilt to v2.
+        Map<String, String> legacyCases = new LinkedHashMap<>();
+        legacyCases.put("legacy-columns", """
+                CREATE TABLE entries(hash TEXT PRIMARY KEY, dataset TEXT, frequency TEXT,
+                    day TEXT, version INTEGER, body TEXT NOT NULL);
+                CREATE TABLE active(dataset TEXT, frequency TEXT, day TEXT, hash TEXT,
+                    verified_at TEXT, mtime_ns INTEGER, size INTEGER);
+                INSERT INTO entries VALUES('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','cn/stock/base','1d','2025-01-02',1,'{"magnet":"m1"}');
+                """);
+        legacyCases.put("legacy-entry-json", """
+                CREATE TABLE entries(hash TEXT PRIMARY KEY, scope TEXT NOT NULL, day TEXT NOT NULL, version INTEGER NOT NULL, body TEXT NOT NULL);
+                INSERT INTO entries VALUES('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','cn/stock/base/1d','2025-01-02',1,
+                    '{"scope":"cn/stock/base/1d","dataset":"cn/stock/base","frequency":"1d"}');
+                """);
+        legacyCases.put("legacy-parent-dataset", """
+                CREATE TABLE datasets(id TEXT PRIMARY KEY, body TEXT NOT NULL);
+                INSERT INTO datasets VALUES('cn/stock/base','{"id":"cn/stock/base","frequencies":["1d","1m"]}');
+                """);
+        legacyCases.put("legacy-subscription", """
+                CREATE TABLE subscriptions(id TEXT PRIMARY KEY, body TEXT, next_run REAL DEFAULT 0);
+                INSERT INTO subscriptions VALUES('cn/stock/base/1d','{"dataset":"cn/stock/base","frequency":"1d","download":true}',10);
+                """);
+        legacyCases.put("legacy-task", """
+                CREATE TABLE tasks(id TEXT PRIMARY KEY, body TEXT NOT NULL, status TEXT);
+                INSERT INTO tasks VALUES('t1','{"kind":"day","entry":{"dataset":"cn/stock/base","frequency":"1d"}}','queued');
+                """);
+
+        for (var entry : legacyCases.entrySet()) {
+            Path stateDir = root.resolve(".state/" + entry.getKey());
+            Files.createDirectories(stateDir);
+            Path db = stateDir.resolve("index.sqlite3");
+            try (var conn = DriverManager.getConnection("jdbc:sqlite:" + db);
+                 var stmt = conn.createStatement()) {
+                for (String sql : entry.getValue().split(";")) {
+                    if (!sql.isBlank()) stmt.execute(sql.trim());
+                }
+            }
+            SqliteAccess.initialize(db.toString());
+
+            // Must create a timestamped backup file of the unsupported legacy DB.
+            try (var files = Files.list(stateDir)) {
+                long backups = files.filter(p -> p.getFileName().toString().startsWith("index.sqlite3.legacy-")
+                        && p.getFileName().toString().endsWith(".bak")).count();
+                assertEquals(1, backups, "Expected backup for case " + entry.getKey());
+            }
+
+            // Rebuilt DB must be clean v2 with canonical scope columns and user_version = 2.
+            try (var conn = DriverManager.getConnection("jdbc:sqlite:" + db);
+                 var stmt = conn.createStatement()) {
+                try (var rs = stmt.executeQuery("PRAGMA user_version")) {
+                    assertTrue(rs.next());
+                    assertEquals(SqliteAccess.SCHEMA_VERSION, rs.getInt(1), entry.getKey());
+                }
+                for (String table : List.of("entries", "active")) {
+                    var cols = new java.util.HashSet<String>();
+                    try (var info = stmt.executeQuery("PRAGMA table_info(" + table + ")")) {
+                        while (info.next()) cols.add(info.getString("name"));
+                    }
+                    assertTrue(cols.contains("scope"), entry.getKey() + ":" + table);
+                    assertFalse(cols.contains("dataset"), entry.getKey() + ":" + table);
+                    assertFalse(cols.contains("frequency"), entry.getKey() + ":" + table);
+                }
+                try (var rs = stmt.executeQuery("SELECT COUNT(*) FROM entries")) {
+                    assertTrue(rs.next());
+                    assertEquals(0, rs.getInt(1), entry.getKey());
+                }
+            }
+        }
+
+        // Verify raw data, catalog, .btmeta and .fastresume are completely untouched.
+        for (Path p : List.of(parquet, catalogPkg, btmeta, fastresume)) {
+            assertEquals("preserve:" + p.getFileName(), Files.readString(p));
         }
     }
 

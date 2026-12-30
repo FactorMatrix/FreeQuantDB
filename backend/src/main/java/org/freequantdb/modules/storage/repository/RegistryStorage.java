@@ -1,6 +1,7 @@
 package org.freequantdb.modules.storage.repository;
 
 import org.freequantdb.infrastructure.sqlite.SqliteAccess;
+import org.freequantdb.modules.catalog.model.CatalogManifest;
 import org.freequantdb.common.SdkOperation;
 import org.freequantdb.modules.market.service.MarketDefinitions;
 import org.freequantdb.modules.storage.api.DatasetRegistryApi;
@@ -31,26 +32,22 @@ public class RegistryStorage implements DatasetRegistryApi {
     }
 
     @Override
-    public boolean isFrequencyDeclared(String database, String dataset, Object frequency) {
-        return declaresFrequency(database, dataset, frequency);
+    public boolean hasScope(String database, String scope) {
+        if (scope == null || scope.isBlank()) return false;
+        return Boolean.TRUE.equals(SqliteAccess.transaction(database, true, connection -> {
+            try (var direct = connection.prepareStatement("SELECT 1 FROM datasets WHERE id=? LIMIT 1")) {
+                direct.setString(1, scope);
+                try (var rows = direct.executeQuery()) {
+                    return rows.next();
+                }
+            }
+        }));
     }
 
     @Override
     public Object putPackageSelection(Connection connection, Object id, Object packages, ObjectMapper jsonMapper)
             throws SQLException, JsonProcessingException {
         return packageSelectionPut(connection, id, packages, jsonMapper);
-    }
-
-    /** Custom markets can be registered by the SDK independently of the built-in definitions. */
-    public static boolean declaresFrequency(String database, String dataset, Object frequency) {
-        return Boolean.TRUE.equals(SqliteAccess.transaction(database,true,connection -> {
-            try (var statement = connection.prepareStatement(
-                    "SELECT 1 FROM datasets d, json_each(d.body,'$.frequencies') f WHERE d.id=? AND f.value=? LIMIT 1")) {
-                statement.setString(1,dataset);
-                statement.setObject(2,frequency);
-                try (var rows = statement.executeQuery()) { return rows.next(); }
-            }
-        }));
     }
 
     public void installDefaults(String path) {
@@ -68,10 +65,7 @@ public class RegistryStorage implements DatasetRegistryApi {
                 query.setString(1, id);
                 try (var rows = query.executeQuery()) {
                     if (!rows.next()) return null;
-                var value = mapper.readTree(rows.getString(1));
-                // Early SDK clients encoded an empty observation as [].
-                if (value.isArray() && value.isEmpty()) return Map.of();
-                return mapper.convertValue(value, new TypeReference<Map<String,String>>() {});
+                    return mapper.readValue(rows.getString(1), new TypeReference<Map<String,String>>() {});
                 }
             }
         });
@@ -160,31 +154,6 @@ public class RegistryStorage implements DatasetRegistryApi {
                 connection -> subscriptionSchedule(connection, (java.util.List<?>) args.get("rows")));
     }
 
-    @SuppressWarnings("unchecked")
-    private Map<String, Object> schemaView(Map<String, Object> body) {
-        var fields = body.get("frequency_fields") instanceof Map<?, ?> values ? (Map<String, Object>) values : Map.<String, Object>of();
-        var request = new LinkedHashMap<String, Object>();
-        request.put("action", "read");
-        request.put("frequency", null);
-        request.put("hasMinute", body.get("frequencies") instanceof java.util.List<?> f && f.contains("1m"));
-        request.put("fields", body.get("fields"));
-        request.put("keys", body.get("primary_key"));
-        request.put("perMinute", fields.get("1m"));
-        var update = (Map<String, Object>) definitions.schemaMinuteView(request);
-        if (update.isEmpty()) return body;
-        var result = new LinkedHashMap<>(body);
-        if (update.containsKey("perMinute")) {
-            var frequencies = new LinkedHashMap<>(fields);
-            frequencies.put("1m", update.get("perMinute"));
-            result.put("frequency_fields", frequencies);
-        }
-        if (update.containsKey("fields")) {
-            result.put("fields", update.get("fields"));
-            result.put("primary_key", update.get("primary_key"));
-        }
-        return result;
-    }
-
     private Map<String, Object> parse(String json) throws JsonProcessingException {
         return mapper.readValue(json, new TypeReference<>() {});
     }
@@ -192,7 +161,7 @@ public class RegistryStorage implements DatasetRegistryApi {
     private Map<String,Object> dataset(Connection connection, Object id) throws SQLException, JsonProcessingException {
         try (var statement = connection.prepareStatement("SELECT body FROM datasets WHERE id=?")) {
             statement.setObject(1, id);
-            try (var rows = statement.executeQuery()) { return rows.next() ? schemaView(parse(rows.getString(1))) : null; }
+            try (var rows = statement.executeQuery()) { return rows.next() ? parse(rows.getString(1)) : null; }
         }
     }
 
@@ -200,7 +169,7 @@ public class RegistryStorage implements DatasetRegistryApi {
         var result = new ArrayList<Map<String, Object>>();
         try (var statement = connection.prepareStatement("SELECT body FROM datasets ORDER BY id");
                 var rows = statement.executeQuery()) {
-            while (rows.next()) result.add(schemaView(parse(rows.getString(1))));
+            while (rows.next()) result.add(parse(rows.getString(1)));
         }
         return result;
     }
@@ -231,6 +200,9 @@ public class RegistryStorage implements DatasetRegistryApi {
 
     private Object register(Connection connection, Object id, Map<String,Object> body, boolean defaults)
             throws SQLException, JsonProcessingException {
+        if (body.get("frequencies") instanceof List<?> && body.get("market_contract") == null) {
+            throw new IllegalArgumentException("Datasets must be registered per canonical scope without legacy frequencies");
+        }
         String encoded = mapper.writeValueAsString(body);
         if (!defaults) {
             try (var statement = connection.prepareStatement(
@@ -253,9 +225,7 @@ public class RegistryStorage implements DatasetRegistryApi {
             var changes = new TreeSet<String>(saved.keySet());
             changes.addAll(body.keySet());
             changes.removeIf(key -> java.util.Objects.equals(saved.get(key), body.get(key)));
-            if (!changes.isEmpty() && saved.get("frequencies") instanceof java.util.List<?> previousFrequencies
-                    && body.get("frequencies") instanceof java.util.List<?> frequencies
-                    && definitions.schemaRefresh(changes, previousFrequencies, frequencies)) {
+            if (!changes.isEmpty() && definitions.schemaRefreshScope(changes)) {
                 try (var statement = connection.prepareStatement("UPDATE datasets SET body=? WHERE id=? AND body=?")) {
                     statement.setString(1, encoded); statement.setObject(2, id); statement.setString(3, previous);
                     statement.executeUpdate();
@@ -288,7 +258,23 @@ public class RegistryStorage implements DatasetRegistryApi {
         return result;
     }
 
+    private static void requireCanonicalSubscription(Object id, Object rawBody) {
+        if (!(rawBody instanceof Map<?, ?> body)) {
+            throw new IllegalArgumentException("Subscription payload must be an object");
+        }
+        if (body.containsKey("dataset") || body.containsKey("frequency")) {
+            throw new IllegalArgumentException("Subscriptions must use canonical scope without legacy dataset/frequency fields");
+        }
+        if (!"catalog".equals(id)) {
+            if (!(body.get("scope") instanceof String scope) || scope.isBlank() || !scope.equals(id)) {
+                throw new IllegalArgumentException("Subscription requires canonical scope matching id: " + id);
+            }
+            CatalogManifest.validateScope(scope);
+        }
+    }
+
     private Object subscriptionPut(Connection connection, Map<String, Object> args) throws SQLException, JsonProcessingException {
+        requireCanonicalSubscription(args.get("id"), args.get("body"));
         try (var statement = connection.prepareStatement("INSERT INTO subscriptions VALUES(?,?,?) ON CONFLICT(id) "
                 + "DO UPDATE SET body=excluded.body,next_run=excluded.next_run")) {
             statement.setObject(1, args.get("id"));
@@ -301,6 +287,7 @@ public class RegistryStorage implements DatasetRegistryApi {
     }
 
     private Object subscriptionUpdate(Connection connection, Map<String, Object> args) throws SQLException, JsonProcessingException {
+        requireCanonicalSubscription(args.get("id"), args.get("body"));
         try (var statement = connection.prepareStatement("UPDATE subscriptions SET body=?,next_run=? WHERE id=?")) {
             statement.setString(1, mapper.writeValueAsString(args.get("body")));
             statement.setObject(2, args.get("due")); statement.setObject(3, args.get("id")); statement.executeUpdate();
@@ -341,10 +328,7 @@ public class RegistryStorage implements DatasetRegistryApi {
             statement.setObject(1, id);
             try (var rows = statement.executeQuery()) {
                 if (!rows.next()) return null;
-                var value = mapper.readTree(rows.getString(1));
-                // Early SDK clients encoded an empty observation as [].
-                if (value.isArray() && value.isEmpty()) return Map.of();
-                return mapper.convertValue(value, new TypeReference<Map<String,String>>() {});
+                return mapper.readValue(rows.getString(1), new TypeReference<Map<String,String>>() {});
             }
         }
     }

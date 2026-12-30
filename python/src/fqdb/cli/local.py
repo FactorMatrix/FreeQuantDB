@@ -10,7 +10,7 @@ def _init(client, _):
     settings = config.read()
     return {
         "data_dir": str(config.root),
-        "provider": settings["provider"],
+        "provider": settings["auto_seed"],
         "layout": config.layout,
         "settings": settings,
     }
@@ -42,7 +42,7 @@ def _status(client, _):
             "service_running": False,
             "data_dir": str(client.config.root),
             "provider": False,
-            "provider_configured": client.config.read()["provider"],
+            "provider_configured": client.config.read()["auto_seed"],
         }
     return client.get("/api/status")
 
@@ -58,6 +58,10 @@ def _settings(client, args):
         updates["discovery"] = args["discovery"] == "on"
     if args["listen"] is not None:
         updates["listen"] = args["listen"]
+    if args["upload_limit"] is not None:
+        updates["upload_limit"] = args["upload_limit"]
+    if args["download_limit"] is not None:
+        updates["download_limit"] = args["download_limit"]
     return client.call("settings", updates) if updates else client.config.read()
 
 
@@ -123,12 +127,22 @@ def register(cli):
     service = cli.add("service", "Inspect or stop the active worker", _service)
     service.add_argument("operation", choices=["stop", "status"])
     cli.add("status", "Show local status without starting a service", _status)
-    settings = cli.add("settings", "Inspect or configure BitTorrent discovery and listener", _settings)
+    settings = cli.add("settings", "Inspect or configure BitTorrent discovery, listener, and rate limits", _settings)
     settings.add_argument(
         "--discovery", choices=("on", "off"), help="Enable or disable DHT and peer discovery"
     )
     settings.add_argument(
         "--listen", help="BitTorrent listen address. With discovery on, 0.0.0.0:PORT opens IPv4 and IPv6."
+    )
+    settings.add_argument(
+        "--upload-limit",
+        type=int,
+        help="Global seeding upload cap in bytes per second (0 = unlimited)",
+    )
+    settings.add_argument(
+        "--download-limit",
+        type=int,
+        help="Global download cap in bytes per second (0 = unlimited)",
     )
     cli.add("logs", "Show recent worker logs", partial(_read_view, path="/api/logs"))
     cli.add("datasets", "List registered datasets", partial(_read_view, path="/api/status", key="datasets"))
@@ -136,7 +150,7 @@ def register(cli):
         "register", "Register a dataset description from a local JSON file", _register_dataset
     ).add_argument("descriptor")
     publish = cli.add("publish", "Validate and publish local data packages", _publish)
-    publish.add_argument("dataset", help="Catalog dataset path such as cn/stock/base/1d or cn/stock/base/1m")
+    publish.add_argument("scope", help="Catalog scope path such as cn/stock/base/1d or cn/stock/base/1m")
     publish.add_argument("input_path", nargs="?")
     publish.add_argument("--version", type=int, default=1)
     publish.add_argument(

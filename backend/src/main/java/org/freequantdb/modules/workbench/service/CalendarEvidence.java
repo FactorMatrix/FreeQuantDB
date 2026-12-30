@@ -19,17 +19,13 @@ import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.NotDirectoryException;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -44,7 +40,6 @@ public final class CalendarEvidence {
     private static final String INSPECTIONS = ".state/catalog/inspections";
     private static final int MIN_PREFIX_BATCH = 128;
     private static final int MAX_FOOTERS = 24_576;
-    private static final int MAX_INSPECTION_BYTES = 65_536;
     private static final List<String> STATS = List.of("size_bytes", "rows", "instruments",
             "data_days", "trading_days", "start_date", "end_date");
     private static final List<String> MEASURED_RANGE = List.of("instruments", "data_days", "trading_days", "start_date", "end_date");
@@ -93,18 +88,6 @@ public final class CalendarEvidence {
             } catch (IOException ignored) {}
         }
         return result;
-    }
-
-    private static String cacheName(String relative) {
-        return HexFormat.of().formatHex(digest().digest(relative.getBytes(StandardCharsets.UTF_8))) + ".json";
-    }
-
-    private static List<Object> fingerprint(Contract contract, List<Number> stamp) {
-        var fields = new ArrayList<Object>(stamp);
-        fields.add(contract.instrument());
-        fields.add(contract.time());
-        fields.add(contract.kind());
-        return fields;
     }
 
     public Set<String> receiving(Path root) {
@@ -220,7 +203,9 @@ public final class CalendarEvidence {
         if (observed.get("rows") instanceof Number count) observed.put("rows", jsonInteger(count.longValue()));
         String error = (String) result.get("coverage_error");
         if (error == null && inspections != null) {
-            var previous = savedInspection(inspections.path(), item.file(), contract, stamp);
+            var previous = inspector.savedInspection(inspections.path(), item.file(),
+                    new PackageEvidenceInspector.Contract(contract.fields(), contract.instrument(), contract.time(), contract.kind()),
+                    stamp);
             if (previous != null) {
                 var prior = CatalogPresentation.object(previous, "observed");
                 for (String key : MEASURED_RANGE) if (prior.get(key) != null) observed.put(key, prior.get(key));
@@ -228,35 +213,6 @@ public final class CalendarEvidence {
             }
         }
         return new Footer(stamp, Map.copyOf(observed), error);
-    }
-
-    @SuppressWarnings("unchecked")
-    private Map<String, Object> savedInspection(Path inspections, String relative, Contract contract, List<Number> stamp) {
-        try (var input = Files.newInputStream(inspections.resolve(cacheName(relative)), LinkOption.NOFOLLOW_LINKS)) {
-            byte[] bytes = input.readNBytes(MAX_INSPECTION_BYTES + 1);
-            if (bytes.length > MAX_INSPECTION_BYTES) return null;
-            var previous = json.readValue(bytes, Map.class);
-            var expected = fingerprint(contract, stamp);
-            if (previous == null || !(previous.get("fingerprint") instanceof List<?> saved)
-                    || saved.size() != expected.size()) return null;
-            for (int i = 0; i < expected.size(); i++) {
-                Object before = expected.get(i), after = saved.get(i);
-                if (before instanceof Number) {
-                    if (!(after instanceof Number) || !before.toString().equals(after.toString())) return null;
-                } else if (!Objects.equals(before, after)) return null;
-            }
-            return previous;
-        } catch (IOException | IllegalArgumentException unavailable) {
-            return null;
-        }
-    }
-
-    private static MessageDigest digest() {
-        try {
-            return MessageDigest.getInstance("SHA-256");
-        } catch (NoSuchAlgorithmException unavailable) {
-            throw new IllegalStateException(unavailable);
-        }
     }
 
     private static Number jsonInteger(long value) {
@@ -308,7 +264,8 @@ public final class CalendarEvidence {
         version.put("local_status", row.get("local_status"));
         version.put("same_file", active != null && "observed".equals(file.read())
                 && CatalogPresentation.number(file.observed(), "rows") > 0
-                && file.stamp().get(2).longValue() == active.size() && file.stamp().get(3).longValue() == active.modified());
+                && file.stamp().get(2).longValue() == active.size()
+                && LocalFileEvidence.sameMtime(file.stamp().get(3).longValue(), active.modified()));
         var decision = CatalogEvidence.version(version);
         if (decision.remove("issue") instanceof Map<?, ?> problem) {
             var issues = new ArrayList<Object>((List<?>) row.get("issues"));

@@ -46,15 +46,8 @@ function timestampFormatter(timezone) {
 export async function query(ctx) {
   const view = $("#view");
   const requestedScope = ctx.routeParams.get("scope");
-  const requestedDataset = ctx.routeParams.get("dataset");
-  const requestedFrequency = ctx.routeParams.get("frequency");
   const rows = ctx.summary.datasets;
-  const requested = rows.find(
-    (row) =>
-      (requestedScope && row.scope === requestedScope) ||
-      (row.scope === requestedDataset) ||
-      (row.dataset === requestedDataset && (!requestedFrequency || (row.frequency || "") === requestedFrequency)),
-  );
+  const requested = rows.find((row) => requestedScope && row.scope === requestedScope);
   const byScope = new Map(rows.map((row) => [row.scope, row]));
   let activeScope = requested?.scope || "";
   const focusScope = ctx.state.queryTreeFocus;
@@ -77,8 +70,8 @@ export async function query(ctx) {
     ctx.navigate("query", { scope: row.scope });
   }, { leavesOnly: true });
 
-  if (!rows.length || (requestedDataset && !requested)) {
-    renderMarkup(target, `${empty(rows.length ? "目录中没有所选数据集或频率" : "本地目录暂无数据集")}<div class="action-row"><button type="button" id="query-catalog" class="button">查看数据集</button></div>`);
+  if (!rows.length || (requestedScope && !requested)) {
+    renderMarkup(target, `${empty(rows.length ? "目录中没有所选数据集" : "本地目录暂无数据集")}<div class="action-row"><button type="button" id="query-catalog" class="button">查看数据集</button></div>`);
     $("#query-catalog").onclick = () => ctx.navigate("datasets");
     return;
   }
@@ -93,10 +86,8 @@ export async function query(ctx) {
   }
   if (!ctx.live()) return;
   const { scope } = data.summary;
-  const dataset = data.summary.dataset || scope;
-  const frequency = data.summary.frequency || "";
-  ctx.setSelection(dataset, frequency, scope);
-  ctx.state.querySelection = { dataset, frequency, scope };
+  ctx.setSelection(scope);
+  ctx.state.querySelection = { scope };
   activeScope = scope;
   tree.select(scope);
   $("#query-scope", view).textContent = scopeLabel(data.summary);
@@ -119,7 +110,7 @@ export async function query(ctx) {
   const fields = schema.field_order || Object.keys(schema.fields);
   const savedFields = fields.filter((field) => ctx.state.queryFields?.includes(field));
   const chosen = savedFields.length ? savedFields : fields;
-  const key = `${dataset}@${frequency}`;
+  const key = scope;
   const saved = ctx.state.queryRange?.key === key ? ctx.state.queryRange : null;
   const initial = data.summary.latest_local || "";
   const start = ctx.routeParams.get("start") || saved?.start || initial || ctx.scope().start_date || "";
@@ -185,8 +176,6 @@ export async function query(ctx) {
     ctx.state.queryRange = { key, start: startDate, end: endDate };
     updateQueryLink(selection, startDate, endDate);
     return {
-      dataset,
-      frequency,
       scope,
       instruments: ids,
       start_date: startDate,
@@ -269,7 +258,7 @@ export async function query(ctx) {
       const url = URL.createObjectURL(await response.blob()),
         a = document.createElement("a");
       a.href = url;
-      a.download = `${(frequency ? `${dataset}-${frequency}` : dataset).replaceAll("/", "-")}.csv`;
+      a.download = `${scope.replaceAll("/", "-")}.csv`;
       a.click();
       URL.revokeObjectURL(url);
     });

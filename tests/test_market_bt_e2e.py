@@ -50,7 +50,8 @@ def test_six_formats_independent_day_month_year_bt_and_offline_queries(data_root
             ("future", "RB2701.SHFE"),
         ):
             schema = market_schema(asset, days=days, symbols=[target])
-            source.call("register", schema.to_dict())
+            for body in schema.to_scope_dicts().values():
+                source.call("register", body)
             for frequency in ("1d", "1m"):
                 scope = {"dataset": schema.id, "frequency": frequency}
                 scopes.append(scope | {"instrument": target, "asset": asset})
@@ -66,10 +67,11 @@ def test_six_formats_independent_day_month_year_bt_and_offline_queries(data_root
                     compression="zstd",
                 )
                 publisher = Publisher(Store(source.config.root))
-                published = publisher.publish(**scope, input_path=path, trading_dates=synthetic.attrs["trading_dates"])
+                scope_id = f"{schema.id}/{frequency}"
+                published = publisher.publish(scope_id, input_path=path, trading_dates=synthetic.attrs["trading_dates"])
                 assert len(published["entries"]) == 2
-                month = publisher.aggregate(**scope, granularity="month", period="202611")["entries"][0]
-                year = publisher.aggregate(**scope, granularity="year", period="2026")["entries"][0]
+                month = publisher.aggregate(scope_id, granularity="month", period="202611")["entries"][0]
+                year = publisher.aggregate(scope_id, granularity="year", period="2026")["entries"][0]
                 first = published["entries"][0]
                 assert len({first["info_hash"], month["info_hash"], year["info_hash"]}) == 3
                 assert first["file"].endswith("/2026/11/20261113.parquet")
@@ -82,7 +84,7 @@ def test_six_formats_independent_day_month_year_bt_and_offline_queries(data_root
                     cached = torrent_cache_path(source.config.root, Entry(**entry))
                     assert cached.is_file() and cached.suffix == ".btmeta"
                 originals[(schema.id, frequency)] = {"day": first, "month": month, "year": year}
-        source.call("provider_start", {"datasets": [s["dataset"] + "/" + s["frequency"] for s in scopes]})
+        source.call("provider_start", {"scopes": [s["dataset"] + "/" + s["frequency"] for s in scopes]})
         until(lambda: len(source.get("/api/status")["transfers"]) == 24)
         source_port = source.get("/api/status")["listen_port"]
         snapshot = data_root / "snapshot"
@@ -92,7 +94,7 @@ def test_six_formats_independent_day_month_year_bt_and_offline_queries(data_root
             receiver.call("peers_add", {"ip": "127.0.0.1", "port": source_port})
         daily_ids = []
         for scope in scopes:
-            selected = {k: scope[k] for k in ("dataset", "frequency")}
+            selected = {"scope": f"{scope['dataset']}/{scope['frequency']}"}
             planned = daily_receiver.call(
                 "plan", selected | {"start_date": days[0], "end_date": days[0], "granularity": "day"}
             )
@@ -109,7 +111,7 @@ def test_six_formats_independent_day_month_year_bt_and_offline_queries(data_root
             expected = originals[(scope["dataset"], scope["frequency"])]["day"]
             assert sha256(daily_receiver.config.root / expected["file"]) == expected["sha256"]
         period_ids = []
-        future_scope = {"dataset": "cn/future/base", "frequency": "1m"}
+        future_scope = {"scope": "cn/future/base/1m"}
         for kind, extra in (("month", {"year": 2026, "month": 11}), ("year", {"year": 2026})):
             export_public_catalog(Store(source.config.root), snapshot, period="202611" if kind == "month" else "2026")
             period_receiver.call("source", {"source": str(snapshot)})
@@ -133,8 +135,8 @@ def test_six_formats_independent_day_month_year_bt_and_offline_queries(data_root
             frame = load(
                 f"{scope['dataset']}/{scope['frequency']}",
                 instruments=[scope["instrument"]],
-                start=days[0],
-                end=days[0],
+                start_date=days[0],
+                end_date=days[0],
                 data_dir=daily_receiver.config.root,
             )
             assert list(frame) == list(market_fields(scope["frequency"], asset=scope["asset"]))
@@ -146,8 +148,8 @@ def test_six_formats_independent_day_month_year_bt_and_offline_queries(data_root
         night = load(
             "cn/future/base/1m",
             instruments=["RB2701.SHFE"],
-            start=days[-1],
-            end=days[-1],
+            start_date=days[-1],
+            end_date=days[-1],
             data_dir=period_receiver.config.root,
         )
         assert len(night) == 1 and str(night.datetime.iloc[0].date()) == "2026-11-16"
@@ -156,8 +158,8 @@ def test_six_formats_independent_day_month_year_bt_and_offline_queries(data_root
         overlap = load(
             "cn/future/base/1m",
             instruments=["RB2701.SHFE"],
-            start=days[0],
-            end=days[-1],
+            start_date=days[0],
+            end_date=days[-1],
             data_dir=period_receiver.config.root,
         )
         assert len(overlap) == 2 and not overlap.duplicated(["instrument", "datetime"]).any()

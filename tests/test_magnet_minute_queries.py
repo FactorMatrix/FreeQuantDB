@@ -35,8 +35,8 @@ def _published(root):
     sender = Store(Config(root).ensure().root)
     sender.register(market_schema("future", DAYS, symbols=[SYMBOL]))
     frame = market_frame("future", "1m", DAYS, symbols=[SYMBOL], night=True)
-    value = Publisher(sender).publish(DATASET, "1m", frame, granularity="month", period="202611")
-    entry = Entry(**value["entries"][0])
+    value = Publisher(sender).publish(f"{DATASET}/1m", frame, granularity="month", period="202611")
+    entry = Entry.from_dict(value["entries"][0])
     return sender, entry
 
 
@@ -48,9 +48,9 @@ def _receiver(root):
 
 def _activate(store, path):
     identity, payload = create_metadata(path)
-    entry = Entry.from_magnet(DATASET, "1m", "202611", "magnet:?xt=urn:btih:" + identity)
+    entry = Entry.from_magnet(f"{DATASET}/1m", "202611", "magnet:?xt=urn:btih:" + identity)
     atomic_bytes(torrent_cache_path(store.root, entry), payload)
-    return Entry(**wait_native_job("snapshot.accept_bt", {
+    return Entry.from_dict(wait_native_job("snapshot.accept_bt", {
         "root": str(store.root), "source": str(path), "entry": entry.to_dict(), "size": path.stat().st_size,
     })["entry"])
 
@@ -65,7 +65,7 @@ def test_downloaded_minute_package_uses_official_session_dates_from_footer(data_
         assert "trading_date" not in parquet.schema_arrow.names
     entry = _activate(receiver, path)
     assert entry.info_hash == source.info_hash and entry.sparse and not entry.days
-    first = get_price(SYMBOL, DAYS[0], DAYS[0], frequency="1m", fields=["datetime"], dataset=DATASET, data_dir=receiver.root)
+    first = get_price(SYMBOL, DAYS[0], DAYS[0], scope=f"{DATASET}/1m", fields=["datetime"], data_dir=receiver.root)
     assert len(first) == 1 and first.datetime.iloc[0].date().isoformat() == "2026-11-12"
     assert first.attrs["selected_sources"] == {DAYS[0]: entry.info_hash}
     all_dates = fqdb.load(f"{DATASET}/1m", fields=["datetime"], data_dir=receiver.root)
@@ -122,12 +122,12 @@ def test_date_grouped_minute_parquet_preserves_source_days_in_description_and_qu
     assert descriptor["daily_rows"] == dict.fromkeys(DAYS, len(symbols))
     entry = store.active()[0][0]
     assert inspect_file(data_root, entry, schema)["quality"] == "verified"
-    frame = get_price(symbols, DAYS[0], DAYS[-1], frequency="1m", fields=["datetime"], dataset=DATASET, data_dir=store.root)
+    frame = get_price(symbols, DAYS[0], DAYS[-1], scope=f"{DATASET}/1m", fields=["datetime"], data_dir=store.root)
     assert len(frame) == 4
     assert frame.datetime.dt.date.astype(str).tolist() == ["2026-11-12", "2026-11-16"] * 2
 
     # The same canonical Parquet also carries sufficient source-day proof as a publication input.
-    imported = Publisher(store).publish(DATASET, "1m", path)
+    imported = Publisher(store).publish(f"{DATASET}/1m", path)
     assert [item["trading_date"] for item in imported["entries"]] == DAYS
 
 
@@ -143,7 +143,7 @@ def test_minute_data_without_valid_footer_is_never_inferred(data_root, metadata)
             writer.add_key_value_metadata({MINUTE_DAY_INDEX: metadata})
     entry = _activate(receiver, path)
     with pytest.raises(MissingDataError, match="trading-day row-group index|minute Parquet row group"):
-        get_price(SYMBOL, DAYS[0], DAYS[-1], frequency="1m", dataset=DATASET, data_dir=receiver.root)
-    audit = inspect_file(receiver.root, entry, receiver.dataset(DATASET))
+        get_price(SYMBOL, DAYS[0], DAYS[-1], scope=f"{DATASET}/1m", data_dir=receiver.root)
+    audit = inspect_file(receiver.root, entry, receiver.dataset(f"{DATASET}/1m"))
     assert "trading_days" not in audit
     assert audit["quality"] == ("invalid" if metadata else "pending")

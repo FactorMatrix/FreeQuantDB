@@ -81,11 +81,10 @@ public final class ForegroundTransfer {
             throws IOException, InterruptedException {
         try (var lock = root.lock()) {
             var body = new HashMap<String,Object>();
-            body.put("dataset",options.get("dataset"));
-            body.put("frequency",options.get("frequency"));
-            body.put("start",options.get("start_date"));
-            body.put("end",options.get("end_date"));
-            body.put("require_complete",strict);
+            body.put("scope", options.get("scope"));
+            body.put("start", options.get("start_date"));
+            body.put("end", options.get("end_date"));
+            body.put("require_complete", strict);
             var result = new LinkedHashMap<>((Map<String,Object>)asyncOperations.await(packagePlans.sdkEnqueue(Map.of(
                     "root",root.path(),"default_source",root.defaultSource(),"body",body))).get("value"));
             var ids = (List<String>)result.get("task_ids");
@@ -173,7 +172,7 @@ public final class ForegroundTransfer {
             queue.put("scheduler",scheduler);
             queue.put("owner",scheduler);
             for (String key : List.of("max_active","max_retries","retry_interval")) queue.put(key,settings.get(key));
-            subscriptions = subscriptionOwner.open(root.workerRoot(), scheduler);
+            subscriptions = subscriptionOwner.open(root.workerRoot(), scheduler, this::activeSession);
             JobHandler subscriptionHandler = new JobHandler() {
                 @Override public String kind() { return JobScheduler.Kind.subscription_check.name(); }
                 @Override public Object execute(JobContext context, Map<String, Object> payload) {
@@ -311,7 +310,10 @@ public final class ForegroundTransfer {
 
         synchronized Object configure(Map<String,Object> changes) {
             if (!Set.of("upload_limit","download_limit","connections_limit","peer_timeout","retry_interval",
-                    "max_active","max_retries","hot_set_size","legacy_rotation","network_profile","listen","discovery").containsAll(changes.keySet()))
+                    "max_active","max_retries","hot_set_size","legacy_rotation","network_profile","listen","discovery",
+                    "execution_mode","ssh_host","ssh_port","ssh_user","ssh_key_path","ssh_use_agent",
+                    "remote_root","worker_path","worker_java_path","io_concurrency",
+                    "upgrade_channel","auto_upgrade").containsAll(changes.keySet()))
                 throw new IllegalArgumentException("Unsupported live setting");
             updateConfiguration(changes);
             for (String key : List.of("max_active","max_retries","retry_interval")) queue.put(key,settings.get(key));

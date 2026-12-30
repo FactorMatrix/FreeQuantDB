@@ -1,24 +1,14 @@
-"""CLI handler for `fqdb update` (version check/upgrade with legacy --source catalog refresh)."""
+"""Unified software upgrade handler shared by `fqdb update` CLI and `fqdb.update()` SDK."""
 
 from __future__ import annotations
 
 import time
 
-from ..backend.spring import manage, wait_native_job
+from ..backend.spring import manage
 
 
-def handle_update(client, args, *, catalog_transfer):
-    # Preserve backwards compatibility: `fqdb update --source <mirror>` refreshes the magnet catalog.
-    if args.get("source"):
-        return catalog_transfer(client, {"source": args["source"]}, command="update")
-
-    check_only = bool(args.get("check"))
-    version = args.get("version")
-    channel = args.get("channel")
-    wait = bool(args.get("wait"))
-    # If the user ran bare `fqdb update` with no flags and a catalog is already configured,
-    # still check/upgrade only when explicitly requested via --check/--version/--channel/--wait,
-    # OR let `fqdb update` perform version check & upgrade when appropriate.
+def run_update(client, *, check=False, version=None, channel=None, wait=False):
+    """Check GitHub Releases or start a verified FreeQuantDB software upgrade."""
     client.config.check_available()
     endpoint = client.endpoint()
     settings = client.config.read()
@@ -26,7 +16,7 @@ def handle_update(client, args, *, catalog_transfer):
         settings = {**settings, "upgrade_channel": channel}
 
     if endpoint is not None:
-        if check_only:
+        if check:
             return client._post(endpoint, "upgrade_check", {}, timeout=30)
         payload = {}
         if version:
@@ -38,7 +28,7 @@ def handle_update(client, args, *, catalog_transfer):
             return _wait_for_upgrade(client)
         return result
 
-    if check_only:
+    if check:
         return manage("upgrade.check", {
             "root": str(client.config.root),
             "settings": settings,
@@ -54,6 +44,16 @@ def handle_update(client, args, *, catalog_transfer):
     if wait and result.get("started"):
         return _wait_for_upgrade(client)
     return result
+
+
+def handle_update(client, args):
+    return run_update(
+        client,
+        check=bool(args.get("check")),
+        version=args.get("version"),
+        channel=args.get("channel"),
+        wait=bool(args.get("wait")),
+    )
 
 
 def _wait_for_upgrade(client, timeout: float = 300.0):

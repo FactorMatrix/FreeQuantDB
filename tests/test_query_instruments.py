@@ -18,16 +18,17 @@ from test_magnet_web import _description, _index, _open
 
 
 def _suggestions(client, dataset, frequency):
-    response = client.get("/api/console/instruments", params={"dataset": dataset, "frequency": frequency})
-    assert response.status_code == 200, response.text
     from fqdb.backend.spring import wait_native_job
     from fqdb.catalog.magnet import default_catalog_source
     from fqdb.catalog.remote import source_root
 
+    # Measure direct scan count before the HTTP request populates the persistent cache.
     direct = wait_native_job("workbench.instruments", {
         "root": str(client.test_root), "readonly": True, "authorized": [],
         "primary": source_root(default_catalog_source()), "scope": f"{dataset}/{frequency}",
     })
+    response = client.get("/api/console/instruments", params={"scope": f"{dataset}/{frequency}"})
+    assert response.status_code == 200, response.text
     assert direct["value"] == response.json()
     client.scan_counts.append(direct["rowsScannedFiles"])
     return response.json()
@@ -44,13 +45,13 @@ def test_lists_complete_native_symbols_without_scanning_rows(data_root, monkeypa
         schema = market_schema(days=days, symbols=codes)
         owner.store.register(schema)
         frame = market_frame(days=days, symbols=codes)
-        published = Publisher(owner.store).publish(schema.id, "1d", frame)
+        published = Publisher(owner.store).publish(f"{schema.id}/1d", frame)
         (entry,) = published["entries"]
 
         scans = client.scan_counts
         assert _suggestions(client, schema.id, "1d") == {"symbols": codes}
         assert scans == [0]
-        default = client.get("/api/console/dataset", params={"dataset": schema.id, "frequency": "1d"})
+        default = client.get("/api/console/dataset", params={"scope": f"{schema.id}/1d"})
         assert default.json()["symbols"] == codes[:100]
 
         with database_connection(owner.store) as db:

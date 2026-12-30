@@ -2,6 +2,7 @@ package org.freequantdb.modules.storage.repository;
 
 import org.freequantdb.modules.catalog.model.InventoryRevisions;
 import org.freequantdb.modules.storage.api.InventoryWriteApi;
+import org.freequantdb.modules.storage.model.EntryContract;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -32,11 +33,8 @@ public class InventoryStorage implements InventoryWriteApi {
 
     private static Map<String, Object> evidence(Map<String, Object> entry) {
         var result = new LinkedHashMap<String, Object>();
-        Object kind = entry.get("period_kind");
-        Object day = "day".equals(kind) ? entry.get("trading_date") : kind + ":" + entry.get("period");
-        Object scope = entry.get("scope") instanceof String s && !s.isBlank() ? s : null;
-        result.put("id", entry.get("info_hash"));
-        result.put("key", scope != null ? List.of(scope, day) : key(entry));
+        result.put("id", EntryContract.storageId(entry));
+        result.put("key", key(entry));
         result.put("file", entry.get("file"));
         result.put("size", entry.get("size"));
         result.put("sparse", ((Number) entry.get("schema_version")).intValue() == 2);
@@ -46,26 +44,28 @@ public class InventoryStorage implements InventoryWriteApi {
         return result;
     }
 
+    private static void requireCanonicalEntry(Map<String, Object> entry) {
+        if (entry == null || !(entry.get("scope") instanceof String scope) || scope.isBlank()) {
+            throw new IllegalArgumentException("Inventory entry requires a canonical scope");
+        }
+        if (entry.containsKey("dataset") || entry.containsKey("frequency")) {
+            throw new IllegalArgumentException(
+                    "Inventory entry must use canonical scope without legacy dataset/frequency fields");
+        }
+    }
+
     @SuppressWarnings("unchecked")
     public Resolution resolve(Connection connection, Map<String, Object> incoming)
             throws SQLException, JsonProcessingException {
+        requireCanonicalEntry(incoming);
         var key = key(incoming);
-        String incomingScope = incoming.get("scope") instanceof String s && !s.isBlank() ? s : null;
         var partition = new ArrayList<Map<String, Object>>();
-        String querySql = incomingScope != null
-                ? "SELECT hash AS id,version AS slot,json_extract(body,'$.schema_version') AS schema_version,"
-                  + "json_extract(body,'$.version') AS version,json_extract(body,'$.published_version') AS published_version "
-                  + "FROM entries WHERE scope=? AND day=?"
-                : "SELECT hash AS id,version AS slot,json_extract(body,'$.schema_version') AS schema_version,"
-                  + "json_extract(body,'$.version') AS version,json_extract(body,'$.published_version') AS published_version "
-                  + "FROM entries WHERE dataset=? AND frequency=? AND day=?";
+        String querySql = "SELECT hash AS id,version AS slot,json_extract(body,'$.schema_version') AS schema_version,"
+                + "json_extract(body,'$.version') AS version,json_extract(body,'$.published_version') AS published_version "
+                + "FROM entries WHERE scope=? AND day=?";
         try (var statement = connection.prepareStatement(querySql)) {
-            if (incomingScope != null) {
-                statement.setString(1, incomingScope);
-                statement.setObject(2, key.get(2));
-            } else {
-                for (int i = 0; i < key.size(); i++) statement.setObject(i + 1, key.get(i));
-            }
+            statement.setObject(1, key.get(0));
+            statement.setObject(2, key.get(1));
             try (var rows = statement.executeQuery()) {
                 while (rows.next()) {
                     var row = new LinkedHashMap<String, Object>();
@@ -80,7 +80,7 @@ public class InventoryStorage implements InventoryWriteApi {
         }
         Map<String, Object> prior = null;
         try (var statement = connection.prepareStatement("SELECT body FROM entries WHERE hash=?")) {
-            statement.setObject(1, incoming.get("info_hash"));
+            statement.setObject(1, EntryContract.storageId(incoming));
             try (var rows = statement.executeQuery()) {
                 if (rows.next()) prior = mapper.readValue(rows.getString(1), new TypeReference<>() {});
             }
@@ -107,17 +107,17 @@ public class InventoryStorage implements InventoryWriteApi {
             throws SQLException, JsonProcessingException {
         var resolution = resolve(connection, incoming);
         var resolved = resolution.entry();
+        requireCanonicalEntry(resolved);
         var key = key(resolved);
-        if (!(resolved.get("scope") instanceof String scope) || scope.isBlank())
-            throw new IllegalArgumentException("Inventory entry requires a canonical scope");
         try (var statement = connection.prepareStatement(
-                "INSERT INTO entries(hash,dataset,frequency,day,version,body,scope) VALUES(?,?,?,?,?,?,?) "
-                + "ON CONFLICT(hash) DO UPDATE SET version=excluded.version, body=excluded.body, scope=excluded.scope")) {
-            statement.setObject(1, resolved.get("info_hash"));
-            for (int i = 0; i < key.size(); i++) statement.setObject(i + 2, key.get(i));
-            statement.setObject(5, resolution.slot());
-            statement.setString(6, mapper.writeValueAsString(resolved));
-            statement.setString(7, scope);
+                "INSERT INTO entries(hash,scope,day,version,body) VALUES(?,?,?,?,?) "
+                + "ON CONFLICT(hash) DO UPDATE SET scope=excluded.scope, day=excluded.day, "
+                + "version=excluded.version, body=excluded.body")) {
+            statement.setObject(1, EntryContract.storageId(resolved));
+            statement.setObject(2, key.get(0));
+            statement.setObject(3, key.get(1));
+            statement.setObject(4, resolution.slot());
+            statement.setString(5, mapper.writeValueAsString(resolved));
             statement.executeUpdate();
         }
         return resolved;

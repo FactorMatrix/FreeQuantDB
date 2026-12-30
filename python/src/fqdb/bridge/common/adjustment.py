@@ -32,19 +32,19 @@ def compute_cumulative_factor(
         return None
     # Start cumulative factor at 1.0 at the first valid observation where close > 0.
     cum = np.nan
+    last_close = np.nan
     for i in range(len(close)):
-        if i == 0:
-            if np.isfinite(close[i]) and close[i] > 0:
-                cum = 1.0
-                factors[i] = cum
-            continue
-        prev_day_close = close[i - 1]
+        cur_close = close[i]
+        cur_valid = np.isfinite(cur_close) and cur_close > 0
         if np.isnan(cum):
-            if np.isfinite(close[i]) and close[i] > 0:
+            if cur_valid:
                 cum = 1.0
                 factors[i] = cum
+                last_close = cur_close
             continue
-        if np.isfinite(prev_day_close) and prev_day_close > 0 and np.isfinite(prev_close[i]) and prev_close[i] > 0:
-            cum *= prev_day_close / prev_close[i]
-        factors[i] = cum
+        if np.isfinite(last_close) and last_close > 0 and np.isfinite(prev_close[i]) and prev_close[i] > 0:
+            cum *= last_close / prev_close[i]
+        if cur_valid:
+            factors[i] = cum
+            last_close = cur_close
     return pd.Series(factors, index=frame.index, dtype=np.float64)

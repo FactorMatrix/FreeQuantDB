@@ -24,6 +24,22 @@ public final class LocalFileEvidence {
 
     private LocalFileEvidence() {}
 
+    /**
+     * Compare two nanosecond modification timestamps allowing for SMB3/CIFS 100 ns FILETIME
+     * quantization (e.g. Linux ext4 1 ns precision vs Samba 100 ns truncation) while still
+     * rejecting any real file modification.
+     */
+    public static boolean sameMtime(long a, long b) {
+        if (a == b) return true;
+        if (a == Long.MIN_VALUE || b == Long.MIN_VALUE) return false;
+        return Math.abs(a - b) < 100L;
+    }
+
+    /** Null-safe variant of {@link #sameMtime(long, long)} for deserialized JSON/SQLite numbers. */
+    public static boolean sameMtimeValues(Object a, Object b) {
+        return a instanceof Number x && b instanceof Number y && sameMtime(x.longValue(), y.longValue());
+    }
+
     public static Path checked(Path root, String relative) throws IOException {
         if (relative.isEmpty() || relative.contains("\\") || relative.contains(":"))
             throw new IllegalArgumentException("无效的本地文件路径。");

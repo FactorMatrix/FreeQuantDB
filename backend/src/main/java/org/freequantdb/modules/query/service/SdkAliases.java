@@ -43,9 +43,9 @@ public final class SdkAliases {
     public SdkRequests.Window resolveRequest(Map<String,Object> args) {
         try {
             Path root = Path.of((String)args.get("root")).toRealPath();
-            String dataset = (String)args.get("dataset");
-            var alias = lookup(root, dataset);
-            String scope = alias == null ? dataset : alias.scope();
+            String raw = (String) args.get("scope");
+            var alias = lookup(root, raw);
+            String scope = alias == null ? raw : alias.scope();
             return SdkRequests.request(scope, (String)args.get("start"), (String)args.get("end"));
         } catch (IOException error) { throw new UncheckedIOException(error); }
     }
@@ -54,16 +54,10 @@ public final class SdkAliases {
     public String schemaId(Map<String,Object> args) {
         try {
             Path root = Path.of((String)args.get("root")).toRealPath();
-            String id = (String)args.get("dataset");
+            String id = (String) args.get("scope");
             var alias = lookup(root, id);
-            if (alias == null) return id;
-            return registered(root, alias.dataset(), alias.frequency()) ? alias.dataset() : alias.scope();
+            return alias == null ? id : alias.scope();
         } catch (IOException error) { throw new UncheckedIOException(error); }
-    }
-
-    private boolean registered(Path root, String id, String frequency) throws IOException {
-        var db = LocalFileEvidence.checked(root,".state/state/index.sqlite3");
-        return registry.isFrequencyDeclared(db.toString(), id, frequency);
     }
 
     private static Path aliasFile(Path root) throws IOException {
@@ -82,17 +76,17 @@ public final class SdkAliases {
         }
     }
 
-    @SuppressWarnings("unchecked")
     private Alias register(Path root, Path file, Map<String,Object> args) throws IOException {
         String name = SdkRequests.aliasName(args.get("name"));
         var guard = new WorkerRoot(root);
         var db = LocalFileEvidence.checked(root, ".state/state/index.sqlite3");
-        var schema = (Map<String,Object>) registry.registryDataset(Map.of("path", db.toString(), "id", args.get("dataset")));
-        var frequencies = new LinkedHashSet<>(catalog.frequencies(root,(String)args.get("dataset")));
-        if (schema != null && schema.get("frequencies") instanceof List<?> declared)
-            declared.forEach(f -> frequencies.add((String)f));
-        if (frequencies.isEmpty()) throw new IllegalArgumentException("Unregistered dataset: " + args.get("dataset"));
-        var target = SdkRequests.alias((String)args.get("dataset"), (String)args.get("frequency"), frequencies);
+        String validScope = org.freequantdb.modules.catalog.model.CatalogManifest.requireScope(args);
+        boolean existsInCatalog = catalog.hasIndex(root, validScope, null);
+        boolean existsInRegistry = registry.hasScope(db.toString(), validScope);
+        if (!existsInCatalog && !existsInRegistry) {
+            throw new IllegalArgumentException("Unregistered dataset scope: " + validScope);
+        }
+        var target = new Alias(validScope);
         try (var ignored = RootFileLock.acquire(LocalFileEvidence.checked(root, ".state/state/query-aliases.json.lock"))) {
             guard.checked();
             var aliases = read(file);

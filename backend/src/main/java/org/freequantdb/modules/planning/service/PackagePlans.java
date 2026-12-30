@@ -3,8 +3,10 @@ package org.freequantdb.modules.planning.service;
 import java.util.concurrent.CompletableFuture;
 
 import org.freequantdb.modules.query.service.LocalRangePlan;
+import org.freequantdb.modules.query.vo.MarketRegistryView;
 
 import org.freequantdb.common.jobs.AsyncOperations;
+import org.freequantdb.infrastructure.execution.ExecutionConfig;
 import org.freequantdb.infrastructure.sqlite.WorkerRoot;
 import org.freequantdb.modules.catalog.model.CatalogLocation;
 import org.freequantdb.modules.catalog.model.CatalogManifest;
@@ -19,6 +21,8 @@ import org.freequantdb.modules.download.api.DownloadTaskApi;
 import org.freequantdb.modules.download.service.DownloadManagement;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 import org.freequantdb.modules.storage.api.DatasetRegistryApi;
+import org.freequantdb.modules.storage.service.LocalArchiveAggregator;
+import org.freequantdb.modules.transfer.service.RedundantArchiveCleanup;
 
 import org.springframework.stereotype.Service;
 
@@ -37,14 +41,18 @@ public final class PackagePlans {
     private final DatasetRegistryApi registry;
     private final DownloadTaskApi tasks;
     private final LocalRangePlan ranges;
+    private final MarketRegistryView contracts;
     private final CatalogTransactions transactions;
     private final CatalogInspection inspection;
     private final LocalCatalogFiles files;
     private final AsyncOperations jobs;
+    private final LocalArchiveAggregator aggregator;
+    private final RedundantArchiveCleanup redundantCleanup;
 
     public PackagePlans(CatalogSources sources, DatasetManagement datasets, CatalogEnrollment enrollment, DownloadManagement downloads,
-                        DatasetRegistryApi registry, DownloadTaskApi tasks, LocalRangePlan ranges,
-                        CatalogInspection inspection, CatalogTransactions transactions, LocalCatalogFiles files, AsyncOperations jobs) {
+                        DatasetRegistryApi registry, DownloadTaskApi tasks, LocalRangePlan ranges, MarketRegistryView contracts,
+                        CatalogInspection inspection, CatalogTransactions transactions, LocalCatalogFiles files, AsyncOperations jobs,
+                        LocalArchiveAggregator aggregator, RedundantArchiveCleanup redundantCleanup) {
         this.sources = sources;
         this.datasets = datasets;
         this.enrollment = enrollment;
@@ -52,10 +60,13 @@ public final class PackagePlans {
         this.registry = registry;
         this.tasks = tasks;
         this.ranges = ranges;
+        this.contracts = contracts;
         this.transactions = transactions;
         this.inspection = inspection;
         this.files = files;
         this.jobs = jobs;
+        this.aggregator = aggregator;
+        this.redundantCleanup = redundantCleanup;
     }
 
     public CompletableFuture<Map<String,Object>> sdkEnqueue(Map<String,Object> args) {
@@ -134,7 +145,7 @@ public final class PackagePlans {
 
     private Map<String,Object> enqueueRange(WorkerRoot guard, String db, Map<String,Object> args) throws IOException {
         var body = (Map<String,Object>) args.get("body");
-        if (!Set.of("dataset","frequency","start","end","require_complete").containsAll(body.keySet()))
+        if (!Set.of("scope","start","end","require_complete").containsAll(body.keySet()))
             throw new IllegalArgumentException("Unexpected download parameters");
         var request = new HashMap<>(body);
         String source = (String)args.getOrDefault("default_source", CatalogLocation.defaultSource());
@@ -148,8 +159,26 @@ public final class PackagePlans {
                 request.put("refreshed",refreshed);
                 var plan = ranges.transferPlan(request);
                 if (plan instanceof LocalRangePlan.Ready ready) {
-                    var ids = tasks.enqueuePackages(guard,db,ready.packages(),false);
-                    return Map.of("task_ids",ids,"plan",ready.plan(),"status",ready.status());
+                    var filtered = aggregateBeforeDownload(
+                            guard.checked(), sessionId(args), execConfig(args), ready.packages());
+                    var ids = filtered.remaining().isEmpty()
+                            ? List.<String>of()
+                            : tasks.enqueuePackages(guard,db,filtered.remaining(),false);
+                    Map<String,Object> finalPlan = ready.plan();
+                    if (filtered.aggregatedCount() > 0
+                            && ranges.transferPlan(request) instanceof LocalRangePlan.Ready updated) {
+                        finalPlan = updated.plan();
+                    }
+                    var out = new LinkedHashMap<String,Object>();
+                    out.put("task_ids",ids);
+                    out.put("plan",finalPlan);
+                    out.put("status",ids.isEmpty()
+                            ? (filtered.aggregatedCount() > 0 ? "complete" : ready.status())
+                            : "queued");
+                    if (filtered.aggregatedCount() > 0) {
+                        out.put("aggregated_count", filtered.aggregatedCount());
+                    }
+                    return out;
                 }
                 if (refreshed) throw new IllegalStateException("Catalog refresh did not converge");
                 mirror = ((LocalRangePlan.Refresh)plan).source();
@@ -175,19 +204,10 @@ public final class PackagePlans {
 
     private Map<String,Object> plan(Context context, Map<String,Object> body) throws IOException {
         Path root = context.guard().checked();
-        var allowed = Set.of("scope","dataset","frequency","start_date","end_date","year","month","granularity","allow_daily_fallback");
+        var allowed = Set.of("scope","start_date","end_date","year","month","granularity","allow_daily_fallback");
         if (!allowed.containsAll(body.keySet())) throw new IllegalArgumentException("Unexpected plan parameters");
-        String scope;
-        if (body.get("scope") instanceof String s && !s.isBlank()) {
-            scope = CatalogManifest.validateScope(s);
-        } else {
-            var index = files.queryIndex(root,(String)context.args().get("primary"),body);
-            scope = CatalogManifest.requireScope(index);
-            if (index.get("frequency") != null && body.get("frequency") == null) body.put("frequency", index.get("frequency"));
-        }
+        String scope = CatalogManifest.requireScope(body);
         body.put("scope", scope);
-        if (body.get("dataset") == null) body.put("dataset", scope);
-        if (body.get("frequency") == null) body.put("frequency", "");
         var scan = context.scan("scope", scope);
         return preview(root, context.db(), body, inspection.inspect(scan));
     }
@@ -207,8 +227,79 @@ public final class PackagePlans {
 
     private Map<String,Object> submit(Context context, List<Map<String,Object>> items, boolean resume,
                                        String key, Map<String,Object> detail) throws IOException {
-        var ids = tasks.enqueueItems(context.guard(),context.db(),items,resume);
-        return Map.of(key, detail, "task_ids", ids, "status", ids.isEmpty() ? "complete" : "queued");
+        Path root = context.guard().checked();
+        String session = sessionId(context.args());
+        ExecutionConfig exec = execConfig(context.args());
+        int aggregatedCount = 0;
+        var remaining = new ArrayList<Map<String,Object>>(items.size());
+        for (var item : items) {
+            String action = (String) item.get("action");
+            var pack = item.get("package") instanceof Map<?, ?> m ? (Map<String, Object>) m : null;
+            if (pack != null && ("verify_or_download".equals(action) || "revision".equals(action))
+                    && isParentArchive(pack) && pack.get("path") instanceof String path) {
+                var outcome = aggregator.tryAggregatePackage(root, path, exec);
+                if (outcome.status() == LocalArchiveAggregator.Status.AGGREGATED
+                        || outcome.status() == LocalArchiveAggregator.Status.ALREADY_READY) {
+                    redundantCleanup.cleanupCoveredChildren(root, session, outcome.entry());
+                    if (outcome.status() == LocalArchiveAggregator.Status.AGGREGATED) {
+                        aggregatedCount++;
+                    }
+                    continue;
+                }
+                if (outcome.status() == LocalArchiveAggregator.Status.FALLBACK_DOWNLOAD
+                        || outcome.status() == LocalArchiveAggregator.Status.ERROR) {
+                    java.util.logging.Logger.getLogger(PackagePlans.class.getName()).fine(
+                            "Local aggregation fallback for " + path + ": " + outcome.status()
+                                    + " (" + outcome.reason() + ")");
+                }
+            }
+            remaining.add(item);
+        }
+        var ids = remaining.isEmpty() ? List.<String>of() : tasks.enqueueItems(context.guard(),context.db(),remaining,resume);
+        var out = new LinkedHashMap<String,Object>();
+        out.put(key, detail);
+        out.put("task_ids", ids);
+        out.put("status", ids.isEmpty() ? "complete" : "queued");
+        if (aggregatedCount > 0) out.put("aggregated_count", aggregatedCount);
+        return out;
+    }
+
+    private record FilteredPackages(List<Map<String,Object>> remaining, int aggregatedCount) {}
+
+    private FilteredPackages aggregateBeforeDownload(
+            Path root, String session, ExecutionConfig exec, List<Map<String,Object>> packages) throws IOException {
+        if (packages == null || packages.isEmpty()) return new FilteredPackages(List.of(), 0);
+        var remaining = new ArrayList<Map<String,Object>>(packages.size());
+        int aggregatedCount = 0;
+        for (var pack : packages) {
+            if (isParentArchive(pack) && pack.get("path") instanceof String path) {
+                var outcome = aggregator.tryAggregatePackage(root, path, exec);
+                if (outcome.status() == LocalArchiveAggregator.Status.AGGREGATED
+                        || outcome.status() == LocalArchiveAggregator.Status.ALREADY_READY) {
+                    redundantCleanup.cleanupCoveredChildren(root, session, outcome.entry());
+                    if (outcome.status() == LocalArchiveAggregator.Status.AGGREGATED) {
+                        aggregatedCount++;
+                    }
+                    continue;
+                }
+            }
+            remaining.add(pack);
+        }
+        return new FilteredPackages(remaining, aggregatedCount);
+    }
+
+    private static boolean isParentArchive(Map<String, Object> pack) {
+        Object kind = pack.get("period_kind");
+        if ("year".equals(kind) || "month".equals(kind)) return true;
+        return pack.get("period") instanceof String p && (p.length() == 4 || p.length() == 6);
+    }
+
+    private static String sessionId(Map<String, Object> args) {
+        return args.get("session") instanceof String s && !s.isBlank() ? s : null;
+    }
+
+    private static ExecutionConfig execConfig(Map<String, Object> args) {
+        return args.get("execution_config") instanceof ExecutionConfig cfg ? cfg : null;
     }
 
     private List<Map<String,Object>> items(Path root, String db, List<Map<String,Object>> packages) throws IOException {
@@ -237,9 +328,7 @@ public final class PackagePlans {
     private Map<String,Object> preview(Path root, String db, Map<String,Object> body, Map<String,Object> snapshot)
             throws IOException {
         var bounds = ScopeBounds.resolve(body);
-        String dataset = (String)body.get("dataset"), frequency = (String)body.get("frequency");
-        String scope = body.get("scope") instanceof String s && !s.isBlank()
-                ? s : (frequency == null || frequency.isEmpty() ? dataset : dataset + "/" + frequency);
+        String scope = CatalogManifest.requireScope(body);
         var candidates = candidates(scope,bounds,snapshot,false);
         var packages = candidates.packages();
         var selection = periods(body,bounds,packages);
@@ -247,14 +336,11 @@ public final class PackagePlans {
         for (int i : selection.positions()) selected.add(packages.get(i));
         var items = items(root, db, selected);
         var index = candidates.index();
-        var schema = (Map<String,Object>)registry.registryDataset(Map.of("path",db,"id",dataset));
-        var contract = index.isEmpty() ? null : ranges.contract(schema,frequency,index);
+        var contract = index.isEmpty() ? null : contracts.resolveScope(Path.of(db), scope, index);
         var kinds = new TreeSet<String>();
         packages.forEach(pkg -> kinds.add((String)pkg.get("period_kind")));
         var plan = new LinkedHashMap<String,Object>();
         plan.put("scope",scope);
-        plan.put("dataset",dataset);
-        plan.put("frequency",frequency);
         plan.put("start_date",bounds.first());
         plan.put("end_date",bounds.last());
         plan.put("items",items);

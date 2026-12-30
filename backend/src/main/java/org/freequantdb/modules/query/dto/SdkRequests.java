@@ -24,8 +24,8 @@ public class SdkRequests {
 
     @SdkOperation("sdk.alias")
     public Object sdkAlias(Map<String, Object> a) {
-        return alias((String)a.get("dataset"), (String)a.get("frequency"),
-                a.get("frequencies") instanceof Collection<?> frequencies ? frequencies : null);
+        String scope = CatalogManifest.requireScope(a);
+        return new Alias(scope);
     }
 
     private static Object options(Map<String, Object> a) {
@@ -46,7 +46,7 @@ public class SdkRequests {
                         "timeout must be a nonnegative number of seconds or None");
         }
         return Map.of(
-                "lookupAlias", a.get("dataset") instanceof String name && !name.contains("/"));
+                "lookupAlias", a.get("scope") instanceof String name && !name.contains("/"));
     }
 
     public static String aliasName(Object value) {
@@ -55,29 +55,20 @@ public class SdkRequests {
         return name;
     }
 
-    public record Alias(String dataset, String frequency) {
-        public String scope() { return frequency == null || frequency.isEmpty() ? dataset : dataset + "/" + frequency; }
+    public record Alias(String scope) {
+        @com.fasterxml.jackson.annotation.JsonCreator
+        public static Alias fromJson(@com.fasterxml.jackson.annotation.JsonProperty("scope") String scope) {
+            if (scope != null && !scope.isBlank()) return new Alias(CatalogManifest.validateScope(scope));
+            throw new IllegalArgumentException("Alias requires a valid scope");
+        }
     }
 
-    public static Alias alias(String dataset, String frequency, Collection<?> frequencies) {
-        if (frequency == null || frequencies != null && !frequencies.contains(frequency))
-            throw new IllegalArgumentException("Alias frequency is not declared by its dataset");
-        CatalogManifest.validateScope(frequency.isEmpty() ? dataset : dataset + "/" + frequency);
-        return new Alias(dataset, frequency);
-    }
-
-    public record Window(String dataset, String frequency, String start, String end) {
-        public String scope() { return frequency == null || frequency.isEmpty() ? dataset : dataset + "/" + frequency; }
-    }
+    public record Window(String scope, String start, String end) {}
 
     public static Window request(String scope, String start, String end) {
         String valid = CatalogManifest.validateScope(scope);
         QuerySelection.checkBounds(start, end);
-        String[] parts = valid.split("/", -1);
-        if (parts.length == 4) {
-            return new Window(String.join("/", parts[0], parts[1], parts[2]), parts[3], start, end);
-        }
-        return new Window(valid, "", start, end);
+        return new Window(valid, start, end);
     }
 
     public static String transferError(Map<String,Object> transfer, String scope) {

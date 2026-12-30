@@ -1,21 +1,24 @@
 """FQDB: one package for data, BitTorrent and the local workbench."""
 
-__version__ = "0.2.8"
+__version__ = "0.2.9"
+PROTOCOL_VERSION = 2
 from fqdb.api import (
     add_source,
     check,
     datasets,
     get_price,
+    get_schema,
     init,
     register_dataset,
     repair,
+    settings,
     subscribe,
     sync,
     tasks,
     update,
 )
 from . import catalog, jobs, peers, provider, query, sources, web
-from .query import download, load
+from .query import download, load, register_alias
 from .startup import start_on_import as _start_on_import
 
 
@@ -28,6 +31,8 @@ __all__ = [
     "load",
     "query",
     "get_price",
+    "get_schema",
+    "register_alias",
     "check",
     "repair",
     "catalog",
@@ -38,6 +43,7 @@ __all__ = [
     "web",
     "subscribe",
     "register_dataset",
+    "settings",
     "add_source",
     "datasets",
     "tasks",

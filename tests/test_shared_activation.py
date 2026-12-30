@@ -111,7 +111,7 @@ def test_cli_saves_root_and_concurrent_python_imports_share_the_detached_worker(
         endpoint = wait_for(client.endpoint)
         for status in concurrent_imports(wrong_cwd):
             assert status["data_dir"] == str(selected) and status["pid"] == endpoint["pid"]
-            assert status["limit"] == status["priority"]["global_upload_limit"] == 500_000
+            assert status["limit"] == status["priority"]["global_upload_limit"] == 0
         assert run_cli("service", "status")["url"] == endpoint["url"]
 
         seeded = publisher.entries()[0].info_hash
@@ -183,7 +183,7 @@ def test_import_keeps_custom_limit_priority_and_saved_sharing_pause(empty_data_r
         client.call("source", {"source": str(mirror(root))})
         client.call("subscribe", {})
         initial = inspect_import(root=root)
-        assert initial["provider"] and initial["limit"] == 500_000
+        assert initial["provider"] and initial["limit"] == 0
         wait_for(lambda: subscription(client)["body"].get("last_check"))
         code = """
 assert fqdb.provider.start(upload_limit=319_000)["provider"]
@@ -227,8 +227,7 @@ def test_import_alone_runs_scheduled_subscriptions_and_seeds_original_magnet_aft
         receiver.call(
             "subscribe",
             {
-                "dataset": schema.id,
-                "frequency": "1d",
+                "scope": f"{schema.id}/1d",
                 "download": True,
                 "interval": 10,
                 "start_date": DAYS[1],

@@ -51,7 +51,7 @@ def build(client, *, missing_file=False):
     store.register(schema)
     source = client.config.root / ".state/imports/SYNTHETIC-seeding.csv"
     market_frame(days=days, symbols=symbols).to_csv(source, index=False)
-    result = Publisher(store).publish(schema.id, "1d", source)
+    result = Publisher(store).publish(f"{schema.id}/1d", source)
     entry = Entry(**result["entries"][0])
     if missing_file:
         safe_path(client.config.root, entry.file).unlink()
@@ -174,9 +174,9 @@ def check_daily_schedule(page, client, evidence):
 
     # A second frequency on the same dataset preserves all of its original CLI options.
     schema = market_schema(days=["2025-03-03"])
-    client.call("register", schema.to_dict())
+    client.call("register", schema.to_scope_dicts()[minute_id])
     saved = {
-        "dataset": schema.id, "frequency": "1m", "download": False, "enabled": False,
+        "scope": minute_id, "download": False, "enabled": False,
         "year": 2025, "month": 3, "granularity": "month", "allow_daily_fallback": True,
         "source": mirror, "interval": 7200, "start_date": "2025-03-01",
     }
@@ -272,6 +272,7 @@ def main():
                 page.goto(endpoint["url"] + "/?session=" + session["session_id"] + "#/datasets")
                 expect(page.locator("#catalog-schedule")).to_have_count(0)
                 expect(page.locator("#provider-state")).to_have_count(0)
+                expect(page.locator("#sharing-onboarding")).to_have_count(0)
                 assert runtime_reads == []
                 if name == "ready":
                     page.screenshot(path=str(evidence / "datasets.png"), full_page=True)

@@ -14,6 +14,7 @@ import org.freequantdb.modules.storage.model.EntryContract;
 import org.freequantdb.modules.catalog.model.InventoryRevisions;
 import org.freequantdb.modules.market.service.MarketDefinitions;
 import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
+import org.freequantdb.modules.storage.api.DatasetRegistryApi;
 import org.freequantdb.modules.storage.repository.InventoryQueryStorage;
 import org.freequantdb.modules.storage.repository.InventoryStorage;
 import org.freequantdb.modules.storage.repository.InventoryVerificationStorage;
@@ -45,10 +46,12 @@ public class SnapshotFiles {
     private final LocalRemovalFiles removals;
     private final ObjectMapper mapper;
     private final MarketDefinitions definitions;
+    private final DatasetRegistryApi registry;
 
     public SnapshotFiles(AsyncOperations jobs, InventoryQueryStorage queries, InventoryVerificationStorage inventory,
                          InventoryStorage versions,
-                         InventoryRevisions revisions, LocalRemovalFiles removals, ObjectMapper mapper, MarketDefinitions definitions) {
+                         InventoryRevisions revisions, LocalRemovalFiles removals, ObjectMapper mapper,
+                         MarketDefinitions definitions, DatasetRegistryApi registry) {
         this.jobs = jobs;
         this.queries = queries;
         this.inventory = inventory;
@@ -57,6 +60,15 @@ public class SnapshotFiles {
         this.removals = removals;
         this.mapper = mapper;
         this.definitions = definitions;
+        this.registry = registry;
+    }
+
+    private void validateEntry(Path root, Map<String, Object> entry) throws IOException {
+        String scope = CatalogManifest.requireScope(entry);
+        boolean supported = Integer.valueOf(2).equals(entry.get("schema_version"))
+                || definitions.supportsScope(scope)
+                || registry.hasScope(database(root), scope);
+        EntryContract.validate(entry, supported);
     }
 
     @SdkOperation("snapshot.stage")
@@ -135,8 +147,10 @@ public class SnapshotFiles {
         body.put("new", entry);
         body.put("bt_transfer", btSource != null);
         FileOperations.writeAtomic(journal, mapper.writeValueAsBytes(body), false);
+        boolean skipVisibleRelink = btSource != null && Files.isRegularFile(visible, LinkOption.NOFOLLOW_LINKS)
+                && Files.isSameFile(visible, btSource) && Files.mismatch(source, visible) == -1L;
         try {
-            if (!Files.isRegularFile(visible, LinkOption.NOFOLLOW_LINKS) || !Files.isSameFile(source, visible)) {
+            if (!skipVisibleRelink && (!Files.isRegularFile(visible, LinkOption.NOFOLLOW_LINKS) || !Files.isSameFile(source, visible))) {
                 FileOperations.atomicLink(source, visible, btSource == null);
             }
             if (!record(root, entry, visible, verification, true, verifiedSha256)) {
@@ -161,7 +175,7 @@ public class SnapshotFiles {
 
     /** Keep the prior active revision and its visible file if publishing the new descriptor fails. */
     public Map<String,Object> commitPublication(Path root, Map<String,Object> incoming, boolean register, Receipt receipt) throws IOException {
-        EntryContract.validate(incoming, definitions, database(root));
+        validateEntry(root, incoming);
         try (var ignored = RootFileLock.acquire(LocalFileEvidence.checked(root, ".state/state/market-publish.lock"))) {
             var previous = active(root, incoming);
             var database = database(root);
@@ -225,6 +239,59 @@ public class SnapshotFiles {
         }
     }
 
+    /**
+     * Register and activate a package in SQLite ONLY after its visible file, immutable snapshot,
+     * and optional {@code .btmeta} have already been cryptographically verified and atomically
+     * materialized on the data host (local or remote). Performs zero data-directory I/O.
+     */
+    public Map<String, Object> commitDataSideAdopted(
+            Path root,
+            Map<String, Object> incoming,
+            long size,
+            long mtimeNs,
+            String verification,
+            String verifiedSha256) throws IOException {
+        validateEntry(root, incoming);
+        if (size <= 0) {
+            throw new IllegalArgumentException("Adopted package size must be positive");
+        }
+        try (var ignored = RootFileLock.acquire(LocalFileEvidence.checked(root, ".state/state/market-publish.lock"))) {
+            String database = database(root);
+            var entry = entry(SqliteAccess.transaction(
+                    database, true, connection -> versions.resolve(connection, incoming).entry()));
+            if (entry.get("size") instanceof Number expected && expected.longValue() != size) {
+                throw new IllegalArgumentException("Local package length disagrees with verified metadata");
+            }
+            var sized = new LinkedHashMap<>(entry);
+            if (sized.get("size") == null) {
+                sized.put("size", size <= Integer.MAX_VALUE ? (Object) (int) size : Long.valueOf(size));
+            }
+            var registered = entry(SqliteAccess.transaction(
+                    database, false, connection -> versions.write(connection, sized)));
+            var previous = active(root, registered);
+            boolean activate = previous == null
+                    || InventoryRevisions.compare(rank(previous), rank(registered)) <= 0;
+            String method = verification != null && !verification.isBlank() ? verification : "full";
+            record(root, registered, Map.of("size", size, "mtime_ns", mtimeNs), method, activate, verifiedSha256);
+            return registered;
+        }
+    }
+
+    /**
+     * Update SQLite {@code verified}/{@code active} evidence after an audit check whose files were
+     * verified on the data host (local or remote). Performs zero data-directory I/O.
+     */
+    public boolean recordDataSideAudit(Path root, Map<String, Object> entry, long size, long mtimeNs)
+            throws IOException {
+        try (var ignored = RootFileLock.acquire(LocalFileEvidence.checked(root, ".state/state/market-publish.lock"))) {
+            String db = database(root);
+            Object currentActive = queries.inventoryActiveHash(
+                    Map.of("path", db, "key", InventoryStorage.key(entry)));
+            boolean activate = identity(entry).equals(currentActive) || currentActive == null;
+            return record(root, entry, Map.of("size", size, "mtime_ns", mtimeNs), "full", activate, null);
+        }
+    }
+
     private String journalName(Map<String, Object> entry) throws IOException {
         // These three identifiers use the ASCII scope and period grammar. Existing journals use
         // the JSON array form with one space after each comma.
@@ -247,7 +314,7 @@ public class SnapshotFiles {
     }
 
     private Map<String, Object> acceptVerifiedLocal(Path root, Map<String, Object> incoming, Map<String, Object> args) throws IOException {
-        EntryContract.validate(incoming, definitions, database(root));
+        validateEntry(root, incoming);
         boolean hasMagnet = !Boolean.FALSE.equals(args.get("has_magnet"));
         Path source = Path.of((String) args.get("source")).toAbsolutePath();
         String name = visible(root, incoming).getFileName().toString();
@@ -396,7 +463,7 @@ public class SnapshotFiles {
     private Map<String, Object> active(Path root, Map<String, Object> entry) throws IOException {
         var key = InventoryStorage.key(entry);
         var rows = (List<?>) queries.inventoryActive(Map.of("path", database(root),
-                "scope", CatalogManifest.requireScope(entry), "day", key.get(2)));
+                "scope", key.get(0), "day", key.get(1)));
         if (rows.isEmpty()) return null;
         String body = (String) ((Map<?, ?>) rows.get(0)).get("body");
         return mapper.readValue(body, new TypeReference<>() {});
@@ -425,6 +492,19 @@ public class SnapshotFiles {
         return LocalFileEvidence.checked(root, canonicalName(entry));
     }
 
+    /** Pure-string relative path helpers (zero filesystem syscalls on SMB mounts). */
+    public static String relativeImmutable(Map<String, Object> entry) {
+        return historyName(entry);
+    }
+
+    public static String relativeMetadata(Map<String, Object> entry) {
+        return historyName(entry) + ".btmeta";
+    }
+
+    public static String relativeVisible(Map<String, Object> entry) {
+        return canonicalName(entry);
+    }
+
     private static String historyName(Map<String, Object> entry) {
         String file = canonicalName(entry);
         return ".state/history/" + identity(entry) + "/" + file.substring(file.lastIndexOf('/') + 1);
@@ -440,9 +520,10 @@ public class SnapshotFiles {
     }
 
     private static String identity(Map<String, Object> entry) {
-        if (!(entry.get("info_hash") instanceof String hash) || !hash.matches("[a-f0-9]{40}"))
+        String id = EntryContract.storageId(entry);
+        if (!EntryContract.isValidStorageIdentity(id))
             throw new IllegalArgumentException("Invalid immutable snapshot identity");
-        return hash;
+        return id;
     }
 
     private static Path journal(Path root, String name) throws IOException {

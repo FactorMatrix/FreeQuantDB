@@ -51,10 +51,10 @@ public class PublicationSources {
 
     Map<String,Object> plan(Path root, Path database, Map<String,Map<String,Object>> entries,
                                     Map<String,Object> args) throws IOException {
-        String dataset = (String)args.get("dataset"), frequency = (String)args.get("frequency");
-        var active = inventory.calendar(database, dataset, frequency, List.of()).files();
+        String scope = CatalogManifest.requireScope(args);
+        var active = inventory.calendarByScope(database, scope, List.of()).files();
         var context = new HashMap<>(args);
-        try { context.put("index", files.rawIndex(root, LocalCatalogFiles.indexPath(dataset + "/" + frequency))); }
+        try { context.put("index", files.rawIndex(root, LocalCatalogFiles.indexPath(scope))); }
         catch (NoSuchFileException absent) { context.put("index", Map.of()); }
         var facts = new ArrayList<Map<String,Object>>();
         entries.forEach((id, entry) -> facts.add(Map.of("id", id, "period", entry.get("period"),
@@ -90,7 +90,8 @@ public class PublicationSources {
                     try {
                         Path path = LocalFileEvidence.readable(root, file);
                         var stamp = LocalFileEvidence.stamp(path);
-                        valid = stamp != null && stamp.get(2).longValue() == state.size() && stamp.get(3).longValue() == state.modified()
+                        valid = stamp != null && stamp.get(2).longValue() == state.size()
+                                && LocalFileEvidence.sameMtime(stamp.get(3).longValue(), state.modified())
                                 && HexFormat.of().formatHex(FileOperations.digest(path)).equals(entry.get("sha256"))
                                 && stamp.equals(LocalFileEvidence.stamp(path));
                     } catch (NoSuchFileException missing) { valid = false; }

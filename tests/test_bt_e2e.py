@@ -54,8 +54,8 @@ def prepare_publisher(client, data=None):
     store.register(sample_schema())
     path = client.config.root / ".state/imports/SYNTHETIC.csv"
     (sample_frame() if data is None else data).to_csv(path, index=False)
-    result = Publisher(store).publish("cn/stock/base", "1d", path)
-    client.call("provider_start", {"datasets": ["cn/stock/base/1d"]})
+    result = Publisher(store).publish("cn/stock/base/1d", path)
+    client.call("provider_start", {"scopes": ["cn/stock/base/1d"]})
     until(lambda: len(client.get("/api/status")["transfers"]) == len(result["entries"]))
     return result
 
@@ -85,7 +85,7 @@ def test_resume_after_process_shutdown_and_pause_cancel(nodes):
     a.call("settings", {"upload_limit": 128 * 1024})
     b.call("source", {"source": str(mirror(a.config.root))})
     connect(b, a)
-    scope = {"dataset": "cn/stock/base", "frequency": "1d", "start_date": DAYS[0], "end_date": DAYS[0]}
+    scope = {"scope": "cn/stock/base/1d", "start_date": DAYS[0], "end_date": DAYS[0]}
     result = b.call("sync", scope)
     identity = result["task_ids"][0]
     until(
@@ -115,7 +115,7 @@ def test_trusted_bytes_can_still_contain_invalid_market_records(nodes):
     from fqdb.schema.market import arrow_schema
 
     a, b = nodes
-    good = Entry(**prepare_publisher(a)["entries"][0])
+    good = Entry.from_dict(prepare_publisher(a)["entries"][0])
     data = sample_frame(days=[DAYS[0]])
     data.loc[0, "high"] = -1
     directory = a.config.root / ".state/staging/SYNTHETIC-invalid-release"
@@ -164,7 +164,7 @@ def test_trusted_bytes_can_still_contain_invalid_market_records(nodes):
     result = b.wait(
         b.call(
             "sync",
-            {"dataset": "cn/stock/base", "frequency": "1d", "start_date": DAYS[0], "end_date": DAYS[0]},
+            {"scope": "cn/stock/base/1d", "start_date": DAYS[0], "end_date": DAYS[0]},
         ),
         30,
     )
@@ -174,8 +174,7 @@ def test_trusted_bytes_can_still_contain_invalid_market_records(nodes):
     report = b.call(
         "check",
         {
-            "dataset": "cn/stock/base",
-            "frequency": "1d",
+            "scope": "cn/stock/base/1d",
             "start_date": DAYS[0],
             "end_date": DAYS[0],
             "deep": True,
@@ -192,12 +191,12 @@ def test_public_catalog_download_activates_verified_bytes(nodes, data_root):
     from fqdb.publish.catalog import export_public_catalog
 
     producer, consumer = nodes
-    entry = Entry(**prepare_publisher(producer)["entries"][0])
+    entry = Entry.from_dict(prepare_publisher(producer)["entries"][0])
     source = data_root / "SYNTHETIC-PUBLIC"
     export_public_catalog(Store(producer.config.root), source, period=entry.period)
     consumer.call("source", {"source": str(source)})
     connect(consumer, producer)
-    scope = {"dataset": entry.dataset, "frequency": entry.frequency,
+    scope = {"scope": entry.scope,
              "start_date": entry.trading_date, "end_date": entry.trading_date}
     planned = consumer.call("sync", scope)
     assert planned["task_ids"] == [entry.info_hash]
@@ -212,7 +211,7 @@ def test_public_catalog_download_activates_verified_bytes(nodes, data_root):
     checked = consumer.call("check", scope | {"deep": True})
     report, = checked["files"]
     assert report["bt_pieces"] == "verified" and checked["summary"]["anomalies"] == 0
-    consumer.call("provider_start", {"datasets": [f"{entry.dataset}/{entry.frequency}"]})
+    consumer.call("provider_start", {"scopes": [entry.scope]})
     until(lambda: any(t["seeding"] for t in consumer.get("/api/status")["transfers"]))
     assert consumer.get("/api/status")["provider"]
     assert not consumer.call("provider_stop")["provider"]

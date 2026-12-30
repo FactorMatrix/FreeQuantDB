@@ -93,15 +93,52 @@ public class LocalCatalogFiles {
         });
     }
 
-    /** Resolve a publisher-defined frequency only when the dataset has one unambiguous declaration. */
-    public List<String> frequencies(Path root, String dataset) throws IOException {
-        CatalogManifest.validateDataset(dataset);
-        var base = LocalFileEvidence.checked(root,"catalog/" + dataset);
-        if (Files.notExists(base)) return List.of();
-        try (var entries = Files.list(base)) {
-            return entries.filter(entry -> Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)
-                            && Files.isRegularFile(entry.resolve("index.json"),LinkOption.NOFOLLOW_LINKS))
-                    .map(entry -> entry.getFileName().toString()).sorted().toList();
+    /**
+     * Recursively discover all dataset scopes (relative paths containing a valid dataset
+     * {@code index.json}) at or beneath {@code prefix}, respecting
+     * {@link CatalogManifest#MAX_SCOPE_DEPTH} and never following symbolic links.
+     * Distinguishes dataset directories from archive partition directories by actual
+     * Catalog structure rather than skipping numeric directory names.
+     */
+    public List<String> descendantScopes(Path root, String prefix) throws IOException {
+        String baseScope = CatalogManifest.validateScope(prefix);
+        Path base = LocalFileEvidence.checked(root, "catalog/" + baseScope);
+        if (!Files.isDirectory(base, LinkOption.NOFOLLOW_LINKS)) return List.of();
+        var found = new ArrayList<String>();
+        int startDepth = baseScope.split("/", -1).length;
+        collectScopes(root, base, baseScope, startDepth, found);
+        Collections.sort(found);
+        return List.copyOf(found);
+    }
+
+    private void collectScopes(Path root, Path dir, String currentScope, int depth, List<String> out) throws IOException {
+        Path idx = dir.resolve("index.json");
+        if (Files.isRegularFile(idx, LinkOption.NOFOLLOW_LINKS) && isValidDatasetIndex(root, currentScope)) {
+            out.add(currentScope);
+        }
+        if (depth >= CatalogManifest.MAX_SCOPE_DEPTH) return;
+        try (var stream = Files.list(dir)) {
+            for (Path entry : stream.toList()) {
+                if (!Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)) continue;
+                String name = entry.getFileName().toString();
+                String nextScope = currentScope + "/" + name;
+                try {
+                    CatalogManifest.validateScope(nextScope);
+                } catch (IllegalArgumentException ignored) {
+                    continue;
+                }
+                LocalFileEvidence.checked(root, "catalog/" + nextScope);
+                collectScopes(root, entry, nextScope, depth + 1, out);
+            }
+        }
+    }
+
+    private boolean isValidDatasetIndex(Path root, String scope) {
+        try {
+            rawIndex(root, indexPath(scope));
+            return true;
+        } catch (IOException | IllegalArgumentException invalid) {
+            return false;
         }
     }
 
@@ -110,20 +147,13 @@ public class LocalCatalogFiles {
     }
 
     public Map<String,Object> queryIndex(Path root,String primary,Map<String,Object> args) throws IOException {
-        if (args.get("scope") instanceof String scope && !scope.isBlank()) {
-            var row = index(root, indexPath(scope), primary);
-            if (row == null) throw new IllegalArgumentException("数据集目录中没有 " + scope);
-            return row;
+        String scope = CatalogManifest.scopeOf(args);
+        if (scope == null || scope.isBlank()) {
+            throw new IllegalArgumentException("请指定完整的数据集 scope。");
         }
-        if (args.get("dataset") instanceof String dataset && !dataset.isBlank()) {
-            var direct = index(root, indexPath(dataset), primary);
-            if (direct != null && (args.get("frequency") == null || "".equals(args.get("frequency")))) return direct;
-        }
-        var all = indexes(root,primary,new ArrayList<>());
-        var options = new HashMap<>(args);
-        options.put("indexes",all);
-        var selected = policy.catalogResolve(options);
-        return all.stream().filter(row -> selected.equals(row.get("scope"))).findFirst().orElseThrow();
+        var row = index(root, indexPath(scope), primary);
+        if (row == null) throw new IllegalArgumentException("数据集目录中没有 " + scope);
+        return row;
     }
 
     private record Stamp(Object identity, Object modified, Object changed) {}
@@ -206,9 +236,14 @@ public class LocalCatalogFiles {
             var record = object(synced, path);
             if (record.get("catalog_labels") instanceof Map<?, ?> seen) {
                 var normalized = CatalogManifest.resolveStoredLabels(seen);
-                if (!normalized.isEmpty()) labels.put(path, normalized);
-            } else if (record.containsKey("catalog_labels") || record.get("source") == null || Objects.equals(primary, record.get("source")))
+                if (!normalized.isEmpty()) {
+                    labels.put(path, normalized);
+                } else if (primary != null && Objects.equals(primary, record.get("source"))) {
+                    locals.add(row);
+                }
+            } else if (record.get("source") == null || Objects.equals(primary, record.get("source"))) {
                 locals.add(row);
+            }
         }
         if (!locals.isEmpty()) {
             var defaults = optional(root, "catalog/labels.json");
@@ -296,7 +331,19 @@ public class LocalCatalogFiles {
                     .filter(rel -> {
                         if (validScope == null || !suffix.equals(".parquet.json")) return true;
                         try {
-                            return validScope.equals(CatalogManifest.scopeOfPackage(rel));
+                            if (!validScope.equals(CatalogManifest.scopeOfPackage(rel))) return false;
+                            // Ensure no intermediate archive directory between validScope and the package
+                            // declares its own dataset index.json (child dataset boundary).
+                            String tail = rel.substring(validScope.length() + 1);
+                            int slash = tail.indexOf('/');
+                            while (slash > 0) {
+                                String childDir = validScope + "/" + tail.substring(0, slash);
+                                if (Files.isRegularFile(catalog.resolve(childDir + "/index.json"), LinkOption.NOFOLLOW_LINKS)) {
+                                    return false;
+                                }
+                                slash = tail.indexOf('/', slash + 1);
+                            }
+                            return true;
                         } catch (IllegalArgumentException invalid) {
                             return false;
                         }

@@ -32,7 +32,7 @@ def main():
     source = root / ".state/imports/SYNTHETIC-scale.csv"
     sample_frame(days=days).to_csv(source, index=False)
     begin = time.perf_counter()
-    result = Publisher(store).publish(schema.id, "1d", source)
+    result = Publisher(store).publish(f"{schema.id}/1d", source)
     publish_seconds = time.perf_counter() - begin
     begin = time.perf_counter()
     query = get_price(

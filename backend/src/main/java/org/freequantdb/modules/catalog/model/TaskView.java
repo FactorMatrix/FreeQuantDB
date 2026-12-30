@@ -15,7 +15,8 @@ public final class TaskView {
         var row = new LinkedHashMap<String, Object>();
         for (String field : List.of("id", "status", "reason", "progress", "attempts", "updated_at", "metrics", "kind", "origin"))
             row.put(field, facts.get(field));
-        for (String field : List.of("dataset", "frequency", "version")) row.put(field, entry.get(field));
+        row.put("scope", entry.get("scope"));
+        row.put("version", entry.get("version"));
         Object date = entry.get("trading_date");
         row.put("date", date);
         row.put("period_kind", entry.containsKey("period_kind") ? entry.get("period_kind") : "day");

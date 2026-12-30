@@ -5,7 +5,7 @@ main() {
     install_dir=""
     requested_version=""
     check_only=0
-    version="0.2.8"
+    version="0.2.9"
     default_version="$version"
     compose_sha256="ae5bf5899a79ef07cac7ee61b27fb4500252a5d2f9283d3856d004205023d6b0"
 
@@ -248,6 +248,7 @@ main() {
         printf 'FreeQuantDB 已升级至 %s。数据、配置和订阅均已保留。\n' "$target_image"
     else
         printf 'FreeQuantDB 已启动。请打开下方的管理地址。\n'
+        printf '提示：已默认开启后台 P2P 共享且默认不限速上传（持续做种会消耗上行流量），可在网页「下载管理 → 共享与限速」或运行 fqdb provider stop / fqdb settings --upload-limit 调整。\n'
     fi
     "${compose[@]}" exec -T fqdb fqdb gateway --url-only </dev/null
 }

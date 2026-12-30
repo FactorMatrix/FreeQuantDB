@@ -33,9 +33,10 @@ def quality_contract(dataset):
 
 
 def _request(path, entry, schema):
+    payload = schema.to_scope_dicts().get(entry.scope, schema.to_dict())
     return manage("file_quality.request", {
-        "path": str(path), "schema": schema.to_dict(), "entry": entry.to_dict(), "plugins": list(RULES),
-        "contract": quality_contract(entry.dataset),
+        "path": str(path), "schema": payload, "entry": entry.to_dict(), "plugins": list(RULES),
+        "contract": quality_contract(schema.id),
     })
 
 

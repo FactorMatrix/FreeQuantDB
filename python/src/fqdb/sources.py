@@ -5,6 +5,7 @@ from fqdb.adapters.base import FetchRequest, adapter as resolve_adapter
 from fqdb.backend.repositories.metadata import Store
 from fqdb.backend.spring import manage
 from fqdb.publish.publisher import Publisher
+from fqdb.schema.base import Dataset
 from fqdb.util import day
 
 
@@ -32,7 +33,7 @@ def list():
 
 
 def fetch(
-    source, dataset, frequency="1d", start_date=None, end_date=None, *, symbols=None,
+    source, scope, start_date=None, end_date=None, *, instruments=None,
     version=1, dry_run=True, background=False, authorize_real=False,
 ):
     """Produce in the caller's adapter environment, optionally verifying in the background."""
@@ -41,12 +42,16 @@ def fetch(
     selected = manage("source.lookup", {"id": source, "current": config.read()["source_adapters"]})
     provider = resolve_adapter(selected["adapter"], selected["settings"])
     store = Store(config.root, check_available=config.check_available)
-    schema = store.dataset(dataset)
+    raw = store.schema(scope)
+    fields = raw.get("fields") or {}
+    daily = "trading_date" in fields
+    schema = Dataset.from_registry(raw, daily=daily)
+    calendar = raw.get("calendar") or ()
     plan = manage("source.request", {
-        "dataset": dataset, "frequency": frequency, "frequencies": schema.frequencies,
-        "calendar": schema.calendars.get(frequency, ()), "version": version,
+        "scope": scope, "supported": True,
+        "calendar": [*calendar], "version": version,
         "start_date": day(start_date), "end_date": day(end_date), "dry_run": dry_run,
-        "symbols": [symbols] if isinstance(symbols, str) else symbols or [],
+        "symbols": [instruments] if isinstance(instruments, str) else instruments or [],
         "real": provider.real_network, "authorized": authorize_real,
     })
     if plan["dry_run"]:
@@ -55,7 +60,7 @@ def fetch(
     frame = provider.fetch(request, schema)
     external = frame.attrs.get("trading_dates")
     mode = manage("source.rows", {
-        "frequency": frequency, "rows": len(frame), "has_trading_date": "trading_date" in frame,
+        "daily": daily, "rows": len(frame), "has_trading_date": "trading_date" in frame,
         "external_count": len(external) if external is not None else None,
     })
     dates = external if mode == "external" else frame["trading_date"]
@@ -66,7 +71,7 @@ def fetch(
     })
     entries = []
     if not frame.empty:
-        entries = Publisher(store).publish(dataset, frequency, frame, version=plan["version"],
+        entries = Publisher(store).publish(scope, frame, version=plan["version"],
                                            trading_dates=external if mode == "external" else None)["entries"]
     if entries and manage("source.action", {"background": background, "dry_run": dry_run}):
         return client.call("job_submit", {"kind": "verify_publication",

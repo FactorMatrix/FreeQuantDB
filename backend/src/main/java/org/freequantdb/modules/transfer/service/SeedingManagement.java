@@ -104,7 +104,7 @@ public class SeedingManagement {
         var settings = new LinkedHashMap<String,Object>();
         if (request.parentPid() == null) settings.put("auto_seed",true);
         if (request.auto()) return settings;
-        if (request.datasets() != null) settings.put("provider_scopes",request.datasets());
+        if (request.scopes() != null) settings.put("provider_scopes",request.scopes());
         if (request.listen() != null) settings.put("listen",request.listen());
         if (request.uploadLimit() != null) settings.put("upload_limit",request.uploadLimit());
         if (request.keepOld() != null) settings.put("seed_old_versions",request.keepOld());
@@ -206,7 +206,8 @@ public class SeedingManagement {
         if (p.files().isEmpty() || p.verified() == null) return "local_file_changed_or_unverified";
         FileStamp immutable = p.files().get(0);
         for (FileStamp file : p.files()) {
-            if (!file.regular() || file.size() != p.verified().size() || file.mtime() != p.verified().mtime()
+            if (!file.regular() || file.size() != p.verified().size()
+                    || !org.freequantdb.infrastructure.filesystem.LocalFileEvidence.sameMtime(file.mtime(), p.verified().mtime())
                     || (file.device().equals(immutable.device()) && !file.inode().equals(immutable.inode()))) {
                 return "local_file_changed_or_unverified";
             }

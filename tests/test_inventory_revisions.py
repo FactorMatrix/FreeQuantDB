@@ -15,7 +15,7 @@ from test_contracts import setup_store
 
 def magnet(source, identity):
     return Entry.from_magnet(
-        source.dataset, source.frequency, source.period, f"magnet:?xt=urn:btih:{identity}"
+        source.scope, source.period, f"magnet:?xt=urn:btih:{identity}"
     )
 
 
@@ -67,9 +67,9 @@ def test_inventory_queries_handle_large_revision_sets(data_root):
     for number in range(1, 1201):
         identity = f"{number:040x}"
         body = replace(reference, info_hash=identity, version=number).to_dict()
-        records.append((identity, *reference.key, number, json.dumps(body), f"{reference.key[0]}/{reference.key[1]}"))
+        records.append((identity, reference.key[0], reference.key[1], number, json.dumps(body)))
     with database_connection(target) as connection:
-        connection.executemany("INSERT INTO entries(hash,dataset,frequency,day,version,body,scope) VALUES(?,?,?,?,?,?,?)", records)
+        connection.executemany("INSERT INTO entries(hash,scope,day,version,body) VALUES(?,?,?,?,?)", records)
     identities = [row[0] for row in records]
     found = target._storage("inventory.by_hash", ids=identities + identities[:1] + ["f" * 40])
     assert set(found) == set(identities)

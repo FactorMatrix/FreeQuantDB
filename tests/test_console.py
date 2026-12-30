@@ -14,7 +14,7 @@ from test_magnet_web import refreshed_summary
 from test_contracts import setup_store, sample_frame
 
 
-SCOPE = {"dataset": "cn/stock/base", "frequency": "1d"}
+SCOPE = {"scope": "cn/stock/base/1d"}
 IDENTITY = "cn/stock/base/1d"
 
 
@@ -65,7 +65,7 @@ def test_publishing_exposes_only_written_catalog_and_query_schema(console_client
     row = summary["datasets"][0]
     assert row["event_dataset"] is False
     assert set(row["coverage_timeline"]) >= {"year", "month", "day"}
-    assert (row["market"], row["asset"], row["data_type"]) == ("cn", "stock", "base")
+    assert row["scope"] == IDENTITY
     assert row["status"] == "local" and row["published_rows"] == 4
     assert row["published_instruments"] is None, "Distinct instruments cannot be summed across packages"
     browsing = console(client, "browse", year=2026, month=11, limit=1)
@@ -93,7 +93,7 @@ def test_publishing_exposes_only_written_catalog_and_query_schema(console_client
 def test_archive_plan_chooses_one_covering_package_and_keeps_revision_history(console_client):
     client, owner = console_client
     original = owner.store.entries()[0]
-    archived = Publisher(owner.store).aggregate(**SCOPE, granularity="year", period="2026")["entries"][0]
+    archived = Publisher(owner.store).aggregate("cn/stock/base/1d", granularity="year", period="2026")["entries"][0]
     scopes = (
         {"start_date": original.trading_date, "end_date": original.trading_date},
         {"year": 2026, "month": 11},
@@ -106,7 +106,7 @@ def test_archive_plan_chooses_one_covering_package_and_keeps_revision_history(co
     prior = immutable_file(owner.config.root, original).read_bytes()
     source = owner.config.root / ".state/imports/SYNTHETIC-stock.csv"
     sample_frame(days=[original.trading_date], correction=2).to_csv(source, index=False)
-    revised = Publisher(owner.store).publish(IDENTITY.rsplit("/", 1)[0], "1d", source, version=2)["entries"][0]
+    revised = Publisher(owner.store).publish(IDENTITY, source, version=2)["entries"][0]
     assert revised["version"] == 2 and revised["file"] == original.file
     assert immutable_file(owner.config.root, original).read_bytes() == prior
     assert revised["info_hash"] != original.info_hash

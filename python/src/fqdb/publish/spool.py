@@ -82,6 +82,13 @@ class ArrowCodec:
                 self.close_writer()
                 if not pq.read_schema(self.path).remove_metadata().equals(self.physical):
                     raise FQDBError("Written Parquet does not match the exact market contract")
+            elif action == "progress":
+                if self.progress:
+                    self.progress(
+                        request.get("number", 0),
+                        request.get("total"),
+                        f"validated {request.get('period', '')}".strip(),
+                    )
             elif action == "abort":
                 self.close_writer()
             elif extension:
@@ -113,7 +120,7 @@ class ParquetSpool:
         codec = ArrowCodec(progress)
         codec.source(self.schema, frames)
         codec.call("publication.encode", {
-            "path": str(path), "frequency": self.schema.active_frequency or self.schema.frequencies[0],
+            "path": str(path), "daily": "trading_date" in self.schema.fields,
             "timezone": self.schema.timezone,
         })
         with (path.parent / "publication-manifest.json").open("rb") as stream:

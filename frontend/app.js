@@ -3,8 +3,10 @@
 import {
   $,
   $$,
+  esc,
   label,
   empty,
+  scopeLabel,
 } from "./ui.js";
 import { routes } from "./routes.js";
 import { mountWorkbench, renderContent, renderMarkup, shallowReactive, workbench } from "./vue-workbench.js";
@@ -14,7 +16,7 @@ mountWorkbench($("#fqdb-workbench"));
 
 const state = shallowReactive({
   summary: null,
-  selection: { dataset: "", frequency: "" },
+  selection: { scope: "" },
   start: "",
   end: "",
   page: "overview",
@@ -338,20 +340,12 @@ function defaultRange(row) {
   state.start = start;
   state.end = end;
 }
-function setSelection(dataset, frequency, scope) {
-  const row = state.summary?.datasets.find((r) =>
-    (scope && r.scope === scope)
-    || (dataset && r.scope === dataset)
-    || ((r.dataset || r.scope) === dataset && (!frequency || (r.frequency || "") === frequency)),
-  );
+function setSelection(scopeOrDataset, _unused, explicitScope) {
+  const target = explicitScope || scopeOrDataset;
+  const row = state.summary?.datasets.find((r) => r.scope === target);
   if (!row) return;
-  const nextDataset = row.dataset || row.scope;
-  const nextFreq = row.frequency || "";
-  const changed =
-    row.scope !== state.selection.scope ||
-    nextDataset !== state.selection.dataset ||
-    nextFreq !== state.selection.frequency;
-  state.selection = { dataset: nextDataset, frequency: nextFreq, scope: row.scope };
+  const changed = row.scope !== state.selection.scope;
+  state.selection = { scope: row.scope };
   if (changed) {
     defaultRange(row);
     state.queryIds = null;
@@ -367,21 +361,14 @@ function setRange(start, end) {
 }
 function acceptSummary(data) {
   state.summary = data;
-  if (
-    !data.datasets.some(
-      (r) =>
-        (state.selection.scope && r.scope === state.selection.scope) ||
-        (r.dataset === state.selection.dataset &&
-          (r.frequency || "") === (state.selection.frequency || "")),
-    )
-  ) {
+  if (!data.datasets.some((r) => state.selection.scope && r.scope === state.selection.scope)) {
     const row =
       data.datasets.find((r) => r.local) ||
       data.datasets.find((r) => r.published) ||
       data.datasets[0];
-    if (row) setSelection(row.dataset || row.scope, row.frequency || "", row.scope);
+    if (row) setSelection(row.scope);
     else {
-      state.selection = { dataset: "", frequency: "", scope: "" };
+      state.selection = { scope: "" };
       setRange("", "");
     }
   }
@@ -390,20 +377,81 @@ function acceptSummary(data) {
     .reduce((n, [, v]) => n + v, 0);
   workbench.runningTasks = running;
 }
-function summaryStatus(message) {
+function summaryStatus(message, progress = null) {
   const notice = $("#summary-status");
-  if (notice.textContent !== message) notice.textContent = message;
-  notice.hidden = !message;
+  if (!message) {
+    notice.hidden = true;
+    notice.textContent = "";
+    notice.classList.remove("summary-status-progress");
+    return;
+  }
+  notice.hidden = false;
+  if (!progress) {
+    notice.classList.remove("summary-status-progress");
+    if (notice.textContent !== message) notice.textContent = message;
+    return;
+  }
+  notice.classList.add("summary-status-progress");
+  const total = Number(progress.total || 0);
+  const done = Number(progress.done || 0);
+  const percent = total > 0 ? Math.min(100, Math.max(0, Number(progress.percent ?? Math.round((done * 100) / total)))) : null;
+  let textEl = notice.querySelector(".summary-progress-text");
+  let barEl = notice.querySelector(".summary-progress-bar");
+  let metaEl = notice.querySelector(".summary-progress-meta");
+  if (!textEl || !barEl || !metaEl) {
+    notice.textContent = "";
+    const row = document.createElement("div");
+    row.className = "summary-progress-row";
+    textEl = document.createElement("span");
+    textEl.className = "summary-progress-text";
+    metaEl = document.createElement("span");
+    metaEl.className = "summary-progress-meta";
+    row.append(textEl, metaEl);
+    barEl = document.createElement("progress");
+    barEl.className = "summary-progress-bar";
+    barEl.max = 100;
+    notice.append(row, barEl);
+  }
+  textEl.textContent = message;
+  if (percent === null) {
+    barEl.removeAttribute("value");
+    metaEl.textContent = "";
+  } else {
+    barEl.value = percent;
+    metaEl.textContent = `${done} / ${total} (${percent}%)`;
+  }
+}
+
+function progressMessage(base, progress) {
+  if (!progress) return base;
+  const prefix = progress.queued ? "已排队（当前正在运行上一轮校验）· " : "";
+  const phase = progress.phase;
+  if (phase === "adopting") {
+    const file = progress.current ? ` · ${progress.current}` : "";
+    return `${prefix}正在校验本地数据${file}`;
+  }
+  if (phase === "aggregating") return `${prefix}正在检查并自动聚合本地归档包…`;
+  if (phase === "cleaning") return `${prefix}正在清理已被覆盖的冗余旧包…`;
+  if (phase === "scanning") return `${prefix}正在汇总看板目录状态…`;
+  return base;
 }
 
 function showSnapshotStatus() {
-  if (!overviewSnapshot || overviewSnapshot.state === "ready" || (state.summary && state.page !== "overview")) {
+  if (!overviewSnapshot || overviewSnapshot.state === "ready") {
+    summaryStatus("");
+  } else if (overviewSnapshot.state === "refreshing") {
+    const base = state.summary ? "正在更新看板数据，当前显示上次结果。" : "正在生成看板数据…";
+    const progress = overviewSnapshot.progress || null;
+    summaryStatus(progressMessage(base, progress), progress);
+  } else if (state.summary && state.page !== "overview") {
     summaryStatus("");
   } else if (overviewSnapshot.state === "failed" || overviewSnapshot.error) {
     summaryStatus(state.summary ? "看板更新失败，当前显示上次结果。" :
       overviewSnapshot.error || "无法生成看板数据。可点击「校验本地数据」重试。");
   } else {
-    summaryStatus(state.summary ? "正在更新看板数据，当前显示上次结果。" : "正在生成看板数据…");
+    const base = state.summary ? "正在更新看板数据，当前显示上次结果。" : "正在生成看板数据…";
+    const progress = overviewSnapshot.progress || null;
+    summaryStatus(progressMessage(base, progress), progress);
   }
 }
 
@@ -464,7 +512,7 @@ function postponeOverviewPoll() {
   nextPoll = Math.max(nextPoll, performance.now() + overviewPollDelay());
 }
 
-async function reloadSummary({ force = false } = {}) {
+async function reloadSummary({ force = false, body = {} } = {}) {
   if (force && !overviewSnapshot && !state.summary) await gatewayInitialization;
   if (gatewayClosed) return;
   if (!overviewSnapshot) {
@@ -474,7 +522,7 @@ async function reloadSummary({ force = false } = {}) {
   }
   // A status read already running before a mutation may describe the previous catalog.
   if (!force) await Promise.allSettled(overviewReads.values());
-  const requested = force ? await request("/api/action/overview_refresh", {}) : await readOverviewStatus();
+  const requested = force ? await request("/api/action/overview_refresh", body || {}) : await readOverviewStatus();
   let result = requested;
   acceptOverviewStatus(result);
   while (!gatewayClosed && result.completed < requested.request) {
@@ -518,7 +566,7 @@ async function pollSummary() {
   }
 }
 function navigate(page, values = {}) {
-  if (values.scope || values.dataset) setSelection(values.dataset, values.frequency, values.scope);
+  if (values.scope) setSelection(values.scope);
   const query = params({ ...selection(), ...values }).toString();
   const hash = "#/" + page + (query ? "?" + query : "");
   if (location.hash === hash) render();
@@ -551,12 +599,8 @@ async function render() {
   state.lastHash = location.hash;
   if (changedRoute && state.page === "detail")
     state.detailTab = parsed.searchParams.get("tab") === "fields" ? "fields" : "coverage";
-  if (changedRoute && (parsed.searchParams.get("scope") || parsed.searchParams.get("dataset")))
-    setSelection(
-      parsed.searchParams.get("dataset"),
-      parsed.searchParams.get("frequency"),
-      parsed.searchParams.get("scope"),
-    );
+  if (changedRoute && parsed.searchParams.get("scope"))
+    setSelection(parsed.searchParams.get("scope"));
   if (changedRoute && parsed.searchParams.get("year"))
     state.year = parsed.searchParams.get("year");
   if (changedRoute && parsed.searchParams.get("month"))
@@ -639,7 +683,7 @@ async function render() {
       summaryRenderPending = false;
       postponeOverviewPoll();
     }
-    if (!state.selection.dataset && state.page === "detail")
+    if (!state.selection.scope && state.page === "detail")
       renderMarkup(view, empty(
         "本地目录没有数据集",
         "更新磁力链接，或将数据集索引和包说明放入本地 catalog。",
@@ -660,7 +704,7 @@ async function render() {
     }
   }
 }
-$("#refresh").onclick = () => {
+async function triggerRefresh(body = {}) {
   const button = $("#refresh");
   if (button.hasAttribute("aria-busy")) return;
   const view = current;
@@ -668,14 +712,138 @@ $("#refresh").onclick = () => {
   button.setAttribute("aria-busy", "true");
   return run(async () => {
     try {
-      await reloadSummary({ force: true });
+      await reloadSummary({ force: true, body });
       if (current === view && location.hash === hash && !$("dialog[open]") &&
           !$("#view").contains(document.activeElement)) await render();
     } finally {
       button.removeAttribute("aria-busy");
     }
   });
+}
+
+function closeRefreshMenu() {
+  const menu = $("#refresh-menu");
+  const toggle = $("#refresh-menu-toggle");
+  if (menu) menu.hidden = true;
+  if (toggle) toggle.setAttribute("aria-expanded", "false");
+}
+
+function updateRefreshScopeSummary() {
+  const allBox = $("#refresh-scope-all");
+  const count = $("#refresh-scope-count");
+  const apply = $("#refresh-menu-apply");
+  const boxes = $$('input[name="refresh-scope"]');
+  const granBoxes = $$('input[name="refresh-granularity"]');
+  const checkedCount = boxes.filter((b) => b.checked).length;
+  const granChecked = granBoxes.filter((b) => b.checked).length;
+  if (allBox) {
+    allBox.checked = boxes.length > 0 && checkedCount === boxes.length;
+    allBox.indeterminate = checkedCount > 0 && checkedCount < boxes.length;
+  }
+  if (count) {
+    count.textContent = boxes.length && checkedCount === boxes.length
+      ? `全部（${boxes.length}）`
+      : `已选 ${checkedCount} / ${boxes.length}`;
+  }
+  if (apply) {
+    apply.disabled = (boxes.length > 0 && checkedCount === 0) || (granBoxes.length > 0 && granChecked === 0);
+  }
+}
+
+function populateRefreshScopes() {
+  const list = $("#refresh-scope-list");
+  if (!list) return;
+  const previous = $$('input[name="refresh-scope"]');
+  const hadSelection = previous.length > 0;
+  const prevChecked = new Set(previous.filter((b) => b.checked).map((b) => b.value));
+  const rows = state.summary?.datasets || [];
+  if (!rows.length) {
+    list.innerHTML = '<div class="refresh-scope-empty">暂无数据集</div>';
+    updateRefreshScopeSummary();
+    return;
+  }
+  list.innerHTML = rows.map((row) => {
+    const checked = !hadSelection || prevChecked.has(row.scope) ? "checked" : "";
+    return `<label class="refresh-scope-item">
+      <input type="checkbox" name="refresh-scope" value="${esc(row.scope)}" ${checked}>
+      <span class="refresh-scope-text">
+        <span class="refresh-scope-name">${esc(scopeLabel(row))}</span>
+        <span class="refresh-scope-path">${esc(row.scope)}</span>
+      </span>
+    </label>`;
+  }).join("");
+  $$('input[name="refresh-scope"]').forEach((box) => {
+    box.onchange = updateRefreshScopeSummary;
+  });
+  updateRefreshScopeSummary();
+}
+
+$("#refresh").onclick = () => {
+  closeRefreshMenu();
+  return triggerRefresh({});
 };
+
+const refreshScopeAll = $("#refresh-scope-all");
+if (refreshScopeAll) {
+  refreshScopeAll.onchange = () => {
+    const checked = refreshScopeAll.checked;
+    $$('input[name="refresh-scope"]').forEach((box) => { box.checked = checked; });
+    updateRefreshScopeSummary();
+  };
+}
+const refreshMenuToggle = $("#refresh-menu-toggle");
+if (refreshMenuToggle) {
+  refreshMenuToggle.onclick = (event) => {
+    event.stopPropagation();
+    const menu = $("#refresh-menu");
+    if (!menu) return;
+    const willOpen = menu.hidden;
+    if (willOpen) {
+      populateRefreshScopes();
+      menu.hidden = false;
+      refreshMenuToggle.setAttribute("aria-expanded", "true");
+    } else {
+      closeRefreshMenu();
+    }
+  };
+}
+$$('input[name="refresh-granularity"]').forEach((box) => {
+  box.onchange = updateRefreshScopeSummary;
+});
+const refreshMenuReset = $("#refresh-menu-reset");
+if (refreshMenuReset) {
+  refreshMenuReset.onclick = () => {
+    $$('input[name="refresh-scope"]').forEach((box) => { box.checked = true; });
+    $$('input[name="refresh-granularity"]').forEach((box) => { box.checked = true; });
+    updateRefreshScopeSummary();
+  };
+}
+const refreshMenuApply = $("#refresh-menu-apply");
+if (refreshMenuApply) {
+  refreshMenuApply.onclick = () => {
+    const allBoxes = $$('input[name="refresh-scope"]');
+    const selectedScopes = allBoxes.filter((b) => b.checked).map((b) => b.value);
+    const granBoxes = $$('input[name="refresh-granularity"]');
+    const granularities = granBoxes.filter((b) => b.checked).map((b) => b.value);
+    if ((allBoxes.length && !selectedScopes.length) || (granBoxes.length && !granularities.length)) return;
+    const body = {};
+    if (allBoxes.length && selectedScopes.length < allBoxes.length) {
+      body.scopes = selectedScopes;
+    }
+    if (granBoxes.length && granularities.length < granBoxes.length) {
+      body.granularities = granularities;
+    }
+    closeRefreshMenu();
+    return triggerRefresh(body);
+  };
+}
+document.addEventListener("click", (event) => {
+  const wrap = $(".split-refresh");
+  if (wrap && !wrap.contains(event.target)) closeRefreshMenu();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") closeRefreshMenu();
+});
 $("#close-package").onclick = () => $("#package-detail").close();
 $("#package-detail").onclick = (e) => {
   if (

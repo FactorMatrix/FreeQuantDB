@@ -19,7 +19,7 @@ def test_synthetic_and_local_upstream_publish_query_scan(data_root):
     store = Store(Config(data_root).ensure().root)
     schema = sample_schema(days=["2024-01-02", "2024-01-03"])
     store.register(schema)
-    request = FetchRequest(schema.id, "1d", "2024-01-02", "2024-01-03", ("000100.SZ",))
+    request = FetchRequest(f"{schema.id}/1d", "2024-01-02", "2024-01-03", ("000100.SZ",))
     provider = adapter("synthetic", {"days": ["2024-01-02", "2024-01-03"]})
     data = provider.fetch(request, schema)
     assert len(data) == 2 and provider.availability()["status"] == "synthetic"
@@ -27,7 +27,7 @@ def test_synthetic_and_local_upstream_publish_query_scan(data_root):
     data.to_csv(source, index=False)
     imported = adapter("local", {"path": str(source)}).fetch(request, schema)
     assert len(imported) == 2
-    Publisher(store).publish(schema.id, "1d", source)
+    Publisher(store).publish(f"{schema.id}/1d", source)
     assert len(load(schema.id + "/1d", "2024-01-02", "2024-01-03", instruments="000100.SZ", data_dir=data_root, auto_download=False)) == 2
     first = store.entries()[0]
     original = (data_root / first.file).read_bytes()
@@ -44,7 +44,7 @@ def test_synthetic_and_local_upstream_publish_query_scan(data_root):
 
 def test_upstream_refuses_unknown_adapters_and_fabrication(data_root):
     schema = sample_schema()
-    request = FetchRequest(schema.id, "1d", "2024-01-02", "2024-01-03", ("000100.SZ",))
+    request = FetchRequest(f"{schema.id}/1d", "2024-01-02", "2024-01-03", ("000100.SZ",))
     with pytest.raises(FQDBError, match="Unknown"):
         adapter("unknown-provider")
     schema.synthetic = False
@@ -80,7 +80,7 @@ def test_publish_cancellation_preserves_completed_daily_catalog(data_root):
     store = Store(Config(data_root).ensure().root)
     schema = sample_schema(days=["2024-01-02", "2024-01-03"])
     store.register(schema)
-    request = FetchRequest(schema.id, "1d", "2024-01-02", "2024-01-03", ("000100.SZ",))
+    request = FetchRequest(f"{schema.id}/1d", "2024-01-02", "2024-01-03", ("000100.SZ",))
     data = adapter("synthetic", {"days": ["2024-01-02", "2024-01-03"]}).fetch(request, schema)
     source = data_root / ".state/imports/SYNTHETIC-cancel.csv"
     data.to_csv(source, index=False)
@@ -90,7 +90,7 @@ def test_publish_cancellation_preserves_completed_daily_catalog(data_root):
             raise FQDBError("explicit cooperative cancellation")
 
     with pytest.raises(FQDBError, match="cancellation"):
-        Publisher(store).publish(schema.id, "1d", source, progress=cancel_after_first_day)
+        Publisher(store).publish(f"{schema.id}/1d", source, progress=cancel_after_first_day)
     entries = store.entries()
     assert len(entries) == 1 and entries[0].trading_date == "2024-01-02"
     import json

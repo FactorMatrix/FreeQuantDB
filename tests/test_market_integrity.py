@@ -23,10 +23,10 @@ def prepared(data_root, periods=True):
     schema = market_schema("future", days=days, symbols=["RB2701.SHFE"])
     store.register(schema)
     frame = market_frame("future", "1m", days=days, symbols=["RB2701.SHFE"], night=True)
-    Publisher(store).publish(schema.id, "1m", frame)
+    Publisher(store).publish(f"{schema.id}/1m", frame)
     if periods:
-        Publisher(store).aggregate(schema.id, "1m", "month", "202611")
-        Publisher(store).aggregate(schema.id, "1m", "year", "2026")
+        Publisher(store).aggregate(f"{schema.id}/1m", "month", "202611")
+        Publisher(store).aggregate(f"{schema.id}/1m", "year", "2026")
     return config, store, schema, days
 
 
@@ -58,7 +58,7 @@ def test_provider_date_scope_excludes_indivisible_period_files_with_other_days(d
     owner = Client(config)
     try:
         assert len(store.entries()) == 4
-        short = {"datasets": ["cn/future/base/1m"], "start_date": days[0], "end_date": days[0]}
+        short = {"scopes": ["cn/future/base/1m"], "start_date": days[0], "end_date": days[0]}
         assert owner.call("provider_start", short)["provision"]["eligible"] == 1
         wide = owner.call("provider_start", short | {"end_date": days[1]})
         assert wide["provision"]["eligible"] == 4
@@ -75,8 +75,7 @@ def test_local_catalog_plan_retains_requested_granularity_and_explicit_daily_fal
     try:
         preview = owner.call("plan",
             {
-                "dataset": schema.id,
-                "frequency": "1m",
+                "scope": f"{schema.id}/1m",
                 "start_date": days[0],
                 "end_date": days[1],
                 "granularity": "month",
@@ -140,7 +139,7 @@ def test_java_quality_keeps_exact_nullable_digest_and_python_check_callback(data
     monkeypatch.setitem(RULES, "synthetic_callback", user_check)
     store.register(schema)
     frame = market_frame("index", days=[day], symbols=["SYNTH.INDX"]).assign(prev_close=float("nan"))
-    Publisher(store).publish(schema.id, "1d", frame)
+    Publisher(store).publish(f"{schema.id}/1d", frame)
     entry, = store.entries()
     calls.clear()
 
@@ -155,7 +154,7 @@ def test_java_quality_keeps_exact_nullable_digest_and_python_check_callback(data
     calls.clear()
     client = Client(data_root)
     try:
-        audit = client.call("check", {"dataset": schema.id, "frequency": "1d", "deep": True})
+        audit = client.call("check", {"scope": f"{schema.id}/1d", "deep": True})
         assert audit["files"][0]["file"] == "verified"
         assert not calls
     finally:
@@ -168,7 +167,7 @@ def test_repair_rejects_whole_batch_with_untrusted_second_entry(data_root):
     for entry in store.entries():
         (data_root / entry.file).unlink()
     try:
-        report = client.call("check", {"dataset": schema.id, "frequency": "1m"})
+        report = client.call("check", {"scope": f"{schema.id}/1m"})
         assert len(report["files"]) == 2
         report["files"][1]["entry"]["magnet"] = "SYNTHETIC-untrusted"
         with pytest.raises(FQDBError, match="Repair entry is not trusted"):

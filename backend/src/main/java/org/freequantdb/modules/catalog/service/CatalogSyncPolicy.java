@@ -24,33 +24,13 @@ public class CatalogSyncPolicy {
 
     @SdkOperation("catalog.resolve")
     public Object catalogResolve(Map<String, Object> a) {
-        Object requestedScope = a.get("scope");
-        Object requestedDataset = a.get("dataset");
-        Object requestedFrequency = a.get("frequency");
+        String requestedScope = CatalogManifest.scopeOf(a);
+        require(requestedScope != null && !requestedScope.isBlank(), "当前目录没有符合条件的数据集，请指定完整的 scope。");
         var scopes =
                 CatalogPresentation.objects(a, "indexes").stream()
-                        .filter(
-                                i ->
-                                        requestedScope == null
-                                                || requestedScope.equals(i.get("scope")))
-                        .filter(
-                                i -> {
-                                    if (requestedDataset == null) return true;
-                                    String scope = (String) i.get("scope");
-                                    if (requestedDataset.equals(scope)) return true;
-                                    if (requestedDataset.equals(i.get("dataset"))) return true;
-                                    return scope != null && scope.startsWith(requestedDataset + "/");
-                                })
-                        .filter(
-                                i -> {
-                                    if (requestedFrequency == null) return true;
-                                    if (requestedFrequency.equals(i.get("frequency"))) return true;
-                                    String scope = (String) i.get("scope");
-                                    return scope != null && scope.endsWith("/" + requestedFrequency);
-                                })
+                        .filter(i -> requestedScope.equals(i.get("scope")))
                         .toList();
         require(!scopes.isEmpty(), "当前目录没有符合条件的数据集，请指定完整的 scope。");
-        require(scopes.size() == 1, "目录有多个匹配的数据集，请选择明确的 scope。");
         return scopes.get(0).get("scope");
     }
 

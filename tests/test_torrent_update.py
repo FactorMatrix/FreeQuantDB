@@ -22,7 +22,7 @@ def descriptor(root, entry):
 
 def is_stale(store, archive):
     bounds = period_bounds(archive.period_kind, archive.period)
-    current = store.entries(archive.dataset, archive.frequency, *bounds)
+    current = store.entries(archive.scope, *bounds)
     children = [{"kind": entry.period_kind, "day": entry.trading_date, "sparse": entry.sparse,
                  "digest": entry.daily_sources.get(entry.trading_date)} for entry in current]
     return manage("inventory.stale", {"kind": archive.period_kind, "sparse": archive.sparse,
@@ -35,14 +35,14 @@ def test_revision_preserves_previous_swarm_and_marks_aggregates_stale(data_root)
     days = ["2026-11-13"]
     schema = market_schema(days=days)
     store.register(schema)
-    first = Entry(**Publisher(store).publish(schema.id, "1d", market_frame(days=days))["entries"][0])
-    month = Entry(**Publisher(store).aggregate(schema.id, "1d", "month", "202611")["entries"][0])
+    first = Entry(**Publisher(store).publish(f"{schema.id}/1d", market_frame(days=days))["entries"][0])
+    month = Entry(**Publisher(store).aggregate(f"{schema.id}/1d", "month", "202611")["entries"][0])
     old_bytes, old_torrent = (
         immutable_file(data_root, first).read_bytes(),
         torrent_cache_path(data_root, first).read_bytes(),
     )
     second = Entry(
-        **Publisher(store).publish(schema.id, "1d", market_frame(days=days, correction=1))["entries"][0]
+        **Publisher(store).publish(f"{schema.id}/1d", market_frame(days=days, correction=1))["entries"][0]
     )
     assert first.file == second.file
     assert first.info_hash != second.info_hash and first.sha256 != second.sha256
@@ -52,7 +52,7 @@ def test_revision_preserves_previous_swarm_and_marks_aggregates_stale(data_root)
     validate_daily(old_torrent, first, data_root)
     assert verify_pieces(old_torrent, resolve_file(data_root, first))
     assert is_stale(store, month)
-    rebuilt = Entry(**Publisher(store).aggregate(schema.id, "1d", "month", "202611")["entries"][0])
+    rebuilt = Entry(**Publisher(store).aggregate(f"{schema.id}/1d", "month", "202611")["entries"][0])
     assert rebuilt.info_hash != month.info_hash and not is_stale(store, rebuilt)
     current = data_root / second.file
     current.unlink()
@@ -66,7 +66,7 @@ def test_failed_native_verification_keeps_old_visible_bytes_and_catalog(data_roo
     schema = market_schema(days=["2026-11-13"])
     store.register(schema)
     first = Entry(
-        **Publisher(store).publish(schema.id, "1d", market_frame(days=["2026-11-13"]))["entries"][0]
+        **Publisher(store).publish(f"{schema.id}/1d", market_frame(days=["2026-11-13"]))["entries"][0]
     )
     before = (data_root / first.file).read_bytes()
     catalog = descriptor(data_root, first).read_bytes()
@@ -76,11 +76,11 @@ def test_failed_native_verification_keeps_old_visible_bytes_and_catalog(data_roo
 
     with pytest.raises(FQDBError, match="SYNTHETIC"):
         Publisher(store, verify_seed=fail).publish(
-            schema.id, "1d", market_frame(days=["2026-11-13"], correction=1)
+            f"{schema.id}/1d", market_frame(days=["2026-11-13"], correction=1)
         )
     assert (data_root / first.file).read_bytes() == before
     assert descriptor(data_root, first).read_bytes() == catalog
-    assert store.active(schema.id, "1d")[0][0].info_hash == first.info_hash
+    assert store.active(f"{schema.id}/1d")[0][0].info_hash == first.info_hash
 
 
 def test_later_daily_publication_invalidates_previous_partial_period(data_root):
@@ -89,10 +89,10 @@ def test_later_daily_publication_invalidates_previous_partial_period(data_root):
     days = ["2026-11-13", "2026-11-17"]
     schema = market_schema(days=days)
     store.register(schema)
-    Publisher(store).publish(schema.id, "1d", market_frame(days=[days[0]]))
-    month = Entry(**Publisher(store).aggregate(schema.id, "1d", "month", "202611")["entries"][0])
+    Publisher(store).publish(f"{schema.id}/1d", market_frame(days=[days[0]]))
+    month = Entry(**Publisher(store).aggregate(f"{schema.id}/1d", "month", "202611")["entries"][0])
     assert not is_stale(store, month)
-    Publisher(store).publish(schema.id, "1d", market_frame(days=[days[1]]))
+    Publisher(store).publish(f"{schema.id}/1d", market_frame(days=[days[1]]))
     assert is_stale(store, month)
 
 
@@ -105,10 +105,10 @@ def test_complete_claim_checks_every_declared_instrument_and_record_count(data_r
     store.register(schema)
     subset = market_frame(days=days, symbols=["000100.SZ"])
     with pytest.raises(FQDBError, match="Incomplete record coverage"):
-        Publisher(store).publish(schema.id, "1d", subset, granularity="month", period="201001", complete=True)
+        Publisher(store).publish(f"{schema.id}/1d", subset, granularity="month", period="201001", complete=True)
     assert store.entries() == []
     result = Publisher(store).publish(
-        schema.id, "1d", market_frame(days=days), granularity="month", period="201001", complete=True
+        f"{schema.id}/1d", market_frame(days=days), granularity="month", period="201001", complete=True
     )
     assert result["entries"][0]["complete"]
 
@@ -119,7 +119,7 @@ def test_catalog_failure_restores_old_query_and_package_description(data_root):
     days = ["2026-11-13"]
     schema = market_schema(days=days)
     store.register(schema)
-    first = Entry(**Publisher(store).publish(schema.id, "1d", market_frame(days=days))["entries"][0])
+    first = Entry(**Publisher(store).publish(f"{schema.id}/1d", market_frame(days=days))["entries"][0])
     original = (data_root / first.file).read_bytes()
     original_description = descriptor(data_root, first).read_bytes()
     # Fail the real catalog transaction after the seed has verified and the revised file can be activated.
@@ -131,7 +131,7 @@ def test_catalog_failure_restores_old_query_and_package_description(data_root):
 
     try:
         with pytest.raises(FQDBError, match="Unexpected end-of-input"):
-            Publisher(store, verify_seed=interrupt_catalog).publish(schema.id, "1d", market_frame(days=days, correction=1))
+            Publisher(store, verify_seed=interrupt_catalog).publish(f"{schema.id}/1d", market_frame(days=days, correction=1))
     finally:
         if previous is None:
             records.unlink(missing_ok=True)
@@ -139,8 +139,8 @@ def test_catalog_failure_restores_old_query_and_package_description(data_root):
             records.write_bytes(previous)
     assert (data_root / first.file).read_bytes() == original
     assert descriptor(data_root, first).read_bytes() == original_description
-    assert [e.info_hash for e in store.entries(schema.id)] == [first.info_hash]
-    assert store.active(schema.id, "1d")[0][0].info_hash == first.info_hash
+    assert [e.info_hash for e in store.entries(f"{schema.id}/1d")] == [first.info_hash]
+    assert store.active(f"{schema.id}/1d")[0][0].info_hash == first.info_hash
 
 
 def test_pending_atomic_switch_recovers_old_bytes_after_interruption(data_root):
@@ -152,15 +152,15 @@ def test_pending_atomic_switch_recovers_old_bytes_after_interruption(data_root):
     days = ["2026-11-13"]
     schema = market_schema(days=days)
     store.register(schema)
-    first = Entry(**Publisher(store).publish(schema.id, "1d", market_frame(days=days))["entries"][0])
+    first = Entry(**Publisher(store).publish(f"{schema.id}/1d", market_frame(days=days))["entries"][0])
     second = Entry(
-        **Publisher(store).publish(schema.id, "1d", market_frame(days=days, correction=1))["entries"][0]
+        **Publisher(store).publish(f"{schema.id}/1d", market_frame(days=days, correction=1))["entries"][0]
     )
     # Reconstruct the precise interruption window: visible new bytes, old DB pointer.
     with database_connection(store) as c:
         stat = immutable_file(data_root, first).stat()
         c.execute(
-            "UPDATE active SET hash=?,mtime_ns=?,size=? WHERE dataset=? AND frequency=? AND day=?",
+            "UPDATE active SET hash=?,mtime_ns=?,size=? WHERE scope=? AND day=?",
             (first.info_hash, stat.st_mtime_ns, stat.st_size, *first.key),
         )
     atomic_link(immutable_file(data_root, second), data_root / second.file)
@@ -173,7 +173,7 @@ def test_pending_atomic_switch_recovers_old_bytes_after_interruption(data_root):
     finally:
         client.call("shutdown")
     assert (data_root / first.file).read_bytes() == immutable_file(data_root, first).read_bytes()
-    assert recovered.active(schema.id, "1d")[0][0].info_hash == first.info_hash
+    assert recovered.active(f"{schema.id}/1d")[0][0].info_hash == first.info_hash
     assert not journal_path(data_root, second).exists()
 
 
@@ -185,8 +185,8 @@ def test_private_history_retains_each_original_magnet(data_root):
     days = ["2026-11-13"]
     schema = market_schema(days=days)
     store.register(schema)
-    first = Publisher(store).publish(schema.id, "1d", market_frame(days=days))["entries"][0]
-    second = Publisher(store).publish(schema.id, "1d", market_frame(days=days, correction=1))["entries"][0]
+    first = Publisher(store).publish(f"{schema.id}/1d", market_frame(days=days))["entries"][0]
+    second = Publisher(store).publish(f"{schema.id}/1d", market_frame(days=days, correction=1))["entries"][0]
     body = json.loads(descriptor(data_root, Entry(**second)).read_text())
     assert body["magnet"] == second["magnet"]
     assert {e.magnet for e in store.entries(latest=False)} == {first["magnet"], second["magnet"]}
@@ -219,8 +219,7 @@ def test_cross_day_minute_duplicate_primary_key_is_rejected_before_publication(d
             )
     with pytest.raises(FQDBError, match="Conflicting trading-date proof for duplicate primary key"):
         Publisher(store).publish(
-            schema.id,
-            "1m",
+            f"{schema.id}/1m",
             source,
             granularity="month",
             period="202611",
@@ -255,8 +254,7 @@ def test_interleaving_source_trading_day_ranges_are_rejected(data_root):
             )
     with pytest.raises(FQDBError, match="Interleaving trading-day time ranges"):
         Publisher(store).publish(
-            schema.id,
-            "1m",
+            f"{schema.id}/1m",
             source,
             granularity="year",
             period="2026",

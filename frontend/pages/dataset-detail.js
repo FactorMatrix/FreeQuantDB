@@ -69,8 +69,8 @@ async function distribution(ctx, target, summary) {
     ctx.state.catalogOffset = 0;
     ctx.render();
   }
-  mountDetailTree($(".catalog-tree", target), ctx.summary.datasets, ctx.selection(), (dataset, frequency, scope) => {
-    ctx.navigate("detail", { dataset, frequency, scope, tab: "coverage" });
+  mountDetailTree($(".catalog-tree", target), ctx.summary.datasets, ctx.selection(), (_dataset, _unused, scope) => {
+    ctx.navigate("detail", { scope, tab: "coverage" });
   });
   $("#catalog-year", target).onchange = (event) => selectPeriod(event.target.value, null);
   $$("button[data-month]", target).forEach((button) =>

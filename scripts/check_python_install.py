@@ -132,14 +132,15 @@ def exercise(root, report):
         store.register(schema)
         source = runtime_path(root, "imports") / "SYNTHETIC-installed-wheel.csv"
         market_frame(days=days, symbols=["000100.SZ", "600000.SH"]).to_csv(source, index=False)
-        published = Publisher(store).publish(schema.id, "1d", source)
+        published = Publisher(store).publish(f"{schema.id}/1d", source)
         require(
             published["synthetic"] and len(published["entries"]) == 2,
             "Synthetic publication did not produce two day packages",
         )
         fields, symbols = ["close", "volume"], ["000100.SZ", "600000.SH"]
-        queried = fqdb.load(schema.id, instruments=symbols, start=days[0], end=days[-1], fields=fields)
-        require(queried.shape == (4, 2), "Installed query returned an unexpected frame")
+        scope = f"{schema.id}/1d"
+        queried = fqdb.load(scope, instruments=symbols, start_date=days[0], end_date=days[-1], fields=fields)
+        require(queried.shape == (4, 4), "Installed query returned an unexpected frame")
         require(queried.attrs["synthetic"], "Query lost explicit synthetic provenance")
         require(client.endpoint() is None, "Finite SDK operations started a background service")
         help_command = subprocess.run(
@@ -164,8 +165,8 @@ def exercise(root, report):
         require(not starter.stdout and not starter.stderr, "Python import printed service output")
         imported_owner = client.endpoint()
         require(imported_owner is not None, "Ordinary Python import did not start the background")
-        require(fqdb.register_dataset(schema)["id"] == schema.id, "Registration failed")
-        checked = fqdb.check(schema.id, "1d", start_date=days[0], end_date=days[-1], deep=True)
+        require(scope in fqdb.register_dataset(schema), "Registration failed")
+        checked = fqdb.check(scope, start_date=days[0], end_date=days[-1], deep=True)
         require(checked.summary["file_verified"] == 2, "Deep check did not verify both files")
         require(checked.summary["anomalies"] == 0, "Deep check reported synthetic file anomalies")
         gateway = subprocess.run(

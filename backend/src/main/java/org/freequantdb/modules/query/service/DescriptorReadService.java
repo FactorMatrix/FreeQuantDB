@@ -1,46 +1,69 @@
 package org.freequantdb.modules.query.service;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.arrow.vector.types.pojo.Field;
+import org.apache.parquet.column.ColumnDescriptor;
+import org.apache.parquet.column.Dictionary;
+import org.apache.parquet.column.EncodingStats;
+import org.apache.parquet.column.page.DictionaryPage;
+import org.apache.parquet.column.page.DictionaryPageReadStore;
+import org.apache.parquet.example.data.simple.convert.GroupRecordConverter;
+import org.apache.parquet.hadoop.ParquetFileReader;
+import org.apache.parquet.hadoop.metadata.BlockMetaData;
+import org.apache.parquet.hadoop.metadata.ColumnChunkMetaData;
+import org.apache.parquet.io.ColumnIOFactory;
+import org.apache.parquet.io.LocalInputFile;
+import org.apache.parquet.io.api.Binary;
+import org.apache.parquet.schema.LogicalTypeAnnotation;
+import org.apache.parquet.schema.MessageType;
+import org.apache.parquet.schema.Type;
+import org.freequantdb.infrastructure.filesystem.FileOperations;
+import org.freequantdb.infrastructure.filesystem.LocalFileEvidence;
 import org.freequantdb.modules.catalog.model.ArchiveRowIndex;
 import org.freequantdb.modules.catalog.model.CatalogManifest;
 import org.freequantdb.modules.catalog.service.LocalCatalogFiles;
 import org.freequantdb.modules.storage.api.InventoryReadApi;
+import org.freequantdb.modules.validation.service.FileIntegrityValidator;
 import org.freequantdb.infrastructure.parquet.ArrowFieldLabels;
 import org.freequantdb.infrastructure.parquet.ParquetAccess;
 import org.freequantdb.infrastructure.parquet.ParquetJson;
-
-import org.apache.arrow.vector.types.pojo.Field;
-import org.apache.parquet.example.data.simple.convert.GroupRecordConverter;
-import org.apache.parquet.hadoop.ParquetFileReader;
-import org.apache.parquet.io.ColumnIOFactory;
-import org.apache.parquet.io.LocalInputFile;
-import org.apache.parquet.schema.LogicalTypeAnnotation;
-import org.apache.parquet.schema.MessageType;
-import org.apache.parquet.schema.Type;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
-import java.time.ZoneId;
-import org.apache.parquet.io.api.Binary;
-import org.apache.parquet.hadoop.metadata.BlockMetaData;
-import org.freequantdb.infrastructure.filesystem.FileOperations;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
 /** Read independently defined public schemas without relying on a built-in market contract. */
 @Service
 public class DescriptorReadService {
+    public static final String INSTRUMENTS_CACHE = ".state/catalog/instruments";
+    private static final int MAX_INSTRUMENT_CACHE_BYTES = 4 * 1024 * 1024;
+    private static final ObjectMapper CACHE_JSON = new ObjectMapper();
+    private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
+
     private final InventoryReadApi inventory;
     private final LocalCatalogFiles catalog;
 
@@ -85,10 +108,8 @@ public class DescriptorReadService {
                 gaps.add(day);
             } else days.computeIfAbsent(hash, key -> new TreeSet<>()).add(day);
         }
-        String activeScope = index.get("scope") instanceof String s && !s.isEmpty() ? s : null;
-        var active = activeScope != null
-                ? inventory.activeEvidenceByScope(database, activeScope)
-                : inventory.activeEvidence(database, (String) index.get("dataset"), (String) index.get("frequency"));
+        String activeScope = org.freequantdb.modules.catalog.model.CatalogManifest.requireScope(index);
+        var active = inventory.activeEvidenceByScope(database, activeScope);
         var fields = (List<String>)selected.get("fields");
         var symbols = Set.copyOf((List<String>)selected.get("instruments"));
         String start = (String)args.get("startTime"), end = (String)args.get("endTime");
@@ -181,27 +202,304 @@ public class DescriptorReadService {
     Map<String, Object> instruments(Instruments request) throws IOException {
         String instrument = request.descriptor().instrument();
         if (instrument == null || instrument.isEmpty()) return Map.of("symbols", List.of());
-        var symbols = new TreeSet<String>();
+        if (!request.known().isEmpty()) return Map.of("symbols", request.known());
         try (var source = Snapshot.open(request.descriptor(), request.evidence())) {
-            if (!request.known().isEmpty()) return Map.of("symbols", request.known());
-            var projection = new MessageType(source.schema.getName(), source.schema.getType(instrument));
-            var reader = source.reader;
-            reader.setRequestedSchema(projection);
-            var columns = new ColumnIOFactory().getColumnIO(projection, source.schema, true);
-            for (int group = 0; group < reader.getRowGroups().size(); group++) {
-                if (reader.getRowGroups().get(group).getRowCount() == 0) continue;
-                try (var pages = reader.readRowGroup(group)) {
-                    var records = columns.getRecordReader(pages, new GroupRecordConverter(projection));
-                    for (long i = 0; i < pages.getRowCount(); i++) {
-                        var row = records.read();
-                        String symbol = row.getFieldRepetitionCount(0) == 0 ? "" : row.getString(0, 0);
-                        if (symbol.isEmpty()) throw new IOException("Parquet contains missing instrument keys");
-                        symbols.add(symbol);
+            var symbols = extractDistinctInstruments(source.reader, source.schema, instrument);
+            return Map.of("symbols", symbols, "projection", List.of(instrument));
+        }
+    }
+
+    /**
+     * Unified data-side handler for {@code query.instruments_batch}, executed verbatim in local
+     * mode and inside {@code DataLocalWorker} over SSH. Uses Parquet dictionary pages when safe,
+     * caches per-package symbol sets under {@value #INSTRUMENTS_CACHE}, and never touches SQLite.
+     */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> executeDataSideInstruments(
+            Path root,
+            Map<String, Object> payload,
+            int ioConcurrency,
+            Consumer<Map<String, Object>> onProgress) {
+        String instrument = payload.get("instrument") instanceof String s ? s : "";
+        List<Map<String, Object>> items = payload.get("items") instanceof List<?> raw
+                ? (List<Map<String, Object>>) raw : List.of();
+        if (instrument.isEmpty() || items.isEmpty()) {
+            return Map.of("symbols", List.of(), "scanned_files", 0, "cache_hits", 0, "incomplete_files", 0);
+        }
+        Path realRoot;
+        try {
+            realRoot = root.toRealPath();
+        } catch (IOException error) {
+            throw new IllegalArgumentException("无法访问数据目录：" + error.getMessage(), error);
+        }
+        Path cacheDir;
+        try {
+            cacheDir = LocalFileEvidence.checked(realRoot, INSTRUMENTS_CACHE);
+        } catch (IOException | IllegalArgumentException ignored) {
+            cacheDir = null;
+        }
+        Path finalCacheDir = cacheDir;
+        var scannedFiles = new AtomicInteger();
+        var cacheHits = new AtomicInteger();
+        var incompleteFiles = new AtomicInteger();
+        var done = new AtomicInteger();
+        int total = items.size();
+
+        List<List<String>> perFile = FileIntegrityValidator.runBounded(items, ioConcurrency, item -> {
+            String relFile = item.get("file") instanceof String s ? s : "";
+            String identity = item.get("identity") instanceof String s && !s.isBlank() ? s : null;
+            Long expectedSize = item.get("size") instanceof Number n ? n.longValue() : null;
+            Long expectedModified = item.get("modified") instanceof Number n ? n.longValue() : null;
+            String expectedSha = item.get("sha256") instanceof String s && !s.isBlank() ? s : null;
+            try {
+                if (relFile.isEmpty()) {
+                    incompleteFiles.incrementAndGet();
+                    return List.<String>of();
+                }
+                var visible = realRoot.resolve(relFile).normalize();
+                if (!visible.startsWith(realRoot) || !visible.equals(visible.toRealPath())) {
+                    incompleteFiles.incrementAndGet();
+                    return List.<String>of();
+                }
+                Path path = visible;
+                if (identity != null) {
+                    if (!identity.matches("[0-9a-f]{40}|sha256-[0-9a-f]{64}")) {
+                        incompleteFiles.incrementAndGet();
+                        return List.<String>of();
                     }
+                    path = realRoot.resolve(".state").resolve("history").resolve(identity)
+                            .resolve(visible.getFileName()).toRealPath();
+                    if (!path.startsWith(realRoot)) {
+                        incompleteFiles.incrementAndGet();
+                        return List.<String>of();
+                    }
+                }
+                var before = ParquetAccess.Stamp.read(path);
+                long actualSize = before.size();
+                long actualMtime = before.modified().to(TimeUnit.NANOSECONDS);
+                if (expectedSize != null) {
+                    if (expectedModified == null) {
+                        incompleteFiles.incrementAndGet();
+                        return List.<String>of();
+                    }
+                    var evidence = new Evidence(realRoot.toString(), relFile, identity,
+                            expectedSize, expectedModified, expectedSha, false);
+                    if (!verified(before, evidence) || !verified(ParquetAccess.Stamp.read(visible), evidence)) {
+                        incompleteFiles.incrementAndGet();
+                        return List.<String>of();
+                    }
+                }
+                if (expectedSize == null && expectedSha == null) {
+                    incompleteFiles.incrementAndGet();
+                    return List.<String>of();
+                }
+                List<String> cached = finalCacheDir == null
+                        ? null
+                        : readInstrumentCache(
+                                finalCacheDir, relFile, instrument, identity, actualSize, actualMtime, expectedSha);
+                if (cached != null) {
+                    cacheHits.incrementAndGet();
+                    return cached;
+                }
+                if (expectedSize == null) {
+                    if (!Snapshot.digest(path, before).equals(expectedSha)) {
+                        incompleteFiles.incrementAndGet();
+                        return List.<String>of();
+                    }
+                }
+                var input = new LocalInputFile(path);
+                var stream = input.newStream();
+                ParquetFileReader reader = null;
+                List<String> extracted;
+                try {
+                    reader = ParquetAccess.open(input, before, stream);
+                    var schema = reader.getFileMetaData().getSchema();
+                    var arrow = ParquetAccess.arrowFields(reader.getFileMetaData());
+                    if (!schema.containsField(instrument)
+                            || !ParquetAccess.stringKey(schema.getType(instrument), arrow.get(instrument))) {
+                        incompleteFiles.incrementAndGet();
+                        return List.<String>of();
+                    }
+                    extracted = List.copyOf(extractDistinctInstruments(reader, schema, instrument));
+                } finally {
+                    if (reader == null) stream.close();
+                    else reader.close();
+                }
+                if (!before.equals(ParquetAccess.Stamp.read(path))) {
+                    incompleteFiles.incrementAndGet();
+                    return List.<String>of();
+                }
+                scannedFiles.incrementAndGet();
+                if (finalCacheDir != null) {
+                    writeInstrumentCache(
+                            finalCacheDir, relFile, instrument, identity, actualSize, actualMtime, expectedSha, extracted);
+                }
+                return extracted;
+            } catch (IOException | RuntimeException ignored) {
+                incompleteFiles.incrementAndGet();
+                return List.<String>of();
+            } finally {
+                if (onProgress != null) {
+                    onProgress.accept(Map.of(
+                            "operation", "query.instruments_batch",
+                            "done", done.incrementAndGet(),
+                            "total", total,
+                            "detail", relFile));
+                }
+            }
+        });
+        var symbols = new TreeSet<String>();
+        for (var list : perFile) symbols.addAll(list);
+        return Map.of(
+                "symbols", List.copyOf(symbols),
+                "scanned_files", scannedFiles.get(),
+                "cache_hits", cacheHits.get(),
+                "incomplete_files", incompleteFiles.get());
+    }
+
+    static TreeSet<String> extractDistinctInstruments(
+            ParquetFileReader reader, MessageType schema, String instrument) throws IOException {
+        var projection = new MessageType(schema.getName(), schema.getType(instrument));
+        reader.setRequestedSchema(projection);
+        ColumnDescriptor columnDescriptor = projection.getColumnDescription(new String[]{instrument});
+        var symbols = new TreeSet<String>();
+        ColumnIOFactory ioFactory = null;
+        var rowGroups = reader.getRowGroups();
+        for (int group = 0; group < rowGroups.size(); group++) {
+            BlockMetaData block = rowGroups.get(group);
+            if (block.getRowCount() == 0) continue;
+            ColumnChunkMetaData colMeta = findColumn(block, columnDescriptor.getPath());
+            var stats = colMeta == null ? null : colMeta.getStatistics();
+            if (stats != null && stats.isNumNullsSet() && stats.getNumNulls() > 0) {
+                throw new IOException("Parquet contains missing instrument keys");
+            }
+            if (stats != null && stats.isNumNullsSet() && stats.getNumNulls() == 0 && stats.hasNonNullValue()
+                    && stats.genericGetMin() instanceof Binary min && stats.genericGetMax() instanceof Binary max
+                    && min.equals(max)) {
+                String value = min.toStringUsingUTF8();
+                if (value.isEmpty()) throw new IOException("Parquet contains missing instrument keys");
+                symbols.add(value);
+                continue;
+            }
+            if (colMeta != null && readFromDictionary(reader, group, colMeta, columnDescriptor, stats, symbols)) {
+                continue;
+            }
+            if (ioFactory == null) ioFactory = new ColumnIOFactory();
+            var columns = ioFactory.getColumnIO(projection, schema, true);
+            try (var pages = reader.readRowGroup(group)) {
+                var records = columns.getRecordReader(pages, new GroupRecordConverter(projection));
+                for (long i = 0; i < pages.getRowCount(); i++) {
+                    var row = records.read();
+                    String symbol = row.getFieldRepetitionCount(0) == 0 ? "" : row.getString(0, 0);
+                    if (symbol.isEmpty()) throw new IOException("Parquet contains missing instrument keys");
+                    symbols.add(symbol);
                 }
             }
         }
-        return Map.of("symbols", symbols, "projection", List.of(instrument));
+        return symbols;
+    }
+
+    private static ColumnChunkMetaData findColumn(BlockMetaData block, String[] path) {
+        for (ColumnChunkMetaData col : block.getColumns()) {
+            if (Arrays.equals(col.getPath().toArray(), path)) return col;
+        }
+        return null;
+    }
+
+    private static boolean readFromDictionary(
+            ParquetFileReader reader,
+            int group,
+            ColumnChunkMetaData colMeta,
+            ColumnDescriptor descriptor,
+            org.apache.parquet.column.statistics.Statistics<?> stats,
+            Set<String> symbols) throws IOException {
+        if (stats == null || !stats.isNumNullsSet() || stats.getNumNulls() != 0) return false;
+        EncodingStats encodings = colMeta.getEncodingStats();
+        if (encodings == null || !encodings.hasDictionaryPages() || encodings.hasNonDictionaryEncodedPages()) {
+            return false;
+        }
+        DictionaryPageReadStore dictStore = reader.getDictionaryReader(group);
+        if (dictStore == null) return false;
+        DictionaryPage page = dictStore.readDictionaryPage(descriptor);
+        if (page == null) return false;
+        Dictionary dictionary;
+        try {
+            dictionary = page.decode(descriptor);
+        } catch (RuntimeException undecodable) {
+            return false;
+        }
+        int maxId = dictionary.getMaxId();
+        var batch = new ArrayList<String>(Math.max(1, maxId + 1));
+        for (int id = 0; id <= maxId; id++) {
+            Binary value = dictionary.decodeToBinary(id);
+            String symbol = value == null ? "" : value.toStringUsingUTF8();
+            if (symbol.isEmpty()) throw new IOException("Parquet contains missing instrument keys");
+            batch.add(symbol);
+        }
+        symbols.addAll(batch);
+        return true;
+    }
+
+    private static String instrumentCacheName(String relFile, String instrument) {
+        try {
+            MessageDigest sha = MessageDigest.getInstance("SHA-256");
+            sha.update(relFile.getBytes(StandardCharsets.UTF_8));
+            sha.update((byte) 0);
+            sha.update(instrument.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(sha.digest()) + ".json";
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<String> readInstrumentCache(
+            Path cacheDir, String relFile, String instrument, String identity,
+            long size, long mtimeNs, String expectedSha) {
+        Path file = cacheDir.resolve(instrumentCacheName(relFile, instrument));
+        try (var input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
+            byte[] bytes = input.readNBytes(MAX_INSTRUMENT_CACHE_BYTES + 1);
+            if (bytes.length > MAX_INSTRUMENT_CACHE_BYTES) return null;
+            Map<String, Object> saved = CACHE_JSON.readValue(bytes, MAP_TYPE);
+            if (!Objects.equals(relFile, saved.get("file"))
+                    || !Objects.equals(instrument, saved.get("instrument"))
+                    || !Objects.equals(identity, saved.get("identity"))
+                    || !Objects.equals(expectedSha, saved.get("sha256"))
+                    || !(saved.get("size") instanceof Number s) || s.longValue() != size
+                    || !LocalFileEvidence.sameMtimeValues(saved.get("mtime_ns"), mtimeNs)
+                    || !(saved.get("symbols") instanceof List<?> raw)) {
+                return null;
+            }
+            var out = new ArrayList<String>(raw.size());
+            for (Object item : raw) {
+                if (!(item instanceof String text) || text.isEmpty()) return null;
+                out.add(text);
+            }
+            return out;
+        } catch (IOException | RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    private static void writeInstrumentCache(
+            Path cacheDir, String relFile, String instrument, String identity,
+            long size, long mtimeNs, String expectedSha, List<String> symbols) {
+        var doc = new LinkedHashMap<String, Object>();
+        doc.put("file", relFile);
+        doc.put("instrument", instrument);
+        doc.put("identity", identity);
+        doc.put("sha256", expectedSha);
+        doc.put("size", size);
+        doc.put("mtime_ns", mtimeNs);
+        doc.put("symbols", symbols);
+        try {
+            byte[] bytes = CACHE_JSON.writeValueAsBytes(doc);
+            if (bytes.length <= MAX_INSTRUMENT_CACHE_BYTES) {
+                FileOperations.writeAtomic(cacheDir.resolve(instrumentCacheName(relFile, instrument)), bytes, false);
+            }
+        } catch (IOException ignored) {
+            // A read-only cache must never block reading instruments.
+        }
     }
 
     Map<String, Object> page(Query in) throws IOException {
@@ -397,7 +695,9 @@ public class DescriptorReadService {
     }
 
     private static boolean verified(ParquetAccess.Stamp stamp, Evidence evidence) {
-        return stamp.size() == evidence.size() && stamp.modified().to(TimeUnit.NANOSECONDS) == evidence.modified();
+        return stamp.size() == evidence.size()
+                && org.freequantdb.infrastructure.filesystem.LocalFileEvidence.sameMtime(
+                        stamp.modified().to(TimeUnit.NANOSECONDS), evidence.modified());
     }
 
     private static final class ChangedSnapshot extends IOException {
@@ -438,7 +738,8 @@ public class DescriptorReadService {
                 throw new IOException("Catalog Parquet paths must be canonical: " + evidence.file());
             Path path = visible;
             if (evidence.identity() != null) {
-                if (!evidence.identity().matches("[0-9a-f]{40}")) throw new IOException("Invalid local package identity");
+                if (!evidence.identity().matches("[0-9a-f]{40}|sha256-[0-9a-f]{64}"))
+                    throw new IOException("Invalid local package identity");
                 path = root.resolve(".state").resolve("history").resolve(evidence.identity()).resolve(visible.getFileName())
                         .toRealPath();
                 if (!path.startsWith(root)) throw new IOException("Parquet history path escapes the data root");

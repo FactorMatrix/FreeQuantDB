@@ -103,7 +103,6 @@ export async function datasets(ctx) {
   const filters = (ctx.state.datasetFilters ||= {
     treeScope: "",
     search: "",
-    frequency: "",
     status: "",
     sort: "dataset",
     direction: 1,
@@ -112,17 +111,15 @@ export async function datasets(ctx) {
   const availableStatuses = statuses.filter(([key]) => !key || rows.some((r) => matchesStatus(r, key)));
   const linkedStatus = ctx.routeParams.get("status");
   if (ctx.routeChanged && linkedStatus) {
-    Object.assign(filters, { treeScope: "", search: "", frequency: "", status: linkedStatus, offset: 0 });
+    Object.assign(filters, { treeScope: "", search: "", status: linkedStatus, offset: 0 });
   }
   if (!availableStatuses.some(([key]) => key === filters.status)) filters.status = "";
   const rowsInScope = () => rows.filter((row) => matchesCatalogScope(row, filters.treeScope || ""));
   let scopedRows = rowsInScope();
   if (!scopedRows.length && filters.treeScope) {
-    Object.assign(filters, { treeScope: "", frequency: "", offset: 0 });
+    Object.assign(filters, { treeScope: "", offset: 0 });
     scopedRows = rows;
   }
-  const freqChoices = () => categoryOptions(scopedRows.filter((r) => r.frequency), "frequency");
-  const hasFreq = () => freqChoices().length > 0;
   const view = $("#view");
   renderMarkup(view, `
     <div${rows.length ? ' class="catalog-filter-layout"' : ""}>
@@ -132,9 +129,6 @@ export async function datasets(ctx) {
         <label class="catalog-search">
           <input id="dataset-search" type="search" placeholder="搜索名称或完整路径" value="${esc(filters.search)}" aria-label="搜索数据集" autocomplete="off">
         </label>
-        <div class="catalog-selects" role="group" aria-label="数据范围"${hasFreq() ? "" : " hidden"}>
-          <label>频率<select id="frequency-filter" aria-label="频率筛选">${options(freqChoices(), filters.frequency, "全部频率")}</select></label>
-        </div>
         <span class="panel-meta" id="dataset-count"></span>
       </div>
       <div class="catalog-status-bar" id="dataset-status" role="group" aria-label="状态筛选">
@@ -287,7 +281,6 @@ export async function datasets(ctx) {
   function paint() {
     const search = filters.search.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const matching = scopedRows.filter((r) => {
-      if (filters.frequency && r.frequency !== filters.frequency) return false;
       const description = `${scopeLabel(r)} ${r.scope}`.toLowerCase();
       return search.every((term) => description.includes(term));
     });
@@ -327,23 +320,19 @@ export async function datasets(ctx) {
   }
   if (rows.length) {
     mountCatalogTree($("#dataset-tree", view), rows, filters.treeScope || "", (path) => {
-      Object.assign(filters, { treeScope: path, frequency: "", offset: 0 });
+      Object.assign(filters, { treeScope: path, offset: 0 });
       scopedRows = rowsInScope();
-      const choices = freqChoices();
-      $(".catalog-selects", view).hidden = choices.length === 0;
-      renderMarkup($("#frequency-filter", view), options(choices, "", "全部频率"));
       paint();
     });
   }
   $("#dataset-search", view).oninput = (event) => filter("search", event.target.value);
-  $("#frequency-filter", view).onchange = (event) => filter("frequency", event.target.value);
   $$("[data-dataset-status]", view).forEach((button) => {
     button.onclick = () => filter("status", button.dataset.datasetStatus);
   });
   $$("[data-dataset-sort]", view).forEach((button) => {
     button.onclick = () => {
       const sort = button.dataset.datasetSort;
-      filters.direction = sort === filters.sort ? -filters.direction : (["dataset", "frequency"].includes(sort) ? 1 : -1);
+      filters.direction = sort === filters.sort ? -filters.direction : (sort === "dataset" ? 1 : -1);
       filter("sort", sort);
     };
   });

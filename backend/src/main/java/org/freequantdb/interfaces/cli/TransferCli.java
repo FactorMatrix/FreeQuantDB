@@ -6,6 +6,9 @@ import org.freequantdb.modules.publication.model.AuthoredPackage;
 import org.freequantdb.modules.catalog.model.CatalogManifest;
 import org.freequantdb.modules.planning.service.PackagePlans;
 import org.freequantdb.modules.download.api.DownloadTaskApi;
+import org.freequantdb.modules.storage.service.LocalArchiveAggregator;
+import org.freequantdb.modules.storage.service.LocalPackageAdoption;
+import org.freequantdb.modules.transfer.service.RedundantArchiveCleanup;
 
 import org.freequantdb.common.jobs.AsyncOperations;
 import org.freequantdb.common.SdkOperation;
@@ -33,6 +36,9 @@ public final class TransferCli {
     private final CatalogManifest catalogManifest;
     private final PackagePlans packagePlans;
     private final DownloadTaskApi taskStorage;
+    private final LocalPackageAdoption localPackageAdoption;
+    private final LocalArchiveAggregator localArchiveAggregator;
+    private final RedundantArchiveCleanup redundantArchiveCleanup;
 
     private final ObjectProvider<LocalRuntime> runtime;
     private final ObjectProvider<ForegroundTransfer> transfers;
@@ -47,12 +53,18 @@ public final class TransferCli {
             AuthoredPackage authoredPackage,
             CatalogManifest catalogManifest,
             PackagePlans packagePlans,
-            DownloadTaskApi taskStorage) {
+            DownloadTaskApi taskStorage,
+            LocalPackageAdoption localPackageAdoption,
+            LocalArchiveAggregator localArchiveAggregator,
+            RedundantArchiveCleanup redundantArchiveCleanup) {
         this.asyncOperations = asyncOperations;
         this.authoredPackage = authoredPackage;
         this.catalogManifest = catalogManifest;
         this.packagePlans = packagePlans;
         this.taskStorage = taskStorage;
+        this.localPackageAdoption = localPackageAdoption;
+        this.localArchiveAggregator = localArchiveAggregator;
+        this.redundantArchiveCleanup = redundantArchiveCleanup;
         this.runtime = runtime;
         this.transfers = transfers;
         this.waits = waits;
@@ -89,13 +101,17 @@ public final class TransferCli {
         }
         if (args.isEmpty() || args.contains("-h") || args.contains("--help")) {
             output.println("""
-                    fqdb [-d DIRECTORY] plan|download|sync DATASET[/FREQUENCY]
+                    fqdb [-d DIRECTORY] plan|download|sync SCOPE
                          [--start-date DATE] [--end-date DATE] [--year YEAR] [--month MONTH]
                          [--granularity auto|day|month|year] [--daily-fallback] [--background]
-                    fqdb [-d DIRECTORY] update [--source SOURCE]
+                    fqdb [-d DIRECTORY] catalog refresh [--source SOURCE]
                     fqdb [-d DIRECTORY] catalog describe DESCRIPTOR --input-file PARQUET
+                    fqdb [-d DIRECTORY] aggregate [SCOPE]
+                    fqdb concatenate OUTPUT_PARQUET INPUT_PARQUET [INPUT_PARQUET ...]
                     fqdb [-d DIRECTORY] status|tasks
-                    fqdb [-d DIRECTORY] subscribe [DATASET[/FREQUENCY]] [--source SOURCE]
+                    fqdb [-d DIRECTORY] settings [--upload-limit BYTES] [--download-limit BYTES]
+                         [--discovery on|off] [--listen IP:PORT]
+                    fqdb [-d DIRECTORY] subscribe [SCOPE] [--source SOURCE]
                          [--interval SECONDS] [--at TIME] [--timezone ZONE] [--download]
                     fqdb service run [-d DIRECTORY]
                     fqdb provider run [-d DIRECTORY]
@@ -128,9 +144,20 @@ public final class TransferCli {
         String command = args.remove(0);
         var body = new LinkedHashMap<String,Object>();
         if (command.equals("catalog")) {
+            if (!args.isEmpty() && "refresh".equals(args.get(0))) {
+                if (args.size() == 3 && "--source".equals(args.get(1))) {
+                    body.put("source", args.get(2));
+                } else if (args.size() == 2 && !args.get(1).startsWith("-")) {
+                    body.put("source", args.get(1));
+                } else if (args.size() != 1) {
+                    throw new IllegalArgumentException("Expected catalog refresh [--source SOURCE]");
+                }
+                output.println(mapper.writerWithDefaultPrettyPrinter().writeValueAsString(execute("catalog_refresh", directory, body)));
+                return;
+            }
             if (args.size()!=4 || !"describe".equals(args.get(0)) || !"--input-file".equals(args.get(1))
                     && !"--input-file".equals(args.get(2)))
-                throw new IllegalArgumentException("Expected catalog describe DESCRIPTOR --input-file PARQUET");
+                throw new IllegalArgumentException("Expected catalog describe DESCRIPTOR --input-file PARQUET or catalog refresh [--source SOURCE]");
             int option = args.indexOf("--input-file");
             body.put("catalog_path",args.get(option==1 ? 3 : 1));
             body.put("input_path",args.get(option+1));
@@ -143,6 +170,17 @@ public final class TransferCli {
             String arg = it.next();
             if (!arg.startsWith("-") && scope==null) { scope = arg; continue; }
             if (command.equals("subscribe") && arg.equals("--download")) body.put("download",true);
+            else if (command.equals("settings") && Set.of("--upload-limit","--download-limit","--discovery","--listen").contains(arg) && it.hasNext()) {
+                String value = it.next();
+                switch (arg) {
+                    case "--upload-limit", "--download-limit" -> body.put(arg.substring(2).replace('-','_'), Integer.valueOf(value));
+                    case "--discovery" -> {
+                        if (!Set.of("on","off").contains(value)) throw new IllegalArgumentException("--discovery must be on or off");
+                        body.put("discovery", "on".equals(value));
+                    }
+                    case "--listen" -> body.put("listen", value);
+                }
+            }
             else if (command.equals("subscribe") && Set.of("--at","--timezone","--interval").contains(arg) && it.hasNext()) {
                 String value = it.next();
                 body.put(arg.substring(2),arg.equals("--interval") ? Integer.valueOf(value) : value);
@@ -178,15 +216,26 @@ public final class TransferCli {
                         "source",source.toString(),"creator","FreeQuantDB"))).get("value");
             }
         }
+        if (command.equals("settings")) {
+            if (!Set.of("upload_limit","download_limit","discovery","listen").containsAll(body.keySet()))
+                throw new IllegalArgumentException("Unsupported setting option");
+            var root = local.open(dir,null);
+            if (body.isEmpty()) return root.settings();
+            var endpoint = root.endpoint();
+            if (endpoint != null) return root.exchange(endpoint,"/api/action/settings",body);
+            try (var lock = root.lock()) { return root.updateSettings(body); }
+        }
         if (Set.of("status","tasks").contains(command)) {
             if (!body.isEmpty()) throw new IllegalArgumentException("This command takes no options");
-        } else if (command.equals("update")) {
+        } else if (command.equals("catalog_refresh")) {
             if (!Set.of("source").containsAll(body.keySet())) throw new IllegalArgumentException("Expected --source");
+        } else if (command.equals("aggregate")) {
+            if (!Set.of("scope").containsAll(body.keySet())) throw new IllegalArgumentException("Expected aggregate [SCOPE]");
         } else if (command.equals("subscribe")) {
             if (body.containsKey("background")) throw new IllegalArgumentException("Unexpected subscription option");
-        } else if (!(download || command.equals("plan")) || body.get("dataset")==null || body.containsKey("source")
+        } else if (!(download || command.equals("plan")) || body.get("scope")==null || body.containsKey("source")
                 || !download && body.containsKey("background")) {
-            throw new IllegalArgumentException("Expected plan, download or sync with a dataset, or update");
+            throw new IllegalArgumentException("Expected plan, download or sync with a scope, or catalog refresh");
         }
         boolean background = Boolean.TRUE.equals(body.remove("background"));
         var root = local.open(dir,null);
@@ -203,8 +252,30 @@ public final class TransferCli {
             status.put("data_root_in_use",inUse);
             // A lock cannot identify the other process or prove whether it is sharing.
             status.put("provider",inUse ? null : false);
-            status.put("provider_configured",root.settings().get("provider"));
+            status.put("provider_configured",root.settings().get("auto_seed"));
             return status;
+        }
+        if (command.equals("aggregate")) {
+            if (endpoint != null && body.isEmpty()) {
+                return root.exchange(endpoint, "/api/action/overview_refresh", Map.of());
+            }
+            try (var lock = root.lock()) {
+                var rootPath = java.nio.file.Path.of(root.path());
+                String targetScope = body.get("scope") instanceof String s && !s.isBlank() ? s : null;
+                if (targetScope != null) localPackageAdoption.adoptScope(rootPath, targetScope);
+                else localPackageAdoption.adoptAll(rootPath, null);
+                var agg = targetScope != null
+                        ? localArchiveAggregator.aggregateScope(rootPath, targetScope, null)
+                        : localArchiveAggregator.aggregateAll(rootPath, null);
+                int cleaned = 0;
+                for (var parentEntry : agg.activeParentEntries()) {
+                    var res = redundantArchiveCleanup.cleanupCoveredChildren(rootPath, null, parentEntry);
+                    cleaned += res.removedTracked() + res.removedOrphans();
+                }
+                var summary = new LinkedHashMap<>(agg.toSummaryMap());
+                summary.put("cleaned_children", cleaned);
+                return summary;
+            }
         }
         if (endpoint!=null) {
             String action = download ? "sync" : command;
@@ -217,7 +288,7 @@ public final class TransferCli {
         if (command.equals("subscribe")) return transfers.getObject().subscribe(root,body);
         if (download) return transfers.getObject().packages(root,body,300);
         try (var lock = root.lock()) {
-            if (command.equals("update")) return root.refresh(body.get("source"));
+            if (command.equals("catalog_refresh")) return root.refresh(body.get("source"));
             return asyncOperations.await(packagePlans.catalogPlan(Map.of("root",root.path(),"primary",root.primary(),
                     "body",body,"authorized",List.of()))).get("value");
         }

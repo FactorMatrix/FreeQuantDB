@@ -5,7 +5,7 @@ const SECONDS_PER_HOUR = 3600;
 const DEFAULT_INTERVAL = 3 * SECONDS_PER_HOUR;
 const advancedOptions = ["source", "year", "month", "granularity", "allow_daily_fallback"];
 const subscriptionOptions = [
-  "dataset", "frequency", "start_date", "end_date", "interval", "at", "timezone", "download", ...advancedOptions,
+  "scope", "start_date", "end_date", "interval", "at", "timezone", "download", ...advancedOptions,
 ];
 
 function savedOptions(body, names) {

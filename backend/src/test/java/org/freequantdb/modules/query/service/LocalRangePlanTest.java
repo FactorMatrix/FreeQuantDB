@@ -21,7 +21,7 @@ class LocalRangePlanTest {
                 return Map.of("groups", Map.of("2025-01-03",List.of(0)));
             }
         };
-        var planner = new LocalRangePlan(null,null,null,null,parquet,null,null,null);
+        var planner = new LocalRangePlan(null,null,null,null,parquet,null,null);
         var active = new LinkedHashMap<String,LocalRangePlan.Candidate>();
         var published = new LinkedHashMap<String,Map<String,Object>>();
         var trusted = new LinkedHashMap<String,String>();
@@ -38,7 +38,7 @@ class LocalRangePlanTest {
             Files.createLink(root.resolve(file),path);
             var stamp = new RangeEvidence.Stamp(Files.size(path),i == 2 ? null : Files.getLastModifiedTime(path).to(TimeUnit.NANOSECONDS));
             var date = "2025-01-%02d".formatted(i);
-            var entry = new VerifiedMarketRead.Entry(hash,period,"day",file,"",null,null,2,1,date,date,List.of(),Map.of(),Map.of());
+            var entry = new VerifiedMarketRead.Entry(hash,null,period,"day",file,"",null,null,2,1,date,date,List.of(),Map.of(),Map.of());
             active.put(hash, new LocalRangePlan.Candidate(entry,stamp));
             if (i == 1) Files.delete(root.resolve(file));
             if (i <= 10) {
@@ -51,7 +51,10 @@ class LocalRangePlanTest {
                 published.put(period, Map.of("sha256","0".repeat(64))); expectedFooters.add(hash);
             }
         }
-        var actual = planner.observe(root,"1m",new LocalRangePlan.Contract(Map.of(),"UTC",Set.of()),
+        var contract = new org.freequantdb.modules.query.vo.MarketRegistryView.Contract(
+                "cn/stock/base/1m", "cn/stock/base", "stock", "1m",
+                Map.of("timezone", "UTC"), Map.of(), Map.of(), Set.of());
+        var actual = planner.observe(root, contract,
                 new ScopeBounds.Bounds("2025-01-02", null),List.copyOf(active.keySet()),active,published);
         assertEquals(expectedFooters, footers);
         assertEquals(new HashSet<>(expectedFooters), actual.dates().keySet());

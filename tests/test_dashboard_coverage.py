@@ -146,7 +146,7 @@ def test_coverage_api_reads_only_selected_scope_and_never_verifies_payload(data_
     index = root / "catalog" / dataset_path(scope)
     atomic_json(index, _index(scope, ["symbol", "date"], "symbol", "date") | {"kind": "event"})
     client = _open(owner)
-    params = {"dataset": "xx/stock/financial", "frequency": "events"}
+    params = {"scope": scope}
     endpoint = "/api/console/coverage"
     try:
         blank = checked_calendar(client, params)
@@ -190,7 +190,7 @@ def test_coverage_api_reads_only_selected_scope_and_never_verifies_payload(data_
             client.get(endpoint, params=params | {"first_year": 1800, "last_year": 2026}).status_code == 400
         )
         assert client.get(endpoint, params=params | {"month": "0"}).status_code == 400
-        assert client.get(endpoint, params=params | {"dataset": "../other"}).status_code == 400
+        assert client.get(endpoint, params=params | {"scope": "../other"}).status_code == 400
         journal = owner.catalog.journal
         atomic_json(journal, {"display-read-must-leave-transaction-alone": True})
         try:

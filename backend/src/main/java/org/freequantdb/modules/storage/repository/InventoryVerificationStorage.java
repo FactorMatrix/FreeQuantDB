@@ -67,81 +67,71 @@ public class InventoryVerificationStorage {
             statement.setObject(1, id); statement.executeUpdate();
         }
         if (!Boolean.TRUE.equals(args.get("activate"))) return true;
-        if (!(args.get("key") instanceof List<?> key) || key.size() != 3)
+        if (!(args.get("key") instanceof List<?> key) || key.size() != 2)
             throw new IllegalArgumentException("Invalid package partition");
+        String scope = String.valueOf(key.get(0));
+        Object day = key.get(1);
+        if (scope.isBlank()) throw new IllegalArgumentException("Invalid package scope");
         var rank = new LinkedHashMap<String, Object>();
         rank.put("version", args.get("version")); rank.put("sparse", args.get("sparse"));
         rank.put("published_version", args.get("published_version"));
         long incoming = ((Number) revisions.inventoryRank(rank)).longValue();
-        String scope = args.get("scope") instanceof String s && !s.isBlank() ? s : null;
-        if (scope == null) {
-            try (var statement = connection.prepareStatement("SELECT scope FROM entries WHERE hash=?")) {
-                statement.setObject(1, id);
-                try (var rows = statement.executeQuery()) { if (rows.next()) scope = rows.getString(1); }
-            }
-        }
-        if (scope == null || scope.isBlank()) scope = String.valueOf(key.get(0));
         try (var statement = connection.prepareStatement("SELECT e.version FROM active a "
                 + "JOIN entries e ON e.hash=a.hash WHERE a.scope=? AND a.day=?")) {
             statement.setString(1, scope);
-            statement.setObject(2, key.get(2));
+            statement.setObject(2, day);
             try (var rows = statement.executeQuery()) {
                 while (rows.next()) {
                     if (InventoryRevisions.compare(rows.getLong(1), incoming) > 0) return false;
                 }
             }
         }
-        try (var cleanup = connection.prepareStatement(
-                "DELETE FROM active WHERE scope=? AND day=? AND NOT (dataset=? AND frequency=?)")) {
-            cleanup.setString(1, scope);
-            cleanup.setObject(2, key.get(2));
-            cleanup.setObject(3, key.get(0));
-            cleanup.setObject(4, key.get(1));
-            cleanup.executeUpdate();
-        }
         try (var statement = connection.prepareStatement(
-                "INSERT INTO active(dataset,frequency,day,hash,verified_at,mtime_ns,size,scope) VALUES(?,?,?,?,?,?,?,?) "
-                + "ON CONFLICT(dataset,frequency,day) DO UPDATE SET hash=excluded.hash,"
-                + "verified_at=excluded.verified_at,mtime_ns=excluded.mtime_ns,size=excluded.size,scope=excluded.scope")) {
-            for (int i = 0; i < key.size(); i++) statement.setObject(i + 1, key.get(i));
-            statement.setObject(4, id); statement.setString(5, SqliteAccess.now());
-            statement.setObject(6, mtime); statement.setObject(7, size); statement.setString(8, scope);
+                "INSERT INTO active(scope,day,hash,verified_at,mtime_ns,size) VALUES(?,?,?,?,?,?) "
+                + "ON CONFLICT(scope,day) DO UPDATE SET hash=excluded.hash,"
+                + "verified_at=excluded.verified_at,mtime_ns=excluded.mtime_ns,size=excluded.size")) {
+            statement.setString(1, scope);
+            statement.setObject(2, day);
+            statement.setObject(3, id);
+            statement.setString(4, SqliteAccess.now());
+            statement.setObject(5, mtime);
+            statement.setObject(6, size);
             statement.executeUpdate();
         }
         return true;
     }
 
     private Object rollback(Connection connection, Map<String, Object> args) throws SQLException {
-        if (!(args.get("key") instanceof List<?> key) || key.size() != 3 || !(args.get("id") instanceof String id))
+        if (!(args.get("key") instanceof List<?> key) || key.size() != 2 || !(args.get("id") instanceof String id))
             throw new IllegalArgumentException("Invalid package rollback");
+        String scope = String.valueOf(key.get(0));
+        Object day = key.get(1);
         Object previous = args.get("previous");
         String current = null;
-        try (var statement = connection.prepareStatement("SELECT hash FROM active WHERE dataset=? AND frequency=? AND day=?")) {
-            for (int i = 0; i < 3; i++) statement.setObject(i + 1, key.get(i));
+        try (var statement = connection.prepareStatement("SELECT hash FROM active WHERE scope=? AND day=?")) {
+            statement.setString(1, scope);
+            statement.setObject(2, day);
             try (var rows = statement.executeQuery()) { if (rows.next()) current = rows.getString(1); }
         }
         if (current != null && !current.equals(id) && !Objects.equals(current, previous))
             throw new IllegalArgumentException("Publication advanced concurrently; cannot roll it back");
         if (id.equals(current)) {
-            try (var statement = connection.prepareStatement("DELETE FROM active WHERE dataset=? AND frequency=? AND day=?")) {
-                for (int i = 0; i < 3; i++) statement.setObject(i + 1, key.get(i));
+            try (var statement = connection.prepareStatement("DELETE FROM active WHERE scope=? AND day=?")) {
+                statement.setString(1, scope);
+                statement.setObject(2, day);
                 statement.executeUpdate();
             }
             if (previous != null) {
                 if (!(args.get("mtime_ns") instanceof Number) || !(args.get("size") instanceof Number))
                     throw new IllegalArgumentException("Invalid rollback file evidence");
-                String prevScope = null;
-                try (var lookup = connection.prepareStatement("SELECT scope FROM entries WHERE hash=?")) {
-                    lookup.setObject(1, previous);
-                    try (var rows = lookup.executeQuery()) { if (rows.next()) prevScope = rows.getString(1); }
-                }
-                if (prevScope == null || prevScope.isBlank()) prevScope = String.valueOf(key.get(0));
                 try (var statement = connection.prepareStatement(
-                        "INSERT INTO active(dataset,frequency,day,hash,verified_at,mtime_ns,size,scope) VALUES(?,?,?,?,?,?,?,?)")) {
-                    for (int i = 0; i < 3; i++) statement.setObject(i + 1, key.get(i));
-                    statement.setObject(4, previous); statement.setString(5, SqliteAccess.now());
-                    statement.setObject(6, args.get("mtime_ns")); statement.setObject(7, args.get("size"));
-                    statement.setString(8, prevScope);
+                        "INSERT INTO active(scope,day,hash,verified_at,mtime_ns,size) VALUES(?,?,?,?,?,?)")) {
+                    statement.setString(1, scope);
+                    statement.setObject(2, day);
+                    statement.setObject(3, previous);
+                    statement.setString(4, SqliteAccess.now());
+                    statement.setObject(5, args.get("mtime_ns"));
+                    statement.setObject(6, args.get("size"));
                     statement.executeUpdate();
                 }
             }

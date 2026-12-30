@@ -23,7 +23,7 @@ def test_authenticated_workbench_task_controls_and_integrity(data_root):
     provider = Client(source)
     receiver = Client(loopback_config(data_root / "consumer"))
     try:
-        receiver.call("update", {"source": str(catalog)})
+        receiver.call("catalog_refresh", {"source": str(catalog)})
         endpoint = receiver.ensure()
         assert receiver.ensure() == endpoint
         with httpx.Client(base_url=endpoint["url"], trust_env=False, timeout=15) as browser:
@@ -31,7 +31,7 @@ def test_authenticated_workbench_task_controls_and_integrity(data_root):
             assert browser.get(receiver.start_gateway(), follow_redirects=True).status_code == 200
             assert browser.get("/api/status").status_code == 200
             assert browser.post("/api/action/shutdown", json={}, headers={"Origin": "https://example.org"}).status_code == 403
-            scope = {"dataset": "cn/stock/base", "frequency": "1d"}
+            scope = {"scope": "cn/stock/base/1d"}
             for page in ("dataset", "browse", "instruments"):
                 result = browser.get("/api/console/" + page, params=scope)
                 assert result.status_code == 200, result.text
@@ -114,15 +114,16 @@ def test_java_local_audit_and_repair_preview(data_root):
     client = Client(data_root)
     try:
         fqdb.init(data_root)
-        assert fqdb.register_dataset(schema)["id"] == schema.id
+        registered = fqdb.register_dataset(schema)
+        assert set(registered) == {f"{schema.id}/1d", f"{schema.id}/1m"}
         output = data_root.parent / "SYNTHETIC-public"
         fqdb.catalog.export(output, dry_run=True)
         assert not (output / "index.json").exists()
         fqdb.catalog.export(output)
         assert len(json.loads((output / "index.json").read_text())["packages"]) == 2
-        assert len(fqdb.check(schema.id, deep=False)["files"]) == 2
-        scope = {"dataset": schema.id + "/1d", "deep": True}
-        report = fqdb.check(**scope)
+        assert len(fqdb.check(schema.id + "/1d", deep=False)["files"]) == 2
+        scope = {"scope": schema.id + "/1d", "deep": True}
+        report = fqdb.check(scope["scope"], deep=True)
         assert len(report["files"]) == 2
         assert all(row["file"] == "verified" and row["quality"] == "verified" for row in report["files"]), report
         assert not client.call("repair", {"report": report})["items"]

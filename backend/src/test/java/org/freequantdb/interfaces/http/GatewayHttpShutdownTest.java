@@ -35,7 +35,7 @@ class GatewayHttpShutdownTest {
                 mock(org.freequantdb.modules.download.repository.TaskStorage.class),
                 mock(org.freequantdb.runtime.WorkbenchViews.class),
                 mock(org.freequantdb.runtime.WorkerProcesses.class),
-                mock(org.freequantdb.modules.easytier.service.EasyTierSeedAdmin.class));
+                mock(org.freequantdb.infrastructure.easytier.EasyTierSeedAdmin.class));
         int port = gateway.listen(root, "synthetic", 0, false, "SYNTHETIC-shutdown-test");
         var client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/action/plan"))

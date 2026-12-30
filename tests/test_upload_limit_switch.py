@@ -13,7 +13,7 @@ from test_gateway_lifecycle import shutdown, wait_for
 from test_priority_e2e import add, native_session
 
 SCOPE = "cn/stock/base/1d"
-DEFAULT_SEED_LIMIT = 500_000
+CONFIGURED_SEED_LIMIT = 500_000
 
 
 def synthetic_torrent(directory, year, size):
@@ -79,12 +79,17 @@ def test_active_download_lifts_the_cap_for_old_seeds_and_restores_saved_limit(da
             return priority
 
         with gateway_session(client):
-            verify_cap(DEFAULT_SEED_LIMIT)
+            # Fresh install defaults to unlimited seeding upload with background sharing enabled.
+            assert client.config.read()["upload_limit"] == 0
+            assert client.config.read()["auto_seed"] is True
+            verify_cap(0)
+            client.call("settings", {"upload_limit": CONFIGURED_SEED_LIMIT})
+            verify_cap(CONFIGURED_SEED_LIMIT)
             old = client.call("download_package", {"catalog_path": package_path(SCOPE, "2004")})
             assert old["task_ids"] == [old_id]
             assert client.wait(old, timeout=30)["status"] == "complete"
             wait_for(lambda: share_ready(client, old_id))
-            verify_cap(DEFAULT_SEED_LIMIT)
+            verify_cap(CONFIGURED_SEED_LIMIT)
 
             client.call("priority_set", {"ip": "127.0.0.2"})
             new = client.call("download_package", {"catalog_path": package_path(SCOPE, "2005")})
@@ -95,7 +100,7 @@ def test_active_download_lifts_the_cap_for_old_seeds_and_restores_saved_limit(da
                     for task in client.get("/api/status")["tasks"]
                 )
             )
-            verify_cap(DEFAULT_SEED_LIMIT)
+            verify_cap(CONFIGURED_SEED_LIMIT)
 
             new_origin = add(publisher, new_info, source)
             new_origin.set_upload_limit(96 * 1024)
@@ -103,7 +108,7 @@ def test_active_download_lifts_the_cap_for_old_seeds_and_restores_saved_limit(da
             priority = verify_cap(0, downloading=True)
             assert priority["rules"][0]["state"] == "waiting_rate_limit"
             runtime = wait_for_mode("/api/console/runtime", 0, "downloading")
-            assert runtime["settings"]["upload_limit"] == DEFAULT_SEED_LIMIT
+            assert runtime["settings"]["upload_limit"] == CONFIGURED_SEED_LIMIT
 
             old_consumer = add(consumer, old_info, data_root / "SYNTHETIC-old-seed-peer")
             port = client.get("/api/status")["listen_port"]

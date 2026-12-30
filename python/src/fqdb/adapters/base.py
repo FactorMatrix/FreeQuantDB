@@ -11,8 +11,7 @@ from ..util import FQDBError, day
 
 @dataclass(frozen=True)
 class FetchRequest:
-    dataset: str
-    frequency: str
+    scope: str
     start_date: str
     end_date: str
     symbols: tuple[str, ...] = ()

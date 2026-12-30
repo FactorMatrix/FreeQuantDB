@@ -19,6 +19,7 @@ from fqdb.backend.spring import manage, wait_native_job
 _pool_lock = Lock()
 _pool = None
 _pool_factory = None
+_verified_endpoints: set[tuple[str, int | None]] = set()
 
 
 def _http():
@@ -41,6 +42,7 @@ def _close_pool():
 def _after_fork():
     global _pool, _pool_lock
     _pool, _pool_lock = None, Lock()
+    _verified_endpoints.clear()
 
 
 if hasattr(os, "register_at_fork"):
@@ -89,12 +91,55 @@ class Client:
         })["endpoint"]
 
     @staticmethod
+    def _assert_protocol(remote_proto, endpoint_url, remote_ver="unknown"):
+        if remote_proto is None:
+            return
+        from .. import PROTOCOL_VERSION, __version__
+
+        try:
+            parsed = int(remote_proto)
+        except (TypeError, ValueError):
+            return
+        if parsed != PROTOCOL_VERSION:
+            raise FQDBError(
+                f"FreeQuantDB protocol version mismatch: Python SDK expects protocol v{PROTOCOL_VERSION} "
+                f"(fqdb {__version__}), but resident service at {endpoint_url} reports protocol "
+                f"v{parsed} (fqdb {remote_ver}). Run `fqdb service stop` and retry."
+            )
+
+    @staticmethod
+    def _verify_protocol(endpoint):
+        key = (endpoint["url"], endpoint.get("pid"))
+        if key in _verified_endpoints:
+            return
+        response = _http().get(
+            endpoint["url"] + "/api/health",
+            timeout=10,
+            headers={"Authorization": "Bearer " + endpoint["token"]},
+        )
+        _check_stopping(response)
+        if response.is_success:
+            try:
+                body = response.json()
+            except ValueError:
+                body = {}
+            remote_proto = body.get("protocol_version") if isinstance(body, dict) else None
+            if remote_proto is None:
+                remote_proto = response.headers.get("X-FQDB-Protocol-Version")
+            remote_ver = body.get("version", "unknown") if isinstance(body, dict) else "unknown"
+            Client._assert_protocol(remote_proto, endpoint["url"], remote_ver)
+            _verified_endpoints.add(key)
+
+    @staticmethod
     def _post(endpoint, action, args, timeout):
         response = _http().post(
             endpoint["url"] + "/api/action/" + action, timeout=timeout, json=args,
             headers={"Authorization": "Bearer " + endpoint["token"]},
         )
         _check_stopping(response)
+        # Always allow `shutdown` so operators can stop a mismatched background service cleanly.
+        if action != "shutdown":
+            Client._assert_protocol(response.headers.get("X-FQDB-Protocol-Version"), endpoint["url"])
         if not response.is_success:
             raise FQDBError(response.text)
         return response.json()
@@ -153,6 +198,8 @@ class Client:
         response = _http().get(endpoint["url"] + path, timeout=30,
                                headers={"Authorization": "Bearer " + endpoint["token"]})
         _check_stopping(response)
+        if path != "/api/health":
+            Client._assert_protocol(response.headers.get("X-FQDB-Protocol-Version"), endpoint["url"])
         response.raise_for_status()
         return response.json()
 

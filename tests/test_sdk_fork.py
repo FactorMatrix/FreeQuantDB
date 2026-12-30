@@ -15,7 +15,7 @@ from fqdb.publish.publisher import Publisher
 
 def _read(root, instrument):
     frame = fqdb.load("cn/stock/base/1d", "2005-01-04", "2005-01-04", instruments=instrument,
-                      factos="close", auto_download=False, data_dir=root)
+                      fields="close", auto_download=False, data_dir=root)
     return frame.to_dict("records"), core.warm().process.pid
 
 
@@ -33,7 +33,7 @@ def test_parent_and_child_continue_querying_after_fork(data_root):
     schema = market_schema(days=[day], symbols=[instrument])
     store = Store(Config(data_root).ensure().root)
     store.register(schema)
-    Publisher(store).publish(schema.id, "1d", market_frame(days=[day], symbols=[instrument]))
+    Publisher(store).publish(f"{schema.id}/1d", market_frame(days=[day], symbols=[instrument]))
     rows, parent_pid = _read(data_root, instrument)
     ctx = multiprocessing.get_context("fork")
     reader, writer = ctx.Pipe(duplex=False)

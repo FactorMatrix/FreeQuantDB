@@ -45,14 +45,43 @@ def _align_series(
     return out
 
 
+def _resolve_qlib_contract(scope: str, schema: dict[str, Any]) -> tuple[str, str, str, list[str]]:
+    """Derive (instrument_column, time_column, frequency, declared_fields) strictly from dataset contract."""
+    if not isinstance(schema, dict):
+        raise ValueError(f"Dataset contract not found for scope: {scope!r}")
+    key_col = schema.get("instrument_column")
+    time_col = schema.get("time_column")
+    if not isinstance(key_col, str) or not key_col:
+        raise ValueError(f"Dataset scope {scope!r} does not declare an instrument_column required by Qlib export")
+    if not isinstance(time_col, str) or not time_col:
+        raise ValueError(f"Dataset scope {scope!r} does not declare a time_column required by Qlib export")
+    raw_freq = None
+    market_contract = schema.get("market_contract")
+    if isinstance(market_contract, dict) and market_contract.get("bar"):
+        raw_freq = market_contract["bar"]
+    elif isinstance(schema.get("frequency"), str) and schema["frequency"].strip():
+        raw_freq = schema["frequency"]
+    if not raw_freq:
+        raise ValueError(
+            f"Dataset contract for scope {scope!r} does not declare a supported Qlib frequency ('1d' or '1m')"
+        )
+    freq = normalize_frequency(raw_freq)
+    raw_fields = schema.get("fields")
+    if isinstance(raw_fields, dict):
+        declared = list(raw_fields.keys())
+    elif isinstance(raw_fields, list):
+        declared = list(raw_fields)
+    else:
+        declared = []
+    return key_col, time_col, freq, declared
+
+
 def export_qlib(
-    *,
-    market: str = "cn",
-    asset: str = "stock",
-    instruments: str | Iterable[str] | None = None,
+    scope: str,
     start_date: str | None = None,
     end_date: str | None = None,
-    frequency: str = "1d",
+    *,
+    instruments: str | Iterable[str] | None = None,
     fields: str | Iterable[str] | None = None,
     universe: str = "all",
     output_dir: str | Path,
@@ -61,16 +90,18 @@ def export_qlib(
     auto_download: bool = False,
     allow_partial: bool = False,
 ) -> dict[str, Any]:
-    """Export FQDB dataset slices into a native Qlib data directory.
+    """Export FQDB dataset slices into a native Qlib data directory by canonical scope.
 
     Reuses fqdb.query.load() directly without duplicating Parquet storage or parsing.
-    Missing prices are left as NaN (never forward-filled), and unknown adjustment
-    factors are never fabricated as 1.0.
+    Dataset instrument column, time column, and bar frequency are derived from the
+    dataset contract rather than fixed directory depth. Missing prices are left as NaN
+    (never forward-filled), and unknown adjustment factors are never fabricated as 1.0.
     """
     from .... import query as fqdb_query
+    from .mapping import qlib_freq_name
 
-    freq = normalize_frequency(frequency)
-    intraday = is_intraday(freq)
+    if not isinstance(scope, str) or not scope.strip():
+        raise ValueError("scope must be a non-empty canonical dataset scope")
     requested_fields = normalize_fields(fields, DEFAULT_QLIB_FIELDS)
     normalized_instruments = normalize_instruments(instruments)
     uni = universe.strip().lower()
@@ -82,22 +113,44 @@ def export_qlib(
             "refusing to substitute current constituents."
         )
 
+    schema = fqdb_query.dataset_schema(scope, data_dir=data_dir)
+    key_col, time_col, freq, declared_fields = _resolve_qlib_contract(scope, schema)
+    resolved_scope = schema.get("scope") or scope
+    intraday = is_intraday(freq)
+
     out_root = Path(output_dir).expanduser().resolve()
     out_root.mkdir(parents=True, exist_ok=True)
+    if not overwrite:
+        cal_target = out_root / "calendars" / f"{qlib_freq_name(freq)}.txt"
+        if cal_target.exists():
+            raise FileExistsError(f"Qlib calendar file already exists: {cal_target} (pass overwrite=True to replace)")
+        inst_target = out_root / "instruments" / f"{uni}.txt"
+        if inst_target.exists():
+            raise FileExistsError(f"Qlib instruments file already exists: {inst_target} (pass overwrite=True to replace)")
 
-    scope = f"{market.strip().lower()}/{asset.strip().lower()}/base/{freq}"
-    load_fields = [f for f in requested_fields if f != "factor"]
-    if "factor" in requested_fields:
-        for req in ("close", "prev_close"):
-            if req not in load_fields:
-                load_fields.append(req)
+    declared_set = set(declared_fields)
+    load_fields: list[str] = []
+    for f in requested_fields:
+        if f == "factor":
+            if not declared_set or {"close", "prev_close"} <= declared_set:
+                for req in ("close", "prev_close"):
+                    if req not in load_fields:
+                        load_fields.append(req)
+        elif not declared_set or f in declared_set:
+            if f not in load_fields:
+                load_fields.append(f)
+
+    if not load_fields:
+        raise ValueError(
+            f"None of the requested fields {requested_fields!r} are available in scope {resolved_scope!r}"
+        )
 
     frame = fqdb_query.load(
         scope,
         start_date,
         end_date,
         instruments=normalized_instruments,
-        factos=load_fields,
+        fields=load_fields,
         data_dir=data_dir,
         auto_download=auto_download,
         allow_partial=allow_partial,
@@ -108,7 +161,7 @@ def export_qlib(
         inst_path = write_instruments(out_root, {}, universe=uni, overwrite=overwrite)
         return {
             "output_dir": str(out_root),
-            "scope": scope,
+            "scope": resolved_scope,
             "frequency": freq,
             "calendar": str(cal_path),
             "instruments_file": str(inst_path),
@@ -118,11 +171,6 @@ def export_qlib(
             "feature_files": 0,
             "rows": 0,
         }
-
-    key_col = "instrument" if "instrument" in frame.columns else frame.columns[0]
-    time_col = "datetime" if intraday and "datetime" in frame.columns else (
-        "trading_date" if "trading_date" in frame.columns else frame.columns[1]
-    )
 
     calendar = build_sorted_calendar(frame[time_col], intraday=intraday)
     cal_map = calendar_index_map(calendar)
@@ -190,7 +238,7 @@ def export_qlib(
     inst_path = write_instruments(out_root, ranges, universe=uni, overwrite=overwrite)
     return {
         "output_dir": str(out_root),
-        "scope": scope,
+        "scope": resolved_scope,
         "frequency": freq,
         "calendar": str(cal_path),
         "instruments_file": str(inst_path),
