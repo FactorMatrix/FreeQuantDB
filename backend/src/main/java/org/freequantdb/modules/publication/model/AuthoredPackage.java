@@ -149,6 +149,14 @@ public class AuthoredPackage {
         }
         var stats = parquet.statistics(content, PublicationPolicy.list(index,"fields"), (String)index.get("instrument_column"),
                 timeColumn, market.usesMinuteIndex(index), rowOrderDesc);
+        // Observe content on this host's filesystem view before hashing via ExecutionRouter.
+        // In SSH mode, DataLocalWorker returns its own native ext4 stamp (different dev/ino/ns
+        // than this host's SMB3/CIFS view), so commit() must compare stamps from the same host.
+        // DataLocalWorker already verifies sameContentStamp(before, after) during its sequential read.
+        List<Number> localStamp = LocalFileEvidence.stamp(content);
+        if (localStamp == null) {
+            throw new IOException("Parquet missing before preparing its descriptor: " + content);
+        }
         // Single sequential pass via unified ExecutionRouter computes SHA-256 + BT v1 info_hash + .btmeta bytes.
         String relContent = root.toRealPath().relativize(content.toRealPath()).toString().replace('\\', '/');
         String creator = args.get("creator") instanceof String c && !c.isBlank() ? c : "FreeQuantDB";
@@ -169,8 +177,6 @@ public class AuthoredPackage {
         byte[] metaBytes = Base64.getDecoder().decode((String) created.get("metadata"));
         String sha256 = (String) created.get("sha256");
         long size = ((Number) created.get("size")).longValue();
-        @SuppressWarnings("unchecked")
-        List<Number> stamp = (List<Number>) created.get("stamp");
         String magnet = (String)torrents.torrentMakeMagnet(Map.of("identity", infoHash,
                 "name", content.getFileName().toString(), "trackers", List.of()));
         String scope = LocalCatalogFiles.scopeOf(descriptor);
@@ -193,7 +199,7 @@ public class AuthoredPackage {
         CatalogManifest.parsePackage(Map.of("path", descriptor, "payload", published, "strict", true, "required", true));
         TorrentValidation.checkedMetadata(metaBytes, infoHash, content.getFileName().toString(), size, false);
         Files.write(content.resolveSibling("verified.btmeta"), metaBytes, StandardOpenOption.CREATE_NEW);
-        return new Prepared(entry,published,stamp);
+        return new Prepared(entry,published,localStamp);
     }
 
     private Map<String,Object> commit(Path root, Path content, String descriptor, String scope, String period,
