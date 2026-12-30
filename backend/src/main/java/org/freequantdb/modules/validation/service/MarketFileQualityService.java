@@ -333,7 +333,7 @@ public class MarketFileQualityService {
                 for (int g = 0; g < file.groups(); g++) physical += file.rows(g);
                 if (rows != physical) throw new IOException("Observed trading dates do not account for all physical rows");
             }
-            if (!stamp.equals(ParquetAccess.Stamp.read(path)))
+            if (!stamp.sameContent(ParquetAccess.Stamp.read(path)))
                 throw new IOException("Parquet changed while it was being checked");
             return Map.of("complete", true, "rows", rows, "days", validated);
         }

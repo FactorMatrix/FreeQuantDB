@@ -91,6 +91,14 @@ public final class ParquetAccess {
             var values = Files.readAttributes(path, BasicFileAttributes.class);
             return new Stamp(values.fileKey(), values.size(), values.lastModifiedTime(), values.creationTime());
         }
+
+        /** Ignore ctime-only changes caused by hardlink/unlink on immutable files. */
+        public boolean sameContent(Stamp other) {
+            return other != null
+                    && size == other.size
+                    && java.util.Objects.equals(key, other.key)
+                    && java.util.Objects.equals(modified, other.modified);
+        }
     }
 
     static ParquetReadOptions options() {
