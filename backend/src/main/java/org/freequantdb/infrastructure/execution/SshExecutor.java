@@ -228,7 +228,10 @@ public final class SshExecutor {
         report.put("worker_jar_exists", workerJarOk);
         report.put("remote_os", osArch);
         report.put("remote_platform", remotePlatform);
-        report.put("arch_compatible", localPlatform.equals(remotePlatform) || installCandidate != null);
+        report.put("arch_compatible",
+                localPlatform.equals(remotePlatform)
+                        || installCandidate != null
+                        || ExecutionRouter.isPublishedWorkerPlatform(remotePlatform));
         report.put("can_push_worker_jar", installCandidate != null);
         if (installCandidate != null) {
             report.put("resolved_worker_jar", installCandidate.getFileName().toString());
@@ -272,22 +275,38 @@ public final class SshExecutor {
     }
 
     /**
-     * Detect remote OS/arch, resolve a platform-compatible Worker JAR (refusing to push a
-     * mismatched single-arch JAR), atomically upload with SHA-256 verification, and probe it.
+     * Detect remote OS/arch, resolve (or auto-download & SHA-256 verify) a platform-compatible
+     * Worker JAR (refusing to push a mismatched single-arch JAR), atomically upload with SHA-256
+     * verification, and probe it.
      */
     public Map<String, Object> installWorker(Path explicitOrCurrentJar) throws IOException {
+        return installWorker(explicitOrCurrentJar, null);
+    }
+
+    public Map<String, Object> installWorker(Path explicitOrCurrentJar, Path cacheDir) throws IOException {
         config.requireSshConfigured(true);
         String uname = runSimpleShell("uname -sm", Duration.ofSeconds(15)).strip();
         String remotePlatform = parseUnamePlatform(uname);
-        Path jarToUpload = router.resolveWorkerJar(explicitOrCurrentJar, remotePlatform);
+        Path jarToUpload = router.resolveWorkerJar(explicitOrCurrentJar, remotePlatform, cacheDir);
         if (jarToUpload == null) {
-            String localPlatform = ExecutionRouter.localPlatform();
-            throw new RemoteExecutionException(
-                    "arch_mismatch",
-                    "无法自动推送不匹配的 Worker JAR：本地架构为 " + localPlatform
-                            + "，远程架构为 " + remotePlatform
-                            + "。请将匹配 " + remotePlatform + " 的 fqdb-core-" + expectedVersion + "-" + remotePlatform
-                            + ".jar（或通用全架构 JAR）放入 FQDB_WORKER_JAR_DIR / 程序目录，或直接放置到远程 " + config.workerPath() + "。");
+            String downloadError = null;
+            if (ExecutionRouter.isPublishedWorkerPlatform(remotePlatform)) {
+                try {
+                    jarToUpload = router.downloadWorkerJar(remotePlatform, cacheDir);
+                } catch (RemoteExecutionException | IOException error) {
+                    downloadError = error.getMessage();
+                }
+            }
+            if (jarToUpload == null) {
+                String localPlatform = ExecutionRouter.localPlatform();
+                String suffix = downloadError != null ? "（自动下载失败：" + downloadError + "）" : "";
+                throw new RemoteExecutionException(
+                        "arch_mismatch",
+                        "无法自动推送不匹配的 Worker JAR：本地架构为 " + localPlatform
+                                + "，远程架构为 " + remotePlatform + suffix
+                                + "。也可将匹配 " + remotePlatform + " 的 fqdb-core-" + expectedVersion + "-" + remotePlatform
+                                + ".jar（或通用全架构 JAR）放入 FQDB_WORKER_JAR_DIR / 程序目录，或直接放置到远程 " + config.workerPath() + "。");
+            }
         }
         if (!Files.isRegularFile(jarToUpload)) {
             throw new RemoteExecutionException("local_jar_missing", "找不到本地 Worker JAR：" + jarToUpload);

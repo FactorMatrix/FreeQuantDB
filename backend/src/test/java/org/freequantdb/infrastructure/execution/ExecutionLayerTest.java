@@ -464,6 +464,94 @@ class ExecutionLayerTest {
     }
 
     @Test
+    void downloadsCrossArchWorkerJarVerifiesSha256AndCachesIt(@TempDir Path dir) throws Exception {
+        var router = new ExecutionRouter(mapper);
+        String ver = router.currentVersion();
+        Path sourceJar = createSyntheticFatJar(
+                dir.resolve("release-src.jar"),
+                List.of("org/xerial/snappy/native/Linux/x86_64/libsnappyjava.so"),
+                List.of("linux/amd64/libzstd-jni.so"));
+        byte[] jarBytes = Files.readAllBytes(sourceJar);
+        String jarSha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(jarBytes));
+        String fileName = "fqdb-core-" + ver + "-linux-x86_64.jar";
+        var manifest = Map.of(
+                "version", ver,
+                "workers", Map.of(
+                        "linux-x86_64", Map.of("filename", fileName, "sha256", jarSha, "size", jarBytes.length),
+                        "linux-aarch64", Map.of("filename", "fqdb-core-" + ver + "-linux-aarch64.jar",
+                                "sha256", "0".repeat(64), "size", jarBytes.length)));
+        byte[] manifestBytes = mapper.writeValueAsBytes(manifest);
+
+        var jarDownloads = new java.util.concurrent.atomic.AtomicInteger();
+        var routes = Map.of(
+                "/v" + ver + "/release.json", manifestBytes,
+                "/v" + ver + "/" + fileName, jarBytes,
+                "/v" + ver + "/fqdb-core-" + ver + "-linux-aarch64.jar", jarBytes);
+        try (var server = new java.net.ServerSocket(0, 10, java.net.InetAddress.getLoopbackAddress())) {
+            int port = server.getLocalPort();
+            var running = new java.util.concurrent.atomic.AtomicBoolean(true);
+            Thread t = new Thread(() -> {
+                while (running.get()) {
+                    try (var sock = server.accept()) {
+                        var in = new BufferedReader(new java.io.InputStreamReader(sock.getInputStream(), StandardCharsets.UTF_8));
+                        String reqLine = in.readLine();
+                        if (reqLine == null) continue;
+                        String path = reqLine.split(" ")[1];
+                        while (true) {
+                            String h = in.readLine();
+                            if (h == null || h.isEmpty()) break;
+                        }
+                        byte[] body = routes.get(path);
+                        var out = sock.getOutputStream();
+                        if (body == null) {
+                            out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                                    .getBytes(StandardCharsets.US_ASCII));
+                        } else {
+                            if (path.endsWith(".jar")) jarDownloads.incrementAndGet();
+                            out.write(("HTTP/1.1 200 OK\r\nContent-Length: " + body.length
+                                    + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+                            out.write(body);
+                        }
+                        out.flush();
+                    } catch (Exception ignored) {
+                    }
+                }
+            }, "test-release-server");
+            t.setDaemon(true);
+            t.start();
+            try {
+                Path cacheDir = dir.resolve("cache");
+                String base = "http://127.0.0.1:" + port;
+
+                // 1. Fresh download verifies SHA-256 + native codecs and caches locally.
+                Path downloaded = router.downloadWorkerJar("linux-x86_64", cacheDir, base);
+                assertEquals(cacheDir.resolve(fileName), downloaded);
+                assertArrayEquals(jarBytes, Files.readAllBytes(downloaded));
+                assertEquals(1, jarDownloads.get());
+
+                // 2. Subsequent resolveWorkerJar hits local cache without re-downloading.
+                Path armOnlyJar = createSyntheticFatJar(
+                        dir.resolve("arm-only.jar"),
+                        List.of("org/xerial/snappy/native/Linux/aarch64/libsnappyjava.so"),
+                        List.of("linux/aarch64/libzstd-jni.so"));
+                assertEquals(downloaded, router.resolveWorkerJar(armOnlyJar, "linux-x86_64", cacheDir));
+
+                // 3. Re-invoking downloadWorkerJar also reuses verified cached file.
+                assertEquals(downloaded, router.downloadWorkerJar("linux-x86_64", cacheDir, base));
+                assertEquals(1, jarDownloads.get());
+
+                // 4. SHA-256 mismatch is strictly rejected and leaves no corrupt cached JAR behind.
+                var badSha = assertThrows(RemoteExecutionException.class,
+                        () -> router.downloadWorkerJar("linux-aarch64", cacheDir, base));
+                assertEquals("worker_download_failed", badSha.code());
+                assertFalse(Files.exists(cacheDir.resolve("fqdb-core-" + ver + "-linux-aarch64.jar")));
+            } finally {
+                running.set(false);
+            }
+        }
+    }
+
+    @Test
     void sameMtimeHandlesSmb100NsQuantization() {
         long ext4 = 1_796_806_641_978_427_419L;
         long smb3 = 1_796_806_641_978_427_400L;

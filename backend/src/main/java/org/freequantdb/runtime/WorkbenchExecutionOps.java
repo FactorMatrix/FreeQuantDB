@@ -148,7 +148,7 @@ final class WorkbenchExecutionOps {
             throw new IllegalArgumentException("无法定位当前运行的 fqdb-core.jar，请手动上传 Worker JAR。");
         }
         try {
-            return services.executionRouter().installWorker(exec, jar);
+            return services.executionRouter().installWorker(exec, jar, Path.of(root.path()));
         } catch (IOException error) {
             throw new IllegalStateException("安装远程 Worker 失败：" + error.getMessage(), error);
         }

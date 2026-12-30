@@ -4,11 +4,21 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.security.DigestInputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -17,6 +27,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
+import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipInputStream;
@@ -34,6 +45,11 @@ import org.springframework.stereotype.Service;
 @Service
 public final class ExecutionRouter {
     public static final String FALLBACK_VERSION = org.freequantdb.common.BuildMetadata.buildVersion();
+    private static final String DEFAULT_RELEASE_DOWNLOAD_BASE =
+            "https://github.com/FactorMatrix/FreeQuantDB/releases/download";
+    private static final Set<String> PUBLISHED_WORKER_PLATFORMS = Set.of("linux-x86_64", "linux-aarch64");
+    private static final Pattern SAFE_WORKER_FILENAME = Pattern.compile("fqdb-core-[0-9A-Za-z._-]+\\.jar");
+    private static final Pattern HEX64 = Pattern.compile("[0-9a-f]{64}");
     private static final long CONFIG_CACHE_TTL_NANOS = 2_000_000_000L;
     private static final TypeReference<Map<String, Object>> OBJECT = new TypeReference<>() {};
 
@@ -200,7 +216,16 @@ public final class ExecutionRouter {
     }
 
     public Map<String, Object> installWorker(ExecutionConfig config, Path localJar) throws IOException {
-        return ssh(config).installWorker(localJar);
+        return installWorker(config, localJar, null);
+    }
+
+    public Map<String, Object> installWorker(ExecutionConfig config, Path localJar, Path localRoot) throws IOException {
+        Path cacheDir = localRoot != null ? localRoot.resolve(".state/cache/workers") : null;
+        return ssh(config).installWorker(localJar, cacheDir);
+    }
+
+    public static boolean isPublishedWorkerPlatform(String targetPlatform) {
+        return targetPlatform != null && PUBLISHED_WORKER_PLATFORMS.contains(targetPlatform);
     }
 
     public static String readRootId(Path root) {
@@ -311,18 +336,28 @@ public final class ExecutionRouter {
         return supported.contains(targetPlatform);
     }
 
+    public Path resolveWorkerJar(Path explicitOrCurrentJar, String targetPlatform) {
+        return resolveWorkerJar(explicitOrCurrentJar, targetPlatform, null);
+    }
+
     /**
      * Generically locate a Worker JAR compatible with {@code targetPlatform} without any host
-     * hardcoding. Searches {@code FQDB_WORKER_JAR_DIR}, siblings of {@code explicitOrCurrentJar},
-     * and {@code explicitOrCurrentJar} itself.
+     * hardcoding. Searches {@code FQDB_WORKER_JAR_DIR}, {@code cacheDir}, siblings of
+     * {@code explicitOrCurrentJar}, and {@code explicitOrCurrentJar} itself.
      */
-    public Path resolveWorkerJar(Path explicitOrCurrentJar, String targetPlatform) {
+    public Path resolveWorkerJar(Path explicitOrCurrentJar, String targetPlatform, Path cacheDir) {
         if (targetPlatform == null || targetPlatform.isBlank()) return explicitOrCurrentJar;
         List<Path> searchDirs = new ArrayList<>();
         String envDir = System.getenv("FQDB_WORKER_JAR_DIR");
         if (envDir != null && !envDir.isBlank()) {
             Path dir = Path.of(envDir.strip()).toAbsolutePath().normalize();
             if (Files.isDirectory(dir)) searchDirs.add(dir);
+        }
+        if (cacheDir != null) {
+            Path normalizedCache = cacheDir.toAbsolutePath().normalize();
+            if (Files.isDirectory(normalizedCache) && !searchDirs.contains(normalizedCache)) {
+                searchDirs.add(normalizedCache);
+            }
         }
         Path current = explicitOrCurrentJar != null ? explicitOrCurrentJar : currentJarPath();
         if (current != null) {
@@ -388,6 +423,174 @@ public final class ExecutionRouter {
             }
         }
         return null;
+    }
+
+    /**
+     * Download the official platform-matched Worker JAR from GitHub Releases, verify its SHA-256
+     * digest against {@code release.json} and verify bundled native codecs, then cache atomically.
+     */
+    public Path downloadWorkerJar(String targetPlatform, Path cacheDir) throws IOException {
+        return downloadWorkerJar(targetPlatform, cacheDir, releaseDownloadBase());
+    }
+
+    Path downloadWorkerJar(String targetPlatform, Path cacheDir, String downloadBase) throws IOException {
+        if (!isPublishedWorkerPlatform(targetPlatform)) {
+            throw new RemoteExecutionException(
+                    "arch_unsupported",
+                    "当前版本未发布适用于 " + targetPlatform + " 的官方 Worker JAR。");
+        }
+        String version = currentVersion();
+        String base = (downloadBase == null || downloadBase.isBlank()
+                ? DEFAULT_RELEASE_DOWNLOAD_BASE : downloadBase.strip()).replaceAll("/+$", "");
+        String tagBase = base + "/v" + version;
+        Path dir = cacheDir != null
+                ? cacheDir.toAbsolutePath().normalize()
+                : Path.of(System.getProperty("java.io.tmpdir"), "fqdb-workers").toAbsolutePath().normalize();
+        Files.createDirectories(dir);
+        String userAgent = "FreeQuantDB/" + version;
+
+        Map<String, Object> manifest;
+        try {
+            HttpURLConnection conn = openHttpGet(tagBase + "/release.json", userAgent, 15_000, 20_000);
+            try {
+                int code = conn.getResponseCode();
+                if (code != 200) {
+                    throw new RemoteExecutionException(
+                            "worker_download_failed",
+                            "无法获取 v" + version + " release.json（HTTP " + code + "）。");
+                }
+                try (InputStream in = conn.getInputStream()) {
+                    manifest = mapper.readValue(new String(in.readAllBytes(), StandardCharsets.UTF_8), OBJECT);
+                }
+            } finally {
+                conn.disconnect();
+            }
+        } catch (RemoteExecutionException error) {
+            throw error;
+        } catch (Exception error) {
+            throw new RemoteExecutionException(
+                    "worker_download_failed", "获取 v" + version + " release.json 失败：" + error.getMessage(), error);
+        }
+
+        Object workersRaw = manifest.get("workers");
+        if (!(workersRaw instanceof Map<?, ?> workersMap)
+                || !(workersMap.get(targetPlatform) instanceof Map<?, ?> entry)) {
+            throw new RemoteExecutionException(
+                    "worker_download_failed",
+                    "v" + version + " release.json 未声明 " + targetPlatform + " Worker JAR。");
+        }
+        String filename = entry.get("filename") instanceof String s ? s.strip() : "";
+        String expectedSha = entry.get("sha256") instanceof String s ? s.strip().toLowerCase(Locale.ROOT) : "";
+        if (!SAFE_WORKER_FILENAME.matcher(filename).matches() || !HEX64.matcher(expectedSha).matches()) {
+            throw new RemoteExecutionException(
+                    "worker_download_failed",
+                    "release.json 中的 Worker 描述无效（filename=" + filename + "）。");
+        }
+
+        Path destination = dir.resolve(filename);
+        if (Files.isRegularFile(destination, LinkOption.NOFOLLOW_LINKS)) {
+            try {
+                if (expectedSha.equals(sha256File(destination)) && jarSupportsPlatform(destination, targetPlatform)) {
+                    return destination;
+                }
+            } catch (IOException ignored) {
+                // Re-download corrupted cache file below.
+            }
+        }
+
+        Path tmp = Files.createTempFile(dir, ".worker-download-", ".jar.tmp");
+        try {
+            HttpURLConnection conn = openHttpGet(tagBase + "/" + filename, userAgent, 15_000, 180_000);
+            try {
+                int code = conn.getResponseCode();
+                if (code != 200) {
+                    throw new RemoteExecutionException(
+                            "worker_download_failed",
+                            "下载 " + filename + " 失败（HTTP " + code + "）。");
+                }
+                MessageDigest md = MessageDigest.getInstance("SHA-256");
+                try (InputStream body = new DigestInputStream(conn.getInputStream(), md);
+                     OutputStream out = Files.newOutputStream(tmp)) {
+                    body.transferTo(out);
+                }
+                String actualSha = HexFormat.of().formatHex(md.digest());
+                if (!expectedSha.equals(actualSha)) {
+                    throw new RemoteExecutionException(
+                            "worker_download_failed",
+                            filename + " SHA-256 校验失败（期望 " + expectedSha + "，实际 " + actualSha + "）。");
+                }
+                if (!jarSupportsPlatform(tmp, targetPlatform)) {
+                    throw new RemoteExecutionException(
+                            "worker_download_failed",
+                            "下载的 " + filename + " 未包含 " + targetPlatform + " 原生编解码库。");
+                }
+            } finally {
+                conn.disconnect();
+            }
+            try {
+                Files.move(tmp, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException atomicUnsupported) {
+                Files.move(tmp, destination, StandardCopyOption.REPLACE_EXISTING);
+            }
+            return destination;
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        } catch (RemoteExecutionException error) {
+            throw error;
+        } catch (Exception error) {
+            throw new RemoteExecutionException(
+                    "worker_download_failed", "下载 " + filename + " 失败：" + error.getMessage(), error);
+        } finally {
+            Files.deleteIfExists(tmp);
+        }
+    }
+
+    private static HttpURLConnection openHttpGet(
+            String url, String userAgent, int connectTimeoutMs, int readTimeoutMs) throws IOException {
+        URI current = URI.create(url);
+        for (int hops = 0; hops < 6; hops++) {
+            String scheme = current.getScheme();
+            if (!"https".equalsIgnoreCase(scheme) && !"http".equalsIgnoreCase(scheme)) {
+                throw new IOException("Unsupported URL scheme: " + scheme);
+            }
+            HttpURLConnection conn = (HttpURLConnection) current.toURL().openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setConnectTimeout(connectTimeoutMs);
+            conn.setReadTimeout(readTimeoutMs);
+            conn.setRequestMethod("GET");
+            conn.setRequestProperty("User-Agent", userAgent);
+            int code = conn.getResponseCode();
+            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                String location = conn.getHeaderField("Location");
+                conn.disconnect();
+                if (location == null || location.isBlank()) {
+                    throw new IOException("HTTP " + code + " redirect missing Location header");
+                }
+                current = current.resolve(location.strip());
+                continue;
+            }
+            return conn;
+        }
+        throw new IOException("Too many HTTP redirects while fetching " + url);
+    }
+
+    private static String releaseDownloadBase() {
+        String env = System.getenv("FQDB_RELEASE_DOWNLOAD_BASE");
+        return (env == null || env.isBlank()) ? DEFAULT_RELEASE_DOWNLOAD_BASE : env.strip();
+    }
+
+    private static String sha256File(Path path) throws IOException {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            try (InputStream in = Files.newInputStream(path)) {
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) > 0) md.update(buf, 0, n);
+            }
+            return HexFormat.of().formatHex(md.digest());
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
     }
 
     private static Set<String> scanSnappyJar(byte[] nestedJar) throws IOException {

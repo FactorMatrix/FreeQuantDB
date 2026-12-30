@@ -192,8 +192,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          sparse-checkout: compose.yaml
+          sparse-checkout: |
+            compose.yaml
+            scripts/platform_core.py
           sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: verified-core
+          path: core
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: image-*
@@ -241,6 +247,14 @@ jobs:
           docker buildx imagetools inspect "$image:$version"
           anonymous="$(mktemp -d)"
           assets=()
+          for spec in "amd64:linux-x86_64" "arm64:linux-aarch64"; do
+            target="${spec%%:*}"
+            plat="${spec#*:}"
+            worker_jar="fqdb-core-$version-$plat.jar"
+            python3 scripts/platform_core.py core/fqdb-core.jar "$worker_jar" "$target"
+            sha256sum "$worker_jar" > "$worker_jar.sha256"
+            assets+=("$worker_jar" "$worker_jar.sha256")
+          done
           if ! docker --config "$anonymous" manifest inspect "$image:$version" >/dev/null 2>&1; then
             for arch in amd64 arm64; do
               digest=$(cat "images/digest-$arch")
@@ -270,6 +284,16 @@ jobs:
               sha_file = Path(f"fqdb-{version}-linux-{arch}.tar.gz.sha256")
               if sha_file.is_file():
                   tarballs[arch] = sha_file.read_text(encoding="utf-8").split()[0]
+          workers = {}
+          for plat in ("linux-x86_64", "linux-aarch64"):
+              jar_file = Path(f"fqdb-core-{version}-{plat}.jar")
+              sha_file = Path(f"{jar_file.name}.sha256")
+              if jar_file.is_file() and sha_file.is_file():
+                  workers[plat] = {
+                      "filename": jar_file.name,
+                      "sha256": sha_file.read_text(encoding="utf-8").split()[0],
+                      "size": jar_file.stat().st_size,
+                  }
           manifest = {
               "version": version,
               "tag": f"v{version}",
@@ -284,6 +308,7 @@ jobs:
                   },
                   "tarballs_sha256": tarballs,
               },
+              "workers": workers,
               "compose_sha256": hashlib.sha256(
                   Path("compose.yaml").read_bytes().replace(b"\r\n", b"\n")
               ).hexdigest() if Path("compose.yaml").is_file() else None,
