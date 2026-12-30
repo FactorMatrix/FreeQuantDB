@@ -236,9 +236,14 @@ public class LocalCatalogFiles {
             var record = object(synced, path);
             if (record.get("catalog_labels") instanceof Map<?, ?> seen) {
                 var normalized = CatalogManifest.resolveStoredLabels(seen);
-                if (!normalized.isEmpty()) labels.put(path, normalized);
-            } else if (record.containsKey("catalog_labels") || record.get("source") == null || Objects.equals(primary, record.get("source")))
+                if (!normalized.isEmpty()) {
+                    labels.put(path, normalized);
+                } else if (record.get("source") == null || Objects.equals(primary, record.get("source"))) {
+                    locals.add(row);
+                }
+            } else if (record.get("source") == null || Objects.equals(primary, record.get("source"))) {
                 locals.add(row);
+            }
         }
         if (!locals.isEmpty()) {
             var defaults = optional(root, "catalog/labels.json");
