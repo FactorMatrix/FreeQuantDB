@@ -206,7 +206,7 @@ def _catalog_frame(plan):
         with open(item["path"], "rb") as stream:
             def check_stamp():
                 stat = os.fstat(stream.fileno())
-                if stat.st_size != item["size"] or stat.st_mtime_ns != item["modified"]:
+                if stat.st_size != item["size"] or abs(stat.st_mtime_ns - item["modified"]) >= 100:
                     raise MissingDataError("Catalog package changed during read")
 
             check_stamp()

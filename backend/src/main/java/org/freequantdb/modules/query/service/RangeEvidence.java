@@ -43,7 +43,15 @@ public class RangeEvidence {
 
     public record History(List<Child> children, List<Archive> archives) {}
 
-    record Stamp(Long size, Long mtime) {}
+    record Stamp(Long size, Long mtime) {
+        boolean matches(Stamp other) {
+            return other != null
+                    && Objects.equals(size, other.size)
+                    && mtime != null
+                    && other.mtime != null
+                    && org.freequantdb.infrastructure.filesystem.LocalFileEvidence.sameMtime(mtime, other.mtime);
+        }
+    }
 
     record File(
             String hash,
@@ -142,8 +150,8 @@ public class RangeEvidence {
             if (f.cached() == null
                     || f.cached().size() == null
                     || f.cached().mtime() == null
-                    || !f.cached().equals(f.visible())
-                    || !f.cached().equals(f.immutable())
+                    || !f.cached().matches(f.visible())
+                    || !f.cached().matches(f.immutable())
                     || f.expected() != null && !f.expected().equals(f.cached().size())) continue;
             boolean exact = f.hash().equals(f.published());
             if (f.published() == null && f.expectedSha() != null) {

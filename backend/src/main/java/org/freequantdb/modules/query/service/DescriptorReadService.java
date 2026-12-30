@@ -395,7 +395,9 @@ public class DescriptorReadService {
     }
 
     private static boolean verified(ParquetAccess.Stamp stamp, Evidence evidence) {
-        return stamp.size() == evidence.size() && stamp.modified().to(TimeUnit.NANOSECONDS) == evidence.modified();
+        return stamp.size() == evidence.size()
+                && org.freequantdb.infrastructure.filesystem.LocalFileEvidence.sameMtime(
+                        stamp.modified().to(TimeUnit.NANOSECONDS), evidence.modified());
     }
 
     private static final class ChangedSnapshot extends IOException {

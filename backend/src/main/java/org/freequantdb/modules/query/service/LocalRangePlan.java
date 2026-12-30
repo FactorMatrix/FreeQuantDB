@@ -235,7 +235,7 @@ public class LocalRangePlan {
                         continue;
                     }
                     var observed = (Map<String,?>) result.getOrDefault("groups", Map.of());
-                    if (candidate.cached.equals(stamp(path)) && candidate.cached.equals(stamp(visible))) dates.put(hash, observed.keySet());
+                    if (candidate.cached.matches(stamp(path)) && candidate.cached.matches(stamp(visible))) dates.put(hash, observed.keySet());
                 }
             } catch (NoSuchFileException missing) { /* Missing local files are left for the download plan. */ }
         }
