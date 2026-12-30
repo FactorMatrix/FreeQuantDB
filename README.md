@@ -99,31 +99,31 @@ fqdb subscribe cn/stock/base/1d --download
 
 <table>
 <thead>
-<tr><th>产品</th><th>类型</th><th>数据集</th><th>频率</th><th nowrap>起始日</th><th>包含字段</th><th nowrap>备注</th></tr>
+<tr><th>产品</th><th>类型</th><th>数据集</th><th nowrap>起始日</th><th>包含字段</th><th nowrap>备注</th></tr>
 </thead>
 <tbody>
-<tr><td rowspan="6"><code>stock</code></td><td rowspan="2"><code>base</code></td><td><a href="catalog/cn/stock/base/1d/index.json"><code>cn/stock/base</code></a></td><td>1d</td><td nowrap>2005&#8209;01&#8209;04</td><td>开高低收、<br>成交量/额、<br>前收、<br>涨跌停价</td><td nowrap>✅</td></tr>
-<tr><td><a href="catalog/cn/stock/base/1m/index.json"><code>cn/stock/base</code></a></td><td>1min</td><td nowrap>2005&#8209;01&#8209;04</td><td>开高低收、<br>成交量/额</td><td nowrap>✅</td></tr>
-<tr><td><code>finance</code></td><td><a href="catalog/cn/stock/finance/statement/index.json"><code>cn/stock/finance/statement</code></a></td><td>1d</td><td nowrap>2005&#8209;01&#8209;01</td><td>资产负债表、<br>利润表、<br>现金流量表</td><td nowrap>✅</td></tr>
-<tr><td rowspan="3"><code>info</code></td><td><a href="catalog/cn/stock/info/event/index.json"><code>cn/stock/info/event</code></a></td><td>1d</td><td nowrap>2005&#8209;01&#8209;01</td><td>上市/退市与发行价、ST 状态切换、停复牌状态切换、拆合股、分红</td><td nowrap>✅</td></tr>
-<tr><td><a href="catalog/cn/stock/info/industry/index.json"><code>cn/stock/info/industry</code></a></td><td>1d</td><td nowrap>2005&#8209;01&#8209;01</td><td>行业分类（中信2019、申万2021、聚源）</td><td nowrap>✅</td></tr>
-<tr><td><a href="catalog/cn/stock/info/dragon_tiger/index.json"><code>cn/stock/info/dragon_tiger</code></a></td><td>1d</td><td nowrap>2005&#8209;01&#8209;01</td><td>龙虎榜上榜明细及营业部交易明细</td><td nowrap>✅</td></tr>
-<tr><td rowspan="5"><code>etf</code></td><td rowspan="2"><code>base</code></td><td><a href="catalog/cn/etf/base/1d/index.json"><code>cn/etf/base</code></a></td><td>1d</td><td nowrap>2005&#8209;02&#8209;23</td><td>开高低收、<br>成交量/额、<br>前收、<br>涨跌停价</td><td nowrap>✅</td></tr>
-<tr><td><a href="catalog/cn/etf/base/1m/index.json"><code>cn/etf/base</code></a></td><td>1min</td><td nowrap>2005&#8209;02&#8209;23</td><td>开高低收、<br>成交量/额、<br>参考净值（IOPV）</td><td nowrap>✅</td></tr>
-<tr><td rowspan="3"><code>info</code></td><td><a href="catalog/cn/etf/info/event/index.json"><code>cn/etf/info/event</code></a></td><td>1d</td><td nowrap>2005&#8209;01&#8209;01</td><td>上市/退市、拆合股、分红等事件</td><td nowrap>✅</td></tr>
-<tr><td><a href="catalog/cn/etf/info/weight/index.json"><code>cn/etf/info/weight</code></a></td><td>1d</td><td nowrap>2005&#8209;01&#8209;01</td><td>ETF 投资组合占比（0～1 小数，占基金净资产）</td><td nowrap>✅</td></tr>
-<tr><td><a href="catalog/cn/etf/info/holdings/index.json"><code>cn/etf/info/holdings</code></a></td><td>1d</td><td nowrap>2005&#8209;01&#8209;01</td><td>ETF 实际持仓数量</td><td nowrap>✅</td></tr>
-<tr><td rowspan="5"><code>lof</code></td><td rowspan="2"><code>base</code></td><td><a href="catalog/cn/lof/base/1d/index.json"><code>cn/lof/base</code></a></td><td>1d</td><td nowrap>2005&#8209;01&#8209;04</td><td>开高低收、<br>成交量/额、<br>前收、<br>涨跌停价</td><td nowrap>✅</td></tr>
-<tr><td><a href="catalog/cn/lof/base/1m/index.json"><code>cn/lof/base</code></a></td><td>1min</td><td nowrap>2005&#8209;01&#8209;04</td><td>开高低收、<br>成交量/额</td><td nowrap>✅</td></tr>
-<tr><td rowspan="3"><code>info</code></td><td><a href="catalog/cn/lof/info/event/index.json"><code>cn/lof/info/event</code></a></td><td>1d</td><td nowrap>2005&#8209;01&#8209;01</td><td>上市/退市、拆合股、分红等事件</td><td nowrap>✅</td></tr>
-<tr><td><a href="catalog/cn/lof/info/weight/index.json"><code>cn/lof/info/weight</code></a></td><td>1d</td><td nowrap>2005&#8209;01&#8209;01</td><td>LOF 投资组合占比（0～1 小数，占基金净资产）</td><td nowrap>✅</td></tr>
-<tr><td><a href="catalog/cn/lof/info/holdings/index.json"><code>cn/lof/info/holdings</code></a></td><td>1d</td><td nowrap>2005&#8209;01&#8209;01</td><td>LOF 实际持仓数量</td><td nowrap>✅</td></tr>
-<tr><td rowspan="3"><code>index</code></td><td rowspan="2"><code>base</code></td><td><a href="catalog/cn/index/base/1d/index.json"><code>cn/index/base</code></a></td><td>1d</td><td nowrap>2005&#8209;01&#8209;04</td><td>开高低收、<br>成交量/额、<br>前收</td><td nowrap>✅</td></tr>
-<tr><td><a href="catalog/cn/index/base/1m/index.json"><code>cn/index/base</code></a></td><td>1min</td><td nowrap>2005&#8209;01&#8209;04</td><td>开高低收、<br>成交量/额</td><td nowrap>✅</td></tr>
-<tr><td><code>info</code></td><td><a href="catalog/cn/index/info/weight/index.json"><code>cn/index/info/weight</code></a></td><td>1d</td><td nowrap>2005&#8209;01&#8209;01</td><td>指数成分证券及权重（0～1 小数，动态证券代码映射）</td><td nowrap>✅</td></tr>
-<tr><td rowspan="3"><code>future</code></td><td rowspan="2"><code>base</code></td><td><a href="catalog/cn/future/base/1d/index.json"><code>cn/future/base</code></a></td><td>1d</td><td nowrap>2005&#8209;01&#8209;04</td><td>开高低收、<br>成交量/额、<br>前收、结算价、<br>前结算价、持仓量、<br>涨跌停价</td><td nowrap>✅</td></tr>
-<tr><td><a href="catalog/cn/future/base/1m/index.json"><code>cn/future/base</code></a></td><td>1min</td><td nowrap>2010&#8209;01&#8209;04</td><td>开高低收、<br>成交量/额、<br>持仓量</td><td nowrap>✅</td></tr>
-<tr><td><code>info</code></td><td><a href="catalog/cn/future/info/event/index.json"><code>cn/future/info/event</code></a></td><td>1d</td><td nowrap>2005&#8209;01&#8209;01</td><td>期货合约上市/退市等事件</td><td nowrap>✅</td></tr>
+<tr><td rowspan="6"><code>stock</code></td><td rowspan="2"><code>base</code></td><td>股票 · 行情 · 日K<br><a href="catalog/cn/stock/base/1d/index.json"><code>cn/stock/base/1d</code></a></td><td nowrap>2005&#8209;01&#8209;04</td><td>开高低收、<br>成交量/额、<br>前收、<br>涨跌停价</td><td nowrap>✅</td></tr>
+<tr><td>股票 · 行情 · 分钟K<br><a href="catalog/cn/stock/base/1m/index.json"><code>cn/stock/base/1m</code></a></td><td nowrap>2005&#8209;01&#8209;04</td><td>开高低收、<br>成交量/额</td><td nowrap>✅</td></tr>
+<tr><td><code>finance</code></td><td>股票 · 财务报表<br><a href="catalog/cn/stock/finance/statement/index.json"><code>cn/stock/finance/statement</code></a></td><td nowrap>2005&#8209;01&#8209;01</td><td>资产负债表、<br>利润表、<br>现金流量表</td><td nowrap>✅</td></tr>
+<tr><td rowspan="3"><code>info</code></td><td>股票 · 事件<br><a href="catalog/cn/stock/info/event/index.json"><code>cn/stock/info/event</code></a></td><td nowrap>2005&#8209;01&#8209;01</td><td>上市/退市与发行价、<br>ST 状态切换、<br>停复牌状态切换、<br>拆合股、分红</td><td nowrap>✅</td></tr>
+<tr><td>股票 · 行业分类<br><a href="catalog/cn/stock/info/industry/index.json"><code>cn/stock/info/industry</code></a></td><td nowrap>2005&#8209;01&#8209;01</td><td>行业分类（中信2019、<br>申万2021、<br>聚源）</td><td nowrap>✅</td></tr>
+<tr><td>股票 · 龙虎榜<br><a href="catalog/cn/stock/info/dragon_tiger/index.json"><code>cn/stock/info/dragon_tiger</code></a></td><td nowrap>2005&#8209;01&#8209;01</td><td>龙虎榜上榜明细及营业部交易明细</td><td nowrap>✅</td></tr>
+<tr><td rowspan="5"><code>etf</code></td><td rowspan="2"><code>base</code></td><td>ETF · 行情 · 日K<br><a href="catalog/cn/etf/base/1d/index.json"><code>cn/etf/base/1d</code></a></td><td nowrap>2005&#8209;02&#8209;23</td><td>开高低收、<br>成交量/额、<br>前收、<br>涨跌停价</td><td nowrap>✅</td></tr>
+<tr><td>ETF · 行情 · 分钟K<br><a href="catalog/cn/etf/base/1m/index.json"><code>cn/etf/base/1m</code></a></td><td nowrap>2005&#8209;02&#8209;23</td><td>开高低收、<br>成交量/额、<br>参考净值（IOPV）</td><td nowrap>✅</td></tr>
+<tr><td rowspan="3"><code>info</code></td><td>ETF · 事件<br><a href="catalog/cn/etf/info/event/index.json"><code>cn/etf/info/event</code></a></td><td nowrap>2005&#8209;01&#8209;01</td><td>上市/退市、<br>拆合股、<br>分红等事件</td><td nowrap>✅</td></tr>
+<tr><td>ETF · 权重<br><a href="catalog/cn/etf/info/weight/index.json"><code>cn/etf/info/weight</code></a></td><td nowrap>2005&#8209;01&#8209;01</td><td>ETF 投资组合占比（0～1 小数，占基金净资产）</td><td nowrap>✅</td></tr>
+<tr><td>ETF · 持仓<br><a href="catalog/cn/etf/info/holdings/index.json"><code>cn/etf/info/holdings</code></a></td><td nowrap>2005&#8209;01&#8209;01</td><td>ETF 实际持仓数量</td><td nowrap>✅</td></tr>
+<tr><td rowspan="5"><code>lof</code></td><td rowspan="2"><code>base</code></td><td>LOF · 行情 · 日K<br><a href="catalog/cn/lof/base/1d/index.json"><code>cn/lof/base/1d</code></a></td><td nowrap>2005&#8209;01&#8209;04</td><td>开高低收、<br>成交量/额、<br>前收、<br>涨跌停价</td><td nowrap>✅</td></tr>
+<tr><td>LOF · 行情 · 分钟K<br><a href="catalog/cn/lof/base/1m/index.json"><code>cn/lof/base/1m</code></a></td><td nowrap>2005&#8209;01&#8209;04</td><td>开高低收、<br>成交量/额</td><td nowrap>✅</td></tr>
+<tr><td rowspan="3"><code>info</code></td><td>LOF · 事件<br><a href="catalog/cn/lof/info/event/index.json"><code>cn/lof/info/event</code></a></td><td nowrap>2005&#8209;01&#8209;01</td><td>上市/退市、<br>拆合股、<br>分红等事件</td><td nowrap>✅</td></tr>
+<tr><td>LOF · 权重<br><a href="catalog/cn/lof/info/weight/index.json"><code>cn/lof/info/weight</code></a></td><td nowrap>2005&#8209;01&#8209;01</td><td>LOF 投资组合占比（0～1 小数，占基金净资产）</td><td nowrap>✅</td></tr>
+<tr><td>LOF · 持仓<br><a href="catalog/cn/lof/info/holdings/index.json"><code>cn/lof/info/holdings</code></a></td><td nowrap>2005&#8209;01&#8209;01</td><td>LOF 实际持仓数量</td><td nowrap>✅</td></tr>
+<tr><td rowspan="3"><code>index</code></td><td rowspan="2"><code>base</code></td><td>指数 · 行情 · 日K<br><a href="catalog/cn/index/base/1d/index.json"><code>cn/index/base/1d</code></a></td><td nowrap>2005&#8209;01&#8209;04</td><td>开高低收、<br>成交量/额、<br>前收</td><td nowrap>✅</td></tr>
+<tr><td>指数 · 行情 · 分钟K<br><a href="catalog/cn/index/base/1m/index.json"><code>cn/index/base/1m</code></a></td><td nowrap>2005&#8209;01&#8209;04</td><td>开高低收、<br>成交量/额</td><td nowrap>✅</td></tr>
+<tr><td><code>info</code></td><td>指数 · 权重<br><a href="catalog/cn/index/info/weight/index.json"><code>cn/index/info/weight</code></a></td><td nowrap>2005&#8209;01&#8209;01</td><td>指数成分证券及权重（0～1 小数，动态证券代码映射）</td><td nowrap>✅</td></tr>
+<tr><td rowspan="3"><code>future</code></td><td rowspan="2"><code>base</code></td><td>期货 · 行情 · 日K<br><a href="catalog/cn/future/base/1d/index.json"><code>cn/future/base/1d</code></a></td><td nowrap>2005&#8209;01&#8209;04</td><td>开高低收、<br>成交量/额、<br>前收、结算价、<br>前结算价、持仓量、<br>涨跌停价</td><td nowrap>✅</td></tr>
+<tr><td>期货 · 行情 · 分钟K<br><a href="catalog/cn/future/base/1m/index.json"><code>cn/future/base/1m</code></a></td><td nowrap>2010&#8209;01&#8209;04</td><td>开高低收、<br>成交量/额、<br>持仓量</td><td nowrap>✅</td></tr>
+<tr><td><code>info</code></td><td>期货 · 事件<br><a href="catalog/cn/future/info/event/index.json"><code>cn/future/info/event</code></a></td><td nowrap>2005&#8209;01&#8209;01</td><td>期货合约上市/退市等事件</td><td nowrap>✅</td></tr>
 </tbody>
 </table>
 
@@ -133,22 +133,22 @@ fqdb subscribe cn/stock/base/1d --download
 
 <table>
 <thead>
-<tr><th>交易所</th><th>产品</th><th>类型</th><th>数据集</th><th>频率</th><th nowrap>起始日</th><th>包含字段</th><th nowrap>备注</th></tr>
+<tr><th>交易所</th><th>产品</th><th>类型</th><th>数据集</th><th nowrap>起始日</th><th>包含字段</th><th nowrap>备注</th></tr>
 </thead>
 <tbody>
-<tr><td rowspan="13"><code>binance</code></td><td rowspan="5"><code>spot</code></td><td rowspan="2"><code>base</code></td><td><a href="catalog/crypto/binance/spot/base/1m/index.json"><code>crypto/binance/spot/base</code></a></td><td>1m</td><td nowrap>—</td><td rowspan="2">开高低收、<br>成交量/额、<br>成交笔数、<br>主动买入量/额</td><td nowrap>—</td></tr>
-<tr><td><a href="catalog/crypto/binance/spot/base/1h/index.json"><code>crypto/binance/spot/base</code></a></td><td>1h</td><td nowrap>—</td><td nowrap>—</td></tr>
-<tr><td rowspan="2"><code>quote</code></td><td><a href="catalog/crypto/binance/spot/quote/1m/index.json"><code>crypto/binance/spot/quote</code></a></td><td>1m</td><td nowrap>—</td><td rowspan="2">买一/卖一开高低收、<br>买一/卖一报价数量</td><td nowrap>—</td></tr>
-<tr><td><a href="catalog/crypto/binance/spot/quote/1h/index.json"><code>crypto/binance/spot/quote</code></a></td><td>1h</td><td nowrap>—</td><td nowrap>—</td></tr>
-<tr><td><code>info</code></td><td><a href="catalog/crypto/binance/spot/info/event/index.json"><code>crypto/binance/spot/info/event</code></a></td><td>—</td><td nowrap>—</td><td>标的属性、<br>交易限制、<br>费率、上市/退市</td><td nowrap>—</td></tr>
-<tr><td rowspan="8"><code>future</code></td><td rowspan="2"><code>base</code></td><td><a href="catalog/crypto/binance/future/base/1m/index.json"><code>crypto/binance/future/base</code></a></td><td>1m</td><td nowrap>—</td><td rowspan="2">开高低收、<br>成交量/额、<br>成交笔数、<br>主动买入量/额</td><td nowrap>—</td></tr>
-<tr><td><a href="catalog/crypto/binance/future/base/1h/index.json"><code>crypto/binance/future/base</code></a></td><td>1h</td><td nowrap>—</td><td nowrap>—</td></tr>
-<tr><td rowspan="2"><code>quote</code></td><td><a href="catalog/crypto/binance/future/quote/1m/index.json"><code>crypto/binance/future/quote</code></a></td><td>1m</td><td nowrap>—</td><td rowspan="2">买一/卖一开高低收、<br>买一/卖一报价数量</td><td nowrap>—</td></tr>
-<tr><td><a href="catalog/crypto/binance/future/quote/1h/index.json"><code>crypto/binance/future/quote</code></a></td><td>1h</td><td nowrap>—</td><td nowrap>—</td></tr>
-<tr><td rowspan="2"><code>mark_price</code></td><td><a href="catalog/crypto/binance/future/mark_price/1m/index.json"><code>crypto/binance/future/mark_price</code></a></td><td>1m</td><td nowrap>—</td><td rowspan="2">开高低收（标记价格）</td><td nowrap>—</td></tr>
-<tr><td><a href="catalog/crypto/binance/future/mark_price/1h/index.json"><code>crypto/binance/future/mark_price</code></a></td><td>1h</td><td nowrap>—</td><td nowrap>—</td></tr>
-<tr><td><code>funding_rate</code></td><td><a href="catalog/crypto/binance/future/funding_rate/index.json"><code>crypto/binance/future/funding_rate</code></a></td><td>—</td><td nowrap>—</td><td>实际结算时间、<br>实际资金费率</td><td nowrap>—</td></tr>
-<tr><td><code>info</code></td><td><a href="catalog/crypto/binance/future/info/event/index.json"><code>crypto/binance/future/info/event</code></a></td><td>—</td><td nowrap>—</td><td>合约属性、<br>交易限制、<br>保证金、杠杆、<br>费率、上市/退市</td><td nowrap>—</td></tr>
+<tr><td rowspan="13"><code>binance</code></td><td rowspan="5"><code>spot</code></td><td rowspan="2"><code>base</code></td><td>现货 · 行情 · 分钟K<br><a href="catalog/crypto/binance/spot/base/1m/index.json"><code>crypto/binance/spot/base/1m</code></a></td><td nowrap>—</td><td rowspan="2">开高低收、<br>成交量/额、<br>成交笔数、<br>主动买入量/额</td><td nowrap>—</td></tr>
+<tr><td>现货 · 行情 · 小时K<br><a href="catalog/crypto/binance/spot/base/1h/index.json"><code>crypto/binance/spot/base/1h</code></a></td><td nowrap>—</td><td nowrap>—</td></tr>
+<tr><td rowspan="2"><code>quote</code></td><td>现货 · 买卖报价 · 分钟K<br><a href="catalog/crypto/binance/spot/quote/1m/index.json"><code>crypto/binance/spot/quote/1m</code></a></td><td nowrap>—</td><td rowspan="2">买一/卖一开高低收、<br>买一/卖一报价数量</td><td nowrap>—</td></tr>
+<tr><td>现货 · 买卖报价 · 小时K<br><a href="catalog/crypto/binance/spot/quote/1h/index.json"><code>crypto/binance/spot/quote/1h</code></a></td><td nowrap>—</td><td nowrap>—</td></tr>
+<tr><td><code>info</code></td><td>现货 · 事件<br><a href="catalog/crypto/binance/spot/info/event/index.json"><code>crypto/binance/spot/info/event</code></a></td><td nowrap>—</td><td>标的属性、<br>交易限制、<br>费率、上市/退市</td><td nowrap>—</td></tr>
+<tr><td rowspan="8"><code>future</code></td><td rowspan="2"><code>base</code></td><td>期货 · 行情 · 分钟K<br><a href="catalog/crypto/binance/future/base/1m/index.json"><code>crypto/binance/future/base/1m</code></a></td><td nowrap>—</td><td rowspan="2">开高低收、<br>成交量/额、<br>成交笔数、<br>主动买入量/额</td><td nowrap>—</td></tr>
+<tr><td>期货 · 行情 · 小时K<br><a href="catalog/crypto/binance/future/base/1h/index.json"><code>crypto/binance/future/base/1h</code></a></td><td nowrap>—</td><td nowrap>—</td></tr>
+<tr><td rowspan="2"><code>quote</code></td><td>期货 · 买卖报价 · 分钟K<br><a href="catalog/crypto/binance/future/quote/1m/index.json"><code>crypto/binance/future/quote/1m</code></a></td><td nowrap>—</td><td rowspan="2">买一/卖一开高低收、<br>买一/卖一报价数量</td><td nowrap>—</td></tr>
+<tr><td>期货 · 买卖报价 · 小时K<br><a href="catalog/crypto/binance/future/quote/1h/index.json"><code>crypto/binance/future/quote/1h</code></a></td><td nowrap>—</td><td nowrap>—</td></tr>
+<tr><td rowspan="2"><code>mark_price</code></td><td>期货 · 标记价格 · 分钟K<br><a href="catalog/crypto/binance/future/mark_price/1m/index.json"><code>crypto/binance/future/mark_price/1m</code></a></td><td nowrap>—</td><td rowspan="2">开高低收（标记价格）</td><td nowrap>—</td></tr>
+<tr><td>期货 · 标记价格 · 小时K<br><a href="catalog/crypto/binance/future/mark_price/1h/index.json"><code>crypto/binance/future/mark_price/1h</code></a></td><td nowrap>—</td><td nowrap>—</td></tr>
+<tr><td><code>funding_rate</code></td><td>期货 · 资金费率<br><a href="catalog/crypto/binance/future/funding_rate/index.json"><code>crypto/binance/future/funding_rate</code></a></td><td nowrap>—</td><td>实际结算时间、<br>实际资金费率</td><td nowrap>—</td></tr>
+<tr><td><code>info</code></td><td>期货 · 事件<br><a href="catalog/crypto/binance/future/info/event/index.json"><code>crypto/binance/future/info/event</code></a></td><td nowrap>—</td><td>合约属性、<br>交易限制、<br>保证金、杠杆、<br>费率、上市/退市</td><td nowrap>—</td></tr>
 </tbody>
 </table>
 
