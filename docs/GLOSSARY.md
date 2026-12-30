@@ -30,5 +30,5 @@
 | **数据根目录** | `data_dir` / `root` | 包含 `catalog/`、`data/` 和 `.state/` 的独立数据根，由 `.state/root-id.json` 唯一标识。 |
 | **本地验收索引** | `active` (SQLite `index.sqlite3`) | 记录本机已校验通过并原子安装到 `.state/history/<hash>/` 的可信包索引。SQLite 仅作可重建运行态索引，与 BT 共享开关解耦。 |
 | **做种 / 主服务节点** | Seeding / Main Service Node | 运行常驻 FQDB 主服务、管理 SQLite 索引、任务调度、Web 工作台及 BT 做种/Peer 连接的机器（例如 RK3588）。 |
-| **数据执行节点** | Data Execution Node (`DataLocalWorker`) | 实际持有数据物理磁盘的机器（例如通过 SMB 共享数据的存储主机）。当主服务通过 SMB/CIFS 挂载数据目录并启用 `execution_mode = "ssh"` 时，重磁盘 IO 任务（目录扫描、单遍哈希/BT 校验、归档拼接、种子生成、旧包清理、质量检查）下沉到该节点的轻量 Worker 本地执行；若进程本就运行在数据所在物理文件系统上，系统自动本地直跑，不走回环 SSH。 |
-| **协议版本** | `protocol_version` | Python SDK 与 Java 常驻服务 / Worker 之间的管理协议版本号（通过 `/api/health` 与 `core.protocol` 握手校验），防止跨版本混跑导致隐性协议错误。 |
+| **数据执行节点** | Data Execution Node (`DataLocalWorker`) | 实际持有数据物理磁盘的机器（例如通过 SMB 共享数据的存储主机）。当主服务通过 SMB/CIFS 挂载数据目录并启用 `execution_mode = "ssh"` 时，14 类重磁盘 IO 任务（目录扫描、目录比对/事务写入、单遍哈希/BT 校验、本地验收、归档拼接、种子生成、旧包清理、质量检查、标的字典提取）下沉到该节点的轻量 Worker 本地执行；若进程本就运行在数据所在物理文件系统上，系统自动本地直跑，不走回环 SSH。 |
+| **协议版本** | `protocol_version` | Python SDK 与 Java 常驻服务 / Worker 之间的管理协议版本号（通过 `X-FQDB-Protocol-Version` 响应头与 `/api/health` 握手校验），防止跨版本混跑导致隐性协议错误。 |
