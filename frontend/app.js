@@ -728,36 +728,52 @@ function closeRefreshMenu() {
   if (toggle) toggle.setAttribute("aria-expanded", "false");
 }
 
+function updateRefreshScopeSummary() {
+  const allBox = $("#refresh-scope-all");
+  const count = $("#refresh-scope-count");
+  const apply = $("#refresh-menu-apply");
+  const boxes = $$('input[name="refresh-scope"]');
+  const checkedCount = boxes.filter((b) => b.checked).length;
+  if (allBox) {
+    allBox.checked = boxes.length > 0 && checkedCount === boxes.length;
+    allBox.indeterminate = checkedCount > 0 && checkedCount < boxes.length;
+  }
+  if (count) {
+    count.textContent = boxes.length && checkedCount === boxes.length
+      ? `全部（${boxes.length}）`
+      : `已选 ${checkedCount} / ${boxes.length}`;
+  }
+  if (apply) {
+    apply.disabled = boxes.length > 0 && checkedCount === 0;
+  }
+}
+
 function populateRefreshScopes() {
-  const select = $("#refresh-scope");
-  if (!select) return;
-  const currentValue = select.value;
+  const list = $("#refresh-scope-list");
+  if (!list) return;
+  const previous = $$('input[name="refresh-scope"]');
+  const hadSelection = previous.length > 0;
+  const prevChecked = new Set(previous.filter((b) => b.checked).map((b) => b.value));
   const rows = state.summary?.datasets || [];
-  const options = ['<option value="">全部数据集</option>'];
-  const prefixes = new Set();
-  for (const row of rows) {
-    const parts = (row.scope || "").split("/");
-    for (let i = 1; i < parts.length; i++) prefixes.add(parts.slice(0, i).join("/"));
+  if (!rows.length) {
+    list.innerHTML = '<div class="refresh-scope-empty">暂无数据集</div>';
+    updateRefreshScopeSummary();
+    return;
   }
-  const sortedPrefixes = [...prefixes].sort();
-  if (sortedPrefixes.length) {
-    options.push('<optgroup label="按目录前缀">');
-    for (const prefix of sortedPrefixes) {
-      options.push(`<option value="${esc(prefix)}">${esc(prefix)}/*</option>`);
-    }
-    options.push("</optgroup>");
-  }
-  if (rows.length) {
-    options.push('<optgroup label="单个数据集">');
-    for (const row of rows) {
-      options.push(`<option value="${esc(row.scope)}">${esc(scopeLabel(row))}（${esc(row.scope)}）</option>`);
-    }
-    options.push("</optgroup>");
-  }
-  select.innerHTML = options.join("");
-  if (currentValue && [...select.options].some((o) => o.value === currentValue)) {
-    select.value = currentValue;
-  }
+  list.innerHTML = rows.map((row) => {
+    const checked = !hadSelection || prevChecked.has(row.scope) ? "checked" : "";
+    return `<label class="refresh-scope-item">
+      <input type="checkbox" name="refresh-scope" value="${esc(row.scope)}" ${checked}>
+      <span class="refresh-scope-text">
+        <span class="refresh-scope-name">${esc(scopeLabel(row))}</span>
+        <span class="refresh-scope-path">${esc(row.scope)}</span>
+      </span>
+    </label>`;
+  }).join("");
+  $$('input[name="refresh-scope"]').forEach((box) => {
+    box.onchange = updateRefreshScopeSummary;
+  });
+  updateRefreshScopeSummary();
 }
 
 $("#refresh").onclick = () => {
@@ -765,6 +781,14 @@ $("#refresh").onclick = () => {
   return triggerRefresh({});
 };
 
+const refreshScopeAll = $("#refresh-scope-all");
+if (refreshScopeAll) {
+  refreshScopeAll.onchange = () => {
+    const checked = refreshScopeAll.checked;
+    $$('input[name="refresh-scope"]').forEach((box) => { box.checked = checked; });
+    updateRefreshScopeSummary();
+  };
+}
 const refreshMenuToggle = $("#refresh-menu-toggle");
 if (refreshMenuToggle) {
   refreshMenuToggle.onclick = (event) => {
@@ -784,18 +808,22 @@ if (refreshMenuToggle) {
 const refreshMenuReset = $("#refresh-menu-reset");
 if (refreshMenuReset) {
   refreshMenuReset.onclick = () => {
-    const select = $("#refresh-scope");
-    if (select) select.value = "";
+    $$('input[name="refresh-scope"]').forEach((box) => { box.checked = true; });
     $$('input[name="refresh-granularity"]').forEach((box) => { box.checked = false; });
+    updateRefreshScopeSummary();
   };
 }
 const refreshMenuApply = $("#refresh-menu-apply");
 if (refreshMenuApply) {
   refreshMenuApply.onclick = () => {
-    const scope = $("#refresh-scope")?.value || "";
+    const allBoxes = $$('input[name="refresh-scope"]');
+    const selectedScopes = allBoxes.filter((b) => b.checked).map((b) => b.value);
+    if (allBoxes.length && !selectedScopes.length) return;
     const granularities = [...$$('input[name="refresh-granularity"]:checked')].map((box) => box.value);
     const body = {};
-    if (scope) body.scope = scope;
+    if (allBoxes.length && selectedScopes.length < allBoxes.length) {
+      body.scopes = selectedScopes;
+    }
     if (granularities.length) body.granularities = granularities;
     closeRefreshMenu();
     return triggerRefresh(body);

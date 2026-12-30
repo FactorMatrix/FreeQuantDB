@@ -189,12 +189,34 @@ public class LocalPackageAdoption {
             Set<String> granularities,
             ExecutionConfig exec,
             Consumer<Progress> onProgress) throws IOException {
+        List<String> filters = scopeFilter == null || scopeFilter.isBlank() ? List.of() : List.of(scopeFilter);
+        return adoptScopes(root, entryFilter, filters, granularities, exec, onProgress);
+    }
+
+    public BatchResult adoptScopes(
+            Path root,
+            Predicate<Map<String, Object>> entryFilter,
+            Collection<String> scopeFilters,
+            Set<String> granularities,
+            ExecutionConfig exec,
+            Consumer<Progress> onProgress) throws IOException {
         Path realRoot = root.toRealPath();
         Path database = ensureDatabase(realRoot);
-        String normalizedScope = scopeFilter == null ? "" : scopeFilter.trim().replaceAll("^/+|/+$", "");
+        var normalized = new java.util.LinkedHashSet<String>();
+        if (scopeFilters != null) {
+            for (String raw : scopeFilters) {
+                if (raw == null) continue;
+                String trimmed = raw.trim().replaceAll("^/+|/+$", "");
+                if (!trimmed.isEmpty()) normalized.add(trimmed);
+            }
+        }
         Map<String, InventoryQueryStorage.ActiveRecord> activeByFile = inventory.activeAll(database);
         var payload = new LinkedHashMap<String, Object>();
-        if (!normalizedScope.isEmpty()) payload.put("scope_filter", normalizedScope);
+        if (normalized.size() == 1) {
+            payload.put("scope_filter", normalized.iterator().next());
+        } else if (normalized.size() > 1) {
+            payload.put("scope_filters", List.copyOf(normalized));
+        }
         if (granularities != null && !granularities.isEmpty()) {
             payload.put("granularities", List.copyOf(granularities));
         }
@@ -450,6 +472,16 @@ public class LocalPackageAdoption {
             Predicate<Map<String, Object>> entryFilter) throws IOException {
         long startNanos = System.nanoTime();
         String scopeFilter = payload.get("scope_filter") instanceof String s ? s.trim().replaceAll("^/+|/+$", "") : "";
+        List<String> scopeFilters = new ArrayList<>();
+        if (payload.get("scope_filters") instanceof Collection<?> rawScopes) {
+            for (Object item : rawScopes) {
+                if (item instanceof String s) {
+                    String trimmed = s.trim().replaceAll("^/+|/+$", "");
+                    if (!trimmed.isEmpty()) scopeFilters.add(trimmed);
+                }
+            }
+        }
+        if (!scopeFilter.isEmpty() && scopeFilters.isEmpty()) scopeFilters.add(scopeFilter);
         boolean exactScope = Boolean.TRUE.equals(payload.get("exact_scope"));
         String firstDate = payload.get("first_date") instanceof String s && !s.isBlank() ? s : null;
         String lastDate = payload.get("last_date") instanceof String s && !s.isBlank() ? s : null;
@@ -470,12 +502,19 @@ public class LocalPackageAdoption {
                 if (item instanceof String s && !s.isBlank()) descriptors.add(s);
             }
         } else {
-            String walkScope = exactScope && !scopeFilter.isEmpty() ? scopeFilter : null;
+            String walkScope = exactScope && scopeFilters.size() == 1 ? scopeFilters.get(0) : null;
             descriptors = new ArrayList<>();
             for (String path : LocalCatalogFiles.paths(realRoot, walkScope, ".parquet.json")) {
-                if (!scopeFilter.isEmpty() && !exactScope) {
+                if (!scopeFilters.isEmpty() && !(exactScope && scopeFilters.size() == 1)) {
                     String pkgScope = safeScope(path);
-                    if (!pkgScope.equals(scopeFilter) && !pkgScope.startsWith(scopeFilter + "/")) continue;
+                    boolean matched = false;
+                    for (String filter : scopeFilters) {
+                        if (pkgScope.equals(filter) || pkgScope.startsWith(filter + "/")) {
+                            matched = true;
+                            break;
+                        }
+                    }
+                    if (!matched) continue;
                 }
                 String period = periodFromDescriptorPath(path);
                 if (allowedGranularities != null && !allowedGranularities.contains(periodGranularity(period))) continue;

@@ -6,13 +6,13 @@
     <title>FreeQuantDB · 数据工作台</title>
     <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon.png" />
     <!-- BEGIN generated workbench assets -->
-    <link rel="modulepreload" href="/static/assets/workbench-ZDNT2DCT.js" />
+    <link rel="modulepreload" href="/static/assets/workbench-N7YFHF35.js" />
     <link rel="modulepreload" href="/static/assets/chunk-HKMVOGBG.js" />
     <link rel="modulepreload" href="/static/assets/chunk-UN3DCJJW.js" />
     <link rel="modulepreload" href="/static/assets/chunk-ZRJ2IIVE.js" />
     <script src="/static/assets/theme-GGKK6HGM.js"></script>
-    <link rel="stylesheet" href="/static/assets/workbench-6GLARAOI.css" />
-    <script type="module" src="/static/assets/workbench-ZDNT2DCT.js"></script>
+    <link rel="stylesheet" href="/static/assets/workbench-NUF64CMK.css" />
+    <script type="module" src="/static/assets/workbench-N7YFHF35.js"></script>
     <!-- END generated workbench assets -->
   </head>
   <body>
@@ -59,12 +59,16 @@
               <button id="refresh" class="button split-refresh-main" type="button"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#refresh"></use></svg>校验本地数据</button>
               <button id="refresh-menu-toggle" class="button split-refresh-arrow" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="refresh-menu" aria-label="选择校验对象" title="选择校验对象">▾</button>
               <div id="refresh-menu" class="refresh-menu" role="dialog" aria-label="选择校验对象" hidden>
-                <label class="refresh-menu-field">
-                  <span>数据集</span>
-                  <select id="refresh-scope">
-                    <option value="">全部数据集</option>
-                  </select>
-                </label>
+                <div class="refresh-menu-field">
+                  <div class="refresh-scope-header">
+                    <label class="refresh-check refresh-scope-all-label">
+                      <input type="checkbox" id="refresh-scope-all" checked>
+                      <span>全选数据集</span>
+                    </label>
+                    <span id="refresh-scope-count" class="refresh-scope-count">全部</span>
+                  </div>
+                  <div id="refresh-scope-list" class="refresh-scope-list" role="group" aria-label="数据集列表"></div>
+                </div>
                 <div class="refresh-menu-field">
                   <span>数据包粒度（不选代表全部）</span>
                   <div class="refresh-granularity-group" role="group" aria-label="数据包粒度">

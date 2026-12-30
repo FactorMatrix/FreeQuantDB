@@ -182,22 +182,23 @@ public class CatalogInspection {
         if (Boolean.TRUE.equals(args.get("adopt")) && adoption != null) {
             Path rootPath = Path.of((String) args.get("root"));
             Map<?, ?> body = args.get("body") instanceof Map<?, ?> m ? m : Map.of();
-            String scopeFilter = body.get("scope") instanceof String s && !s.isBlank() ? s.trim() : null;
+            var scopeFilters = parseScopes(body);
             Set<String> granularities = parseGranularities(body);
             ExecutionConfig exec = args.get("execution_config") instanceof ExecutionConfig cfg ? cfg : null;
-            var adopted = adoption.adoptAll(rootPath, null, scopeFilter, granularities, exec,
+            var adopted = adoption.adoptScopes(rootPath, null, scopeFilters, granularities, exec,
                     onProgress == null ? null : p -> onProgress.accept(p.toMap()));
             boolean mutated = adopted.changed();
             int cleanedChildren = 0;
             List<String> fallbackTaskIds = List.of();
-            boolean singleScope = scopeFilter != null && files.hasIndex(rootPath, scopeFilter, (String) args.get("primary"));
+            String singleScopeFilter = scopeFilters.size() == 1 ? scopeFilters.get(0) : null;
+            boolean singleScope = singleScopeFilter != null && files.hasIndex(rootPath, singleScopeFilter, (String) args.get("primary"));
             boolean runAggregation = aggregator != null
-                    && (scopeFilter == null || singleScope)
+                    && (scopeFilters.isEmpty() || singleScope)
                     && (granularities == null || granularities.contains("month") || granularities.contains("year"));
             if (runAggregation) {
                 if (onProgress != null) onProgress.accept(Map.of("phase", "aggregating"));
                 var agg = singleScope
-                        ? aggregator.aggregateScope(rootPath, scopeFilter, exec, onProgress)
+                        ? aggregator.aggregateScope(rootPath, singleScopeFilter, exec, onProgress)
                         : aggregator.aggregateAll(rootPath, exec, onProgress);
                 if (agg.changed()) mutated = true;
                 String sessionId = resolveSessionId(args);
@@ -238,6 +239,19 @@ public class CatalogInspection {
             result.put("aggregation", aggregationSummary);
         }
         return result;
+    }
+
+    private static List<String> parseScopes(Map<?, ?> body) {
+        var out = new LinkedHashSet<String>();
+        if (body.get("scopes") instanceof List<?> list) {
+            for (Object item : list) {
+                if (item instanceof String s && !s.isBlank()) out.add(s.trim());
+            }
+        }
+        if (out.isEmpty() && body.get("scope") instanceof String s && !s.isBlank()) {
+            out.add(s.trim());
+        }
+        return List.copyOf(out);
     }
 
     private static Set<String> parseGranularities(Map<?, ?> body) {
