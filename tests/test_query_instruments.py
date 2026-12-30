@@ -18,16 +18,17 @@ from test_magnet_web import _description, _index, _open
 
 
 def _suggestions(client, dataset, frequency):
-    response = client.get("/api/console/instruments", params={"scope": f"{dataset}/{frequency}"})
-    assert response.status_code == 200, response.text
     from fqdb.backend.spring import wait_native_job
     from fqdb.catalog.magnet import default_catalog_source
     from fqdb.catalog.remote import source_root
 
+    # Measure direct scan count before the HTTP request populates the persistent cache.
     direct = wait_native_job("workbench.instruments", {
         "root": str(client.test_root), "readonly": True, "authorized": [],
         "primary": source_root(default_catalog_source()), "scope": f"{dataset}/{frequency}",
     })
+    response = client.get("/api/console/instruments", params={"scope": f"{dataset}/{frequency}"})
+    assert response.status_code == 200, response.text
     assert direct["value"] == response.json()
     client.scan_counts.append(direct["rowsScannedFiles"])
     return response.json()

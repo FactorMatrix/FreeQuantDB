@@ -238,7 +238,7 @@ public class LocalCatalogFiles {
                 var normalized = CatalogManifest.resolveStoredLabels(seen);
                 if (!normalized.isEmpty()) {
                     labels.put(path, normalized);
-                } else if (record.get("source") == null || Objects.equals(primary, record.get("source"))) {
+                } else if (primary != null && Objects.equals(primary, record.get("source"))) {
                     locals.add(row);
                 }
             } else if (record.get("source") == null || Objects.equals(primary, record.get("source"))) {

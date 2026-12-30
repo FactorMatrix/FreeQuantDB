@@ -289,15 +289,20 @@ public class DescriptorReadService {
                         return List.<String>of();
                     }
                 }
+                if (expectedSize == null && expectedSha == null) {
+                    incompleteFiles.incrementAndGet();
+                    return List.<String>of();
+                }
                 List<String> cached = finalCacheDir == null
                         ? null
-                        : readInstrumentCache(finalCacheDir, relFile, instrument, identity, actualSize, actualMtime);
+                        : readInstrumentCache(
+                                finalCacheDir, relFile, instrument, identity, actualSize, actualMtime, expectedSha);
                 if (cached != null) {
                     cacheHits.incrementAndGet();
                     return cached;
                 }
                 if (expectedSize == null) {
-                    if (expectedSha == null || !Snapshot.digest(path, before).equals(expectedSha)) {
+                    if (!Snapshot.digest(path, before).equals(expectedSha)) {
                         incompleteFiles.incrementAndGet();
                         return List.<String>of();
                     }
@@ -326,7 +331,8 @@ public class DescriptorReadService {
                 }
                 scannedFiles.incrementAndGet();
                 if (finalCacheDir != null) {
-                    writeInstrumentCache(finalCacheDir, relFile, instrument, identity, actualSize, actualMtime, extracted);
+                    writeInstrumentCache(
+                            finalCacheDir, relFile, instrument, identity, actualSize, actualMtime, expectedSha, extracted);
                 }
                 return extracted;
             } catch (IOException | RuntimeException ignored) {
@@ -448,7 +454,8 @@ public class DescriptorReadService {
 
     @SuppressWarnings("unchecked")
     private static List<String> readInstrumentCache(
-            Path cacheDir, String relFile, String instrument, String identity, long size, long mtimeNs) {
+            Path cacheDir, String relFile, String instrument, String identity,
+            long size, long mtimeNs, String expectedSha) {
         Path file = cacheDir.resolve(instrumentCacheName(relFile, instrument));
         try (var input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
             byte[] bytes = input.readNBytes(MAX_INSTRUMENT_CACHE_BYTES + 1);
@@ -457,6 +464,7 @@ public class DescriptorReadService {
             if (!Objects.equals(relFile, saved.get("file"))
                     || !Objects.equals(instrument, saved.get("instrument"))
                     || !Objects.equals(identity, saved.get("identity"))
+                    || !Objects.equals(expectedSha, saved.get("sha256"))
                     || !(saved.get("size") instanceof Number s) || s.longValue() != size
                     || !LocalFileEvidence.sameMtimeValues(saved.get("mtime_ns"), mtimeNs)
                     || !(saved.get("symbols") instanceof List<?> raw)) {
@@ -475,11 +483,12 @@ public class DescriptorReadService {
 
     private static void writeInstrumentCache(
             Path cacheDir, String relFile, String instrument, String identity,
-            long size, long mtimeNs, List<String> symbols) {
+            long size, long mtimeNs, String expectedSha, List<String> symbols) {
         var doc = new LinkedHashMap<String, Object>();
         doc.put("file", relFile);
         doc.put("instrument", instrument);
         doc.put("identity", identity);
+        doc.put("sha256", expectedSha);
         doc.put("size", size);
         doc.put("mtime_ns", mtimeNs);
         doc.put("symbols", symbols);
