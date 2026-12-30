@@ -136,19 +136,19 @@ fqdb subscribe cn/stock/base/1d --download
 <tr><th>交易所</th><th>产品</th><th>类型</th><th>数据集</th><th>频率</th><th nowrap>起始日</th><th>包含字段</th><th nowrap>备注</th></tr>
 </thead>
 <tbody>
-<tr><td rowspan="13"><code>binance</code></td><td rowspan="5"><code>spot</code></td><td rowspan="2"><code>base</code></td><td><a href="catalog/crypto/binance/spot/base/1m/index.json"><code>crypto/binance/spot/base</code></a></td><td>1m</td><td nowrap>—</td><td rowspan="2">开高低收、成交量/额、成交笔数、主动买入量/额</td><td nowrap>—</td></tr>
+<tr><td rowspan="13"><code>binance</code></td><td rowspan="5"><code>spot</code></td><td rowspan="2"><code>base</code></td><td><a href="catalog/crypto/binance/spot/base/1m/index.json"><code>crypto/binance/spot/base</code></a></td><td>1m</td><td nowrap>—</td><td rowspan="2">开高低收、<br>成交量/额、<br>成交笔数、<br>主动买入量/额</td><td nowrap>—</td></tr>
 <tr><td><a href="catalog/crypto/binance/spot/base/1h/index.json"><code>crypto/binance/spot/base</code></a></td><td>1h</td><td nowrap>—</td><td nowrap>—</td></tr>
-<tr><td rowspan="2"><code>quote</code></td><td><a href="catalog/crypto/binance/spot/quote/1m/index.json"><code>crypto/binance/spot/quote</code></a></td><td>1m</td><td nowrap>—</td><td rowspan="2">买一/卖一开高低收、买一/卖一报价数量</td><td nowrap>—</td></tr>
+<tr><td rowspan="2"><code>quote</code></td><td><a href="catalog/crypto/binance/spot/quote/1m/index.json"><code>crypto/binance/spot/quote</code></a></td><td>1m</td><td nowrap>—</td><td rowspan="2">买一/卖一开高低收、<br>买一/卖一报价数量</td><td nowrap>—</td></tr>
 <tr><td><a href="catalog/crypto/binance/spot/quote/1h/index.json"><code>crypto/binance/spot/quote</code></a></td><td>1h</td><td nowrap>—</td><td nowrap>—</td></tr>
-<tr><td><code>info</code></td><td><a href="catalog/crypto/binance/spot/info/event/index.json"><code>crypto/binance/spot/info/event</code></a></td><td>—</td><td nowrap>—</td><td>标的属性、交易限制、费率、上市/退市</td><td nowrap>—</td></tr>
-<tr><td rowspan="8"><code>future</code></td><td rowspan="2"><code>base</code></td><td><a href="catalog/crypto/binance/future/base/1m/index.json"><code>crypto/binance/future/base</code></a></td><td>1m</td><td nowrap>—</td><td rowspan="2">开高低收、成交量/额、成交笔数、主动买入量/额</td><td nowrap>—</td></tr>
+<tr><td><code>info</code></td><td><a href="catalog/crypto/binance/spot/info/event/index.json"><code>crypto/binance/spot/info/event</code></a></td><td>—</td><td nowrap>—</td><td>标的属性、<br>交易限制、<br>费率、上市/退市</td><td nowrap>—</td></tr>
+<tr><td rowspan="8"><code>future</code></td><td rowspan="2"><code>base</code></td><td><a href="catalog/crypto/binance/future/base/1m/index.json"><code>crypto/binance/future/base</code></a></td><td>1m</td><td nowrap>—</td><td rowspan="2">开高低收、<br>成交量/额、<br>成交笔数、<br>主动买入量/额</td><td nowrap>—</td></tr>
 <tr><td><a href="catalog/crypto/binance/future/base/1h/index.json"><code>crypto/binance/future/base</code></a></td><td>1h</td><td nowrap>—</td><td nowrap>—</td></tr>
-<tr><td rowspan="2"><code>quote</code></td><td><a href="catalog/crypto/binance/future/quote/1m/index.json"><code>crypto/binance/future/quote</code></a></td><td>1m</td><td nowrap>—</td><td rowspan="2">买一/卖一开高低收、买一/卖一报价数量</td><td nowrap>—</td></tr>
+<tr><td rowspan="2"><code>quote</code></td><td><a href="catalog/crypto/binance/future/quote/1m/index.json"><code>crypto/binance/future/quote</code></a></td><td>1m</td><td nowrap>—</td><td rowspan="2">买一/卖一开高低收、<br>买一/卖一报价数量</td><td nowrap>—</td></tr>
 <tr><td><a href="catalog/crypto/binance/future/quote/1h/index.json"><code>crypto/binance/future/quote</code></a></td><td>1h</td><td nowrap>—</td><td nowrap>—</td></tr>
 <tr><td rowspan="2"><code>mark_price</code></td><td><a href="catalog/crypto/binance/future/mark_price/1m/index.json"><code>crypto/binance/future/mark_price</code></a></td><td>1m</td><td nowrap>—</td><td rowspan="2">开高低收（标记价格）</td><td nowrap>—</td></tr>
 <tr><td><a href="catalog/crypto/binance/future/mark_price/1h/index.json"><code>crypto/binance/future/mark_price</code></a></td><td>1h</td><td nowrap>—</td><td nowrap>—</td></tr>
-<tr><td><code>funding_rate</code></td><td><a href="catalog/crypto/binance/future/funding_rate/index.json"><code>crypto/binance/future/funding_rate</code></a></td><td>—</td><td nowrap>—</td><td>实际结算时间、实际资金费率</td><td nowrap>—</td></tr>
-<tr><td><code>info</code></td><td><a href="catalog/crypto/binance/future/info/event/index.json"><code>crypto/binance/future/info/event</code></a></td><td>—</td><td nowrap>—</td><td>合约属性、交易限制、保证金、杠杆、费率、上市/退市</td><td nowrap>—</td></tr>
+<tr><td><code>funding_rate</code></td><td><a href="catalog/crypto/binance/future/funding_rate/index.json"><code>crypto/binance/future/funding_rate</code></a></td><td>—</td><td nowrap>—</td><td>实际结算时间、<br>实际资金费率</td><td nowrap>—</td></tr>
+<tr><td><code>info</code></td><td><a href="catalog/crypto/binance/future/info/event/index.json"><code>crypto/binance/future/info/event</code></a></td><td>—</td><td nowrap>—</td><td>合约属性、<br>交易限制、<br>保证金、杠杆、<br>费率、上市/退市</td><td nowrap>—</td></tr>
 </tbody>
 </table>
 
