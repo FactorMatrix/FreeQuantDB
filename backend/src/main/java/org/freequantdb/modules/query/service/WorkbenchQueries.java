@@ -268,6 +268,7 @@ public class WorkbenchQueries {
             }
         }
         int scannedFiles = 0;
+        int incompleteFiles = 0;
         if (!items.isEmpty()) {
             var payload = Map.<String, Object>of("instrument", declared.instrument(), "items", items);
             var batch = router.execute(
@@ -284,10 +285,14 @@ public class WorkbenchQueries {
                 }
             }
             if (batch.get("scanned_files") instanceof Number n) scannedFiles = n.intValue();
+            if (batch.get("incomplete_files") instanceof Number n) incompleteFiles = n.intValue();
         }
         List<String> resolved = List.copyOf(symbols);
-        synchronized (instrumentCache) {
-            instrumentCache.put(cacheKey, resolved);
+        // Never poison the in-memory scope cache when any package failed to read or verify.
+        if (incompleteFiles == 0) {
+            synchronized (instrumentCache) {
+                instrumentCache.put(cacheKey, resolved);
+            }
         }
         return Map.of("value", Map.of("symbols", resolved), "rowsScannedFiles", scannedFiles);
     }

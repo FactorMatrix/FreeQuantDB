@@ -107,5 +107,24 @@ class DescriptorReadServiceInstrumentsTest {
         assertEquals(List.of("510300.SH", "588000.SH"), third.get("symbols"));
         assertEquals(1, third.get("scanned_files"));
         assertEquals(0, third.get("cache_hits"));
+        assertEquals(0, third.get("incomplete_files"));
+
+        // Missing sibling marks incomplete_files=1 while still returning and caching the healthy file.
+        var partialPayload = Map.<String, Object>of(
+                "instrument", "instrument",
+                "items", List.of(
+                        Map.of(
+                                "file", rel,
+                                "size", updatedStamp.get(2).longValue(),
+                                "modified", updatedStamp.get(3).longValue()),
+                        Map.of(
+                                "file", "data/cn/etf/base/1m/2025/missing.parquet",
+                                "size", 123L,
+                                "modified", 123L)));
+        var partial = service.executeDataSideInstruments(root, partialPayload, 2, null);
+        assertEquals(List.of("510300.SH", "588000.SH"), partial.get("symbols"));
+        assertEquals(0, partial.get("scanned_files"));
+        assertEquals(1, partial.get("cache_hits"));
+        assertEquals(1, partial.get("incomplete_files"));
     }
 }

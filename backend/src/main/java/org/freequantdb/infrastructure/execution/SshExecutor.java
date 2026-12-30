@@ -16,7 +16,11 @@ import java.time.Duration;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
@@ -28,6 +32,20 @@ import java.util.function.Consumer;
 public final class SshExecutor {
     private static final TypeReference<Map<String, Object>> OBJECT = new TypeReference<>() {};
     private static final int MAX_STDERR_BYTES = 16_384;
+    private static final ScheduledExecutorService TIMEOUT_WATCHDOG =
+            Executors.newSingleThreadScheduledExecutor(runnable -> {
+                Thread thread = new Thread(runnable, "fqdb-ssh-watchdog");
+                thread.setDaemon(true);
+                return thread;
+            });
+
+    static ScheduledFuture<?> armTimeout(Process process, Duration timeout, AtomicBoolean timedOut) {
+        long ms = Math.max(1_000L, (timeout == null ? Duration.ofMinutes(30) : timeout).toMillis());
+        return TIMEOUT_WATCHDOG.schedule(() -> {
+            timedOut.set(true);
+            process.destroyForcibly();
+        }, ms, TimeUnit.MILLISECONDS);
+    }
 
     private final ExecutionConfig config;
     private final ObjectMapper mapper;
@@ -69,8 +87,10 @@ public final class SshExecutor {
             throw new RemoteExecutionException("ssh_spawn_failed", "无法启动 SSH 客户端：" + error.getMessage(), error);
         }
         Thread stderrReader = startStderrReader(process.getErrorStream(), stderrText);
-        long deadlineNanos = System.nanoTime()
-                + Math.max(1_000_000_000L, (timeout == null ? Duration.ofMinutes(30) : timeout).toNanos());
+        Duration effectiveTimeout = timeout == null ? Duration.ofMinutes(30) : timeout;
+        var timedOut = new AtomicBoolean(false);
+        ScheduledFuture<?> watchdog = armTimeout(process, effectiveTimeout, timedOut);
+        long deadlineNanos = System.nanoTime() + Math.max(1_000_000_000L, effectiveTimeout.toNanos());
         try {
             var request = new LinkedHashMap<String, Object>();
             request.put("operation", operation);
@@ -133,6 +153,9 @@ public final class SshExecutor {
             }
             stderrReader.join(1000);
             if (finalResult != null) return finalResult;
+            if (timedOut.get()) {
+                throw new RemoteExecutionException("timeout", "远程执行超时（" + config.locationLabel() + "）。");
+            }
             int code = process.exitValue();
             String err = stderrText.get().strip();
             throw new RemoteExecutionException(
@@ -147,8 +170,12 @@ public final class SshExecutor {
             throw remote;
         } catch (IOException error) {
             process.destroyForcibly();
+            if (timedOut.get()) {
+                throw new RemoteExecutionException("timeout", "远程执行超时（" + config.locationLabel() + "）。", error);
+            }
             throw new RemoteExecutionException("ssh_io_error", "SSH 通信异常：" + error.getMessage(), error);
         } finally {
+            watchdog.cancel(false);
             if (process.isAlive()) process.destroyForcibly();
         }
     }
@@ -283,6 +310,8 @@ public final class SshExecutor {
         var stderrText = new AtomicReference<>("");
         Process process = builder.start();
         Thread stderrReader = startStderrReader(process.getErrorStream(), stderrText);
+        var timedOut = new AtomicBoolean(false);
+        ScheduledFuture<?> watchdog = armTimeout(process, Duration.ofMinutes(5), timedOut);
         try {
             try (InputStream in = Files.newInputStream(jarToUpload); OutputStream out = process.getOutputStream()) {
                 in.transferTo(out);
@@ -291,7 +320,7 @@ public final class SshExecutor {
             String stdout = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).strip();
             boolean finished = process.waitFor(5, TimeUnit.MINUTES);
             stderrReader.join(1000);
-            if (!finished) {
+            if (timedOut.get() || !finished) {
                 process.destroyForcibly();
                 throw new RemoteExecutionException("timeout", "上传 Worker JAR 超时。");
             }
@@ -307,10 +336,18 @@ public final class SshExecutor {
             result.put("size_bytes", size);
             result.put("version", expectedVersion == null ? "" : expectedVersion);
             return result;
+        } catch (IOException error) {
+            if (timedOut.get()) {
+                throw new RemoteExecutionException("timeout", "上传 Worker JAR 超时。", error);
+            }
+            throw error;
         } catch (InterruptedException interrupted) {
             process.destroyForcibly();
             Thread.currentThread().interrupt();
             throw new RemoteExecutionException("cancelled", "安装 Worker 已取消。", interrupted);
+        } finally {
+            watchdog.cancel(false);
+            if (process.isAlive()) process.destroyForcibly();
         }
     }
 
@@ -334,12 +371,14 @@ public final class SshExecutor {
             throw new RemoteExecutionException("ssh_spawn_failed", "无法启动 SSH 客户端：" + error.getMessage(), error);
         }
         Thread stderrReader = startStderrReader(process.getErrorStream(), stderrText);
+        var timedOut = new AtomicBoolean(false);
+        ScheduledFuture<?> watchdog = armTimeout(process, timeout, timedOut);
         try {
             process.getOutputStream().close();
             String stdout = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
             boolean exited = process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS);
             stderrReader.join(1000);
-            if (!exited) {
+            if (timedOut.get() || !exited) {
                 process.destroyForcibly();
                 throw new RemoteExecutionException("timeout", "SSH 连接超时（" + config.locationLabel() + "）。");
             }
@@ -355,7 +394,13 @@ public final class SshExecutor {
             throw new RemoteExecutionException("cancelled", "SSH 检测已取消。", interrupted);
         } catch (IOException error) {
             process.destroyForcibly();
+            if (timedOut.get()) {
+                throw new RemoteExecutionException("timeout", "SSH 连接超时（" + config.locationLabel() + "）。", error);
+            }
             throw new RemoteExecutionException("ssh_io_error", "SSH 检测异常：" + error.getMessage(), error);
+        } finally {
+            watchdog.cancel(false);
+            if (process.isAlive()) process.destroyForcibly();
         }
     }
 

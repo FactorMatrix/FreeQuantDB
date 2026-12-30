@@ -93,8 +93,13 @@ public final class ExecutionRouter {
             ExecutionConfig parsed = ExecutionConfig.fromSettings(raw);
             configCache.put(configFile, new CachedConfig(stamp, parsed, now));
             return parsed;
+        } catch (RemoteExecutionException invalid) {
+            throw invalid;
         } catch (IOException | RuntimeException unreadable) {
-            return ExecutionConfig.local();
+            throw new RemoteExecutionException(
+                    "config_invalid",
+                    "无法读取或解析执行配置 .state/config.json：" + unreadable.getMessage(),
+                    unreadable);
         }
     }
 

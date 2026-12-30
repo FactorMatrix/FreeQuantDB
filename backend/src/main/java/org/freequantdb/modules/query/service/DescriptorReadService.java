@@ -224,7 +224,7 @@ public class DescriptorReadService {
         List<Map<String, Object>> items = payload.get("items") instanceof List<?> raw
                 ? (List<Map<String, Object>>) raw : List.of();
         if (instrument.isEmpty() || items.isEmpty()) {
-            return Map.of("symbols", List.of(), "scanned_files", 0, "cache_hits", 0);
+            return Map.of("symbols", List.of(), "scanned_files", 0, "cache_hits", 0, "incomplete_files", 0);
         }
         Path realRoot;
         try {
@@ -241,6 +241,7 @@ public class DescriptorReadService {
         Path finalCacheDir = cacheDir;
         var scannedFiles = new AtomicInteger();
         var cacheHits = new AtomicInteger();
+        var incompleteFiles = new AtomicInteger();
         var done = new AtomicInteger();
         int total = items.size();
 
@@ -251,26 +252,40 @@ public class DescriptorReadService {
             Long expectedModified = item.get("modified") instanceof Number n ? n.longValue() : null;
             String expectedSha = item.get("sha256") instanceof String s && !s.isBlank() ? s : null;
             try {
-                if (relFile.isEmpty()) return List.<String>of();
+                if (relFile.isEmpty()) {
+                    incompleteFiles.incrementAndGet();
+                    return List.<String>of();
+                }
                 var visible = realRoot.resolve(relFile).normalize();
                 if (!visible.startsWith(realRoot) || !visible.equals(visible.toRealPath())) {
+                    incompleteFiles.incrementAndGet();
                     return List.<String>of();
                 }
                 Path path = visible;
                 if (identity != null) {
-                    if (!identity.matches("[0-9a-f]{40}|sha256-[0-9a-f]{64}")) return List.<String>of();
+                    if (!identity.matches("[0-9a-f]{40}|sha256-[0-9a-f]{64}")) {
+                        incompleteFiles.incrementAndGet();
+                        return List.<String>of();
+                    }
                     path = realRoot.resolve(".state").resolve("history").resolve(identity)
                             .resolve(visible.getFileName()).toRealPath();
-                    if (!path.startsWith(realRoot)) return List.<String>of();
+                    if (!path.startsWith(realRoot)) {
+                        incompleteFiles.incrementAndGet();
+                        return List.<String>of();
+                    }
                 }
                 var before = ParquetAccess.Stamp.read(path);
                 long actualSize = before.size();
                 long actualMtime = before.modified().to(TimeUnit.NANOSECONDS);
                 if (expectedSize != null) {
-                    if (expectedModified == null) return List.<String>of();
+                    if (expectedModified == null) {
+                        incompleteFiles.incrementAndGet();
+                        return List.<String>of();
+                    }
                     var evidence = new Evidence(realRoot.toString(), relFile, identity,
                             expectedSize, expectedModified, expectedSha, false);
                     if (!verified(before, evidence) || !verified(ParquetAccess.Stamp.read(visible), evidence)) {
+                        incompleteFiles.incrementAndGet();
                         return List.<String>of();
                     }
                 }
@@ -283,6 +298,7 @@ public class DescriptorReadService {
                 }
                 if (expectedSize == null) {
                     if (expectedSha == null || !Snapshot.digest(path, before).equals(expectedSha)) {
+                        incompleteFiles.incrementAndGet();
                         return List.<String>of();
                     }
                 }
@@ -296,6 +312,7 @@ public class DescriptorReadService {
                     var arrow = ParquetAccess.arrowFields(reader.getFileMetaData());
                     if (!schema.containsField(instrument)
                             || !ParquetAccess.stringKey(schema.getType(instrument), arrow.get(instrument))) {
+                        incompleteFiles.incrementAndGet();
                         return List.<String>of();
                     }
                     extracted = List.copyOf(extractDistinctInstruments(reader, schema, instrument));
@@ -304,6 +321,7 @@ public class DescriptorReadService {
                     else reader.close();
                 }
                 if (!before.equals(ParquetAccess.Stamp.read(path))) {
+                    incompleteFiles.incrementAndGet();
                     return List.<String>of();
                 }
                 scannedFiles.incrementAndGet();
@@ -312,6 +330,7 @@ public class DescriptorReadService {
                 }
                 return extracted;
             } catch (IOException | RuntimeException ignored) {
+                incompleteFiles.incrementAndGet();
                 return List.<String>of();
             } finally {
                 if (onProgress != null) {
@@ -328,7 +347,8 @@ public class DescriptorReadService {
         return Map.of(
                 "symbols", List.copyOf(symbols),
                 "scanned_files", scannedFiles.get(),
-                "cache_hits", cacheHits.get());
+                "cache_hits", cacheHits.get(),
+                "incomplete_files", incompleteFiles.get());
     }
 
     static TreeSet<String> extractDistinctInstruments(

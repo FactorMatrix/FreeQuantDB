@@ -429,6 +429,41 @@ class ExecutionLayerTest {
     }
 
     @Test
+    void invalidExecutionConfigFailsClosedInsteadOfFallingBackToLocal(@TempDir Path root) throws Exception {
+        var router = new ExecutionRouter(mapper);
+        // Missing config defaults to local (first-install behavior).
+        assertFalse(router.resolveConfig(root, null).isSsh());
+
+        // Unknown execution_mode fails closed.
+        var badMode = assertThrows(RemoteExecutionException.class,
+                () -> ExecutionConfig.fromSettings(Map.of("execution_mode", "shh")));
+        assertEquals("config_invalid", badMode.code());
+
+        // Corrupt config.json fails closed instead of silently dumping IO onto SMB.
+        Files.createDirectories(root.resolve(".state"));
+        Files.writeString(root.resolve(".state/config.json"), "{broken json");
+        router.invalidateConfig(root);
+        var corrupt = assertThrows(RemoteExecutionException.class, () -> router.resolveConfig(root, null));
+        assertEquals("config_invalid", corrupt.code());
+    }
+
+    @Test
+    void sshWatchdogTerminatesBlockingProcessOnTimeout() throws Exception {
+        Process process = new ProcessBuilder("sh", "-c", "sleep 10").start();
+        var timedOut = new java.util.concurrent.atomic.AtomicBoolean(false);
+        var future = SshExecutor.armTimeout(process, Duration.ofSeconds(1), timedOut);
+        try {
+            byte[] out = process.getInputStream().readAllBytes();
+            assertEquals(0, out.length);
+            assertTrue(process.waitFor(3, java.util.concurrent.TimeUnit.SECONDS));
+            assertTrue(timedOut.get());
+        } finally {
+            future.cancel(false);
+            if (process.isAlive()) process.destroyForcibly();
+        }
+    }
+
+    @Test
     void sameMtimeHandlesSmb100NsQuantization() {
         long ext4 = 1_796_806_641_978_427_419L;
         long smb3 = 1_796_806_641_978_427_400L;
