@@ -36,11 +36,6 @@ public class MarketRegistryView {
         return hash((Map<String,Object>)args.get("body"));
     }
 
-    @SdkOperation("schema.readable_hashes")
-    public Object schemaReadableHashes(Map<String,Object> args) {
-        return readableHashes((Map<String,Object>)args.get("body"), (String)args.get("frequency"));
-    }
-
     public record Contract(
             String scope,
             String dataset,
@@ -128,20 +123,6 @@ public class MarketRegistryView {
                 canonical,
                 patternOverrides.getOrDefault(market + "/" + asset, definitions.symbolPatterns(market, asset)),
                 new TreeSet<>(calendarList));
-    }
-
-    public Set<String> readableHashes(Map<String,Object> body, String bar) {
-        var hashes = new LinkedHashSet<String>();
-        hashes.add(hash(body));
-        if (body.get("legacy_schema_hashes") instanceof Collection<?> legacy) {
-            for (Object item : legacy) {
-                if (item instanceof String s && !s.isBlank()) hashes.add(s);
-            }
-        }
-        if (body.get("frequencies") instanceof List<?>) {
-            hashes.addAll(definitions.legacyReadableHashes(body, bar));
-        }
-        return hashes;
     }
 
     public String hash(Map<String,Object> body) {

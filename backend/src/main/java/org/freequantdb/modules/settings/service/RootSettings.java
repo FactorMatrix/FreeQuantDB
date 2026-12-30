@@ -165,7 +165,7 @@ public final class RootSettings {
                 unknown.stream().map(k -> "'" + k + "'").collect(Collectors.joining(", ", "[", "]")));
         for (String key : POSITIVE) checkInteger(updates, key, 1);
         for (String key : NONNEGATIVE) checkInteger(updates, key, 0);
-        for (String key : List.of("discovery", "provider", "auto_seed", "easytier_public_enabled", "legacy_rotation", "auto_upgrade", "ssh_use_agent"))
+        for (String key : List.of("discovery", "provider", "auto_seed", "easytier_public_enabled", "auto_upgrade", "ssh_use_agent"))
             if (updates.containsKey(key) && !(updates.get(key) instanceof Boolean))
                 throw new IllegalArgumentException(key + " must be boolean");
         if (updates.containsKey("execution_mode") && !(updates.get("execution_mode") instanceof String em
@@ -206,9 +206,7 @@ public final class RootSettings {
     private static void checkInteger(Map<String, Object> updates, String key, int minimum) {
         if (!updates.containsKey(key)) return;
         Object value = updates.get(key);
-        // Python's legacy settings accepted bool as the integer 0 or 1.
-        long n = value instanceof Boolean b ? (b ? 1 : 0) : value instanceof Integer || value instanceof Long ?
-                ((Number) value).longValue() : -1;
+        long n = value instanceof Integer || value instanceof Long ? ((Number) value).longValue() : -1;
         if (n < minimum) throw new IllegalArgumentException(key +
                 (minimum == 0 ? " must be a nonnegative integer" : " must be a positive integer"));
     }

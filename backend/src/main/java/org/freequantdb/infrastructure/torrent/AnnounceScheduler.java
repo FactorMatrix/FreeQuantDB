@@ -13,10 +13,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
-import java.util.function.Consumer;
 import java.util.function.Predicate;
 
-/** Budget-paced seeder scheduler: scope supply announces, NAT demand polling, and legacy rotation. */
+/** Budget-paced seeder scheduler: scope supply announces and NAT demand polling. */
 final class AnnounceScheduler {
     static final double SUPPLY_ANNOUNCE_INTERVAL = 1_500.0;
     static final double SUPPLY_JITTER = 60.0;
@@ -25,7 +24,6 @@ final class AnnounceScheduler {
     static final double DEMAND_PEER_TTL = 180.0;
     static final double MUTABLE_WINDOW_SECONDS = 5.0;
     static final double WAKE_IDLE_GRACE = 30.0;
-    static final double LEGACY_ROTATION_INTERVAL = 20.0;
 
     record WakeCommand(String identity, List<TcpEndpoint> endpoints) {}
 
@@ -56,8 +54,6 @@ final class AnnounceScheduler {
     private final Map<Sha1Hash, String> demandHashToScope = new HashMap<>();
     private final Map<String, Double> wokenSeedsUntil = new LinkedHashMap<>();
     private double mutableWindowUntil;
-    private double nextLegacyRotationAt;
-    private int legacyCursor;
     private boolean sawDhtNodes;
 
     void syncScopes(Set<String> activeSeedScopes, double now) {
@@ -86,8 +82,7 @@ final class AnnounceScheduler {
     }
 
     boolean tick(double now, boolean discovery, Reachability reachability, long dhtNodes, int listenPort,
-                 boolean legacyRotation, List<String> silentSeedIds, Set<String> hotSeeds,
-                 DhtBudget budget, SessionHandle session, Consumer<String> dhtAnnounceTorrentFn) {
+                 DhtBudget budget, SessionHandle session) {
         if (!discovery || listenPort <= 0) return false;
         if (dhtNodes > 0 && !sawDhtNodes) {
             sawDhtNodes = true;
@@ -101,10 +96,6 @@ final class AnnounceScheduler {
         }
         if (reachability.shouldPollDemand()) {
             tickDemand(now, budget, session);
-        }
-        if (legacyRotation && !silentSeedIds.isEmpty() && now >= nextLegacyRotationAt
-                && budget.availableTokens(now) >= 3.0) {
-            rotateLegacySeed(now, silentSeedIds, hotSeeds, budget, dhtAnnounceTorrentFn);
         }
         return now < mutableWindowUntil;
     }
@@ -226,19 +217,6 @@ final class AnnounceScheduler {
                 }
                 state.pendingSlotPoll = false;
             }
-        }
-    }
-
-    private void rotateLegacySeed(double now, List<String> silentSeedIds, Set<String> hotSeeds,
-                                  DhtBudget budget, Consumer<String> dhtAnnounceTorrentFn) {
-        int n = silentSeedIds.size();
-        for (int tried = 0; tried < n; tried++) {
-            String candidate = silentSeedIds.get(Math.floorMod(legacyCursor++, n));
-            if (hotSeeds.contains(candidate)) continue;
-            if (!budget.tryAcquire(now)) return;
-            dhtAnnounceTorrentFn.accept(candidate);
-            nextLegacyRotationAt = now + LEGACY_ROTATION_INTERVAL;
-            return;
         }
     }
 

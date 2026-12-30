@@ -11,7 +11,7 @@ import java.util.*;
 /** Deterministic wire-compatible SHA-256 hashing for dataset contract bodies. */
 public final class ContractHash {
     private static final List<String> VOLATILE_KEYS = List.of(
-            "calendars", "calendar", "instruments", "sessions", "legacy_schema_hashes");
+            "calendars", "calendar", "instruments", "sessions");
 
     private ContractHash() {}
 

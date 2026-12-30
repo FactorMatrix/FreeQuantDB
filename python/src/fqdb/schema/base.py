@@ -122,8 +122,6 @@ class Dataset:
 
     def to_scope_dicts(self):
         """Expand this market contract into independent canonical per-scope registry dicts."""
-        from .digest import readable_contract_hashes
-
         result = {}
         for bar in self.frequencies:
             scope = f"{self.id}/{bar}"
@@ -151,7 +149,6 @@ class Dataset:
                 "instruments": dict(self.instruments),
                 "sessions": dict(self.sessions),
                 "format_version": self.format_version,
-                "legacy_schema_hashes": sorted(readable_contract_hashes(self, bar)),
             }
         return result
 

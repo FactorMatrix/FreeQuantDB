@@ -11,7 +11,6 @@ from .assets import DEFAULT_MARKET, PRICE_LIMIT_COLUMNS
 _FIELDS = declaration("market-contracts.json")["fields"]
 DAILY_FIELDS = _FIELDS["daily"].copy()
 MINUTE_FIELDS = _FIELDS["minute"].copy()
-FORMER_MINUTE_FIELDS = _FIELDS["former_minute"].copy()
 FUTURES_DAILY_FIELDS = _FIELDS["futures"].copy()
 PRICE_LIMIT_FIELDS = {k: _FIELDS["limits"][k] for k in PRICE_LIMIT_COLUMNS}
 OPTIONAL_PRICE_LIMIT_ASSETS = tuple(declaration("market-contracts.json")["price_limit_assets"])

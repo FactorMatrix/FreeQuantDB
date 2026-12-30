@@ -17,7 +17,7 @@ from fqdb.catalog.magnet import MagnetCatalog
 from fqdb.publish.describe import describe_public_package
 from fqdb.query import dataset_schema, load
 from fqdb.schema import Dataset, arrow_schema, base_dataset, market_fields, validate_instrument
-from fqdb.schema.digest import contract_hash, readable_contract_hashes
+from fqdb.schema.digest import contract_hash
 from fqdb.schema.market import DAILY_FIELDS, MINUTE_FIELDS
 from fqdb.schema.trading_days import encode_minute_day_groups
 from workbench_http import Resident
@@ -277,7 +277,7 @@ def test_minute_catalog_variants_preserve_package_day_through_offline_query(data
         assert extra in dataset_schema(scope, data_dir=data_root)["fields"]
 
 
-def test_generated_index_registry_adds_minute_and_keeps_prior_daily_hash(data_root):
+def test_generated_index_registry_adds_minute_scope(data_root):
     store = Store(Config(data_root).ensure().root)
     current = base_dataset("index")
     previous = replace(current, frequencies=["1d"], frequency_fields={"1d": current.fields})
@@ -286,7 +286,8 @@ def test_generated_index_registry_adds_minute_and_keeps_prior_daily_hash(data_ro
     updated_daily = store._storage("registry.dataset", id="cn/index/base/1d")
     updated_minute = store._storage("registry.dataset", id="cn/index/base/1m")
     assert updated_daily is not None and updated_minute is not None
-    assert contract_hash(previous) in set(updated_daily.get("legacy_schema_hashes") or ())
+    assert "legacy_schema_hashes" not in updated_daily
+    assert updated_minute["scope"] == "cn/index/base/1m"
 
 
 def test_external_day_index_stays_aligned_after_sorting_and_identical_deduplication():
@@ -370,7 +371,6 @@ def test_current_chinese_contract_requires_declared_local_timezone_and_price_uni
 
 
 def test_native_contract_hash_matches_original_signed_unicode_and_numbers():
-    import copy
     import json
 
     from fqdb.backend.spring import manage
@@ -378,18 +378,9 @@ def test_native_contract_hash_matches_original_signed_unicode_and_numbers():
     body = base_dataset("index").to_dict()
     body["source"] = "场外🔏\\uABCD控制\x0b\x7f"
     body["units"] = {"🔬": [1e23, 0.0001, -0.0, 1e-7, -142.0, 5e-324, -9e-323], "\ue000": "自定义", "quoted": '\"\\'}
-    former = copy.deepcopy(body)
-    former["frequency_fields"]["1m"] = {
-        ("trading_time" if name == "datetime" else name): value for name, value in body["frequency_fields"]["1m"].items()
-    }
-    before_index_minutes = body | {"frequencies": ["1d"], "frequency_fields": {"1d": body["frequency_fields"]["1d"]}}
 
     def signed(row):
         payload = {k: v for k, v in row.items() if k not in ("calendars", "instruments", "sessions")}
         return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
     assert manage("schema.contract_hash", {"body": body}) == signed(body)
-    assert set(manage("schema.readable_hashes", {"body": body, "frequency": "1d"})) == {
-        signed(body), signed(former), signed(before_index_minutes)
-    }
-    assert manage("schema.readable_hashes", {"body": body, "frequency": "1m"}) == [signed(body)]

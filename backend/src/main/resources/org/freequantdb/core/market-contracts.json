@@ -67,16 +67,6 @@
       "prev_close": "float64",
       "limit_up": "float64",
       "limit_down": "float64"
-    },
-    "former_minute": {
-      "instrument": "string",
-      "trading_time": "timestamp",
-      "open": "float64",
-      "high": "float64",
-      "low": "float64",
-      "close": "float64",
-      "volume": "float64",
-      "amount": "float64"
     }
   },
   "markets": {

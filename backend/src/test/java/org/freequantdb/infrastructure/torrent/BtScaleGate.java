@@ -68,19 +68,19 @@ public final class BtScaleGate {
 
             try (var seeder = new TorrentSession(policy, seedRoot, true, null,
                     TorrentSessionSettings.startup("127.0.0.1:0", true, null, "", 0, 0, 50, NetworkProfile.HOME, dhtOverrides),
-                    null, 64, NetworkProfile.HOME, false, 45.0);
+                    null, 64, NetworkProfile.HOME, 45.0);
                  var natSeed = new TorrentSession(policy, natRoot, true, null,
                     TorrentSessionSettings.startup("127.0.0.5:0", true, null, "", 0, 0, 50, NetworkProfile.HOME, natOverrides),
-                    null, 0, NetworkProfile.HOME, false, 0.0);
+                    null, 0, NetworkProfile.HOME, 0.0);
                  var r1 = new TorrentSession(policy, r1Root, true, null,
                     TorrentSessionSettings.startup("127.0.0.2:0", true, null, "", 0, 0, 50, NetworkProfile.SERVER, dhtOverrides),
-                    null, 0, NetworkProfile.SERVER, false, 0.0);
+                    null, 0, NetworkProfile.SERVER, 0.0);
                  var r2 = new TorrentSession(policy, r2Root, true, null,
                     TorrentSessionSettings.startup("127.0.0.3:0", true, null, "", 0, 0, 50, NetworkProfile.SERVER, dhtOverrides),
-                    null, 0, NetworkProfile.SERVER, false, 0.0);
+                    null, 0, NetworkProfile.SERVER, 0.0);
                  var dl = new TorrentSession(policy, dlRoot, true, null,
                     TorrentSessionSettings.startup("127.0.0.4:0", true, null, "", 0, 0, 50, NetworkProfile.SERVER, dhtOverrides),
-                    null, 0, NetworkProfile.SERVER, false, 0.0)) {
+                    null, 0, NetworkProfile.SERVER, 0.0)) {
 
                 long loadStart = System.nanoTime();
                 for (int i = 0; i < count; i++) {
@@ -186,7 +186,7 @@ public final class BtScaleGate {
         }
         var policy = new TorrentPolicy();
         var pack = TorrentSessionSettings.startup(listen, true, null, "", 0, 0, 50, profile, overrides);
-        try (var session = new TorrentSession(policy, root, true, null, pack, null, hotSet, profile, false, probeSeconds)) {
+        try (var session = new TorrentSession(policy, root, true, null, pack, null, hotSet, profile, probeSeconds)) {
             if (!session.awaitListener(0)) throw new IllegalStateException("Failed to bind " + listen);
             int port = ((Number) session.listener().get("listen_port")).intValue();
             emit(Map.of("event", "ready", "port", port));

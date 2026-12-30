@@ -441,7 +441,7 @@ public class WorkbenchQueries {
                         List.copyOf(contract.calendar()),
                         null,
                         Map.of(),
-                        registry.readableHashes(body, frequency),
+                        Set.of(registry.hash(body)),
                         (String) body.get("source"),
                         Boolean.TRUE.equals(body.get("synthetic")),
                         instruments);

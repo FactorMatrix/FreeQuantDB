@@ -53,7 +53,6 @@ public final class TorrentSession implements AutoCloseable {
     private final String overlay;
     private NetworkProfile networkProfile;
     private final int hotSetSize;
-    private final boolean legacyRotation;
     private final Map<String, ActiveTorrent> torrents = new LinkedHashMap<>();
     private final Set<String> hotSeeds = new LinkedHashSet<>();
     private final Map<String, Integer> scopeSeedCounts = new LinkedHashMap<>();
@@ -126,29 +125,28 @@ public final class TorrentSession implements AutoCloseable {
     TorrentSession(TorrentPolicy policy, Path root, boolean discovery, String overlay,
                    SettingsPack settings) throws IOException {
         this(policy, root, discovery, overlay, settings, null, DEFAULT_HOT_SET_SIZE,
-                overlay != null ? NetworkProfile.OVERLAY : NetworkProfile.HOME, false, -1.0);
+                overlay != null ? NetworkProfile.OVERLAY : NetworkProfile.HOME, -1.0);
     }
 
     TorrentSession(TorrentPolicy policy, Path root, boolean discovery, String overlay,
                    SettingsPack settings, ResumeDataWriter.Stage stage) throws IOException {
         this(policy, root, discovery, overlay, settings, stage, DEFAULT_HOT_SET_SIZE,
-                overlay != null ? NetworkProfile.OVERLAY : NetworkProfile.HOME, false, -1.0);
+                overlay != null ? NetworkProfile.OVERLAY : NetworkProfile.HOME, -1.0);
     }
 
     TorrentSession(TorrentPolicy policy, Path root, boolean discovery, String overlay,
                    SettingsPack settings, ResumeDataWriter.Stage stage, int hotSetSize) throws IOException {
         this(policy, root, discovery, overlay, settings, stage, hotSetSize,
-                overlay != null ? NetworkProfile.OVERLAY : NetworkProfile.HOME, false, -1.0);
+                overlay != null ? NetworkProfile.OVERLAY : NetworkProfile.HOME, -1.0);
     }
 
     TorrentSession(TorrentPolicy policy, Path root, boolean discovery, String overlay,
                    SettingsPack settings, ResumeDataWriter.Stage stage, int hotSetSize,
-                   NetworkProfile profile, boolean legacyRotation, double probeSeconds) throws IOException {
+                   NetworkProfile profile, double probeSeconds) throws IOException {
         this.policy = policy;
         this.networkProfile = overlay != null ? NetworkProfile.OVERLAY
                 : (profile != null ? profile : NetworkProfile.HOME);
         this.hotSetSize = Math.max(0, hotSetSize);
-        this.legacyRotation = legacyRotation;
         this.dhtBudget = this.networkProfile == NetworkProfile.OVERLAY
                 ? new DhtBudget(0.0001, 1.0)
                 : new DhtBudget(this.networkProfile.dhtBudgetRate(), this.networkProfile.dhtBudgetCapacity());
@@ -892,8 +890,8 @@ public final class TorrentSession implements AutoCloseable {
             }
             announceScheduler.syncScopes(scopeSeedCounts.keySet(), currentTime);
             boolean needMutable = announceScheduler.tick(currentTime, discovery, reachability,
-                    sessionStats.metric("dht.dht_nodes"), nativeSession.listen_port(), legacyRotation,
-                    seedIds, hotSeeds, dhtBudget, sessionHandle, this::announceLegacySeed);
+                    sessionStats.metric("dht.dht_nodes"), nativeSession.listen_port(),
+                    dhtBudget, sessionHandle);
             setMutableAlerts(needMutable);
         } else {
             setMutableAlerts(false);
@@ -921,12 +919,6 @@ public final class TorrentSession implements AutoCloseable {
             dispatchResumes();
             downloadSavedAt = currentTime;
         }
-    }
-
-    private void announceLegacySeed(String identity) {
-        var active = torrents.get(identity);
-        if (active == null || !active.upload || !active.handle.isValid()) return;
-        if (cachedStatus(identity, active.handle).isSeeding()) active.handle.forceDHTAnnounce();
     }
 
     private void requeueIdleWokenSeeds(double currentTime) {

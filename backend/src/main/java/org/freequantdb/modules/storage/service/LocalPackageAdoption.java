@@ -224,25 +224,6 @@ public class LocalPackageAdoption {
         return runAdoptBatch(realRoot, database, payload, entryFilter, exec, onProgress, true);
     }
 
-    /** Seeding convenience wrapper returning legacy issue map format when sharing is explicitly started. */
-    public List<Map<String, Object>> adoptForSeeding(Path root, Predicate<Map<String, Object>> entryFilter) {
-        try {
-            var batch = adoptAll(root, entryFilter);
-            var issues = new ArrayList<Map<String, Object>>(batch.failures().size());
-            for (var failure : batch.failures()) {
-                var issue = new LinkedHashMap<String, Object>();
-                issue.put("path", failure.descriptorPath());
-                issue.put("scope", failure.scope());
-                issue.put("reason", failure.reason());
-                if (failure.detail() != null) issue.put("detail", failure.detail());
-                issues.add(issue);
-            }
-            return issues;
-        } catch (IOException error) {
-            throw new UncheckedIOException(error);
-        }
-    }
-
     /** Adopt a single catalog package, coalescing concurrent calls on the same file. */
     public PackageOutcome adoptPackage(Path root, String descriptorPath) throws IOException {
         return adoptPackage(root, descriptorPath, null);

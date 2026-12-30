@@ -5,7 +5,6 @@
   "connections_limit": 50,
   "network_profile": "home",
   "hot_set_size": 64,
-  "legacy_rotation": false,
   "download_limit": 0,
   "upload_limit": 0,
   "peer_timeout": 60,

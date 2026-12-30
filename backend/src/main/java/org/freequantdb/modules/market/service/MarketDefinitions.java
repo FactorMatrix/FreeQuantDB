@@ -1,6 +1,5 @@
 package org.freequantdb.modules.market.service;
 
-import org.freequantdb.common.ContractHash;
 import org.freequantdb.common.SdkOperation;
 
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -11,7 +10,6 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -213,13 +211,9 @@ public final class MarketDefinitions {
         return true;
     }
 
-    public Object schemaMinuteView(Map<String, Object> args) {
-        return minuteView(args);
-    }
-
-    /** Default per-scope schemas may refresh field definitions or legacy hashes without overwriting custom metadata. */
+    /** Default per-scope schemas may refresh field definitions without overwriting custom metadata. */
     public boolean schemaRefreshScope(Set<String> changes) {
-        return Set.of("fields", "primary_key", "legacy_schema_hashes", "market_contract",
+        return Set.of("fields", "primary_key", "market_contract",
                 "scope", "instrument_column", "time_column", "calendar").containsAll(changes);
     }
 
@@ -240,70 +234,6 @@ public final class MarketDefinitions {
         if ("1d".equals(frequency) && supportsLimits(asset))
             return List.of(basic, columns(frequency, asset, true));
         return List.of(basic);
-    }
-
-    private Map<String, Object> minuteView(Map<String, Object> args) {
-        boolean historical = "hash".equals(args.get("action"));
-        var update = new LinkedHashMap<String, Object>();
-        if (historical && (!"1d".equals(args.get("frequency")) || !Boolean.TRUE.equals(args.get("hasMinute")))) return update;
-        var from = fields.get(historical ? "minute" : "former_minute");
-        var to = fields.get(historical ? "former_minute" : "minute");
-        if (from.equals(args.get("perMinute"))) update.put("perMinute", to);
-        if (from.equals(args.get("fields")) && (historical || List.of("instrument", "trading_time").equals(args.get("keys")))) {
-            update.put("fields", to);
-            update.put("primary_key", List.of("instrument", historical ? "trading_time" : "datetime"));
-        }
-        return update;
-    }
-
-    /**
-     * Compute historical SHA-256 contract hashes from a legacy parent market schema
-     * (including former {@code trading_time} and pre-minute index variants) so migrated
-     * per-scope rows continue to verify pre-existing {@code schema_version=1} packages.
-     */
-    @SuppressWarnings("unchecked")
-    public List<String> legacyReadableHashes(Map<String, Object> legacyBody, String bar) {
-        var hashes = new LinkedHashSet<String>();
-        hashes.add(ContractHash.hash(mapper, legacyBody));
-        var frequencies = legacyBody.get("frequencies") instanceof List<?> list
-                ? list.stream().map(String::valueOf).toList() : List.<String>of();
-        if ("1d".equals(bar) && frequencies.contains("1m")) {
-            var per = (Map<String, Object>) legacyBody.getOrDefault("frequency_fields", Map.of());
-            var args = new LinkedHashMap<String, Object>();
-            args.put("frequency", bar);
-            args.put("action", "hash");
-            args.put("hasMinute", true);
-            args.put("perMinute", per.get("1m"));
-            args.put("fields", legacyBody.get("fields"));
-            args.put("keys", legacyBody.get("primary_key"));
-            var changes = minuteView(args);
-            if (!changes.isEmpty()) {
-                var historical = new LinkedHashMap<>(legacyBody);
-                if (changes.containsKey("perMinute")) {
-                    var old = new LinkedHashMap<>(per);
-                    old.put("1m", changes.get("perMinute"));
-                    historical.put("frequency_fields", old);
-                }
-                if (changes.containsKey("fields")) {
-                    historical.put("fields", changes.get("fields"));
-                    historical.put("primary_key", changes.get("primary_key"));
-                }
-                hashes.add(ContractHash.hash(mapper, historical));
-            }
-            Object id = legacyBody.get("id");
-            if (id instanceof String s) {
-                String[] parts = s.split("/");
-                if (parts.length > 1 && "index".equals(parts[1])) {
-                    var old = new LinkedHashMap<>(legacyBody);
-                    old.put("frequencies", frequencies.stream().filter(f -> !f.equals("1m")).toList());
-                    var beforeMinutes = new LinkedHashMap<>(per);
-                    beforeMinutes.remove("1m");
-                    old.put("frequency_fields", beforeMinutes);
-                    hashes.add(ContractHash.hash(mapper, old));
-                }
-            }
-        }
-        return List.copyOf(hashes);
     }
 
     /** Generate independent canonical per-scope default market definitions. */
@@ -343,7 +273,6 @@ public final class MarketDefinitions {
             Map<String, Object> marketSpec, Map<String, Object> assetSpec) {
         var amount = (List<?>) assetSpec.get("amount_units");
         if (amount.isEmpty()) amount = (List<?>) marketSpec.get("amount_units");
-        var frequencies = (List<?>) assetSpec.get("frequencies");
         String scope = market + "/" + asset + "/base/" + bar;
         String timeCol = "1d".equals(bar) ? "trading_date" : "datetime";
         var units = Map.of(
@@ -373,13 +302,6 @@ public final class MarketDefinitions {
         scopeBody.put("trading_date_rule", "reliable explicit source trading date; never inferred from trading_time");
         scopeBody.put("instruments", Map.of());
         scopeBody.put("sessions", Map.of());
-        var historicalContract = base(Map.of(
-                "market", market, "asset", asset, "frequencies", frequencies,
-                "timezone", marketSpec.get("timezone"),
-                "volume", ((List<?>) assetSpec.get("volume_units")).get(0),
-                "price", ((List<?>) assetSpec.get("price_units")).get(0),
-                "amount", amount.get(0)));
-        scopeBody.put("legacy_schema_hashes", legacyReadableHashes(historicalContract, bar));
         return scopeBody;
     }
 

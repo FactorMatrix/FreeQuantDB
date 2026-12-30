@@ -154,13 +154,13 @@ class TorrentScaleControlTest {
         String scope = "cn/stock/base/1d";
 
         try (var sender = new TorrentSession(policy, seedRoot, true, null, seedSettings, null, 0,
-                NetworkProfile.SERVER, false, 0.0);
+                NetworkProfile.SERVER, 0.0);
              var relay1 = new TorrentSession(policy, r1Root, true, null, r1Settings, null, 0,
-                NetworkProfile.SERVER, false, 0.0);
+                NetworkProfile.SERVER, 0.0);
              var relay2 = new TorrentSession(policy, r2Root, true, null, r2Settings, null, 0,
-                NetworkProfile.SERVER, false, 0.0);
+                NetworkProfile.SERVER, 0.0);
              var receiver = new TorrentSession(policy, recvRoot, true, null, recvSettings, null, 0,
-                NetworkProfile.HOME, false, 15.0)) {
+                NetworkProfile.HOME, 15.0)) {
             connectDhtMesh(sender, relay1, relay2, receiver);
 
             sender.add(identity, meta, seedRoot, false, true, bareMagnet, scope);
@@ -235,13 +235,13 @@ class TorrentScaleControlTest {
         }
 
         try (var sender = new TorrentSession(policy, seedRoot, true, null, seedSettings, null, 0,
-                NetworkProfile.HOME, false, 0.0);
+                NetworkProfile.HOME, 0.0);
              var relay1 = new TorrentSession(policy, r1Root, true, null, r1Settings, null, 0,
-                NetworkProfile.SERVER, false, 0.0);
+                NetworkProfile.SERVER, 0.0);
              var relay2 = new TorrentSession(policy, r2Root, true, null, r2Settings, null, 0,
-                NetworkProfile.SERVER, false, 0.0);
+                NetworkProfile.SERVER, 0.0);
              var receiver = new TorrentSession(policy, recvRoot, true, null, recvSettings, null, 0,
-                NetworkProfile.SERVER, false, 0.0)) {
+                NetworkProfile.SERVER, 0.0)) {
             connectDhtMesh(sender, relay1, relay2, receiver);
 
             for (int i = 0; i < entries.size(); i++) {
@@ -280,9 +280,9 @@ class TorrentScaleControlTest {
                 NetworkProfile.SERVER, null);
         var policy = new TorrentPolicy();
         try (var home = new TorrentSession(policy, Files.createDirectory(tempDir.resolve("prof-home")),
-                true, null, homePack, null, 64, NetworkProfile.HOME, false, 45.0);
+                true, null, homePack, null, 64, NetworkProfile.HOME, 45.0);
              var server = new TorrentSession(policy, Files.createDirectory(tempDir.resolve("prof-server")),
-                true, null, serverPack, null, 128, NetworkProfile.SERVER, false, 0.0)) {
+                true, null, serverPack, null, 128, NetworkProfile.SERVER, 0.0)) {
             assertEquals(50, ((Number) home.settings().get("connections_limit")).intValue());
             assertEquals(8000, ((Number) home.settings().get("dht_upload_rate_limit")).intValue());
             assertEquals("home", home.stats().get("network_profile"));

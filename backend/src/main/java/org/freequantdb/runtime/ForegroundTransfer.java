@@ -242,9 +242,22 @@ public final class ForegroundTransfer {
             var changes = seedingPolicy.settingsFor(request,settings);
             var next = new LinkedHashMap<>(settings);
             next.putAll(changes);
-            var rejected = request.auto() ? List.<Map<String,Object>>of()
-                    : localPackageAdoption.adoptForSeeding(root.workerRoot().checked(),
-                            entry -> SeedingManagement.selected(entry, next));
+            var rejected = new ArrayList<Map<String, Object>>();
+            if (!request.auto()) {
+                try {
+                    for (var failure : localPackageAdoption.adoptAll(root.workerRoot().checked(),
+                            entry -> SeedingManagement.selected(entry, next)).failures()) {
+                        var issue = new LinkedHashMap<String, Object>();
+                        issue.put("path", failure.descriptorPath());
+                        issue.put("scope", failure.scope());
+                        issue.put("reason", failure.reason());
+                        if (failure.detail() != null) issue.put("detail", failure.detail());
+                        rejected.add(issue);
+                    }
+                } catch (IOException error) {
+                    throw new java.io.UncheckedIOException(error);
+                }
+            }
             var candidate = root.scanSeeds(next);
             try {
                 int eligible = ((Number) candidate.get("eligible")).intValue();
@@ -310,7 +323,7 @@ public final class ForegroundTransfer {
 
         synchronized Object configure(Map<String,Object> changes) {
             if (!Set.of("upload_limit","download_limit","connections_limit","peer_timeout","retry_interval",
-                    "max_active","max_retries","hot_set_size","legacy_rotation","network_profile","listen","discovery",
+                    "max_active","max_retries","hot_set_size","network_profile","listen","discovery",
                     "execution_mode","ssh_host","ssh_port","ssh_user","ssh_key_path","ssh_use_agent",
                     "remote_root","worker_path","worker_java_path","io_concurrency",
                     "upgrade_channel","auto_upgrade").containsAll(changes.keySet()))

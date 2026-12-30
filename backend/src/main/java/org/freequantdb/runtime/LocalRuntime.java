@@ -194,7 +194,7 @@ public final class LocalRuntime {
             var input = new HashMap<String,Object>();
             input.put("root",path());
             for (String key : List.of("overlay","listen","discovery","upload_limit","download_limit","connections_limit",
-                    "priority_rules","network_profile","hot_set_size","legacy_rotation"))
+                    "priority_rules","network_profile","hot_set_size"))
                 if (settings.containsKey(key)) input.put(key,settings.get(key));
             return ((String) torrentSessions.btSessionOpen(input));
         }

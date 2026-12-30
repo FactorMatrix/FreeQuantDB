@@ -222,7 +222,7 @@ public final class SdkMarket {
                 WorkbenchQueries.micros((String)args.get("startTime"),true),WorkbenchQueries.micros((String)args.get("endTime"),false),
                 null,0,(String)args.get("output"),List.copyOf(contract.calendar()),(List<String>)policy.get("days"),
                 Boolean.TRUE.equals(policy.get("pinSources")) ? (Map<String,String>)plan.get("source_hashes") : Map.of(),
-                contracts.readableHashes(body,contract.bar()),(String)body.get("source"),Boolean.TRUE.equals(body.get("synthetic")),
+                Set.of(contracts.hash(body)),(String)body.get("source"),Boolean.TRUE.equals(body.get("synthetic")),
                 (Map<String,Map<String,Map<String,Object>>>)body.getOrDefault("instruments",Map.of()));
         try {
             var result = new LinkedHashMap<>(records ? reader.records(request, (int) args.get("limit")) : reader.read(request,null));

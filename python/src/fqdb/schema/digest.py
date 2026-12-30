@@ -13,10 +13,6 @@ def contract_hash(schema):
     return manage("schema.contract_hash", {"body": schema.to_dict()})
 
 
-def readable_contract_hashes(schema, frequency):
-    return set(manage("schema.readable_hashes", {"body": schema.to_dict(), "frequency": frequency}))
-
-
 def canonical_table(frame, schema):
     """Build a single-chunk Arrow table without uncompacted slice tails in string buffers."""
     physical = schema if isinstance(schema, pa.Schema) else arrow_schema(schema)

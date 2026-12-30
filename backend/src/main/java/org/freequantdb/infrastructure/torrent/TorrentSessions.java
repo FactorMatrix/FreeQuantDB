@@ -359,11 +359,10 @@ public class TorrentSessions {
                 profile, overrides);
         int hotSetSize = args.get("hot_set_size") instanceof Number size
                 ? Math.max(0, size.intValue()) : profile.defaultHotSetSize();
-        boolean legacyRotation = enabled(args, "legacy_rotation");
         double probeSeconds = args.get("probe_seconds") instanceof Number p && p.doubleValue() >= 0
                 ? p.doubleValue() : profile.probeSeconds();
         var runtime = new TorrentSession(policy, path(args, "root"), discovery, overlay, settings, null,
-                hotSetSize, profile, legacyRotation, probeSeconds);
+                hotSetSize, profile, probeSeconds);
         try {
             runtime.initialLimit(number(args,"upload_limit"));
             runtime.configurePriority(peerPolicy, args.containsKey("priority_rules") ? priorityRules(args) : List.of());
