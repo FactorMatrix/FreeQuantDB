@@ -13,6 +13,8 @@ import java.util.Objects;
 import java.util.function.Consumer;
 import org.freequantdb.infrastructure.execution.ExecutionRouter;
 import org.freequantdb.infrastructure.sqlite.MountedStorage;
+import org.freequantdb.modules.catalog.service.CatalogMirrorSync;
+import org.freequantdb.modules.catalog.service.CatalogTransactions;
 import org.freequantdb.modules.publication.service.PublicationVerifier;
 import org.freequantdb.modules.query.service.DescriptorReadService;
 import org.freequantdb.modules.seeding.service.SeedInventory;
@@ -47,6 +49,8 @@ public final class DataLocalWorker {
     private final FileIntegrityValidator integrityValidator;
     private final PackageInspection packageInspection;
     private final DescriptorReadService descriptorRead;
+    private final CatalogMirrorSync catalogMirrorSync;
+    private final CatalogTransactions catalogTransactions;
 
     public DataLocalWorker(
             ObjectMapper mapper,
@@ -60,7 +64,9 @@ public final class DataLocalWorker {
             PublicationVerifier publicationVerifier,
             FileIntegrityValidator integrityValidator,
             PackageInspection packageInspection,
-            DescriptorReadService descriptorRead) {
+            DescriptorReadService descriptorRead,
+            CatalogMirrorSync catalogMirrorSync,
+            CatalogTransactions catalogTransactions) {
         this.mapper = mapper;
         this.router = router;
         this.catalogScan = catalogScan;
@@ -73,6 +79,8 @@ public final class DataLocalWorker {
         this.integrityValidator = integrityValidator;
         this.packageInspection = packageInspection;
         this.descriptorRead = descriptorRead;
+        this.catalogMirrorSync = catalogMirrorSync;
+        this.catalogTransactions = catalogTransactions;
     }
 
     public void run(String[] args, BufferedReader input, PrintStream output) throws IOException {
@@ -129,6 +137,8 @@ public final class DataLocalWorker {
             Map<String, Object> result = switch (operation) {
                 case "probe" -> handleProbe(root, payload, workerVersion);
                 case "catalog.scan" -> catalogScan.executeDataSideScan(root, payload, ioConcurrency, progressSink);
+                case "catalog.prepare_sync" -> catalogMirrorSync.executeDataSidePrepare(root, payload, ioConcurrency, progressSink);
+                case "catalog.apply_batch" -> catalogTransactions.executeDataSideApply(root, payload, ioConcurrency, progressSink);
                 case "package.adopt_batch" -> packageAdoption.executeDataSideAdopt(root, payload, ioConcurrency, progressSink);
                 case "storage.aggregate_batch" -> archiveAggregator.executeDataSideAggregate(root, payload, ioConcurrency, progressSink);
                 case "storage.concatenate" -> archiveAggregator.executeDataSideConcatenate(root, payload, ioConcurrency, progressSink);
