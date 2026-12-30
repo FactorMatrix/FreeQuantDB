@@ -733,7 +733,9 @@ function updateRefreshScopeSummary() {
   const count = $("#refresh-scope-count");
   const apply = $("#refresh-menu-apply");
   const boxes = $$('input[name="refresh-scope"]');
+  const granBoxes = $$('input[name="refresh-granularity"]');
   const checkedCount = boxes.filter((b) => b.checked).length;
+  const granChecked = granBoxes.filter((b) => b.checked).length;
   if (allBox) {
     allBox.checked = boxes.length > 0 && checkedCount === boxes.length;
     allBox.indeterminate = checkedCount > 0 && checkedCount < boxes.length;
@@ -744,7 +746,7 @@ function updateRefreshScopeSummary() {
       : `已选 ${checkedCount} / ${boxes.length}`;
   }
   if (apply) {
-    apply.disabled = boxes.length > 0 && checkedCount === 0;
+    apply.disabled = (boxes.length > 0 && checkedCount === 0) || (granBoxes.length > 0 && granChecked === 0);
   }
 }
 
@@ -805,11 +807,14 @@ if (refreshMenuToggle) {
     }
   };
 }
+$$('input[name="refresh-granularity"]').forEach((box) => {
+  box.onchange = updateRefreshScopeSummary;
+});
 const refreshMenuReset = $("#refresh-menu-reset");
 if (refreshMenuReset) {
   refreshMenuReset.onclick = () => {
     $$('input[name="refresh-scope"]').forEach((box) => { box.checked = true; });
-    $$('input[name="refresh-granularity"]').forEach((box) => { box.checked = false; });
+    $$('input[name="refresh-granularity"]').forEach((box) => { box.checked = true; });
     updateRefreshScopeSummary();
   };
 }
@@ -818,13 +823,16 @@ if (refreshMenuApply) {
   refreshMenuApply.onclick = () => {
     const allBoxes = $$('input[name="refresh-scope"]');
     const selectedScopes = allBoxes.filter((b) => b.checked).map((b) => b.value);
-    if (allBoxes.length && !selectedScopes.length) return;
-    const granularities = [...$$('input[name="refresh-granularity"]:checked')].map((box) => box.value);
+    const granBoxes = $$('input[name="refresh-granularity"]');
+    const granularities = granBoxes.filter((b) => b.checked).map((b) => b.value);
+    if ((allBoxes.length && !selectedScopes.length) || (granBoxes.length && !granularities.length)) return;
     const body = {};
     if (allBoxes.length && selectedScopes.length < allBoxes.length) {
       body.scopes = selectedScopes;
     }
-    if (granularities.length) body.granularities = granularities;
+    if (granBoxes.length && granularities.length < granBoxes.length) {
+      body.granularities = granularities;
+    }
     closeRefreshMenu();
     return triggerRefresh(body);
   };
