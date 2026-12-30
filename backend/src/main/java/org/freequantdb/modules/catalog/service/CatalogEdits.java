@@ -74,7 +74,7 @@ public class CatalogEdits {
                     (String)args.get("relative"));
             var request = new HashMap<>(args);
             request.put("changed",paths);
-            var result = new LinkedHashMap<>(scans.scanUnderLock(request));
+            var result = new LinkedHashMap<>(scans.scanUnderExistingLock(request, null));
             result.put("imported",paths);
             return Map.of("value",result);
         });
