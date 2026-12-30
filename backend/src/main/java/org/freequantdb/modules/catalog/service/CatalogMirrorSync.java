@@ -525,7 +525,9 @@ public class CatalogMirrorSync {
         for (String name : upstream.keySet()) {
             if (!name.endsWith("/index.json")) continue;
             var prior = object(records, name);
-            if (!Objects.equals(sync.source(), prior.get("source")) || Boolean.TRUE.equals(prior.get("hidden"))) continue;
+            if (Boolean.TRUE.equals(prior.get("hidden"))) continue;
+            boolean orphan = sync.primary() && prior.get("source") == null && prior.get("digest") == null;
+            if (!orphan && !Objects.equals(sync.source(), prior.get("source"))) continue;
             var enriched = new HashMap<>(prior);
             if (labels.containsKey(name)) enriched.put("catalog_labels", labels.get(name));
             else enriched.remove("catalog_labels");
