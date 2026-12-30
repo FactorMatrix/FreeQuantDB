@@ -108,7 +108,7 @@ class LocalPackageAdoptionTest {
         var querySelection = new QuerySelection();
         var schemaService = new DatasetSchemaService(json, new DatasetCompanionRepository(), jobs);
         workbenchQueries = new WorkbenchQueries(
-                json, registryView, inventoryQuery, querySelection, verifiedRead, descriptorRead, schemaService, adoption);
+                json, registryView, inventoryQuery, querySelection, verifiedRead, descriptorRead, schemaService, adoption, router);
     }
 
     @Test

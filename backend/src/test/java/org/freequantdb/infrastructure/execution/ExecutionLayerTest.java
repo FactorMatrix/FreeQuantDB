@@ -242,7 +242,8 @@ class ExecutionLayerTest {
         var pubVerifier = new PublicationVerifier(invQuery, router, validator);
         var worker = new DataLocalWorker(
                 mapper, router, mock(LocalCatalogScan.class), adoption, aggregator, removalFiles,
-                seedInv, pkgHash, pubVerifier, validator, mock(PackageInspection.class));
+                seedInv, pkgHash, pubVerifier, validator, mock(PackageInspection.class),
+                mock(org.freequantdb.modules.query.service.DescriptorReadService.class));
 
         // 1. Probe (includes codecs_ok and platform)
         var probeFrames = invoke(worker, Map.of(

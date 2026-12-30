@@ -14,6 +14,7 @@ import java.util.function.Consumer;
 import org.freequantdb.infrastructure.execution.ExecutionRouter;
 import org.freequantdb.infrastructure.sqlite.MountedStorage;
 import org.freequantdb.modules.publication.service.PublicationVerifier;
+import org.freequantdb.modules.query.service.DescriptorReadService;
 import org.freequantdb.modules.seeding.service.SeedInventory;
 import org.freequantdb.modules.storage.service.LocalArchiveAggregator;
 import org.freequantdb.modules.storage.service.LocalCatalogScan;
@@ -45,6 +46,7 @@ public final class DataLocalWorker {
     private final PublicationVerifier publicationVerifier;
     private final FileIntegrityValidator integrityValidator;
     private final PackageInspection packageInspection;
+    private final DescriptorReadService descriptorRead;
 
     public DataLocalWorker(
             ObjectMapper mapper,
@@ -57,7 +59,8 @@ public final class DataLocalWorker {
             CatalogPackageHash packageHash,
             PublicationVerifier publicationVerifier,
             FileIntegrityValidator integrityValidator,
-            PackageInspection packageInspection) {
+            PackageInspection packageInspection,
+            DescriptorReadService descriptorRead) {
         this.mapper = mapper;
         this.router = router;
         this.catalogScan = catalogScan;
@@ -69,6 +72,7 @@ public final class DataLocalWorker {
         this.publicationVerifier = publicationVerifier;
         this.integrityValidator = integrityValidator;
         this.packageInspection = packageInspection;
+        this.descriptorRead = descriptorRead;
     }
 
     public void run(String[] args, BufferedReader input, PrintStream output) throws IOException {
@@ -135,6 +139,7 @@ public final class DataLocalWorker {
                 case "torrent.create_batch" -> integrityValidator.executeDataSideCreateTorrents(root, payload, ioConcurrency, progressSink);
                 case "file.digest_batch" -> integrityValidator.executeDataSideDigestBatch(root, payload, ioConcurrency, progressSink);
                 case "quality.inspect_batch" -> packageInspection.executeDataSideQualityBatch(root, payload, ioConcurrency, progressSink);
+                case "query.instruments_batch" -> descriptorRead.executeDataSideInstruments(root, payload, ioConcurrency, progressSink);
                 default -> throw new IllegalArgumentException("Unsupported worker operation: " + operation);
             };
             emit(output, Map.of("type", "result", "data", result));
