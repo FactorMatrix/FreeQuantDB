@@ -20,7 +20,7 @@ export function catalogRefreshMessage(result) {
   const count = (key) => Array.isArray(result[key]) ? result[key].length : result[key];
   const parts = [
     ["added", "新增"], ["updated", "更新"],
-    ["hidden", "手工隐藏"], ["removed", "撤下"],
+    ["removed", "撤下"],
   ].filter(([key]) => count(key) > 0).map(([key, label]) => `${label} ${num(count(key))}`);
   const synced = result.transport === "github_archive" ? "目录已通过 GitHub 仓库归档同步" : "目录已同步";
   return parts.length ? `${synced} · ${parts.join("，")}` : `${synced}，无变更`;
