@@ -20,6 +20,7 @@ import java.nio.file.*;
 import java.security.*;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.function.BiConsumer;
 import java.util.regex.Pattern;
 
 import static org.freequantdb.modules.catalog.service.CatalogPresentation.object;
@@ -77,7 +78,7 @@ public class CatalogMirrorSync {
 
     @SdkOperation("catalog.test_mirror")
     public CompletableFuture<Map<String,Object>> testMirror(Map<String,Object> args) {
-        return jobs.remote(() -> Map.of("value", fetch(root(args), null, transport(args)).summary()));
+        return jobs.remote(() -> Map.of("value", fetch(root(args), null, transport(args), new StepReporter(null)).summary()));
     }
 
     @SdkOperation("catalog.sync_mirror")
@@ -91,16 +92,24 @@ public class CatalogMirrorSync {
     }
 
     Map<String,Object> sync(Path root, Sync sync) throws IOException {
+        return sync(root, sync, null);
+    }
+
+    Map<String,Object> sync(Path root, Sync sync, BiConsumer<Double, String> progress) throws IOException {
+        var reporter = new StepReporter(progress);
+        reporter.emit(0.02, "获取锁 · 等待目录同步锁", true);
         Path lock = LocalFileEvidence.checked(root,".state/catalog/sync.lock");
         Files.createDirectories(lock.getParent());
         try (var single = RootFileLock.acquire(lock)) {
             Path work = Files.createTempDirectory(lock.getParent(),"mirror-");
             try {
-                var snapshot = fetch(root, work, sync);
+                var snapshot = fetch(root, work, sync, reporter);
                 try (var ignored = transactions.lock(root)) {
+                    reporter.emit(0.82, "合并目录 · 正在比对并写入本地 catalog", true);
                     var result = apply(root, work, sync, snapshot);
                     var changed = new ArrayList<>(result.added());
                     changed.addAll(result.updated());
+                    reporter.emit(0.90, "扫描本地 · 正在核对目录与本地文件", true);
                     var request = Map.<String,Object>of("root",root.toString(),
                             "primary",sync.defaultSource(),"changed",changed);
                     var all = new LinkedHashMap<>(scans.scanUnderLock(request));
@@ -146,16 +155,37 @@ public class CatalogMirrorSync {
         }
     }
 
-    private Snapshot fetch(Path root, Path work, Sync sync) throws IOException {
-        return fromSource(root, work != null, sync, (reader, viaArchive) ->
-                snapshot(work, reader, sync.primary(), viaArchive, !viaArchive && sync.base().matches("https?://.*")));
+    private static final class StepReporter {
+        private static final long MIN_INTERVAL_NANOS = 200_000_000L;
+        private final BiConsumer<Double, String> sink;
+        private long lastAt;
+
+        StepReporter(BiConsumer<Double, String> sink) {
+            this.sink = sink;
+        }
+
+        void emit(double fraction, String detail, boolean force) {
+            if (sink == null) return;
+            long now = System.nanoTime();
+            if (!force && lastAt != 0L && now - lastAt < MIN_INTERVAL_NANOS) return;
+            lastAt = now;
+            double clamped = Math.max(0.0, Math.min(1.0, fraction));
+            sink.accept(clamped, detail);
+        }
+    }
+
+    private Snapshot fetch(Path root, Path work, Sync sync, StepReporter reporter) throws IOException {
+        return fromSource(root, work != null, sync, reporter, (reader, viaArchive) ->
+                snapshot(work, reader, sync.primary(), viaArchive,
+                        !viaArchive && sync.base().matches("https?://.*"), reporter));
     }
 
     /** Fetch one editable component without modifying either the mirror cache or the managed catalog. */
     public byte[] readComponent(Path root, Map<String,Object> transport, String name) throws IOException {
         if (!COMPONENTS.contains(name)) throw new IllegalArgumentException("Invalid component path");
+        var noop = new StepReporter(null);
         for (int attempt = 1; ; attempt++) {
-            try { return fromSource(root, false, transport(transport), (reader, viaArchive) -> reader.read(name, false)); }
+            try { return fromSource(root, false, transport(transport), noop, (reader, viaArchive) -> reader.read(name, false)); }
             catch (ConnectionLost unavailable) {
                 if (attempt == 3) throw unavailable;
                 try { Thread.sleep(500); }
@@ -169,7 +199,7 @@ public class CatalogMirrorSync {
 
     @FunctionalInterface private interface ReadFrom<T> { T apply(Reader reader, boolean viaArchive) throws IOException; }
 
-    private <T> T fromSource(Path root, boolean cache, Sync args, ReadFrom<T> action) throws IOException {
+    private <T> T fromSource(Path root, boolean cache, Sync args, StepReporter reporter, ReadFrom<T> action) throws IOException {
         String source = args.base();
         boolean remote = source.startsWith("http://") || source.startsWith("https://");
         var location = new MirrorCatalog.Source(source, remote,
@@ -193,6 +223,7 @@ public class CatalogMirrorSync {
             var fallback = args.archive() == null ? githubArchive(source) : Map.of("archive",args.archive(),"prefix",args.prefix());
             var url = fallback.get("archive");
             if (url == null) throw failure;
+            reporter.emit(0.08, "回退归档 · 正在下载 GitHub 仓库归档", true);
             try (var archive = CatalogArchive.open(URI.create(url), fallback.get("prefix"))) {
                 return action.apply(archive::read, true);
             } catch (CatalogArchive.NetworkFailure e) {
@@ -203,7 +234,10 @@ public class CatalogMirrorSync {
         }
     }
 
-    private Snapshot snapshot(Path work, Reader reader, boolean primary, boolean viaArchive, boolean parallel) throws IOException {
+    private Snapshot snapshot(Path work, Reader reader, boolean primary, boolean viaArchive,
+                              boolean parallel, StepReporter reporter) throws IOException {
+        String sourceTag = viaArchive ? "（归档）" : "";
+        reporter.emit(0.05, "读取索引" + sourceTag + " · index.json", true);
         var manifest = reader.read("index.json", false);
         Map<String,Object> root;
         try { root = files.decode(manifest); CatalogManifest.root(root); }
@@ -214,6 +248,7 @@ public class CatalogMirrorSync {
         var components = new HashMap<String,String>();
         var digests = new LinkedHashMap<String,String>();
         record(work, "index.json", manifest, components);
+        reporter.emit(0.07, "读取索引" + sourceTag + " · labels.json", true);
         var translations = reader.read("labels.json", true);
         record(work, "labels.json", translations, components);
         Map<String,Object> defaults = Map.of();
@@ -225,7 +260,12 @@ public class CatalogMirrorSync {
             for (String name : List.of("easytier.json", "README.md")) record(work, name, reader.read(name, true), components);
         }
         var indexes = new ArrayList<Map<String,Object>>();
-        for (String name : datasets) {
+        int dsTotal = datasets.size();
+        for (int i = 0; i < dsTotal; i++) {
+            String name = datasets.get(i);
+            reporter.emit(0.10 + 0.15 * (i + 1) / Math.max(1, dsTotal),
+                    "拉取数据集" + sourceTag + " · " + (i + 1) + "/" + dsTotal + " · " + name,
+                    i == 0 || i + 1 == dsTotal);
             byte[] bytes = reader.read(name, false);
             try { indexes.add(CatalogManifest.dataset(name, files.decode(bytes))); }
             catch (IOException | IllegalArgumentException e) { throw new IOException(name + ": " + e.getMessage(), e); }
@@ -237,8 +277,13 @@ public class CatalogMirrorSync {
             }
         }
         var identities = new HashSet<String>();
-        for (int offset = 0; offset < packages.size();) {
-            int end = Math.min(packages.size(),offset + FETCH_CONCURRENCY);
+        int pkgTotal = packages.size();
+        for (int offset = 0; offset < pkgTotal;) {
+            int end = Math.min(pkgTotal, offset + FETCH_CONCURRENCY);
+            String sample = packages.get(offset);
+            reporter.emit(0.25 + 0.55 * end / Math.max(1, pkgTotal),
+                    "拉取数据包" + sourceTag + " · " + end + "/" + pkgTotal + " · " + sample,
+                    offset == 0 || end == pkgTotal);
             if (!parallel || end - offset == 1) {
                 String name = packages.get(offset++);
                 recordPackage(fetchPackage(work,reader,name),identities,digests);

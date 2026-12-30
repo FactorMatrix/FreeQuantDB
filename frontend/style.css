@@ -981,7 +981,8 @@ tbody tr:hover {
   gap: 8px;
   padding-top: 2px;
 }
-#summary-status.summary-status-progress {
+#summary-status.summary-status-progress,
+#catalog-refresh-result.summary-status-progress {
   display: grid;
   gap: 8px;
 }

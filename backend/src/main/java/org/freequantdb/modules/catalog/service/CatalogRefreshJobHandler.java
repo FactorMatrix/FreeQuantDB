@@ -26,7 +26,8 @@ public class CatalogRefreshJobHandler implements JobHandler {
 
     @Override
     public Object execute(JobContext context, Map<String, Object> payload) throws Exception {
-        var full = sources.refresh(context.root(), payload.get("source"), CatalogLocation.defaultSource(), false);
+        var full = sources.refresh(context.root(), payload.get("source"), CatalogLocation.defaultSource(), false,
+                context::report);
         return compact(full);
     }
 

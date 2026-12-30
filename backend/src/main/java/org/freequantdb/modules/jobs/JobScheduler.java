@@ -174,7 +174,9 @@ public class JobScheduler {
                 var payload = map(row.get("args"));
                 String kind = (String) row.get("kind");
                 JobHandler handler = resolveHandler(kind);
-                Object result = handler.execute(new JobContext(id, root, database()), payload);
+                JobContext context = new JobContext(id, root, database(),
+                        (fraction, detail) -> set(id, JobChange.progress(fraction, detail)));
+                Object result = handler.execute(context, payload);
                 if (handler.invalidatesInventory()) invalidate.run();
                 set(id, JobChange.complete(mapper.writeValueAsString(result)));
             } catch (Exception error) {
