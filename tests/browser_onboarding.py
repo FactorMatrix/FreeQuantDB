@@ -281,7 +281,7 @@ def main():
                 tabs.get_by_role("link", name="共享与限速", exact=True).click()
                 expect(page.locator("#provider-state")).to_have_text("后台共享已开启")
                 expect(page.locator("#provider-sharing-note")).to_have_text(
-                    "提示：FreeQuantDB 基于 BT/P2P 协议，默认开启后台共享且默认不限速上传（不限制做种时间与分享率），关闭网页或退出终端后后台仍会持续做种并消耗上传流量。可随时在此暂停共享或调整上传上限。"
+                    "提示：下载基于BT协议，限制上传速度会影响当前和后续的下载速度，建议保持上传，下载后继续做种。"
                 )
                 expect(page.locator("#subscription-editor")).to_be_hidden()
                 toggle = page.locator("#provider-toggle")

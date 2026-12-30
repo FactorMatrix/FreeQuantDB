@@ -55,7 +55,7 @@ export async function mountTransferSettings(ctx, view) {
           </form>
           <small id="provider-limit-note" class="muted">0 表示不限速（默认不限速；单位 MB/s，1 MB/s = 1,000,000 B/s）</small>
           <small>当前总上传上限 <strong id="effective-upload-limit"></strong></small>
-          <small id="provider-sharing-note" class="muted">提示：FreeQuantDB 基于 BT/P2P 协议，默认开启后台共享且默认不限速上传（不限制做种时间与分享率），关闭网页或退出终端后后台仍会持续做种并消耗上传流量。可随时在此暂停共享或调整上传上限。</small>
+          <small id="provider-sharing-note" class="muted">提示：下载基于BT协议，限制上传速度会影响当前和后续的下载速度，建议保持上传，下载后继续做种。</small>
         </div>
       </section>
       <section class="panel ops-ip-rules">
