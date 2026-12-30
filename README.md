@@ -131,12 +131,14 @@ fqdb subscribe cn/stock/base/1d --download
 
 所有时间统一使用 UTC。
 
+#### 1. 币安 `binance`
+
 <table>
 <thead>
-<tr><th>交易所</th><th>产品</th><th>类型</th><th>数据集</th><th nowrap>起始日</th><th>包含字段</th><th nowrap>备注</th></tr>
+<tr><th>产品</th><th>类型</th><th>数据集</th><th nowrap>起始日</th><th>包含字段</th><th nowrap>备注</th></tr>
 </thead>
 <tbody>
-<tr><td rowspan="13"><code>binance</code></td><td rowspan="5"><code>spot</code></td><td rowspan="2"><code>base</code></td><td>现货 · 行情 · 分钟K<br><a href="catalog/crypto/binance/spot/base/1m/index.json"><code>crypto/binance/spot/base/1m</code></a></td><td nowrap>—</td><td nowrap>开高低收、<br>成交量/额、<br>成交笔数、<br>主动买入<br>量/额</td><td nowrap>—</td></tr>
+<tr><td rowspan="5"><code>spot</code></td><td rowspan="2"><code>base</code></td><td>现货 · 行情 · 分钟K<br><a href="catalog/crypto/binance/spot/base/1m/index.json"><code>crypto/binance/spot/base/1m</code></a></td><td nowrap>—</td><td nowrap>开高低收、<br>成交量/额、<br>成交笔数、<br>主动买入<br>量/额</td><td nowrap>—</td></tr>
 <tr><td>现货 · 行情 · 小时K<br><a href="catalog/crypto/binance/spot/base/1h/index.json"><code>crypto/binance/spot/base/1h</code></a></td><td nowrap>—</td><td nowrap>开高低收、<br>成交量/额、<br>成交笔数、<br>主动买入<br>量/额</td><td nowrap>—</td></tr>
 <tr><td rowspan="2"><code>quote</code></td><td>现货 · 买卖报价 · 分钟K<br><a href="catalog/crypto/binance/spot/quote/1m/index.json"><code>crypto/binance/spot/quote/1m</code></a></td><td nowrap>—</td><td nowrap>买一/卖一<br>开高低收、<br>报价数量</td><td nowrap>—</td></tr>
 <tr><td>现货 · 买卖报价 · 小时K<br><a href="catalog/crypto/binance/spot/quote/1h/index.json"><code>crypto/binance/spot/quote/1h</code></a></td><td nowrap>—</td><td nowrap>买一/卖一<br>开高低收、<br>报价数量</td><td nowrap>—</td></tr>
