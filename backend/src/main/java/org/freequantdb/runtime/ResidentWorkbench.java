@@ -195,9 +195,19 @@ public final class ResidentWorkbench {
     }
 
     private static Map<String,Object> emptyUploadPeers() {
-        return Map.of(
-                "peers", List.of(), "machine_count", 0, "connection_count", 0, "total_upload_rate", 0L,
-                "download_peers", List.of(), "download_machine_count", 0, "download_connection_count", 0, "total_download_rate", 0L);
+        return Map.ofEntries(
+                Map.entry("peers", List.of()),
+                Map.entry("machine_count", 0),
+                Map.entry("machine_count_known", true),
+                Map.entry("distinct_endpoint_ip_count", 0),
+                Map.entry("connection_count", 0),
+                Map.entry("total_upload_rate", 0L),
+                Map.entry("download_peers", List.of()),
+                Map.entry("download_machine_count", 0),
+                Map.entry("download_machine_count_known", true),
+                Map.entry("download_distinct_endpoint_ip_count", 0),
+                Map.entry("download_connection_count", 0),
+                Map.entry("total_download_rate", 0L));
     }
 
     public Map<String,Object> scanSupplyPeers(Map<String,Object> body) {
@@ -205,7 +215,8 @@ public final class ResidentWorkbench {
         if (session == null) {
             return Map.of(
                     "discovery", false, "dht_nodes", 0L, "candidates", List.of(),
-                    "machine_count", 0, "scopes_scanned", 0,
+                    "machine_count", 0, "machine_count_known", true, "candidate_count", 0,
+                    "distinct_candidate_ip_count", 0, "scopes_scanned", 0,
                     "note", "当前 BT 会话未启动，请先开启共享或发起下载后再扫描。");
         }
         List<String> scopes = new ArrayList<>();
@@ -219,7 +230,8 @@ public final class ResidentWorkbench {
         } catch (IllegalArgumentException closed) {
             return Map.of(
                     "discovery", false, "dht_nodes", 0L, "candidates", List.of(),
-                    "machine_count", 0, "scopes_scanned", 0,
+                    "machine_count", 0, "machine_count_known", true, "candidate_count", 0,
+                    "distinct_candidate_ip_count", 0, "scopes_scanned", 0,
                     "note", "当前 BT 会话已关闭，请重试。");
         }
     }

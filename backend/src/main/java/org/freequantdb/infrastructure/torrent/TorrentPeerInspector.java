@@ -50,6 +50,8 @@ final class TorrentPeerInspector {
             item.put("identity", identity);
             item.put("scope", scope);
             item.put("name", name);
+            item.put("endpoint_kind", "transport_endpoint");
+            item.put("remote_machine_identity", null);
             return item;
         }
     }
@@ -59,8 +61,8 @@ final class TorrentPeerInspector {
     static Map<String, Object> inspectConnectedPeers(List<PeerTarget> targets) {
         var uploadRows = new ArrayList<PeerRow>();
         var downloadRows = new ArrayList<PeerRow>();
-        var uploadMachines = new LinkedHashSet<String>();
-        var downloadMachines = new LinkedHashSet<String>();
+        var uploadEndpointIps = new LinkedHashSet<String>();
+        var downloadEndpointIps = new LinkedHashSet<String>();
         long totalUploadRate = 0;
         long totalDownloadRate = 0;
         var peers = new peer_info_vector();
@@ -86,12 +88,12 @@ final class TorrentPeerInspector {
                             target.name() != null ? target.name() : "");
 
                     if (target.upload() || upRate > 0 || uploaded > 0) {
-                        uploadMachines.add(ip);
+                        uploadEndpointIps.add(ip);
                         totalUploadRate += upRate;
                         uploadRows.add(row);
                     }
                     if (!target.upload() || downRate > 0 || downloaded > 0) {
-                        downloadMachines.add(ip);
+                        downloadEndpointIps.add(ip);
                         totalDownloadRate += downRate;
                         downloadRows.add(row);
                     }
@@ -108,11 +110,15 @@ final class TorrentPeerInspector {
                 .thenComparing(PeerRow::endpoint));
         var result = new LinkedHashMap<String, Object>();
         result.put("peers", uploadRows.stream().map(PeerRow::toMap).toList());
-        result.put("machine_count", uploadMachines.size());
+        result.put("machine_count", uploadRows.isEmpty() ? 0 : null);
+        result.put("machine_count_known", uploadRows.isEmpty());
+        result.put("distinct_endpoint_ip_count", uploadEndpointIps.size());
         result.put("connection_count", uploadRows.size());
         result.put("total_upload_rate", totalUploadRate);
         result.put("download_peers", downloadRows.stream().map(PeerRow::toMap).toList());
-        result.put("download_machine_count", downloadMachines.size());
+        result.put("download_machine_count", downloadRows.isEmpty() ? 0 : null);
+        result.put("download_machine_count_known", downloadRows.isEmpty());
+        result.put("download_distinct_endpoint_ip_count", downloadEndpointIps.size());
         result.put("download_connection_count", downloadRows.size());
         result.put("total_download_rate", totalDownloadRate);
         return result;

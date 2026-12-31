@@ -97,7 +97,7 @@ export async function mountTransferSettings(ctx, view) {
             </tr>
             <tr id="peer-sec-candidates" hidden><td colspan="4" id="peer-candidates-body"></td></tr>
             <tr>
-              <td><strong>来源节点</strong><span class="cell-sub">当前已连接、本机可下载</span></td>
+              <td><strong>来源 BT 连接</strong><span class="cell-sub">按连接统计；远端设备数量无法确认</span></td>
               <td id="peer-sources-count">${pill("neutral", "未查询")}</td>
               <td id="peer-sources-meta" class="muted">展开或刷新时读取活跃连接</td>
               <td><div class="action-row">
@@ -107,7 +107,7 @@ export async function mountTransferSettings(ctx, view) {
             </tr>
             <tr id="peer-sec-sources" hidden><td colspan="4" id="peer-sources-body"></td></tr>
             <tr>
-              <td><strong>下载机器</strong><span class="cell-sub">当前正从本机拉取数据</span></td>
+              <td><strong>BT 下载连接</strong><span class="cell-sub">正在从本机获取数据；远端设备数量无法确认</span></td>
               <td id="peer-downloaders-count">${pill("neutral", "未查询")}</td>
               <td id="peer-downloaders-meta" class="muted">展开或刷新时读取活跃连接</td>
               <td><div class="action-row">
@@ -239,40 +239,44 @@ export async function mountTransferSettings(ctx, view) {
     const downloadRows = Array.isArray(data?.download_peers) ? data.download_peers : [];
     const uploadRows = Array.isArray(data?.peers) ? data.peers : [];
 
-    renderMarkup(countSources, pill(downloadRows.length ? "complete" : "neutral", `${num(data?.download_machine_count || 0)} 台`));
+    const sourceMachinesKnown = data?.download_machine_count_known === true;
+    renderMarkup(countSources, pill(downloadRows.length && !sourceMachinesKnown ? "neutral" : downloadRows.length ? "complete" : "neutral",
+      sourceMachinesKnown ? `${num(data?.download_machine_count || 0)} 台设备` : "设备数未知"));
     setText(metaSources, downloadRows.length
-      ? `${num(data.download_connection_count)} 条连接 · 合计下载 ${rate(data.total_download_rate)}`
-      : "当前没有已连接的来源节点");
+      ? `${num(data.download_connection_count)} 条 BT 连接 · 合计下载 ${rate(data.total_download_rate)}`
+      : "当前没有已连接的来源 BT 连接");
     const sourcesMarkup = table(
       [
-        { title: "来源节点", render: (r) => `<code>${esc(r.endpoint || r.ip)}</code>` },
+        { title: "连接端点", render: (r) => `<code>${esc(r.endpoint || r.ip)}</code>` },
         { title: "数据包", render: (r) => esc(peerDataLabel(r, scopes)) },
         { title: "下载速度", n: true, render: (r) => esc(rate(r.download_rate)) },
         { title: "已下载", n: true, render: (r) => esc(bytes(r.downloaded)) },
         { title: "对方进度", n: true, render: (r) => `${Math.floor(Math.min(1, Math.max(0, Number(r.progress) || 0)) * 100)}%` },
       ],
       downloadRows,
-      "当前没有已连接的来源节点。",
+      "当前没有已连接的来源 BT 连接。",
     );
     if (sourcesMarkup !== lastSources) {
       renderMarkup(bodySources, sourcesMarkup);
       lastSources = sourcesMarkup;
     }
 
-    renderMarkup(countDownloaders, pill(uploadRows.length ? "complete" : "neutral", `${num(data?.machine_count || 0)} 台`));
+    const downloadMachinesKnown = data?.machine_count_known === true;
+    renderMarkup(countDownloaders, pill(uploadRows.length && !downloadMachinesKnown ? "neutral" : uploadRows.length ? "complete" : "neutral",
+      downloadMachinesKnown ? `${num(data?.machine_count || 0)} 台设备` : "设备数未知"));
     setText(metaDownloaders, uploadRows.length
-      ? `${num(data.connection_count)} 条连接 · 合计上传 ${rate(data.total_upload_rate)}`
-      : "当前没有正在从本机下载的机器");
+      ? `${num(data.connection_count)} 条 BT 连接 · 合计上传 ${rate(data.total_upload_rate)}`
+      : "当前没有正在从本机下载的 BT 连接");
     const downloadersMarkup = table(
       [
-        { title: "下载机器", render: (r) => `<code>${esc(r.endpoint || r.ip)}</code>` },
+        { title: "连接端点", render: (r) => `<code>${esc(r.endpoint || r.ip)}</code>` },
         { title: "数据包", render: (r) => esc(peerDataLabel(r, scopes)) },
         { title: "上传速度", n: true, render: (r) => esc(rate(r.upload_rate)) },
         { title: "已上传", n: true, render: (r) => esc(bytes(r.uploaded)) },
         { title: "对方进度", n: true, render: (r) => `${Math.floor(Math.min(1, Math.max(0, Number(r.progress) || 0)) * 100)}%` },
       ],
       uploadRows,
-      "当前没有正在从本机下载的机器。",
+      "当前没有正在从本机下载的 BT 连接。",
     );
     if (downloadersMarkup !== lastDownloaders) {
       renderMarkup(bodyDownloaders, downloadersMarkup);
@@ -285,7 +289,7 @@ export async function mountTransferSettings(ctx, view) {
     const rows = Array.isArray(data?.candidates) ? data.candidates : [];
     const dhtNodes = Number(data?.dht_nodes) || 0;
     const scanned = Number(data?.scopes_scanned) || 0;
-    renderMarkup(countCandidates, pill(rows.length ? "complete" : "neutral", `${num(data?.machine_count || 0)} 台`));
+    renderMarkup(countCandidates, pill(rows.length ? "complete" : "neutral", `${num(data?.candidate_count ?? rows.length)} 条地址`));
     setText(metaCandidates, rows.length
       ? `DHT ${num(dhtNodes)} 节点 · 扫描 ${num(scanned)} 个范围 · ${num(rows.length)} 条记录`
       : data?.note || `DHT ${num(dhtNodes)} 节点 · 暂未发现候选节点`);

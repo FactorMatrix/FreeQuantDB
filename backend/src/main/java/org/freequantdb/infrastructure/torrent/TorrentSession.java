@@ -1340,6 +1340,9 @@ public final class TorrentSession implements AutoCloseable {
         if (!discovery) {
             result.put("candidates", List.of());
             result.put("machine_count", 0);
+            result.put("machine_count_known", true);
+            result.put("candidate_count", 0);
+            result.put("distinct_candidate_ip_count", 0);
             result.put("scopes_scanned", 0);
             result.put("note", overlay != null ? "组网隔离模式未启用公网 DHT 发现。" : "未开启 DHT 节点发现，无法扫描候选节点。");
             return result;
@@ -1378,10 +1381,13 @@ public final class TorrentSession implements AutoCloseable {
         long dhtNodes = sessionStats.metric("dht.dht_nodes");
         var candidates = rendezvousLookup.snapshotCandidates(
                 List.copyOf(targetScopes), now(), nativeSession.listen_port(), reachability.externalIp());
-        var machines = new LinkedHashSet<String>();
-        for (var row : candidates) machines.add(String.valueOf(row.get("ip")));
+        var candidateIps = new LinkedHashSet<String>();
+        for (var row : candidates) candidateIps.add(String.valueOf(row.get("ip")));
         result.put("candidates", candidates);
-        result.put("machine_count", machines.size());
+        result.put("machine_count", candidates.isEmpty() ? 0 : null);
+        result.put("machine_count_known", candidates.isEmpty());
+        result.put("candidate_count", candidates.size());
+        result.put("distinct_candidate_ip_count", candidateIps.size());
         result.put("scopes_scanned", targetScopes.size());
         result.put("dht_nodes", dhtNodes);
         if (targetScopes.isEmpty()) {
