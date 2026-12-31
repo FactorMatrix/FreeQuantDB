@@ -87,7 +87,9 @@ class TorrentSessionTest {
                 restored.startDownload(manifest);
                 await(() -> {
                     restored.poll();
-                    return ((Number) restored.status(id).get("progress")).doubleValue() >= 0.49;
+                    var status = restored.status(id);
+                    return "DOWNLOADING".equals(status.get("state"))
+                            && ((Number) status.get("progress")).doubleValue() >= 0.49;
                 }, "existing valid pieces were not recovered from staging");
                 assertFalse((Boolean) restored.status(id).get("is_seeding"));
                 assertArrayEquals(java.util.Arrays.copyOf(expected, expected.length / 2),
