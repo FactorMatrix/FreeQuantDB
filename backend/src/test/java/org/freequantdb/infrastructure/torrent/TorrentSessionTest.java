@@ -52,6 +52,51 @@ class TorrentSessionTest {
     }
 
     @Test
+    void restartRechecksStagingWhenResumeCheckpointMissesValidPieces() throws Exception {
+        Path source = Files.createDirectory(directory.resolve("resume-source"));
+        Path target = Files.createDirectory(directory.resolve("resume-target"));
+        byte[] expected = new byte[128 * 1024];
+        new Random(91).nextBytes(expected);
+        Path payload = Files.write(source.resolve("synthetic.parquet"), expected);
+        byte[] metadata = new TorrentBuilder().path(payload.toFile()).flags(TorrentBuilder.V1_ONLY)
+                .pieceSize(16 * 1024).generate().entry().bencode();
+        try (var info = new TorrentInfo(metadata)) {
+            String id = info.infoHashV1().toHex();
+            var manifest = new TorrentSession.Manifest(id, "synthetic.parquet", (long) expected.length, info.makeMagnetUri());
+            Path cached = target.resolve(".state/history").resolve(id).resolve("synthetic.parquet.btmeta");
+            Files.createDirectories(cached.getParent());
+            Files.write(cached, metadata);
+            Path staged = target.resolve(".state/staging").resolve(id).resolve("synthetic.parquet");
+            Files.createDirectories(staged.getParent());
+            Files.write(staged, new byte[expected.length]);
+            Path resume = target.resolve(".state/state").resolve(id + ".fastresume");
+            try (var first = session(target)) {
+                first.startDownload(manifest);
+                await(() -> {
+                    first.poll();
+                    first.saveResume(true);
+                    return Files.isRegularFile(resume);
+                }, "initial resume checkpoint was not saved");
+            }
+            var timestamp = Files.getLastModifiedTime(staged);
+            try (var stream = Files.newOutputStream(staged, java.nio.file.StandardOpenOption.WRITE)) {
+                stream.write(expected, 0, expected.length / 2);
+            }
+            Files.setLastModifiedTime(staged, timestamp);
+            try (var restored = session(target)) {
+                restored.startDownload(manifest);
+                await(() -> {
+                    restored.poll();
+                    return ((Number) restored.status(id).get("progress")).doubleValue() >= 0.49;
+                }, "existing valid pieces were not recovered from staging");
+                assertFalse((Boolean) restored.status(id).get("is_seeding"));
+                assertArrayEquals(java.util.Arrays.copyOf(expected, expected.length / 2),
+                        java.util.Arrays.copyOf(Files.readAllBytes(staged), expected.length / 2));
+            }
+        }
+    }
+
+    @Test
     void trustedDownloadFlushPromotionAndRestartKeepTheOriginalSwarm() throws Exception {
         Path sourceRoot = Files.createDirectory(directory.resolve("source"));
         Path targetRoot = Files.createDirectory(directory.resolve("target"));

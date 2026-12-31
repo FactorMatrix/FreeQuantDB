@@ -22,6 +22,7 @@ import com.frostwire.jlibtorrent.swig.*;
 import java.io.IOException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.*;
@@ -60,6 +61,7 @@ public final class TorrentSession implements AutoCloseable {
     private final Map<String, Integer> seedIndex = new HashMap<>();
     private final Map<String, TorrentStatusView.CachedStatus> cachedStatuses = new LinkedHashMap<>();
     private final Map<String, Boolean> downloading = new ConcurrentHashMap<>();
+    private final Set<String> checkedDownloadFiles = new HashSet<>();
     private DhtBudget dhtBudget;
     private final SessionStats sessionStats = new SessionStats();
     private final Reachability reachability;
@@ -254,6 +256,12 @@ public final class TorrentSession implements AutoCloseable {
 
     private void add(String identity, Path torrentPath, Path savePath, boolean recheck, boolean upload,
                      String magnet, String expectedName, Long expectedSize, String scope) throws IOException {
+        add(identity, torrentPath, savePath, recheck, upload, magnet, expectedName, expectedSize, scope, false);
+    }
+
+    private void add(String identity, Path torrentPath, Path savePath, boolean recheck, boolean upload,
+                     String magnet, String expectedName, Long expectedSize, String scope,
+                     boolean checkExistingDownload) throws IOException {
         if (torrents.containsKey(identity)) return;
         try (var info = TorrentSessionFiles.read(inside(torrentPath), identity, expectedName, expectedSize)) {
             if (!info.infoHashV1().toHex().equals(identity))
@@ -310,7 +318,7 @@ public final class TorrentSession implements AutoCloseable {
                         downloading.put(identity, true);
                         if (scope != null) rendezvousLookup.registerScope(scope);
                     }
-                    if (recheck) active.handle.forceRecheck();
+                    if (recheck || checkExistingDownload) active.handle.forceRecheck();
                 } finally {
                     resume.swig().delete();
                 }
@@ -352,7 +360,15 @@ public final class TorrentSession implements AutoCloseable {
         remove(id);
         Path save = inside(root.resolve(".state/staging").resolve(id));
         Path cached = inside(root.resolve(".state/history").resolve(id).resolve(name + ".btmeta"));
-        if (Files.isRegularFile(cached)) add(id, cached, save, false, false, entry.magnet(), name, entry.size(), entry.scope());
+        if (Files.isRegularFile(cached)) {
+            // A saved checkpoint may lag the verified file after a crash or a timed-out
+            // native resume alert. Recheck existing staging data once per session so
+            // libtorrent can recover every valid piece without rewriting the payload.
+            boolean checkExisting = !checkedDownloadFiles.contains(id)
+                    && Files.isRegularFile(inside(save.resolve(name)), LinkOption.NOFOLLOW_LINKS);
+            add(id, cached, save, false, false, entry.magnet(), name, entry.size(), entry.scope(), checkExisting);
+            checkedDownloadFiles.add(id);
+        }
         else if (entry.magnet() != null && !entry.magnet().isEmpty()) addMagnet(id, entry.magnet(), save, entry.scope());
         else throw new IllegalArgumentException("Package has no magnet link");
     }
