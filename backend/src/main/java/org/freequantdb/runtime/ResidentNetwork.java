@@ -54,6 +54,10 @@ public final class ResidentNetwork implements AutoCloseable {
         options = Map.copyOf(args);
     }
 
+    void bindSharingPort(java.util.function.Supplier<Integer> sharingPort) {
+        if (supported) services.easyTierConnections().bindSharingPort((String) options.get("owner"), sharingPort);
+    }
+
     void restore(Map<String,Object> settings) {
         if (!supported || !Boolean.TRUE.equals(settings.get("easytier_public_enabled"))) return;
         var args = new HashMap<>(options);

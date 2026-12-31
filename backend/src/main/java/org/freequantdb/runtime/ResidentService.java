@@ -185,6 +185,7 @@ public final class ResidentService {
             try (var engine = transfers.new Engine(root);
                  var network = scheduled ? new ResidentNetwork(root,engine.scheduler,networkServices) : null) {
                 engine.network = network;
+                if (network != null) network.bindSharingPort(engine::activeSharingPort);
                 String initial = System.getenv("FQDB_INITIAL_LISTEN");
                 if (scheduled && !container && initial != null)
                     engine.configure(Map.of("listen",initial));

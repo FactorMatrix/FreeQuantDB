@@ -67,4 +67,26 @@ class EasyTierSeedIngressTest {
         assertEquals(true, EasyTierHostCredentials.execute("revoke", Map.of("credential", id), command));
         assertThrows(IllegalArgumentException.class, () -> EasyTierHostCredentials.execute("revoke", Map.of("credential", "bad!"), command));
     }
+
+    @Test void noTunClientWithDhcpAndSeedPortOpensOnlyThatBtPort() {
+        var config = new EasyTierConfig(new com.fasterxml.jackson.databind.ObjectMapper());
+        var profile = Map.<String, Object>of(
+                "network_name", "freequantdb-public",
+                "network_secret", "test-secret",
+                "bootstrap", List.of("tcp://127.0.0.1:11010"));
+        String toml = (String) config.configNoTun(Map.of(
+                "profile", profile,
+                "hostname", "fqdb-bt-v1-45678",
+                "subnet", "10.189.0.0/16",
+                "proxy", 51868,
+                "seedPort", 45678));
+        assertTrue(toml.contains("dhcp = \"10.189.0.0/16\""));
+        assertTrue(toml.contains("socks5_proxy = \"socks5://127.0.0.1:51868\""));
+        assertTrue(toml.contains("name = \"fqdb-inbound\""));
+        assertTrue(toml.contains("default_action = 2"));
+        assertTrue(toml.contains("source_ips = [\"10.189.0.0/16\"]"));
+        assertTrue(toml.contains("ports = [\"45678\"]"));
+        assertFalse(toml.contains("destination_ips = [\"/32\"]"));
+        assertFalse(toml.contains("8787"));
+    }
 }

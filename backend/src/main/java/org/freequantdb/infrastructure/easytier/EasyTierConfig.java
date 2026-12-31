@@ -119,13 +119,14 @@ public class EasyTierConfig {
         lines.addAll(List.of("[flags]", "no_tun = true", "bind_device = false"));
         commonFlags(lines);
 
-        // Reject unsolicited connections in no-TUN mode. Hosts open only their BT port.
+        // Reject unsolicited connections in no-TUN mode. Open only the authorized BT port.
         chain(lines, "inbound", 1);
         if (seedPort != null) {
             rule(lines, "seed-tcp");
             lines.add("source_ips = [" + quoted(subnet) + "]");
-            if (!(ip instanceof String address)) throw new IllegalArgumentException("Missing EasyTier host address");
-            lines.add("destination_ips = [" + quoted(address.split("/", 2)[0] + "/32") + "]");
+            if (ip instanceof String address) {
+                lines.add("destination_ips = [" + quoted(address.split("/", 2)[0] + "/32") + "]");
+            }
             lines.add("ports = [\"" + port(seedPort) + "\"]");
         }
         chain(lines, "outbound", 2);

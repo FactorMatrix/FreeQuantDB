@@ -15,8 +15,12 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
-/** One opt-in connection per worker. Switching hides old routes immediately and drains its core before reconnecting. */
+/** One opt-in connection per worker. Sharing peers reuse EasyTierSeedIngress to expose only their BT port. */
 @Service
 public final class EasyTierConnections {
     private final NetworkManagement rules;
@@ -25,6 +29,12 @@ public final class EasyTierConnections {
     private final EasyTierPublicConfig publicConfig;
     private final EasyTierProfileRegistry registry;
     private final ConcurrentHashMap<String, Client> clients = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Supplier<Integer>> sharingPorts = new ConcurrentHashMap<>();
+    private final ExecutorService io = Executors.newCachedThreadPool(task -> {
+        var thread = new Thread(task, "fqdb-easytier-client-io");
+        thread.setDaemon(true);
+        return thread;
+    });
 
     EasyTierConnections(NetworkManagement rules, EasyTierLocalCore core, EasyTierClientRoutes routes,
                         EasyTierPublicConfig publicConfig, EasyTierProfileRegistry registry) {
@@ -60,22 +70,31 @@ public final class EasyTierConnections {
         return withClient(args, client -> client.observation.getOrDefault("forwards", List.of()));
     }
 
+    public void bindSharingPort(String owner, Supplier<Integer> sharingPort) {
+        if (sharingPort == null) sharingPorts.remove(owner);
+        else sharingPorts.put(owner, sharingPort);
+    }
+
     @SdkOperation("easytier.connection_close")
     public Object connectionClose(Map<String, Object> args) {
-        Client old = clients.remove((String)args.get("owner"));
+        String owner = (String) args.get("owner");
+        sharingPorts.remove(owner);
+        Client old = clients.remove(owner);
         if (old != null) old.close();
         return true;
     }
 
     private <T> T withClient(Map<String,Object> args, java.util.function.Function<Client,T> action) {
         String owner = (String)args.get("owner");
-        Client client = clients.computeIfAbsent(owner, ignored -> new Client(Boolean.TRUE.equals(args.get("supported"))));
+        Client client = clients.computeIfAbsent(owner, ignored -> new Client(owner, Boolean.TRUE.equals(args.get("supported"))));
         synchronized (client) { return action.apply(client); }
     }
 
     @PreDestroy void stop() {
+        sharingPorts.clear();
         clients.values().forEach(Client::close);
         clients.clear();
+        io.shutdownNow();
     }
 
     private record Settings(Path directory, Path cache, Path connections, String interpreter) {
@@ -91,6 +110,7 @@ public final class EasyTierConnections {
     private static Map<String, Object> map(Object value) { return (Map<String, Object>) value; }
 
     private final class Client {
+        final String owner;
         final boolean supported;
         String selected = "public";
         boolean enabled;
@@ -102,7 +122,10 @@ public final class EasyTierConnections {
         Thread thread;
         boolean closed;
 
-        Client(boolean supported) { this.supported = supported; }
+        Client(String owner, boolean supported) {
+            this.owner = owner;
+            this.supported = supported;
+        }
 
         Object prepare(Map<String, Object> args) {
             var request = new LinkedHashMap<>(args);
@@ -163,6 +186,8 @@ public final class EasyTierConnections {
             result.put("peers", ((List<?>) observation.getOrDefault("forwards", List.of())).size());
             result.put("error", observation.get("error"));
             result.put("virtual_ip", observation.get("virtual_ip"));
+            result.put("bt_port", observation.get("bt_port"));
+            result.put("sharing", Boolean.TRUE.equals(observation.get("sharing")));
             result.put("seed_nodes", observation.getOrDefault("seed_nodes", List.of()));
             result.put("updated_at", Boolean.TRUE.equals(result.get("waiting")) || Boolean.TRUE.equals(result.get("connected"))
                     ? observation.get("observed_at") : null);
@@ -198,7 +223,11 @@ public final class EasyTierConnections {
             if (change == active) observation = Map.of("error", error);
         }
 
-        void run(Change change) throws IOException, InterruptedException {
+        private synchronized boolean isActive(Change change) {
+            return change == active;
+        }
+
+        private void run(Change change) throws IOException, InterruptedException {
             Settings settings = change.settings();
             var root = new org.freequantdb.infrastructure.sqlite.WorkerRoot(settings.directory().getParent());
             Map<String, Object> profile = change.custom();
@@ -219,35 +248,77 @@ public final class EasyTierConnections {
             synchronized (this) {
                 if (change != active) return;
             }
-            String hostname = "fqdb-join-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+            String joinHostname = "fqdb-join-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
             root.checked();
             Files.createDirectories(settings.cache());
-            try (var session = core.new Session(binaries, settings.cache(), profile, hostname, true, null, null, settings.interpreter())) {
-                var args = new LinkedHashMap<String, Object>();
-                args.put("core", session.identity);
-                args.put("cli", session.cli.toString());
-                args.put("rpc", session.rpc);
-                args.put("proxy", session.proxy);
-                args.put("hostname", hostname);
-                args.put("subnet", profile.get("ipv4_subnet"));
-                args.put("peer_endpoint", profile.get("peer_endpoint"));
-                Object id = routes.clientRoutesStart(args);
-                try {
-                    synchronized (this) {
-                        long lastChecked = System.nanoTime();
-                        while (change == active) {
-                            if (System.nanoTime() - lastChecked >= java.util.concurrent.TimeUnit.SECONDS.toNanos(5)) {
-                                root.checked();
-                                lastChecked = System.nanoTime();
-                            }
-                            observation = map(routes.clientRoutesGet(Map.of("id", id)));
-                            if (observation.containsKey("error")) return;
-                            wait(500);
-                        }
-                    }
-                } finally {
-                    routes.clientRoutesStop(Map.of("id", id));
+            Supplier<Integer> sharingPort = sharingPorts.get(owner);
+            if (sharingPort == null) {
+                try (var session = core.new Session(binaries, settings.cache(), profile, joinHostname, true, null, null, settings.interpreter())) {
+                    monitor(change, root, session, profile, joinHostname, null, null, null);
                 }
+                return;
+            }
+            try (var bridge = new EasyTierSeedIngress(sharingPort, io)) {
+                while (isActive(change)) {
+                    root.checked();
+                    Integer advertised = bridge.ready() ? bridge.port() : null;
+                    String hostname = advertised == null ? joinHostname : "fqdb-bt-v1-" + advertised;
+                    try (var session = core.new Session(binaries, settings.cache(), profile, hostname, true, advertised, null, settings.interpreter())) {
+                        monitor(change, root, session, profile, hostname, advertised, bridge, sharingPort);
+                    }
+                    synchronized (this) {
+                        if (isActive(change)) wait(500);
+                    }
+                }
+            }
+        }
+
+        private void monitor(Change change, org.freequantdb.infrastructure.sqlite.WorkerRoot root,
+                             EasyTierLocalCore.Session session, Map<String, Object> profile,
+                             String hostname, Integer advertised, EasyTierSeedIngress bridge,
+                             Supplier<Integer> sharingPort) throws IOException, InterruptedException {
+            var args = new LinkedHashMap<String, Object>();
+            args.put("core", session.identity);
+            args.put("cli", session.cli.toString());
+            args.put("rpc", session.rpc);
+            args.put("proxy", session.proxy);
+            args.put("hostname", hostname);
+            args.put("subnet", profile.get("ipv4_subnet"));
+            args.put("peer_endpoint", profile.get("peer_endpoint"));
+            Object id = routes.clientRoutesStart(args);
+            try {
+                long lastChecked = System.nanoTime();
+                long lastPortCheck = lastChecked;
+                while (isActive(change)) {
+                    long now = System.nanoTime();
+                    if (now - lastChecked >= TimeUnit.SECONDS.toNanos(5)) {
+                        root.checked();
+                        lastChecked = now;
+                    }
+                    boolean portChanged = false;
+                    if (bridge != null && now - lastPortCheck >= TimeUnit.SECONDS.toNanos(1)) {
+                        portChanged = (advertised != null) != (sharingPort.get() != null);
+                        lastPortCheck = now;
+                    }
+                    if (portChanged) return;
+                    synchronized (this) {
+                        if (change != active) return;
+                        var observed = new LinkedHashMap<String, Object>(map(routes.clientRoutesGet(Map.of("id", id))));
+                        if (bridge != null) {
+                            boolean online = Boolean.TRUE.equals(observed.get("connected"));
+                            if (online && advertised != null) bridge.enable();
+                            else bridge.pause();
+                            observed.put("bt_port", advertised);
+                            observed.put("sharing", online && advertised != null);
+                        }
+                        observation = observed;
+                        if (observation.containsKey("error")) return;
+                        wait(500);
+                    }
+                }
+            } finally {
+                if (bridge != null) bridge.pause();
+                routes.clientRoutesStop(Map.of("id", id));
             }
         }
 

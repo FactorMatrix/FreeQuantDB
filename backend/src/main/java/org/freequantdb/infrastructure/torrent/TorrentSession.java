@@ -1251,7 +1251,8 @@ public final class TorrentSession implements AutoCloseable {
         if (loopbackPort == null || !nativeSession.is_listening()) return null;
         for (var row : torrents.entrySet()) {
             var active = row.getValue();
-            if (!active.upload || !active.handle.isValid()) continue;
+            if (!active.handle.isValid()) continue;
+            if (!active.upload) return loopbackPort;
             if (cachedStatus(row.getKey(), active.handle).isSeeding()) return loopbackPort;
         }
         return null;

@@ -287,6 +287,7 @@ public final class ForegroundTransfer {
         }
 
         String activeSession() { return session; }
+        Integer activeSharingPort() { return session == null ? null : torrentSessions.seedingPort(session); }
 
         synchronized Object control(TaskCommand command) {
             for (String id : command.ids())
